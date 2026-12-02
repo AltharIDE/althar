@@ -3,7 +3,7 @@ import { BrowserWindow, session } from 'electron'
 import { Effect, Exit, Layer, Scope } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { clientProtocol, emitterPort, untraced, WorkerPreviewApi, workerPreviewTarget } from '@althar/contracts'
-import { PREVIEW_HEADER, workerPreviewLoopback } from './workerPreviewLoopback'
+import { PREVIEW_HEADER, reasonOf, reasonPage, workerPreviewLoopback } from './workerPreviewLoopback'
 import { workerPreviewTransport } from './workerPreviewTransport'
 
 const LIMIT = 4
@@ -11,22 +11,20 @@ const LIMIT = 4
 /** A preview is a native, private browser surface. Its session knows exactly one live run. */
 export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSignal) => Promise<Electron.MessagePortMain>) => {
   const windows = new Map<string, BrowserWindow>()
-  return (owner: BrowserWindow, address: string): boolean => {
-    const target = workerPreviewTarget(address)
-    if (target === null) return false
-    const id = `${owner.webContents.id}:${target.host}`
-    const existing = windows.get(id)
-    if (existing !== undefined) {
-      existing.show()
-      existing.focus()
-      return true
-    }
-    if (windows.size >= LIMIT) return true
+  /** Asked for, not yet open: a second press while it opens is the same preview. */
+  const opening = new Set<string>()
+  /** The preview of one run, in a window of its own: an ordinary one, not the Althar window's child. */
+  const open = (owner: BrowserWindow, target: NonNullable<ReturnType<typeof workerPreviewTarget>>, id: string) => {
+    opening.delete(id)
+    if (owner.isDestroyed()) return
     const scope = Effect.runSync(Scope.make())
     const controller = new AbortController()
     const browser = session.fromPartition(`worker-preview:${randomUUID()}`)
     let local: Awaited<ReturnType<typeof workerPreviewLoopback>> | undefined
+    /** The one page of its own the window may show: why the preview didn't open. */
+    let reason: string | undefined
     const allowed = (value: string) => {
+      if (value === reason) return true
       const url = URL.parse(value)
       return (
         local !== undefined &&
@@ -52,6 +50,10 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
     browser.on('will-download', (event) => event.preventDefault())
     browser.webRequest.onBeforeRequest((request, reply) => reply({ cancel: !allowed(request.url) }))
     browser.webRequest.onBeforeSendHeaders((request, reply) => {
+      if (request.url === reason) {
+        reply({ requestHeaders: request.requestHeaders })
+        return
+      }
       if (local === undefined || !allowed(request.url)) {
         reply({ cancel: true })
         return
@@ -59,8 +61,8 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
       reply({ requestHeaders: { ...request.requestHeaders, [PREVIEW_HEADER]: local.secret } })
     })
     const preview = new BrowserWindow({
-      parent: owner,
       title: 'Preview',
+      backgroundColor: '#ffffff',
       width: 1_080,
       height: 740,
       autoHideMenuBar: true,
@@ -99,7 +101,29 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
         local = loopback
         if (!preview.isDestroyed()) await preview.loadURL(loopback.origin + target.path)
       })
-      .catch(() => close())
+      .catch(async (error: unknown) => {
+        // The page going elsewhere before it loaded, or the window closing, is no failure to say.
+        const aborted = error instanceof Error && 'code' in error && error.code === 'ERR_ABORTED'
+        if (preview.isDestroyed() || controller.signal.aborted || aborted) return
+        reason = 'data:text/html;charset=utf-8,' + encodeURIComponent(reasonPage(reasonOf(error)))
+        await preview.loadURL(reason).catch(() => close())
+      })
+  }
+  return (owner: BrowserWindow, address: string): boolean => {
+    const target = workerPreviewTarget(address)
+    if (target === null) return false
+    const id = `${owner.webContents.id}:${target.host}`
+    const existing = windows.get(id)
+    if (existing !== undefined) {
+      existing.show()
+      existing.focus()
+      return true
+    }
+    if (opening.has(id) || windows.size + opening.size >= LIMIT) return true
+    opening.add(id)
+    // Not inside the Althar window's own window-open handler, which asked: a window made there, while that one is
+    // still answering its page, can take the app down with it.
+    setImmediate(() => open(owner, target, id))
     return true
   }
 }

@@ -1,27 +1,17 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep, Product, ProjectWorker, TaskEnd as End, WorksIn as Where } from '@althar/contracts'
-import {
-  AsideCard,
-  AsideState,
-  device,
-  type IssueRefProps,
-  type LaunchStep,
-  LinkButton,
-  PresetOffer,
-  TaskCard,
-  TaskEnd,
-  TaskLaunch,
-  TaskStatus,
-  WorksIn,
-} from '@althar/ui'
+import { AsideCard, AsideState, type IssueRefProps, type LaunchStep, PresetOffer, TaskCard, TaskLaunch } from '@althar/ui/coordinator'
+import { device } from '@althar/ui/device'
+import { TaskEnd, TaskStatus, taskStatusText, WorksIn } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { useServices } from '../../data/services'
 import { openBlockers, standsOf } from '../../shared/blockers'
 import { factsOf, readyText, readyWordOf } from '../../shared/standing'
 import { externalWaitWords, holdersWords, queuedWords, reconnectsWords, waitsWords } from '../../shared/agents'
-import { type NameEffort, type NameModel, useEffortNames, useModelNames } from '../../shared/modelNames'
+import { type NameModel, type NameStepEfforts, useEffortNames, useModelNames, useStepEfforts } from '../../shared/modelNames'
 import { Holders } from '../../shared/Holders'
 import { localText } from '../../shared/local'
 import { ModelChoice } from '../../shared/ModelChoice'
@@ -30,8 +20,9 @@ import { stepIndex, stepNames, stepNow, stepText, stoppedWords } from '../../sha
 import { useTaskTitle } from '../../shared/taskTitle'
 import { ago, clock } from '../../shared/time'
 import type { TaskCardContent } from '../../shared/thread'
+import type { ProjectWorkers } from '../../shared/useProjectWorkers'
 import { useHomeState } from '../homes/useHomes'
-import { HOME, placementOf, runsOnText } from './runsOn'
+import { ANY, HOME, placementOf, runsOnText } from './runsOn'
 import s from './Card.module.css'
 
 /*
@@ -45,16 +36,12 @@ import s from './Card.module.css'
 /** How long a plan waits before it starts on its own where its card doesn't say: the runtime's countdown unless the person changed it. */
 export const COUNTDOWN = 25
 
+/** A task done, as its card in the coordinator's thread says it: what you asked for there is ready. Its header and the board say Done. */
+const READY = 'Ready'
+
 export const text = {
   label: stepText.label,
-  status: {
-    [TaskStatus.Running]: 'Running',
-    [TaskStatus.Yours]: 'Needs you',
-    [TaskStatus.Done]: 'Ready',
-    [TaskStatus.Paused]: 'Paused',
-    [TaskStatus.Queued]: 'Waiting',
-    [TaskStatus.Stopped]: 'Stopped',
-  } satisfies Record<TaskStatus, string>,
+  status: { ...taskStatusText, [TaskStatus.Done]: READY },
   now: stepText.now,
   /** A small change's card, as Team's dialog entry elsewhere is named. */
   changeTeam: 'Change the team…',
@@ -81,8 +68,16 @@ export interface CardActions {
   readonly agents: ReadonlyArray<AgentStatus>
   readonly agentName: (id: string | null) => string
   readonly workers?: ReadonlyArray<ProjectWorker>
-  readonly onStart: (planId: string, workerId?: string) => void | Promise<boolean>
+  /** How far the workers are known: none read yet, as kept from before, or as the home said them now. As `workers` where absent. */
+  readonly workersRead?: ProjectWorkers
+  /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before. */
+  readonly onStart: (planId: string, workerId?: string | null) => void | Promise<boolean>
   readonly onHold: (planId: string) => void
+  /**
+   * Where a plan runs once it starts, chosen as it counts down or is held: a worker, any free one, or null for the home. Its
+   * countdown starts it there; one counting down that the place can't take is held. Whether it went through.
+   */
+  readonly onPlace?: (planId: string, workerId: string | null, chosenAt: number) => Promise<boolean>
   /** Stops a task waiting for another (tasks wait for their blockers); done once it has gone through or failed. */
   readonly onStopWaiting?: (taskId: string, on: string) => Promise<void>
   /** Reopens a task a plan waits for, once abandoned. */
@@ -94,7 +89,7 @@ export interface CardActions {
     worksIn?: Where,
     /** The branch it works toward (ADR-093); null for the default branch. */
     toward?: string | null,
-  ) => void
+  ) => void | Promise<void>
   /** Makes a branch its list doesn't have, in the plan's repository, and points the plan at it (ADR-093). */
   readonly onCreateBranch: (planId: string, steps: ReadonlyArray<PlanStep>, end: End | null, repositoryId: string, branch: string) => void
   readonly onOpen: (threadId: string) => void
@@ -121,8 +116,13 @@ export interface CardActions {
 type Plan = NonNullable<TaskCardContent['plan']>
 
 /** The kit's ending, from the plan's. */
-export const ENDS: Readonly<Record<End, TaskEnd>> = { draft: TaskEnd.DraftPr, ready: TaskEnd.ReadyPr, none: TaskEnd.PushOnly }
-export const endOf = (end: TaskEnd): End => (end === TaskEnd.DraftPr ? 'draft' : end === TaskEnd.ReadyPr ? 'ready' : 'none')
+export const ENDS: Readonly<Record<End, TaskEnd>> = {
+  draft: TaskEnd.DraftPr,
+  ready: TaskEnd.ReadyPr,
+  none: TaskEnd.PushOnly,
+  here: TaskEnd.KeepHere,
+}
+export const endOf = (end: TaskEnd): End => end
 
 /** The kit's place, from the plan's, and back (ADR-091). */
 const placeOf = (where: Where): WorksIn => (where === 'checkout' ? WorksIn.Local : WorksIn.Worktree)
@@ -143,16 +143,23 @@ const fromOf = (card: TaskCardContent): IssueRefProps | undefined => {
 /**
  * The plan's steps as the kit shows them, by model; the agent's id rides on
  * the model's runtime. A review of someone else's pull request has one, its
- * lead, which reviews.
+ * lead, which reviews. A lead on a worker names only an effort set for it; the
+ * review runs on the home.
  */
-const launchSteps = (plan: Plan, named: NameModel, effortOf: NameEffort, reviews: boolean): ReadonlyArray<LaunchStep> =>
+const launchSteps = (
+  plan: Plan,
+  named: NameModel,
+  effortsOf: NameStepEfforts,
+  reviews: boolean,
+  leadElsewhere = false,
+): ReadonlyArray<LaunchStep> =>
   plan.steps.map((step) => ({
     id: step.key,
     label: text.label[reviews ? 'review' : step.key],
     agents: [named(step.agentId, step.model)],
     optional: step.key === 'review',
     skipped: step.skipped,
-    effort: effortOf(step.agentId, step.model, step.effort ?? null),
+    ...effortsOf(step.agentId, step.model, step.effort ?? null, step.key === 'implement' && leadElsewhere),
   }))
 
 /**
@@ -175,10 +182,10 @@ function Offer({ card }: { card: TaskCardContent }) {
       {...(offer.near === undefined ? {} : { near: offer.near })}
       {...(offer.kept === undefined
         ? {}
-        : { kept: offer.kept.name, onUndo: () => void client.removePreset(offer.kept?.id ?? '').then(listed) })}
+        : { kept: offer.kept.name, onUndo: () => void client.removePreset({ id: offer.kept?.id ?? '' }).then(listed) })}
       // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (a name another preset has): it stays, busy, until kept, so a refusal lands at its field.
       onKeep={(name) => client.savePreset({ name, parts: offer.parts, taskId: card.taskId, asNew: true }).then(listed)}
-      onDecline={() => void client.declinePresetOffer(card.taskId)}
+      onDecline={() => void client.declinePresetOffer({ taskId: card.taskId })}
     />
   )
 }
@@ -199,7 +206,7 @@ function PlanCard({
 }) {
   const title = useTaskTitle(card.taskId, card.title)
   const named = useModelNames()
-  const effortOf = useEffortNames()
+  const effortsOf = useStepEfforts()
   // What it waits for (tasks wait for their blockers), a row each before its lead: one the person stops waiting for goes at once.
   const [letGo, setLetGo] = useState<ReadonlySet<string>>(new Set())
   const waitsFor = openBlockers(card)
@@ -248,29 +255,65 @@ function PlanCard({
       worksIn: nextWhere ?? worksIn,
       toward: nextToward === undefined ? toward : nextToward,
     })
-    if (nextToward === undefined) actions.onChange(plan.id, next, nextEnd, nextWhere)
-    else actions.onChange(plan.id, next, nextEnd, nextWhere, nextToward)
+    return nextToward === undefined
+      ? actions.onChange(plan.id, next, nextEnd, nextWhere)
+      : actions.onChange(plan.id, next, nextEnd, nextWhere, nextToward)
   }
-  // Where it runs, while it is held: the home, or one of its workers (ADR-103). The runtime checks the choice again as it starts.
+  // Where it runs, as it counts down or is held: the home, or one of its workers (ADR-103). The runtime keeps the choice, which
+  // its countdown starts it on, and checks it again as it starts.
   const homes = useServices().host.homes
   const here = useHomeState(homes)
   // The home by the window's name for it: This Mac, or the remote home's own; until the window has read which, neither.
   const homeName = homes === undefined || here?.current.kind === 'local' ? device.This : here === null ? null : here.current.home.name
-  const [place, setPlace] = useState<{ planId: string; workerId: string }>({ planId: plan.id, workerId: HOME })
-  const selected = card.phase === 'held' && place.planId === plan.id ? place.workerId : HOME
-  const placement =
-    card.phase === 'held'
-      ? placementOf({
-          workers: actions.workers ?? [],
-          selected,
-          steps,
-          requirements: plan.workerRequirements,
-          worksIn,
-          home: homeName,
-          agentName: (id) => actions.agentName(id),
-        })
-      : null
+  // The person's choice shows at once, kept until the plan's copy has it or a later choice (`runsOnChosenAt`), or the runtime
+  // turned it down; a read that lands before then doesn't undo it. Each is stamped when it was made, later than the last, so the
+  // runtime keeps the latest whatever order they reach it in.
+  const requests = useRef(0)
+  const lastChosen = useRef(0)
+  const [place, setPlace] = useState<{ readonly planId: string; readonly workerId: string; readonly chosenAt: number } | null>(null)
+  if (place !== null && place.planId === plan.id && (plan.runsOnChosenAt ?? -1) >= place.chosenAt) setPlace(null)
+  // A countdown the chosen place can't take shows held at once, as the runtime holds it, until the request that holds it is done.
+  const [holding, setHolding] = useState<{ readonly planId: string; readonly request: number } | null>(null)
+  const counting = card.phase === 'planned' && plan.startsAt !== null
+  const held = card.phase === 'held' || (counting && holding?.planId === plan.id)
+  const placeable = card.phase === 'held' || counting
+  const selected = !placeable ? HOME : place?.planId === plan.id ? place.workerId : (plan.runsOn ?? HOME)
+  const placementAt = (where: string, inWhere: Where | undefined = worksIn) =>
+    placementOf({
+      workers: actions.workersRead === undefined ? (actions.workers ?? []) : actions.workersRead.workers,
+      confirmed: actions.workersRead?.confirmed ?? true,
+      failed: actions.workersRead?.failed ?? false,
+      selected: where,
+      steps,
+      requirements: plan.workerRequirements,
+      worksIn: inWhere,
+      home: homeName,
+      agentName: (id) => actions.agentName(id),
+      modelName: (agentId, model) => named(agentId, model).name,
+    })
+  const placement = placeable ? placementAt(selected) : null
+  // On a worker, the picker offers what its agents offer there.
+  const onWorker = selected === HOME || selected === ANY ? undefined : actions.workers?.find((one) => one.workerId === selected)
   const startProblem = placement?.problem
+  // Whether its lead runs on a worker: as chosen here, or, waiting to begin, as it was placed.
+  const leadElsewhere = (placeable ? selected : (plan.runsOn ?? HOME)) !== HOME
+  /** Shows it held until `sent` is done, where the change makes the place chosen unable to take it. */
+  const holdWhile = (holds: boolean, sent: void | Promise<unknown>, request: number) => {
+    if (!holds) return
+    setHolding({ planId: plan.id, request })
+    void Promise.resolve(sent)
+      .catch(() => undefined)
+      .then(() => setHolding((was) => (was?.request === request ? null : was)))
+  }
+  const placeOn = (workerId: string) => {
+    const request = ++requests.current
+    const chosenAt = (lastChosen.current = Math.max(Date.now(), lastChosen.current + 1))
+    setPlace({ planId: plan.id, workerId, chosenAt })
+    const sent = actions.onPlace === undefined ? undefined : actions.onPlace(plan.id, workerId === HOME ? null : workerId, chosenAt)
+    holdWhile(counting && placementAt(workerId).problem !== undefined, sent, request)
+    // Turned down: as it was, the line saying why.
+    if (sent !== undefined) void sent.then((placed) => (placed ? undefined : setPlace((was) => (was?.chosenAt === chosenAt ? null : was))))
+  }
   const from = fromOf(card)
   return (
     <TaskLaunch
@@ -286,7 +329,7 @@ function PlanCard({
       title={title}
       {...(from === undefined ? {} : { from })}
       project={actions.project}
-      steps={launchSteps({ ...plan, steps }, named, effortOf, card.reviewing != null)}
+      steps={launchSteps({ ...plan, steps }, named, effortsOf, card.reviewing != null, leadElsewhere)}
       onStepsChange={(next) =>
         change(steps.map((step) => ({ ...step, skipped: next.find((launch) => launch.id === step.key)?.skipped ?? step.skipped })))
       }
@@ -304,6 +347,8 @@ function PlanCard({
               onChange={(choice) => change(steps.map((candidate) => (candidate.key === step.id ? { ...candidate, ...choice } : candidate)))}
               variant="field"
               placement="below"
+              // The review runs on the home, whatever runs the lead.
+              {...(onWorker === undefined || step.id !== 'implement' ? {} : { worker: onWorker })}
             />
           )
         )
@@ -313,7 +358,7 @@ function PlanCard({
       {...(queuedTitle === undefined ? {} : { queuedTitle })}
       {...(waitsFor.length === 0 ? {} : { waitsFor })}
       {...(plan.startsAt === null ? {} : { startsAt: Date.parse(plan.startsAt) })}
-      held={card.phase === 'held'}
+      held={held}
       onHeldChange={(held) => {
         if (held) actions.onHold(plan.id)
       }}
@@ -326,7 +371,11 @@ function PlanCard({
         ? {}
         : {
             worksIn: placeOf(worksIn),
-            onWorksInChange: (next: WorksIn) => change(steps, end, whereOf(next)),
+            onWorksInChange: (next: WorksIn) => {
+              // Somewhere the place chosen can't take it, the runtime stops its countdown as it changes it: shown so at once.
+              const sent = change(steps, end, whereOf(next))
+              holdWhile(counting && placementAt(selected, whereOf(next)).problem !== undefined, sent, ++requests.current)
+            },
             ...(plan.worksInWhy == null || worksIn !== plan.worksIn ? {} : { worksInWhy: plan.worksInWhy }),
             ...(plan.localTaken == null ? {} : { localTaken: plan.localTaken.title }),
           })}
@@ -356,11 +405,15 @@ function PlanCard({
               places: placement.places,
               note: placement.note,
               ...(startProblem === undefined ? {} : { problem: startProblem }),
-              onChange: (workerId: string) => setPlace({ planId: plan.id, workerId }),
+              onChange: placeOn,
             },
           })}
       {...(card.presetOffer === undefined ? {} : { footNote: <Offer card={card} /> })}
-      onStart={() => actions.onStart(plan.id, selected === HOME ? undefined : selected)}
+      // The home by name where a place was chosen, so one chosen before and still being changed can't take its place; left out
+      // where none ever was, as homes from before placement can read.
+      onStart={() =>
+        actions.onStart(plan.id, selected !== HOME ? selected : plan.runsOn !== undefined || place !== null ? null : undefined)
+      }
       startDisabled={startProblem !== undefined}
     />
   )
@@ -380,7 +433,7 @@ const OPEN_SEATS: ReadonlyArray<LaunchStep> = [
 function NotBegun({ card, actions }: { card: TaskCardContent; actions: CardActions }) {
   const title = useTaskTitle(card.taskId, card.title)
   const named = useModelNames()
-  const effortOf = useEffortNames()
+  const effortsOf = useStepEfforts()
   const [discarding, setDiscarding] = useState(false)
   const plan = card.plan
   const discarded = card.discarded === true || discarding
@@ -392,7 +445,7 @@ function NotBegun({ card, actions }: { card: TaskCardContent; actions: CardActio
       title={title}
       {...(plan?.preset === undefined ? {} : { preset: plan.preset })}
       project={actions.project}
-      steps={plan === null ? OPEN_SEATS : launchSteps(plan, named, effortOf, card.reviewing != null)}
+      steps={plan === null ? OPEN_SEATS : launchSteps(plan, named, effortsOf, card.reviewing != null)}
       picker={() => null}
       onStart={() => undefined}
       {...(plan === null ? {} : plan.end === null ? { hideEnd: true } : { end: ENDS[plan.end] })}

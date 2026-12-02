@@ -40,6 +40,16 @@ export const mayDraw = (url: string, _origins: ReadonlyArray<string>) => {
 const within = (value: unknown, least: number, most: number, otherwise: number) =>
   typeof value === 'number' && Number.isFinite(value) ? Math.min(most, Math.max(least, Math.round(value))) : otherwise
 
+/** Where what Althar runs answers, of the addresses each says: the origin of each one that is an address. */
+export const originsOf = (running: ReadonlyArray<string>) =>
+  running.flatMap((one) => {
+    try {
+      return [new URL(one).origin]
+    } catch {
+      return []
+    }
+  })
+
 /**
  * What a screenshot asked for is, or why it can't be: an HTTP(S) page,
  * anywhere (ADR-097), at the viewport asked, kept within what a screen is.
@@ -56,13 +66,7 @@ export const shotOf = (input: unknown, running: ReadonlyArray<string>): Shot | s
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:')
     return `Althar takes screenshots of web pages only, over http: not ${url.protocol} addresses.`
-  const origins = running.flatMap((one) => {
-    try {
-      return [new URL(one).origin]
-    } catch {
-      return []
-    }
-  })
+  const origins = originsOf(running)
   const selector = typeof asked.selector === 'string' && asked.selector.trim() !== '' ? asked.selector.trim() : null
   return {
     url: url.href,

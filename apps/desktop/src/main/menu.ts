@@ -1,5 +1,7 @@
 import { Menu, type MenuItemConstructorOptions } from 'electron'
 
+import { appMenu } from './windowOptions'
+
 /*
  * The app's menu: Electron's own, as it was before Althar set one, with
  * Check for Updates… under About on a Mac, where the app updates (ADR-024),
@@ -53,7 +55,7 @@ export const setAppMenu = ({
       : {
           role: 'fileMenu',
           submenu: [
-            { id: 'homes', label: 'Homes…', accelerator: 'CommandOrControl+Shift+H', click: homes },
+            { id: 'homes', label: 'Computers…', accelerator: 'CommandOrControl+Shift+H', click: homes },
             { type: 'separator' },
             { role: 'close' },
           ],
@@ -64,4 +66,32 @@ export const setAppMenu = ({
     { role: 'help', submenu: [{ id: 'report', label: menuText.report(mac), click: () => report() }] },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+/**
+ * The app's menu, once the app is ready. macOS keeps its system menu with the updater command, and Help → Report a
+ * Problem…, which opens the dialog in Althar's window, brought forward (report/reports.ts). Elsewhere the hidden app menu
+ * keeps zoom, full screen, quit and dev tools' accelerators (windowOptions.ts); Report a problem is at the quick settings'
+ * foot and in Settings' About there.
+ */
+export const showMenu = ({
+  name,
+  dev,
+  checkForUpdates,
+  report,
+  homes,
+}: {
+  readonly name: string
+  /** A build from source, not a packaged app: its menu keeps reload and dev tools. */
+  readonly dev: boolean
+  readonly checkForUpdates: (() => void) | undefined
+  readonly report: () => void
+  readonly homes: () => void
+}) => {
+  if (process.platform === 'darwin') {
+    setAppMenu({ name, ...(checkForUpdates === undefined ? {} : { checkForUpdates }), report, homes })
+  } else {
+    const menu = appMenu(process.platform, dev, homes)
+    if (menu !== null) Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
+  }
 }

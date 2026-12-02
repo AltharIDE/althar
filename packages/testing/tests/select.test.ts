@@ -1,9 +1,11 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vite-plus/test'
 
-import { coveredRuntime, graph, names, plan, type Plan, type Repository, repository } from '../src/select'
+import { covered, gated, graph, names, plan, type Plan, queueEntries, queuePlan, type Repository, repository } from '../src/select'
 
 const json = (value: unknown) => JSON.stringify(value)
 
@@ -99,6 +101,80 @@ const runs = (jobs: Plan['jobs']) =>
 
 const RUNTIME_PARTS = ['packages/runtime 1/4', 'packages/runtime 2/4', 'packages/runtime 3/4', 'packages/runtime 4/4']
 
+describe('the merge queue’s selection', () => {
+  it('runs only the tests that both an entry and what landed beneath it reach', () => {
+    // A runtime change beneath a UI change: the app's home test reaches both, the runtime's own tests only one.
+    const entries = [
+      { pr: 2, changes: ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx'], since: ['apps/desktop/src/renderer/features/home.tsx'] },
+    ]
+    expect(runs(queuePlan(entries, REPO, 'desktop').jobs)).toEqual({ 'apps/desktop': ['apps/desktop checked: tests/home.test.tsx'] })
+    // The UI kit builds on nothing the app changed: its tests and checks ran on its own pull request.
+    expect(queuePlan(entries, REPO, 'ui').jobs).toEqual([])
+    expect(queuePlan(entries, REPO, 'harness').jobs).toEqual([])
+  })
+
+  it('runs only the checks for an entry whose tests nothing that landed beneath it reaches', () => {
+    const queued = queuePlan(
+      [{ pr: 3, changes: ['packages/runtime/src/words.ts'], since: ['packages/domain/src/ids.ts', 'README.md'] }],
+      REPO,
+      'harness',
+    )
+    // The runtime builds on the domain, so its checks run; its words tests don't import the domain.
+    expect(runs(queued.jobs)).toEqual({ 'packages/runtime': ['packages/runtime checked: '] })
+    expect(queuePlan([{ pr: 4, changes: ['packages/runtime/src/git.ts'], since: [] }], REPO, 'harness')).toMatchObject({
+      jobs: [],
+      why: ['#4: nothing landed beneath it since it branched.'],
+    })
+  })
+
+  it('runs no end-to-end run, which the pull request and post-merge run', () => {
+    const queued = queuePlan(
+      [{ pr: 5, changes: ['apps/desktop/src/main/keyring.ts'], since: ['apps/desktop/src/main/main.ts'] }],
+      REPO,
+      'desktop',
+    )
+    expect(queued).toMatchObject({ e2e: false, windowsE2e: false })
+  })
+
+  it('runs what an entry reaches when what landed beneath it may change any test, and the other way round', () => {
+    const changes = ['packages/runtime/src/words.ts']
+    const words = { 'packages/runtime': ['packages/runtime checked: tests/words0.test.ts tests/words1.test.ts tests/words2.test.ts'] }
+    expect(runs(queuePlan([{ pr: 6, changes, since: ['bun.lock'] }], REPO, 'harness').jobs)).toEqual(words)
+    expect(runs(queuePlan([{ pr: 7, changes: ['bun.lock'], since: changes }], REPO, 'harness').jobs)).toEqual(words)
+  })
+
+  it('reads the entries queue-entries.py wrote, and none from a file that isn’t them', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-entries-'))
+    const write = (name: string, text: string) => {
+      writeFileSync(join(dir, name), text)
+      return join(dir, name)
+    }
+    const entries = [{ pr: 1, changes: ['a.ts'], since: [] }]
+    expect(queueEntries(write('good.json', JSON.stringify(entries)))).toEqual(entries)
+    // Each falls back to everything the group changes.
+    expect(queueEntries(join(dir, 'missing.json'))).toBeUndefined()
+    expect(queueEntries(write('empty.json', '[]'))).toBeUndefined()
+    expect(queueEntries(write('broken.json', '[{'))).toBeUndefined()
+    expect(queueEntries(write('shape.json', JSON.stringify([{ pr: '1', changes: [], since: [] }])))).toBeUndefined()
+    expect(queueEntries(write('null.json', 'null'))).toBeUndefined()
+  })
+
+  it('takes every entry of the group together', () => {
+    const queued = queuePlan(
+      [
+        { pr: 8, changes: ['packages/runtime/src/words.ts'], since: ['packages/runtime/tests/words0.test.ts'] },
+        { pr: 9, changes: ['packages/runtime/src/words.ts'], since: ['packages/runtime/src/words.ts'] },
+      ],
+      REPO,
+      'harness',
+    )
+    expect(runs(queued.jobs)).toEqual({
+      'packages/runtime': ['packages/runtime checked: tests/words0.test.ts tests/words1.test.ts tests/words2.test.ts'],
+    })
+    expect(queued.why).toHaveLength(2)
+  })
+})
+
 describe('the selection', () => {
   it('checks and tests Node transports and their runtime/desktop consumers on Linux and Windows', () => {
     const files = {
@@ -125,7 +201,7 @@ describe('the selection', () => {
   })
   it('keeps checks and other packages when full runtime coverage replaces the selected tests', () => {
     const selected = plan(['packages/runtime/src/git.ts'], REPO, 'harness').jobs
-    const jobs = coveredRuntime(selected)
+    const jobs = covered(selected, ['packages/runtime'])
     expect(jobs.filter((job) => job.name === 'packages/runtime checks')).toHaveLength(1)
     expect(jobs.flatMap((job) => job.parts).filter((part) => part.dir === 'packages/runtime')).toEqual([
       { dir: 'packages/runtime', check: true, tests: [] },
@@ -134,9 +210,41 @@ describe('the selection', () => {
       selected.flatMap((job) => job.parts).filter((part) => part.dir !== 'packages/runtime'),
     )
     // A test-only dependency can reach runtime tests without requiring a runtime check.
-    expect(coveredRuntime([{ name: 'runtime', parts: [{ dir: 'packages/runtime', check: false, tests: ['tests/x.test.ts'] }] }])).toEqual(
-      [],
-    )
+    expect(
+      covered([{ name: 'runtime', parts: [{ dir: 'packages/runtime', check: false, tests: ['tests/x.test.ts'] }] }], ['packages/runtime']),
+    ).toEqual([])
+  })
+
+  it('gates the coverage of each package the change reaches that has a gate of its own, and leaves its tests to it', () => {
+    const files = {
+      ...FILES,
+      'packages/domain/package.json': json({
+        name: '@althar/domain',
+        exports: { '.': './src/index.ts' },
+        scripts: { test: 'vp test run', 'test:coverage': 'vp test run --coverage' },
+      }),
+      'packages/runtime/package.json': json({
+        name: '@althar/runtime',
+        exports: { '.': './src/index.ts' },
+        scripts: { 'test:coverage': 'vp test run --coverage' },
+        dependencies: { '@althar/domain': 'workspace:*', '@althar/provider-adapters': 'workspace:*' },
+      }),
+    }
+    const at = { files: Object.keys(files), read: (path: string) => files[path as keyof typeof files] ?? '' }
+    const changed = ['packages/domain/src/ids.ts']
+    const selected = plan(changed, at, 'harness').jobs
+    // The domain has a gate; provider-adapters, which it reaches, has none; the runtime's runs in parts of its own.
+    expect(gated(selected, at, changed)).toEqual(['packages/domain'])
+    const jobs = covered(selected, gated(selected, at, changed))
+    expect(jobs.flatMap((job) => job.parts).find((part) => part.dir === 'packages/domain')).toEqual({
+      dir: 'packages/domain',
+      check: true,
+      tests: [],
+    })
+    expect(gated(plan(['README.md'], at, 'harness').jobs, at, ['README.md'])).toEqual([])
+    expect(gated(plan(['packages/runtime/src/words.ts'], at, 'harness').jobs, at, ['packages/runtime/src/words.ts'])).toEqual([])
+    // A package the change only reaches, here through its lockfile, keeps its coverage: its own code and tests are as they were.
+    expect(gated(plan(['bun.lock'], at, 'harness').jobs, at, ['bun.lock'])).toEqual([])
   })
   it('runs a UI copy change in the tests that reach it and the app’s end-to-end run, but not Windows’ smoke test', () => {
     const changed = ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx']
@@ -192,6 +300,20 @@ describe('the selection', () => {
     expect(runs(plan(['packages/runtime/tests/words1.test.ts'], REPO, 'windows').jobs)).toEqual({
       'packages/runtime': ['packages/runtime: tests/words1.test.ts'],
     })
+  })
+
+  it('splits the runtime’s tests into up to six parts on Windows, and four on Linux', () => {
+    const files: Record<string, string> = {
+      ...FILES,
+      ...Object.fromEntries(
+        Array.from({ length: 300 }, (_, index) => [`packages/runtime/tests/more${index}.test.ts`, "import { start } from './support'"]),
+      ),
+    }
+    const at = { files: Object.keys(files), read: (path: string) => files[path] ?? '' }
+    const parts = (workflow: 'harness' | 'windows') =>
+      plan(['packages/runtime/src/git.ts'], at, workflow).jobs.filter((job) => job.name.startsWith('packages/runtime')).length
+    expect(parts('harness')).toBe(4)
+    expect(parts('windows')).toBe(6)
   })
 
   it('runs Windows for main-process changes and shared tooling, leaving renderer-only work and docs out', () => {
@@ -268,7 +390,7 @@ describe('the selection', () => {
     ])
   })
 
-  it('runs no end-to-end run on a draft, and in the merge queue all that the change reaches', () => {
+  it('runs no end-to-end run on a draft, and all that the change reaches once it is ready', () => {
     const changed = ['packages/runtime/src/git.ts']
     const draft = plan(changed, REPO, 'desktop', { draft: true })
     expect(draft).toMatchObject({ e2e: false, windowsE2e: false, why: ['A draft: the end-to-end runs wait until it is ready for review.'] })
@@ -320,17 +442,53 @@ describe('this repository', () => {
   const repo = repository(join(import.meta.dirname, '../../..'))
   const known = graph(repo)
 
-  it('runs the future-date guard when another package changes a test', () => {
-    const selected = plan(['packages/runtime/tests/fastLane.test.ts'], repo, 'harness')
-    const testing = selected.jobs.flatMap((job) => job.parts).find((part) => part.dir === 'packages/testing')
-    expect(testing?.tests === 'all' || testing?.tests.includes('tests/dates.test.ts')).toBe(true)
+  it('runs the guard of the specs’ imports with the app’s tests when a change reaches a spec, as nearly any but docs does', () => {
+    const guard = (changed: ReadonlyArray<string>) =>
+      plan(changed, repo, 'desktop')
+        .jobs.flatMap((job) => job.parts)
+        .find((part) => part.dir === 'packages/testing')
+    expect(guard(['apps/desktop/e2e/smoke.spec.ts'])).toEqual({
+      dir: 'packages/testing',
+      check: false,
+      tests: ['tests/e2eImports.test.ts'],
+    })
+    // The kit's device helpers, which the specs' support imports.
+    expect(guard(['packages/ui/src/foundations/device.ts'])?.tests).toEqual(['tests/e2eImports.test.ts'])
+    // What the app's support reads by its path, the app's own files, may be what a spec imports.
+    expect(guard(['apps/desktop/src/renderer/features/settings/sections.ts'])?.tests).toEqual(['tests/e2eImports.test.ts'])
+    expect(guard(['README.md'])).toBeUndefined()
+  })
+
+  it('runs none of the runtime’s tests for a change it doesn’t reach, though a script reads from the root', () => {
+    const runtime = (changed: ReadonlyArray<string>) =>
+      plan(changed, repo, 'harness')
+        .jobs.flatMap((job) => job.parts)
+        .filter((part) => part.dir === 'packages/runtime')
+        .flatMap((part) => part.tests)
+    // provider-adapters' pin script reads bun.lock from the root by a path built as it runs, which names nothing: taken
+    // as reading every file, it brought every test of the runtime, which builds on provider-adapters, to any change.
+    expect(runtime(['apps/site/src/content/facts.ts'])).toEqual([])
+    expect(runtime(['apps/desktop/src/renderer/features/phones/usePairing.ts']).length).toBeLessThan(10)
+  })
+
+  it('runs that guard in the merge queue when both an entry and what landed beneath it reach a spec', () => {
+    const guard = (changes: ReadonlyArray<string>, since: ReadonlyArray<string>) =>
+      queuePlan([{ pr: 1, changes, since }], repo, 'desktop')
+        .jobs.flatMap((job) => job.parts)
+        .find((part) => part.dir === 'packages/testing')
+    expect(guard(['apps/desktop/e2e/smoke.spec.ts'], ['packages/ui/src/foundations/device.ts'])?.tests).toEqual([
+      'tests/e2eImports.test.ts',
+    ])
+    // A spec that one of them reaches ran with the guard on its own pull request.
+    expect(guard(['apps/desktop/e2e/smoke.spec.ts'], ['README.md'])).toBeUndefined()
   })
   /**
    * Illustrative code isn't part of the import graph: samples a story shows, a file a spec
-   * writes into a test repository, prototypes, and this file's own small repository.
+   * writes into a test repository, prototypes, the small repositories of this file and the stress plan's, and the
+   * modules the runtime's structure test and the lint rules' cases give those rules to read.
    */
   const sample = (one: string) =>
-    /^(?:packages\/ui\/src\/fixtures\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|packages\/testing\/tests\/select\.test\.ts:)/.test(
+    /^(?:packages\/ui\/src\/fixtures\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|packages\/testing\/tests\/(?:select|stress|lintRules)\.test\.ts:|packages\/runtime\/tests\/structure\.test\.ts:)/.test(
       one,
     )
 

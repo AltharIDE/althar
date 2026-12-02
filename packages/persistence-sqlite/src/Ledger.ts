@@ -1,5 +1,6 @@
 import { ActorId, AggregateType, CommandId, Ids, newId, now, ProjectId, RecordEventId, Timestamp } from '@althar/domain'
-import { Context, Crypto, Effect, Layer, PubSub, Schema, type Scope } from 'effect'
+import { Context, Effect, Layer, PubSub, Schema, type Scope } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError, SqlSchema } from 'effect/sql'
 
 /** A fact to add to the operational record. */
@@ -65,21 +66,24 @@ export class Ledger extends Context.Service<
     /**
      * Listens for the feed to grow, from now until the scope closes: the
      * effect it gives waits until something is added, or returns at once if
-     * something was since it last returned. A reader woken by a write inside a
-     * transaction reads after the commit, since the store's one connection is
-     * held by the transaction until then.
+     * something was since it last returned. It wakes once what was added is
+     * committed (a transaction's as it ends, and not at all where it is rolled
+     * back), so a reader on any connection reads what woke it.
      */
     readonly listen: Effect.Effect<Effect.Effect<void>, never, Scope.Scope>
   }
 >()('@althar/persistence-sqlite/Ledger') {
-  static readonly layer: Layer.Layer<Ledger, never, SqlClient.SqlClient | Crypto.Crypto> = Layer.effect(
+  static readonly layer: Layer.Layer<Ledger, never, SqlClient.SqlClient | SecureRandom.SecureRandom> = Layer.effect(
     Ledger,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const crypto = yield* Crypto.Crypto
-      // Each listener needs only to know something was added since it last looked.
+      const crypto = yield* SecureRandom.SecureRandom
+      // Each listener needs only to know something was added since it last looked, and is told once it is committed: as
+      // its transaction ends, or at once outside one. A fiber a transaction left going can't add once it ended: the
+      // client refuses its statement there.
       const grew = yield* PubSub.sliding<void>(1)
-      const signal = PubSub.publish(grew, undefined)
+      const publish = Effect.asVoid(PubSub.publish(grew, undefined))
+      const signal = sql.afterCommit(publish)
 
       /*
        * A change on the feed, with its checkpoint made in the same statement:
@@ -93,7 +97,7 @@ export class Ledger extends Context.Service<
 
       const record = Effect.fn('Ledger.record')(function* (input: RecordEventInput) {
         const event = yield* Schema.decodeUnknownEffect(RecordEventInput)(input)
-        const id = yield* Effect.provideService(newId(Ids.recordEvent), Crypto.Crypto, crypto)
+        const id = yield* Effect.provideService(newId(Ids.recordEvent), SecureRandom.SecureRandom, crypto)
         const occurredAt = yield* now
         const [row] = yield* sql<{ sequence: number }>`
           INSERT INTO record_events ${sql.insert({

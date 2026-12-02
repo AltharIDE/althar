@@ -1,6 +1,6 @@
 import { type Dispatch, type SetStateAction, useCallback, useSyncExternalStore } from 'react'
 
-import { type ComposerHistory, createComposerHistory } from '@althar/ui'
+import { type ComposerHistory, createComposerHistory } from '@althar/ui/composer'
 
 /*
  * What the person has written in a composer and not sent yet, kept by the

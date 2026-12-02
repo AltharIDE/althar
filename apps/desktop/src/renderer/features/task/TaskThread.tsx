@@ -1,9 +1,10 @@
 import { type ComponentProps, Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 
+import { Verdict } from '@althar/ui/foundations'
+import { LinkButton, type ModelInfo } from '@althar/ui/primitives'
 import {
   AltharLine,
   Checked,
-  LinkButton,
   logLines,
   Gallery,
   type GalleryShot,
@@ -22,10 +23,8 @@ import {
   WorkNow,
   WorkSaid,
   WorkShots,
-  Verdict,
   VirtualBlocks,
-  type ModelInfo,
-} from '@althar/ui'
+} from '@althar/ui/thread'
 
 import { piecesOf, shotsOf } from '../../shared/evidence'
 import { handedBy } from '../../shared/handed'
@@ -36,7 +35,8 @@ import { type Round as RoundModel, type RoundBlock, type Said, type Shown, type 
 import type { Block, StepResult } from '../../shared/thread'
 import { RuleReceipt } from '../../shared/RuleReceipt'
 import { SaidIn } from '../../shared/code/CodeHost'
-import { CanvasLines, McpActs, PartView, ThreadBlocks } from '../../shared/ThreadBlocks'
+import { artifactsIn, CanvasLines, McpActs, PartView, ThreadBlocks } from '../../shared/ThreadBlocks'
+import { NewestArtifacts, newestArtifacts } from '../canvases/ArtifactInThread'
 import { FailedTurn } from '../../shared/WayOut'
 import { holdsItem, stopOf } from '../../shared/virtual'
 import { PublishedReport, reportText, ReviewReport } from './Reports'
@@ -394,18 +394,30 @@ const YouView = memo(
     threadId,
     undoable,
     onUndoFrom,
+    onTryAgain,
   }: {
     block: Block
     threadId: string
     undoable: boolean
     onUndoFrom?: ((id: string) => void) | undefined
+    /** Sends again what wasn't sent. */
+    onTryAgain?: (() => void) | undefined
   }) {
-    return <ThreadBlocks threadId={threadId} blocks={[block]} undoable={undoable ? [block.id] : []} onUndoFrom={onUndoFrom} />
+    return (
+      <ThreadBlocks
+        threadId={threadId}
+        blocks={[block]}
+        undoable={undoable ? [block.id] : []}
+        onUndoFrom={onUndoFrom}
+        onTryAgain={onTryAgain}
+      />
+    )
   },
   (before, after) =>
     before.threadId === after.threadId &&
     before.undoable === after.undoable &&
     before.onUndoFrom === after.onUndoFrom &&
+    before.onTryAgain === after.onTryAgain &&
     same(before.block, after.block),
 )
 
@@ -619,22 +631,26 @@ export function TaskThread({
             threadId={threadId}
             undoable={shared.undoable?.includes(block.id) === true}
             onUndoFrom={shared.onUndoFrom}
+            onTryAgain={onTryAgain}
           />
         )
       default:
         return <ThreadBlocks key={block.id} {...shared} blocks={[block as Block]} />
     }
   }
-  // Only the blocks near the view are drawn, however long the thread (VirtualBlocks).
+  // Only the blocks near the view are drawn, however long the thread (VirtualBlocks). Each artifact the lead started shows
+  // in its newest item, read through every round, drawn or not.
   const drawn = (
-    <VirtualBlocks
-      count={rounds.length}
-      keyOf={(i) => rounds[i]!.id}
-      render={(i) => draw(rounds[i]!)}
-      holds={(i, itemId) => holdsItem(rounds[i], itemId)}
-      stopOf={(i) => stopOf(rounds, i)}
-      memory={threadId}
-    />
+    <NewestArtifacts.Provider value={newestArtifacts(artifactsOfRounds(rounds))}>
+      <VirtualBlocks
+        count={rounds.length}
+        keyOf={(i) => rounds[i]!.id}
+        render={(i) => draw(rounds[i]!)}
+        holds={(i, itemId) => holdsItem(rounds[i], itemId)}
+        stopOf={(i) => stopOf(rounds, i)}
+        memory={threadId}
+      />
+    </NewestArtifacts.Provider>
   )
   return reviewing === null ? (
     drawn
@@ -645,3 +661,11 @@ export function TaskThread({
     </>
   )
 }
+
+/** The artifacts a lead's thread shows, in order: started in a round, or arrived later as a block of their own. */
+const artifactsOfRounds = (rounds: ReadonlyArray<RoundBlock>) =>
+  rounds.flatMap((block) =>
+    block.kind === 'round'
+      ? block.drawn.flatMap((part) => (part.kind === 'artifact' ? [{ id: part.id, artifact: part.artifact }] : []))
+      : artifactsIn([block as Block]),
+  )

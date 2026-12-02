@@ -5,17 +5,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+use rustix::{
+    fd::OwnedFd,
+    fs::{
+        AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, mkdirat, openat2, renameat,
+        statat, unlinkat,
+    },
+    io::Errno,
+};
 
 use crate::{
     agent::{CHUNK_BYTES, Sender, send},
     wire::{
-        AgentFileChunk, AgentFileRequest, AgentFileResult,
+        AgentFileChunk, AgentFileList, AgentFileListing, AgentFilePut, AgentFileRef,
+        AgentFileRequest, AgentFileResult, AgentListedFile,
         agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// The most files a listing says, and how deep it goes: a canvas's folder, not a repository's.
+const MAX_LISTED: usize = 512;
+const MAX_DEPTH: usize = 16;
 
 fn invalid() -> io::Error {
     io::Error::new(
@@ -24,7 +35,7 @@ fn invalid() -> io::Error {
     )
 }
 
-fn read_file(root: &Path, path: &str) -> io::Result<Vec<u8>> {
+fn checked_path(path: &str) -> io::Result<()> {
     if path.len() > 512
         || path
             .chars()
@@ -35,7 +46,151 @@ fn read_file(root: &Path, path: &str) -> io::Result<Vec<u8>> {
     {
         return Err(invalid());
     }
+    Ok(())
+}
+
+fn read_file(root: &Path, path: &str) -> io::Result<Vec<u8>> {
+    checked_path(path)?;
     read_in_checkout(root, path)
+}
+
+/// A file the home puts in a run's checkout, as its bytes arrive: only beneath the checkout's `.althar` folder.
+pub(crate) struct FilePut {
+    file: Option<AgentFileRef>,
+    root: Option<PathBuf>,
+    path: String,
+    size: usize,
+    sha256: Vec<u8>,
+    bytes: Vec<u8>,
+}
+
+impl FilePut {
+    /// Begins taking a file the home puts; one it can't take is refused once its bytes have come (`complete`).
+    pub(crate) fn new(root: Option<PathBuf>, request: AgentFilePut) -> io::Result<Self> {
+        let size = request.size as usize;
+        if size as u64 > MAX_BYTES || request.sha256.len() != 32 {
+            return Err(invalid());
+        }
+        Ok(Self {
+            file: request.file,
+            root,
+            path: request.relative_path,
+            size,
+            sha256: request.sha256,
+            bytes: Vec::with_capacity(size),
+        })
+    }
+
+    pub(crate) fn is(&self, file: Option<&AgentFileRef>) -> bool {
+        self.file.as_ref() == file
+    }
+
+    /// Takes a piece of its bytes: whether they have all come.
+    pub(crate) fn take(&mut self, data: &[u8]) -> io::Result<bool> {
+        if data.is_empty() || data.len() > CHUNK_BYTES || self.bytes.len() + data.len() > self.size
+        {
+            return Err(invalid());
+        }
+        self.bytes.extend_from_slice(data);
+        Ok(self.complete())
+    }
+
+    pub(crate) fn complete(&self) -> bool {
+        self.bytes.len() == self.size
+    }
+}
+
+/// Writes a file the home put, once all of it has come, and says whether it did.
+pub(crate) async fn finish_put(outgoing: Sender, put: FilePut) -> io::Result<()> {
+    let file = put.file.clone();
+    let written = tokio::task::spawn_blocking(move || {
+        let digest = ring::digest::digest(&ring::digest::SHA256, &put.bytes);
+        if digest.as_ref() != put.sha256.as_slice() {
+            return Err(invalid());
+        }
+        let root = put.root.ok_or_else(invalid)?;
+        write_file(&root, &put.path, &put.bytes)
+    })
+    .await
+    .map_err(io::Error::other)?;
+    if let Err(error) = &written {
+        eprintln!("Could not write a file the home put: {error}");
+    }
+    send(
+        &outgoing,
+        WorkerMessage::FilePutResult(AgentFileResult {
+            file,
+            unavailable: written.is_err(),
+            ..Default::default()
+        }),
+    )
+    .await
+}
+
+fn write_file(root: &Path, path: &str, bytes: &[u8]) -> io::Result<()> {
+    checked_path(path)?;
+    if !path.starts_with(".althar/") {
+        return Err(invalid());
+    }
+    write_in_checkout(root, path, bytes)
+}
+
+/// Replaces a file beneath the checkout, making the folders on its way, never through a link: written aside, then moved in.
+fn write_in_checkout(root: &Path, path: &str, bytes: &[u8]) -> io::Result<()> {
+    let (folders, name) = path.rsplit_once('/').ok_or_else(invalid)?;
+    let mut folder: OwnedFd = openat2(
+        CWD,
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+    for part in folders.split('/') {
+        let open = |at: &OwnedFd| {
+            openat2(
+                at,
+                part,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS,
+            )
+        };
+        folder = match open(&folder) {
+            Ok(next) => next,
+            Err(error) if error == Errno::NOENT => {
+                match mkdirat(&folder, part, Mode::RWXU) {
+                    Ok(()) => {}
+                    Err(error) if error == Errno::EXIST => {}
+                    Err(error) => return Err(error.into()),
+                }
+                open(&folder)?
+            }
+            Err(error) => return Err(error.into()),
+        };
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let aside = format!(".{name}.{}-{nanos}.part", std::process::id());
+    let part = openat2(
+        &folder,
+        aside.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+    )?;
+    let written = (|| {
+        use std::io::Write as _;
+        let mut file = File::from(part);
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        renameat(&folder, aside.as_str(), &folder, name)?;
+        Ok::<_, io::Error>(())
+    })();
+    if written.is_err() {
+        let _ = unlinkat(&folder, aside.as_str(), AtFlags::empty());
+    }
+    written
 }
 
 /** Opens a fixed file beneath the authenticated checkout without following links. */
@@ -70,6 +225,120 @@ pub(crate) fn read_in_checkout(root: &Path, path: &str) -> io::Result<Vec<u8>> {
         return Err(invalid());
     }
     Ok(contents)
+}
+
+fn open_beneath(at: &OwnedFd, path: &str) -> io::Result<OwnedFd> {
+    Ok(openat2(
+        at,
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS,
+    )?)
+}
+
+/// Each regular file beneath a folder of the checkout, by its path from that folder, in order; never through a link,
+/// and never into a .git folder. More than a listing says is refused, not cut short.
+fn list_files(root: &Path, path: &str) -> io::Result<Vec<AgentListedFile>> {
+    checked_path(path)?;
+    let checkout = openat2(
+        CWD,
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+    let mut found = Vec::new();
+    walk(open_beneath(&checkout, path)?, "", 0, &mut found)?;
+    Ok(found)
+}
+
+fn walk(
+    folder: OwnedFd,
+    prefix: &str,
+    depth: usize,
+    found: &mut Vec<AgentListedFile>,
+) -> io::Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(invalid());
+    }
+    let mut names = Vec::new();
+    for entry in Dir::read_from(&folder)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        if matches!(name, "." | "..") || name.eq_ignore_ascii_case(".git") {
+            continue;
+        }
+        names.push((name.to_owned(), entry.file_type()));
+    }
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, kind) in names {
+        let path = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if checked_path(&path).is_err() {
+            continue;
+        }
+        let kind = match kind {
+            FileType::Unknown => FileType::from_raw_mode(
+                statat(&folder, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)?.st_mode,
+            ),
+            known => known,
+        };
+        match kind {
+            FileType::Directory => walk(open_beneath(&folder, &name)?, &path, depth + 1, found)?,
+            FileType::RegularFile => {
+                let stat = statat(&folder, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)?;
+                if found.len() == MAX_LISTED {
+                    return Err(io::Error::new(
+                        io::ErrorKind::FileTooLarge,
+                        "The folder holds too many files",
+                    ));
+                }
+                found.push(AgentListedFile {
+                    path,
+                    size: u32::try_from(stat.st_size).unwrap_or(u32::MAX),
+                });
+            }
+            // Links, and anything not a file, are left out.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn send_listing(
+    outgoing: Sender,
+    root: Option<PathBuf>,
+    request: AgentFileList,
+) -> io::Result<()> {
+    let file = request.file;
+    let listed = tokio::task::spawn_blocking(move || {
+        let root = root.ok_or_else(invalid)?;
+        list_files(&root, &request.relative_path)
+    })
+    .await
+    .map_err(io::Error::other)?;
+    send(
+        &outgoing,
+        WorkerMessage::FileListing(match listed {
+            Ok(files) => AgentFileListing {
+                file,
+                unavailable: false,
+                files,
+            },
+            Err(_) => AgentFileListing {
+                file,
+                unavailable: true,
+                files: Vec::new(),
+            },
+        }),
+    )
+    .await
 }
 
 pub(crate) async fn send_file(
@@ -128,6 +397,62 @@ pub(crate) async fn send_file(
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn writes_only_beneath_althar_and_never_through_links() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?.join("repo");
+        fs::create_dir(&root)?;
+        write_file(&root, ".althar/canvases/flow/index.html", b"<p>v1</p>")?;
+        write_file(&root, ".althar/canvases/flow/index.html", b"<p>v2</p>")?;
+        assert_eq!(
+            fs::read(root.join(".althar/canvases/flow/index.html"))?,
+            b"<p>v2</p>"
+        );
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside)?;
+        symlink(&outside, root.join(".althar/linked"))?;
+        for path in [
+            "src/app.ts",
+            ".althar/../src/app.ts",
+            ".althar/linked/escape.html",
+            ".git/config",
+            "/.althar/x",
+        ] {
+            assert!(write_file(&root, path, b"x").is_err(), "{path}");
+        }
+        assert!(fs::read_dir(&outside)?.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn lists_a_folders_files_and_never_follows_links() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?.join("set");
+        fs::create_dir(&root)?;
+        write_file(&root, ".althar/canvases/flow/index.html", b"<p>v1</p>")?;
+        write_file(&root, ".althar/canvases/flow/parts/style.css", b"p{}")?;
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside)?;
+        fs::write(outside.join("secret"), "s")?;
+        symlink(&outside, root.join(".althar/canvases/flow/linked"))?;
+        symlink(
+            outside.join("secret"),
+            root.join(".althar/canvases/flow/file-link"),
+        )?;
+        let listed = list_files(&root, ".althar/canvases/flow")?;
+        assert_eq!(
+            listed
+                .iter()
+                .map(|one| (one.path.as_str(), one.size))
+                .collect::<Vec<_>>(),
+            [("index.html", 9), ("parts/style.css", 3)]
+        );
+        assert!(list_files(&root, ".althar/canvases/flow/linked").is_err());
+        assert!(list_files(&root, "../outside").is_err());
+        assert!(list_files(&root, ".althar/canvases/missing").is_err());
+        Ok(())
+    }
 
     #[test]
     fn reads_untracked_outputs_and_never_follows_links_or_git_internals() -> io::Result<()> {

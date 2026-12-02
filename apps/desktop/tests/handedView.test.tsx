@@ -109,7 +109,7 @@ describe('what an agent hands back, on a task', () => {
     expect(client.readOutput).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: /Ran npm test/ }))
     expect(await screen.findByText(/refunds\/router/)).toBeTruthy()
-    expect(client.readOutput).toHaveBeenCalledWith('th1', expect.any(String))
+    expect(client.readOutput).toHaveBeenCalledWith({ threadId: 'th1', itemId: expect.any(String) })
     // What wasn't kept says so; its exit shows on the row, as a failure does.
     await user.click(screen.getByRole('button', { name: /Ran npm run lint/ }))
     expect(await screen.findByText(outputText.notKept)).toBeTruthy()
@@ -181,7 +181,7 @@ describe('what an agent hands back, on a task', () => {
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: /Working for / }))
     expect(await screen.findByText(/ready in 12 ms/)).toBeTruthy()
-    expect(client.readOutput).toHaveBeenCalledWith('th1', run.id)
+    expect(client.readOutput).toHaveBeenCalledWith({ threadId: 'th1', itemId: run.id })
     act(() => emit({ _tag: 'Output', threadId: 'th1', itemId: run.id, text: 'ready in 12 ms\nlistening on 4000\n', dropped: 0 }))
     expect(await screen.findByText(/listening on 4000/)).toBeTruthy()
   })
@@ -246,7 +246,7 @@ describe('what an agent hands back, on a task', () => {
     withServices(<Task />, client)
     const card = await screen.findByRole('article', { name: 'notes.md' })
     expect(await within(card).findByText(/Refunds share the partner budget/)).toBeTruthy()
-    expect(client.readDocument).toHaveBeenCalledWith('th1', '/w/meridian/docs/notes.md')
+    expect(client.readDocument).toHaveBeenCalledWith({ threadId: 'th1', path: '/w/meridian/docs/notes.md' })
     await user.click(within(card).getByRole('button', { name: 'Open in editor' }))
     expect(client.openInEditor).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/w/meridian/docs/notes.md' }))
     await user.click(within(card).getByRole('button', { name: 'Read in the panel' }))
@@ -263,13 +263,13 @@ describe('what an agent hands back, on a task', () => {
   const changedDocument = async (written: string, named: string, others: ReadonlyArray<string> = []) => {
     const user = userEvent.setup()
     const folder = named.slice(0, named.lastIndexOf('/'))
-    const readDocument = vi.fn(async (_threadId: string, path: string) => ({
+    const readDocument = vi.fn(async ({ path }: { path: string }) => ({
       path,
       body: '# Notes\n\nRefunds share the partner budget, see [the guide](guide.md).\n',
       bytes: 60,
       lines: 3,
     }))
-    const getFileDiff = vi.fn(async (_taskId: string, path: string) => ({
+    const getFileDiff = vi.fn(async ({ path }: { path: string }) => ({
       file: { path, from: null, status: 'modified' as const, add: 1, del: 1, binary: false, uncommitted: false },
       lines: [
         { kind: 'hunk' as const, text: '@@ -1,3 +1,3 @@' },
@@ -292,7 +292,7 @@ describe('what an agent hands back, on a task', () => {
       changed,
       since: null,
     })
-    const findCode = vi.fn(async (_threadId: string, messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }>) => ({
+    const findCode = vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }> }) => ({
       place: {
         kind: 'task' as const,
         repositories: [
@@ -322,7 +322,7 @@ describe('what an agent hands back, on a task', () => {
       readDocument,
       getFileDiff,
       findCode,
-      readCode: vi.fn(async (_threadId: string, path: string) => ({ path, text: '# The guide\n', from: 1, total: 1, cut: false })),
+      readCode: vi.fn(async ({ path }: { path: string }) => ({ path, text: '# The guide\n', from: 1, total: 1, cut: false })),
     })
     withServices(<Task />, client)
     const card = await screen.findByRole('article', { name: 'notes.md' })
@@ -336,7 +336,7 @@ describe('what an agent hands back, on a task', () => {
     // What the task changed in it, marked on the page.
     expect(await within(panel).findByRole('group', { name: 'Added' })).toBeTruthy()
     expect(within(panel).getByRole('group', { name: 'Removed' }).textContent).toContain('Refunds are paid by hand.')
-    expect(getFileDiff).toHaveBeenCalledWith('t1', 'docs/notes.md')
+    expect(getFileDiff).toHaveBeenCalledWith({ taskId: 't1', path: 'docs/notes.md' })
     // Source is a key away, and is what the task changed, as a diff; the page is another key.
     await user.keyboard('m')
     await waitFor(() =>
@@ -359,10 +359,10 @@ describe('what an agent hands back, on a task', () => {
     // The card is for a file in the second repository's worktree, so it shows the path whole.
     const { user, panel, getFileDiff, findCode } = await changedDocument('/w/web/docs/notes.md', 'web/docs/notes.md', ['web'])
     expect(await within(panel).findByRole('group', { name: 'Added' })).toBeTruthy()
-    expect(getFileDiff).toHaveBeenCalledWith('t1', 'web/docs/notes.md')
+    expect(getFileDiff).toHaveBeenCalledWith({ taskId: 't1', path: 'web/docs/notes.md' })
     await user.click(await within(panel).findByRole('button', { name: 'the guide' }))
     await screen.findByRole('complementary', { name: 'guide.md' })
-    expect(findCode.mock.calls.flatMap(([, messages]) => messages.flatMap((message) => message.names))).toContain('web/docs/guide.md')
+    expect(findCode.mock.calls.flatMap(([{ messages }]) => messages.flatMap((message) => message.names))).toContain('web/docs/guide.md')
   })
 
   it('reads a document by the whole path it was written at, in the card and the panel, and opens that one in the editor', async () => {
@@ -381,7 +381,7 @@ describe('what an agent hands back, on a task', () => {
         items.says('Done.'),
       ],
     })
-    const readDocument = vi.fn(async (_threadId: string, path: string) =>
+    const readDocument = vi.fn(async ({ path }: { path: string }) =>
       path === '/t/meridian/task/api/docs/notes.md'
         ? { path, body: '# The api’s notes\n', bytes: 18, lines: 1 }
         : { path, body: '# The web’s notes\n', bytes: 18, lines: 1 },
@@ -390,12 +390,12 @@ describe('what an agent hands back, on a task', () => {
     withServices(<Task />, client)
     const card = await screen.findByRole('article', { name: 'notes.md' })
     expect(await within(card).findByText('The api’s notes')).toBeTruthy()
-    expect(readDocument.mock.calls.map(([, path]) => path)).toEqual(['/t/meridian/task/api/docs/notes.md'])
+    expect(readDocument.mock.calls.map(([{ path }]) => path)).toEqual(['/t/meridian/task/api/docs/notes.md'])
     // The panel reads it by the same path, again as it opens.
     await user.click(within(card).getByRole('button', { name: 'Read in the panel' }))
     const panel = await screen.findByRole('complementary', { name: 'notes.md' })
     expect(within(panel).getByText('The api’s notes')).toBeTruthy()
-    expect(new Set(readDocument.mock.calls.map(([, path]) => path))).toEqual(new Set(['/t/meridian/task/api/docs/notes.md']))
+    expect(new Set(readDocument.mock.calls.map(([{ path }]) => path))).toEqual(new Set(['/t/meridian/task/api/docs/notes.md']))
     await user.click(within(panel).getByRole('button', { name: 'Open in editor' }))
     expect(client.openInEditor).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/t/meridian/task/api/docs/notes.md' }))
   })

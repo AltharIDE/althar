@@ -30,6 +30,7 @@ import {
   githubConnection,
   project,
   projectRules,
+  remoteConnection,
   repositories,
   runnables,
 } from './fixtures'
@@ -59,13 +60,13 @@ const windowAt = (path: string, overrides: Parameters<typeof fakeClient>[0] = {}
   let now: ReadonlyArray<ProjectSummary> = [project, halyard]
   const fake = fakeClient({
     listProjects: vi.fn(async () => ({ cursor: 3, projects: now })),
-    renameProject: vi.fn(async (projectId: string, name: string) => {
+    renameProject: vi.fn(async ({ projectId, name }: { projectId: string; name: string }) => {
       now = now.map((each) => (each.id === projectId ? { ...each, name } : each))
     }),
-    setProjectInk: vi.fn(async (projectId: string, ink: ProjectSummary['ink']) => {
+    setProjectInk: vi.fn(async ({ projectId, ink }: { projectId: string; ink: ProjectSummary['ink'] }) => {
       now = now.map((each) => (each.id === projectId ? { ...each, ink } : each))
     }),
-    removeProject: vi.fn(async (projectId: string) => {
+    removeProject: vi.fn(async ({ projectId }: { projectId: string }) => {
       now = now.filter((each) => each.id !== projectId)
     }),
     ...overrides,
@@ -361,7 +362,7 @@ describe('a project’s settings', () => {
     await userEvent.type(field, ' v2{Enter}')
     // It shows at once, before the runtime has said so.
     expect(screen.getByRole('heading', { level: 1, name: 'meridian v2' })).toBeTruthy()
-    await waitFor(() => expect(client.renameProject).toHaveBeenCalledWith('p1', 'meridian v2'))
+    await waitFor(() => expect(client.renameProject).toHaveBeenCalledWith({ projectId: 'p1', name: 'meridian v2' }))
     await waitFor(() => expect(tabNamed('meridian v2')).toBeTruthy())
     expect(field).toHaveProperty('value', 'meridian v2')
   })
@@ -376,7 +377,7 @@ describe('a project’s settings', () => {
     expect(general.getByRole('radio', { name: 'Clay, Halyard’s' })).toBeTruthy()
     await userEvent.click(general.getByRole('radio', { name: 'Rose' }))
     expect(inkOf('meridian')).toBe('rose')
-    await waitFor(() => expect(client.setProjectInk).toHaveBeenCalledWith('p1', 'rose'))
+    await waitFor(() => expect(client.setProjectInk).toHaveBeenCalledWith({ projectId: 'p1', ink: 'rose' }))
     // The projects are read again, so the tabs and the home draw it in its new ink too.
     await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
     expect(inkOf('meridian')).toBe('rose')
@@ -410,7 +411,7 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(client.setProjectRules).toHaveBeenCalledWith({ projectId: 'p1', resolveConflicts: true }))
     // On, every open task can be looked at now, rather than as each default branch moves.
     await userEvent.click(tasks.getByRole('button', { name: 'Look for conflicts now' }))
-    expect(client.lookForConflicts).toHaveBeenCalledWith('p1')
+    expect(client.lookForConflicts).toHaveBeenCalledWith({ projectId: 'p1' })
     expect(descriptionOf(conflicts)).toContain('Looking…')
     await userEvent.click(conflicts)
     await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', resolveConflicts: false }))
@@ -551,7 +552,7 @@ describe('a project’s settings', () => {
 
   it('lists the review bots its leads may hear, trusted first, each off until the person turns it on (code-hosts § Review and triage bots)', async () => {
     const { client } = windowAt('/projects/p1', {
-      getProjectRules: vi.fn(async (projectId: string) => ({
+      getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({
         ...projectRules,
         projectId,
         trustedBots: [{ login: 'coderabbitai[bot]', name: 'CodeRabbit' }],
@@ -588,7 +589,7 @@ describe('a project’s settings', () => {
 
   it('shows the repository files the rules allow, as kept', async () => {
     windowAt('/projects/p1', {
-      getProjectRules: vi.fn(async (projectId: string) => ({
+      getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({
         ...projectRules,
         projectId,
         repositoryFiles: { writeSkills: true, writeOpenSpec: false, pushProtected: true },
@@ -635,7 +636,7 @@ describe('a project’s settings', () => {
     let kept = notes
     const { client } = windowAt('/projects/p1', {
       getProjectNotes: vi.fn(async () => kept),
-      dropProjectNote: vi.fn(async (_projectId: string, noteId: string) => {
+      dropProjectNote: vi.fn(async ({ noteId }: { noteId: string }) => {
         kept = kept.filter((note) => note.id !== noteId)
       }),
     })
@@ -646,7 +647,7 @@ describe('a project’s settings', () => {
       expect.stringMatching(/^Issue drafts need an approval card, on every tracker\.Kept by the coordinator · /),
     ])
     await userEvent.click(sheet('Notes').getByRole('button', { name: 'Remove “Dependency setup runs outside the sandbox.”' }))
-    await waitFor(() => expect(client.dropProjectNote).toHaveBeenCalledWith('p1', 'note_2'))
+    await waitFor(() => expect(client.dropProjectNote).toHaveBeenCalledWith({ projectId: 'p1', noteId: 'note_2' }))
     await waitFor(() => expect(sheet('Notes').getAllByRole('listitem')).toHaveLength(1))
     expect(sheet('Notes').getByRole('button', { name: /^Remove “Issue drafts/ })).toBe(document.activeElement)
   })
@@ -657,7 +658,7 @@ describe('a project’s settings', () => {
     ]
     const { client } = windowAt('/projects/p1', {
       getProjectNotes: vi.fn(async () => kept),
-      editProjectNote: vi.fn(async (_projectId: string, noteId: string, body: string) => {
+      editProjectNote: vi.fn(async ({ noteId, body }: { noteId: string; body: string }) => {
         if (body.includes('Jira'))
           throw new ApiError({ reason: 'NoteRefused', message: 'A note is a sentence or two: at most 300 characters.' })
         kept = kept.map((note) => (note.id === noteId ? { ...note, body } : note))
@@ -669,7 +670,11 @@ describe('a project’s settings', () => {
     expect(field).toBe(document.activeElement)
     await userEvent.type(field, '{Backspace}, on Linear   only.{Enter}')
     await waitFor(() =>
-      expect(client.editProjectNote).toHaveBeenCalledWith('p1', 'note_1', 'Issue drafts need an approval card, on Linear only.'),
+      expect(client.editProjectNote).toHaveBeenCalledWith({
+        projectId: 'p1',
+        noteId: 'note_1',
+        body: 'Issue drafts need an approval card, on Linear only.',
+      }),
     )
     expect(await sheet('Notes').findByText('Issue drafts need an approval card, on Linear only.')).toBeTruthy()
     expect(sheet('Notes').getByRole('button', { name: /^Edit “Issue drafts/ })).toBe(document.activeElement)
@@ -699,6 +704,13 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(sheet('Notes').getAllByRole('listitem')).toHaveLength(1))
   })
 
+  it('offers no Remove on a home that keeps its projects’ removal to itself', async () => {
+    windowAt('/projects/p1', { connection: remoteConnection() })
+    await waitFor(() => expect(tabNamed('meridian')).toBeTruthy())
+    const side = await openSettings()
+    expect(side.queryByRole('button', { name: 'Remove from Althar…' })).toBeNull()
+  })
+
   it('removes the project from the foot of the side, after saying what happens, and goes home; its tab goes', async () => {
     const { client, router } = windowAt('/projects/p1')
     await waitFor(() => expect(tabNamed('meridian')).toBeTruthy())
@@ -708,7 +720,7 @@ describe('a project’s settings', () => {
     expect(dialog.getByText(/Its folders, worktrees and branches stay/)).toBeTruthy()
     expect(client.removeProject).not.toHaveBeenCalled()
     await userEvent.click(dialog.getByRole('button', { name: 'Remove project' }))
-    await waitFor(() => expect(client.removeProject).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(client.removeProject).toHaveBeenCalledWith({ projectId: 'p1' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
     expect(await screen.findByText('The home')).toBeTruthy()
     await waitFor(() => expect(tabNamed('meridian')).toBeNull())
@@ -905,10 +917,10 @@ describe('a project’s trackers, in its settings', () => {
     const { client } = windowAt('/projects/p1', {
       ...onLinear(althar, fnt),
       getProjectTracker: vi.fn(async () => bound),
-      setProjectTracker: vi.fn(async (_projectId: string, next: ProjectTracker | null) => {
+      setProjectTracker: vi.fn(async ({ tracker: next }: { tracker: ProjectTracker | null }) => {
         bound = next
       }),
-      listContainers: vi.fn(async (connectionId: string) =>
+      listContainers: vi.fn(async ({ connectionId }: { connectionId: string }) =>
         connectionId === 'conn_fnt' ? [{ id: 'team-f', key: 'FNT', name: 'Fintech' }] : [],
       ),
     })
@@ -921,21 +933,24 @@ describe('a project’s trackers, in its settings', () => {
 
     await userEvent.click(goTo)
     await userEvent.click(await screen.findByRole('option', { name: 'Linear · FNT' }))
-    expect(client.setProjectTracker).toHaveBeenCalledWith('p1', { connectionId: 'conn_fnt', container: null })
+    expect(client.setProjectTracker).toHaveBeenCalledWith({ projectId: 'p1', tracker: { connectionId: 'conn_fnt', container: null } })
     const team = await trackers.findByRole('combobox', { name: 'Team' })
     await waitFor(() => expect(team.hasAttribute('disabled')).toBe(false))
     await userEvent.click(team)
     await userEvent.click(await screen.findByRole('option', { name: 'FNT (Fintech)' }))
-    expect(client.setProjectTracker).toHaveBeenLastCalledWith('p1', {
-      connectionId: 'conn_fnt',
-      container: { id: 'team-f', name: 'Fintech' },
+    expect(client.setProjectTracker).toHaveBeenLastCalledWith({
+      projectId: 'p1',
+      tracker: {
+        connectionId: 'conn_fnt',
+        container: { id: 'team-f', name: 'Fintech' },
+      },
     })
     await waitFor(() => expect(team.textContent).toContain('FNT (Fintech)'))
 
     // Unbound again, it goes back to where its issues are.
     await userEvent.click(goTo)
     await userEvent.click(await screen.findByRole('option', { name: 'Where its issues are' }))
-    expect(client.setProjectTracker).toHaveBeenLastCalledWith('p1', null)
+    expect(client.setProjectTracker).toHaveBeenLastCalledWith({ projectId: 'p1', tracker: null })
   })
 
   it('says the workspace it is bound to was disconnected, rather than going back to where its issues are', async () => {
@@ -1150,7 +1165,7 @@ describe('what a project runs, in its settings', () => {
     ])
     list.getByRole('button', { name: 'Drag to move bun run dev' }).focus()
     await userEvent.keyboard('{ArrowDown}')
-    await waitFor(() => expect(client.orderRunnables).toHaveBeenCalledWith('p1', ['rnbl_storybook', 'rnbl_dev']))
+    await waitFor(() => expect(client.orderRunnables).toHaveBeenCalledWith({ projectId: 'p1', ids: ['rnbl_storybook', 'rnbl_dev'] }))
   })
 
   it('adds and changes one in the dialogs Run has, and comes back to the page', async () => {
@@ -1207,7 +1222,7 @@ describe('a project’s name and colour, as they are kept', () => {
     act(() => waiting[1]?.())
     await waitFor(() => expect(waiting).toHaveLength(3))
     expect(result.current.ink).toBe('rose')
-    expect(client.setProjectInk).toHaveBeenNthCalledWith(3, 'p1', 'rose')
+    expect(client.setProjectInk).toHaveBeenNthCalledWith(3, { projectId: 'p1', ink: 'rose' })
     // Done, it is the runtime's to say.
     act(() => waiting[2]?.())
     await waitFor(() => expect(result.current.ink).toBe('teal'))
@@ -1258,7 +1273,7 @@ const gitlabToo: Parameters<typeof fakeClient>[0] = {
       },
     ],
   })),
-  getConnectGuide: vi.fn(async (service: Service) => ({
+  getConnectGuide: vi.fn(async ({ service }: { service: Service }) => ({
     service,
     places: [],
     clis: [{ product: 'gitlab' as const, webUrl: 'https://gitlab.com', tool: 'glab' as const, account: 'you', scopes: ['api'] }],
@@ -1312,7 +1327,7 @@ describe('a project’s repositories, in its settings', () => {
 
     await userEvent.click(here.getByRole('button', { name: 'More for meridian-web' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /Leave out of meridian/ }))
-    await waitFor(() => expect(client.leaveOutRepository).toHaveBeenCalledWith('p1', 'repo_web'))
+    await waitFor(() => expect(client.leaveOutRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'repo_web' }))
   })
 
   it('shows a folder being added while it is read, and adds a dropped one too', async () => {
@@ -1337,7 +1352,7 @@ describe('a project’s repositories, in its settings', () => {
     expect(await screen.findByText('Reading…')).toBeTruthy()
     expect(screen.getByText('~/code/meridian-docs')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Add a folder' }).getAttribute('aria-busy')).toBe('true')
-    await waitFor(() => expect(client.addRepositories).toHaveBeenCalledWith('p1', 'grant_docs'))
+    await waitFor(() => expect(client.addRepositories).toHaveBeenCalledWith({ projectId: 'p1', grant: 'grant_docs' }))
     added()
     await waitFor(() => expect(screen.queryByText('Reading…')).toBeNull())
 
@@ -1345,7 +1360,7 @@ describe('a project’s repositories, in its settings', () => {
     const folder = new File([], 'meridian-docs')
     dropOn(region, folder)
     await waitFor(() => expect(host.grantDropped).toHaveBeenCalledWith(folder))
-    await waitFor(() => expect(client.addRepositories).toHaveBeenLastCalledWith('p1', 'grant_dropped'))
+    await waitFor(() => expect(client.addRepositories).toHaveBeenLastCalledWith({ projectId: 'p1', grant: 'grant_dropped' }))
     added()
   })
 
@@ -1362,7 +1377,7 @@ describe('a project’s repositories, in its settings', () => {
     const connect = screen.getByRole('button', { name: 'Connect GitLab' })
     await userEvent.click(connect)
     const dialog = within(await screen.findByRole('dialog', { name: 'GitLab' }))
-    expect(client.getConnectGuide).toHaveBeenCalledWith('gitlab')
+    expect(client.getConnectGuide).toHaveBeenCalledWith({ service: 'gitlab' })
     const ways = await dialog.findByRole('group', { name: 'Ways to connect GitLab' })
     expect(within(ways).getByRole('button', { name: /Use glab’s sign-in/ })).toBeTruthy()
     // A step in and back, then Escape at its ways closes it.
@@ -1382,7 +1397,7 @@ describe('a project’s repositories, in its settings', () => {
     const { client } = windowAt(
       '/projects/p1',
       {
-        readFolder: vi.fn(async (grant: string) => ({
+        readFolder: vi.fn(async ({ grant }: { grant: string }) => ({
           kind: 'repository' as const,
           name: grant,
           repositories: [{ path: `/Users/me/code/${grant}`, folder: null, name: grant, branch: 'main', remote: null }],
@@ -1403,7 +1418,7 @@ describe('a project’s repositories, in its settings', () => {
     expect(await screen.findByText('~/code/meridian-sdk')).toBeTruthy()
     await waitFor(() => expect(screen.queryByText('~/code/meridian-docs')).toBeNull())
     expect(screen.getByRole('button', { name: 'Add a folder' }).getAttribute('aria-busy')).toBe('true')
-    await waitFor(() => expect(client.addRepositories).toHaveBeenLastCalledWith('p1', 'meridian-sdk'))
+    await waitFor(() => expect(client.addRepositories).toHaveBeenLastCalledWith({ projectId: 'p1', grant: 'meridian-sdk' }))
     pending[1]?.()
     await waitFor(() => expect(screen.queryByText('Reading…')).toBeNull())
     expect(screen.getByRole('button', { name: 'Add a folder' }).getAttribute('aria-busy')).toBeNull()

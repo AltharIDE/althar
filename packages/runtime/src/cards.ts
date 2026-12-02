@@ -21,7 +21,7 @@ const cardOf = (taskId: string) =>
     const sql = yield* SqlClient.SqlClient
     const [card] = yield* sql<{ id: string; projectId: ProjectId; content: string }>`
       SELECT i.id, i.project_id, i.content FROM thread_items i JOIN threads t ON t.id = i.thread_id
-      WHERE t.kind = 'coordinator' AND i.kind = 'task' AND json_extract(i.content, '$.taskId') = ${taskId}`
+      WHERE t.kind = 'coordinator' AND i.kind = 'task' AND i.subject_id = ${taskId}`
     return card
   })
 

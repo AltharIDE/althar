@@ -1,33 +1,37 @@
 import { ConnectorFailed } from '@althar/connectors'
-import { type CheckoutWait, GalleryUpdate, type LimitCall, LimitChoice, type MessageSender, ShipRoute, WorksIn } from '@althar/contracts'
+import { type CheckoutWait, GalleryUpdate, type LimitCall, LimitChoice, type MessageSender, type ShipRoute } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, type Crypto, Deferred, Duration, Effect, Option, Schema } from 'effect'
+import { Cause, type Deferred, Duration, Effect, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
+import type { Accounts } from './Accounts'
 import type { Artifacts } from './Artifacts'
-import { Busy, type Order } from './Busy'
-import { Changes, type Published } from './Changes'
-import { Agents, RuntimeConfig } from './Config'
-import { Connections } from './Connections'
-import { Connectivity } from './Connectivity'
+import type { Busy, Order } from './Busy'
+import type { Published } from './changeRecords'
+import type { Changes } from './Changes'
+import type { Agents, RuntimeConfig } from './Config'
+import type { Connections } from './Connections'
+import type { Connectivity } from './Connectivity'
 import { GitFailed, PushRefused } from './errors'
 import { EvidenceGiven, PictureGiven } from './evidence'
+import type { FollowUps } from './FollowUps'
 import { treeOf } from './git'
-import { Instance } from './Instance'
-import { Issues } from './Issues'
-import { LeftBehind } from './LeftBehind'
-import { Limits } from './Limits'
-import { Live } from './Live'
+import type { Instance } from './Instance'
+import type { Issues } from './Issues'
+import type { LeftBehind } from './LeftBehind'
+import type { Limits } from './Limits'
+import type { Live } from './Live'
 import type { CheckoutConsent } from './local'
-import { MergeReviews } from './MergeReviews'
-import { AutoModels } from './modelMoves'
-import { Policies } from './Policies'
-import { Questions } from './Questions'
-import { Sessions } from './Sessions'
-import { Setups } from './Setups'
-import { ShipBranchMove } from './shipBranchMove'
+import type { MergeReviews } from './MergeReviews'
+import type { AutoModels } from './modelMoves'
+import type { PlanStep } from './planParameters'
+import type { Policies } from './Policies'
+import type { Questions } from './Questions'
+import type { Sessions } from './Sessions'
+import type { Setups } from './Setups'
 import type { Tried } from './stallWatch'
-import { ToolRefused, ToolServer } from './ToolServer'
+import type { ToolServer } from './ToolServer'
 
 /*
  * A task's run (docs/architecture/05; docs/plans/mvp.md, "The plan"): its
@@ -60,6 +64,10 @@ export const CONTINUING = "Your last turn stopped at the agent's own limit on a 
 export const RECONNECTED =
   "Your last turn stopped because the connection to your model's service failed. It's back: carry on from where you were."
 
+/** What it is told, as quietly, when its turn is sent again once what stopped it on this computer is gone (DEV-285). */
+export const CAUSE_GONE =
+  "Your last turn stopped for a problem on this computer, not your model's service. It's put right now: carry on from where you were."
+
 /** A pause before a step tries its service again, as a thread says it. */
 export const pauseWords = (pause: Duration.Duration) => {
   const seconds = Math.round(Duration.toSeconds(pause))
@@ -87,17 +95,6 @@ export const blankAgain = (step: StuckInfo['step'], round: boolean) =>
       ? 'Your last turn ended before you could do anything. Carry on with what you were last asked.'
       : "Your last turn ended before you could do anything. Carry on with the task from where it stands. When it's done, call Althar's finish_step tool with your summary. If it waits on the person, call wait_for_person with your question and end your turn."
 
-export const PlanStep = Schema.Struct({
-  key: Schema.Literals(['implement', 'review']),
-  agentId: Schema.String,
-  model: Schema.NullOr(Schema.String),
-  /** How hard its agent thinks; the agent's own default without one. */
-  effort: Schema.optional(Schema.NullOr(Schema.String)),
-  skipped: Schema.Boolean,
-})
-
-export type PlanStep = typeof PlanStep.Type
-
 /**
  * What changing a team changed: its lead, and its review (null with none), and when each takes effect: a reviewer from a review
  * round under way's next round, or, once a review of it ran to its end or it merged, from what ships next.
@@ -109,146 +106,6 @@ export interface TeamChanged {
 
 /** When a task's reviewer changes: at once, from the next round of a review under way, or from what ships next. */
 export type ReviewerChange = 'now' | 'next_round' | 'next_ship'
-
-/** How a task ends, as its parts say it: `here`, nothing leaving this computer until it ships; else as `TaskEnd`. */
-export type TaskEnding = 'here' | TaskEnd
-
-/** How a plan's parameters end, as `TaskEnding` says it: null where they say nothing, which the project's rule settles. */
-export const endingOf = (parameters: { readonly end?: TaskEnd | null | undefined; readonly here?: boolean | undefined }) =>
-  parameters.end != null ? parameters.end : parameters.here === true ? ('here' as const) : null
-
-/**
- * What a task does when its steps are done (the kit's "When the work is
- * done"): open a draft pull request, open one for review, or push its branch
- * only. Null where nothing reaches the repository's host: the task ends ready
- * on its branch.
- */
-export const TaskEnd = Schema.Literals(['draft', 'ready', 'none'])
-
-export type TaskEnd = typeof TaskEnd.Type
-
-/** What a plan holds: its steps, why the lead was chosen, and what happens when the work is done. */
-export const PlanParameters = Schema.Struct({
-  steps: Schema.Array(PlanStep),
-  reason: Schema.NullOr(Schema.String),
-  end: Schema.optional(Schema.NullOr(TaskEnd)),
-  /** Its ending was the person's choice (or a preset of theirs with one), not the project's setting taken as it stood. */
-  endChosen: Schema.optional(Schema.Boolean),
-  /**
-   * Nothing of it leaves this Mac when it is done, whatever the project's
-   * host: a task the coordinator starts at once (`start_task`), which it told
-   * the person so. Without it, a plan with no end opens its pull request once
-   * its host is connected.
-   */
-  here: Schema.optional(Schema.Boolean),
-  /**
-   * An aside the person started (`StartTask` with `chat`, docs/decisions/tasks.md, "Asides"): its first step ends with its
-   * lead's turn, its reply the answer, as a turn after a plan does, and the coordinator hears nothing of it. Not once it is
-   * work: its lead changed the repository and it left Scratch for the board.
-   */
-  aside: Schema.optional(Schema.Boolean),
-  /**
-   * A round of work's run only: it ends as its plan's run does, publishing
-   * as its ending says, where a round never publishes by itself (ADR-034).
-   * The round under way as its quick task was made a change
-   * (make_it_a_change), which the person asked to end in a pull request.
-   */
-  publishes: Schema.optional(Schema.Boolean),
-  /**
-   * A Ship's run only (a task is a conversation plus parts, "A tweak waits
-   * for Ship"): the person shipped what waited on the task's branch. It has
-   * no Implement step: its review, where the plan has one before it ships,
-   * reads only what came after `from`, each worktree's head as the last
-   * review read it, by path; then its ending sends the commits up, past the
-   * hold. Absent from every other run, so a store written before reads the
-   * same.
-   */
-  ships: Schema.optional(
-    Schema.Struct({
-      from: Schema.Record(Schema.String, Schema.String),
-      /** Explicit Open draft PR applies to this Ship only, including later groups, without changing the task's ending. */
-      openDraft: Schema.optional(Schema.Boolean),
-      /** The accepted committed boundary, persisted before publication, by workspace. Later work waits for another Ship. */
-      heads: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-      /** The immutable copy the latest review reads, until its tree is resolved to an actual committed boundary. */
-      snapshots: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-      /** An unfinished branch move is reconciled before retrying publication; the original branch always keeps its work. */
-      rebranching: Schema.optional(Schema.Record(Schema.String, ShipBranchMove)),
-      /**
-       * Review and merge (a task is a conversation plus parts, "Merge, with commits not shipped"): once what waited is up, its
-       * pull requests merge, unless the lead set a finding of its review aside, which brings the task back to the person
-       * first. Absent from a plain Ship. Kept for a Ship admitted before routes: one admitted since says it with `route`.
-       */
-      merges: Schema.optional(Schema.Boolean),
-      /**
-       * Its route, as the person chose it or the task's own (`TaskView.shipRoute`), as changed since (RouteShip): whether its
-       * review runs (off, its review steps are skipped from the start), and how far it goes: `push`, a new pull request a
-       * draft and a draft left one; `ready`, a new one ready and an open draft marked ready; `merge`, as ready, then merged
-       * once the checks its target requires pass. Absent from a Ship admitted before routes, which goes as it always did.
-       */
-      route: Schema.optional(ShipRoute),
-      /**
-       * The stop past its push it has reached, for its card and for RouteShip: marking ready, then merging (or waiting to,
-       * on its required checks). Absent before, while it reviews or pushes.
-       */
-      at: Schema.optional(Schema.Literals(['ready', 'merge'])),
-      /**
-       * The change this Ship sends, by workspace, where its task has several (a task is a conversation plus parts, "Each
-       * change ships and is followed on its own"): its review reads it alone, and only it goes up. Absent where the task has
-       * one, which ships whole as before.
-       */
-      only: Schema.optional(Schema.Array(Schema.String)),
-      /**
-       * The changes that ship after it, each in a Ship of its own with its own review, in order: the bottom of a stack first.
-       * Each is its workspaces' ids, joined by commas: a change in several repositories ships as one.
-       */
-      next: Schema.optional(Schema.Array(Schema.String)),
-      /**
-       * A review added after the work went up (a skipped review can be added back until merge): the run only reviews what is
-       * on the branch now, from the last review or, with none, from where the task started, and sends nothing: the commits
-       * are up already.
-       */
-      reviewOnly: Schema.optional(Schema.Boolean),
-      /**
-       * Its task came to stay here while it shipped (its ending changed to here, as a change made a chat): nothing goes up,
-       * nothing merges, and what waited still waits for the next Ship. Absent from every other Ship.
-       */
-      stays: Schema.optional(Schema.Boolean),
-    }),
-  ),
-  /** A small change starts without a countdown; its size never determines when its reviewer reads it. */
-  smallChange: Schema.optional(Schema.Boolean),
-  /** The preset it was planned from, by name: its card names it while its parts still have that preset's shape. */
-  preset: Schema.optional(Schema.String),
-  /** Explicitly chosen after-merge timing. Kept for older configured tasks; size no longer sets it. */
-  reviewAfterMerge: Schema.optional(Schema.Boolean),
-  /**
-   * A review of someone else's pull request (`review_pull_request`): its one
-   * step is the review's lead, which reads a read-only copy, so only an
-   * agent its session holds to reading may take it. It has no run: started,
-   * its lead starts in the task's thread (Reviews.lead).
-   */
-  reads: Schema.optional(Schema.Boolean),
-  /**
-   * Where it works (ADR-091): a worktree of its own, or Local, in its
-   * repositories' own checkouts here, taken as its first step begins. A
-   * worktree without it, as before.
-   */
-  worksIn: Schema.optional(WorksIn),
-  /** Why it works there, in the coordinator's words, where that isn't the project's default. */
-  worksInWhy: Schema.optional(Schema.NullOr(Schema.String)),
-  /**
-   * When its lead was last changed after its steps began (`changeTeam`): who leads it is the plan's from then, until a session
-   * of the lead starts after, as the thread's lead reads.
-   */
-  leadChanged: Schema.optional(Schema.String),
-})
-
-export type PlanParameters = typeof PlanParameters.Type
-
-/** How far a Ship's route goes, as its run keeps it: a Ship admitted before routes says merging alone, and nothing else. */
-export const farOf = (ships: PlanParameters['ships']): ShipRoute['far'] | undefined =>
-  ships?.route?.far ?? (ships?.merges === true ? 'merge' : undefined)
 
 /** A Ship's merge, not sent: its route goes no further than ready now, or the Ship is over (`stillMerges`). */
 export class NotMergingNow extends Schema.TaggedError<NotMergingNow>()('NotMergingNow', {}) {}
@@ -269,6 +126,11 @@ export interface ShipOptions {
   readonly openDraft?: boolean | undefined
   /** A fresh press may take the committed work of a stopped run, without resuming its Implement. */
   readonly acceptStopped?: boolean | undefined
+  /**
+   * Whether it is still wanted, asked in the write that admits it: a Ship kept for after its lead's turn is let go by the
+   * person's Stop, which is either before it (nothing admitted) or after (the run it admitted stops with the task).
+   */
+  readonly wanted?: Effect.Effect<boolean> | undefined
 }
 
 /** What a Ship that went up says as it ends: its step's result, unless that was said already (`sayResult` false). */
@@ -342,6 +204,17 @@ export const SHIPPED_LISTED = 12
 /** How long a Ship its lead asked for in its turn waits for that turn, and what it left at work, to end, at most. */
 export const AFTER_TURN_WAIT = Duration.minutes(30)
 
+/**
+ * How long a Ship its lead asked for in its turn is kept, once that turn is over, while the task is still at work (its
+ * plan's run going on, a review reading, a turn Althar sent after it): it ships as soon as nothing is, within this.
+ */
+export const KEPT_SHIP_WAIT = Duration.hours(12)
+
+/** How often a kept Ship looks again whether the task is still at work: soon at first, then less often, up to the most. */
+export const KEPT_SHIP_FIRST = Duration.millis(250)
+
+export const KEPT_SHIP_MOST = Duration.seconds(5)
+
 /** A finding's title as kept: on one line, trimmed, null where the reviewer gave none. */
 export const titleOf = (title: string | null | undefined): string | null => {
   const line = (title ?? '').replace(/\s+/g, ' ').trim()
@@ -384,18 +257,18 @@ export const Hold = Schema.Struct({
   tries: Schema.optional(Schema.Int),
   service: Schema.optional(Schema.String),
   failure: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Held for a local cause another task of the project stopped for (DEV-285), rather than the connection: the cause in
+   * words, the key it is known by, and the path in the way. It goes on once the cause is gone, or the other task's call
+   * is answered.
+   */
+  local: Schema.optional(Schema.Struct({ words: Schema.String, key: Schema.String, path: Schema.optional(Schema.String) })),
 })
 
 /** Why a step held for a usage limit waits: its project waits for resets, nothing else was free to move it to, or the person said to. */
 export type HoldWhy = NonNullable<typeof Hold.Type.why>
 
 export const decodeHold = Schema.decodeUnknownEffect(Schema.fromJsonString(Hold))
-
-/** Reads a tool's input, or refuses it with what was wrong, for the agent to try again. */
-export const read = <A>(schema: Schema.Codec<A, unknown>, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(
-    Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-  )
 
 /** What the worktree holds now: whether settling changed anything. */
 export const digestOf = (worktree: string) => treeOf(worktree).pipe(Effect.orElseSucceed(() => ''))
@@ -458,9 +331,10 @@ export type Store =
   | Instance
   | Sessions
   | ToolServer
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Ledger
   | Live
+  | FollowUps
   | Changes
   | Issues
   | Limits
@@ -476,6 +350,7 @@ export type Store =
   | MergeReviews
   | Setups
   | Connections
+  | Accounts
 
 /**
  * Whether a publish step's failure may pass if tried again (DEV-173): the
@@ -521,6 +396,10 @@ export type StuckWhy =
   | 'not_installed'
   /** The lead stopped to wait for the person's answer, which starts it again. */
   | 'waiting_on_person'
+  /** Its agent can't start for a reason on this computer (DEV-285): retrying can't help; the coordinator can fix it. */
+  | 'local_cause'
+  /** The code host refused the push that opens the pull request, for its sign-in: changing that sign-in, then trying again. */
+  | 'push_refused'
 
 /** What a stuck step's call says: the step, why, what went wrong in words, who was on it, the round, and the findings still open. */
 export interface StuckInfo {
@@ -541,6 +420,11 @@ export interface StuckInfo {
   /** The model the step last ran on, where it had a session (the one that failed, so handing on can leave it out), and for a sign-in refused, the provider within the agent whose sign-in it was (`opencode-go`). */
   readonly model?: string
   readonly provider?: string
+  /**
+   * For a local cause (DEV-285): the path in the way, where there is one; the key the same cause is known by on another
+   * task of the project; and when the coordinator was asked to fix it.
+   */
+  readonly cause?: { readonly key: string; readonly path?: string; readonly askedAt?: string }
 }
 
 /**

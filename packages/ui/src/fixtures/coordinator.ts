@@ -4,7 +4,6 @@
  */
 import type { IssueRefProps } from '../coordinator/Issue/Issue'
 import type { LaunchStep } from '../coordinator/TaskLaunch/TaskLaunch'
-import type { LeadOption } from '../thread/LeadPick/LeadPick'
 import { Brand } from '../foundations/brands/brands'
 import { IssuePriority, IssueStatus, TaskStatus } from '../foundations/vocabulary'
 import { CODEX, GEMINI_PRO, OPUS, SONNET } from './models'
@@ -24,17 +23,17 @@ export const MER_231 = {
 export const FROM_231: IssueRefProps = { mark: Brand.Linear, id: 'MER-231', linear: true }
 
 export const PLAN_432: LaunchStep[] = [
-  { id: 'impl', label: 'Implement', agents: [OPUS], fixed: 'the lead' },
-  { id: 'dry', label: 'Dry run on a copy', agents: [CODEX], optional: true },
-  { id: 'review', label: 'Review', agents: [SONNET, GEMINI_PRO], optional: true },
-  { id: 'sec', label: 'Security review', agents: [SONNET], fixed: 'Meridian’s rule' },
+  { id: 'impl', label: 'Implement', agents: [OPUS], fixed: 'the lead', defaultEffort: 'High' },
+  { id: 'dry', label: 'Dry run on a copy', agents: [CODEX], optional: true, defaultEffort: 'High' },
+  { id: 'review', label: 'Review', agents: [SONNET, GEMINI_PRO], optional: true, defaultEffort: 'High' },
+  { id: 'sec', label: 'Security review', agents: [SONNET], fixed: 'Meridian’s rule', defaultEffort: 'High' },
 ]
 
 /** Claude Code is out, so Codex leads, and Security review waits for the reset. */
 export const PLAN_433: LaunchStep[] = [
-  { id: 'impl', label: 'Implement', agents: [CODEX], fixed: 'the lead' },
-  { id: 'review', label: 'Review', agents: [GEMINI_PRO], optional: true },
-  { id: 'sec', label: 'Security review', agents: [SONNET], fixed: 'Meridian’s rule', waits: true },
+  { id: 'impl', label: 'Implement', agents: [CODEX], fixed: 'the lead', defaultEffort: 'High' },
+  { id: 'review', label: 'Review', agents: [GEMINI_PRO], optional: true, defaultEffort: 'High' },
+  { id: 'sec', label: 'Security review', agents: [SONNET], fixed: 'Meridian’s rule', waits: true, defaultEffort: 'High' },
 ]
 
 export const T432 = {
@@ -97,7 +96,7 @@ export const STAGES = [
     detail: 'to run a command on staging',
     now: 'Security review · a command that reaches staging',
     started: 'started 11:02',
-    label: 'Waiting on you',
+    label: 'Needs you',
   },
   {
     status: TaskStatus.Done,
@@ -111,18 +110,6 @@ export const STAGES = [
     pr: 'Draft PR 1191',
   },
 ] as const
-
-/** Who could lead task 432, and why the coordinator picked Opus. */
-export const LEAD_OPTIONS: LeadOption[] = [
-  { model: OPUS, note: 'Recommended · led 8 tasks on Meridian, 7 merged after one review round' },
-  { model: CODEX, note: 'Codex · 38% of this week used · led 3 tasks on Meridian' },
-  { model: GEMINI_PRO, note: 'API key, about $1.90 for a task this size · no tasks on Meridian yet' },
-]
-export const LEAD_REASONS = [
-  'The task changes src/refunds, which Meridian’s rules mark as money handling',
-  'Opus led 8 of the last 10 tasks in src/refunds; 7 merged after one review round',
-  'Claude Code has 60% of this week left; tasks this size used about 9%',
-]
 
 /** Issues the coordinator drafted on the person's trackers, before they file them. */
 export const DRAFT_LINEAR = {

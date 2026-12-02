@@ -1,6 +1,6 @@
 import { configureNetwork, disableNetwork } from './network'
 import { issuePairing, listConnectionDevices, revokeConnectionDevice } from './pairing'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { Cause, Effect, Option } from 'effect'
 
@@ -39,7 +39,14 @@ export interface HostIO extends ServiceCommands {
   readonly releaseSigningKey?: string | undefined
   /** The native worker binary a release carries, as the release workflow built it. */
   readonly workerBinary?: string | undefined
+  /** What the worker's sandbox needs beside Codex's package, built for the release (bundle.ts `workerTools`). */
+  readonly workerTools?: string | undefined
   readonly updates?: ControllerDependencies & SetupDependencies
+  /**
+   * What the account's login shell sets, read as the home starts serving, for its agents and the MCP servers they start
+   * (`loginEnvironment.ts`): main.ts reads it; a test's home runs with its own environment.
+   */
+  readonly login?: Effect.Effect<Readonly<Record<string, string>>>
 }
 
 /** Only the host keeps these service capabilities. They are not agent environment variables. */
@@ -57,6 +64,12 @@ export const clearServiceEnvironment = (env: NodeJS.ProcessEnv) => {
     delete env[key]
   return { notifySocket }
 }
+
+/**
+ * What the packaged host starts its runtime with (main.ts): a release, which logs a move a lifecycle forbids and makes
+ * it, never refusing it, whatever the environment says. Its tests start theirs without, and refuse one.
+ */
+export const packaged: HostDependencies = { release: true }
 
 export const runCommand = (options: HostOptions, io: HostIO, dependencies: HostDependencies = {}) =>
   Effect.gen(function* () {
@@ -211,13 +224,23 @@ ${readable}`,
               node: io.node,
               version: HOST_VERSION,
               ...(io.workerBinary === undefined || io.workerBinary === '' ? {} : { worker: io.workerBinary }),
+              ...(io.workerTools === undefined || io.workerTools === '' ? {} : { workerTools: io.workerTools }),
+              // With a worker to carry, its own release too, from the build beside this one (vite.worker.config.ts).
+              ...(io.workerBinary === undefined || io.workerBinary === ''
+                ? {}
+                : { workerEntry: join(dirname(io.entry), 'worker', 'althar-worker.js') }),
             },
             signingKey: io.releaseSigningKey,
             ...(io.updates?.assemble === undefined ? {} : { assemble: io.updates.assemble }),
             ...(io.updates?.execute === undefined ? {} : { execute: io.updates.execute }),
           }),
         )
-        return yield* out(result, `Signed host release assembled: ${result.archive}`)
+        return yield* out(
+          result,
+          result.worker === undefined
+            ? `Signed host release assembled: ${result.archive}`
+            : `Signed host and worker releases assembled: ${result.archive}, ${result.worker.archive}`,
+        )
       }
       case 'setup':
         return yield* update(() => setupHome(options, io, io.out, dependencies))
@@ -359,6 +382,8 @@ ${readable}`,
         )
       }
       case 'serve': {
+        // The home's agents run with what a terminal on it has, not the unit's bare PATH (loginEnvironment.ts).
+        if (io.login !== undefined) Object.assign(process.env, yield* io.login)
         let hostDependencies = dependencies
         if (options.installation !== undefined) {
           const installation = yield* update(() => assertManagedProgram(options.installation ?? '', io.entry, releaseInfo(), 'serve'))

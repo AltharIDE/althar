@@ -8,9 +8,10 @@ import { app, BrowserWindow, dialog, type WebContents } from 'electron'
 import { CANVAS_LIMITS, canvasAddress, type CanvasDownload, type CanvasDownloaded, type CanvasFile, canvasKindOf } from '@althar/contracts'
 import { artifactPath, isDigest } from '@althar/runtime/artifacts'
 
+import { BOARD_SCALES, type BoardFormat, boardFileName, boardFormats, drawsAt, sized } from '../../overlay/boardDownload'
 import { BOARD_PRINT, boardOutputs, reserveFolder, safeName, safeStoredPath, storedBoards } from './downloadFiles'
 import { fileIn, manifestAt } from './serve'
-import { canvasNavigation, type Canvases } from './views'
+import { canvasNavigation, type CanvasTarget, type Canvases } from './views'
 
 const PAGE_WIDTH = 1440
 const PAGE_HEIGHT = 900
@@ -100,9 +101,11 @@ const viewport = async (contents: WebContents, width: number, height: number, sc
   await cdp(contents, 'Emulation.setScrollbarsHidden', { hidden: true })
 }
 
-const screenshot = async (contents: WebContents, width: number, height: number) => {
+/** The view's top left, `width` by `height` of its pixels: at its device scale, so twice or three times them in the file. */
+const screenshot = async (contents: WebContents, width: number, height: number, format: 'png' | 'jpeg' = 'png') => {
   const shot = await cdp<{ data: string }>(contents, 'Page.captureScreenshot', {
-    format: 'png',
+    format,
+    ...(format === 'jpeg' ? { quality: 92 } : {}),
     captureBeyondViewport: true,
     fromSurface: true,
     clip: { x: 0, y: 0, width, height, scale: 1 },
@@ -179,7 +182,7 @@ const loadPage = async (contents: WebContents, address: string, boards = 0) => {
 
 const draw = async <T>(
   canvases: Pick<Canvases, 'serveDownload'>,
-  request: CanvasDownload,
+  request: CanvasTarget,
   render: (contents: WebContents) => Promise<T>,
   transparent = false,
 ): Promise<T> => {
@@ -330,5 +333,66 @@ export const downloadCanvas =
       })
     } catch (error) {
       return { kind: 'failed', why: error instanceof DownloadProblem ? error.message : 'Couldn’t download this canvas.' }
+    }
+  }
+
+/** One board of a canvas of boards to download, by its page's place and its own, as a format at a scale. */
+export interface BoardDownload extends CanvasTarget {
+  readonly page: number
+  readonly board: number
+  readonly format: BoardFormat
+  readonly scale: number
+}
+
+/**
+ * One board on its own, from the button on it (src/overlay/boardDownload.ts): named by the board, drawn as the whole
+ * canvas's boards are, from the same page of them, at exactly the pixels asked for. A PNG or a JPG at its own size or
+ * two or three times it; a PDF a page at its own size; an SVG board's own file, as it is.
+ */
+export const downloadBoard =
+  (root: string, canvases: Pick<Canvases, 'serveDownload'>) =>
+  async (window: BrowserWindow, request: BoardDownload): Promise<CanvasDownloaded> => {
+    try {
+      const manifest = await manifestAt(root, request.manifest)
+      if (manifest === null) throw new DownloadProblem('Couldn’t find this version of the canvas.')
+      const boards = await storedBoards(root, manifest)
+      if (boards === null) throw new DownloadProblem('Couldn’t read the boards in this canvas.')
+      const board = boards.pages[request.page]?.boards[request.board]
+      if (board === undefined) throw new DownloadProblem('That board isn’t in this version.')
+      const { format, scale } = request
+      if (!boardFormats(board.file).includes(format)) throw new DownloadProblem('This board can’t be downloaded in that format.')
+      if (sized(format) ? !(BOARD_SCALES as ReadonlyArray<number>).includes(scale) : scale !== 1)
+        throw new DownloadProblem('This board can’t be drawn at that size.')
+      if (!drawsAt(board, scale)) throw new DownloadProblem('This board is too large to draw at that size.')
+      const name = boardFileName(board.name, format, scale)
+      // Its place among every board of the canvas, as the page of them numbers it.
+      const index = boards.pages.slice(0, request.page).reduce((n, page) => n + page.boards.length, 0) + request.board
+      const print = `${canvasAddress(request.canvasId, request.version, BOARD_PRINT)}?board=${index}`
+
+      if (format === 'svg') {
+        const file = manifest.files.find(({ path }) => path === board.file)
+        if (file === undefined) throw new DownloadProblem('The board’s file is missing.')
+        const source = localFile(root, file)
+        return await saveAs(window, name, 'svg', (path) => copyFile(source, path))
+      }
+      if (format === 'pdf') {
+        return await saveAs(window, name, 'pdf', async (path) => {
+          const bytes = await draw(canvases, request, async (contents) => {
+            await loadPage(contents, print, 1)
+            return contents.printToPDF({ ...DRAWN_PDF, margins: { top: 0, left: 0, bottom: 0, right: 0 } })
+          })
+          await writeFile(path, bytes)
+        })
+      }
+      return await saveAs(window, name, format, async (path) => {
+        const bytes = await draw(canvases, request, async (contents) => {
+          await viewport(contents, board.width, board.height, scale)
+          await loadPage(contents, print, 1)
+          return screenshot(contents, board.width, board.height, format === 'jpg' ? 'jpeg' : 'png')
+        })
+        await writeFile(path, bytes)
+      })
+    } catch (error) {
+      return { kind: 'failed', why: error instanceof DownloadProblem ? error.message : 'Couldn’t download this board.' }
     }
   }

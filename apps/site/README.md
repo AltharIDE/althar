@@ -2,7 +2,7 @@
 
 The site for Althar. A Vite+ React app, styled with CSS Modules, using `@althar/ui` for the product's own marks, logo, tokens and cards.
 
-The page at `/` is for developers who code with agents today: one app for the coding agents they already pay for, a coordinator that hands out the work, and tasks that review and fix themselves. It doesn't pitch project knowledge or talk like an enterprise. `/shifts` is the running list of what changed under those developers (new models, limits, owners and terms), each entry dated and sourced. `/thesis` is `THESIS.md`, set for reading. `/wallpaper` offers Aurora, the light the app opens in, as a wallpaper. `/enterprise` keeps the earlier page (the building site in 3D) for the later company version; nothing links to it.
+The page at `/` is for developers who code with agents today: one app for the coding agents they already pay for, a coordinator that hands out the work, and tasks that review and fix themselves. It doesn't pitch project knowledge or talk like an enterprise. `/shifts` is the running list of what changed under those developers (new models, limits, owners and terms), each entry dated and sourced. `/thesis` is `THESIS.md`, set for reading. `/wallpaper` offers Aurora, the light the app opens in, as a wallpaper. `/docs` is the docs, a page at a time, each at its own address: installing Althar at `/docs`, and the agents Althar runs at `/docs/agents`. `/enterprise` keeps the earlier page (the building site in 3D) for the later company version; nothing links to it.
 
 Every page is prerendered: it reads before any JavaScript runs, and crawlers that run none (most AI ones) see its words. Then the browser hydrates it. The copy will change.
 
@@ -27,13 +27,13 @@ From the repository root, run `bun install`. Then run these from `apps/site`:
 
 `dist/` is static. Each page is its own HTML file, rendered with its words: `index.html` for the developer page, then `shifts.html`, `thesis.html`, `wallpaper.html`, `docs.html` and `enterprise.html`. Cloudflare serves each at its path with no trailing slash (`/shifts`), and redirects `/shifts/` and `/shifts.html` there. `404.html` is served, with a 404, for any address that isn't a page or a file. Beside them are the wallpapers' files in `wallpaper/`, and `assets/`.
 
-Each page's HTML carries its own title, description, canonical address, link-preview tags and structured data (schema.org JSON-LD), from `src/content/pages.ts` and `src/lib/structured.ts`. `/docs` (a placeholder) and `/enterprise` are marked `noindex` and left out of the sitemap and `llms.txt`. The enterprise page is a 3D scene, so it isn't prerendered; it opens in the browser as before.
+Each page's HTML carries its own title, description, canonical address, link-preview tags and structured data (schema.org JSON-LD), from `src/content/pages.ts` and `src/lib/structured.ts`. `/pair` and `/enterprise` are marked `noindex` and left out of the sitemap and `llms.txt`. The enterprise page is a 3D scene, so it isn't prerendered; it opens in the browser as before.
 
 For crawlers, the build also writes:
 
 - `robots.txt`: every crawler may read everything, search engines and AI crawlers alike, for search, for answers and for training (`Content-Signal: search=yes, ai-input=yes, ai-train=yes`). It points at the sitemap and `llms.txt`.
 - `sitemap.xml`: the pages kept in search.
-- `llms.txt`: what Althar is, the pages, and where the docs are (the README for now), for AI assistants.
+- `llms.txt`: what Althar is, the pages, and where the docs are (`/docs`, and the README for what they don't cover yet), for AI assistants.
 - `shifts.md` and `thesis.md`: the shifts as a list with their sources, and `THESIS.md` as it is.
 
 Addresses are absolute, on `https://althar.ai` (`SITE` in `src/content/facts.ts`). `SITE_URL`, set as a build variable, serves the site from another origin, such as a staging domain.
@@ -57,6 +57,7 @@ From a machine logged in with `bunx wrangler login`, `bun run deploy` builds and
   - `Hero.tsx`: the first screen, an orrery in the night: the mark as the system's sun, a solid on the graphics card, and the agents Althar runs on orbits round it, with the headline in a band along the foot. `hero/plate.ts` works out the drawing for the frame, `hero/system.ts` where each agent and its name are at a second, `hero/clock.ts` the one frame loop that turns it (only while it's on screen), and `hero/Sun.tsx` with `hero/gl.ts` and `hero/solid.ts` the sun, flat where there is no WebGL 2. Reduced motion holds it as composed; `?t=12` holds it twelve seconds on. `tests/hero.test.ts` checks the plate, the names and the solid.
 - `src/wallpaper/`: the wallpaper page: Aurora, the launch's light held still, in light and dark, each with the phone's beside it and its files to download. The footer links to it.
 - `src/shifts/`: the shifts page (`Shifts.tsx`) and the ordering and grouping both pages use (`group.ts`).
+- `src/docs/`: the docs, a page at each address under `/docs`, each prerendered (`/docs/agents` as `docs/agents.html`): every page in a contents column down the left, the page, and its sections down the right, the one being read marked as it scrolls, and the pages either side at its foot (`Docs.tsx`); narrower than a tablet, the contents open from a bar under the nav. `Blocks.tsx` sets a page's blocks: paragraphs, steps, a note, a command in a terminal, a card for each system and each agent, and a framed screen from the brand pack (`pictures/`, WebP copies of `brand/export/screenshots/framed`). What the docs say is `src/content/docs.ts`; a new page is a page there, in its group, with its meta in `pages.ts` and its route in `App.tsx`.
 - `src/shared/`: the developer pages' bar (`Bar.tsx`), their cobalt end with the wordmark (`Close.tsx`), the agents' marks (`AgentMark.tsx`), and the footer (`footer/`): the words over an engraved landscape, a picture made once in the page's two inks (`footer/engraving/`, AVIF and WebP, a narrow crop around the altar for phones) with the altar's light drawn moving over it (`engrave.ts`). `Masthead.tsx` and `sheet.tsx` belong to the enterprise page and the thesis.
 - `src/enterprise/`: the earlier page, unchanged: the 3D site in `scene/`, and its body.
 - `src/thesis/`: the thesis. `prose.tsx` compiles `THESIS.md` with `marked` into the site's own elements, with no HTML passed through. Edit `THESIS.md`, not the page.

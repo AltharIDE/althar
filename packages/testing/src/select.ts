@@ -1,6 +1,7 @@
 /*
- * What a change needs from CI, so a pull request and its entry in the merge queue run only what it reaches
- * (.github/workflows/harness.yml, desktop.yml and ui.yml):
+ * What a change needs from CI, so a pull request runs only what it reaches (.github/workflows/harness.yml, desktop.yml
+ * and ui.yml), and its entry in the merge queue only what it and what landed beneath it could break together
+ * (queuePlan):
  *
  * - The unit tests whose imports reach a changed file, in whichever package they are, and the checks of the packages
  *   it changes and of those that build on them. A file no test or the app reaches (a script run by its path, a file
@@ -10,7 +11,15 @@
  *   those specs over.
  * - Windows' smoke test when what reaches the app is code that behaves differently there: the runtime and the packages
  *   it runs, the desktop app's main process, preload and scripts. Not the renderer, the UI kit, copy or docs.
- * - On a draft, nothing heavy: the end-to-end runs wait for ready for review. The merge queue has no drafts.
+ * - On a draft, nothing heavy: the end-to-end runs wait for ready for review. The merge queue has no drafts, and no
+ *   end-to-end runs.
+ * - On a ready pull request, the coverage gate of each package it changes that has one (`gated`): each runs its whole
+ *   suite with coverage, as post-merge.yml does, and its selected tests run there (`covered`). A package it only
+ *   reaches keeps its coverage, as its own code and tests are as they were; post-merge.yml measures every package
+ *   anyway. Not in the merge queue, where two changes that each held their coverage on their own pull requests make no
+ *   measurement of their own.
+ * - The guard that follows the specs' imports (packages/testing's tests/e2eImports.test.ts) reads them by their paths,
+ *   from a package the desktop app's run doesn't test: desktop runs it too, whenever the change reaches a spec.
  *
  * Reaching is read from the source: imports, re-exports, `require`, Vitest's mocks, `import.meta.glob`, CSS's
  * `@import`, `url()` and `composes`, `new URL('./…', import.meta.url)`, and a path joined to `import.meta.dirname`;
@@ -19,7 +28,8 @@
  * its path, or reads the UI kit's sources to check them.
  *
  * `bun select.ts plan <workflow> <changed>` writes the plan for the file of changed paths to GITHUB_OUTPUT (a line `*`
- * means what changed isn't known: everything runs); `bun select.ts run` runs the jobs in PLAN.
+ * means what changed isn't known: everything runs), or with QUEUE_ENTRIES, the merge group's entries; `bun select.ts
+ * run` runs the jobs in PLAN.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
@@ -55,11 +65,11 @@ export interface Plan {
 
 export type Workflow = 'harness' | 'desktop' | 'ui' | 'windows'
 
-/** A job's packages, and whether its tests are split by file into machines of their own. */
+/** A job's packages, and into how many machines of their own at most its tests are split by file. */
 interface Group {
   readonly name: string
   readonly dirs: ReadonlyArray<string>
-  readonly sharded?: true
+  readonly shards?: number
 }
 
 const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e2e: boolean }> = {
@@ -68,6 +78,7 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
       {
         name: 'packages',
         dirs: [
+          'packages/access',
           'packages/connectors',
           'packages/contracts',
           'packages/transport-node',
@@ -79,7 +90,7 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
           'apps/cli',
         ],
       },
-      { name: 'packages/runtime', dirs: ['packages/runtime'], sharded: true },
+      { name: 'packages/runtime', dirs: ['packages/runtime'], shards: 4 },
     ],
     e2e: false,
   },
@@ -88,10 +99,13 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
   windows: {
     jobs: [
       { name: 'desktop', dirs: ['apps/desktop'] },
-      { name: 'packages/runtime', dirs: ['packages/runtime'], sharded: true },
+      // Windows runs the runtime's tests about half again as slowly as Linux: six machines keep each part well inside
+      // its job's time, which a pull request waits for before it can be queued.
+      { name: 'packages/runtime', dirs: ['packages/runtime'], shards: 6 },
       {
         name: 'packages',
         dirs: [
+          'packages/access',
           'packages/connectors',
           'packages/contracts',
           'packages/transport-node',
@@ -109,9 +123,8 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
   },
 }
 
-/** About a quarter of the runtime's tests: a machine's worth, a few minutes. More take more machines, up to four. */
+/** A machine's worth of the runtime's tests, a few minutes. More take more machines, up to the group's shards. */
 const PER_SHARD = 50
-const SHARDS = 4
 
 /** What every test may rest on: the lockfile, the root's config, lint rules and patches, @althar/testing, the workflows. */
 const EVERYTHING =
@@ -128,6 +141,10 @@ const TESTLIKE = /\/tests\/|\.(?:test|spec)\.tsx?$/
 /** What the end-to-end run builds and drives: the desktop app's files, but its unit tests, notes, Linux packaging and specs. */
 const APP = /^apps\/desktop\/(?!tests\/|release-notes\/|flatpak\/|e2e\/[^/]+\.spec\.ts$|.*\.md$)/
 const SPEC = /^apps\/desktop\/e2e\/[^/]+\.spec\.ts$/
+/** What the end-to-end run loads in Node: its specs and their support. */
+const E2E = /^apps\/desktop\/e2e\//
+/** The guard that follows what they import, which Node can't load (#217), as @althar/testing's test. */
+const E2E_GUARD = { dir: 'packages/testing', test: 'tests/e2eImports.test.ts' }
 /** The spec Windows runs: the app starts and makes a project. */
 const SMOKE = 'apps/desktop/e2e/smoke.spec.ts'
 /**
@@ -234,6 +251,7 @@ const targets = (entry: unknown): ReadonlyArray<string> =>
 
 interface Manifest {
   readonly name?: string
+  readonly scripts?: Record<string, string>
   readonly exports?: unknown
   readonly dependencies?: Record<string, string>
   readonly devDependencies?: Record<string, string>
@@ -277,7 +295,11 @@ interface Reader {
  * only the app.
  */
 const reads = ({ prefix, file: reader }: Reader, file: string) =>
-  file.startsWith(prefix) && (TESTLIKE.test(reader) || (APP.test(reader) ? APP.test(file) : !TESTLIKE.test(file)))
+  // From the repository's root by a path built as it runs, a source names nothing to follow (provider-adapters' pin
+  // script reads bun.lock so): taken as reading every file, it reached every test of every package building on its own.
+  (prefix !== '' || TESTLIKE.test(reader)) &&
+  file.startsWith(prefix) &&
+  (TESTLIKE.test(reader) || (APP.test(reader) ? APP.test(file) : !TESTLIKE.test(file)))
 
 export interface Graph {
   readonly files: ReadonlySet<string>
@@ -376,8 +398,8 @@ const jobsOf = (group: Group, parts: ReadonlyArray<Part>, total: (dir: string) =
   const kept = parts.filter((part) => part.check || part.tests === 'all' || part.tests.length > 0)
   const [only] = kept
   if (only === undefined) return []
-  if (group.sharded !== true) return [{ name: group.name, parts: kept }]
-  const shards = Math.max(1, Math.min(SHARDS, Math.ceil((only.tests === 'all' ? total(only.dir) : only.tests.length) / PER_SHARD)))
+  if (group.shards === undefined) return [{ name: group.name, parts: kept }]
+  const shards = Math.max(1, Math.min(group.shards, Math.ceil((only.tests === 'all' ? total(only.dir) : only.tests.length) / PER_SHARD)))
   if (shards === 1) return [{ name: group.name, parts: [only] }]
   return Array.from({ length: shards }, (_, index) => ({
     name: `${group.name} ${index + 1}/${shards}`,
@@ -386,15 +408,17 @@ const jobsOf = (group: Group, parts: ReadonlyArray<Part>, total: (dir: string) =
   }))
 }
 
-export const plan = (changed: ReadonlyArray<string>, repo: Repository, workflow: Workflow, { draft = false } = {}): Plan => {
-  const layout = LAYOUT[workflow]
-  const known = graph(repo)
-  const tests = repo.files.filter(isTest)
-  const testsOf = (dir: string) => tests.filter((file) => file.startsWith(`${dir}/`))
-  const why: Array<string> = []
+/** What a change reaches: the files it starts from, every file that reaches one of them, and the packages to check. */
+interface Reach {
+  /** The file it changes that any test may rest on, or none. */
+  readonly everything: string | undefined
+  readonly from: ReadonlySet<string>
+  readonly reached: ReadonlySet<string>
+  readonly checked: ReadonlySet<string>
+}
+
+const reach = (changed: ReadonlyArray<string>, repo: Repository, known: Graph, why: Array<string>): Reach => {
   const everything = changed.find((file) => EVERYTHING.test(file))
-  if (workflow === 'windows' && everything === undefined && !changed.some((file) => BY_OS.test(file) && !INERT.test(file)))
-    return { why: [], jobs: [], e2e: false, windowsE2e: false }
   if (everything !== undefined)
     why.push(everything === '*' ? 'What changed is unknown: everything runs.' : `${everything} changed: everything runs.`)
 
@@ -406,7 +430,7 @@ export const plan = (changed: ReadonlyArray<string>, repo: Repository, workflow:
     const home = packageOf(known.packages, file)
     if (home === undefined) continue
     // What uses it: tests and the app in its own package or one that builds on it. A test elsewhere that reads it by
-    // its path (as limits.test.ts reads every test) reads it as text, which says nothing of what runs it.
+    // its path (as a guard reads every spec) reads it as text, which says nothing of what runs it.
     const own = new Set([home.dir, ...dependents(known.packages, home.dir)])
     const used = [...reaching(known, [file])].some(
       (one) => (isTest(one) || APP.test(one) || SPEC.test(one)) && own.has(packageOf(known.packages, one)?.dir ?? ''),
@@ -426,36 +450,148 @@ export const plan = (changed: ReadonlyArray<string>, repo: Repository, workflow:
     wide.add(home.dir)
   }
   for (const dir of wide) for (const file of repo.files.filter((one) => one.startsWith(`${dir}/`))) from.add(file)
-  const reached = reaching(known, from)
+  return { everything, from, reached: reaching(known, from), checked }
+}
 
-  const total = (dir: string) => testsOf(dir).length
-  const jobs = layout.jobs.flatMap((group) =>
+/** The workflow's jobs, each package checked or not, and with the tests `runs` picks of its own. */
+const jobsFor = (
+  workflow: Workflow,
+  repo: Repository,
+  known: Graph,
+  check: (dir: string) => boolean,
+  runs: (file: string) => boolean,
+): ReadonlyArray<Job> => {
+  const tests = repo.files.filter(isTest)
+  const testsOf = (dir: string) => tests.filter((file) => file.startsWith(`${dir}/`))
+  return LAYOUT[workflow].jobs.flatMap((group) =>
     jobsOf(
       group,
       group.dirs
         .filter((dir) => known.packages.some((one) => one.dir === dir))
         .map((dir): Part => {
           const all = testsOf(dir)
-          const some = everything === undefined ? all.filter((file) => reached.has(file)) : all
-          const check = workflow !== 'windows' && (everything !== undefined || checked.has(dir))
+          const some = all.filter(runs)
           return {
             dir,
-            check,
+            check: workflow !== 'windows' && check(dir),
             tests: some.length === all.length && all.length > 0 ? 'all' : some.map((file) => file.slice(dir.length + 1)),
           }
         }),
-      total,
+      (dir) => testsOf(dir).length,
     ),
   )
+}
+
+/**
+ * The guard that follows the specs' imports reads them as text, from @althar/testing, which the app's own run doesn't
+ * test: it runs with the app's tests whenever the change reaches a spec or what one imports (`reaches`).
+ */
+const guarded = (jobs: ReadonlyArray<Job>, workflow: Workflow, repo: Repository, reaches: boolean): ReadonlyArray<Job> => {
+  const layout = LAYOUT[workflow]
+  if (!layout.e2e || !reaches || !repo.files.includes(`${E2E_GUARD.dir}/${E2E_GUARD.test}`)) return jobs
+  const guard = { dir: E2E_GUARD.dir, check: false, tests: [E2E_GUARD.test] }
+  const [first, ...rest] = jobs
+  return first === undefined
+    ? [{ name: layout.jobs[0]?.name ?? workflow, parts: [guard] }]
+    : [{ ...first, parts: [...first.parts, guard] }, ...rest]
+}
+
+export const plan = (changed: ReadonlyArray<string>, repo: Repository, workflow: Workflow, { draft = false } = {}): Plan => {
+  const layout = LAYOUT[workflow]
+  const known = graph(repo)
+  const why: Array<string> = []
+  if (
+    workflow === 'windows' &&
+    !changed.some((file) => EVERYTHING.test(file)) &&
+    !changed.some((file) => BY_OS.test(file) && !INERT.test(file))
+  )
+    return { why: [], jobs: [], e2e: false, windowsE2e: false }
+  const { everything, from, reached, checked } = reach(changed, repo, known, why)
+  const all = everything !== undefined
+  const jobs = guarded(
+    jobsFor(
+      workflow,
+      repo,
+      known,
+      (dir) => all || checked.has(dir),
+      (file) => all || reached.has(file),
+    ),
+    workflow,
+    repo,
+    [...reached].some((file) => E2E.test(file)),
+  )
   const byOs = [...from].filter((file) => BY_OS.test(file) && !TESTLIKE.test(file))
-  let e2e = layout.e2e && (everything !== undefined || [...reached].some((file) => APP.test(file)))
-  let windowsE2e = layout.e2e && (everything !== undefined || [...reaching(known, byOs)].some((file) => APP.test(file)) || from.has(SMOKE))
+  let e2e = layout.e2e && (all || [...reached].some((file) => APP.test(file)))
+  let windowsE2e = layout.e2e && (all || [...reaching(known, byOs)].some((file) => APP.test(file)) || from.has(SMOKE))
   if (draft && (e2e || windowsE2e)) {
     why.push('A draft: the end-to-end runs wait until it is ready for review.')
     e2e = false
     windowsE2e = false
   }
   return { why, jobs, e2e, windowsE2e }
+}
+
+/** One entry of a merge group: what its pull request changes, and what landed beneath it since it branched from main. */
+export interface Entry {
+  readonly pr: number
+  readonly changes: ReadonlyArray<string>
+  readonly since: ReadonlyArray<string>
+}
+
+/**
+ * The merge queue's share of a group: what its entries could break together, not what each does alone, which its own
+ * pull request's checks passed on its head before it could be queued (.github/scripts/queue-gate.py). For each entry,
+ * the tests that both what it changes and what landed beneath it since it branched reach, and the checks of the
+ * packages both could change. A test only one of them reaches ran on that one's pull request with nothing of the other
+ * in its way. The end-to-end runs are the pull request's and post-merge.yml's, not the queue's.
+ */
+export const queuePlan = (entries: ReadonlyArray<Entry>, repo: Repository, workflow: Workflow): Plan => {
+  const known = graph(repo)
+  const why: Array<string> = []
+  const tests = new Set<string>()
+  const checks = new Set<string>()
+  // This workflow's packages, which its summary speaks of.
+  const dirs = LAYOUT[workflow].jobs.flatMap((group) => group.dirs).filter((dir) => known.packages.some((one) => one.dir === dir))
+  const ours = (file: string) => dirs.some((dir) => file.startsWith(`${dir}/`))
+  const spec = (one: Reach) => [...one.reached].some((file) => E2E.test(file))
+  // Whether both an entry and what landed beneath it reach a spec, which the guard of the specs' imports reads.
+  let specs = false
+  for (const entry of entries) {
+    if (entry.since.length === 0) {
+      why.push(`#${entry.pr}: nothing landed beneath it since it branched.`)
+      continue
+    }
+    const mine = reach(entry.changes, repo, known, [])
+    const beneath = reach(entry.since, repo, known, [])
+    const reachedBy = (one: Reach, file: string) => one.everything !== undefined || one.reached.has(file)
+    const checkedBy = (one: Reach, dir: string) => one.everything !== undefined || one.checked.has(dir)
+    const shared = repo.files.filter((file) => ours(file) && isTest(file) && reachedBy(mine, file) && reachedBy(beneath, file))
+    const checked = dirs.filter((dir) => checkedBy(mine, dir) && checkedBy(beneath, dir))
+    for (const file of shared) tests.add(file)
+    for (const dir of checked) checks.add(dir)
+    specs ||= spec(mine) && spec(beneath)
+    why.push(
+      `#${entry.pr}, and the ${entry.since.length} files that landed beneath it since it branched, both reach ${shared.length} tests here` +
+        (checked.length === 0 ? ', and no package’s checks.' : `, and the checks of ${checked.join(', ')}.`),
+    )
+  }
+  return {
+    why,
+    jobs: guarded(
+      jobsFor(
+        workflow,
+        repo,
+        known,
+        (dir) => checks.has(dir),
+        (file) => tests.has(file),
+      ),
+      workflow,
+      repo,
+      specs,
+    ),
+    e2e: false,
+    windowsE2e: false,
+  }
 }
 
 /** The repository at `root`: the files git tracks. */
@@ -472,11 +608,35 @@ export const repository = (root = '.'): Repository => ({
   },
 })
 
-/** Full runtime coverage replaces its selected tests in the queue, while its checks still gate once. */
-export const coveredRuntime = (jobs: ReadonlyArray<Job>): ReadonlyArray<Job> =>
+/**
+ * The packages a plan reaches that gate on their coverage, with a `test:coverage` of their own, and that the change
+ * itself touches: on a ready pull request, each runs its whole suite with coverage in a job of its own (harness.yml), as
+ * post-merge.yml does. A package only reached, through what it imports or the lockfile, measures as it did: its own code
+ * and tests didn't change. Not the runtime, whose coverage runs in parts of its own.
+ */
+export const gated = (jobs: ReadonlyArray<Job>, repo: Repository, changed: ReadonlyArray<string>): ReadonlyArray<string> =>
+  [
+    ...new Set(
+      jobs
+        .flatMap((job) => job.parts)
+        .filter((part) => part.check || part.tests === 'all' || part.tests.length > 0)
+        .map((part) => part.dir),
+    ),
+  ].filter(
+    (dir) =>
+      dir !== 'packages/runtime' &&
+      changed.some((path) => path.startsWith(`${dir}/`)) &&
+      manifest(repo, `${dir}/package.json`).scripts?.['test:coverage'] !== undefined,
+  )
+
+/**
+ * A package whose whole suite runs with coverage elsewhere in the run leaves its selected tests to it, while its checks
+ * still gate here, once.
+ */
+export const covered = (jobs: ReadonlyArray<Job>, dirs: ReadonlyArray<string>): ReadonlyArray<Job> =>
   jobs.flatMap((job) => {
     const parts = job.parts
-      .map((part): Part => (part.dir === 'packages/runtime' ? { dir: part.dir, check: part.check, tests: [] } : part))
+      .map((part): Part => (dirs.includes(part.dir) ? { dir: part.dir, check: part.check, tests: [] } : part))
       .filter((part) => part.check || part.tests === 'all' || part.tests.length > 0)
     if (parts.length === 0) return []
     return [{ name: parts.every((part) => part.dir === 'packages/runtime') ? 'packages/runtime checks' : job.name, parts }]
@@ -513,7 +673,24 @@ const run = (jobs: ReadonlyArray<Job>) => {
   }
 }
 
-const [mode, workflow, list] = process.argv.slice(2)
+/** The entries queue-entries.py wrote, or none when it wrote nothing that reads as them. */
+export const queueEntries = (path: string): ReadonlyArray<Entry> | undefined => {
+  try {
+    const entries: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    const strings = (value: unknown) => Array.isArray(value) && value.every((one) => typeof one === 'string')
+    return Array.isArray(entries) &&
+      entries.length > 0 &&
+      entries.every((entry: Record<string, unknown>) => typeof entry?.pr === 'number' && strings(entry.changes) && strings(entry.since))
+      ? (entries as ReadonlyArray<Entry>)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/* Run by its path, not imported (stress.ts and queue-gate.py import it). */
+const main = (process.argv[1] ?? '').replaceAll('\\', '/').endsWith('/select.ts')
+const [mode, workflow, list] = main ? process.argv.slice(2) : []
 const output = process.env.GITHUB_OUTPUT
 if (
   mode === 'plan' &&
@@ -524,16 +701,26 @@ if (
   const changed = readFileSync(list, 'utf8')
     .split('\n')
     .filter((line) => line.trim() !== '')
-  const planned = plan(changed, repository(), workflow, { draft: process.env.DRAFT === 'true' })
+  const repo = repository()
+  // In the merge queue, each entry's own share (queuePlan), when .github/scripts/queue-entries.py could say what it is;
+  // when it couldn't, everything the group changes against main, as a pull request's.
+  const at = process.env.QUEUE_ENTRIES
+  const entries = at === undefined || at === '' ? undefined : queueEntries(at)
+  const planned =
+    entries === undefined ? plan(changed, repo, workflow, { draft: process.env.DRAFT === 'true' }) : queuePlan(entries, repo, workflow)
   const runtime = planned.jobs.some((job) => job.parts.some((part) => part.dir === 'packages/runtime'))
-  const covered = workflow === 'harness' && process.env.RUNTIME_COVERAGE === 'true' && runtime
-  const jobs = covered ? coveredRuntime(planned.jobs) : planned.jobs
+  // On a ready pull request, not in the queue, harness measures the coverage of each package the change touches.
+  const measured = workflow === 'harness' && process.env.COVERAGE === 'true'
+  const coverage = measured ? gated(planned.jobs, repo, changed) : []
+  const runtimeCovered = measured && runtime
+  const jobs = covered(planned.jobs, [...(runtimeCovered ? ['packages/runtime'] : []), ...coverage])
   appendFileSync(
     output,
     [
       `jobs=${JSON.stringify(jobs)}`,
       `any=${jobs.length > 0}`,
       `runtime=${runtime}`,
+      `coverage=${JSON.stringify(coverage)}`,
       `e2e=${planned.e2e}`,
       `windows-e2e=${planned.windowsE2e}`,
       '',
@@ -544,8 +731,9 @@ if (
     '',
     ...planned.why.map((line) => `- ${line}`),
     ...jobs.flatMap((job) => job.parts.map((part) => `- ${describe(part)}`)),
-    ...(covered ? ['- The runtime’s full suite runs once with coverage; its selected tests are covered there.'] : []),
-    ...(jobs.length === 0 && !covered ? ['- No checks or tests: nothing it changed reaches them.'] : []),
+    ...(runtimeCovered ? ['- The runtime’s full suite runs once with coverage; its selected tests are covered there.'] : []),
+    ...coverage.map((dir) => `- ${dir}: its whole suite, with its coverage gate, in a job of its own.`),
+    ...(jobs.length === 0 && !runtimeCovered && coverage.length === 0 ? ['- No checks or tests: nothing it changed reaches them.'] : []),
     ...(LAYOUT[workflow].e2e
       ? [`- The end-to-end run: ${planned.e2e ? 'yes' : 'no'}. Windows' smoke test: ${planned.windowsE2e ? 'yes' : 'no'}.`]
       : []),

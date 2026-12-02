@@ -27,10 +27,10 @@ export const issuePairing = (options: HostOptions) =>
           code: 'InvalidConfig',
           message: 'Configure direct HTTPS/WSS access and restart the host before creating a pairing code.',
         })
-      const files = yield* networkFiles(options, network)
+      const files = yield* networkFiles(options, network, 'skip')
       files.key.fill(0)
       const connection = yield* openLocalConnection(options.profile)
-      const { api } = yield* apiClient(connection)
+      const { api, info } = yield* apiClient(connection)
       if (connection.networkFingerprint !== files.networkFingerprint)
         return yield* new HostError({
           code: 'InvalidConfig',
@@ -49,6 +49,8 @@ export const issuePairing = (options: HostOptions) =>
         tlsKeyPin: files.tlsKeyPin,
         tlsCertificate: files.tlsCertificate,
         token,
+        // Where the running home is reached through Althar's relay, as it says itself.
+        ...(info.relays === undefined ? {} : { relays: info.relays }),
       })
       // The link a phone's camera opens, to show as a QR: Althar where the phone has it, its store where it hasn't.
       return { homeId: invitation.homeId, expiresAt: invitation.expiresAt, code, link: pairingLinkOf(code) }

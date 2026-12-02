@@ -49,20 +49,38 @@ export const pairedCertificate = (given: HomeTlsTrust): X509Certificate => {
   return certificate
 }
 
+/**
+ * Where a client dials when that isn't the origin's own address: its relay
+ * region's, for a home reached through Althar's relay. TLS and Host still
+ * name the origin, the home's relay name, and the pin still decides.
+ */
+export interface HomeDial {
+  readonly host: string
+  readonly port: number
+}
+
+/** Node's own connection, with its TLS options and the origin's server name, to another address. */
+const dialing = (agent: Agent, dial: HomeDial | undefined) => {
+  if (dial === undefined) return agent
+  const connection = agent.createConnection.bind(agent)
+  agent.createConnection = (options, made) => connection({ ...options, host: dial.host, port: dial.port }, made)
+  return agent
+}
+
 /** The operator supplies the trust anchor and key pin in the pairing code. */
-export const homeHttpsAgent = (origin: string, trust?: HomeTlsTrust) =>
+export const homeHttpsAgent = (origin: string, trust?: HomeTlsTrust, dial?: HomeDial) =>
   Effect.acquireRelease(
     Effect.gen(function* () {
       yield* Effect.try({ try: () => httpsOrigin(origin), catch: () => transportError('InvalidConnection', 'Use an HTTPS home address.') })
       const options = { keepAlive: false, maxSockets: 4, maxTotalSockets: 4, minVersion: 'TLSv1.2', rejectUnauthorized: true } as const
-      if (trust === undefined) return new Agent(options)
+      if (trust === undefined) return dialing(new Agent(options), dial)
       const clock = yield* Clock.Clock
       const certificate = yield* Effect.try({
         try: () => pairedCertificate(trust),
         catch: () => transportError('InvalidConnection', 'This home certificate or pin is invalid. Pair the home again.'),
       })
       const pin = Buffer.from(trust.tlsKeyPin, 'hex')
-      return new Agent({
+      const agent = new Agent({
         ...options,
         ca: [...getCACertificates('default'), certificate.toString()],
         allowPartialTrustChain: true,
@@ -81,6 +99,7 @@ export const homeHttpsAgent = (origin: string, trust?: HomeTlsTrust) =>
           return new Error('The home certificate does not match this pairing.')
         },
       })
+      return dialing(agent, dial)
     }),
     (agent) => Effect.sync(() => agent.destroy()),
   )

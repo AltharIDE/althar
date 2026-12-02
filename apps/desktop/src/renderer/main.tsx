@@ -7,7 +7,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, startTransition, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { API_VERSION_MISMATCH, ApiError } from '@althar/contracts'
+import { API_VERSION_MISMATCH, ApiError, errorWords } from '@althar/contracts'
 import { Launch, OpenFailed } from '@althar/ui/screens'
 
 import { hostForHome, receiveHomeConnection } from './data/homeConnection'
@@ -15,7 +15,7 @@ import { HomeConnections } from './features/homes/HomeConnections'
 import { HomeOpening } from './features/homes/HomeOpening'
 import { HomeReport } from './features/homes/HomeReport'
 import { useHomeState } from './features/homes/useHomes'
-import { openWindow } from './data/open'
+import { failedOpenWords, openWindow } from './data/open'
 import { ServicesProvider, type StoreFailure } from './data/services'
 import { QuitDialog } from './features/quit/QuitDialog'
 import { ReportDialog } from './features/report/ReportDialog'
@@ -97,12 +97,23 @@ function WindowContent() {
         (failure: unknown) =>
           failure instanceof ApiError && failure.reason === API_VERSION_MISMATCH
             ? setMismatch(failure)
-            : setFailed(failure instanceof Error && failure.message !== '' ? failure.message : String(failure)),
+            : setFailed(failedOpenWords(failure)),
       ),
     [],
   )
   if (storeFailure?.stopped === 'held') return <ProfileInUseView failure={storeFailure} host={window.althar} />
   if (storeFailure !== null) return <UpdateStoppedView failure={storeFailure} host={window.althar} />
+  // A home's window, until it first connects: its name, and how connecting goes; where it couldn't, why, and Try again.
+  // A home of another major version says so there, and which to update, rather than as this computer's own runtime.
+  if (home !== null && home.current.kind !== 'local' && opened === null && window.althar.homes !== undefined)
+    return (
+      <HomeOpening
+        host={window.althar}
+        homes={window.althar.homes}
+        home={home.current.home}
+        problem={mismatch === null ? failed : errorWords(mismatch)}
+      />
+    )
   if (mismatch?.runtimeVersion !== undefined)
     return (
       <ApiVersionMismatchView
@@ -111,9 +122,6 @@ function WindowContent() {
         host={window.althar}
       />
     )
-  // A home's window, until it first connects: its name, and how connecting goes; where it couldn't, why, and Try again.
-  if (home !== null && home.current.kind !== 'local' && opened === null && window.althar.homes !== undefined)
-    return <HomeOpening host={window.althar} homes={window.althar.homes} home={home.current.home} problem={failed} />
   if (failed !== null) return <FailedOpen reason={failed} />
   return (
     <>

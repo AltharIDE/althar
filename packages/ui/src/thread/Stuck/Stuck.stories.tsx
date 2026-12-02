@@ -6,6 +6,7 @@ import { ModelBrowser } from '../../composer/ModelBrowser/ModelBrowser'
 import { MODEL_LIST, model, RUNTIMES, useModelPrefs } from '../../fixtures/models'
 import { STUCK } from '../../fixtures/stuck'
 import type { ModelInfo } from '../../primitives/Model/Model'
+import { Code } from '../../primitives/Code/Code'
 import { States, statesOn } from '../../storybook/States'
 import { ThreadFrame } from '../../storybook/ThreadFrame'
 import { Stuck, type StuckProps } from './Stuck'
@@ -403,9 +404,85 @@ export const WhyItCouldntStart: Story = {
             />
           ),
         },
+        {
+          state: 'version mismatch, Althar’s copy',
+          node: (
+            <HandingOn
+              {...args}
+              {...FailedToStart.args}
+              what="Claude Code couldn't start. Its program and what drives it are different versions: Claude Code process exited with code 1. stderr: error: unknown option '--initialize-fields=settings'. Reinstall Althar (in a checkout of Althar, run bun install), then try again."
+            />
+          ),
+        },
+        {
+          state: 'version mismatch, the person’s own',
+          node: (
+            <HandingOn
+              {...args}
+              {...FailedToStart.args}
+              what="Kimi Code couldn't start. Its program and what drives it are different versions: Error: No such command 'acp'. Update it, then try again."
+            />
+          ),
+        },
+        {
+          state: 'a part missing',
+          node: (
+            <HandingOn
+              {...args}
+              {...FailedToStart.args}
+              what="Claude Code couldn't start. A part of it is missing: Claude Code's own program for this computer (@anthropic-ai/claude-agent-sdk-darwin-arm64 0.3.330) is missing. Reinstall Althar (in a checkout of Althar, run bun install), then try again."
+            />
+          ),
+        },
+        {
+          state: 'no reason given',
+          node: (
+            <HandingOn
+              {...args}
+              {...FailedToStart.args}
+              what="Claude Code couldn't start. It gave no reason. What it wrote is in Althar’s agents log."
+            />
+          ),
+        },
       ]}
     />
   ),
+}
+
+/**
+ * Something on this computer stops its agent (DEV-285), as `.codex` at a repository's root, a file, stopped every Codex
+ * task of ai-teacher: no retry or other model gets past it, so it isn't tried again for the provider. The coordinator
+ * puts it right, first, from the card; once it is gone, the step goes on by itself.
+ */
+export const WhatStopsItHere: Story = {
+  // No other model gets past a file on this computer: none is offered.
+  render: (args) => <Stuck {...args} />,
+  args: {
+    ...asked,
+    step: 'Implement',
+    what: (
+      <>
+        Codex can't start: <Code>~/projects/ai-teacher/.codex</Code> is a file, not a folder.
+      </>
+    ),
+    fix: { label: 'Let the coordinator fix it', onFix: fn() },
+    onAgain: fn(),
+    primary: 'again',
+  },
+  play: async ({ canvasElement }) => {
+    const [first] = within(canvasElement).getAllByRole('button')
+    await expect(first).toHaveAccessibleName('Let the coordinator fix it')
+  },
+}
+
+/** Asked: the card says the coordinator has it, and still lets the person try again or stop. */
+export const WhatStopsItHereAsked: Story = {
+  render: WhatStopsItHere.render,
+  args: {
+    ...WhatStopsItHere.args,
+    fix: undefined,
+    said: 'The coordinator is looking into it. This step goes on by itself once the cause is gone.',
+  },
 }
 
 /** Not installed: Install opens the agent in Settings, where it is installed, then it is tried again. */
@@ -488,6 +565,19 @@ const reviewText = {
 /** A reviewer that went quiet: another reviewer, first; a review is never told what to do. */
 export const ReviewStalled: Story = {
   args: { ...asked, step: 'Review', what: 'Codex has gone quiet.', onAgain: fn(), primary: 'retry', text: reviewText },
+  play: offers('Review with another model', 'Review again', 'Skip the review'),
+}
+
+/** A reviewer that ended without its report, reminded and handed on: what it last did, so nobody opens its thread to tell why. */
+export const ReviewNoReport: Story = {
+  args: {
+    ...ReviewStalled.args,
+    what: "Claude Code stopped without saying whether the step is done. Althar refused its call althar: report_review: Althar can't tell what this does, and this role only reads. It last said: “Althar refused my call to report_review, so the review wasn't filed. Here it is in full for you to pass on to the lead.”",
+    tried: [
+      { id: 'reminded', what: 'Reminded it to report', result: 'it stopped again' },
+      { id: 'handed_on', what: 'Handed it to another model', result: 'that one stopped without a report too' },
+    ],
+  },
   play: offers('Review with another model', 'Review again', 'Skip the review'),
 }
 

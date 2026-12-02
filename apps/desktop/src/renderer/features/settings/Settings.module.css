@@ -8,6 +8,18 @@
   margin: 0;
 }
 
+/* ---- a home's window: this computer's MCP servers its agents don't have, at the head of the section ---- */
+.fromHere {
+  margin-block-end: 14px;
+}
+.fromHereRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
 /* ---- the quick settings, from the window's bar ---- */
 .quick {
   display: grid;
@@ -40,4 +52,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+
+/* An older home's settings, under the strip that offers its update: on the section's sheet, or inset in a card of its own. */
+.heldPage,
+.heldInset {
+  display: grid;
+  gap: 16px;
+}
+.heldInset {
+  padding: 18px 0 4px;
 }

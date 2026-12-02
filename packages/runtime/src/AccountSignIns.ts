@@ -98,7 +98,7 @@ export class AccountSignIns extends Context.Service<
               const account = yield* accounts.get(accountId)
               const entry = yield* agents.get(account.agentId)
               const host = inputHost === undefined ? undefined : signInHost(inputHost)
-              if (host === null || (host !== undefined && entry.definition.native !== 'copilot'))
+              if (host === null || (host !== undefined && entry.definition.native === undefined))
                 return yield* new NoSignInHere({ agentId: account.agentId, way: 'Use a GitHub Enterprise hostname or HTTPS address.' })
               yield* accounts.prepare(account)
               // One at a time per agent: a new one stops the one before.
@@ -106,7 +106,7 @@ export class AccountSignIns extends Context.Service<
               // The clock as the flow's events come, outside any effect: Effect's, so a test's clock is the one they read.
               const clock = yield* Clock.Clock
               const flowId = `signin_${clock.currentTimeMillisUnsafe().toString(36)}_${(made += 1)}`
-              if (entry.definition.native === 'copilot') {
+              if (entry.definition.native !== undefined) {
                 if (way !== 'browser') return yield* new NoSignInHere({ agentId: account.agentId, way })
                 let fiber: Fiber.Fiber<void> | undefined
                 const flow: Flow = {

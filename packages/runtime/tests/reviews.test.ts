@@ -8,6 +8,7 @@ import type { ReviewDraftCard } from '@althar/contracts'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
+import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -66,10 +67,13 @@ import {
  * team's.
  */
 
-const withQueries = (github: FakeService, database = ':memory:', countdown?: Duration.Duration) =>
+const withQueries = (github: FakeService, database = ':memory:', countdown?: Duration.Duration, agent?: Script) =>
   Queries.layer.pipe(
     Layer.provideMerge(
-      runtime(database, {}, { connectors: fakeConnectors({ github }), ...(countdown === undefined ? {} : { countdown }) }),
+      runtime(database, agent === undefined ? {} : { script: agent }, {
+        connectors: fakeConnectors({ github }),
+        ...(countdown === undefined ? {} : { countdown }),
+      }),
     ),
   )
 
@@ -249,6 +253,11 @@ describe('reviewing someone else’s pull request', () => {
         const [draft] = yield* cardsIn(task?.threadId ?? '')
         assert.deepInclude(draft?.comments[0], comment)
         assert.isEmpty(host.reviewsPosted)
+        // With its draft waiting for the person, it settles only as that is posted.
+        assert.match(
+          yield* callTool(lead(projectId, task?.threadId ?? '', task?.id ?? ''), 'settle_task', { how: 'done' }),
+          /it settles once its draft is posted/,
+        )
         const reviews = yield* Reviews
         const person = (yield* Instance).personId
         yield* reviews.change(draft?.draftId ?? '', { verdict: 'changes' }, person)
@@ -1092,13 +1101,31 @@ describe('reviewing someone else’s pull request', () => {
     const github = makeFakeService({ pushUrl: () => at.bare })
     github.addRepository(['meridian', 'api'])
     const { pull } = pullRequest(at, github, { outside: true })
+    // Its lead drafts asking for changes: a blocking comment on the change's first line, and a minor one on its second.
+    const agent = script({
+      lead: [
+        [
+          {
+            call: 'draft_review',
+            input: {
+              verdict: 'changes',
+              summary: 'The fix is right, but it needs a test.',
+              comments: [
+                { path: 'README.md', line: 1, body: 'Nothing covers this.', severity: 'blocking' },
+                { path: 'send.ts', line: 1, body: 'Could be named better.', severity: 'minor' },
+              ],
+            },
+          },
+        ],
+      ],
+    })
     return Effect.gen(function* () {
       const { projectId } = yield* project(at.working)
       const coordinator = yield* Coordinator
       const threadId = yield* coordinator.thread(projectId)
       const branches = () => execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/heads'], { cwd: at.working }).toString()
       const before = branches()
-      const body = `Review ${linkTo(pull.number)} please [coordinator:review] [lead:review]`
+      const body = `Review ${linkTo(pull.number)} please [coordinator:review]`
       yield* coordinator.say({ envelope: yield* Runtime.envelope('thread.send', { body }), threadId, body, disposition: 'after_current' })
       const task = yield* until(
         Effect.map(reviewTask(projectId), ({ task }) => (task === undefined ? [] : [task])),
@@ -1107,6 +1134,13 @@ describe('reviewing someone else’s pull request', () => {
       // Its thread opens with what the person said; its lead drafts from the change it reads.
       assert.strictEqual(task[0]?.request, body)
       const [card] = yield* until(cardsIn(task[0]?.threadId ?? ''), (all) => all.length > 0)
+      // Its brief said how to read the change in its copy, which shows just what the pull request changed.
+      played(agent)
+      const brief = agent.given[0]?.prompt ?? ''
+      const base = /`git diff ([0-9a-f]{7,64})`/.exec(brief)?.[1] ?? assert.fail('no diff in its brief')
+      const sql = yield* SqlClient.SqlClient
+      const [copy] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task[0]?.id ?? ''}`
+      assert.deepStrictEqual(git(copy?.path ?? '', 'diff', '--name-only', base, 'HEAD').split('\n'), ['README.md', 'send.ts'])
       assert.deepInclude(card, { suggested: 'changes', verdict: 'changes', drafter: 'Fake claude-code' })
       assert.deepStrictEqual(
         card?.comments.map((comment) => [comment.path, comment.line, comment.severity]),
@@ -1125,10 +1159,9 @@ describe('reviewing someone else’s pull request', () => {
       )
       // What Althar does as a turn ends, done.
       yield* Effect.sleep('1 second')
-      const sql = yield* SqlClient.SqlClient
       assert.deepStrictEqual(yield* sql`SELECT branched_at FROM workspaces WHERE task_id = ${task[0]?.id ?? ''}`, [{ branchedAt: null }])
       assert.strictEqual(branches(), before)
-    }).pipe(Effect.provide(withQueries(github)))
+    }).pipe(Effect.provide(withQueries(github, ':memory:', undefined, agent)))
   })
 
   it.live('refuses what isn’t a pull request it can review, in words the coordinator says', () => {
@@ -1319,7 +1352,9 @@ describe('reviewing someone else’s pull request', () => {
       )
       const ready = Effect.map(Effect.orDie(queries.projects), (list) => list.projects.find((one) => one.id === projectId)?.yours)
       const onBoard = Effect.map(Effect.orDie(queries.board(projectId)), (board) => board.tasks.find((one) => one.taskId === taskId))
-      yield* until(ready, (n) => n === 0)
+      // Its lead finished with nothing drafted to post: the person's already, to settle with Done or tell it more (DEV-315).
+      yield* until(onBoard, (card) => card?.phase === 'ready')
+      yield* until(ready, (n) => n === 1)
 
       yield* callTool(lead(projectId, threadId, taskId), 'draft_review', {
         verdict: 'changes',
@@ -1783,6 +1818,49 @@ describe('finding pull requests to review', () => {
 })
 
 describe('the coordinator reading a pull request', () => {
+  it.live('distinguishes an unqueued pull request, duplicate check names and an external check with no host log', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare, conflictsOf: () => false })
+    github.addRepository(['meridian', 'api'])
+    const pull = github.addPullRequest({ path: ['meridian', 'api'], title: 'Check discovery', author: 'dana' })
+    github.setChecks(pull.number, [
+      { name: 'verify', state: 'passed' },
+      { name: 'verify', state: 'failed', log: 'second attempt failed' },
+      { name: 'external', state: 'failed', url: 'https://ci.test/external' },
+    ])
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(at.working)
+      const input = { pull_request: pull.number }
+      assert.include(yield* callTool(coordinator, 'read_pull_request', input), 'It has no conflicts with main.')
+      assert.include(yield* callTool(coordinator, 'read_checks', { ...input, ref: 'main', queue: true }), 'Choose queue or ref')
+      assert.include(yield* callTool(coordinator, 'read_checks', { ...input, queue: true }), 'no merge-queue build')
+      assert.include(yield* callTool(coordinator, 'read_check_log', { ...input, queue: true, check: 'verify' }), 'no merge-queue build')
+      assert.include(yield* callTool(coordinator, 'read_check_log', { ...input, check: 'VERIFY' }), 'That check name is ambiguous')
+      assert.include(yield* callTool(coordinator, 'read_check_log', { ...input, check: 'external' }), 'https://ci.test/external')
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('can read a pull request that has no head or description, and says why no checks can be read', () => {
+    const at = hosted()
+    const service = makeFakeService({ pushUrl: () => at.bare })
+    const github: FakeService = {
+      ...service,
+      change: (...args) => Effect.map(service.change(...args), (change) => ({ ...change, headSha: null })),
+    }
+    github.addRepository(['meridian', 'api'])
+    const pull = github.addPullRequest({ path: ['meridian', 'api'], title: 'Empty head', author: 'dana', state: 'closed' })
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(at.working)
+      const input = { pull_request: pull.number }
+      const read = yield* callTool(coordinator, 'read_pull_request', input)
+      assert.include(read, 'dana (closed)')
+      assert.include(read, 'It has no description.')
+      assert.notInclude(read, 'whether it conflicts')
+      assert.include(yield* callTool(coordinator, 'read_checks', input), 'has no commit to read')
+      assert.include(yield* callTool(coordinator, 'read_check_log', { ...input, check: 'verify' }), 'has no commits, so no checks')
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
   it.live('reads queue failure details, job listings and whole logs by pull-request number', () => {
     const at = hosted()
     const github = makeFakeService({

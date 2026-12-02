@@ -1,19 +1,20 @@
 import { type CheckLogShown, checkFailuresIn } from '@althar/contracts'
-import {
-  type Account,
+import type {
+  Account,
   ChangeRequest,
-  type Check,
-  type CodeHost,
+  Check,
+  CodeHost,
   Comment,
-  type ConnectorFailed,
-  type Person,
-  type PushTarget,
-  type Repository,
-  type Review,
+  ConnectorFailed,
+  Person,
+  PushTarget,
+  Repository,
+  Review,
 } from '@althar/connectors'
 import { type ActorId, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Clock, type Crypto, Duration, Effect, Option, type Schema, type Scope } from 'effect'
+import { Clock, Duration, Effect, Option, type Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import {
   type Asked,
@@ -23,7 +24,7 @@ import {
   type LinkRow,
   RERUN_SHOWS,
   RULES_EVERY,
-  Snapshot,
+  type Snapshot,
   type Store,
   snapshotOf,
   refusalOf,
@@ -75,6 +76,9 @@ import { spanOf } from './stallWatch'
 import { nowFor, nowUntil } from './standsOn'
 import { addItem } from './threads'
 import { summarize } from './words'
+
+/** How many reads a merge-queue send-back waits for its host to confirm the queue's build before it is told without. */
+export const QUEUE_WAITS = 5
 
 export interface ChangeListeningDependencies {
   readonly askedOf: (
@@ -146,7 +150,7 @@ export interface ChangeListeningDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
   >
   readonly saveSnapshot: (
     link: LinkRow,
@@ -167,12 +171,15 @@ export interface ChangeListeningDependencies {
       readonly here?: ReadonlyArray<{ readonly repository: string; readonly branch: string; readonly already: boolean }>
     },
   ) => Effect.Effect<void, unknown, Store>
-  readonly stampMerged: (link: LinkRow, merged: Snapshot) => Effect.Effect<void, never, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  readonly stampMerged: (
+    link: LinkRow,
+    merged: Snapshot,
+  ) => Effect.Effect<void, never, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly stuckAfter: Duration.Duration
   readonly taken: (
     taskId: string,
     how: 'stopped' | 'interrupted' | 'pushed' | 'stuck' | 'unreadable',
-  ) => Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient | SecureRandom.SecureRandom>
   readonly tellUntold: (
     link: LinkRow,
     name: string,
@@ -306,7 +313,13 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           )
         else if (now.leftQueue === 'checks') {
           // The sendback as it failed: its jobs, their log tails, and the default branch on the same jobs.
-          lines.push(leftQueueForLead(nameOf(snapshot), 'checks', yield* queueDetailOf(host, repository, now.queueSha, now.queueError)))
+          lines.push(
+            leftQueueForLead(
+              nameOf(snapshot),
+              'checks',
+              yield* queueDetailOf(host, repository, now.queueSha, now.queueError, now.queueUnconfirmed === true),
+            ),
+          )
         }
         const activity = yield* host.activity(repository, snapshot.number, null)
         const replies = yield* repliesOf(link.id)
@@ -1205,7 +1218,11 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // otherwise, open, the queue took it out unmerged: it is the person's to merge again. Where the host didn't say, it is
         // where it was. Put in from outside Althar, it is in it as one Althar put there, said once.
         const lands = before.queued === true && now.state === 'open' && now.queued === false && now.leftQueue === 'merged'
-        const leftQueue = before.queued === true && now.state === 'open' && now.queued === false && !lands
+        const leaving = before.queued === true && now.state === 'open' && now.queued === false && !lands
+        // Its build named but not confirmed (its host didn't answer that question), the send-back waits a few reads, still as
+        // queued, for the host to confirm it or name the right one: told once, it is never told again.
+        const waits = leaving && now.queueUnconfirmed === true && (before.queueWaits ?? 0) < QUEUE_WAITS
+        const leftQueue = leaving && !waits
         const unsaid = before.queued === true && now.state === 'open' && now.queued === undefined
         const entered = before.queued !== true && now.state === 'open' && now.queued === true
         // What merging needs, read again where anything happened on it, its head moved, or it was read a while ago (DEV-204).
@@ -1226,7 +1243,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           ...(rules === undefined ? {} : { rules }),
           checksRevision,
           ...(before.attached === true ? { attached: true } : {}),
-          ...(lands || unsaid ? { queued: true } : {}),
+          ...(lands || unsaid || waits ? { queued: true } : {}),
+          ...(waits ? { queueWaits: (before.queueWaits ?? 0) + 1 } : {}),
           ...(leftQueue || before.leftQueue !== undefined ? { leftQueue: (before.leftQueue ?? 0) + (leftQueue ? 1 : 0) } : {}),
         }
         // While it is in the queue, it is worth asking about often: it lands, or comes back, as soon as the queue's checks end.
@@ -1239,7 +1257,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           // host has it, with the default branch on the same jobs.
           const queued =
             now.leftQueue === 'checks' || ((now.leftQueue === 'other' || now.leftQueue == null) && now.queueSha != null)
-              ? yield* queueDetailOf(host, repository, now.queueSha, now.queueError)
+              ? yield* queueDetailOf(host, repository, now.queueSha, now.queueError, now.queueUnconfirmed === true)
               : null
           yield* heard(link, 'queue_left', `queue_left:${after.leftQueue}`, {
             reason: now.leftQueue ?? 'other',

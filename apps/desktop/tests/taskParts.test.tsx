@@ -38,7 +38,7 @@ describe('a task’s parts', () => {
     withServices(<Task />, client)
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: 'Merge' }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith(base.task.id, 'abc123', ready.url))
+    await waitFor(() => expect(client.merge).toHaveBeenCalledWith({ taskId: base.task.id, head: 'abc123', url: ready.url }))
   })
 
   it('offers to merge a stacked change through the one below it, which merges first', async () => {
@@ -53,7 +53,7 @@ describe('a task’s parts', () => {
     withServices(<Task />, client)
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: 'Merge PR #714, then PR #715' }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith(base.task.id, 'def456', above.url))
+    await waitFor(() => expect(client.merge).toHaveBeenCalledWith({ taskId: base.task.id, head: 'def456', url: above.url }))
   })
 
   it('saves a separate copy from a worker worktree and shows while it is being saved', async () => {
@@ -106,7 +106,7 @@ describe('a task’s parts', () => {
     await waitFor(() => expect(client.moveTask).toHaveBeenCalledWith({ taskId: base.task.id, to: 'checkout', consent: seen }))
     await userEvent.click(popover.getByRole('button', { name: /^Worktree/ }))
     await userEvent.click(await popover.findByRole('button', { name: 'Stay in the worktree' }))
-    await waitFor(() => expect(client.dropMove).toHaveBeenCalledWith(base.task.id))
+    await waitFor(() => expect(client.dropMove).toHaveBeenCalledWith({ taskId: base.task.id }))
   })
 
   it('points a running task at another branch to work toward from its folder’s row', async () => {
@@ -115,9 +115,37 @@ describe('a task’s parts', () => {
     withServices(<Task />, client)
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: /^Worktree/ }))
+    await userEvent.click(await popover.findByRole('button', { name: /Work toward/ }))
     await userEvent.type(await popover.findByRole('textbox', { name: 'Another branch to work toward' }), 'release/0.8.0')
     await userEvent.click(popover.getByRole('button', { name: 'Work toward it' }))
-    await waitFor(() => expect(client.workToward).toHaveBeenCalledWith(base.task.id, 'release/0.8.0'))
+    await waitFor(() => expect(client.workToward).toHaveBeenCalledWith({ taskId: base.task.id, toward: 'release/0.8.0' }))
+  })
+
+  it('opens a refused branch again at its field, with the name kept and why, and Escape closes the field before the parts', async () => {
+    const working = snapshot({ task: { ...base.task, worktree: '/tmp/w/api', branch: 'althar/add-a-retry', phase: 'ready' } })
+    const { client } = fakeClient({ getThread: vi.fn(async () => working) })
+    vi.spyOn(client, 'workToward').mockRejectedValueOnce(
+      new ApiError({ reason: 'BranchNotFound', message: 'release/9 isn’t a branch of api.' }),
+    )
+    withServices(<Task />, client)
+    const popover = await parts()
+    await userEvent.click(popover.getByRole('button', { name: /^Worktree/ }))
+    const target = await popover.findByRole('button', { name: /Work toward/ })
+    await userEvent.click(target)
+    await userEvent.type(await popover.findByRole('textbox', { name: 'Another branch to work toward' }), 'release/9')
+    await userEvent.click(popover.getByRole('button', { name: 'Work toward it' }))
+    // Refused: the field is back with what was typed, and why, there rather than at the composer.
+    expect(await popover.findByRole('alert')).toHaveProperty('textContent', 'release/9 isn’t a branch of api.')
+    const field = popover.getByRole('textbox', { name: 'Another branch to work toward' })
+    expect(field).toHaveProperty('value', 'release/9')
+    // The first Escape closes the field, focus back on the target; the second closes the parts.
+    field.focus()
+    await userEvent.keyboard('{Escape}')
+    expect(popover.queryByRole('textbox', { name: 'Another branch to work toward' })).toBeNull()
+    expect(document.activeElement).toBe(popover.getByRole('button', { name: /Work toward/ }))
+    expect(screen.getByRole('dialog', { name: 'This task’s parts' })).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'This task’s parts' })).toBeNull())
   })
 
   it('runs an outside author’s pull request only as far as the person says, and the team’s at once', async () => {
@@ -141,14 +169,14 @@ describe('a task’s parts', () => {
     const shown = withServices(<Task />, client)
     expect(await screen.findByRole('button', { name: 'Run safely' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Trust fully' }))
-    await waitFor(() => expect(client.runIt).toHaveBeenCalledWith(base.task.id, 'full'))
+    await waitFor(() => expect(client.runIt).toHaveBeenCalledWith({ taskId: base.task.id, how: 'full' }))
     shown.unmount()
     // Run safely already, it offers only to trust it fully; the team's own offers Run it.
     const team = snapshot({ task: { ...base.task, phase: 'running', review: { ...review, outside: false } } })
     const second = fakeClient({ getThread: vi.fn(async () => team) })
     withServices(<Task />, second.client)
     await userEvent.click(await screen.findByRole('button', { name: 'Run it' }))
-    await waitFor(() => expect(second.client.runIt).toHaveBeenCalledWith(base.task.id, undefined))
+    await waitFor(() => expect(second.client.runIt).toHaveBeenCalledWith({ taskId: base.task.id }))
     expect(screen.queryByRole('button', { name: 'Run safely' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stop running it' })).toBeNull()
   })
@@ -174,7 +202,7 @@ describe('a task’s parts', () => {
     const { client } = fakeClient({ getThread: vi.fn(async () => running) })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Stop running it' }))
-    await waitFor(() => expect(client.stopRunning).toHaveBeenCalledWith(base.task.id))
+    await waitFor(() => expect(client.stopRunning).toHaveBeenCalledWith({ taskId: base.task.id }))
     // Run safely, it still offers to trust it fully.
     expect(screen.getByRole('button', { name: 'Trust fully' })).toBeTruthy()
   })
@@ -188,7 +216,7 @@ describe('a task’s parts', () => {
     await waitFor(() => expect(client.savePreset).toHaveBeenCalledWith({ name: base.task.title.slice(0, 40), taskId: base.task.id }))
     await userEvent.click(await screen.findByRole('button', { name: 'More for this task' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to the board' }))
-    await waitFor(() => expect(client.shelveTask).toHaveBeenCalledWith(base.task.id, null))
+    await waitFor(() => expect(client.shelveTask).toHaveBeenCalledWith({ taskId: base.task.id, shelf: null }))
   })
 
   it('shows each helper its lead started on its row, with Stop', async () => {
@@ -205,7 +233,7 @@ describe('a task’s parts', () => {
     expect(popover.getByText('On Lane heights, Haiku 4.5')).toBeTruthy()
     await userEvent.click(popover.getByText('Helper · Split the migration'))
     await userEvent.click(await popover.findByRole('button', { name: 'Stop' }))
-    await waitFor(() => expect(client.stopHelper).toHaveBeenCalledWith(base.task.id, 'hlp_1'))
+    await waitFor(() => expect(client.stopHelper).toHaveBeenCalledWith({ taskId: base.task.id, helper: 'hlp_1' }))
   })
 
   it('lists each of several changes in its row, and ships one alone with its own Ship', async () => {
@@ -234,7 +262,7 @@ describe('a task’s parts', () => {
     await userEvent.click(popover.getByText('Lane heights'))
     expect(popover.getByText('Split the migration')).toBeTruthy()
     await userEvent.click(await popover.findByRole('button', { name: 'Ship' }))
-    await waitFor(() => expect(client.ship).toHaveBeenCalledWith(base.task.id, 'Lane heights'))
+    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ taskId: base.task.id, change: 'Lane heights' }))
   })
 
   it('opens a helper’s row in place to what it said and ran, read from its own thread', async () => {
@@ -251,14 +279,14 @@ describe('a task’s parts', () => {
       threadId: 'thh1',
       items: [items.tool({ title: 'git grep migrate' }), items.says('Split it in two: the schema first, then the data.')],
     })
-    const getThread = vi.fn(async (threadId: string) => (threadId === 'thh1' ? helper : lead))
+    const getThread = vi.fn(async ({ threadId }: { threadId: string }) => (threadId === 'thh1' ? helper : lead))
     const { client } = fakeClient({ getThread })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'See its work' }))
     const work = await screen.findByRole('list', { name: 'Its work' })
     expect(within(work).getByText('Ran git grep migrate')).toBeTruthy()
     expect(within(work).getByText('Split it in two: the schema first, then the data.')).toBeTruthy()
-    expect(getThread).toHaveBeenCalledWith('thh1', expect.objectContaining({ limit: 40 }))
+    expect(getThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'thh1', limit: 40 }))
     await userEvent.click(screen.getByRole('button', { name: 'Hide its work' }))
     expect(screen.queryByRole('list', { name: 'Its work' })).toBeNull()
   })
@@ -277,9 +305,20 @@ describe('a task’s parts', () => {
     const { client } = fakeClient({ getThread: vi.fn(async () => split) })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Keep them together' }))
-    await waitFor(() => expect(client.joinChanges).toHaveBeenCalledWith(base.task.id, 'lanes'))
+    await waitFor(() => expect(client.joinChanges).toHaveBeenCalledWith({ taskId: base.task.id, change: 'lanes' }))
     await userEvent.click(screen.getByRole('button', { name: 'Drop it' }))
-    await waitFor(() => expect(client.dropChange).toHaveBeenCalledWith(base.task.id, 'spike'))
+    await waitFor(() => expect(client.dropChange).toHaveBeenCalledWith({ taskId: base.task.id, change: 'spike' }))
+  })
+
+  it('draws a step of a kind a newer home has as Althar’s own line, not a row it can’t stamp', async () => {
+    const newer = items.notice(
+      { source: 'runtime', title: 'Rebased · lanes', step: { kind: 'unknown', name: 'lanes', branch: 'althar/lanes', toward: null } },
+      null,
+    )
+    const { client } = fakeClient({ getThread: vi.fn(async () => snapshot({ items: [newer] })) })
+    withServices(<Task />, client)
+    expect(await screen.findByText('Rebased · lanes')).toBeTruthy()
+    expect(screen.queryByText('lanes')).toBeNull()
   })
 
   it('posts a review draft from its row', async () => {
@@ -287,7 +326,7 @@ describe('a task’s parts', () => {
     withServices(<Task />, client)
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: 'Post it' }))
-    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith('rdr_1'))
+    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' }))
   })
 
   it('opens a failing check in place and asks the lead to fix it', async () => {
@@ -356,7 +395,7 @@ describe('a task’s parts', () => {
       const { rerender } = render(view(true))
       let popover = await parts()
       await userEvent.click(popover.getAllByRole('button', { name: 'Merge' })[1]!)
-      await waitFor(() => expect(merge).toHaveBeenCalledWith(base.task.id, 'bbb222', second.url))
+      await waitFor(() => expect(merge).toHaveBeenCalledWith({ taskId: base.task.id, head: 'bbb222', url: second.url }))
       // Away and back while the host takes it: the window, not the screen, keeps it.
       rerender(view(false))
       rerender(view(true))
@@ -555,9 +594,9 @@ describe('a task’s parts', () => {
       const { merge, answers } = held()
       let landed = false
       // Only the read that asks whether it landed is fresh: the head shown stays as it was until the press ends.
-      const getThread = vi.fn(async (_threadId: string, page?: { limit?: number }) =>
+      const getThread = vi.fn(async ({ limit }: { limit?: number }) =>
         snapshot({
-          task: { ...base.task, changes: [landed && page?.limit === 0 ? { ...first, state: 'merged' as const } : first, second] },
+          task: { ...base.task, changes: [landed && limit === 0 ? { ...first, state: 'merged' as const } : first, second] },
         }),
       )
       const { client } = fakeClient({ getThread, merge })
@@ -654,7 +693,7 @@ describe('a task’s parts', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Ship review, then push, then ready, then merge' }))
       expect(screen.getByRole('button', { name: /^Reviewing/ }).getAttribute('aria-disabled')).toBe('true')
       expect(screen.queryByRole('button', { name: 'Ship review, then push, then ready, then merge' })).toBeNull()
-      expect(ship).toHaveBeenCalledWith(base.task.id, undefined, undefined)
+      expect(ship).toHaveBeenCalledWith({ taskId: base.task.id })
     })
   })
 })

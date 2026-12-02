@@ -51,10 +51,11 @@ export const altharToolOf = (title: string, meta?: unknown): string | undefined 
   const toolName = typeof claude?.['toolName'] === 'string' ? claude['toolName'] : undefined
   const named = fromName(toolName ?? title) ?? (toolName === undefined ? undefined : fromName(title))
   if (named !== undefined) return ALTHAR.test(named.server) ? named.tool : undefined
-  // Codex names some calls by server and tool alone: althar.draft_task, or althar/draft_task.
+  // Codex names some calls by server and tool alone: althar.draft_task, or althar/draft_task; Claude Code's bridge titles one
+  // `althar: draft_task` (claude-agent-acp 0.113.0).
   return BARE.exec((toolName ?? title).trim())?.[1]
 }
-const BARE = /^althar[./:]([A-Za-z0-9_-]+)$/i
+const BARE = /^althar(?:[./]|: ?)([A-Za-z0-9_-]+)$/i
 
 /**
  * The MCP call a tool call is, from its title and what its `_meta` says;

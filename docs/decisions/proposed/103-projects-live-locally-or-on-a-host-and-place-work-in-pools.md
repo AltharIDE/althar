@@ -4,7 +4,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-11-07
-- **Updated:** 2026-11-22
+- **Updated:** 2026-11-26
 - **Owner:** Runtime and desktop maintainers
 - **Amends:** [ADR-048](../foundations.md#where-the-runtime-runs-and-who-may-reach-it),
   not replaces it: the local utility process, one writer per profile and
@@ -215,6 +215,31 @@ New tasks may go elsewhere when it fills. A running task stays put; load is
 not a reason to duplicate it. Later handoff stops and fences the old attempt,
 transfers a durable snapshot, and starts a new attempt. It is not live
 migration of a process or a promise that provider sessions are portable.
+
+**A worker checks it can run a task, and a task moves (26 Nov).** A worker's
+release ships what its agents' sandbox needs (bubblewrap and ripgrep from
+Codex's own package, socat built static), and adding one ends with a test run:
+bubblewrap started as a run starts it and each signed-in agent started once,
+which also says the models it offers there. Where newer Ubuntu keeps user
+namespaces to programs AppArmor names, a root login writes one rule for the
+worker's own bubblewrap; otherwise Add a worker offers one press with `sudo -n`,
+or the command to copy. The worker repeats its check after each sign-in and
+hourly, and reports it with its heartbeats. Placement reads it with the
+project's own files: work goes only to a worker whose check finished, found its
+sandbox starts and started the lead's agent there; one that hasn't checked (an
+older release, or a check still running), whose sandbox can't start, whose lead's
+agent isn't signed in or couldn't start there, with too little disk or no git is
+greyed out with why, and refuses a run with the same words; Bun, Node, pnpm and uv it installs itself into its
+own folder before a task's setup; anything else its lead installs into its own
+folders, asking the person before root, and records as the project's setup for
+workers. A worker task's model picker offers that worker's models only. A
+running task moves between the home and its workers, or between workers, from
+its menu, between its lead's turns: the worker's work comes home first, its
+lead starts afresh where it runs now with a handover, and where its model
+isn't offered there the person picks one that is. Where the worker can't bring
+its work home, the task stays where it runs unless the person says to move
+from what its last turn brought home. This is the handoff above,
+between turns rather than mid-attempt.
 
 Pools express placement. Confidentiality also needs separate credentials,
 storage and caches; unrelated customers cannot share a personal host's
@@ -623,6 +648,18 @@ outcome after an interrupted attempt. The
 covers certificate and journal setup.
 
 **Workers added from the window, 23 Nov 2026:** a personal worker is added from Settings › Computers over SSH or with a one-time code; the home is its own certificate authority, signs the worker's own key and opens its worker port on demand; the worker runs from the signed release as a systemd user service that updates itself, offers its agents for any project the home grants, and says which are signed in. Projects are granted in the window. [Foundations](../foundations.md#remote-connections-and-native-workers) records the trust model; [the host README](../../../apps/host/README.md#add-a-worker) how it runs.
+
+**Workers update when asked, 28 Nov 2026:** the window offers a worker's update against the newest worker release, in Settings › Computers and under the bar's Updates glyph. The home asks a worker that says it can (`AgentWorkerUpdate`, between runs, kept across its streams until it is idle or connects); the worker runs the updater its timer runs, in a unit of its own, and says how it ended (`AgentWorkerUpdateState`), or comes back on its new release. [Packaging](../packaging.md#every-update-under-one-glyph) records how the window shows it.
+
+**A task on a worker works as one here does, 29 Nov 2026:** a worker that starts agents beside its run's own keeps a task's folder open while anything of the task uses it: its lead and helpers, each beside the run's own idle agent, and the commands the person runs there. Run opens the folder as the lead's start would, setup and all, and runs until it is stopped, whether or not the lead does; a lead started meanwhile joins that folder instead of waiting for it. The folder's work comes home every few seconds while it is open and once more as it closes, after the last of them ends, so diffs and files read on the home are the worker's. With nothing open there, a task's files and a copy of it come from the home's copy, which then holds all of its work, unless the worker dropped out first, which is said. Commands and helpers find the tools the task's setup installed, as its lead does. A canvas on a worker task works as one here does: `canvas_get` puts the version in the lead's folder there too (`AgentFilePut`, beneath the checkout's `.althar` folder only), with the `.gitignore` that keeps it out of the lead's commits, and the worker sends `.althar/canvases/` home with its checkpoints all the same, so `canvas_publish` publishes it in one call. A checkpoint takes whatever the home ignores as the worker has it, and lands whole or not at all; one that still can't land never refuses the lead's tools: the thread says why, once, and they act on the home's copy as it was. What still holds on an older release: one task at a time, eight commands at once, no terminals.
+
+**Tasks run side by side on a worker, and its folders outlive the home's absence, 29 Nov 2026:** a worker of this release runs as many tasks at once as its home starts there. Each run holds a record of its own on the worker's login, rather than one reservation for all of it, and the worker keeps one stream waiting beside those at work, so a start goes to the waiting one, or to the next as the worker opens it; a lead never waits for a worker busy with other tasks, and the home's ledger keeps a run for each workspace rather than one for each worker. A task's folder there opens with no agent of its own (`AgentRunStart.provider_id` empty, `keep`): its leads, helpers, commands and terminals start beside it, as many at once as the worker has room for. When the home's stream for it ends, a restart or a connection that drops, the worker stops what ran in it, as a home's own runs stop with it, and keeps the folder going for up to a week, its lease its own, naming it in each hello (`detached_runs`). The home keeps what taking it up again needs in its worker ledger, as each sync leaves it; once the worker is back, a waiting stream takes it up (`AgentRunResume`), the folder's work comes home at once, and it stays open ten minutes for the lead or a command to join as it was, setup, builds and all. One the home doesn't want any more is reconciled, and one the worker stopped keeping first is said behind. A worker task's terminal opens in its folder there: the person's shell in a pseudo-terminal of the worker's, held by the run's lease like any command, its size, what is typed and what runs in front of it going to and from the home's terminal as a local one's do. The canvases above a task's several repositories go to the worker as its folder opens and come home with its checkpoints, file by file (`file_list`, and reads and writes at a set's own folder), so `canvas_get` and `canvas_publish` work there as for one repository.
+
+**A worker runs as many tasks as its own number, 30 Nov 2026:** the home's scheduler (`Busy.ts`) follows the worker. Each worker has its own Agents at once in Settings › Computers, the person's number or a default from its own cores and memory by the formula this computer's comes from (it now says all the memory its runs may use, `total_memory_mib`; an older one's default is worked out from what is free). A task placed there waits only while as many other tasks have agents at work there as that number, or while the worker updates: never for a folder it keeps open for a task done, kept, stopped or abandoned. So capacity adds up: this computer's number plus each worker's. The window shows a worker as itself, how busy it is against its number ("2 of 3 at work"), and every task at work there, never as one task ([scheduling](../scheduling.md#on-the-homes-workers)). The desktop home also takes up and reconciles the runs a worker kept through a restart or a dropped connection, as the Linux host does, so one the home no longer wants stops holding the worker.
+
+What still holds, each for a reason: a worker not connected takes nothing; an older release runs one task at a time, eight commands at once and no terminal, and says so with the update that changes it; what ran in a folder stops when its home goes, as a home's own runs do, while the folder itself and all of its work stay; a folder kept for a home that hasn't come back in a week stops, and its work since its last checkpoint goes with it, as the home's copy then says; and the worker's own restart, an update say, stops its runs, their folders kept until the home reconciles them.
+
+**A worker that can't reach its home says why, 29 Nov 2026:** a worker calls its home on the addresses the home gave it, so only the worker can say which it reaches. Its release's `reach` command tries each on the home's worker port and says what came back, with its own network and whether it is on Tailscale; the window runs it over SSH (`worker-reach`). Adding a worker over SSH now ends with its connection: one that hasn't connected shortly after its check is asked why, and the step fails there with the likelier fix first, rather than ending done. The home keeps when each worker was last connected, so Computers tells a worker that never connected from one gone offline, and since when, and opens one that isn't connected on what it found. A code's `join` that reaches no address names each one and what to do, on the machine. A lead waiting on a worker that stays away gives up saying so, and where to look. The account-backed relay stays out of this.
 
 Client enrollment, self-hosted projects and managed worker capacity can
 advance independently where they share the existing home and execution

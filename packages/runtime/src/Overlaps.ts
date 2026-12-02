@@ -1,8 +1,10 @@
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Semaphore, Stream } from 'effect'
+import { Context, Effect, Layer, Semaphore, Stream } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { envelope } from './envelope'
 import { Instance } from './Instance'
 import { Live, type LiveEvent } from './Live'
@@ -33,7 +35,7 @@ import { Sessions } from './Sessions'
  * turns isn't told until it is in one.
  */
 
-type Store = SqlClient.SqlClient | Instance | Sessions | Ledger | Crypto.Crypto
+type Store = SqlClient.SqlClient | Instance | Sessions | Ledger | SecureRandom.SecureRandom
 
 /** The calls that may change files, by what their agent said they are: its edits, and its commands, which may write too. */
 const CHANGING: ReadonlySet<string> = new Set(['edit', 'delete', 'move', 'execute'])
@@ -203,7 +205,8 @@ export class Overlaps extends Context.Service<
           if (taskId !== null) yield* ask(taskId)
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at whether a lead’s change meets another task’s', cause)))
 
-      yield* Effect.forkScoped(provide(Stream.runForEach(yield* live.subscribe, onLive)))
+      const events = yield* live.subscribe
+      yield* (yield* Background).run('Overlaps.heard', (loop) => provide(Stream.runForEach(events, (event) => loop.round(onLive(event)))))
 
       return Overlaps.of({ look: (taskId) => one.withPermits(1)(looked(taskId)) })
     }),

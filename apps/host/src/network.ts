@@ -1,16 +1,17 @@
 import { createHash, createPrivateKey, X509Certificate } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isIP } from 'node:net'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import { TLS_CERTIFICATE_MAX_BYTES } from '@althar/contracts'
 import { httpsOrigin, tlsPublicKeyPin } from '@althar/transport-node'
-import { Effect, Schema } from 'effect'
+import { Clock, Effect, Schema } from 'effect'
 
 import { HostError, storageFailure } from './errors'
 import { readApprovalKeys } from './approvalKeys'
 import type { HostOptions } from './options'
-import { readPrivate, writePrivate } from './privateFiles'
+import { insidePath, readPrivate, writePrivate } from './privateFiles'
+import { relayFiles } from './relay'
 
 const Configuration = Schema.Struct({
   version: Schema.Literal(1),
@@ -20,6 +21,8 @@ const Configuration = Schema.Struct({
   certificate: Schema.String,
   key: Schema.String,
   approvalKeys: Schema.optional(Schema.String),
+  /** The private file that lets phones in through Althar's relay (relay.ts). */
+  relay: Schema.optional(Schema.String),
 })
 export type NetworkConfiguration = typeof Configuration.Type
 const invalid = () =>
@@ -28,10 +31,6 @@ const invalid = () =>
     message:
       'Configure an HTTPS origin, IP listen address, port and matching private TLS certificate/key files outside project workspaces.',
   })
-export const insidePath = (root: string, path: string) => {
-  const name = relative(root, path)
-  return name === '' || (!isAbsolute(name) && name !== '..' && !name.startsWith(`..${sep}`))
-}
 
 export const readNetworkConfiguration = (profile: string) =>
   Effect.tryPromise({
@@ -53,7 +52,28 @@ export const readNetworkConfiguration = (profile: string) =>
     catch: (error) => (error instanceof HostError ? error : invalid()),
   })
 
-export const networkFiles = (options: Pick<HostOptions, 'profile' | 'worktrees'>, given: NetworkConfiguration) =>
+/**
+ * What the network configuration names, read and checked, with its relay
+ * file: `check` as it is configured, refusing a pass that has ended; `load`
+ * as the home starts, when one that has ended waits for its renewal; `skip`
+ * where only the listener's settings matter.
+ */
+export const networkFiles = (
+  options: Pick<HostOptions, 'profile' | 'worktrees'>,
+  given: NetworkConfiguration,
+  relay: 'check' | 'load' | 'skip',
+) =>
+  Effect.gen(function* () {
+    const files = yield* tlsFiles(options, given)
+    if (files.config.relay === undefined || relay === 'skip') return { ...files, relay: undefined }
+    const now = yield* Clock.currentTimeMillis
+    const read = yield* relayFiles(options, files.config.relay, relay === 'check' ? now : undefined).pipe(
+      Effect.onError(() => Effect.sync(() => files.key.fill(0))),
+    )
+    return { ...files, relay: read }
+  })
+
+const tlsFiles = (options: Pick<HostOptions, 'profile' | 'worktrees'>, given: NetworkConfiguration) =>
   Effect.tryPromise({
     try: async () => {
       const config = Schema.decodeUnknownSync(Configuration)(given)
@@ -96,7 +116,7 @@ export const networkFiles = (options: Pick<HostOptions, 'profile' | 'worktrees'>
 export const configureNetwork = (options: HostOptions) =>
   Effect.gen(function* () {
     if (options.network === undefined) return yield* invalid()
-    const files = yield* networkFiles(options, options.network)
+    const files = yield* networkFiles(options, options.network, 'check')
     yield* Effect.tryPromise({
       try: () => writePrivate(join(options.profile, 'network.json'), JSON.stringify(files.config), true),
       catch: storageFailure,

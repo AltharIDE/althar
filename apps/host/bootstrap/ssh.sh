@@ -62,6 +62,19 @@ probe() {
   event look done ",\"os\":\"linux\",\"arch\":\"$arch\",\"systemdUserManager\":$manager,\"freeKiB\":$available,\"git\":$git,\"login\":\"$user\",\"root\":$([ "$uid" = 0 ] && printf true || printf false),\"linger\":$linger$action"
 }
 
+# Newer Ubuntu lets only programs AppArmor names make a user namespace (kernel.apparmor_restrict_unprivileged_userns),
+# which bubblewrap, the sandbox of a worker's agents, needs. As root, once: a rule for the worker's own bubblewrap alone,
+# at its program folder's releases, as the release's check says it (apps/host/src/workerCheck.ts `apparmorRule`).
+sandbox_rule() {
+  [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || :)" = 1 ] || return 0
+  command -v apparmor_parser >/dev/null || return 0
+  case "$1" in /*) ;; *) return 0 ;; esac
+  case "$1" in *[!A-Za-z0-9._/-]*) return 0 ;; esac
+  printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' "profile althar-worker-bwrap $1/bundle-*/**/bwrap flags=(unconfined) {" '  userns,' '  include if exists <local/althar-worker-bwrap>' '}' > /etc/apparmor.d/althar-worker-bwrap.new &&
+    mv -f -- /etc/apparmor.d/althar-worker-bwrap.new /etc/apparmor.d/althar-worker-bwrap &&
+    apparmor_parser -r /etc/apparmor.d/althar-worker-bwrap
+}
+
 root_login() {
   [ "$uid" = 0 ] || fail setup InvalidLogin
   key=$1
@@ -106,7 +119,10 @@ root_login() {
       mv -f -- "$temporary" .ssh/authorized_keys
     ' sh "$key" || fail setup AccountKeyFailed
     loginctl enable-linger althar || fail setup AccountLingerFailed
-    event setup done ',"login":"althar","linger":true'
+    account_home=$(getent passwd althar | cut -d: -f6)
+    sandbox=true
+    sandbox_rule "$account_home/.local/share/althar-worker-program" || sandbox=false
+    event setup done ",\"login\":\"althar\",\"linger\":true,\"sandboxRule\":$sandbox"
   ) 9>"$root_state/lock"
 }
 
@@ -124,8 +140,8 @@ if [ "$operation" = root-login ]; then
   exit
 fi
 
-# A worker installs from the same signed release a home does, into a program folder of its own; then the release's
-# own worker commands set it up (apps/host/src/workerSetup.ts).
+# A worker installs from a signed release of its own, published beside the home's, into a program folder of its own;
+# then the release's own worker commands set it up (apps/host/src/workerSetup.ts).
 role=host
 case "$operation" in worker-*) role=worker; operation=${operation#worker-} ;; esac
 
@@ -154,22 +170,37 @@ if [ "$operation" = join ]; then
   command -v curl >/dev/null || fail get CannotDownload
   base=${ALTHAR_RELEASE_BASE:-https://github.com/AltharIDE/althar/releases/latest/download}
   case "$base" in https://*|http://127.0.0.1*|http://localhost*) ;; *) fail get InvalidRequest ;; esac
-  fetched=$(curl --fail --silent --show-error --location --max-redirs 5 --max-filesize 262144 -- "$base/althar-host-linux-$arch.json") || fail get NoRelease
+  # The worker's own release; from a release before workers had their own, the home's, which carries the worker too.
+  fetched=$(curl --fail --silent --show-error --location --max-redirs 5 --max-filesize 262144 -- "$base/althar-worker-linux-$arch.json") ||
+    fetched=$(curl --fail --silent --show-error --location --max-redirs 5 --max-filesize 262144 -- "$base/althar-host-linux-$arch.json") ||
+    fail get NoRelease
   release_key=$(curl --fail --silent --show-error --location --max-redirs 5 --max-filesize 4096 -- "$base/althar-host-release.pub") || fail get NoRelease
   # The manifest's payload is base64url without padding: as base64, padded, for base64 -d.
   encoded=$(printf '%s' "$fetched" | sed -n 's/.*"payload":"\([A-Za-z0-9_-]*\)".*/\1/p' | tr '_-' '/+')
   case $(( ${#encoded} % 4 )) in 2) encoded="$encoded==" ;; 3) encoded="$encoded=" ;; esac
   payload=$(printf '%s' "$encoded" | base64 -d 2>/dev/null) || fail get ReleaseRejected
   [ -n "$payload" ] || fail get ReleaseRejected
-  field() { printf '%s' "$payload" | sed -n "s|.*\"$1\":\($2\).*|\1|p"; }
+  field() { printf '%s' "$fields" | sed -n "s|.*\"$1\":\($2\).*|\1|p"; }
+  # A release's base, without its agents' own programs, which come each with its sign-in. Else the whole archive's
+  # fields, which are the payload's last mention of each.
+  fields=$(printf '%s' "$payload" | sed -n 's|.*"base":{\([^}]*\)}.*|\1|p')
+  if [ -z "$fields" ]; then fields=$payload; fi
   set -- download "$(field sha256 '"[a-f0-9]*"' | tr -d '"')" "$(field bytes '[0-9]*')" "$(field unpackedBytes '[0-9]*')" \
     "$(field url '"https://[^"]*"' | tr -d '"')" "$(printf '%s' "$fetched" | base64 | tr -d '\n')" "$(printf '%s\n' "$release_key" | base64 | tr -d '\n')"
   operation=install
 fi
 
+# How a release runs its worker's commands: a worker's own release by its own entry; a home's, which workers were
+# installed from before they had their own, as `althar-host worker …`. Sets `entry` and `via` for "$entry" ${via:+"$via"}.
+worker_entry() {
+  if [ -f "$1/dist/althar-worker.js" ]; then entry=$1/dist/althar-worker.js via=''
+  elif [ -f "$1/dist/althar-host.js" ]; then entry=$1/dist/althar-host.js via=worker
+  else return 1
+  fi
+}
 worker_program() {
   current=$root/current
-  [ -x "$current/node/bin/node" ] && [ -f "$current/dist/althar-host.js" ] || fail start WorkerNotInstalled
+  [ -x "$current/node/bin/node" ] && worker_entry "$current" || fail start WorkerNotInstalled
 }
 if [ "$role" = worker ]; then
   case "$operation" in
@@ -182,19 +213,47 @@ if [ "$role" = worker ]; then
       first=''
       if [ "$2" = 1 ] && [ -n "${SSH_CONNECTION:-}" ]; then first=${SSH_CONNECTION%% *}; fi
       case "$first" in *[!0-9a-fA-F.:]*) first='' ;; esac
-      exec "$current/node/bin/node" "$current/dist/althar-host.js" worker enroll --grant "$1" --first "$first"
+      exec "$current/node/bin/node" "$entry" ${via:+"$via"} enroll --grant "$1" --first "$first"
       ;;
     agents)
       [ "$#" -eq 0 ] || fail agents InvalidRequest
       worker_program
-      exec "$current/node/bin/node" "$current/dist/althar-host.js" worker agents
+      exec "$current/node/bin/node" "$entry" ${via:+"$via"} agents
       ;;
     sign-in)
       [ "$#" -eq 2 ] || fail sign-in InvalidRequest
       case "$1" in *[!a-z0-9-]*|'') fail sign-in InvalidRequest ;; esac
       case "$2" in browser|device) ;; *) fail sign-in InvalidRequest ;; esac
       worker_program
-      exec "$current/node/bin/node" "$current/dist/althar-host.js" worker sign-in --agent "$1" --way "$2"
+      exec "$current/node/bin/node" "$entry" ${via:+"$via"} sign-in --agent "$1" --way "$2"
+      ;;
+    check)
+      [ "$#" -eq 0 ] || fail check InvalidRequest
+      worker_program
+      exec "$current/node/bin/node" "$entry" ${via:+"$via"} check
+      ;;
+    reach)
+      # Whether its home takes it at each address it was given: for the window, where it doesn't connect. The first argument
+      # is the worker the window asks about; each after it, an address its home has now, given it first. A release from
+      # before it has no such command, and says so.
+      [ "$#" -ge 1 ] && [ "$#" -le 17 ] || fail reach InvalidRequest
+      case "$1" in wrk_*) ;; *) fail reach InvalidRequest ;; esac
+      case "$1" in *[!a-z0-9_]*) fail reach InvalidRequest ;; esac
+      expected=$1
+      shift
+      for address in "$@"; do
+        case "$address" in *[!A-Za-z0-9.:_\[\]-]*|'') fail reach InvalidRequest ;; esac
+      done
+      worker_program
+      if [ "$#" -eq 0 ]; then exec "$current/node/bin/node" "$entry" ${via:+"$via"} reach --worker "$expected"
+      else exec "$current/node/bin/node" "$entry" ${via:+"$via"} reach --worker "$expected" --add "$@"
+      fi
+      ;;
+    sandbox)
+      # What only root may do to let its agents' sandbox start, with sudo where this login may without a password.
+      [ "$#" -eq 0 ] || fail check InvalidRequest
+      worker_program
+      exec "$current/node/bin/node" "$entry" ${via:+"$via"} sandbox
       ;;
     linger)
       # A worker is a user service: without lingering, the user's service manager, and the worker with it, stops once
@@ -273,10 +332,11 @@ private_dir "$root" || fail get UnsafeState
     if [ "$method" = download ]; then
       case "$source" in https://*) ;; *) fail get InvalidRequest ;; esac
       command -v curl >/dev/null || fail get CannotDownload
+      # Three minutes, and as long as it takes at 128 KiB/s, as the release's own downloads have (updates/network.ts).
       (
         ulimit -f "$(( (bytes + 511) / 512 ))"
         exec curl --fail --silent --show-error --location --max-redirs 5 --proto '=https' --proto-redir '=https' \
-          --connect-timeout 15 --max-time 180 --max-filesize "$bytes" --output "$archive" -- "$source"
+          --connect-timeout 15 --max-time "$(( 180 + bytes / 131072 ))" --max-filesize "$bytes" --output "$archive" -- "$source"
       ) 2>>"$root/transfer.log" &
       pid=$!
       last=0
@@ -314,9 +374,10 @@ private_dir "$root" || fail get UnsafeState
   mv -T -- "$scratch/ready" "$root/ready"
   event get done ",\"bytes\":$bytes,\"totalBytes\":$bytes"
   if [ "$role" = worker ]; then
-    "$bundle/node/bin/node" "$bundle/dist/althar-host.js" worker install --program "$bundle"
+    worker_entry "$bundle" || fail get NoWorker
+    "$bundle/node/bin/node" "$entry" ${via:+"$via"} install --program "$bundle"
     if [ -n "$join_code" ]; then
-      "$bundle/node/bin/node" "$bundle/dist/althar-host.js" worker join --code "$join_code" --name "$(hostname)"
+      "$bundle/node/bin/node" "$entry" ${via:+"$via"} join --code "$join_code" --name "$(hostname)"
     fi
   else
     "$bundle/node/bin/node" "$bundle/dist/althar-host.js" setup --manifest "$bundle/.manifest" --release-key "$bundle/.release-key" --json

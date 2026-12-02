@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type ConnectionList, type HostRepository, type ProjectRepository } from '@althar/contracts'
-import { Brand, ChangeTarget, HostReach } from '@althar/ui'
+import { Brand, ChangeTarget, HostReach } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
 import type { Opening } from '../src/renderer/features/connections/ConnectDialog'
@@ -165,14 +165,17 @@ describe('a repository cloned into a project that has some', () => {
     expect(await within(screen.getByRole('list', { name: /^On / })).findByText('~/code/mobile')).toBeTruthy()
     expect(host.clonePlace).toHaveBeenCalled()
     await waitFor(() =>
-      expect(client.cloneRepository).toHaveBeenCalledWith('grant_code', {
-        connectionId: githubConnection.id,
-        path: ['meridian', 'mobile'],
+      expect(client.cloneRepository).toHaveBeenCalledWith({
+        grant: 'grant_code',
+        from: {
+          connectionId: githubConnection.id,
+          path: ['meridian', 'mobile'],
+        },
       }),
     )
     cloned({ grant: 'grant_mobile', path: '/Users/me/code/mobile' })
-    await waitFor(() => expect(client.addRepositories).toHaveBeenCalledWith('p1', 'grant_mobile'))
-    expect(client.prepareFolder).toHaveBeenCalledWith('grant_mobile', '/Users/me/code/mobile')
+    await waitFor(() => expect(client.addRepositories).toHaveBeenCalledWith({ projectId: 'p1', grant: 'grant_mobile' }))
+    expect(client.prepareFolder).toHaveBeenCalledWith({ grant: 'grant_mobile', path: '/Users/me/code/mobile' })
   })
 
   it('stops a sign-in started in the panel the moment it is put away: one answered after is cancelled, and opens nothing', async () => {
@@ -203,7 +206,7 @@ describe('a repository cloned into a project that has some', () => {
     // Put away while GitHub is still being asked; then GitHub answers.
     await userEvent.click(toggle)
     started({ flowId: 'flow_late', kind: 'browser', url: 'https://github.com/login/oauth/authorize' })
-    await waitFor(() => expect(client.cancelSignIn).toHaveBeenCalledWith('flow_late'))
+    await waitFor(() => expect(client.cancelSignIn).toHaveBeenCalledWith({ flowId: 'flow_late' }))
     expect(open).not.toHaveBeenCalled()
     // Opened again, it starts afresh: no walk left from before.
     await userEvent.click(toggle)
@@ -226,9 +229,12 @@ describe('a repository cloned into a project that has some', () => {
     expect(host.pickClonePlace).toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Clone' }))
     await waitFor(() =>
-      expect(client.cloneRepository).toHaveBeenCalledWith('grant_elsewhere', { url: 'https://gitlab.com/someone/elsewhere.git' }),
+      expect(client.cloneRepository).toHaveBeenCalledWith({
+        grant: 'grant_elsewhere',
+        from: { url: 'https://gitlab.com/someone/elsewhere.git' },
+      }),
     )
-    await waitFor(() => expect(client.addRepositories).toHaveBeenCalledWith('p1', 'grant_mobile'))
+    await waitFor(() => expect(client.addRepositories).toHaveBeenCalledWith({ projectId: 'p1', grant: 'grant_mobile' }))
   })
 
   it('says why a clone didn’t happen, and adds nothing', async () => {
@@ -281,14 +287,17 @@ describe('a repository cloned into a project that has some', () => {
     const opening = opened(client, host)
     await userEvent.click(await screen.findByRole('button', { name: 'Clone a repository' }))
     const panel = within(await screen.findByRole('region', { name: 'Clone a repository' }))
-    await waitFor(() => expect(opening.client.readFolder).toHaveBeenCalledWith('grant_found_mobile'))
+    await waitFor(() => expect(opening.client.readFolder).toHaveBeenCalledWith({ grant: 'grant_found_mobile' }))
     await userEvent.click(await panel.findByRole('button', { name: 'Clone meridian/mobile' }))
     expect(panel.getByText('~/code/mobile')).toBeTruthy()
     await userEvent.click(panel.getByRole('button', { name: 'Clone' }))
     await waitFor(() =>
-      expect(opening.client.cloneRepository).toHaveBeenCalledWith('grant_code', {
-        connectionId: githubConnection.id,
-        path: ['meridian', 'mobile'],
+      expect(opening.client.cloneRepository).toHaveBeenCalledWith({
+        grant: 'grant_code',
+        from: {
+          connectionId: githubConnection.id,
+          path: ['meridian', 'mobile'],
+        },
       }),
     )
   })
@@ -304,7 +313,7 @@ describe('a repository cloned into a project that has some', () => {
     await userEvent.type(panel.getByRole('searchbox'), 'https://github.com/meridian/mobile')
     await userEvent.click(await panel.findByRole('button', { name: /meridian\/mobile$/ }))
     await userEvent.click(panel.getByRole('button', { name: 'Add' }))
-    await waitFor(() => expect(opening.client.addRepositories).toHaveBeenCalledWith('p1', 'grant_found_mobile'))
+    await waitFor(() => expect(opening.client.addRepositories).toHaveBeenCalledWith({ projectId: 'p1', grant: 'grant_found_mobile' }))
     expect(opening.client.cloneRepository).not.toHaveBeenCalled()
   })
 
@@ -318,7 +327,7 @@ describe('a repository cloned into a project that has some', () => {
     expect(panel.getByText('At ~/code/mobile')).toBeTruthy()
     expect(panel.queryByRole('button', { name: 'Choose where it goes' })).toBeNull()
     await userEvent.click(panel.getByRole('button', { name: 'Add' }))
-    await waitFor(() => expect(opening.client.addRepositories).toHaveBeenCalledWith('p1', 'grant_found_mobile'))
+    await waitFor(() => expect(opening.client.addRepositories).toHaveBeenCalledWith({ projectId: 'p1', grant: 'grant_found_mobile' }))
     expect(opening.client.cloneRepository).not.toHaveBeenCalled()
   })
 
@@ -379,7 +388,7 @@ describe('a fork’s branches going upstream', () => {
     expect(await screen.findByText('Your clone has no remote for it.')).toBeTruthy()
     vi.mocked(client.getRepositories).mockResolvedValue([fork({ remote: 'upstream', by: 'host', offer: false })])
     await userEvent.click(screen.getByRole('button', { name: 'Add remote' }))
-    expect(client.addParentRemote).toHaveBeenCalledWith('p1', web.id)
+    expect(client.addParentRemote).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: web.id })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Add remote' })).toBeNull())
   })
 

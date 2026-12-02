@@ -1,4 +1,4 @@
-import { ApiError, CommandId, decodeWire, encodeWire, type ClientIdentity } from '@althar/contracts'
+import { ApiError, CommandId, decodeWire, encodeWire, sendable, type ClientIdentity } from '@althar/contracts'
 import { canonicalJson, sha256Hex } from '@althar/persistence-sqlite'
 import { now } from '@althar/domain'
 import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from 'effect'
@@ -53,7 +53,8 @@ export class ApiCommands extends Context.Service<
       const admission = yield* Semaphore.make(1)
       const pending = new Map<string, Deferred.Deferred<unknown, ApiError>>()
       const byDevice = new Map<string, number>()
-      const encodeError = (error: ApiError) => JSON.stringify(Schema.encodeSync(ApiError)(error))
+      // An error goes without a code it can't send, which would fail its receipt and its answer: its message says it.
+      const encodeError = (error: ApiError) => JSON.stringify(Schema.encodeSync(ApiError)(sendable(error)))
 
       yield* sql`UPDATE api_commands SET state = 'uncertain', error = ${encodeError(unknownOutcome())}, completed_at = ${yield* now}
       WHERE state = 'pending' AND runtime_instance_id <> ${instance.id}`
@@ -82,7 +83,10 @@ export class ApiCommands extends Context.Service<
                   })
                 if (stored.state === 'succeeded') return { kind: 'stored' as const, value: stored.result }
                 if (stored.state === 'failed' || stored.state === 'uncertain') {
-                  return yield* Schema.decodeUnknownEffect(ApiError)(JSON.parse(stored.error ?? '{}')).pipe(Effect.flatMap(Effect.fail))
+                  // One a newer runtime kept, as before going back a release, may have a code this one doesn't know.
+                  return yield* Schema.decodeUnknownEffect(ApiError)(JSON.parse(stored.error ?? '{}')).pipe(
+                    Effect.flatMap((error) => Effect.fail(sendable(error))),
+                  )
                 }
                 const running = pending.get(key)
                 if (running !== undefined && stored.runtimeInstanceId === instance.id) return { kind: 'waiting' as const, running }
@@ -130,7 +134,7 @@ export class ApiCommands extends Context.Service<
                     yield* Deferred.succeed(running, decodeWire(encoded))
                   } else {
                     const failure = Cause.findErrorOption(exit.cause)
-                    const error = Option.isSome(failure) && failure.value instanceof ApiError ? failure.value : unknownOutcome()
+                    const error = sendable(Option.isSome(failure) && failure.value instanceof ApiError ? failure.value : unknownOutcome())
                     const uncertain = error.reason === 'CommandOutcomeUnknown'
                     yield* sql`UPDATE api_commands SET state = ${uncertain ? 'uncertain' : 'failed'}, error = ${encodeError(error)}, completed_at = ${completedAt}
               WHERE actor_id = ${request.identity.actorId} AND command_id = ${request.commandId} AND state = 'pending'`

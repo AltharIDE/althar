@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
 import type { AgentStatus, BoardTask, ThreadSnapshot } from '@althar/contracts'
-import { AcceptPeek, ActionButton, Dock, type PeekStep, TaskStatus, TrackStep, WorkPeek, Problem } from '@althar/ui'
+import { AcceptPeek, Dock, type PeekStep, WorkPeek } from '@althar/ui/dock'
+import { TaskStatus, TrackStep } from '@althar/ui/foundations'
+import { ActionButton, Problem } from '@althar/ui/primitives'
 
 import { mergeStandingOf, usePressedMerges } from '../../data/merges'
 import { keys, reads } from '../../data/reads'
@@ -146,6 +148,7 @@ export function DockView({
             agents={agents}
             agentName={name}
             onAnswer={(id, answer) => void model.answerStuck(id, answer)}
+            onFixWithCoordinator={model.fixWithCoordinator}
           />
         )}
         {open(call.threadId)}

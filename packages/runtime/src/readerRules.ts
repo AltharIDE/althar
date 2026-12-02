@@ -1,16 +1,6 @@
 import { gitCall } from './gitPermissionRules'
 import { type System, systemOf, ALLOW } from './ruleContext'
-import {
-  HOME_WORD,
-  pathsOf,
-  field,
-  envFile,
-  pathsInWord,
-  credentialReason,
-  secretCommandReason,
-  secretReason,
-  commandIn,
-} from './rulePaths'
+import { HOME_WORD, pathsOf, envFile, pathsInWord, credentialReason, secretCommandReason, secretReason } from './rulePaths'
 import {
   parseCommandLine,
   REDIRECTS,
@@ -23,9 +13,10 @@ import {
   redirectsLast,
   readsWeb,
 } from './shellCommands'
+import { commandIn, field } from './toolCalls'
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { realpathSync } from 'node:fs'
-import { posix } from 'node:path'
+import type { posix } from 'node:path'
 
 // ---- Roles that only read ----------------------------------------------------
 
@@ -1507,7 +1498,9 @@ const plainReaderLineReason = (command: string, options: ReaderOptions): string 
  * (`uptime`), and list tags with patterns: never the lead of a review.
  */
 export const decideReader = (request: PermissionRequest, options: ReaderOptions = {}): ReaderVerdict => {
-  if (ALTHAR_TOOL.test(request.title)) return ALLOW
+  // Althar's own tools answer for themselves: by the name the agent gives the tool, as Claude Code's bridge does only in a
+  // call's `_meta` (its title reads `althar: report_review`), or by a title that is that name, as Codex's is.
+  if (request.althar !== undefined || ALTHAR_TOOL.test(request.title)) return ALLOW
   switch (request.kind) {
     case 'read':
     case 'search': {

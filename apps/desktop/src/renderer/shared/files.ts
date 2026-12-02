@@ -1,5 +1,6 @@
 import { type AttachedFile, MESSAGE_FILES } from '@althar/contracts'
-import { AttachmentKind, type MessageAttachment } from '@althar/ui'
+import { AttachmentKind } from '@althar/ui/foundations'
+import { type MessageAttachment } from '@althar/ui/thread'
 
 import { bytesText } from './handed'
 
@@ -23,7 +24,8 @@ export type Attached =
       /** A PNG, JPEG, GIF or WebP copied in the file manager and pasted: its bytes, read as an image would be dropped. */
       readonly picture?: { readonly type: string; readonly data: Uint8Array }
     }
-  | { readonly ok: false; readonly name: string; readonly why: 'too_large' | 'too_many_files' | 'unreadable' }
+  /** `elsewhere`: the window is on another computer's home, which files and folders don't reach yet; pictures do. */
+  | { readonly ok: false; readonly name: string; readonly why: 'too_large' | 'too_many_files' | 'unreadable' | 'elsewhere' }
 
 const MB = 1024 * 1024
 
@@ -31,6 +33,7 @@ export const text = {
   tooLarge: (name: string) => `${name} is larger than ${MESSAGE_FILES.bytes / MB} MB, so it can’t be sent.`,
   tooManyFiles: (name: string) => `${name} holds more than ${MESSAGE_FILES.entries.toLocaleString('en')} files, so it can’t be sent.`,
   unreadable: (name: string) => `Althar couldn’t read ${name}.`,
+  elsewhere: (name: string) => `${name} wasn’t added: a message to a home on another computer carries pictures, not files, for now.`,
   tooMany: `A message can carry at most ${MESSAGE_FILES.count} files and folders.`,
   /** A queued message taken back to edit whose files wouldn't fit beside those waiting: it stays in the queue. */
   noRoom: `Its files don’t fit beside these: a message can carry at most ${MESSAGE_FILES.count} files and folders. Remove some first.`,
@@ -45,7 +48,9 @@ export const refusedText = (attached: Extract<Attached, { ok: false }>) =>
     ? text.tooLarge(attached.name)
     : attached.why === 'too_many_files'
       ? text.tooManyFiles(attached.name)
-      : text.unreadable(attached.name)
+      : attached.why === 'elsewhere'
+        ? text.elsewhere(attached.name)
+        : text.unreadable(attached.name)
 
 /** What a chip says beside a file's name: its size, or a folder's files and size. */
 export const metaOf = (file: { readonly kind: 'file' | 'folder'; readonly bytes: number; readonly entries: number | null }) =>

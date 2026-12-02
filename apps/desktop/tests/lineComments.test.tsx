@@ -159,7 +159,7 @@ describe('comments on the diff', () => {
     expect(screen.getAllByText('return retry(charge)', { exact: false }).length).toBeGreaterThan(0)
     await user.click(place)
     const view = await screen.findByRole('dialog', { name: 'Changes' })
-    expect(client.getLineComments).toHaveBeenCalledWith('t1')
+    expect(client.getLineComments).toHaveBeenCalledWith({ taskId: 't1' })
     const note = await within(view).findByRole('article', { current: true })
     expect(note.textContent).toContain('Cap the retries.')
     expect(note.textContent).toContain('Sent')

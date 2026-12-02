@@ -9,7 +9,7 @@ import {
   type SentCanvasComment,
   type SentImage,
 } from '@althar/contracts'
-import { type AddedBy, type ComposerFile, type ComposerImage, putBack } from '@althar/ui'
+import { type AddedBy, type ComposerFile, type ComposerImage, putBack } from '@althar/ui/composer'
 import { useState } from 'react'
 
 import { pictureUrl } from '../../main/pictureAddress'

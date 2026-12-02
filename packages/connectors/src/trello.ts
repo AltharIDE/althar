@@ -1,6 +1,6 @@
 import { Clock, Effect, Schema } from 'effect'
 
-import { type Access, type AccessLine, line } from './access'
+import { type Access, type AccessInput, type AccessLine, type AccessReport, line } from './access'
 import { type AdapterOptions, authorizationOf } from './credential'
 import { ConnectorFailed } from './errors'
 import { makeHttp, withoutTrailingSlashes } from './http'
@@ -34,8 +34,9 @@ import { answered, failedOf, probe, readAs, stopped, UNREADABLE, UNSAID } from '
  * `c/<shortLink>` of its address), which the API takes as well as its id,
  * and which is its key: a card's number is only its board's, and `#12` names
  * a repository's issue everywhere else. A card's status is its list; it has
- * no priority. Its description is Markdown already. The person's API key and
- * the token made for it go in a header, never in a URL. A due date is a
+ * no priority. Its description is Markdown already. Its credential, an OAuth
+ * token of Althar's app or the person's API key with the token made for it,
+ * goes in a header, never in a URL. A due date is a
  * moment on Trello, shown in each reader's own zone, and a day here: a day
  * set goes as noon UTC, the same day from UTC−12 to UTC+11, and one read is
  * its day in UTC.
@@ -246,6 +247,14 @@ export const TRELLO_TRACKING: TrackerCapabilities = {
   assignees: 'many',
   // Its search takes words, labels and a list's name; what it can't narrow by, Althar does with the cards it gives; cards by key are read one by one. A card has no priority, project, milestone, cycle or parent.
   finds: { text: 'search', labels: 'search', status: 'after', assignee: 'after', updatedSince: 'after', keys: 'search' },
+  repositories: false,
+  gaps: {
+    project: 'a Trello card’s project is its board',
+    milestone: 'a Trello card has no milestone',
+    parent: 'a Trello card has no parent',
+    estimate: 'a Trello card has no estimate',
+    type: 'a Trello card has no type',
+  },
 }
 const CAPABILITIES = TRELLO_TRACKING
 
@@ -660,12 +669,60 @@ export const makeTrello = (options: AdapterOptions): Tracker => {
 }
 
 /*
- * What a Trello connection can do. A token is made for the person's own
- * Power-Up key, named Althar, and Trello lists a member's tokens with what
- * each may do: whether Althar's may write, and when it runs out, is read
- * there. Which of several named Althar is this one isn't said, so they are
- * read together.
+ * What a Trello connection can do. Signed in through the browser, it is an
+ * OAuth 2.0 token of Althar's app, which Trello has no call to ask about: what
+ * it may do is the scopes it was given, as Atlassian said them when it handed
+ * the token over, and it renews itself. Otherwise a token is made for the
+ * person's own Power-Up key, named Althar, and Trello lists a member's tokens
+ * with what each may do: whether Althar's may write, and when it runs out, is
+ * read there. Which of several named Althar is this one isn't said, so they
+ * are read together.
  */
+
+/**
+ * What Althar's app asks of Trello as the person signs in: their boards and
+ * the cards on them, read and written; who they are; and a refresh token.
+ * Each but the last is ticked on the app's OAuth 2.0 page too, or Atlassian
+ * refuses the sign-in.
+ */
+export const TRELLO_SCOPES = ['read:board:trello', 'write:board:trello', 'read:member:trello', 'offline_access'] as const
+
+/** The scope a card is commented on and moved with. */
+const WRITES = 'write:board:trello'
+
+/** What an OAuth token can do: who it is, the boards it reads, and whether its scopes let it write to them. */
+const accessByOAuth = (input: AccessInput) =>
+  Effect.gen(function* () {
+    const api = withoutTrailingSlashes(input.apiUrl)
+    const me = yield* probe(input, `${api}/members/me?fields=id,username,fullName`)
+    // Atlassian's edge refuses a token it doesn't take before Trello sees it, in a page of its own.
+    if (!answered(me)) return stopped([line('account', 'no', { reason: me.status === 401 ? { kind: 'refused' } : failedOf(me) })])
+    const member = readAs(Member, me)
+    if (member === undefined) return stopped([line('account', 'no', { reason: UNREADABLE })])
+    const boards = yield* probe(input, `${api}/members/me/boards?fields=name&filter=open`)
+    const open = answered(boards) ? readAs(Schema.Array(Board), boards) : undefined
+    const scopes = input.scopes ?? null
+    const write = (need: 'comment' | 'move'): AccessLine =>
+      scopes === null
+        ? line(need, 'unknown', { reason: UNSAID })
+        : scopes.includes(WRITES)
+          ? line(need, 'ok')
+          : line(need, 'no', { reason: { kind: 'scope', scope: WRITES, url: null } })
+    return {
+      account: { id: member.id, login: member.username, name: member.fullName ?? null },
+      lines: [
+        line('account', 'ok', { fact: member.username }),
+        open === undefined
+          ? line('read', 'no', { reason: answered(boards) ? UNREADABLE : failedOf(boards) })
+          : line('read', 'ok', { count: open.length }),
+        write('comment'),
+        write('move'),
+      ],
+      // It renews itself: when this one runs out says nothing of the connection's.
+      expiresAt: null,
+      scopes,
+    } satisfies AccessReport
+  })
 
 const Token = Schema.Struct({
   identifier: Schema.optional(Schema.NullOr(Schema.String)),
@@ -679,6 +736,7 @@ const NAMED = 'Althar'
 
 export const accessTrello: Access = (input) =>
   Effect.gen(function* () {
+    if (input.credential.kind === 'bearer') return yield* accessByOAuth(input)
     const api = withoutTrailingSlashes(input.apiUrl)
     const ask = (url: string) => probe(input, url)
     const key = input.credential.kind === 'app' ? input.credential.key : null

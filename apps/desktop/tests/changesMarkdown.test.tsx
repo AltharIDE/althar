@@ -32,7 +32,7 @@ const file = (path: string, more: Partial<ThreadSnapshot['task']['files'][number
 
 describe('a changed markdown file, in the task’s changes', () => {
   it('opens as a page from the outputs, its change marked and its picture drawn, with the diff as its source', async () => {
-    const getFileDiff = vi.fn(async (_taskId: string, path: string) => ({
+    const getFileDiff = vi.fn(async ({ path }: { path: string }) => ({
       file: file(path),
       lines:
         path === 'README.md'
@@ -53,7 +53,7 @@ describe('a changed markdown file, in the task’s changes', () => {
       truncated: false,
       whole: true,
     }))
-    const readCode = vi.fn(async (_threadId: string, path: string, _at?: { readonly image?: boolean }) => ({
+    const readCode = vi.fn(async ({ path }: { path: string }) => ({
       path,
       text: '',
       from: 1,
@@ -93,7 +93,7 @@ describe('a changed markdown file, in the task’s changes', () => {
     // Its picture is a file of the task's own, read from where it works.
     const picture = await within(view).findByRole('img', { name: 'flow' })
     expect(picture.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
-    expect(readCode).toHaveBeenCalledWith('th1', 'docs/flow.png', { image: true })
+    expect(readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'docs/flow.png', image: true })
 
     // Rendered is the page as it is now, nothing marked.
     await userEvent.click(within(view).getByRole('radio', { name: /Rendered/ }))

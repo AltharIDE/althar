@@ -1,6 +1,7 @@
 import { app, autoUpdater as squirrel, BrowserWindow, dialog } from 'electron'
 import updater from 'electron-updater'
 
+import { answer } from './ipc'
 import { checkFor, SETTLE, type UpdateGlance, type Updates, updating } from './updates'
 
 /*
@@ -132,5 +133,44 @@ export const checkNow = async (updates: Updates) => {
       })
       if (response === 0) void updates.restart()
     }
+  }
+}
+
+/**
+ * Updates as main holds them: none until the app is ready, and none at all but in a packaged app that updates itself. The
+ * window's channels answer either way: what it shows of an update ready to install (null where the app doesn't update, as
+ * in development), restarting into it at the person's word, only while no work runs, and About's Check for updates, whose
+ * dialog says what it found, as the app menu's does.
+ */
+export const holdUpdates = () => {
+  let updates: Updates | undefined
+  answer('althar:update', () => updates?.glance() ?? null)
+  answer('althar:update-restart', () => updates?.restart() ?? false)
+  answer('althar:update-check', async () => {
+    if (updates !== undefined) await checkNow(updates)
+  })
+  return {
+    /**
+     * A packaged app looks for updates, and tells `changed` as one is ready, once `opened` settles. electron-updater supports
+     * the Mac's zip, Windows' NSIS installer and the Linux AppImage; deb/rpm use their package managers.
+     */
+    start: (changed: (glance: UpdateGlance) => void, opened: Promise<void>, timing: (stage: string, duration?: number) => void) => {
+      if (
+        app.isPackaged &&
+        (process.platform === 'darwin' ||
+          process.platform === 'win32' ||
+          (process.platform === 'linux' && process.env.APPIMAGE !== undefined))
+      )
+        updates = startUpdates(changed, opened, timing)
+    },
+    /** Whether work runs: nothing restarts into an update while it does. */
+    working: (now: boolean) => updates?.working(now),
+    /** The version of the update that waits to install; null for none. */
+    ready: () => updates?.glance().ready ?? null,
+    /** The app menu's Check for Updates…, where the app updates itself. */
+    check: () => {
+      const checking = updates
+      return checking === undefined ? undefined : () => void checkNow(checking)
+    },
   }
 }

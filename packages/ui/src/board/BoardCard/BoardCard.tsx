@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskKind, TaskStatus, unreachable } from '../../foundations/vocabulary'
+import { commandGlance } from '../../lib/commandGlance'
 import { cx } from '../../lib/cx'
 import type { RootProps } from '../../lib/props'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -60,6 +61,12 @@ export interface BoardCardText {
   toward: (branch: string) => string
   /** How many changes it holds, where it holds several (a task is a conversation plus parts). */
   changes: (count: number) => string
+  /** The worker its task runs on (ADR-103), for a screen reader: the tag shows its name alone. */
+  runsOn: (worker: string) => string
+  /** That worker gone offline, after its name. */
+  offline: string
+  /** An artifact's own chat, said in its kind's place, with the artifact's glyph (ADR-104). */
+  artifact: string
 }
 
 export const boardCardText: BoardCardText = {
@@ -75,6 +82,15 @@ export const boardCardText: BoardCardText = {
   startedByLead: 'Started by',
   toward: (branch) => `Toward ${branch}`,
   changes: (count) => `${count} changes`,
+  runsOn: (worker) => `Runs on ${worker}`,
+  offline: 'Offline',
+  artifact: 'Artifact',
+}
+
+/** The worker a card's task runs on, where it isn't the home: its name, and whether it is offline now. */
+export interface BoardRunsOn {
+  name: string
+  offline?: boolean
 }
 
 export type BoardCardProps = RootProps<
@@ -88,6 +104,8 @@ export type BoardCardProps = RootProps<
     kind?: TaskKind
     /** It works in the person's own checkout, Local, said with its kind's word (ADR-091). */
     local?: boolean
+    /** It is an artifact's own chat (ADR-104): said with the artifact's glyph, in its kind's place. */
+    artifact?: boolean
     /** How long, or since when: 9m. */
     at?: string
     /** What its open errands wait on, in a few plain words each, one line apiece: In the merge queue, Merges once checks pass. */
@@ -95,6 +113,13 @@ export type BoardCardProps = RootProps<
     title: string
     /** Under the title, where the word isn't enough to say why it needs you. */
     why?: string
+    /**
+     * A command it asks to run, said after `why` on the same one line, short: its first command, cut at its end where the
+     * card is narrow. The whole of it is in the task.
+     */
+    command?: string
+    /** The command in full, on hover, where `command` is a shortened form of it. */
+    commandWhole?: string
     /**
      * What went wrong, where something did (Claude Code is signed out.): said as a problem, in place of `why`, first
      * under the title. What fixes it goes in `next`, as a NextStep that does it (Sign in again).
@@ -132,6 +157,12 @@ export type BoardCardProps = RootProps<
     changes?: number
     /** A mark for each of its several changes, beside the count, in the task's order. */
     marks?: ReadonlyArray<BoardChangeMark>
+    /**
+     * The worker its task runs on (ADR-103), where it isn't the home: a small tag on the card's top edge, in the gap above
+     * it, shown as the card is hovered or has the focus (always where nothing hovers), so a board at rest looks the same
+     * wherever its tasks run. Offline, a warm glyph and the word say so. Nothing in the card moves as it shows.
+     */
+    runsOn?: BoardRunsOn | null
     /** Where its merge stands, where its strip is Merge: pressed, a ring spreads from the whole card, its strip the button. */
     merge?: MergeFeelStage | null
     /** Open beside the board. */
@@ -148,6 +179,13 @@ const markClass: Record<ChangeMarkTone, string | undefined> = {
   danger: s.markDanger,
   ok: s.markOk,
   still: undefined,
+}
+
+/** A command in a line: its first command, marked where more follows. */
+const firstOf = (command: string) => {
+  const { lines, summary } = commandGlance(command)
+  const [first = ''] = lines
+  return (lines.length > 1 || summary !== null) && !first.endsWith('…') ? `${first} …` : first
 }
 
 /** The word's glyph: a live dot while it runs, still, as a board is glanced at; none when it needs you (the violet says it), else the still state's own. */
@@ -201,15 +239,43 @@ export function StartedBy({
   )
 }
 
+/**
+ * The worker a card's task runs on, in its tag: said whole to a screen reader, its name alone on screen, cut with "…"
+ * where the card is narrow and said whole on hover. A press on it opens the task, as one anywhere on the card does; the
+ * card's own button is what the keyboard reaches.
+ */
+function RunsOn({ runsOn, text, onOpen }: { runsOn: BoardRunsOn; text: BoardCardText; onOpen: (() => void) | undefined }) {
+  const offline = runsOn.offline === true
+  const said = offline ? `${text.runsOn(runsOn.name)}, ${text.offline.toLowerCase()}` : text.runsOn(runsOn.name)
+  return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the card's own button is the keyboard's way in; this only keeps a press on the tag from falling through to nothing
+    <p className={cx(s.runsOn, offline && s.runsOnOffline)} title={said} onClick={onOpen}>
+      <Icon name={offline ? 'offline' : 'worker'} size={11} />
+      <span className={s.runsOnName} aria-hidden="true">
+        {runsOn.name}
+      </span>
+      {offline && (
+        <span className={s.runsOnState} aria-hidden="true">
+          · {text.offline}
+        </span>
+      )}
+      <VisuallyHidden>{said}</VisuallyHidden>
+    </p>
+  )
+}
+
 export function BoardCard({
   status = TaskStatus.Running,
   word,
   kind,
   local = false,
+  artifact = false,
   at,
   title,
   errands,
   why,
+  command,
+  commandWhole,
   problem,
   track,
   object,
@@ -223,6 +289,7 @@ export function BoardCard({
   changes,
   marks,
   merge,
+  runsOn,
   current,
   onOpen,
   text,
@@ -234,13 +301,21 @@ export function BoardCard({
   const named = local ? t.local(own) : own
   return (
     <article className={cx(b.card, s.card, s[status], className)} aria-current={current || undefined} {...rest}>
+      {runsOn !== undefined && runsOn !== null && <RunsOn runsOn={runsOn} text={t} onOpen={onOpen} />}
       {/* One line however narrow the lane: its kind gives way first, then its word; how long stays whole. */}
       <div className={cx(b.top, s.top)}>
         <span className={s.word}>
           <Glyph status={status} />
           <span className={s.cut}>{word}</span>
         </span>
-        {named !== '' && <span className={cx(s.kind, s.cut)}>{named}</span>}
+        {artifact ? (
+          <span className={cx(s.kind, s.cut, s.artifact)}>
+            <Icon name="boards" size={11} />
+            <span className={s.cut}>{t.artifact}</span>
+          </span>
+        ) : (
+          named !== '' && <span className={cx(s.kind, s.cut)}>{named}</span>
+        )}
         {at !== undefined && at !== '' && <span className={b.at}>{at}</span>}
       </div>
       <CardTitle className={s.title} onOpen={onOpen}>
@@ -252,6 +327,10 @@ export function BoardCard({
             {problem}
           </span>
         </Problem>
+      ) : command !== undefined && command !== '' ? (
+        <p className={s.asks} title={commandWhole ?? command}>
+          {why} <code>{firstOf(command)}</code>
+        </p>
       ) : (
         why !== undefined &&
         why !== '' && (

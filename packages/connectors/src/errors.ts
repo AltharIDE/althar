@@ -29,6 +29,15 @@ export class ConnectorFailed extends Schema.TaggedError<ConnectorFailed>()('Conn
   scope: Schema.optional(Schema.String),
 }) {}
 
+/**
+ * A call Althar won't make of a host as it was asked (`HostCalls`), refused by Althar itself, before the host was asked
+ * or whatever it answered: its words are Althar's, to pass on as they are, and the host said nothing of it.
+ */
+export class CallRefused extends Schema.TaggedError<CallRefused>()('CallRefused', {
+  product: Schema.String,
+  message: Schema.String,
+}) {}
+
 /** A sign-in that ended without a token: the person said no, or the code expired before they said anything. */
 export class SignInEnded extends Schema.TaggedError<SignInEnded>()('SignInEnded', {
   product: Schema.String,

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Composer, DictationTray } from '@althar/ui'
+import { Composer, DictationTray } from '@althar/ui/composer'
 
 import type { DictationHost, DictationState } from '../src/renderer/data/services'
 import { microphonesOf, microphoneToUse } from '../src/renderer/shared/dictation/microphones'
@@ -499,7 +499,7 @@ describe('writing down as it is said', () => {
     }
     await waitFor(() => expect(field()).toHaveProperty('value', 'open useEffect in the RefundLedger open useEffect in the RefundLedger'))
     expect(client.getVocabulary).toHaveBeenCalledTimes(1)
-    expect(client.getVocabulary).toHaveBeenCalledWith('p1')
+    expect(client.getVocabulary).toHaveBeenCalledWith({ projectId: 'p1' })
   })
 
   it('goes on without the project’s names when they can’t be read', async () => {

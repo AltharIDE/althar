@@ -57,19 +57,29 @@ export const answeredIn = (task: string) =>
     AND NOT EXISTS (SELECT 1 FROM review_drafts ad WHERE ad.task_id = ${task}.id AND ad.state IN ('pending', 'posting', 'failed', 'uncertain')))`
 
 /**
+ * Whether the task `task` (a table alias) is a review of someone else's pull request, with no work of its own beside it, that
+ * never had a draft saved, as SQL: as where its draft couldn't be (DEV-315). Once its lead has finished, nothing of it will
+ * ever post, so it is the person's to settle with Done. One whose draft the person discarded is theirs as before.
+ */
+export const undraftedIn = (task: string) =>
+  `(EXISTS (SELECT 1 FROM external_links ul WHERE ul.task_id = ${task}.id AND ul.kind = 'review')
+    AND NOT EXISTS (SELECT 1 FROM workspaces uw WHERE uw.task_id = ${task}.id AND uw.access = 'write' AND uw.state <> 'cleaned')
+    AND NOT EXISTS (SELECT 1 FROM review_drafts ud WHERE ud.task_id = ${task}.id))`
+
+/**
  * Whether the task `task` (a table alias) is an aside, a chat on Scratch (`tasks.shelf`), as SQL: the one rule for it, so
  * none is listed or counted as a task.
  */
 export const asideIn = (task: string) => `coalesce(${task}.shelf, '') = 'scratch'`
 
 /**
- * Whether the task `task` (a table alias) waits on the person in a way a kept row doesn't show, as SQL: a pull request of its
- * own open, to accept, or commits of a worktree of its held for Ship. Such a task isn't kept for later, nor read as kept.
+ * Whether the task `task` (a table alias) has a pull request of its own open, as SQL: it waits on the person there, to accept
+ * on its host, which a kept row doesn't show, so such a task isn't kept for later, nor read as kept. Commits held for Ship
+ * don't stop it: kept, they stay held on its branch, and Accept or Ship are there when it is opened.
  */
 export const keepWaitsIn = (task: string) =>
-  `(EXISTS (SELECT 1 FROM external_links kl WHERE kl.task_id = ${task}.id AND kl.kind = 'change'
-      AND coalesce(json_extract(kl.snapshot, '$.state'), 'open') = 'open')
-    OR EXISTS (SELECT 1 FROM workspaces kw WHERE kw.task_id = ${task}.id AND kw.held_at IS NOT NULL))`
+  `EXISTS (SELECT 1 FROM external_links kl WHERE kl.task_id = ${task}.id AND kl.kind = 'change'
+      AND coalesce(json_extract(kl.snapshot, '$.state'), 'open') = 'open')`
 
 /**
  * Whether the task `task` (a table alias) is a quick task still, as SQL:

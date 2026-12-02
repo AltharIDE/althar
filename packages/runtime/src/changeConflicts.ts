@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs'
-import { ChangeRequest, type Check, type CodeHost, type Repository } from '@althar/connectors'
+import type { ChangeRequest, Check, CodeHost, Repository } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, Clock, type Crypto, Duration, Effect, Option, Result, Schema, type Scope } from 'effect'
+import { Cause, Clock, Duration, Effect, Option, Result, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Busy } from './Busy'
 import { touchCard, touchTask } from './cards'
@@ -17,7 +18,7 @@ import {
   type RoundRow,
   RoundWaiting,
   STOPPED_MIDWAY,
-  Snapshot,
+  type Snapshot,
   type Store,
   checksFailed,
   couldntFetch,
@@ -46,6 +47,7 @@ import {
 } from './conflicts'
 import { envelope } from './envelope'
 import { contained } from './Failures'
+import type { FollowUps } from './FollowUps'
 import { forkOf } from './forks'
 import { commitOf, fetchedInto, gitOutcome, namedRemotes } from './git'
 import type { InstanceInfo } from './Instance'
@@ -65,6 +67,8 @@ export interface ChangeConflictsDependencies {
   readonly cleanHere: Map<string, { readonly head: string | null; readonly hostSaid: boolean }>
   readonly decodeSnapshot: (input: unknown) => Effect.Effect<Snapshot, Schema.SchemaError>
   readonly fetchedAt: Map<string, { readonly at: number; readonly tip: string }>
+  /** What a round's look after its lead's turn waits out counts toward what follows from that turn's end. */
+  readonly followUps: FollowUps['Service']
   readonly fixingOn: (link: LinkRow) => Effect.Effect<
     {
       linkId: string
@@ -91,7 +95,7 @@ export interface ChangeConflictsDependencies {
   ) => Effect.Effect<
     boolean,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly instance: InstanceInfo
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
@@ -112,7 +116,7 @@ export interface ChangeConflictsDependencies {
     link: LinkRow,
     title: string,
     description?: string,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly scope: Scope.Scope
   readonly sessions: Sessions['Service']
   readonly stuckAfter: Duration.Duration
@@ -140,6 +144,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       decodeSnapshot,
       fetchedAt,
       fixingOn,
+      followUps,
       heard,
       instance,
       locked,
@@ -422,10 +427,11 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
      * Asks the lead: quietly, as Althar does, since the thread says it in a
      * notice; a lead that isn't running is started for it, on the agent last
      * on the thread, as an answer starts one (Runs.answered). The round keeps
-     * which of the thread's inputs asked it.
+     * which of the thread's inputs asked it, and its fact what asked it (`by`).
      */
     const askLead = (
       round: { readonly id: string; readonly projectId: ProjectId; readonly taskId: string; readonly threadId: string },
+      by: 'at once' | 'given a place' | 'trying again' | 'checks failed',
       attempt: number,
       body: string,
       why: Readonly<Record<string, unknown>> = {},
@@ -441,7 +447,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           round,
           'conflict_resolution.asked',
           { attempt, askedSequence: accepted.sequence, waiting: null },
-          { attempt, ...why },
+          { attempt, by, ...why },
         )
         if (Option.isSome(yield* sessions.running(round.threadId))) return
         // Started apart, so what holds the task's pull request isn't held while an agent starts.
@@ -531,7 +537,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
                 : 'The lead resolves both once an agent is free.',
         })
         yield* touchCard(task.taskId)
-        if (room) yield* askLead({ id, ...task }, 1, body)
+        if (room) yield* askLead({ id, ...task }, 'at once', 1, body)
       })
 
     /**
@@ -567,7 +573,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         const round = yield* roundOf({ id })
         if (round === undefined || round.state !== 'resolving' || round.waiting === null) return
         const waited = yield* decodeWaiting(round.waiting)
-        yield* askLead(round, waited.attempt, waited.body, waited.why)
+        // Since when it waited says whether it waited from its start, or as a try again after checks failed (`why`).
+        yield* askLead(round, 'given a place', waited.attempt, waited.body, { ...waited.why, waitedSince: waited.since })
       })
 
     /** Changes a round's record, with its fact. */
@@ -687,7 +694,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           })
           // Asked to commit it where that is all that was left, not to resolve it again.
           const note = noteFor(conflicts, place, failure, uncommitted.length === failures.length ? uncommitted : [])
-          return yield* askLead(round, round.attempt + 1, note, { failure })
+          return yield* askLead(round, 'trying again', round.attempt + 1, note, { failure })
         }
         yield* reviseRound(
           round,
@@ -1187,7 +1194,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           title: `${checksFailed(sum.failing)} on ${where}.`,
           description: room ? 'The lead is fixing them.' : 'The lead fixes them once an agent is free.',
         })
-        if (room) yield* askLead(round, round.attempt + 1, body, why)
+        if (room) yield* askLead(round, 'checks failed', round.attempt + 1, body, why)
         return true
       })
 
@@ -1357,7 +1364,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
     const hold = (id: string, event: LiveEvent & { readonly _tag: 'TurnEnded' }) => {
       if (holding.has(id)) return Effect.void
       holding.add(id)
-      return Effect.forkIn(
+      return followUps.later(
+        'Changes.roundAfterTurn',
         Effect.sleep(reportsWithin).pipe(
           Effect.andThen(sessions.untilIdle(event.threadId, busyUpTo)),
           Effect.flatMap((done) => (done === 'gone' ? Effect.void : look(event, true))),

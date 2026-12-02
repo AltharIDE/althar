@@ -4,16 +4,21 @@ import { dirname, join } from 'node:path'
 import {
   agentServers,
   type AgentServers,
+  eachSynced,
   isReference,
-  referenceOf,
+  keeperOf,
   asWritten,
   sameServer,
+  type ServerCant,
   type ServerHome,
+  type ServerKeeper,
   type ServerSpec,
   SYNCED_AGENTS,
   type SyncedAgent,
 } from '@althar/provider-adapters'
 import { applyEdits, modify } from 'jsonc-parser'
+
+import { mask } from './mcpLines'
 
 /*
  * One switch that keeps the person's agents' MCP servers the same
@@ -92,7 +97,7 @@ export interface SyncRecord {
   readonly errors?: ReadonlyArray<string>
 }
 
-const NONE: Readonly<Record<SyncedAgent, ReadonlyArray<string>>> = { claude: [], codex: [], opencode: [] }
+const NONE: Readonly<Record<SyncedAgent, ReadonlyArray<string>>> = eachSynced(() => [])
 
 export const emptyRecord: SyncRecord = { on: false, added: [], keptOut: NONE, picks: {}, seen: NONE, since: [], backups: {}, signedIn: [] }
 
@@ -113,7 +118,7 @@ export const writeRecord = (io: SyncIo, record: SyncRecord) => {
 }
 
 /** Why a server can't go to an agent as it is set up: it wouldn't run there, or it holds a secret in plain words. */
-export type Cant = 'sse' | 'secret' | 'headers' | 'reference'
+export type Cant = 'secret' | ServerCant
 
 /** Something sync can't do alone: a file it can't read, a server set up two ways, a server it can't carry, a sign-in. */
 export type Settle =
@@ -148,19 +153,8 @@ const holdsSecret = (spec: ServerSpec): boolean =>
   )
 
 /** Why a server can't go to an agent as it is, if it can't. */
-export const cantGo = (spec: ServerSpec, agent: SyncedAgent): Cant | undefined => (holdsSecret(spec) ? 'secret' : codexCant(spec, agent))
-
-/** Why a server can't go to an agent in the way it is set up, whoever writes it: only Codex refuses some ways. */
-export const codexCant = (spec: ServerSpec, agent: SyncedAgent): Exclude<Cant, 'secret'> | undefined => {
-  if (agent !== 'codex') return undefined
-  // Codex takes streamable HTTP, not SSE; a bearer token by its variable, not other headers; values, not names, for a command.
-  if (spec.transport === 'sse') return 'sse'
-  const headers = Object.entries(spec.headers ?? {})
-  if (headers.some(([key, value]) => key.toLowerCase() !== 'authorization' || referenceOf(value.replace(/^Bearer\s+/i, '')) === undefined))
-    return 'headers'
-  if (Object.values(spec.env ?? {}).some(isReference)) return 'reference'
-  return undefined
-}
+export const cantGo = (spec: ServerSpec, agent: SyncedAgent): Cant | undefined =>
+  holdsSecret(spec) ? 'secret' : keeperOf(agent).cant?.(spec)
 
 /** Plans what the switch would do now, from each agent's servers and what the person decided. */
 export const planSync = (record: SyncRecord, agents: ReadonlyArray<AgentServers>): SyncPlan => {
@@ -179,7 +173,7 @@ export const planSync = (record: SyncRecord, agents: ReadonlyArray<AgentServers>
     })
     const ways = having.filter((one, index) => having.findIndex((other) => sameServer(one.spec, other.spec)) === index)
     const pick = record.picks[name]
-    const row: Record<SyncedAgent, Here> = { claude: 'missing', codex: 'missing', opencode: 'missing' }
+    const row = eachSynced((): Here => 'missing')
     for (const { agent } of having)
       row[agent] = record.added.some((each) => each.agent === agent && each.spec.name === name) ? 'added' : 'in'
     for (const agent of SYNCED_AGENTS) if (row[agent] === 'missing' && record.keptOut[agent].includes(name)) row[agent] = 'out'
@@ -230,117 +224,45 @@ export const planSync = (record: SyncRecord, agents: ReadonlyArray<AgentServers>
   return { agents, adds, replaces, settle, here }
 }
 
-const runsLine = (spec: ServerSpec) => spec.url ?? [spec.command ?? '', ...(spec.args ?? [])].join(' ').trim()
-
-/** A reference as Claude Code writes one, from any agent's way. */
-const claudeValue = (value: string) => {
-  const name = referenceOf(value)
-  return name === undefined ? value : `\${${name}}`
+/** What a server runs or calls, in a line, as the person is shown it: its secrets masked (`mask`). */
+const runsLine = (spec: ServerSpec) => {
+  const shown = mask(spec)
+  return shown.url ?? [shown.command ?? '', ...(shown.args ?? [])].join(' ').trim()
 }
 
-/** A reference as OpenCode writes one. */
-const openCodeValue = (value: string) => {
-  const bearer = /^Bearer\s+(.*)$/i.exec(value)
-  const name = referenceOf(bearer?.[1] ?? value)
-  return name === undefined ? value : bearer === null ? `{env:${name}}` : `Bearer {env:${name}}`
-}
-
-const mapValues = (values: Readonly<Record<string, string>> | undefined, as: (value: string) => string) =>
-  values === undefined ? undefined : Object.fromEntries(Object.entries(values).map(([key, value]) => [key, as(value)]))
-
-/** A server as Claude Code's `add-json` takes it. */
-export const claudeJson = (spec: ServerSpec): Record<string, unknown> =>
-  spec.transport === 'stdio'
-    ? {
-        type: 'stdio',
-        command: spec.command,
-        args: spec.args ?? [],
-        ...(spec.env === undefined ? {} : { env: mapValues(spec.env, claudeValue) }),
-      }
-    : {
-        type: spec.transport,
-        url: spec.url,
-        ...(spec.headers === undefined && spec.tokenVariable === undefined
-          ? {}
-          : {
-              headers: {
-                ...mapValues(spec.headers, (value) =>
-                  value.replace(/(Bearer\s+)?(.*)/i, (_, bearer = '', rest: string) => `${bearer}${claudeValue(rest)}`),
-                ),
-                ...(spec.tokenVariable === undefined ? {} : { Authorization: `Bearer \${${spec.tokenVariable}}` }),
-              },
-            }),
-      }
-
-/** A server as `codex mcp add` takes it. */
-export const codexArgs = (spec: ServerSpec): ReadonlyArray<string> => {
-  if (spec.transport !== 'stdio') {
-    const bearer =
-      spec.tokenVariable ??
-      referenceOf((spec.headers?.['Authorization'] ?? spec.headers?.['authorization'] ?? '').replace(/^Bearer\s+/i, ''))
-    return ['mcp', 'add', spec.name, '--url', spec.url ?? '', ...(bearer === undefined ? [] : ['--bearer-token-env-var', bearer])]
-  }
-  return [
-    'mcp',
-    'add',
-    spec.name,
-    ...Object.entries(spec.env ?? {}).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-    '--',
-    spec.command ?? '',
-    ...(spec.args ?? []),
-  ]
-}
-
-/** A server as OpenCode's `mcp` keeps it. */
-export const openCodeEntry = (spec: ServerSpec): Record<string, unknown> =>
-  spec.transport === 'stdio'
-    ? {
-        type: 'local',
-        command: [spec.command ?? '', ...(spec.args ?? [])],
-        ...(spec.env === undefined ? {} : { environment: mapValues(spec.env, openCodeValue) }),
-      }
-    : {
-        type: 'remote',
-        url: spec.url,
-        ...(spec.headers === undefined && spec.tokenVariable === undefined
-          ? {}
-          : {
-              headers: {
-                ...mapValues(spec.headers, openCodeValue),
-                ...(spec.tokenVariable === undefined ? {} : { Authorization: `Bearer {env:${spec.tokenVariable}}` }),
-              },
-            }),
-      }
-
-/** Writes into OpenCode's file in place, keeping its comments and the rest as the person wrote it. */
-export const editOpenCode = (path: string, name: string, value: Record<string, unknown> | undefined) => {
-  const text = existsSync(path) ? readFileSync(path, 'utf8') : '{\n  "$schema": "https://opencode.ai/config.json"\n}\n'
-  const edits = modify(text, ['mcp', name], value, { formattingOptions: { insertSpaces: true, tabSize: 2 } })
+/**
+ * Writes into an agent's file in place, for one with no command for it (its keeper's `file`, OpenCode's), keeping its
+ * comments and the rest as the person wrote it.
+ */
+export const editInPlace = (
+  path: string,
+  keeps: Extract<ServerKeeper['keeps'], { readonly kind: 'file' }>,
+  name: string,
+  value: Record<string, unknown> | undefined,
+) => {
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : keeps.fresh
+  const edits = modify(text, [keeps.under, name], value, { formattingOptions: { insertSpaces: true, tabSize: 2 } })
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, applyEdits(text, edits))
 }
 
 /** Why an agent's command failed, in its own words, short. */
 const failed = (agent: SyncedAgent, output: string) =>
-  new Error(`${AGENT_NAMES[agent]}: ${output.trim().split('\n').slice(-1)[0] ?? 'it failed'}`)
+  new Error(`${keeperOf(agent).name}: ${output.trim().split('\n').slice(-1)[0] ?? 'it failed'}`)
 
-export const AGENT_NAMES: Readonly<Record<SyncedAgent, string>> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' }
-
-/** Adds one server to one agent, through its own command. */
+/** Adds one server to one agent, through its own command, or into its file where it has none for it. */
 const write = async (io: SyncIo, agent: SyncedAgent, path: string, spec: ServerSpec) => {
-  if (agent === 'opencode') return editOpenCode(path, spec.name, openCodeEntry(spec))
-  const { code, output } =
-    agent === 'claude'
-      ? await io.run('claude', ['mcp', 'add-json', '--scope', 'user', spec.name, JSON.stringify(claudeJson(spec))])
-      : await io.run('codex', codexArgs(spec))
+  const { program, keeps } = keeperOf(agent)
+  if (keeps.kind === 'file') return editInPlace(path, keeps, spec.name, keeps.entry(spec))
+  const { code, output } = await io.run(program, keeps.add(spec))
   if (code !== 0) throw failed(agent, output)
 }
 
-/** Takes one server out of one agent, through its own command. */
+/** Takes one server out of one agent, through its own command, or out of its file where it has none for it. */
 const unwrite = async (io: SyncIo, agent: SyncedAgent, path: string, name: string) => {
-  if (agent === 'opencode') return editOpenCode(path, name, undefined)
-  const { code, output } =
-    agent === 'claude' ? await io.run('claude', ['mcp', 'remove', '--scope', 'user', name]) : await io.run('codex', ['mcp', 'remove', name])
+  const { program, keeps } = keeperOf(agent)
+  if (keeps.kind === 'file') return editInPlace(path, keeps, name, undefined)
+  const { code, output } = await io.run(program, keeps.remove(name))
   if (code !== 0) throw failed(agent, output)
 }
 
@@ -586,7 +508,8 @@ export const undoSince = (io: SyncIo, id: string) =>
 export const signIn = (io: SyncIo, agent: SyncedAgent, server: string): string | undefined => {
   const record = readRecord(io)
   writeRecord(io, { ...record, signedIn: [...new Set([...record.signedIn, `${server}:${agent}`])] })
-  return agent === 'claude' ? `claude mcp login ${server}` : agent === 'codex' ? `codex mcp login ${server}` : undefined
+  const { program, keeps } = keeperOf(agent)
+  return keeps.kind === 'command' ? [program, ...keeps.login(server)].join(' ') : undefined
 }
 
 /** How the switch stands, and what turning it on would do: for Settings. */

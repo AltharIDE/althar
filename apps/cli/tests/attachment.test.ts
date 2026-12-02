@@ -3,13 +3,14 @@ import { PassThrough, Readable, Writable } from 'node:stream'
 import { ApiError, type ThreadSnapshot } from '@althar/contracts'
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Stream } from 'effect'
+import { Cause, Effect, Fiber, Stream } from 'effect'
 
 import { attachedSession, attachmentFailure, startCommand, type AttachedApi } from '../src/attachment'
 import { parseAttachmentOptions } from '../src/attachmentOptions'
 import { attachmentLines } from '../src/attachmentInput'
 import { attachmentPrinter, terminalText } from '../src/attachmentPrinter'
-import { terminalWrite } from '../src/terminalWrite'
+import { messageOf } from '../src/local'
+import { exitWhenWritten, terminalWrite } from '../src/terminalWrite'
 
 const homeId = `home_${'1'.repeat(32)}`
 const threadId = `thr_${'2'.repeat(32)}`
@@ -140,7 +141,7 @@ describe('attached CLI', () => {
       )
       assert.deepStrictEqual(at.calls[0]?.payload, { commandId, projectId, title: 'Work' })
       assert.deepStrictEqual(at.calls[1]?.payload, { commandId: startCommand(commandId), threadId, agentId: 'codex', model: 'm' })
-      assert.include(at.output(), 'cannot answer permissions')
+      assert.include(at.output(), 'can’t answer permissions')
       assert.include(at.output(), commandId)
       assert.isTrue(at.input.destroyed)
       const generated = fixture()
@@ -149,6 +150,15 @@ describe('attached CLI', () => {
       assert.match((generated.calls[0]!.payload as { commandId: string }).commandId, /^cmd_[a-f0-9]{32}$/)
     }),
   )
+  it('says an API error by its reason and this release’s words for its code, else by the home’s words', () => {
+    // A home of another release said it its own way: the terminal says what this release says of the code.
+    const merged = new ApiError({ reason: 'TaskRefused', message: 'Task merged', code: { _tag: 'TaskRefused', why: 'merged' } })
+    assert.strictEqual(attachmentFailure(merged), 'TaskRefused: The task is merged.')
+    assert.strictEqual(messageOf(Cause.fail(merged)), 'TaskRefused: The task is merged.')
+    const unknown = new ApiError({ reason: 'PollClosed', message: 'That poll is closed.', code: { _tag: 'Unknown' } })
+    assert.strictEqual(attachmentFailure(unknown), 'PollClosed: That poll is closed.')
+    assert.strictEqual(messageOf(Cause.fail(new ApiError({ reason: 'Rejected', message: 'Try again' }))), 'Rejected: Try again')
+  })
   it.live('joins without starting an agent; /stop alone stops it, EOF only disconnects and command failures stay visible', () =>
     Effect.gen(function* () {
       const at = fixture({ Send: () => Effect.fail(new ApiError({ reason: 'Rejected', message: 'Try again' })) })
@@ -293,7 +303,7 @@ describe('attached CLI', () => {
       'Waiting\nDetails',
       'Info',
       'Deploy?',
-      'trusted person client',
+      'Answer it in the Althar window',
     ])
       assert.include(initial, word)
     assert.strictEqual(out.snapshot(snap), '')
@@ -345,5 +355,19 @@ describe('attached CLI', () => {
     assert.include((await Effect.runPromise(Effect.flip(terminalWrite(output, 'ignored')))).message, 'closed')
     const broken = new Writable({ write: (_bytes, _encoding, done) => done(new Error('private output failure')) })
     assert.strictEqual((await Effect.runPromise(Effect.flip(terminalWrite(broken, 'hello')))).message, 'Terminal output closed.')
+  })
+
+  it('leaves once what was written has gone out', async () => {
+    // An output whose writes go out only when the test says, as a pipe nobody has read yet holds them.
+    const waiting: Array<() => void> = []
+    const output = new Writable({ write: (_bytes, _encoding, done) => void waiting.push(() => done()) })
+    output.write('the last line\n')
+    const left: Array<number> = []
+    const leaving = exitWhenWritten(1, [output], (code) => void left.push(code))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.deepStrictEqual(left, [])
+    while (waiting.length > 0) waiting.shift()?.()
+    await leaving
+    assert.deepStrictEqual(left, [1])
   })
 })

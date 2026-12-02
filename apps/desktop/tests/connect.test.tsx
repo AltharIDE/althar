@@ -217,7 +217,7 @@ describe('connecting GitLab', () => {
     expect(within(panel).getByText('api')).toBeTruthy()
     expect(within(panel).getByText('Every project balazs.k can, team’s included')).toBeTruthy()
     await press('Use this sign-in')
-    expect(client.connectCli).toHaveBeenCalledWith('gitlab', halyard, undefined)
+    expect(client.connectCli).toHaveBeenCalledWith({ product: 'gitlab', webUrl: halyard })
 
     // It can't open merge requests: GitLab keeps a token's scopes, so a new one is made there.
     expect(await heading('This token can’t open merge requests')).toBeTruthy()
@@ -275,7 +275,7 @@ describe('connecting GitLab', () => {
     await press(/git.halyard.dev\s*halyard’s server, from its remote/)
     expect(await heading('halyard’s GitLab')).toBeTruthy()
     expect(await within(panel).findByText('GitLab answers at git.halyard.dev · from halyard’s remote, origin')).toBeTruthy()
-    expect(client.findServer).toHaveBeenCalledWith('gitlab', halyard)
+    expect(client.findServer).toHaveBeenCalledWith({ service: 'gitlab', webUrl: halyard })
     await press('Make a token')
     expect(await heading('Make a token on git.halyard.dev')).toBeTruthy()
     await press('Back')
@@ -289,7 +289,7 @@ describe('connecting GitLab', () => {
     await press('Open the page again')
     expect(open).toHaveBeenLastCalledWith('https://gitlab.com/oauth/device?user_code=WXYZ-0000', '_blank')
     expect(await within(panel).findByText('The code expired.')).toBeTruthy()
-    expect(client.startSignIn).toHaveBeenCalledWith('gitlab', 'https://gitlab.com', undefined)
+    expect(client.startSignIn).toHaveBeenCalledWith({ product: 'gitlab', webUrl: 'https://gitlab.com' })
   })
 
   it('says each thing it asks GitLab while GitLab is asked, with who the token is', async () => {
@@ -467,7 +467,7 @@ describe('connecting Bitbucket', () => {
     expect(await heading('Your account can’t push there')).toBeTruthy()
     expect(within(panel).getByText('Your account there')).toBeTruthy()
     expect(within(panel).getByText('As Reader, your account can’t do this there.')).toBeTruthy()
-    expect(within(panel).getByText('Your account’s role there: its owners can change it.')).toBeTruthy()
+    expect(within(panel).getByText('Its owners can give your account write access there.')).toBeTruthy()
     await press('Connect as it is')
     expect(closed).toHaveBeenCalled()
   })
@@ -512,7 +512,7 @@ describe('connecting Linear', () => {
     expect(within(panel).getByRole('button', { name: 'Copy the link for another browser' })).toBeTruthy()
     state = 'done'
     expect(await heading('Connected to Northwind')).toBeTruthy()
-    expect(client.startSignIn).toHaveBeenLastCalledWith('linear', 'https://linear.app', undefined)
+    expect(client.startSignIn).toHaveBeenLastCalledWith({ product: 'linear', webUrl: 'https://linear.app' })
     expect(within(panel).getByText('3 teams')).toBeTruthy()
     expect(within(panel).getByText('Reads your workspace’s issues')).toBeTruthy()
     expect(within(panel).getByText('Moves an issue’s status')).toBeTruthy()
@@ -631,7 +631,7 @@ describe('connecting Jira', () => {
   it('asks its site, says what isn’t one, and connects Data Center with a token made there', async () => {
     const site = 'https://jira.northwind.test'
     const { client, panel, press, heading } = await walk('jira', {
-      findServer: vi.fn(async (_service, typed: string) =>
+      findServer: vi.fn(async ({ webUrl: typed }: { webUrl: string }) =>
         typed.includes('northwind')
           ? { product: 'jira_dc' as const, webUrl: site, reason: null, tokenPage: `${site}/secure/ViewProfile.jspa` }
           : typed.includes('wiki')
@@ -817,6 +817,43 @@ describe('connecting Trello', () => {
     expect(within(panel).getByText('Moves cards between lists')).toBeTruthy()
     expect(within(panel).getByText('The token doesn’t run out.')).toBeTruthy()
   })
+
+  it('signs in through Althar’s app in the browser where it is set up, with no key, beside the Power-Up key', async () => {
+    let state: 'waiting' | 'done' = 'waiting'
+    const url = 'https://auth.atlassian.com/authorize?client_id=althar'
+    const { client, panel, heading } = await walk('trello', {
+      listConnections: vi.fn(async () => ({
+        ...connectionList,
+        products: PRODUCTS.map((product) => (product.product === 'trello' ? { ...product, browserSignIn: true } : product)),
+        places: [],
+      })),
+      startSignIn: vi.fn(async () => ({ flowId: 'flow3', kind: 'browser' as const, url })),
+      getSignIn: vi.fn(async () => (state === 'waiting' ? { state } : { state, connectionId: 'conn3' })),
+      checkConnection: vi.fn(async () =>
+        checked(
+          [
+            ['account', 'ok', 'you'],
+            ['read', 'ok', null, null, 5],
+            ['comment', 'ok'],
+            ['move', 'ok'],
+          ],
+          { renews: true },
+        ),
+      ),
+    })
+    const ways = await within(panel).findByRole('group', { name: 'Ways to connect Trello' })
+    expect(within(ways).getByRole('button', { name: /A Power-Up key and a token/ })).toBeTruthy()
+    await userEvent.click(within(ways).getByRole('button', { name: /Continue with Trello\s*Approve in your browser/ }))
+    expect(await heading('Approve Althar on Trello')).toBeTruthy()
+    expect(await within(panel).findByText('Sign in with your Trello account, then Accept.')).toBeTruthy()
+    expect(open).toHaveBeenCalledWith(url, '_blank')
+    expect(client.startSignIn).toHaveBeenLastCalledWith({ product: 'trello', webUrl: 'https://trello.com' })
+    state = 'done'
+    expect(await heading('Connected as you')).toBeTruthy()
+    expect(within(panel).getByText('5 boards')).toBeTruthy()
+    expect(within(panel).queryByText('A Power-Up API key')).toBeNull()
+    expect(within(panel).getByText('Through Althar’s Trello app; renews itself.')).toBeTruthy()
+  })
 })
 
 describe('connecting GitHub', () => {
@@ -887,9 +924,45 @@ describe('connecting GitHub', () => {
       press: 'Check again',
     },
     {
+      // A token kept to reading, or made for another owner, as git's first question of a push was answered.
+      check: lacking('push', {
+        kind: 'no_push',
+        names: ['northwind/meridian-api'],
+        url: 'https://github.com/settings/personal-access-tokens',
+      }),
+      title: 'This token can’t push',
+      says: [
+        'It can read northwind/meridian-api but not push there.',
+        'Give it Contents: Read and write on northwind/meridian-api, with northwind as its resource owner, then Update.',
+      ],
+      press: 'Change it on GitHub',
+      opens: 'https://github.com/settings/personal-access-tokens',
+    },
+    {
       check: lacking('push', { kind: 'role', role: null }),
       title: 'Your account can’t push there',
       says: ['Your account can’t do this there.'],
+      press: 'Check again',
+    },
+    {
+      // A project cloned from someone else's repository: which, why, and a fork of your own a press away.
+      check: lacking('push', { kind: 'role', role: null, names: ['octocat/Hello-World'] }),
+      title: 'You can’t push to octocat/Hello-World',
+      says: [
+        'It’s octocat’s repository, and your account can only read it.',
+        'Fork it to work on your own copy, or ask octocat for write access. Connected as it is, Althar only reads it.',
+      ],
+      press: 'Fork it on GitHub',
+      opens: 'https://github.com/octocat/Hello-World/fork',
+    },
+    {
+      // Several of one owner's: each owner said once, and no single fork to offer.
+      check: lacking('push', { kind: 'role', role: null, names: ['octocat/Hello-World', 'octocat/Spoon-Knife'] }),
+      title: 'You can’t push to 2 of these repositories',
+      says: [
+        'Your account can only read octocat’s repositories.',
+        'Fork them to work on your own copy, or ask octocat for write access. Connected as it is, Althar only reads them.',
+      ],
       press: 'Check again',
     },
     {
@@ -930,6 +1003,19 @@ describe('connecting GitHub', () => {
     for (const words of says) expect(within(panel).getByText(words)).toBeTruthy()
     await pressIt(press)
     if (opens !== undefined) expect(open).toHaveBeenLastCalledWith(opens, '_blank')
+  })
+
+  it('says a reason once where lines share it, and no step count on the answer', async () => {
+    const unsaid = { kind: 'unreadable' as const }
+    const check = {
+      ...githubCheck,
+      lines: githubCheck.lines.map((line) =>
+        line.need === 'changes' || line.need === 'issues' ? { ...line, state: 'unknown' as const, fact: null, reason: unsaid } : line,
+      ),
+    }
+    const { panel } = await toCheck(check)
+    expect(await within(panel).findAllByText('GitHub doesn’t say what this token may change.')).toHaveLength(1)
+    expect(within(panel).queryByText(/^Step \d of \d$/)).toBeNull()
   })
 
   it('makes a classic token where a fine-grained one can’t read check runs', async () => {
@@ -1050,7 +1136,7 @@ describe('connecting GitHub', () => {
     expect(within(panel).queryByText('Scopes')).toBeNull()
     expect(within(panel).getByText('Every repository you can')).toBeTruthy()
     await press('Use this sign-in')
-    expect(client.connectCli).toHaveBeenCalledWith('github', meridian, 'conn5')
+    expect(client.connectCli).toHaveBeenCalledWith({ product: 'github', webUrl: meridian, connectionId: 'conn5' })
     expect(await heading('Connected as you')).toBeTruthy()
     expect(within(panel).getByText('gh’s token; it runs out when gh’s does.')).toBeTruthy()
   })
@@ -1090,9 +1176,68 @@ describe('connecting GitHub', () => {
       'A new tokenMade on github.com',
     ])
     await press(/Continue with GitHub/)
-    expect(client.startSignIn).toHaveBeenCalledWith('github', 'https://github.com', 'conn6')
+    expect(client.startSignIn).toHaveBeenCalledWith({ product: 'github', webUrl: 'https://github.com', connectionId: 'conn6' })
     // How it stands couldn't be read: said, with the sign-in started again on a press.
     expect(await within(panel).findByText('That sign-in isn’t there any more.')).toBeTruthy()
+    await press('Try again')
+    expect(client.startSignIn).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['github', 'GitHub', 'gh', 'https://github.com'],
+    ['gitlab', 'GitLab', 'glab', 'https://gitlab.com'],
+  ] as const)(
+    'offers %s’s browser sign-in first, its command-line tool’s second, and a token last',
+    async (service, name, tool, webUrl) => {
+      const { panel } = await walk(service, {
+        listConnections: vi.fn(async () => ({
+          ...connectionList,
+          products: PRODUCTS.map((product) => (product.product === service ? { ...product, browserSignIn: true } : product)),
+          places: [],
+        })),
+        getConnectGuide: vi.fn(async () =>
+          guideOf(service, { clis: [{ product: service, webUrl, tool, account: 'you', scopes: ['repo'] }] }),
+        ),
+      })
+      const ways = await within(panel).findByRole('group', { name: `Ways to connect ${name}` })
+      const offered = within(ways)
+        .getAllByRole('button')
+        .map((button) => button.textContent ?? '')
+      // For an organisation that refuses Althar's app, gh's or glab's sign-in, then a token made by hand.
+      expect(offered).toHaveLength(3)
+      expect(offered[0]).toMatch(new RegExp(`^Continue with ${name}`))
+      expect(offered[1]).toMatch(new RegExp(`^Use ${tool}’s sign-in`))
+      expect(offered[2]).toMatch(/^Make a token/)
+    },
+  )
+
+  it('says a sign-in kept the token it would have replaced, with the page that installs Althar there', async () => {
+    const message = 'Althar isn’t installed on northwind, so your connection keeps the sign-in it had. Install it there, then try again.'
+    const { client, panel, press } = await walk('github', {
+      listConnections: vi.fn(async () => ({
+        ...connectionList,
+        products: PRODUCTS.map((product) => (product.product === 'github' ? { ...product, browserSignIn: true } : product)),
+        places: [],
+      })),
+      getConnectGuide: vi.fn(async () => guideOf('github')),
+      startSignIn: vi.fn(async () => ({
+        flowId: 'flow9',
+        kind: 'device' as const,
+        userCode: 'WDJB-MJHT',
+        verificationUri: 'https://github.com/login/device',
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      })),
+      getSignIn: vi.fn(async () => ({
+        state: 'ended' as const,
+        reason: 'failed' as const,
+        message,
+        install: 'https://github.com/apps/althar/installations/new',
+      })),
+    })
+    await press(/Continue with GitHub/)
+    expect(await within(panel).findByText(message)).toBeTruthy()
+    await press('Install Althar')
+    expect(open).toHaveBeenLastCalledWith('https://github.com/apps/althar/installations/new', '_blank')
     await press('Try again')
     expect(client.startSignIn).toHaveBeenCalledTimes(2)
   })

@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest'
 
 import type { HomeWorker } from '@althar/contracts'
 
-import { codeView, problemOf, setupView, sshTargetOf, WORKER_SCRIPT } from '../src/renderer/features/settings/useAddWorker'
+import {
+  checkedLine,
+  checkProblem,
+  codeView,
+  connectOf,
+  problemOf,
+  setupView,
+  sshTargetOf,
+  unavailableOf,
+} from '../src/renderer/features/settings/useAddWorker'
 import { computerWorkerOf, loadWorkerOf, mibOf, workerKindOf, workerStateOf } from '../src/renderer/shared/useWorkers'
 
 describe('adding a worker, in words', () => {
@@ -48,13 +57,30 @@ describe('where adding a worker stopped, in words', () => {
     expect(problemOf('UnsupportedOS', setup).retry).toBe(false)
     expect(problemOf('NoUserManager', setup).retry).toBe(false)
     expect(problemOf('AccountConflict', setup).retry).toBe(false)
-    expect(problemOf('CannotDownload', setup, 'no route').body).toBe('no route')
+    // SSH's and the worker's own words go to main.log: the window says a short line.
+    expect(problemOf('CannotDownload', setup, 'curl: (6) Could not resolve host: github.com').body).toBeUndefined()
     expect(problemOf('UploadFailed', setup).body).toBeUndefined()
     expect(problemOf('LingerOff', setup).command).toBeUndefined()
     expect(problemOf('WorkerNotAdded', setup, 'The home is busy.').title).toBe('The home is busy.')
     expect(problemOf('WorkerNotAdded', setup).title).toBe('The home couldn’t sign the worker’s key.')
-    expect(problemOf('Whatever', setup, 'it broke').body).toBe('it broke')
+    expect(problemOf('Whatever', setup, 'it broke').body).toBeUndefined()
     expect(problemOf('Whatever', setup).body).toBeUndefined()
+  })
+
+  it('says plainly where no release can add a worker, the newest it found, and to check again', () => {
+    expect(problemOf('NoWorkerRelease', setup, '0.1.0')).toEqual({
+      title: 'There’s no Althar release with workers yet.',
+      body: 'The newest host release, 0.1.0, came before workers. Check again once a newer one is out.',
+      retry: true,
+    })
+    expect(problemOf('NoWorker', setup).title).toBe('There’s no Althar release with workers yet.')
+    expect(problemOf('NoWorker', { ...setup, version: '0.1.0' }, 'This release carries no worker.').body).toBe(
+      'The newest host release, 0.1.0, came before workers. Check again once a newer one is out.',
+    )
+    expect(unavailableOf({ kind: 'none', newest: '0.1.0' })?.title).toBe('There’s no Althar release with workers yet.')
+    expect(unavailableOf({ kind: 'none', newest: null })?.body).toBe('No host release is published. Check again once one is out.')
+    expect(unavailableOf({ kind: 'ready', version: '0.2.0', base: 'https://x' })).toBeNull()
+    expect(unavailableOf(null)).toBeNull()
   })
 
   it('draws a setup as the dialog has it: its progress, its host key and where it stopped', () => {
@@ -71,6 +97,60 @@ describe('where adding a worker stopped, in words', () => {
       type: 'RSA',
     })
     expect(setupView({ ...base, phase: 'failed', problem: { code: 'Unreachable' } }).problem?.retry).toBe(true)
+  })
+})
+
+describe('what a worker’s check found, in words', () => {
+  const claude = { id: 'claude-code', name: 'Claude Code', signedIn: true }
+  const codex = { id: 'codex', name: 'Codex', signedIn: true }
+  const starts = { starts: true } as const
+  const fails = (problem: string, fix?: string) => ({ starts: false, problem, ...(fix === undefined ? {} : { fix }) }) as const
+
+  it('says what started where nothing stops a task', () => {
+    expect(checkedLine({ sandbox: starts, agents: [] })).toBe('Its sandbox starts. Sign its agents in on its sheet.')
+    expect(checkedLine({ sandbox: starts, agents: [{ ...claude, started: true }] })).toBe('Its sandbox starts, and Claude Code started.')
+    expect(
+      checkedLine({
+        sandbox: starts,
+        agents: [
+          { ...claude, started: true },
+          { ...codex, started: true },
+        ],
+      }),
+    ).toBe('Its sandbox starts, and Claude Code and Codex started.')
+    expect(checkProblem({ sandbox: starts, agents: [{ ...claude, started: true }] }, 'box')).toBeUndefined()
+  })
+
+  it('says why its sandbox can’t start, what lets it, and where sudo couldn’t or didn’t', () => {
+    const fix = 'sudo sh -c x'
+    expect(checkProblem({ sandbox: fails('NoUserNamespaces', fix), agents: [] }, 'box')).toEqual({
+      title: 'Its agents’ sandbox can’t start on box.',
+      body: 'This Linux lets only programs it names make the namespaces the sandbox needs. Allow the worker’s once, as an administrator:',
+      command: fix,
+      retry: true,
+    })
+    expect(checkProblem({ sandbox: fails('NoUserNamespaces'), agents: [] }, 'box')).not.toHaveProperty('command')
+    expect(checkProblem({ sandbox: fails('NoUserNamespaces'), agents: [] }, 'box')?.body).toContain('keeps user namespaces off')
+    expect(checkProblem({ sandbox: fails('NoUserNamespaces', fix), agents: [], allowed: 'NeedsAdministrator' }, 'box')?.body).toContain(
+      'can’t use sudo without a password',
+    )
+    expect(checkProblem({ sandbox: fails('NoUserNamespaces', fix), agents: [], allowed: 'SandboxStillFails' }, 'box')?.body).toContain(
+      'still can’t after that',
+    )
+    for (const problem of ['NoBubblewrap', 'NoSocat'])
+      expect(checkProblem({ sandbox: fails(problem), agents: [] }, 'box')?.title).toBe(
+        'The worker on box is missing what its sandbox needs.',
+      )
+    expect(checkProblem({ sandbox: fails('Failed'), agents: [] }, 'box')?.body).toBe('Althar’s log says what it found.')
+  })
+
+  it('says which agent couldn’t start, in its own words where it gave some', () => {
+    expect(checkProblem({ sandbox: starts, agents: [{ ...codex, started: false, message: 'Not signed in.' }] }, 'box')).toEqual({
+      title: 'Codex couldn’t start on box.',
+      body: 'Not signed in.',
+      retry: true,
+    })
+    expect(checkProblem({ sandbox: starts, agents: [{ ...codex, started: false }] }, 'box')).not.toHaveProperty('body')
   })
 })
 
@@ -102,8 +182,13 @@ describe('a worker, as the window lists it', () => {
     expect(loadWorkerOf({ ...worker, connected: false }).detail).toBe('Not connected')
     expect(loadWorkerOf({ ...worker, connected: false, busy: true, task }).detail).toBe('Went offline during Fix it')
     expect(loadWorkerOf({ ...worker, capacity: { ...capacity, freeDiskMib: 0 } }).detail).toBe('Out of memory or disk space')
-    expect(loadWorkerOf({ ...worker, busy: true }).detail).toBe('Running a task')
-    expect(loadWorkerOf({ ...worker, busy: true, task }).detail).toBe('Fix it · Meridian')
+    // How busy it is against its number, never as one task: an older release takes one.
+    expect(loadWorkerOf({ ...worker, busy: true }).detail).toBe('1 of 1 at work')
+    expect(loadWorkerOf({ ...worker, busy: true, task }).detail).toBe('1 of 1 at work')
+    const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
+    const two = { ...worker, capacity, atOnce, tasks: [task, { ...task, taskId: 't2', title: 'Fix that' }], task }
+    expect(loadWorkerOf(two).detail).toBe('2 of 3 at work · 2 GB free')
+    expect(loadWorkerOf({ ...two, tasks: [], task: null }).detail).toBe('2 GB memory free')
     expect(loadWorkerOf(worker).detail).toBe('Ready for a task')
     expect(loadWorkerOf({ ...worker, capacity }).detail).toBe('2 GB memory free')
   })
@@ -114,7 +199,7 @@ describe('a worker, as the window lists it', () => {
       kind: null,
       memoryFree: null,
       diskFree: null,
-      task: null,
+      tasks: [],
       managed: false,
       reachable: false,
       stranded: false,
@@ -131,7 +216,7 @@ describe('a worker, as the window lists it', () => {
       kind: 'Linux · arm64 · 1 core',
       memoryFree: '2 GB',
       diskFree: '640 MB',
-      task: { id: 'thr_1', title: 'Fix it', project: 'Meridian' },
+      tasks: [{ id: 'thr_1', title: 'Fix it', project: 'Meridian' }],
       managed: true,
       reachable: true,
       stranded: true,
@@ -139,18 +224,105 @@ describe('a worker, as the window lists it', () => {
     expect(added.agents[0]?.signedIn).toBe(true)
     expect(computerWorkerOf({ ...worker, signedIn: [] }, (id) => id, true)).toMatchObject({ reachable: false })
   })
+
+  it('says why its agents’ sandbox can’t start, with the one command that lets it where its check found one', () => {
+    const fails = (problem: string, fix?: string) =>
+      computerWorkerOf(
+        { ...worker, readiness: { sandbox: { starts: false, problem, ...(fix === undefined ? {} : { fix }) }, tools: [], models: [] } },
+        (id) => id,
+      ).unready
+    expect(computerWorkerOf(worker, (id) => id)).not.toHaveProperty('unready')
+    expect(computerWorkerOf({ ...worker, readiness: { sandbox: { starts: true }, tools: [], models: [] } }, (id) => id)).not.toHaveProperty(
+      'unready',
+    )
+    expect(fails('NoUserNamespaces', 'sudo sh -c x')).toEqual({
+      title: 'Its agents’ sandbox can’t start.',
+      body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
+      command: 'sudo sh -c x',
+    })
+    expect(fails('NoUserNamespaces')).toMatchObject({ body: expect.stringContaining('keeps user namespaces off') })
+    expect(fails('NoBubblewrap')).toMatchObject({ body: expect.stringContaining('add it again') })
+    expect(fails('NoSocat')).toMatchObject({ body: expect.stringContaining('add it again') })
+    expect(fails('Failed')).toMatchObject({ body: 'Its check found bubblewrap couldn’t make a sandbox there.' })
+  })
 })
 
 describe('a code’s way, as the dialog draws it', () => {
-  it('gives its line and how long it lasts, says it is being made, or why the home made none', () => {
+  it('gives its line, says it is being made, or why the home made none', () => {
     const now = 1_000_000
-    expect(codeView({ code: 'althar-worker1.e30', expiresAt: now + 600_000 }, null, now)).toEqual({
-      command: `curl -fsSL ${WORKER_SCRIPT} | sh -s -- join 'althar-worker1.e30'`,
-      lasts: '10 minutes',
+    const base = 'https://github.com/AltharIDE/althar/releases/download/host-v0.2.0'
+    // From the host release that has workers, not the repository's latest, which is the desktop's.
+    expect(codeView({ code: 'althar-worker1.e30', expiresAt: now + 600_000 }, null, now, base)).toEqual({
+      command: `curl -fsSL ${base}/althar-worker.sh | ALTHAR_RELEASE_BASE=${base} sh -s -- join 'althar-worker1.e30'`,
     })
-    expect(codeView({ code: 'c', expiresAt: now + 20_000 }, null, now).lasts).toBe('a minute')
-    expect(codeView({ code: 'c', expiresAt: now }, null, now)).toEqual({ command: null, lasts: null })
-    expect(codeView(null, null, now)).toEqual({ command: null, lasts: null })
-    expect(codeView(null, 'The home is busy.', now)).toEqual({ command: null, lasts: null, failed: 'The home is busy.' })
+    // One run out is being made again.
+    expect(codeView({ code: 'c', expiresAt: now }, null, now, base)).toEqual({ command: null })
+    expect(codeView({ code: 'c', expiresAt: now + 20_000 }, null, now, null)).toEqual({ command: null })
+    expect(codeView(null, null, now, base)).toEqual({ command: null })
+    expect(codeView(null, 'The home is busy.', now, base)).toEqual({ command: null, failed: 'The home is busy.' })
+  })
+})
+
+describe('the last step of adding a worker, its connection', () => {
+  const base = {
+    target: { target: 'build@hermes-box' },
+    name: 'hermes-box',
+    phase: 'done' as const,
+    at: 6,
+    log: [],
+    workerId: `wrk_${'7'.repeat(32)}`,
+  }
+  const words = { home: 'This Mac', addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] }
+  const unreached = {
+    tried: [
+      { address: '192.168.1.24:6770', result: 'no-answer' as const },
+      { address: '100.88.12.7:6770', result: 'no-route' as const },
+    ],
+    own: { addresses: ['10.0.4.17'], tailscale: false },
+  }
+
+  it('waits for it to connect, then says it is finding out why not', () => {
+    expect(connectOf(base, words)).toEqual({ reaching: false })
+    expect(connectOf({ ...base, reaching: true }, words)).toEqual({ reaching: true })
+    // Not yet checked, or stopped at its check: no last step yet.
+    expect(connectOf({ ...base, at: 5 }, words)).toBeUndefined()
+  })
+
+  it('fails there where it can’t reach its home, with what it found and what to do', () => {
+    const connect = connectOf({ ...base, reach: { kind: 'reach', reach: unreached } }, words)
+    expect(connect?.failed).toBe('It can’t reach This Mac.')
+    expect(connect?.reach).toMatchObject({
+      title: 'hermes-box can’t reach This Mac',
+      line: 'It’s on another network, 10.0.4.x, without Tailscale.',
+    })
+    expect(connect?.reach?.ways[0]?.title).toBe('Install Tailscale on hermes-box')
+  })
+
+  it('fails where it reaches its home yet hasn’t connected by its deadline', () => {
+    const reached = {
+      ...base,
+      reach: { kind: 'reach' as const, reach: { ...unreached, tried: [{ address: '100.88.12.7:6770', result: 'answered' as const }] } },
+    }
+    expect(connectOf(reached, words, true)).toMatchObject({
+      failed: 'It reaches This Mac, but hasn’t connected.',
+      reach: { title: 'hermes-box reaches This Mac, but hasn’t connected' },
+    })
+  })
+
+  it('doesn’t fail where it reaches its home: it connects in a moment', () => {
+    const connect = connectOf(
+      { ...base, reach: { kind: 'reach', reach: { ...unreached, tried: [{ address: '100.88.12.7:6770', result: 'answered' }] } } },
+      words,
+    )
+    expect(connect?.failed).toBeUndefined()
+    expect(connect?.reach?.tone).toBe('waiting')
+  })
+
+  it('fails saying what it can, where its release can’t say or SSH no longer reaches it', () => {
+    expect(connectOf({ ...base, reach: { kind: 'unknown' } }, words)?.failed).toBe('It hasn’t connected to This Mac.')
+    expect(connectOf({ ...base, reach: { kind: 'off' } }, words)).toMatchObject({
+      failed: 'It doesn’t answer over SSH any more.',
+      reach: { title: 'hermes-box doesn’t answer over SSH either' },
+    })
   })
 })

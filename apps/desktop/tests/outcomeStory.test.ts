@@ -1,5 +1,5 @@
 import type { Evidence } from '@althar/contracts'
-import { EvidenceKind } from '@althar/ui'
+import { EvidenceKind } from '@althar/ui/foundations'
 import { describe, expect, it } from 'vitest'
 
 import { pieceOf } from '../src/renderer/shared/evidence'

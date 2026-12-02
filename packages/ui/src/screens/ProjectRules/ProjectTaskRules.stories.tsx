@@ -105,6 +105,17 @@ export const NamingBranches: Story = {
 /** Pushing the branch only: the sentence says so, and what a pull request opened from it would be titled. */
 export const PushOnly: Story = { args: { end: TaskEnd.PushOnly, limit: LimitPolicy.Wait } }
 
+/** Kept on this Mac: nothing is pushed, and the sentence says what a pull request opened from it later would be titled. */
+export const KeptOnThisMac: Story = {
+  args: { end: TaskEnd.KeepHere },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('listitem', { name: 'Finished' })).toHaveTextContent(
+      /A finished task keeps its work on this Mac, on a branch named/,
+    )
+  },
+}
+
 /** When an account runs out, the step waits for the person: the sentence says what they'll choose between. */
 export const LimitAsks: Story = {
   args: { limit: LimitPolicy.Ask },

@@ -3,7 +3,8 @@ import { assert, describe, it } from '@effect/vitest'
 
 import { irreversibleOf } from '../src/irreversible'
 import { mcpActOf } from '../src/mcpActs'
-import { decide, MVP_RULES, type RuleContext } from '../src/rules'
+import { MVP_RULES, type RuleContext } from '../src/ruleContext'
+import { decide } from '../src/rules'
 
 const context: RuleContext = { worktree: '/work/althar/runs', defaultBranch: 'main', taskBranch: 'althar/runs' }
 const everything: RuleContext = { ...context, project: { ...MVP_RULES, mode: 'allow' } }
@@ -127,5 +128,19 @@ describe('MCP calls', () => {
     assert.strictEqual(merge?.kind, 'publish')
     assert.isUndefined(merge?.words)
     assert.deepStrictEqual(merge?.through, { server: 'github', tool: 'merge_pull_request' })
+  })
+})
+
+describe('root on a worker, as its card says it', () => {
+  it('names what it runs as root and what that changes', () => {
+    const asked = { ...call('sudo apt-get install -y git', { command: 'sudo apt-get install -y git' }), kind: 'execute' as const }
+    assert.deepStrictEqual(irreversibleOf(asked, { ...everything, worker: 'runner-1' }), {
+      kind: 'history',
+      verb: 'Run it as root',
+      done: 'Ran as root.',
+      stays: 'It changes runner-1 itself, for every task and user on it.',
+      through: { command: 'sudo apt-get install -y git' },
+    })
+    assert.strictEqual(irreversibleOf(asked, everything), undefined)
   })
 })

@@ -1,16 +1,18 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { rmdir, statfs } from 'node:fs/promises'
+import { rmdir, stat, statfs } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { cleanUp, removeFully } from '@althar/provider-adapters'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Scope, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Scope, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import { Background } from './Background'
 import { Changes } from './Changes'
 import { measure } from './DiskUsage'
 import { RuntimeConfig } from './Config'
@@ -84,7 +86,7 @@ const KEY = 'folder_wait'
 
 const DAY = Duration.toMillis(Duration.days(1))
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | RuntimeConfig | Sessions | Launches | Terminals | Changes
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | RuntimeConfig | Sessions | Launches | Terminals | Changes
 
 /** Why a folder went: its wait was up, the disk ran low, the person cleaned up, or removed it by hand. */
 type Why = 'wait' | 'low' | 'clean' | 'hand'
@@ -228,6 +230,15 @@ export const diskOf = (path: string) =>
     ),
   )
 
+/** The device a path is on, which tells two disks apart where one is mounted inside the other; null where it can't be read. */
+export const deviceOf = (path: string) =>
+  Effect.promise(() =>
+    stat(path).then(
+      (found) => found.dev,
+      () => null,
+    ),
+  )
+
 /** A size for the thread: 2.3 GB, 14 GB, 640 MB, under 1 MB. */
 export const sizeWords = (bytes: number) => {
   const gb = bytes / 1024 ** 3
@@ -331,6 +342,7 @@ export class FolderCleanup extends Context.Service<
       const changes = yield* Changes
       const scope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       const diskAt = config.disk ?? diskOf
+      const deviceAt = config.device ?? deviceOf
       const facts = new Map<string, Facts>()
       let measuring = false
       // One sweep, clean-up or removal at a time.
@@ -690,16 +702,24 @@ export class FolderCleanup extends Context.Service<
           yield* removeAll(yield* free(up, 'wait', chosen), instance.systemId)
           if (chosen !== 'smart') return
           // Smart makes room when the disk runs low: the oldest finished folders first, whatever their wait, until there is enough.
-          const disk = yield* diskAt(config.worktreeRoot)
+          // One disk for the whole pass, where new tasks' folders go as it begins, measured and stopped on that disk alone, whatever
+          // the person chooses meanwhile; and only folders on that disk, by its device, since removing one elsewhere frees nothing
+          // here, as one made before the person chose another place, or on a disk mounted inside this one.
+          const root = config.worktreeRoot
+          const disk = yield* diskAt(root)
           if (disk === null || disk.free / disk.total >= LOW) return
+          const device = yield* deviceAt(root)
+          if (device === null) return
           const tried = new Set(up.map((candidate) => candidate.taskId))
-          const rest = yield* free(
-            oldest.filter((candidate) => !tried.has(candidate.taskId)),
-            'low',
-            chosen,
-          )
+          const here: Array<Candidate> = []
+          for (const candidate of oldest) {
+            if (tried.has(candidate.taskId)) continue
+            const devices = yield* Effect.forEach(candidate.workspaces, (workspace) => deviceAt(workspace.path))
+            if (devices.length > 0 && devices.every((one) => one === device)) here.push(candidate)
+          }
+          const rest = yield* free(here, 'low', chosen)
           yield* removeAll(rest, instance.systemId, () =>
-            diskAt(config.worktreeRoot).pipe(Effect.map((now) => now === null || now.free / now.total >= ROOMY)),
+            diskAt(root).pipe(Effect.map((now) => now === null || now.free / now.total >= ROOMY)),
           )
         }),
       )
@@ -735,20 +755,11 @@ export class FolderCleanup extends Context.Service<
         })
 
       // A while after Althar starts, then every hour: what came due while it was closed goes too.
-      yield* Effect.forkIn(
-        provide(
-          Effect.sleep(config.foldersFirst ?? FIRST_SWEEP).pipe(
-            Effect.andThen(
-              Effect.forever(
-                sweep.pipe(
-                  contained('Folders.sweep', () => undefined),
-                  Effect.andThen(Effect.sleep(config.foldersEvery ?? EVERY_SWEEP)),
-                ),
-              ),
-            ),
-          ),
-        ),
-        scope,
+      yield* (yield* Background).every(
+        'Folders.sweep',
+        config.foldersEvery ?? EVERY_SWEEP,
+        provide(sweep.pipe(contained('Folders.sweep', () => undefined))),
+        { first: config.foldersFirst ?? FIRST_SWEEP, scope },
       )
 
       return FolderCleanup.of({

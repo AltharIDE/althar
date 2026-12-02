@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import type { ThreadItem } from '@althar/contracts'
-import { ToolKind, ToolState } from '@althar/ui'
+import { ToolKind, ToolState } from '@althar/ui/foundations'
 
 import { roundsOf } from '../src/renderer/shared/rounds'
 import { blocksOf, nested, type Part } from '../src/renderer/shared/thread'

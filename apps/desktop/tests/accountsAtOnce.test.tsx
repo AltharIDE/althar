@@ -93,7 +93,7 @@ describe('an account changed', () => {
       ['acc_claude', 'signed_out'],
       ['acc_work', 'signed_in'],
     ])
-    expect(client.signOutAccount).toHaveBeenCalledWith('acc_claude')
+    expect(client.signOutAccount).toHaveBeenCalledWith({ accountId: 'acc_claude' })
     const read = vi.mocked(client.getModels).mock.calls.length
     await act(async () => answer.resolve())
     await waitFor(() => expect(vi.mocked(client.getModels).mock.calls.length).toBeGreaterThan(read))

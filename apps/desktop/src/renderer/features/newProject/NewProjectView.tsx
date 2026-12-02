@@ -1,6 +1,8 @@
 import { useState } from 'react'
 
-import { keys, LinkButton, modKey, OtherTools, RepositoryPick } from '@althar/ui'
+import { keys, modKey } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
+import { OtherTools, RepositoryPick } from '@althar/ui/setup'
 import { homeWelcomeText, NewProject, olderLine, UpdateHome } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'
@@ -123,6 +125,7 @@ export function NewProjectView({
             name={home.name}
             update={updating.offer}
             onUpdate={updating.onUpdate}
+            onCancelUpdate={updating.onCancelUpdate}
             onCheckAgain={updating.onCheckAgain}
             copied={copied}
             onCopy={() => {

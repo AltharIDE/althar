@@ -9,6 +9,7 @@ import {
   type DomMessagePort,
   emitterPort,
   serverProtocol,
+  socketCallsOf,
 } from '@althar/contracts'
 import { Effect, Exit, Layer, Scope, Stream } from 'effect'
 import { RpcServer } from 'effect/rpc'
@@ -16,7 +17,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { waitFor } from '@althar/testing'
 import { home as homeSnapshot } from './fixtures'
-import { connect } from '../src/renderer/data/client'
+import { canCall, connect, homeLacksCall } from '../src/renderer/data/client'
 
 const identity: ClientIdentity = {
   homeId: `home_${'1'.repeat(32)}`,
@@ -66,7 +67,10 @@ it('checks remote identity before exposing the client and refuses person-only me
   const client = await connect(at.port, identity)
   try {
     expect(client.connection).toEqual(info)
-    await expect(client.answer({ attentionId: 'permission', decision: 'allow' })).rejects.toMatchObject({ reason: 'PersonRequired' })
+    await expect(client.answer({ attentionId: 'permission', decision: 'allow' })).rejects.toMatchObject({
+      reason: 'HomeKeeps',
+      detail: 'Answer',
+    })
     expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
     expect(() => client.watch(() => {}, 12)).toThrow()
   } finally {
@@ -85,6 +89,67 @@ it('fails closed for a changed home, actor, device, authority, API or checked po
     const at = await server(reply)
     await expect(connect(at.port, identity)).rejects.toBeDefined()
     expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
+  }
+})
+
+it('on a home of an older release, refuses a call it doesn’t have before it goes, and makes the ones it has', async () => {
+  const has = [...Api.requests.keys()].filter((tag) => tag !== 'GetMachine' && tag !== 'GetAgentCatalog')
+  const at = await server({ ...info, calls: ['GetHome', 'GetMachine'], has })
+  const client = await connect(at.port, identity)
+  try {
+    expect(canCall(client, 'GetMachine')).toBe(false)
+    expect(homeLacksCall(client, 'GetMachine')).toBe(true)
+    await expect(client.getMachine()).rejects.toMatchObject({
+      reason: 'HomeLacks',
+      detail: 'GetMachine',
+      message: 'This home runs an older Althar, without this yet. Update Althar on the home to use it.',
+    })
+    expect(await client.getHome()).toEqual(homeSnapshot())
+    expect(at.called.mock.calls).toEqual([['GetConnectionInfo'], ['GetHome']])
+    // One it has and doesn't take from this window is refused as before, as the home's to keep.
+    expect(homeLacksCall(client, 'Answer')).toBe(false)
+    await expect(client.getPlaces()).rejects.toMatchObject({ reason: 'HomeKeeps' })
+    // And so is one it lacks that no window on another computer may make: updating the home wouldn't give it.
+    expect(homeLacksCall(client, 'GetAgentCatalog')).toBe(false)
+    await expect(client.getAgentCatalog({})).rejects.toMatchObject({ reason: 'HomeKeeps' })
+  } finally {
+    await client.close()
+  }
+})
+
+it('refuses for good, in the home’s words, what only the person’s own clients make, on a home that keeps it from this window', async () => {
+  // As a home answers a window paired over the network, which isn't one of them: pairing a phone isn't among its calls.
+  const at = await server({ ...info, calls: socketCallsOf(false), has: [...Api.requests.keys()] })
+  const client = await connect(at.port, identity)
+  try {
+    expect(canCall(client, 'GetPhoneAccess')).toBe(false)
+    expect(homeLacksCall(client, 'GetPhoneAccess')).toBe(false)
+    for (const refused of [client.getPhoneAccess(), client.createPairingCode(), client.listClientDevices({ limit: 100 })])
+      await expect(refused).rejects.toMatchObject({
+        reason: 'Forbidden',
+        message: 'Pair and remove devices from a window over SSH, or on the home itself.',
+        code: { _tag: 'Forbidden', why: 'admin' },
+      })
+    // One the home will take from a window like it, once it does, is still the home's to keep for now.
+    await expect(client.answer({ attentionId: 'permission', decision: 'allow' })).rejects.toMatchObject({ reason: 'HomeKeeps' })
+    expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
+  } finally {
+    await client.close()
+  }
+})
+
+it('says which to update where its home speaks another major version', async () => {
+  for (const [apiVersion, words] of [
+    [2, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+    [0, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
+  ] as const) {
+    const at = await server({ ...info, apiVersion })
+    await expect(connect(at.port, identity)).rejects.toMatchObject({
+      reason: 'ApiVersionMismatch',
+      message: words,
+      clientVersion: 1,
+      runtimeVersion: apiVersion,
+    })
   }
 })
 

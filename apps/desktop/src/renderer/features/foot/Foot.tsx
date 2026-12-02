@@ -1,17 +1,8 @@
 import { type Launch, workerNameOf } from '@althar/contracts'
-import {
-  Button,
-  Icon,
-  IconButton,
-  Path,
-  RunConsole,
-  RunMark,
-  type RunPhase,
-  RunWords,
-  StatusDrawer,
-  type StatusItem,
-  StatusLine,
-} from '@althar/ui'
+import { RunMark, type RunPhase, RunWords, StatusDrawer, type StatusItem, StatusLine } from '@althar/ui/chrome'
+import { Icon } from '@althar/ui/foundations'
+import { Button, IconButton, Path } from '@althar/ui/primitives'
+import { RunConsole } from '@althar/ui/thread'
 import { TerminalView } from '@althar/ui/terminal'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
@@ -179,11 +170,16 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
                   onHelp={() => {
                     // The drawer covers the composer: down first, then the prompt there.
                     store.lower()
-                    onHelp(fixOf(run), () => client.readLaunchOutput(run.id).then((read) => read.text))
+                    onHelp(fixOf(run), () => client.readLaunchOutput({ id: run.id }).then((read) => read.text))
                   }}
                   onRunAgain={() => {
                     if (!onRunAgain(run))
-                      void client.runProject(projectId, run.taskId, null, ...(run.runnableId == null ? [] : [run.runnableId]))
+                      void client.runProject({
+                        projectId,
+                        taskId: run.taskId,
+                        threadId: null,
+                        ...(run.runnableId == null ? {} : { runnableId: run.runnableId }),
+                      })
                   }}
                 />
               )}

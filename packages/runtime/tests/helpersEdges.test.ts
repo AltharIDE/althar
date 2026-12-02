@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
+import type { ProjectId } from '@althar/domain'
 import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
@@ -11,6 +12,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
+import { FollowUps } from '../src/FollowUps'
 import { Helpers } from '../src/Helpers'
 import { Instance } from '../src/Instance'
 import { Projects } from '../src/Projects'
@@ -18,7 +20,7 @@ import { Queries } from '../src/Queries'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, until } from './support'
+import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, settle, until } from './support'
 
 /*
  * The edges of a lead's helpers (ADR-087): what start_helper refuses, and
@@ -98,6 +100,14 @@ const helperIn = (taskId: string, name: string, state: string) =>
   Effect.map(
     until(helperOf(taskId, name), (rows) => rows[0]?.state === state),
     (rows) => rows[0] ?? assert.fail('no helper'),
+  )
+
+/** What a helper's session's end owed, as the store keeps it: its state, and how many launches were given it. */
+const sessionEndOf = (threadId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ state: string; attempts: number }>`
+      SELECT state, attempts FROM work_items WHERE kind = 'session_ended' AND json_extract(payload, '$.threadId') = ${threadId}`,
   )
 
 /** Until the lead is told something starting so: what it was told. */
@@ -342,6 +352,23 @@ describe('a helper’s result', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('ends its agent’s session, though its lead can’t be told', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const task = yield* opened(working)
+      // The store refuses Althar's news, its lead's of a helper too.
+      yield* sql`CREATE TRIGGER refuse_news BEFORE INSERT ON user_inputs WHEN NEW.input_origin = 'news'
+        BEGIN SELECT RAISE(ABORT, 'The store refused it.'); END`
+      yield* start(task, { name: 'Untold', inCopy: true })
+      const untold = yield* helperIn(task.taskId, 'Untold', 'done')
+      yield* until(sessions.running(untold.threadId), Option.isNone, 'its agent’s session to end')
+      yield* settle()
+      assert.lengthOf(yield* sql`SELECT id FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'Helper "Untold"%'`, 0)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('says it said nothing, where its turn ends without a word', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
@@ -387,7 +414,151 @@ describe('a helper that can’t go on', () => {
         task.threadId,
         'Helper "Crashes" (claude-code) stopped before it was done: its agent went. Start it again, on this or another model, as you judge.',
       )
+      // Owed with the session's end, and done once what follows from it is over.
+      yield* settle()
+      assert.deepStrictEqual(yield* sessionEndOf(crashed.threadId), [{ state: 'done', attempts: 1 }])
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('whose agent goes, though the store refuses to record its session’s end, is failed, and its lead hears', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working)
+      // The store refuses a session's going: its end is recorded nowhere, and nothing is owed of it.
+      yield* sql`CREATE TRIGGER refuse_lost BEFORE UPDATE OF state ON provider_sessions WHEN NEW.state = 'lost'
+        BEGIN SELECT RAISE(ABORT, 'The store refused it.'); END`
+      yield* start(task, { name: 'Refused', brief: 'Look at the retry. [lead:gone-once]', inCopy: true })
+      const crashed = yield* helperIn(task.taskId, 'Refused', 'failed')
+      assert.strictEqual(crashed.result, 'Its agent stopped before it was done.')
+      yield* leadHears(task.threadId, 'Helper "Refused" (claude-code) stopped before it was done: its agent went.')
+      yield* settle()
+      assert.deepStrictEqual(yield* sessionEndOf(crashed.threadId), [])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('after a restart, whose session’s end an earlier launch owed, is carried on as any at work, and failed once', () => {
+    const { working, github } = onGitHub()
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-helpers-')), 'althar.sqlite')
+    return Effect.gen(function* () {
+      const task = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const followUps = yield* FollowUps
+        const task = yield* opened(working)
+        // At work as far as Althar kept it, its session's end recorded and owed, and Althar stopped before it followed.
+        yield* sql`INSERT INTO helpers ${sql.insert({
+          id: 'hlp_gone',
+          taskId: task.taskId,
+          projectId: task.projectId,
+          threadId: 'thr_gone',
+          name: 'Gone',
+          brief: 'Read it.',
+          agentId: 'claude-code',
+          state: 'working',
+          startedAt: new Date().toISOString(),
+        })}`
+        const owed = yield* sql.withTransaction(
+          followUps.owe(task.projectId as ProjectId, { _tag: 'SessionEnded', threadId: 'thr_gone', sessionId: 'ses_gone', state: 'lost' }),
+        )
+        yield* followUps.drop(owed)
+        return task
+      }).pipe(Effect.provide(runtimeWith(github, undefined, file)))
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        // Given again, its session's end leaves it to the restart's carrying on, which can't start it again: failed so, once.
+        const gone = yield* helperIn(task.taskId, 'Gone', 'failed')
+        assert.strictEqual(gone.result, 'Althar restarted, and its agent couldn’t start again.')
+        yield* leadHears(
+          task.threadId,
+          'Helper "Gone" (claude-code) couldn\'t go on: Althar restarted, and its agent couldn’t start again.',
+        )
+        yield* settle()
+        assert.lengthOf(yield* sql`SELECT body FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'Helper "Gone"%'`, 1)
+        assert.deepStrictEqual(yield* sessionEndOf('thr_gone'), [{ state: 'done', attempts: 2 }])
+      }).pipe(Effect.provide(runtimeWith(github, undefined, file)))
+    })
+  })
+
+  it.live('after a restart that came between its failing and its lead hearing, is told then, once', () => {
+    const { working, github } = onGitHub()
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-helpers-')), 'althar.sqlite')
+    /** The lead told of a helper, as many times as it was. */
+    const told = (threadId: string, name: string) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE ${`Helper "${name}"%`}`,
+      )
+    /** What ends were owed of the two, as the store keeps them. */
+    const owed = Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ state: string }>`
+        SELECT state FROM work_items WHERE json_extract(payload, '$.threadId') IN ('thr_went', 'thr_spent') ORDER BY created_at, rowid`,
+    )
+    return Effect.gen(function* () {
+      const task = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const followUps = yield* FollowUps
+        const task = yield* opened(working)
+        // Failed as far as Althar kept it, one as its agent went and one out of usage, what followed from each end owed, and
+        // Althar stopped before either lead was told.
+        for (const [id, name, agentId, result] of [
+          ['hlp_went', 'Went', 'claude-code', 'Its agent stopped before it was done.'],
+          ['hlp_spent', 'Spent', 'codex', 'codex is out of usage.'],
+        ] as const)
+          yield* sql`INSERT INTO helpers ${sql.insert({
+            id,
+            taskId: task.taskId,
+            projectId: task.projectId,
+            threadId: `thr_${name.toLowerCase()}`,
+            name,
+            brief: 'Read it.',
+            agentId,
+            state: 'failed',
+            result,
+            startedAt: new Date().toISOString(),
+            endedAt: new Date().toISOString(),
+          })}`
+        const projectId = task.projectId as ProjectId
+        yield* followUps.drop(
+          yield* sql.withTransaction(
+            followUps.owe(projectId, { _tag: 'SessionEnded', threadId: 'thr_went', sessionId: 'ses_went', state: 'lost' }),
+          ),
+        )
+        yield* followUps.drop(
+          yield* sql.withTransaction(
+            followUps.owe(projectId, {
+              _tag: 'TurnEnded',
+              threadId: 'thr_spent',
+              turnId: 'turn_spent',
+              state: 'failed',
+              errorClass: 'usage_limit',
+            }),
+          ),
+        )
+        return task
+      }).pipe(Effect.provide(runtimeWith(github, undefined, file)))
+      // Given again, each end tells the lead what it would have: once, as told again it is the same message.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* leadHears(
+          task.threadId,
+          'Helper "Went" (claude-code) stopped before it was done: its agent went. Start it again, on this or another model, as you judge.',
+        )
+        const spent = yield* leadHears(task.threadId, 'Helper "Spent" (codex) couldn\'t go on: codex is out of usage.')
+        assert.match(spent, /The models you can use now: |No model can be used now\./)
+        yield* settle()
+        assert.deepStrictEqual(yield* owed, [{ state: 'done' }, { state: 'done' }])
+        // As a launch that told them and stopped before what followed was done.
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE json_extract(payload, '$.threadId') IN ('thr_went', 'thr_spent')`
+      }).pipe(Effect.provide(runtimeWith(github, undefined, file)))
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* told(task.threadId, 'Went'), 1)
+        assert.lengthOf(yield* told(task.threadId, 'Spent'), 1)
+        assert.deepStrictEqual(yield* owed, [{ state: 'done' }, { state: 'done' }])
+      }).pipe(Effect.provide(runtimeWith(github, undefined, file)))
+    })
   })
 
   it.live('after a restart, where its agent can’t start again, is failed, and its lead hears', () => {

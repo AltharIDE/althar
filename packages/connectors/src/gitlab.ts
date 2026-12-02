@@ -23,6 +23,7 @@ import type {
   CodeHost,
   Comment,
   Container,
+  Hosting,
   Issue,
   IssueChange,
   IssueComment,
@@ -40,8 +41,10 @@ import type {
   Verdict,
 } from './model'
 import {
+  answerOf,
   cantChange,
   cantFind,
+  cantTake,
   filtersOf,
   inIssueState,
   issueMatches,
@@ -49,6 +52,7 @@ import {
   leftAsItIs,
   mergedForGood,
   pageAt,
+  plainPage,
   stillOpen,
   unchangeable,
   unfindable,
@@ -553,8 +557,77 @@ export const GITLAB_TRACKING: TrackerCapabilities = {
     updatedSince: 'search',
     keys: 'search',
   },
+  repositories: true,
+  gaps: {
+    project: 'a GitLab issue’s project is where it lives: moving it is GitLab’s own Move',
+    cycle: 'GitLab’s iterations are a group’s, on its paid tiers: Althar can’t set one yet',
+    parent: 'GitLab’s epics are a group’s, on its paid tiers: Althar can’t set one yet',
+  },
 }
 const TRACKING = GITLAB_TRACKING
+
+/**
+ * What GitLab does its own way as a code host: its CLI's sign-in, a rate
+ * limit its headers say by the minute, a merge request's head kept at
+ * `refs/merge-requests/<n>/head`, checks read at a commit, and auto-merge
+ * held to a head; and its calls past the model, by REST. Its reviewers are
+ * people by their numeric ids, which it replaces as a list.
+ */
+export const GITLAB_HOSTING: Hosting = {
+  service: 'GitLab',
+  cli: { tool: 'glab' },
+  // Set by its administrator, and by the minute on gitlab.com: one request a second stands in.
+  allowance: { hourly: 3_600, perMinute: true },
+  changeRef: (number) => `refs/merge-requests/${number}/head`,
+  refsKept: true,
+  scm: false,
+  page: plainPage,
+  teams: false,
+  branchChecks: false,
+  ownVerdicts: true,
+  themedPictures: false,
+  mergesAtHead: true,
+  autoMergesAtHead: true,
+  rerunsWhole: false,
+  says: {
+    queueButton: 'Set to auto-merge',
+    notRerun: "only a pipeline's job runs again from Althar, and it isn't one",
+    tokenWrites: null,
+  },
+  calls: {
+    change: (repository, number) => `/projects/${encodeURIComponent(repository.id)}/merge_requests/${number}`,
+    reviewers: (api, at, reviewers) =>
+      Effect.gen(function* () {
+        if (reviewers.some((one) => !/^\d+$/.test(one)))
+          return yield* cantTake('gitlab', 'GitLab reviewers are numeric user IDs; read /users with code_host_api to resolve names.')
+        const now = yield* api.request({ path: at })
+        const current = yield* answerOf(
+          'gitlab',
+          Schema.Struct({ reviewers: Schema.Array(Schema.Struct({ id: Schema.Number })) }),
+          now.body,
+        )
+        return {
+          method: 'PUT',
+          path: at,
+          body: { reviewer_ids: [...new Set([...current.reviewers.map((one) => one.id), ...reviewers.map(Number)])] },
+        }
+      }),
+    resolve: (_api, at, _url, thread, resolved) =>
+      Effect.succeed({ method: 'PUT', path: `${at}/discussions/${encodeURIComponent(thread)}`, body: { resolved } }),
+    // A draft is one whose title says so.
+    draft: (_api, at, change) =>
+      Effect.succeed({ method: 'PUT', path: at, body: { title: /^draft:/i.test(change.title) ? change.title : `Draft: ${change.title}` } }),
+    // Its search across every merge request the account can see, paged by its own link or a full page.
+    search: (api, query, page, limit) =>
+      Effect.gen(function* () {
+        const result = yield* api.request({
+          path: `/merge_requests?scope=all&state=all&search=${encodeURIComponent(query)}&per_page=${limit}&page=${page}&order_by=updated_at&sort=desc`,
+        })
+        const items = yield* answerOf('gitlab', Schema.Array(Schema.Record(Schema.String, Schema.Unknown)), result.body)
+        return { items, next_page: result.next !== null || items.length === limit ? page + 1 : null }
+      }),
+  },
+}
 
 /** An issue's statuses on GitLab: open or closed, by the event that takes it there. */
 const ISSUE_STATES: ReadonlyArray<Choice> = [
@@ -1063,6 +1136,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
       rerun: true,
       ...TRACKING,
     },
+    hosting: GITLAB_HOSTING,
     account,
     repository: (path) => Effect.map(http.json(ProjectAnswer, 'GET', project(path)), repositoryOf),
     findChange,
@@ -1778,5 +1852,10 @@ export const accessGitLab: Access = (input) =>
       given('issues', 'api', 'api'),
     )
 
-    return { account: { id: String(user.id), login: user.username, name: user.name ?? null }, lines, ...token }
+    return {
+      account: { id: String(user.id), login: user.username, name: user.name ?? null },
+      lines,
+      ...token,
+      reached: reached.flatMap((one) => ('seen' in one ? [one.path.join('/')] : [])),
+    }
   })

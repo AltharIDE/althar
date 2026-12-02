@@ -17,17 +17,21 @@ import { Spinner } from '../../primitives/Spinner/Spinner'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { ControlDetail } from '../ControlCenter/ControlCenter'
 import cc from '../ControlCenter/ControlCenter.module.css'
-import { SettingGroup } from '../Preferences/Preferences'
+import { AgentsAtOnce, type AgentsAtOnceText, type AtOnceMachine, SettingGroup } from '../Preferences/Preferences'
 import { AddTile, SheetFact } from '../ToolTiles/ToolParts'
 import tt from '../ToolTiles/ToolTiles.module.css'
 import { CloudLine, type CloudUse } from './Cloud'
 import s from './Computers.module.css'
+import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
+import { WorkerUpdateStrip } from './WorkerUpdateStrip'
+import { fleetUpdate, shortUpdate, type WorkerUpdateView, workerUpdateText } from './workerUpdate'
 
 /*
  * Settings › Computers: where the home's agents run (ADR-103). Sections, as
  * Settings has them: Home, the computer that keeps the projects, with its
  * readings as its load popover has them; Workers, the computers it runs
- * tasks on, one task at a time each, with where each stands; and Cloud,
+ * tasks on, each as many side by side as its own Agents at once, with how
+ * busy each is against that number (an older release runs one); and Cloud,
  * Althar Cloud's line, only once a home has it. Each is one of the kit's
  * modules with a round picture of what it is: the home a house in ink, a
  * worker a computer, red where it is out of reach, the cloud a cloud. A
@@ -53,8 +57,15 @@ export interface ComputerWorker {
   /** What it is, in a line: Linux · arm64 · 8 cores; null while it hasn't said. */
   kind: string | null
   state: WorkerState
-  /** The home's task it runs, while it runs one. */
-  task: { id: string; title: string; project: string } | null
+  /** The home's tasks at work there now, however many; offline, the one it went offline during, where it holds one. */
+  tasks: readonly { id: string; title: string; project: string }[]
+  /**
+   * How many of the home's tasks it runs at once, as This Mac's Agents at once: the number, whether it is the person's
+   * own, and the default from its own cores and memory. None for an older release, which runs one at a time.
+   */
+  atOnce?: { count: number; own: boolean; machine: AtOnceMachine } | undefined
+  /** Something of a task is open there, at work or not, a kept folder too: it can't be taken out until that closes. */
+  inUse?: boolean | undefined
   /** What it has free, formatted: 12.4 GB; null while it hasn't said. */
   memoryFree: string | null
   diskFree: string | null
@@ -76,6 +87,37 @@ export interface ComputerWorker {
    * stopped, so it can't be taken out before then.
    */
   stranded?: boolean | undefined
+  /**
+   * Offline, said apart: it has never connected to this home, or it went offline (since when, in its line); why, where
+   * Althar knows, in its line; and what it found and what to do, at the head of its view.
+   */
+  away?:
+    | {
+        never?: boolean | undefined
+        /** Under Never connected or Offline: Can’t reach This Mac, Since 09:41. */
+        line?: string | undefined
+        reach?: WorkerReachView | undefined
+      }
+    | undefined
+  /**
+   * What its own check found that stops a task there (ADR-103), in words: what, what to do, and the command an
+   * administrator runs there, to copy; none where it is ready, or hasn't checked.
+   */
+  unready?:
+    | {
+        title: string
+        body?: string | undefined
+        command?: string | undefined
+        /** Check again runs its check now. */
+        checking?: boolean | undefined
+        /** What the last Check again came to, where the problem stands: it still fails, or it couldn't run. */
+        note?: string | undefined
+      }
+    | undefined
+  /** The Althar release it runs, where it says. */
+  release?: string | undefined
+  /** Where its update stands, where a newer release is out or one was asked for. */
+  update?: WorkerUpdateView | undefined
 }
 
 /** The home's workers: whether it takes any (it listens for them), and each it enrolled. */
@@ -101,12 +143,22 @@ export interface ComputersText {
   addLine: string
   reading: string
   state: Record<WorkerState, string>
-  /** Under where a worker stands: what it runs, or what is off. */
+  /** In place of Offline, for one that has never connected to this home. */
+  never: string
+  /** Under where a worker stands: how busy it is against its number, or what is off. */
   stateLine: (worker: ComputerWorker) => string
+  /** Over the tasks at work on it, opened out. */
+  atWork: string
+  /** Its Agents at once, as the home's is, said of it. */
+  atOnce: (name: string) => Partial<AgentsAtOnceText>
+  /** In place of its Agents at once, for an older release. */
+  oneAtATime: string
   memoryFree: string
   diskFree: string
   unknown: string
-  facts: { computer: string; agents: string; projects: string; id: string; memory: string; workers: string }
+  facts: { computer: string; agents: string; projects: string; id: string; memory: string; workers: string; ready: string }
+  checkAgain: string
+  checkingAgain: string
   noAgents: string
   noProjects: string
   /** Over the projects to pick, while none is. */
@@ -125,11 +177,17 @@ export interface ComputersText {
     send: string
     cancel: string
     starting: string
+    /** The agent's own program, downloading to the worker first: how far, in whole percent. */
+    getting: string
+    /** Its sign-in in a terminal here, by the line that runs it on the worker. */
+    terminal: string
+    check: string
+    checking: string
+    notYet: string
   }
   /** How many of the home's workers are connected. */
   connected: (connected: number, all: number) => string
   noWorkers: string
-  openTask: string
   remove: (name: string) => string
   removeLater: string
   /** Under Remove, for one gone offline during a task. */
@@ -138,6 +196,10 @@ export interface ComputersText {
   removeElsewhere: (home: string) => string
   removeTitle: (name: string) => string
   removeNote: (home: string) => string
+  /** For a worker its home set up: it takes itself off its computer. */
+  removeOff: (home: string) => string
+  /** For one of those offline now: when it does, and the line that does it there now. */
+  removeOffline: (home: string) => string
   removeConfirm: string
   cancel: string
   addTitle: (home: string) => string
@@ -163,22 +225,53 @@ export const computersText: ComputersText = {
   addLine: 'A Linux computer this home runs tasks on',
   reading: 'Reading…',
   state: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline' },
+  never: 'Never connected',
   stateLine: (worker) => {
+    const most = worker.atOnce?.count ?? 1
     switch (worker.state) {
       case 'working':
-        return worker.task === null ? 'Running a task' : `${worker.task.title} · ${worker.task.project}`
+        return `${Math.max(1, worker.tasks.length)} of ${most} at work`
       case 'free':
-        return 'Ready for a task'
+        // Free, but its check found what stops a task there: said below, on its Ready line.
+        return worker.unready !== undefined
+          ? 'Can’t take a task yet'
+          : most === 1
+            ? 'Takes 1 task at a time'
+            : `Takes ${most} tasks at once`
       case 'full':
         return 'Out of memory or disk space'
-      case 'offline':
-        return worker.stranded === true && worker.task !== null ? `Went offline during ${worker.task.title}` : 'Not connected to this home'
+      case 'offline': {
+        const [held] = worker.tasks
+        return worker.stranded === true && held !== undefined ? `Went offline during ${held.title}` : 'Not connected to this home'
+      }
     }
   },
+  atWork: 'At work there',
+  atOnce: (name) => ({
+    note: (n, { count, memory, cores }) => {
+      if (n === count) return `Default for its ${memory} GB and ${cores} cores`
+      if (n <= count) return 'Below its default'
+      if (n <= count + 2) return 'Its tests may slow down'
+      return 'May run it hot'
+    },
+    mark: ({ count }) => `${count} · ${name}`,
+    value: (n, { count }) => (n === count ? `${n}, ${name}’s default` : String(n)),
+  }),
+  oneAtATime: 'Its release runs one task at a time. Update it to run several side by side.',
   memoryFree: 'Memory free',
   diskFree: 'Disk free',
   unknown: 'Not reported yet',
-  facts: { computer: 'Computer', agents: 'Agents', projects: 'Projects', id: 'Worker ID', memory: 'Memory', workers: 'Workers' },
+  facts: {
+    computer: 'Computer',
+    agents: 'Agents',
+    projects: 'Projects',
+    id: 'Worker ID',
+    memory: 'Memory',
+    workers: 'Workers',
+    ready: 'Ready',
+  },
+  checkAgain: 'Check again',
+  checkingAgain: 'Checking…',
   noAgents: 'None it has said',
   noProjects: 'None yet',
   pickProjects: 'Pick the projects it works on. It takes no tasks until one is picked.',
@@ -196,21 +289,28 @@ export const computersText: ComputersText = {
     send: 'Continue',
     cancel: 'Cancel',
     starting: 'Starting its sign-in…',
+    getting: 'Downloading to the worker',
+    terminal: 'Run this in a terminal, sign in there, then check.',
+    check: 'Check',
+    checking: 'Checking…',
+    notYet: 'Not signed in yet',
   },
   connected: (connected, all) => `${connected} of ${all} connected`,
   noWorkers: 'None',
-  openTask: 'Open its task',
   remove: (name) => `Remove ${name}`,
-  removeLater: 'You can remove it once its task finishes.',
+  removeLater: 'You can remove it once no task has anything open there.',
   removeStranded: 'It went offline during a task. Start it again so it can stop that work, then remove it.',
   removeElsewhere: (home) => `From a paired device, this window can’t remove workers. A window on ${home} itself, or over SSH, can.`,
   removeTitle: (name) => `Remove ${name}?`,
   removeNote: (home) => `It gets no more tasks from ${home}, and its key isn’t accepted again. To bring it back, add it again.`,
+  removeOff: (home) =>
+    `It gets no more tasks from ${home}, and takes itself off its computer: its service, its checkouts and its releases. Its agents stay signed in there. To bring it back, add it again.`,
+  removeOffline: (home) => `It’s offline, so it does that once it next reaches ${home}. To do it now, run this on it:`,
   removeConfirm: 'Remove',
   cancel: 'Cancel',
   addTitle: (home) => `Add a worker to ${home}`,
   addNote:
-    'A worker is a Linux computer this home runs tasks on, one at a time. This home takes workers by its own certificates: set one up with Althar’s command line.',
+    'A worker is a Linux computer this home runs tasks on, several side by side. This home takes workers by its own certificates: set one up with Althar’s command line.',
   steps: {
     listen: 'Let this home take workers, then restart Althar.',
     enroll: 'Enroll the worker’s certificate for each project it may work on.',
@@ -242,6 +342,9 @@ export const computersText: ComputersText = {
 
 /** Out of reach, or out of room: said in the danger colour. */
 const troubled = (state: WorkerState) => state === 'offline' || state === 'full'
+
+/** What takes a worker its home set up off its computer, run there as its login (apps/worker/src/uninstall.rs). */
+export const UNINSTALL = '"${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current/althar-worker" uninstall'
 
 /** A computer's head: its round picture, the home's in ink and one out of reach in red; its name and a line; the way in. */
 function Head({
@@ -284,10 +387,39 @@ function Reading({ name, figure }: { name: string; figure: string }) {
 
 /** Where a worker stands, big, and a line under it: the task it runs, or what is off. */
 function Standing({ worker, t }: { worker: ComputerWorker; t: ComputersText }) {
+  // While its updater runs it takes no task: said big, where Free or At work would be, with its step under it.
+  const updating = worker.update?.state === 'running'
+  const away = worker.state === 'offline' ? worker.away : undefined
   return (
     <span className={s.standing}>
-      <span className={cx(s.state, troubled(worker.state) && s.danger)}>{t.state[worker.state]}</span>
-      <span className={s.line}>{t.stateLine(worker)}</span>
+      <span className={cx(s.state, !updating && troubled(worker.state) && s.danger)}>
+        {updating ? workerUpdateText.updating : away?.never === true ? t.never : t.state[worker.state]}
+      </span>
+      <span className={s.line}>{updating ? shortUpdate(worker.update, worker.name) : (away?.line ?? t.stateLine(worker))}</span>
+    </span>
+  )
+}
+
+/**
+ * Its update, in a line at its module's foot: none while it's on the newest, or Updating says it. Under a strip that
+ * says it already, quiet: nothing where the strip is about this worker alone, else only what differs from its offer.
+ */
+function ReleaseLine({ worker, quiet }: { worker: ComputerWorker; quiet: 'none' | 'offer' | 'all' }) {
+  const { update } = worker
+  if (update === undefined || update.state === 'running' || quiet === 'all') return null
+  if (quiet === 'offer' && update.state === 'offer') return null
+  const words = shortUpdate(update, worker.name)
+  if (update.state === 'failed')
+    return (
+      <Problem as="span" size="small" className={s.releaseProblem}>
+        {words}
+      </Problem>
+    )
+  const tone = update.state === 'done' ? 'ok' : update.state === 'offer' ? 'offer' : 'wait'
+  return (
+    <span className={s.release} data-tone={tone}>
+      <Icon name={tone === 'ok' ? 'check' : tone === 'offer' ? 'download' : 'clock'} size={12} />
+      {words}
     </span>
   )
 }
@@ -327,8 +459,16 @@ export interface ComputersProps {
   onRemove: (id: string) => void
   /** Whether this connection may take workers out: a window on a device paired over the network may not. */
   canRemove?: boolean | undefined
-  /** Opens the task a worker runs. */
+  /** Opens a task at work on a worker. */
   onTask?: ((id: string) => void) | undefined
+  /** Sets how many tasks a worker runs at once; null goes back to its default. None where this connection can't. */
+  onAtOnce?: ((id: string, count: number | null) => void) | undefined
+  /** Asks these workers to update now; without it, their updates are only said. */
+  onUpdate?: ((ids: readonly string[]) => void) | undefined
+  /** Takes back an update asked of a worker that hasn't started. */
+  onCancelUpdate?: ((id: string) => void) | undefined
+  /** The newest release published, where it's known: beside a worker's own, opened out. */
+  newest?: string | undefined
   /** The home's projects, for a worker's projects to be picked from. */
   allProjects?: readonly { id: string; name: string }[] | undefined
   /** The projects a worker works on, as the person picks them; none where this connection can't. */
@@ -338,13 +478,19 @@ export interface ComputersProps {
   /** An agent's sign-in under way on a worker. */
   signingIn?: WorkerSignInView | null | undefined
   onPaste?: ((code: string) => void) | undefined
+  /** Reads who is signed in again, for an agent signed in in a terminal on the worker. */
+  onCheckSignIn?: (() => void) | undefined
   onCancelSignIn?: (() => void) | undefined
+  /** Runs a worker's check again now, for a problem its administrator fixed; none where this window can't reach it. */
+  onCheckWorker?: ((id: string) => void) | undefined
   /** Opens a sign-in's page in the person's browser. */
   onOpenLink?: ((url: string) => void) | undefined
   /** The home's own settings, opened out: its Agents at once. */
   homeSettings?: ReactNode
   /** How many readings the home's trace has room for. */
   slots?: number | undefined
+  /** Asks an offline worker again whether it reaches its home; none where this window can't reach it over SSH. */
+  onReach?: ((id: string) => void) | undefined
   text?: Partial<ComputersText> | undefined
 }
 
@@ -360,20 +506,30 @@ export function Computers({
   onRemove,
   canRemove = true,
   onTask,
+  onAtOnce,
+  onUpdate,
+  onCancelUpdate,
+  newest,
   allProjects,
   onProjects,
   onSignIn,
   signingIn,
   onPaste,
+  onCheckSignIn,
   onCancelSignIn,
+  onCheckWorker,
   onOpenLink,
   homeSettings,
   slots,
+  onReach,
   text,
 }: ComputersProps) {
   const t = { ...computersText, ...text }
   const list = workers?.list ?? []
   const worker = list.find((one) => one.id === opened)
+  const fleet = fleetUpdate(list)
+  // Under the fleet's strip, a module says only what the strip doesn't.
+  const quiet = fleet === null ? 'none' : list.filter((one) => one.update !== undefined).length === 1 ? 'all' : 'offer'
   if (opened === HOME)
     return (
       <div className={s.computers}>
@@ -389,13 +545,20 @@ export function Computers({
           onBack={() => onOpen(null)}
           onRemove={canRemove ? () => onRemove(worker.id) : null}
           onTask={onTask}
+          onAtOnce={onAtOnce === undefined ? undefined : (count) => onAtOnce(worker.id, count)}
+          onUpdate={onUpdate}
+          onCancelUpdate={onCancelUpdate}
+          newest={newest}
           allProjects={allProjects}
           onProjects={onProjects === undefined ? undefined : (ids) => onProjects(worker.id, ids)}
           onSignIn={onSignIn === undefined ? undefined : (agent) => onSignIn(worker.id, agent)}
           signingIn={signingIn?.workerId === worker.id ? signingIn : null}
           onPaste={onPaste}
+          onCheckSignIn={onCheckSignIn}
           onCancelSignIn={onCancelSignIn}
+          onCheck={onCheckWorker === undefined ? undefined : () => onCheckWorker(worker.id)}
           onOpenLink={onOpenLink}
+          onReach={onReach === undefined ? undefined : () => onReach(worker.id)}
           t={t}
         />
       </div>
@@ -419,32 +582,36 @@ export function Computers({
         title={t.workers}
         {...(list.length > 0 ? { action: <LinkButton onClick={onAdd}>{t.add}</LinkButton> } : {})}
       >
-        <div className={s.grid}>
-          {workers === null ? (
-            <span className={s.line}>{t.reading}</span>
-          ) : list.length === 0 ? (
-            <AddTile onClick={onAdd} className={s.add}>
-              <span className={s.addWords}>
-                <span>{t.add}</span>
-                <span className={s.addLine}>{t.addLine}</span>
-              </span>
-            </AddTile>
-          ) : (
-            list.map((one) => (
-              <Module key={one.id} onClick={() => onOpen(one.id)}>
-                <Head
-                  picture="worker"
-                  name={one.name}
-                  line={one.kind ?? t.unknown}
-                  {...(one.state === 'offline' ? { tone: 'away' as const } : {})}
-                />
-                <span className={s.glance}>
-                  <Standing worker={one} t={t} />
-                  <Free worker={one} t={t} />
+        <div className={s.workers}>
+          {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          <div className={s.grid}>
+            {workers === null ? (
+              <span className={s.line}>{t.reading}</span>
+            ) : list.length === 0 ? (
+              <AddTile onClick={onAdd} className={s.add}>
+                <span className={s.addWords}>
+                  <span>{t.add}</span>
+                  <span className={s.addLine}>{t.addLine}</span>
                 </span>
-              </Module>
-            ))
-          )}
+              </AddTile>
+            ) : (
+              list.map((one) => (
+                <Module key={one.id} onClick={() => onOpen(one.id)}>
+                  <Head
+                    picture="worker"
+                    name={one.name}
+                    line={one.kind ?? t.unknown}
+                    {...(one.state === 'offline' ? { tone: 'away' as const } : {})}
+                  />
+                  <span className={s.glance}>
+                    <Standing worker={one} t={t} />
+                    <Free worker={one} t={t} />
+                  </span>
+                  <ReleaseLine worker={one} quiet={quiet} />
+                </Module>
+              ))
+            )}
+          </div>
         </div>
       </SettingGroup>
       {cloud != null && onCloud !== undefined && (
@@ -508,13 +675,20 @@ function WorkerSheet({
   onBack,
   onRemove,
   onTask,
+  onAtOnce,
+  onUpdate,
+  onCancelUpdate,
+  newest,
   allProjects,
   onProjects,
   onSignIn,
   signingIn,
   onPaste,
+  onCheckSignIn,
   onCancelSignIn,
+  onCheck,
   onOpenLink,
+  onReach,
   t,
 }: {
   worker: ComputerWorker
@@ -523,40 +697,103 @@ function WorkerSheet({
   /** Null where this connection can't take workers out. */
   onRemove: (() => void) | null
   onTask: ((id: string) => void) | undefined
+  onAtOnce: ((count: number | null) => void) | undefined
+  onUpdate: ((ids: readonly string[]) => void) | undefined
+  onCancelUpdate: ((id: string) => void) | undefined
+  newest: string | undefined
   allProjects: readonly { id: string; name: string }[] | undefined
   onProjects: ((projectIds: readonly string[]) => void) | undefined
   onSignIn: ((agent: string) => void) | undefined
   signingIn: WorkerSignInView | null
   onPaste: ((code: string) => void) | undefined
+  onCheckSignIn: (() => void) | undefined
   onCancelSignIn: (() => void) | undefined
+  onCheck: (() => void) | undefined
   onOpenLink: ((url: string) => void) | undefined
+  onReach: (() => void) | undefined
   t: ComputersText
 }) {
   // Its projects are picked here where its home set it up and this connection may; else named, as its operator gave them.
   const picking = worker.managed === true && onProjects !== undefined && allProjects !== undefined && allProjects.length > 0
   const [asking, setAsking] = useState(false)
-  const { task } = worker
-  // A worker at work keeps its task: taking it out under it would leave the task without its checkout. So does one gone
+  // Online, the tasks at work there; offline, the one it went offline during, said in its line already.
+  const tasks = worker.state === 'offline' ? [] : worker.tasks
+  // A worker at work keeps its tasks: taking it out under them would leave them without their checkouts. So does one gone
   // offline during a task, until it says that work stopped.
-  const working = worker.state === 'working'
+  const working = worker.state === 'working' || worker.inUse === true
   const stranded = !working && worker.stranded === true
   const why = onRemove === null ? t.removeElsewhere(home) : working ? t.removeLater : stranded ? t.removeStranded : null
+  const update = fleetUpdate([worker])
   return (
     <div className={tt.opened}>
       <ControlDetail title={worker.name} onBack={onBack} text={{ back: t.computers }} aside={t.worker}>
         <div className={s.body}>
+          {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          {/* Offline: what it found of its way back, and what to do, before anything else about it. */}
+          {worker.state === 'offline' && worker.away?.reach !== undefined && (
+            <WorkerReachStrip reach={worker.away.reach} onCheck={onReach} />
+          )}
           <div className={cx(tt.sheet, s.sheetGlance)}>
             <div className={s.sheetReadings}>
               <Standing worker={worker} t={t} />
-              {task !== null && onTask !== undefined && (
-                <LinkButton className={s.taskLink} onClick={() => onTask(task.id)}>
-                  {t.openTask}
-                </LinkButton>
-              )}
               <Free worker={worker} t={t} />
             </div>
             <div className={s.facts}>
               <SheetFact label={t.facts.computer}>{worker.kind ?? t.unknown}</SheetFact>
+              {worker.release !== undefined && (
+                <SheetFact label={workerUpdateText.release}>
+                  <span className={s.releaseFact}>
+                    {worker.release}
+                    {newest !== undefined && newest !== worker.release && worker.update !== undefined && (
+                      <span className={s.factNote}>{workerUpdateText.out(newest)}</span>
+                    )}
+                  </span>
+                </SheetFact>
+              )}
+              {worker.unready !== undefined && (
+                <SheetFact label={t.facts.ready}>
+                  <span className={s.stopped}>
+                    <Problem as="span" size="small">
+                      {worker.unready.title}
+                    </Problem>
+                    {worker.unready.body !== undefined && <span className={s.addressHint}>{worker.unready.body}</span>}
+                    {worker.unready.command !== undefined && (
+                      <span className={s.lineToRun}>
+                        <Code className={s.lineToRunText}>{worker.unready.command}</Code>
+                        <CopyButton value={worker.unready.command} ghost />
+                      </span>
+                    )}
+                    {/* Once its administrator has fixed it: its check now, over the SSH address it was set up at. */}
+                    {onCheck !== undefined && worker.reachable === true && (
+                      <span className={s.signInRow}>
+                        <LinkButton onClick={onCheck} disabled={worker.unready.checking === true}>
+                          {worker.unready.checking === true ? t.checkingAgain : t.checkAgain}
+                        </LinkButton>
+                        {worker.unready.checking !== true && worker.unready.note !== undefined && (
+                          <span className={s.checkNote}>{worker.unready.note}</span>
+                        )}
+                      </span>
+                    )}
+                  </span>
+                </SheetFact>
+              )}
+              {tasks.length > 0 && (
+                <SheetFact label={t.atWork}>
+                  <span className={s.tasks}>
+                    {tasks.map((task) =>
+                      onTask === undefined ? (
+                        <span key={task.id}>
+                          {task.title} · {task.project}
+                        </span>
+                      ) : (
+                        <LinkButton key={task.id} className={s.taskLink} onClick={() => onTask(task.id)}>
+                          {task.title} · {task.project}
+                        </LinkButton>
+                      ),
+                    )}
+                  </span>
+                </SheetFact>
+              )}
               <SheetFact label={t.facts.agents}>
                 {worker.agents.length === 0 ? (
                   t.noAgents
@@ -566,6 +803,7 @@ function WorkerSheet({
                     onSignIn={onSignIn}
                     signingIn={signingIn}
                     onPaste={onPaste}
+                    onCheck={onCheckSignIn}
                     onCancel={onCancelSignIn}
                     onOpenLink={onOpenLink}
                     t={t}
@@ -607,6 +845,20 @@ function WorkerSheet({
               </SheetFact>
             </div>
           </div>
+          <div className={cx(tt.sheet, s.settings)}>
+            {worker.atOnce === undefined ? (
+              <span className={s.line}>{t.oneAtATime}</span>
+            ) : (
+              <AgentsAtOnce
+                count={worker.atOnce.count}
+                own={worker.atOnce.own}
+                machine={worker.atOnce.machine}
+                onChange={(count) => onAtOnce?.(count)}
+                disabled={onAtOnce === undefined}
+                text={t.atOnce(worker.name)}
+              />
+            )}
+          </div>
           <div className={cx(tt.foot, s.foot)}>
             {why !== null && <span className={s.line}>{why}</span>}
             <LinkButton className={tt.danger} disabled={why !== null} onClick={() => setAsking(true)}>
@@ -618,7 +870,7 @@ function WorkerSheet({
       {asking && (
         <Dialog
           title={t.removeTitle(worker.name)}
-          description={t.removeNote(home)}
+          description={worker.managed === true ? t.removeOff(home) : t.removeNote(home)}
           onClose={() => setAsking(false)}
           actions={
             <>
@@ -634,7 +886,17 @@ function WorkerSheet({
               </Button>
             </>
           }
-        />
+        >
+          {worker.managed === true && worker.state === 'offline' && (
+            <div className={s.leftToDo}>
+              <span className={s.addressHint}>{t.removeOffline(home)}</span>
+              <span className={s.lineToRun}>
+                <Code className={s.lineToRunText}>{UNINSTALL}</Code>
+                <CopyButton value={UNINSTALL} ghost />
+              </span>
+            </div>
+          )}
+        </Dialog>
       )}
     </div>
   )
@@ -646,6 +908,10 @@ export interface WorkerSignInView {
   agent: string
   step:
     | { kind: 'starting' }
+    /** Its own program, downloading to the worker before its sign-in starts. */
+    | { kind: 'getting'; percent: number }
+    /** Its sign-in is its own command: the line that runs it on the worker, for a terminal here, then Check. */
+    | { kind: 'terminal'; command: string; checking?: boolean; notYet?: boolean }
     | { kind: 'code'; code: string; page: string }
     | { kind: 'browser'; link: string | null; paste: boolean; refused?: string | null | undefined }
     | { kind: 'failed'; message: string }
@@ -657,6 +923,7 @@ function Agents({
   onSignIn,
   signingIn,
   onPaste,
+  onCheck,
   onCancel,
   onOpenLink,
   t,
@@ -665,6 +932,7 @@ function Agents({
   onSignIn: ((agent: string) => void) | undefined
   signingIn: WorkerSignInView | null
   onPaste: ((code: string) => void) | undefined
+  onCheck: (() => void) | undefined
   onCancel: (() => void) | undefined
   onOpenLink: ((url: string) => void) | undefined
   t: ComputersText
@@ -697,6 +965,30 @@ function Agents({
                     <Spinner size="small" />
                     {t.signInSteps.starting}
                   </span>
+                )}
+                {signing.step.kind === 'getting' && (
+                  <span className={s.making}>
+                    <Spinner size="small" />
+                    {t.signInSteps.getting}
+                    <span className={s.percent}>{`${signing.step.percent}%`}</span>
+                  </span>
+                )}
+                {signing.step.kind === 'terminal' && (
+                  <>
+                    <span className={s.addressHint}>{t.signInSteps.terminal}</span>
+                    <span className={s.commandRow}>
+                      <code className={s.signInCommand}>{signing.step.command}</code>
+                      <CopyButton value={signing.step.command} ghost />
+                    </span>
+                    <span className={s.signInRow}>
+                      {onCheck !== undefined && (
+                        <LinkButton onClick={onCheck} disabled={signing.step.checking === true}>
+                          {signing.step.checking === true ? t.signInSteps.checking : t.signInSteps.check}
+                        </LinkButton>
+                      )}
+                      {signing.step.notYet === true && <span className={s.agentState}>{t.signInSteps.notYet}</span>}
+                    </span>
+                  </>
                 )}
                 {signing.step.kind === 'code' && (
                   <>
