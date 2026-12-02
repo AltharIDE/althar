@@ -12,8 +12,8 @@ import {
 
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { Choices } from '../../primitives/Choices/Choices'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'

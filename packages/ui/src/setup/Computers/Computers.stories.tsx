@@ -12,8 +12,8 @@ import {
   WORKER_NEVER,
   WORKER_OFFLINE,
   WORKERS,
-} from '../../fixtures/computers'
-import { AGENTS_BUSY, AGENTS_FEWER, LOAD_BUSY, LOAD_MEMORY_SHORT, LOAD_SLOTS } from '../../fixtures/load'
+} from '../../fixtures/setup/computers'
+import { AGENTS_BUSY, AGENTS_FEWER, LOAD_BUSY, LOAD_MEMORY_SHORT, LOAD_SLOTS } from '../../fixtures/home/load'
 import { AgentsAtOnce, SettingList } from '../Preferences/Preferences'
 import { AddWorkerByHandDialog, Computers, type ComputersProps, type ComputerWorker, HOME } from './Computers'
 

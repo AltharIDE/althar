@@ -27,14 +27,14 @@ import {
   PLAIN_WORKING,
   REVIEW_DRAFTED,
   REVIEW_RUNNING,
-} from '../../fixtures/kinds'
-import { QUESTION_LONG } from '../../fixtures/home'
+} from '../../fixtures/work/kinds'
+import { QUESTION_LONG } from '../../fixtures/home/home'
 import { States, statesOn } from '../../storybook/States'
 import { cardStates, laneDecorator } from '../../storybook/lane'
 import { SettleWays } from '../SettleWays/SettleWays'
 import { BoardCard } from './BoardCard'
 import { BranchChip, Fact, FactLine, PullChip } from './Chips'
-import { GITHUB } from '../../fixtures/outputs'
+import { GITHUB } from '../../fixtures/work/outputs'
 import { NextStep } from '../../primitives/NextStep/NextStep'
 
 const resolveNow = fn()

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { CHANGES_DONE, CHANGES_IN_REVIEW, CHANGES_LINEAR, COMMENTED_LINEAR } from '../../fixtures/coordinator'
+import { CHANGES_DONE, CHANGES_IN_REVIEW, CHANGES_LINEAR, COMMENTED_LINEAR } from '../../fixtures/work/coordinator'
 import { Brand } from '../../foundations/brands/brands'
 import { IssueChangesState } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'

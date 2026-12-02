@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { SidePanel, SidePanelBody } from '../../primitives/SidePanel/SidePanel'
 import s from './Dock.module.css'
 

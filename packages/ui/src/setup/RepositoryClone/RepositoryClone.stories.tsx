@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CLONE_HOSTS, CLONE_REPOSITORIES } from '../../fixtures/setup'
+import { CLONE_HOSTS, CLONE_REPOSITORIES } from '../../fixtures/setup/setup'
 import { RepositoryClone, type RepositoryCloneProps } from './RepositoryClone'
 
 /* As a consumer keeps it: what is typed, and the one chosen. */

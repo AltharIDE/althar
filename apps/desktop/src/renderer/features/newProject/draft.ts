@@ -12,10 +12,10 @@ import {
 
 import { type Client, messageOf, newProjectId } from '../../data/client'
 import { keys, reads as readsOf } from '../../data/reads'
-import type { Host } from '../../data/services'
-import { shortFolder } from '../../shared/folders'
-import { type CloneChoice, sameRepository } from '../../shared/hostRepositories'
-import { remoteOf } from '../../shared/remotes'
+import type { Host } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
+import { type CloneChoice, sameRepository } from '../../shared/repositories/hostRepositories'
+import { remoteOf } from '../../shared/repositories/remotes'
 
 /*
  * A project before it is made: what its own tab holds, in the window's tabs

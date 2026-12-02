@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import { useTheme } from '../../lib/theme'
+import { cx } from '../../lib/dom/cx'
+import { useTheme } from '../../lib/dom/theme'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
 import { Problem } from '../../primitives/Problem/Problem'

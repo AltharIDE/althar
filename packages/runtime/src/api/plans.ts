@@ -11,21 +11,21 @@ import { Duration, Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { Changes } from '../Changes'
-import { NotFound } from '../errors'
-import { Busy } from '../Busy'
-import { RuntimeConfig } from '../Config'
-import { withLoads } from '../homeWorkers'
-import { Instance } from '../Instance'
-import { Issues } from '../Issues'
-import { Projects } from '../Projects'
-import { Queries } from '../Queries'
-import * as Runtime from '../Runtime'
-import { Coordinator } from '../Coordinator'
-import { IssueChanges } from '../IssueChanges'
-import { IssueDrafts } from '../IssueDrafts'
-import { Plans } from '../Plans'
-import { Sessions } from '../Sessions'
+import { Changes } from '../workflow/changes/changes'
+import { NotFound } from '../kit/errors/errors'
+import { Busy } from '../workflow/busy/busy'
+import { RuntimeConfig } from '../store/instance/config'
+import { withLoads } from '../workspace/workers/homeWorkers'
+import { Instance } from '../store/instance/instance'
+import { Issues } from '../connections/issues/issues'
+import { Projects } from '../workspace/projects/projects'
+import { Queries } from '../read/queries/queries'
+import * as Runtime from '../runtime'
+import { Coordinator } from '../coordinator/coordinator'
+import { IssueChanges } from '../workflow/tasks/issueChanges'
+import { IssueDrafts } from '../coordinator/issueDrafts'
+import { Plans } from '../workflow/plans/plans'
+import { Sessions } from '../sessions/sessions'
 import { issuesOf, requestOf, type ApiKit } from './kit'
 
 /** What an issue card's Always file at once and Always ask first say: to the coordinator, as the person, and to a task's lead. */
@@ -169,7 +169,7 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
             actorId,
           ),
         ),
-      FileIssueDraft: ({ draftId }) => api(Effect.asVoid(issueDrafts.file(draftId, actorId))),
+      FileIssueDraft: ({ draftId, revision }) => api(Effect.asVoid(issueDrafts.file(draftId, actorId, revision))),
       DiscardIssueDraft: ({ draftId }) => api(issueDrafts.discard(draftId, actorId)),
       ApplyIssueChanges: ({ changesId }) => api(Effect.asVoid(issueChanges.apply(changesId, actorId))),
       DiscardIssueChanges: ({ changesId }) => api(issueChanges.discard(changesId, actorId)),

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { ACCOUNTS } from '../../fixtures/setup'
+import { ACCOUNTS } from '../../fixtures/setup/setup'
 import { States } from '../../storybook/States'
 import { AccountSignIn } from './AccountSignIn'
 import { Accounts, type AccountEntry, type AccountsProps } from './Accounts'

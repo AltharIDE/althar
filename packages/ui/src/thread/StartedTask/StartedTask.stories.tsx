@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { OPUS, SONNET } from '../../fixtures/models'
+import { OPUS, SONNET } from '../../fixtures/world/models'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { Markdown } from '../Markdown/Markdown'
 import { Round } from '../Round/Round'

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { RUNNING } from '../../fixtures/board'
+import { RUNNING } from '../../fixtures/work/board'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { cardStates, laneDecorator } from '../../storybook/lane'

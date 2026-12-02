@@ -3,10 +3,10 @@ import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { drawnFrom } from '../src/aurora'
-import { catalog } from '../src/catalog'
-import { BORE, SECTION } from '../src/geometry'
-import { COBALT, INK, PAPER, VIOLET } from '../src/palette'
+import { drawnFrom } from '../src/pages/aurora'
+import { catalog } from '../src/pack/catalog'
+import { BORE, SECTION } from '../src/drawing/geometry'
+import { COBALT, INK, PAPER, VIOLET } from '../src/drawing/palette'
 
 /*
  * What the pack keeps in step with the rest of the repository. The mark is
@@ -21,7 +21,7 @@ const repo = resolve(import.meta.dirname, '../..')
 const read = (path: string): string => readFileSync(resolve(repo, path), 'utf8')
 
 const COPIES = [
-  'packages/ui/src/foundations/Logo/Logo.paths.ts',
+  'packages/ui/src/foundations/Logo/logoPaths.ts',
   'packages/ui/.storybook/theme.ts',
   'packages/ui/.storybook/public/favicon.svg',
   'apps/site/public/favicon.svg',
@@ -48,7 +48,20 @@ describe('the pack and the repository', () => {
   })
 
   it("has the desktop app's icons", () => {
-    for (const name of ['cobalt', 'cobalt-dark', 'paper', 'ink', 'solid', 'solid-dark']) {
+    for (const name of [
+      'cobalt',
+      'cobalt-dark',
+      'paper',
+      'ink',
+      'solid',
+      'solid-dark',
+      'first-snow',
+      'silent-night',
+      'jumper',
+      'fireside',
+      'gingerbread',
+      'cocoa',
+    ]) {
       expect(read(`brand/export/app-icon/${name}.svg`), name).toBe(read(`apps/desktop/resources/icons/${name}.svg`))
     }
   })

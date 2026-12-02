@@ -14,7 +14,7 @@ import { AUTOMATION_DEFAULTS } from '@althar/contracts'
 import { canCall, messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { FIRST_SCHEDULE, needsYou, type Starter } from './words'
 
 /*
@@ -198,16 +198,21 @@ export const useAutomation = (automationId: string): AutomationModel => {
         if (write === scopeWrite.current) setScope(null)
       })
     },
+    // As its page shows it (`revision`): one the coordinator changed since is refused, and read again.
     turnOn: () => {
+      const seen = view?.revision
       shown((was) => ({ ...was, ...shownAs.on, pausedBy: null, pauseReason: null }))
-      void send(() => client.turnOnAutomation({ automationId }))
+      void send(() => client.turnOnAutomation({ automationId, ...(seen === undefined ? {} : { revision: seen }) }))
     },
     pause: () => {
       shown((was) => ({ ...was, ...shownAs.paused, pausedBy: 'person', pauseReason: null }))
       void send(() => client.pauseAutomation({ automationId }))
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the run shows once the runtime has started it.
-    runNow: () => void send(() => client.runAutomationNow({ automationId })),
+    runNow: () => {
+      const seen = view?.revision
+      void send(() => client.runAutomationNow({ automationId, ...(seen === undefined ? {} : { revision: seen }) }))
+    },
     setPostsReviews: (on) => {
       shown((was) => ({ ...was, postsReviews: on }))
       void send(() => client.setAutomationPostsReviews({ automationId, on }))
@@ -281,9 +286,10 @@ export const useNewAutomation = (projectId: string, lead: AutomationStep, starte
 
 /** What the person does to an automation from its card in the coordinator's thread, each by the card's item where it asks. */
 export interface AutomationActions {
-  readonly turnOn: (automationId: string, itemId?: string) => Promise<void>
+  /** As the card showed it (`revision`): one the coordinator changed since is refused. */
+  readonly turnOn: (automationId: string, itemId?: string, revision?: number) => Promise<void>
   readonly pause: (automationId: string) => Promise<void>
-  readonly runNow: (automationId: string, itemId?: string) => Promise<void>
+  readonly runNow: (automationId: string, itemId?: string, revision?: number) => Promise<void>
   readonly undo: (itemId: string) => Promise<void>
   readonly change: (automationId: string, definition: AutomationDefinition) => Promise<void>
 }
@@ -297,11 +303,15 @@ export const useAutomationActions = (projectId: string): AutomationActions => {
   }
   return {
     /* oxlint-disable althar/press-at-once -- The thread's card shows each press at once and holds it until it is read (AutomationInThread): these only read again once answered. */
-    turnOn: (automationId, itemId) =>
-      client.turnOnAutomation({ automationId, ...(itemId === undefined ? {} : { itemId }) }).finally(() => then(automationId)),
+    turnOn: (automationId, itemId, revision) =>
+      client
+        .turnOnAutomation({ automationId, ...(itemId === undefined ? {} : { itemId }), ...(revision === undefined ? {} : { revision }) })
+        .finally(() => then(automationId)),
     pause: (automationId) => client.pauseAutomation({ automationId }).finally(() => then(automationId)),
-    runNow: (automationId, itemId) =>
-      client.runAutomationNow({ automationId, ...(itemId === undefined ? {} : { itemId }) }).finally(() => then(automationId)),
+    runNow: (automationId, itemId, revision) =>
+      client
+        .runAutomationNow({ automationId, ...(itemId === undefined ? {} : { itemId }), ...(revision === undefined ? {} : { revision }) })
+        .finally(() => then(automationId)),
     undo: (itemId) => client.undoAutomationChange({ itemId }).finally(() => then()),
     change: (automationId, definition) => client.changeAutomation({ automationId, definition }).finally(() => then(automationId)),
     /* oxlint-enable althar/press-at-once */

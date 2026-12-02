@@ -1,10 +1,16 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Ref, Schedule, type Scope, Stream } from 'effect'
 
-import { type AgentConnection, connect, type PermissionDecision, type PermissionRequest, type Transport } from '../src/AgentConnection'
-import type { SessionEvent } from '../src/events'
-import { type FieldAnswer, type Question, type QuestionAnswer, questionContent } from '../src/questions'
-import type { PermissionMeanings } from '../src/registry'
+import {
+  type AgentConnection,
+  connect,
+  type PermissionDecision,
+  type PermissionRequest,
+  type Transport,
+} from '../src/connection/agentConnection'
+import type { SessionEvent } from '../src/connection/events'
+import { type FieldAnswer, type Question, type QuestionAnswer, questionContent } from '../src/connection/questions'
+import type { PermissionMeanings } from '../src/registry/registry'
 
 /*
  * The adapter contract (docs/architecture/03), written once and run against

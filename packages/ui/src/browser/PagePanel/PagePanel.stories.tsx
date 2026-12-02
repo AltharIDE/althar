@@ -1,7 +1,7 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { PAGE, PHONE_PAGE } from '../../fixtures/pages'
+import { PAGE, PHONE_PAGE } from '../../fixtures/thread/pages'
 import { PageFrame } from '../PageFrame/PageFrame'
 import { PageLine, PagePanel } from './PagePanel'
 

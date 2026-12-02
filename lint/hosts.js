@@ -93,9 +93,9 @@ export const noHostNames = defineRule({
     type: 'problem',
     messages: {
       named:
-        '{{name}} is a code host’s name, decided by here. What differs between code hosts is said by the host’s adapter: ask its `hosting` or `capabilities` (packages/connectors/src/model.ts), or a tracker’s `repositories`, never its name (docs/plans/refactor.md, 3.2).',
+        '{{name}} is a code host’s name, decided by here. What differs between code hosts is said by the host’s adapter: ask its `hosting` or `capabilities` (packages/connectors/src/model/model.ts), or a tracker’s `repositories`, never its name (docs/plans/refactor.md, 3.2).',
       keyed:
-        '{{name}} keys this object by a code host’s name: a table by host decides by the name as a comparison does. What a host has its own goes in its adapter (`hosting`, packages/connectors/src/model.ts) and is read from the host; where nothing is decided by it, name the property otherwise (docs/plans/refactor.md, 3.2).',
+        '{{name}} keys this object by a code host’s name: a table by host decides by the name as a comparison does. What a host has its own goes in its adapter (`hosting`, packages/connectors/src/model/model.ts) and is read from the host; where nothing is decided by it, name the property otherwise (docs/plans/refactor.md, 3.2).',
     },
   },
   create(context) {

@@ -1,7 +1,7 @@
 import { type MouseEvent, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Code } from '../../primitives/Code/Code'
 import { Popover } from '../../primitives/Popover/Popover'
 import { useThreadShell } from '../Shell/Shell'

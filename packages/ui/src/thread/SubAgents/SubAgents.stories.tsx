@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { threadDecorator } from '../../storybook/ThreadFrame'
-import { GPT_MINI, SONNET } from '../../fixtures/models'
+import { GPT_MINI, SONNET } from '../../fixtures/world/models'
 import { ToolKind, ToolState } from '../../foundations/vocabulary'
 import { Delta } from '../../primitives/FileChanges/FileChanges'
 import { Tool } from '../Tool/Tool'

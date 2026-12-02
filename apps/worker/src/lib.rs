@@ -19,6 +19,8 @@ mod agent_managed;
 mod agent_preview;
 #[cfg(target_os = "linux")]
 mod agent_readiness;
+#[cfg(any(target_os = "linux", test))]
+mod agent_refs;
 #[cfg(target_os = "linux")]
 mod agent_reservation;
 #[cfg(target_os = "linux")]

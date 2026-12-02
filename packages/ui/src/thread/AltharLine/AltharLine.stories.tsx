@@ -3,7 +3,7 @@ import { expect, userEvent, within } from 'storybook/test'
 
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
-import { queueTakeOut } from '../../fixtures/queueTakeOut'
+import { queueTakeOut } from '../../fixtures/thread/queueTakeOut'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { logLines } from '../FailedLogs/FailedLogs'
 import { AltharLine } from './AltharLine'

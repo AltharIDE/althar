@@ -5,7 +5,7 @@ import { UpstreamOffer } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * The offer, once, to push a fork's tasks' branches to the repository it was

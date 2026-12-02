@@ -1,8 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { type ChangeRequest, type CodeHost, fromOutside, type Tracker } from '../src/model'
-import type { Run } from '../src/releases'
+import { type ChangeRequest, type CodeHost, fromOutside, type Tracker } from '../src/model/model'
+import type { Run } from '../src/codeHosts/releases'
 
 /*
  * The models' contracts (docs/architecture/06), written once and run against

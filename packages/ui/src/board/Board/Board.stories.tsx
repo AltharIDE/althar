@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type CSSProperties, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CALLS, NEXT, READY, RUNNING, SETTLED } from '../../fixtures/board'
+import { CALLS, NEXT, READY, RUNNING, SETTLED } from '../../fixtures/work/board'
 import {
   CHANGE_PERMISSION,
   CHANGE_READY,
@@ -12,7 +12,7 @@ import {
   PLAIN_WORKING,
   REVIEW_DRAFTED,
   REVIEW_RUNNING,
-} from '../../fixtures/kinds'
+} from '../../fixtures/work/kinds'
 import { BoardLane, Outcome, TaskStatus, Wait } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'

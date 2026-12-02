@@ -421,7 +421,7 @@ Before a run, a copy with nothing installed is set up first.
 ### Running a branch or a pull request
 
 A branch or pull request picked beside Run is fetched as something runs on
-it, not as it is picked. Althar fetches it with its own sign-in (`Fetches.ts`)
+it, not as it is picked. Althar fetches it with its own sign-in (`fetches.ts`)
 and makes a copy of its own, detached at that commit, in the project's
 `.runs/<run>`, and runs there. There's no task, no agent and no local
 branch, and the person's checkout is untouched. The copy goes when the run

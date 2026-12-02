@@ -1,4 +1,4 @@
-import type { Host } from './data/services'
+import type { Host } from './data/Services'
 
 declare global {
   interface Window {

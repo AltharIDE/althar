@@ -1,6 +1,6 @@
 import { SchemaAST } from 'effect'
 
-import { ErrorCode, type SentCode } from '../errorCodes'
+import { ErrorCode, type SentCode } from '../versions/errorCodes'
 
 /*
  * Every sentence a client released before codes read for each code (docs/plans/refactor.md, 3.6), for the tests that
@@ -184,6 +184,10 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'ChangedSinceSeen' }, said: 'The pull request changed since you looked. Look again, then accept it.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'branch' }, said: 'The branch changed since you looked. Look again, then push.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'folder' }, said: 'The task’s folder changed since you looked. Look again, then remove it.' },
+  // No client released before codes was sent it: a home sends it only to a window that says which draft it saw.
+  { code: { _tag: 'DraftChanged', what: 'review' }, said: 'The review draft changed since you looked. Look again, then post it.' },
+  { code: { _tag: 'DraftChanged', what: 'issue' }, said: 'The issue draft changed since you looked. Look again, then file it.' },
+  { code: { _tag: 'DraftChanged', what: 'automation' }, said: 'The automation changed since you looked. Look at it again first.' },
   ...(Object.keys(BARE) as Array<keyof typeof BARE>).map((tag): PinnedSentence => ({ code: { _tag: tag }, said: BARE[tag] })),
 ]
 

@@ -8,13 +8,15 @@ The shared vocabulary of the runtime side: what Althar's identities, states and 
 
 ## What it holds
 
-| Module | What it defines |
+In three folders under `src/`, beside its entry, `index.ts`; [structure.js](structure.js) is the same table, which lint holds the folders to.
+
+| Folder | What it defines |
 | --- | --- |
-| `ids.ts` | One branded id per identity, and `newId` |
-| `time.ts` | `Timestamp`, and `now` from the Effect clock |
-| `vocabulary.ts` | Every state and kind the store records |
-| `lifecycles.ts` | The node-attempt, provider-session, run, task, attention-request and issue-change lifecycles as data, and `transition` |
-| `commands.ts` | `CommandEnvelope`, the shape of every request to change state |
+| `values/` | What every record carries: one branded id per identity and `newId` (`ids.ts`), and `Timestamp` with `now` from the Effect clock (`time.ts`) |
+| `states/` | Every state and kind the store records (`vocabulary.ts`), and the node-attempt, provider-session, run, task, attention-request and issue-change lifecycles as data, with `transition` (`lifecycles.ts`) |
+| `commands/` | `CommandEnvelope`, the shape of every request to change state (`commands.ts`) |
+
+`commands` imports `values`; `states` imports neither.
 
 ## Principles
 

@@ -22,16 +22,16 @@ import { messageOf, type RunRef } from '../../data/client'
 import { AUTOMATIONS, CARDS } from '../../data/feed'
 import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { useConversation } from '../../shared/conversation/useConversation'
-import { type ProjectWorkers, useProjectWorkersRead } from '../../shared/useProjectWorkers'
-import type { OutputSoFar } from '../../shared/handed'
-import type { Heard } from '../../shared/heard'
-import { type Outgoing, sentWith } from '../../shared/useAttachments'
-import { useDrafts } from '../../shared/useDrafts'
-import { canPick } from '../../shared/agents'
-import { type Choice, startOf } from '../../shared/models'
-import type { Streamed } from '../../shared/thread'
+import { type ProjectWorkers, useProjectWorkersRead } from '../../shared/computers/useProjectWorkers'
+import type { OutputSoFar } from '../../shared/items/handed'
+import type { Heard } from '../../shared/items/heard'
+import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
+import { useDrafts } from '../../shared/tasks/useDrafts'
+import { canPick } from '../../shared/models/agents'
+import { type Choice, startOf } from '../../shared/models/models'
+import type { Streamed } from '../../shared/thread/thread'
 
 const NO_WORKERS: ReadonlyArray<ProjectWorker> = []
 
@@ -159,7 +159,8 @@ export interface ProjectModel {
     repositoryId: string,
     branch: string,
   ) => Promise<void>
-  readonly fileIssueDraft: (draftId: string) => Promise<void>
+  /** Files an issue the coordinator drafted, as its card showed it (`revision`), and, `atOnce`, the rest at once once it went. */
+  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<void>
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },

@@ -1,4 +1,4 @@
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Brand, BRANDS } from '../brands/brands'
 import { Icon } from '../Icon/Icon'
 import type { IconName } from '../Icon/icons'

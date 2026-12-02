@@ -9,7 +9,7 @@ import {
   MERIDIAN_BRANCHES_APART,
   MERIDIAN_TEMPLATES,
   MERIDIAN_TITLES,
-} from '../../fixtures/rules'
+} from '../../fixtures/setup/rules'
 import { LimitPolicy, TaskEnd } from '../../foundations/vocabulary'
 import { ProjectTaskRules, type ProjectTaskRulesProps } from './ProjectRules'
 

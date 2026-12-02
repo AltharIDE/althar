@@ -1,7 +1,7 @@
 import { type MouseEvent, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button, type ButtonProps } from '../Button/Button'
 import { Menu, MenuItem } from '../Menu/Menu'
 import { ANSWERS_WITHIN, answerPress, notePress } from '../MergeFeel/feel'

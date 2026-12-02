@@ -1,4 +1,4 @@
-/* Made by brand/scripts/seal-glyphs.ts: don't edit. The review seal's letters as outlines, each its advance and its path, in thousandths of an em, y down from the baseline. */
+/* Made by brand/scripts/sealGlyphs.ts: don't edit. The review seal's letters as outlines, each its advance and its path, in thousandths of an em, y down from the baseline. */
 
 export type Glyphs = Readonly<Record<string, readonly [advance: number, d: string]>>
 

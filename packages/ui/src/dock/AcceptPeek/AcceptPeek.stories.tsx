@@ -3,8 +3,8 @@ import type { ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { States } from '../../storybook/States'
-import { ACCEPT } from '../../fixtures/dock'
-import { CHECKS_RUNNING } from '../../fixtures/outputs'
+import { ACCEPT } from '../../fixtures/work/dock'
+import { CHECKS_RUNNING } from '../../fixtures/work/outputs'
 import { AcceptPeek } from './AcceptPeek'
 
 const meta = {

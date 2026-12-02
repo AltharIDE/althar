@@ -2,12 +2,12 @@ import type { ApiHandlers, Attachment } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { Changes } from '../Changes'
-import { ChangeRefused } from '../errors'
-import { MergeLine } from '../MergeLine'
-import { PullRequestScreenshots } from '../PullRequestScreenshots'
-import { Runs } from '../Runs'
-import { Tasks } from '../Tasks'
+import { Changes } from '../workflow/changes/changes'
+import { ChangeRefused } from '../kit/errors/errors'
+import { MergeLine } from '../coordinator/mergeLine'
+import { PullRequestScreenshots } from '../workflow/pullRequests/pullRequestScreenshots'
+import { Runs } from '../workflow/runs/runs'
+import { Tasks } from '../workflow/tasks/tasks'
 import type { ApiKit } from './kit'
 
 /**

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { STORE_SHOTS, STORE_TITLE } from '../../fixtures/artifacts'
+import { STORE_SHOTS, STORE_TITLE } from '../../fixtures/thread/artifacts'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { laneDecorator } from '../../storybook/lane'
 import { BoardCard } from '../BoardCard/BoardCard'
@@ -70,6 +70,20 @@ export const PressReaches: Story = {
 /** A question in words alone: said, nothing to press but the tile. */
 export const AsksInWords: Story = {
   args: { question: 'What should the headline on the first frame say?' },
+}
+
+/** A permission its chat asks: a task's compact card, what it asks in a line, never the command; pressed, it opens the artifact's room. */
+export const AsksPermission: Story = {
+  render: () => (
+    <BoardCard status={TaskStatus.Yours} word="Permission" at="2m" title={STORE_TITLE} why="Wants to run a command" onOpen={fn()} />
+  ),
+}
+
+/** What can't be undone, by its action. */
+export const AsksIrreversible: Story = {
+  render: () => (
+    <BoardCard status={TaskStatus.Yours} word="Permission" at="2m" title={STORE_TITLE} why="Merge #635. Can’t be undone." onOpen={fn()} />
+  ),
 }
 
 /** In Running, its chat at work on the answer: still, what it is at under it. */

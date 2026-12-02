@@ -1,9 +1,9 @@
 import { type ReactNode, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import { Rhythm } from '../../lib/rhythm'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import { Rhythm } from '../../lib/dom/rhythm'
 import { Caret, Disclosure, DisclosureTrigger, Fold, type Disclosable } from '../../primitives/Fold/Fold'
 import { Markdown } from '../Markdown/Markdown'
 import s from './Reasoning.module.css'

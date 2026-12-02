@@ -64,7 +64,7 @@ probe() {
 
 # Newer Ubuntu lets only programs AppArmor names make a user namespace (kernel.apparmor_restrict_unprivileged_userns),
 # which bubblewrap, the sandbox of a worker's agents, needs. As root, once: a rule for the worker's own bubblewrap alone,
-# at its program folder's releases, as the release's check says it (apps/host/src/workerCheck.ts `apparmorRule`).
+# at its program folder's releases, as the release's check says it (apps/host/src/worker/workerCheck.ts `apparmorRule`).
 sandbox_rule() {
   [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || :)" = 1 ] || return 0
   command -v apparmor_parser >/dev/null || return 0
@@ -141,7 +141,7 @@ if [ "$operation" = root-login ]; then
 fi
 
 # A worker installs from a signed release of its own, published beside the home's, into a program folder of its own;
-# then the release's own worker commands set it up (apps/host/src/workerSetup.ts).
+# then the release's own worker commands set it up (apps/host/src/setup/workerSetup.ts).
 role=host
 case "$operation" in worker-*) role=worker; operation=${operation#worker-} ;; esac
 

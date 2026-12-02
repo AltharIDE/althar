@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import { useReducedMotion } from '../../lib/motion'
-import { useTheme } from '../../lib/theme'
+import { cx } from '../../lib/dom/cx'
+import { useReducedMotion } from '../../lib/motion/motion'
+import { useTheme } from '../../lib/dom/theme'
 import s from './ArtifactDrawing.module.css'
 
 /*

@@ -1,9 +1,9 @@
 import type { AccountStatus, AgentStatus } from '@althar/contracts'
 import { type AccountEntry, Accounts, AccountSignIn } from '@althar/ui/setup'
 
-import { signInCautionOf, signInWordsOf, waysFrom } from '../../shared/agents'
-import { shortFolder } from '../../shared/folders'
-import { clock } from '../../shared/time'
+import { signInCautionOf, signInWordsOf, waysFrom } from '../../shared/models/agents'
+import { shortFolder } from '../../shared/words/folders'
+import { clock } from '../../shared/words/time'
 import { useHomeName } from '../homes/useHomes'
 import type { StartModel } from '../start/useStart'
 import type { AccountSignInModel } from './useAccountSignIn'

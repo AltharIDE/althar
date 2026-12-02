@@ -1,6 +1,6 @@
 name: ui
 
-# On a pull request: the checks and the unit tests its change reaches (packages/testing/src/select.ts), and the
+# On a pull request: the checks and the unit tests its change reaches (packages/testing/src/ci/select.ts), and the
 # Storybook build. In the merge queue, only the checks and tests that both an entry and what landed beneath it reach
 # (queue.yml), and the Storybook build. The coverage gate runs after merge, in post-merge.yml.
 on:
@@ -75,7 +75,7 @@ jobs:
         working-directory: .
         env:
           QUEUE_ENTRIES: ${{ github.event_name == 'merge_group' && format('{0}/queue/entries.json', runner.temp) || '' }}
-        run: bun packages/testing/src/select.ts plan ui "$RUNNER_TEMP/changed"
+        run: bun packages/testing/src/ci/select.ts plan ui "$RUNNER_TEMP/changed"
       # Tests with an open flaky issue run, but don't fail this job (packages/testing).
       - if: steps.plan.outputs.any == 'true'
         uses: ./.github/actions/flaky/quarantine
@@ -83,7 +83,7 @@ jobs:
         working-directory: .
         env:
           PLAN: ${{ steps.plan.outputs.jobs }}
-        run: bun packages/testing/src/select.ts run
+        run: bun packages/testing/src/ci/select.ts run
       - run: bun run build
       - uses: actions/upload-artifact@v6
         with:

@@ -5,7 +5,7 @@
 
 export * from './AutomationCard/AutomationCard'
 export * from './Issue/Issue'
-export * from './Issue/glyphs'
+export * from './Issue/Glyphs'
 export * from './IssueChanges/IssueChanges'
 export * from './IssueDraft/IssueDraft'
 export * from './TaskAsk/TaskAsk'

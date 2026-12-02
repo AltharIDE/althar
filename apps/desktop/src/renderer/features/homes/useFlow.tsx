@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@althar/ui/primitives'
 
-import type { HomesHost } from '../../../homes'
+import type { HomesHost } from '../../../homes/homes'
 import { useConnect } from './ConnectHome'
 import { homeProblem, nameFrom } from './useHomes'
 

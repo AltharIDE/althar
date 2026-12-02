@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { FIRST_RUN, NONE_READY } from '../../fixtures/setup'
+import { FIRST_RUN, NONE_READY } from '../../fixtures/setup/setup'
 import { Brand } from '../../foundations/brands/brands'
 import { RuntimeState } from '../../foundations/vocabulary'
 import { Connections, type ServiceConnection, type ServiceOption } from '../../setup/Connections/Connections'

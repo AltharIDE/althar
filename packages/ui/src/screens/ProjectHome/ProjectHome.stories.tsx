@@ -12,10 +12,10 @@ import { Composer } from '../../composer/Composer/Composer'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
 import { TaskMark } from '../../coordinator/TaskCard/TaskCard'
 import { TaskLaunch, type LaunchPick, type LaunchStep } from '../../coordinator/TaskLaunch/TaskLaunch'
-import { FROM_231 } from '../../fixtures/coordinator'
-import { MARKED } from '../../fixtures/marks'
-import { CODEX, OPUS, SONNET, effortFor, useModelPrefs } from '../../fixtures/models'
-import { GITHUB } from '../../fixtures/outputs'
+import { FROM_231 } from '../../fixtures/work/coordinator'
+import { MARKED } from '../../fixtures/world/marks'
+import { CODEX, OPUS, SONNET, effortFor, useModelPrefs } from '../../fixtures/world/models'
+import { GITHUB } from '../../fixtures/work/outputs'
 import { Brand } from '../../foundations/brands/brands'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { BoardLane, Room, TaskKind, TaskStatus, Wait } from '../../foundations/vocabulary'
@@ -35,7 +35,7 @@ import s from './ProjectHome.stories.module.css'
  * Meridian on an ordinary morning: two tasks the coordinator started earlier,
  * a third the person started from the board, one that needs them, and a new
  * ask answered with a plan on its countdown. Drawn from the kit's own pieces,
- * for the README's main picture (brand/src/screenshots.ts, project-home).
+ * for the README's main picture (brand/src/pages/screenshots.ts, project-home).
  */
 
 const PARTS: ProjectPart[] = [

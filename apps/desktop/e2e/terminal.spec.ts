@@ -30,7 +30,8 @@ const env = {
 /** Opens a terminal with Ctrl+`, pressed again until the screen has drawn and listens. */
 const openTerminal = async (page: Page) => {
   await expect(async () => {
-    if ((await line(page).count()) === 0) await page.keyboard.press('Control+Backquote')
+    if ((await line(page).getByRole('button', { name: 'meridian', exact: true }).count()) === 0)
+      await page.keyboard.press('Control+Backquote')
     await expect(line(page).getByRole('button', { name: 'meridian', exact: true })).toBeVisible({ timeout: budget.small })
   }).toPass()
 }

@@ -1,8 +1,8 @@
 import { type ReactNode, useCallback, useRef } from 'react'
 
-import { useArrivals } from '../../lib/arrivals'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { useArrivals } from '../../lib/motion/arrivals'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import s from './Thread.module.css'
 
 export type ThreadProps = RootProps<

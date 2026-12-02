@@ -31,3 +31,55 @@
   .systems a { grid-template-columns: 40px minmax(0, 1fr); column-gap: 14px; align-items: center; padding: 12px 14px; }
   .mark { grid-row: span 2; margin-bottom: 0; }
 }
+
+/* A button on screen, as the quiet button it is. */
+.button { display: inline-block; padding: 0 7px; border-radius: 6px; background: var(--paper); box-shadow: 0 0 0 1px var(--line-3), 0 1px 0 var(--line-2); font-size: 0.92em; font-weight: 560; line-height: 1.6; color: var(--t-1); white-space: nowrap; }
+
+/* Steps, numbered in cobalt and joined down the page. */
+.steps { list-style: none; counter-reset: step; margin: 6px 0 18px; padding: 0; }
+.steps li { position: relative; counter-increment: step; padding: 6px 0 14px 40px; font-size: 16px; line-height: 1.6; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: 5px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--live); font: 600 12px var(--mono); color: #fff; }
+.steps li:not(:last-child)::after { content: ''; position: absolute; left: 12.5px; top: 35px; bottom: 0; width: 1px; background: color-mix(in srgb, var(--live) 30%, transparent); }
+.steps li:last-child { padding-bottom: 6px; }
+
+/* A note set apart: a cobalt wash, or violet where the call is the reader's. */
+.note { display: flex; gap: 12px; margin: 6px 0 18px; padding: 14px 18px; border-radius: 12px; background: color-mix(in srgb, var(--live) 6%, var(--paper)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 14%, transparent); color: var(--live); }
+.note :global(svg) { flex: none; margin-top: 3px; }
+.note p { margin: 0; font-size: 15.5px; line-height: 1.55; color: var(--t-1); }
+.yours { background: var(--signal-paper); box-shadow: inset 0 0 0 1px var(--signal-dim); color: var(--signal); }
+
+/* A framed screen: the window on the night, the aurora under it. */
+.figure { margin: 22px 0 24px; }
+.figure img { display: block; width: 100%; height: auto; border-radius: 14px; background: #0d0c12; box-shadow: 0 0 0 1px rgba(20, 20, 28, 0.12), var(--lift-2); }
+.figure figcaption { margin-top: 10px; font-size: 13.5px; line-height: 1.45; color: var(--t-2); }
+
+/* Words on screen, each with what it means: the word on the left, as the window sets it, rows between hairlines. */
+.terms { margin: 6px 0 20px; border-top: 1px solid var(--line-2); }
+.terms > div { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 16px; padding: 11px 0; border-bottom: 1px solid var(--line-2); }
+.terms dt { font-size: 15px; font-weight: 600; line-height: 1.55; color: var(--t-1); }
+.terms dd { margin: 0; font-size: 15px; line-height: 1.55; color: var(--t-2); text-wrap: pretty; }
+
+@media (max-width: 640px) {
+  .terms > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
+/* The agents: a card each, its mark on a quiet tile, then where it comes from and how it signs in. */
+.agents { list-style: none; margin: 8px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.agent { display: grid; gap: 12px; align-content: start; padding: 14px 16px 12px; border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), var(--lift-card); }
+.agentHead { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.agentMark { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--n-2); color: var(--t-1); }
+.agentName { display: grid; gap: 1px; min-width: 0; }
+.agentName b { font-size: 16px; font-weight: 620; color: var(--t-1); }
+.agentName span { font-size: 13.5px; line-height: 1.4; color: var(--t-3); }
+.facts { display: grid; gap: 0; margin: 0; border-top: 1px solid var(--line); }
+.facts > div { display: grid; gap: 2px; padding: 9px 0 0; }
+.facts dt { font-size: 12px; color: var(--t-3); }
+.facts dd code { white-space: nowrap; }
+.facts dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--t-1); }
+.guide { display: inline-flex; align-items: baseline; gap: 3px; color: var(--t-2); text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; }
+.guide:hover { color: var(--live); }
+.guide :global(svg) { align-self: center; color: var(--t-3); }
+
+@media (max-width: 760px) {
+  .agents { grid-template-columns: minmax(0, 1fr); }
+}
