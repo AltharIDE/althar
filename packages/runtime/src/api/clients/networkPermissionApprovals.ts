@@ -1,4 +1,4 @@
-import { AlwaysScope, ApiError, PermissionApproval, plainTitle, type ClientIdentity } from '@althar/contracts'
+import { AlwaysScope, PermissionApproval, plainTitle, type ClientIdentity, codedError } from '@althar/contracts'
 import { canonicalJson, sha256Hex } from '@althar/persistence-sqlite'
 import { Clock, Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -12,8 +12,7 @@ import { envelope } from '../../store/records/envelope'
 import { approvalKeyEnrollment } from './approvalKeyEnrollment'
 import { ApprovalCode, makePermissionApprovals, type ApprovalCredentials } from './permissionApprovals'
 
-const unavailable = () =>
-  new ApiError({ reason: 'ApprovalUnavailable', message: 'This approval is unavailable. Open the request in Althar again.' })
+const unavailable = () => codedError({ _tag: 'ApprovalRefused', why: 'unavailable' }, { reason: 'ApprovalUnavailable' })
 const Details = Schema.Struct({
   title: Schema.String,
   command: Schema.NullOr(Schema.String),

@@ -1,4 +1,4 @@
-import { ApiError, GOAL_LENGTH, type GoalControl, type ThreadGoal, nextGoal } from '@althar/contracts'
+import { GOAL_LENGTH, type GoalControl, type ThreadGoal, nextGoal, codedError } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -111,23 +111,19 @@ export const controlGoal = (threadId: string, control: GoalControl, by: GoalSett
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         const task = yield* goalThread(threadId)
-        if (task === undefined) return yield* new ApiError({ reason: 'Invalid', message: 'Goals belong to task conversations.' })
+        if (task === undefined) return yield* codedError({ _tag: 'GoalRefused', why: 'not_task' }, { reason: 'Invalid' })
         const row = yield* goalRow(threadId)
         const current = view(row)
         if (control.action === 'set' || control.action === 'edit') {
           const length = control.objective.trim().length
-          if (length === 0 || length > GOAL_LENGTH)
-            return yield* new ApiError({
-              reason: 'Invalid',
-              message: `Enter a goal between 1 and ${GOAL_LENGTH.toLocaleString('en')} characters.`,
-            })
+          if (length === 0 || length > GOAL_LENGTH) return yield* codedError({ _tag: 'GoalRefused', why: 'length' }, { reason: 'Invalid' })
         }
         const next = nextGoal(current, control)
         if (next === current)
           return { goal: current, before: current, changed: false, taskId: task.id, projectId: task.projectId, stopping: undefined }
         const stopping = yield* goalRoundInProgress(threadId)
         if (next?.status === 'active' && (task.state === 'abandoned' || task.state === 'done'))
-          return yield* new ApiError({ reason: 'Invalid', message: 'Start a goal on an open task.' })
+          return yield* codedError({ _tag: 'GoalRefused', why: 'closed' }, { reason: 'Invalid' })
         const revision = (row?.revision ?? 0) + 1
         const launchAgent = next === null ? null : (lead?.agentId ?? row?.launchAgent ?? null)
         const launchModel = launchAgent === null ? null : lead === undefined ? (row?.launchModel ?? null) : (lead.model ?? null)

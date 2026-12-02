@@ -1,13 +1,4 @@
-import {
-  ApiError,
-  automaticWorker,
-  automaticWorkerUnavailable,
-  workerModelUnfit,
-  workerModelWords,
-  workerName,
-  workerPlanProblem,
-  workerProblem,
-} from '@althar/contracts'
+import { ApiError, automaticWorker, workerModelUnfit, workerName, workerPlanUnfit } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId, type WorksIn } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, Duration, Effect, Layer, Queue } from 'effect'
@@ -21,6 +12,7 @@ import type { Accounts } from '../../agents/accounts/accounts'
 import { Busy } from '../busy/busy'
 import { type Agents, RuntimeConfig } from '../../store/instance/config'
 import { withLoads } from '../../workspace/workers/homeWorkers'
+import { placementRefused, planRefusal, workerRefusalOf, type Placement } from '../../workspace/workers/taskPlaces'
 import type { Installs } from '../../agents/installs/installs'
 import type { Limits } from '../../agents/accounts/limits'
 import type { ModelFacts } from '../../agents/models/modelFacts'
@@ -398,18 +390,18 @@ export class Plans extends Context.Service<
             workerId === 'auto'
               ? automaticWorker(available, parameters.steps, requirements.repositoryCount)
               : available.find((one) => one.workerId === workerId)
-          const message =
-            workerPlanProblem(requirements, parameters.worksIn, parameters.steps) ??
-            (workerId === 'auto' && worker === undefined
-              ? automaticWorkerUnavailable
-              : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
-                workerProblem(worker, parameters.steps, requirements.repositoryCount, workerId !== 'auto'))
-          if (worker === undefined || message !== undefined)
-            return yield* new ApiError({ reason: 'Invalid', message: message ?? automaticWorkerUnavailable })
+          const unfit = workerPlanUnfit(requirements, parameters.worksIn, parameters.steps)
+          const refusal: Placement | undefined =
+            unfit !== undefined
+              ? planRefusal(unfit)
+              : workerId === 'auto' && worker === undefined
+                ? { why: 'none_free' }
+                : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
+                  workerRefusalOf(worker, parameters.steps, requirements.repositoryCount, workerId !== 'auto')
+          if (worker === undefined || refusal !== undefined) return yield* placementRefused(refusal ?? { why: 'none_free' })
           // Its agent there doesn't offer the lead's model: the person picks one it does.
           const model = workerModelUnfit(worker, parameters.steps)
-          if (model !== undefined)
-            return yield* new ApiError({ reason: 'Invalid', message: workerModelWords(workerName(worker), model.model) })
+          if (model !== undefined) return yield* placementRefused({ why: 'model', name: workerName(worker), model: model.model })
           return { parameters: JSON.stringify({ ...parameters, workerId: worker.workerId }) }
         })
 
@@ -476,8 +468,7 @@ export class Plans extends Context.Service<
                 ),
               )
             : accepting
-          if (!accepted && workerId != null)
-            return yield* new ApiError({ reason: 'Invalid', message: 'This task has started already, so where it runs can’t change now.' })
+          if (!accepted && workerId != null) return yield* placementRefused({ why: 'started' })
           const plan = yield* load(planId)
           const parameters = parametersOf(plan)
           // Parts the person set up themselves, alike a few times: its card offers them as a preset, once (a task is a conversation plus parts).
@@ -565,8 +556,7 @@ export class Plans extends Context.Service<
           )
           // A choice made before the one it has, reaching it after: the later one stands.
           if (!placed && (yield* load(planId)).state === 'proposed') return false
-          if (!placed)
-            return yield* new ApiError({ reason: 'Invalid', message: 'This task has started already, so where it runs can’t change now.' })
+          if (!placed) return yield* placementRefused({ why: 'started' })
           return yield* holdIfUnfit(planId, actorId)
         })
 
@@ -687,16 +677,15 @@ export class Plans extends Context.Service<
               const before = parametersOf(plan)
               // A review of someone's pull request is its own: a plan of work doesn't become one, nor one of those work.
               if ((preset.parts.reviews === true) !== (before.reads === true))
-                return yield* new ChangeRefused({
-                  message: before.reads === true ? 'A review stays a review.' : 'Review a PR starts from a pull request.',
+                return yield* ChangeRefused.of({
+                  _tag: 'ChangeRefused',
+                  why: before.reads === true ? 'review_stays' : 'review_from_pull_request',
                 })
               // The models as the agents list them, for a lead and a reviewer the preset names, and a reviewer it lacks.
               const models = presetModels(yield* usableModels(plan.projectId).pipe(Effect.orElseSucceed(() => [])))
               // Its review is what the preset promises: with no model but the lead's own to give it, nothing changes.
               if (preset.parts.checked !== 'none' && reviewerOfPreset(before, preset.parts, models) === null)
-                return yield* new ChangeRefused({
-                  message: `${preset.name} is reviewed, and no model apart from its lead's can be used to review it right now.`,
-                })
+                return yield* ChangeRefused.of({ _tag: 'ChangeRefused', why: 'no_reviewer_model', name: preset.name })
               const steps = planFromPreset(before, preset.parts, models).steps
               if (before.reads === true) for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
               yield* reshape(

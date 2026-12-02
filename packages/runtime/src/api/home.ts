@@ -1,4 +1,4 @@
-import { API_VERSION, type ApiHandlers, ApiError, type AgentStatus, type WatchEvent } from '@althar/contracts'
+import { API_VERSION, type ApiHandlers, type ApiError, type AgentStatus, type WatchEvent, codedError } from '@althar/contracts'
 import { Ledger } from '@althar/persistence-sqlite'
 import { Effect, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -163,25 +163,16 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
           Effect.gen(function* () {
             const latest = yield* api(cursorNow)
             if (position.homeId !== instance.homeId || position.cursor > latest)
-              return yield* new ApiError({
-                reason: 'SnapshotRequired',
-                message: 'This saved position belongs to another home or a newer database. Read a fresh snapshot before watching again.',
-              })
+              return yield* codedError({ _tag: 'SnapshotRequired', why: 'elsewhere' })
             const [entry] = yield* api(sql<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${position.cursor}`)
             if (
               (position.cursor === 0 && position.checkpoint !== null) ||
               (position.cursor > 0 && (position.checkpoint === null || entry === undefined || entry.checkpoint !== position.checkpoint))
             )
-              return yield* new ApiError({
-                reason: 'SnapshotRequired',
-                message: 'The saved position does not match this home’s current history. Read a fresh snapshot before watching again.',
-              })
+              return yield* codedError({ _tag: 'SnapshotRequired', why: 'mismatch' })
             const [oldest] = yield* api(sql<{ cursor: number }>`SELECT min(cursor) AS cursor FROM change_log`)
             if (oldest?.cursor != null && position.cursor < oldest.cursor - 1)
-              return yield* new ApiError({
-                reason: 'SnapshotRequired',
-                message: 'This saved position is older than the available change history. Read a fresh snapshot before watching again.',
-              })
+              return yield* codedError({ _tag: 'SnapshotRequired', why: 'too_old' })
             return Stream.merge(changes(position.cursor, true), streaming(false))
           }),
         ),

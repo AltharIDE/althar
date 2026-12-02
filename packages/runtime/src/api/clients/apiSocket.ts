@@ -4,7 +4,7 @@ import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { API_VERSION, ApiError, ClientChallenge, ClientSignature, HomeId, clientChallengeMessage } from '@althar/contracts'
+import { API_VERSION, ApiError, ClientChallenge, ClientSignature, HomeId, clientChallengeMessage, codedError } from '@althar/contracts'
 import { Cause, Effect, Layer, Option, Schema, type Scope } from 'effect'
 
 import { connection } from '../api'
@@ -21,12 +21,8 @@ import {
   untilPortCloses,
 } from '@althar/transport-node'
 const MAX_CONNECTIONS = 32
-const failed = () =>
-  new ApiError({
-    reason: 'AuthenticationFailed',
-    message: 'This connection could not authenticate. Check the home and pair the device again.',
-  })
-const unavailable = () => new ApiError({ reason: 'SocketUnavailable', message: 'Althar could not open its private API connection.' })
+const failed = () => codedError({ _tag: 'DeviceRefused', why: 'connection_unauthenticated' }, { reason: 'AuthenticationFailed' })
+const unavailable = () => codedError({ _tag: 'ConnectionRefused', why: 'no_socket' }, { reason: 'SocketUnavailable' })
 const Hello = Schema.Struct({
   type: Schema.Literal('Hello'),
   protocol: Schema.Literal(1),

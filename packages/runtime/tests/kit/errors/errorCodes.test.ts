@@ -11,13 +11,25 @@ import { RpcClient } from 'effect/rpc'
 
 import { connection, services } from '../../../src/api/api'
 import { thisDevice } from '../../../src/store/words/device'
-import { codeOf } from '../../../src/kit/errors/errorCodes'
+import { codeOf, saidOf } from '../../../src/kit/errors/errorCodes'
+import { ConnectorFailed } from '@althar/connectors'
+
+import { AccountRefused } from '../../../src/agents/accounts/accounts'
+import { NoteRefused } from '../../../src/store/threads/notes'
 import {
   AlreadyDelivered,
   AlwaysNotOffered,
   AttentionClosed,
   CantMerge,
   ChangedSinceSeen,
+  CloneRefused,
+  DocumentRefused,
+  FileRefused,
+  FolderRefused,
+  ImageRefused,
+  ProjectRefused,
+  PublishRefused,
+  PushRefused,
   DraftChanged,
   NoChangeToOpen,
   NoSession,
@@ -33,7 +45,8 @@ import {
   TaskRefused,
 } from '../../../src/kit/errors/errors'
 import { Secrets } from '../../../src/connections/secrets'
-import { words } from '../../../src/store/words/words'
+import { refusedSignIn, words } from '../../../src/store/words/words'
+import { products } from '@althar/connectors'
 
 import { fakeAgents, fakeConnectors, ROOMY } from '../../support/support'
 
@@ -83,8 +96,58 @@ const KINDS: ReadonlyArray<readonly [kind: string, what: Gone | undefined]> = [
   ['canvas', undefined],
 ]
 
+/** What the home says of a code a client has no words for: what another part of it said, as a carried code's home words. */
+const HOME_SAID = 'The home said it its own way.'
+
+/** The codes only a handler or a client makes, of the code itself (`codedError`), and none of the runtime's errors. */
+const MADE = new Set([
+  'ApiVersionMismatch',
+  'HomeLacks',
+  'HomeKeeps',
+  'PersonRequired',
+  'Forbidden',
+  'SnapshotRequired',
+  'RequestFailed',
+  'CommandRefused',
+  'DeviceRefused',
+  'ConnectionRefused',
+  'PairingRefused',
+  'ApprovalRefused',
+  'OpenElsewhere',
+  'WorkersOff',
+  'WorkerRefused',
+  'WorkspaceSnapshotRefused',
+  'AgentConnectionRefused',
+  'GoalRefused',
+  'PresetRefused',
+  'SkillRefused',
+  'PlacementRefused',
+])
+
+/** What a home's workers and its windows elsewhere ask of it that isn't there, which only a handler refuses. */
+const ASKED_ELSEWHERE = new Set(['worker', 'project_here', 'worker_file', 'task_file', 'terminal', 'picture', 'snapshot', 'preview'])
+
+const madeByHand = (code: SentCode) => MADE.has(code._tag) || (code._tag === 'NotFound' && ASKED_ELSEWHERE.has(code.what ?? ''))
+
+/** A product's id by its name, as a connection's error names it: none for The service. */
+const productId = (name: string) => Object.values(products).find((info) => info.name === name)?.product ?? 'nothing'
+
+/** The runtime's errors that carry their code whole, each as it is refused: by its code, with what its home says where it has no words. */
+const CARRIES = [
+  'ChangeRefused',
+  'MergeReviewRefused',
+  'ServerRefused',
+  'UndoRefused',
+  'BranchRefused',
+  'ScreenshotsRefused',
+  'AttachRefused',
+  'ReviewRefused',
+  'LaunchRefused',
+]
+
 /** The runtime's errors a pinned code is sent for: none for those a handler makes of the code itself (`codedError`). */
 const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
+  if (CARRIES.includes(code._tag)) return [{ _tag: code._tag, code, message: saidOf(code, HOME_SAID) }]
   switch (code._tag) {
     case 'NotFound':
       return KINDS.filter(([, what]) => what === code.what).map(([kind]) => new NotFound({ kind, id: 'x' }))
@@ -130,6 +193,84 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
       return [new RulesChanged({ projectId: 'p', revision: 2, expected: 1 })]
     case 'DraftChanged':
       return [new DraftChanged({ draftId: 'd', what: code.what })]
+    case 'NotARepository':
+      return [{ _tag: code._tag, path: code.path }]
+    case 'FolderRefused':
+      return [
+        {
+          _tag: code._tag,
+          reason: code.why,
+          path: code.in === undefined ? `/home/p/${code.folder}` : `/home/${code.in}/${code.folder}`,
+          ...(code.count === undefined ? {} : { count: code.count }),
+          ...(code.names === undefined ? {} : { names: code.names }),
+        },
+      ]
+    case 'CloneRefused':
+    case 'PublishRefused':
+      return [{ _tag: code._tag, reason: code.why, remote: code.remote, host: code.host }]
+    case 'RepositoryRefused':
+      return [{ _tag: code._tag, reason: code.why, name: code.name ?? '', parent: code.in === undefined ? '' : `/home/${code.in}` }]
+    case 'RepositoriesNeeded':
+      return [{ _tag: code._tag, unknown: code.unknown, choices: code.choices }]
+    case 'BranchNotFound':
+      return [{ _tag: code._tag, repository: code.repository, branch: code.branch }]
+    case 'ProjectRefused':
+    case 'DocumentRefused':
+    case 'AccountRefused':
+      return [{ _tag: code._tag, reason: code.why, path: '/a.md' }]
+    case 'UnknownAgent':
+      return [{ _tag: code._tag, agentId: code.agentId }]
+    case 'ImageRefused':
+    case 'FileRefused':
+      return [{ _tag: code._tag, reason: code.why, name: code.name ?? null }]
+    case 'NoteRefused':
+      return [{ _tag: code._tag, why: code.why, ...(code.most === undefined ? {} : { most: code.most }) }]
+    case 'NotConnected':
+      return [{ _tag: code._tag, product: code.service === undefined ? 'nothing' : productId(code.service), what: 'a link' }]
+    case 'NotAnIssue':
+      return [{ _tag: code._tag, link: 'https://x', what: code.what }]
+    case 'CliSignedOut':
+      return [{ _tag: code._tag, tool: code.tool, host: code.host }]
+    case 'CliUnanswered':
+      return [{ _tag: code._tag, tool: code.tool, message: 'timed out' }]
+    case 'CliElsewhere':
+      return [{ _tag: code._tag, tool: code.tool, address: code.address }]
+    case 'OtherAccount':
+      return [{ _tag: code._tag, login: code.login, expected: code.expected }]
+    case 'ConnectorFailed':
+      return [{ _tag: code._tag, product: productId(code.service), reason: code.why, message: code.said }]
+    case 'PushRefused': {
+      const signIn = code.why === 'sign_in_denied' || code.why === 'sign_in_forbidden'
+      return [
+        {
+          _tag: code._tag,
+          taskId: 't',
+          why: signIn ? code.why.replace('sign_in_', '') : code.why,
+          remote: code.remote,
+          ...(code.said === undefined ? {} : { said: code.said }),
+          ...(code.host === undefined ? {} : { host: code.host }),
+          ...(code.needs === undefined ? {} : { needs: code.needs }),
+          ...(signIn ? { signIn: { account: 'ann', kind: 'token', product: 'github', repository: 'o/r' } } : {}),
+        },
+      ]
+    }
+    case 'GitFailed':
+      return [{ _tag: code._tag, args: ['push'], cwd: '/r', stderr: '' }]
+    case 'SignOutFailed':
+      return [{ _tag: code._tag, line: code.line, staying: code.staying }]
+    case 'OutwardUncertain':
+      return [{ _tag: code._tag, operation: 'merge' }]
+    case 'DraftClosed':
+    case 'ChangesClosed':
+    case 'ReviewDraftClosed':
+      return [{ _tag: code._tag, draftId: 'd', state: code.state ?? 'archived' }]
+    case 'DraftUntitled':
+    case 'CommandIdReused':
+      return [{ _tag: code._tag }]
+    case 'ReviewDraftIncomplete':
+      return [{ _tag: code._tag, draftId: 'd', missing: code.missing }]
+    case 'RuleOnAnotherList':
+      return [{ _tag: code._tag, pattern: code.pattern, exact: code.exact, list: code.list }]
     default:
       return []
   }
@@ -138,13 +279,37 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
 describe('an error with a code', () => {
   it('says each pinned sentence as a client released before codes read it, and sends its code with it', () => {
     // Each pinned code but those a handler or a client makes of the code itself is made of one of the runtime's errors.
-    const made = new Set(['ApiVersionMismatch', 'HomeLacks', 'HomeKeeps', 'PersonRequired', 'Forbidden'])
-    for (const { code } of PINNED_SENTENCES) assert.strictEqual(errorsOf(code).length === 0, made.has(code._tag), JSON.stringify(code))
+    for (const { code } of PINNED_SENTENCES) assert.strictEqual(errorsOf(code).length === 0, madeByHand(code), JSON.stringify(code))
     for (const { code, said: before } of PINNED_SENTENCES)
       for (const error of errorsOf(code)) {
         const name = JSON.stringify(error)
-        // What only the runtime can say, naming its computer, it says itself: a branch missing here.
-        const message = before ?? (code._tag === 'CantMerge' ? `${Device} has no ${code.detail} branch to merge into.` : '')
+        // What only the runtime can say, naming its computer, it says itself: a branch missing here, a tool signed out
+        // there, an account about to be removed; what git said, and whose sign-in a host refused, it has itself.
+        const homeSays = (): string => {
+          switch (code._tag) {
+            case 'CantMerge':
+              return `${Device} has no ${code.detail} branch to merge into.`
+            case 'CliSignedOut':
+              return `${code.tool} isn't signed in to ${code.host} on ${thisDevice()}.`
+            case 'SignOutFailed':
+              return `Couldn't sign this account out. Try again, or remove it anyway: its sign-in may stay on ${thisDevice()}.`
+            case 'GitFailed':
+              return "git push didn't work."
+            case 'PushRefused':
+              return refusedSignIn(code.why === 'sign_in_denied' ? 'denied' : 'forbidden', {
+                service: code.host ?? 'The code host',
+                product: 'github',
+                account: 'ann',
+                kind: 'token',
+                repository: 'o/r',
+                cause: null,
+                said: code.said ?? '',
+              })
+            default:
+              return HOME_SAID
+          }
+        }
+        const message = before ?? homeSays()
         assert.strictEqual(said(error), message, name)
         assert.deepStrictEqual(codeOf(error), code, name)
       }
@@ -159,6 +324,22 @@ describe('an error with a code', () => {
       assert.isDefined(codeOf(new ChangedSinceSeen({ taskId: 't', what })), what)
     assert.isNotEmpty(literalsIn(ChangedSinceSeen.fields.what.ast))
     for (const what of DraftChanged.fields.what.literals) assert.isDefined(codeOf(new DraftChanged({ draftId: 'd', what })), what)
+    for (const reason of FolderRefused.fields.reason.literals) assert.isDefined(codeOf(new FolderRefused({ reason, path: '/p/a' })), reason)
+    for (const reason of CloneRefused.fields.reason.literals)
+      assert.isDefined(codeOf(new CloneRefused({ reason, remote: 'a/b', host: 'GitHub' })), reason)
+    for (const reason of PublishRefused.fields.reason.literals)
+      assert.isDefined(codeOf(new PublishRefused({ reason, remote: 'a/b', host: 'GitHub' })), reason)
+    for (const reason of ProjectRefused.fields.reason.literals) assert.isDefined(codeOf(new ProjectRefused({ reason })), reason)
+    for (const reason of DocumentRefused.fields.reason.literals)
+      assert.isDefined(codeOf(new DocumentRefused({ reason, path: '/a' })), reason)
+    for (const reason of ImageRefused.fields.reason.literals) assert.isDefined(codeOf(new ImageRefused({ reason, name: null })), reason)
+    for (const reason of FileRefused.fields.reason.literals) assert.isDefined(codeOf(new FileRefused({ reason, name: 'a' })), reason)
+    for (const why of NoteRefused.fields.why.literals) assert.isDefined(codeOf(new NoteRefused({ why, most: 1 })), why)
+    for (const reason of AccountRefused.fields.reason.literals) assert.isDefined(codeOf(new AccountRefused({ reason })), reason)
+    for (const why of PushRefused.fields.why.literals)
+      assert.isDefined(codeOf(new PushRefused({ taskId: 't', why, remote: 'origin/main' })), why)
+    for (const reason of ConnectorFailed.fields.reason.literals)
+      assert.isDefined(codeOf(new ConnectorFailed({ product: 'github', reason, message: '' })), reason)
   })
 
   it('has none where its facts aren’t the contract’s, and is said as before', () => {
@@ -170,7 +351,9 @@ describe('an error with a code', () => {
       said({ _tag: 'ChangedSinceSeen', taskId: 't', what: 'something new' }),
       'The pull request changed since you looked. Look again, then accept it.',
     )
-    assert.isUndefined(codeOf({ _tag: 'GitFailed', args: ['fetch'], cwd: '/r', stderr: '' }))
+    assert.isUndefined(codeOf({ _tag: 'SessionFailed', agentId: 'codex', reason: 'x', summary: 'It stopped.' }))
+    // What git said only the home has: its code says it was git, and its message what git said.
+    assert.deepStrictEqual(codeOf({ _tag: 'GitFailed', args: ['fetch'], cwd: '/r', stderr: '' }), { _tag: 'GitFailed' })
     assert.isUndefined(codeOf(new Error('boom')))
   })
 })

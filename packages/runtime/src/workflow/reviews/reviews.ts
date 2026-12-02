@@ -60,6 +60,7 @@ import { notInstalled } from '../../workspace/launches/lockOutside'
 import { addItem, moveToEnd, updateItem } from '../../store/threads/threads'
 import { defineTool } from '../../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../../agents/tools/toolServer'
+import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { ChecksAsked, inspectChecks } from '../../connections/codeHosts/readChecks'
 
@@ -99,7 +100,16 @@ const TITLE_LENGTH = 60
 const COMMENTS = 50
 
 /** Why a review couldn't be started, in words the coordinator says to the person. */
-export class ReviewRefused extends Schema.TaggedError<ReviewRefused>()('ReviewRefused', { message: Schema.String }) {}
+export class ReviewRefused extends Schema.TaggedError<ReviewRefused>()('ReviewRefused', {
+  code: carried<'ReviewRefused'>(),
+  message: Schema.String,
+}) {
+  /** Refused by its code, in its words. */
+  static readonly of = (code: Omit<Carried<'ReviewRefused'>, '_tag'>) => {
+    const full: Carried<'ReviewRefused'> = { _tag: 'ReviewRefused', ...code }
+    return new ReviewRefused({ code: full, message: saidOf(full) })
+  }
+}
 
 /** A draft that can't take that turn now: posted, discarded, or being posted. */
 export class ReviewDraftClosed extends Schema.TaggedError<ReviewDraftClosed>()('ReviewDraftClosed', {
@@ -527,7 +537,7 @@ export class Reviews extends Context.Service<
       const agents = yield* Agents
       const config = yield* RuntimeConfig
 
-      const refused = (message: string) => new ReviewRefused({ message })
+      const refused = ReviewRefused.of
 
       /* ---- Starting a review ---- */
 
@@ -558,11 +568,8 @@ export class Reviews extends Context.Service<
           const wanted = asked.trim()
           if (/^https?:\/\//i.test(wanted)) {
             const found = yield* connections.resolve(wanted)
-            if (found === null)
-              return yield* refused(
-                'Althar isn’t connected to where that link points, so it can’t read the pull request. The person connects its host in Settings.',
-              )
-            if (found.ref.kind !== 'change' || found.host === undefined) return yield* refused('That link isn’t a pull request.')
+            if (found === null) return yield* refused({ why: 'link_unconnected' })
+            if (found.ref.kind !== 'change' || found.host === undefined) return yield* refused({ why: 'not_a_pull_request' })
             const ref = found.ref
             const same = (path: ReadonlyArray<string>) => path.join('/').toLowerCase() === ref.path.join('/').toLowerCase()
             // Each remote with its host as Althar knows it: an SSH alias of GitHub's is on github.com.
@@ -578,12 +585,11 @@ export class Reviews extends Context.Service<
                 return place !== null && place.host === ref.host && same(place.path)
               }),
             )
-            if (binding === undefined)
-              return yield* refused(`That pull request is on ${ref.path.join('/')}, which isn’t one of the project’s repositories.`)
+            if (binding === undefined) return yield* refused({ why: 'other_repository', path: ref.path.join('/') })
             return { connectionId: found.connectionId, host: found.host, path: ref.path, number: ref.number, binding }
           }
           const number = /^#?(\d+)$/.exec(wanted)?.[1]
-          if (number === undefined) return yield* refused('Give the pull request’s link, or its number: #123.')
+          if (number === undefined) return yield* refused({ why: 'no_number' })
           // Each where its pull requests are: a fork's upstream, where its work goes there (DEV-169).
           const hosted = (yield* Effect.forEach(bindings, (binding) =>
             Effect.gen(function* () {
@@ -597,22 +603,14 @@ export class Reviews extends Context.Service<
             }),
           )).flat()
           const [only] = hosted
-          if (only === undefined)
-            return yield* refused('The project’s repository isn’t on a host Althar is connected to. The person connects it in Settings.')
-          if (hosted.length > 1)
-            return yield* refused(
-              `Several of the project’s repositories are on a connected host (${hosted.map((one) => one.binding.name).join(', ')}): give the pull request’s link.`,
-            )
+          if (only === undefined) return yield* refused({ why: 'repository_unconnected' })
+          if (hosted.length > 1) return yield* refused({ why: 'several', repositories: hosted.map((one) => one.binding.name) })
           return { connectionId: only.connectionId, host: only.host, path: only.path, number: Number(number), binding: only.binding }
         })
 
       /** Says a host's failure as the coordinator tells the person: a sign-in it didn't take reaches the person through Connections. */
       const hostWords = (error: ConnectorFailed) =>
-        refused(
-          error.reason === 'not_found'
-            ? 'That pull request isn’t there, or Althar’s sign-in can’t see it.'
-            : `The host said: ${error.message}`,
-        )
+        refused(error.reason === 'not_found' ? { why: 'not_there' } : { why: 'host_said', said: error.message })
 
       /**
        * A pull request's head and its target, fetched into `ref`, and its head's commit; where git can't, a
@@ -651,12 +649,12 @@ export class Reviews extends Context.Service<
             const sql = yield* SqlClient.SqlClient
             const place = yield* placeOf(input.projectId, input.pullRequest)
             const { host } = place
-            if (!host.capabilities.reviews) return yield* refused(`This host does not support reviews through its adapter.`)
+            if (!host.capabilities.reviews) return yield* refused({ why: 'unsupported' })
             const repository = yield* host.repository(place.path).pipe(Effect.mapError(hostWords))
             const pull = yield* host.changeToReview(repository, place.number).pipe(Effect.mapError(hostWords))
             const name = `${host.words.noun} ${host.words.prefix}${pull.number}`
             if (pull.state !== 'open' && !(input.afterMerge === true && pull.state === 'merged'))
-              return yield* refused(`That ${name} is ${pull.state}, so there’s nothing to review.`)
+              return yield* refused({ why: 'closed', name, state: pull.state })
             const outside = fromOutside(pull)
             const author = pull.author?.login ?? 'ghost'
             // One already reviewing it, still open, is the one: asked twice, nothing starts twice.
@@ -681,13 +679,9 @@ export class Reviews extends Context.Service<
             const ref = `refs/althar/reviews/${place.path.join('/')}/${pull.number}`
             const fetched = yield* fetchedReview(place.binding.repository, host, repository, pull, ref)
             // Where it can't be fetched, what git said goes with the refusal, and all of it to the log.
-            if (Result.isFailure(fetched))
-              return yield* refused(
-                `Althar couldn’t fetch the ${name}’s code (${gitSummary(fetched.failure)}). Try again, or tell the person.`,
-              )
+            if (Result.isFailure(fetched)) return yield* refused({ why: 'unfetched', name, said: gitSummary(fetched.failure) })
             const head = { value: fetched.success }
-            if (pull.headSha !== null && !reviewCommitMatches(head.value, pull.headSha))
-              return yield* refused(`The ${name}'s head moved while fetching it. Read the current change and start its review again.`)
+            if (pull.headSha !== null && !reviewCommitMatches(head.value, pull.headSha)) return yield* refused({ why: 'head_moved', name })
             // Where its change starts: where its head meets its base; or, for histories that never meet, its base.
             const met = yield* gitOutcome(place.binding.repository, 'merge-base', `${ref}/base`, head.value)
             const mergeBase = met.code === 0 ? met.stdout : yield* commitOf(place.binding.repository, `${ref}/base`)
@@ -863,8 +857,7 @@ export class Reviews extends Context.Service<
        * Any agent Althar has leads a review, whatever its sandbox holds it to (the person's note of 11 Nov): what it
        * publishes stays a draft the person posts, and its commands run in its OS sandbox.
        */
-      const canLead = (agentId: string) =>
-        Effect.asVoid(agents.get(agentId).pipe(Effect.mapError(() => refused('Althar has no such agent.'))))
+      const canLead = (agentId: string) => Effect.asVoid(agents.get(agentId).pipe(Effect.mapError(() => refused({ why: 'no_agent' }))))
 
       /** Its lead, told to start: its brief says the rest. */
       const leadOn = (
@@ -1723,26 +1716,22 @@ export class Reviews extends Context.Service<
                 (SELECT w.path FROM workspaces w WHERE w.task_id = k.id AND w.access = 'write' ORDER BY w.created_at LIMIT 1) AS folder
               FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task' WHERE k.id = ${input.taskId}`
             if (task === undefined) return yield* new NotFound({ kind: 'task', id: input.taskId })
-            if (task.state !== 'open') return yield* refused('That task is settled: start a review of its own instead.')
+            if (task.state !== 'open') return yield* refused({ why: 'settled' })
             const place = yield* placeOf(task.projectId, input.pullRequest)
             const { host } = place
-            if (!host.capabilities.reviews) return yield* refused(`This host does not support reviews through its adapter.`)
+            if (!host.capabilities.reviews) return yield* refused({ why: 'unsupported' })
             const repository = yield* host.repository(place.path).pipe(Effect.mapError(hostWords))
             const pull = yield* host.changeToReview(repository, place.number).pipe(Effect.mapError(hostWords))
             const name = `${host.words.short} ${host.words.prefix}${pull.number}`
-            if (pull.state !== 'open') return yield* refused(`That ${name} is ${pull.state}, so there’s nothing to review.`)
+            if (pull.state !== 'open') return yield* refused({ why: 'closed', name, state: pull.state })
             const [already] = yield* sql<{ path: string }>`
               SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND reviewing = ${pull.url} AND state = 'ready'`
             if (already !== undefined) return { path: already.path, name, already: true }
             const ref = `refs/althar/reviews/${place.path.join('/')}/${pull.number}`
             const fetched = yield* fetchedReview(place.binding.repository, host, repository, pull, ref)
-            if (Result.isFailure(fetched))
-              return yield* refused(
-                `Althar couldn’t fetch the ${name}’s code (${gitSummary(fetched.failure)}). Try again, or tell the person.`,
-              )
+            if (Result.isFailure(fetched)) return yield* refused({ why: 'unfetched', name, said: gitSummary(fetched.failure) })
             const head = { value: fetched.success }
-            if (pull.headSha !== null && !reviewCommitMatches(head.value, pull.headSha))
-              return yield* refused(`The ${name}'s head moved while fetching it. Read the current change and start its review again.`)
+            if (pull.headSha !== null && !reviewCommitMatches(head.value, pull.headSha)) return yield* refused({ why: 'head_moved', name })
             const met = yield* gitOutcome(place.binding.repository, 'merge-base', `${ref}/base`, head.value)
             const baseCommit = met.code === 0 ? met.stdout : yield* commitOf(place.binding.repository, `${ref}/base`)
             const author = pull.author?.login ?? 'ghost'
@@ -1837,13 +1826,13 @@ export class Reviews extends Context.Service<
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             const review = yield* reviewOf(input.taskId)
-            if (review === null) return yield* refused('This task reviews no pull request, so there’s nothing to run.')
+            if (review === null) return yield* refused({ why: 'nothing_to_run' })
             const [copy] = yield* sql<{ id: string; projectId: ProjectId; path: string; trust: 'safe' | 'full' | null; threadId: string }>`
               SELECT w.id, w.project_id, w.path, w.trust, (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id
               FROM workspaces w WHERE w.task_id = ${input.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'read'
                 AND w.state = 'ready'
               ORDER BY w.created_at LIMIT 1`
-            if (copy === undefined) return yield* refused('The pull request’s copy isn’t on this computer, so it can’t run here.')
+            if (copy === undefined) return yield* refused({ why: 'copy_elsewhere' })
             const asked = review.outside ? (input.how ?? (yield* runOutside)) : 'full'
             if (asked === 'ask') return { kind: 'asks' } as const
             const name = `${review.words.short} ${review.words.prefix}${review.number}`
@@ -1932,7 +1921,7 @@ export class Reviews extends Context.Service<
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             const review = yield* reviewOf(input.taskId)
-            if (review === null) return yield* refused('This task reviews no pull request, so nothing of it runs.')
+            if (review === null) return yield* refused({ why: 'nothing_runs' })
             const [copy] = yield* sql<{ id: string; projectId: ProjectId; trust: 'safe' | 'full' | null; threadId: string }>`
               SELECT w.id, w.project_id, w.trust, (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task') AS thread_id
               FROM workspaces w WHERE w.task_id = ${input.taskId} AND w.access = 'read' AND w.state = 'ready'

@@ -20,7 +20,7 @@ import { startOf } from './startsFrom'
  * person gets.
  */
 
-const refused = (message: string) => new BranchRefused({ message })
+const refused = BranchRefused.of
 
 export const makeBranch = (input: { readonly projectId: string; readonly repositoryId: string; readonly branch: string }) =>
   Effect.gen(function* () {
@@ -33,33 +33,29 @@ export const makeBranch = (input: { readonly projectId: string; readonly reposit
       WHERE b.id = ${input.repositoryId} AND b.project_id = ${input.projectId} AND b.detached_at IS NULL`
     if (binding === undefined) return yield* new NotFound({ kind: 'repository', id: input.repositoryId })
     const clone = binding.path
-    if (clone === null) return yield* refused(`${binding.name} has no clone on this computer to make a branch from.`)
+    if (clone === null) return yield* refused({ why: 'no_clone', repository: binding.name })
     const branch = input.branch.trim().replace(/^refs\/heads\//, '')
     const named = yield* gitOutcome(clone, 'check-ref-format', '--branch', branch).pipe(Effect.orElseSucceed(() => ({ code: 1 })))
-    if (branch === '' || branch.startsWith('-') || named.code !== 0)
-      return yield* refused(`A branch can’t be called “${input.branch.trim()}”: no spaces, and no / or . at its end.`)
+    if (branch === '' || branch.startsWith('-') || named.code !== 0) return yield* refused({ why: 'bad_name', branch: input.branch.trim() })
 
     const { remote, base } = yield* startOf({ repository: clone, base: binding.base, changeTarget: binding.changeTarget, toward: null })
     const url = (yield* namedRemotes(clone).pipe(Effect.orElseSucceed(() => []))).find((one) => one.name === remote)?.url
     const found = url === undefined ? null : yield* connections.hostOf([url]).pipe(Effect.orElseSucceed(() => null))
-    if (found === null)
-      return yield* refused(
-        `${binding.name}’s remote isn’t on a code host Althar is connected to. Connect it in Settings, or make the branch with git.`,
-      )
+    if (found === null) return yield* refused({ why: 'not_connected', repository: binding.name })
     const reached = yield* Effect.gen(function* () {
       const repository = yield* found.host.repository(found.path)
       return yield* found.host.pushTarget(repository)
     }).pipe(Effect.option)
-    if (reached._tag === 'None') return yield* refused(`Althar couldn’t reach ${found.path.join('/')}. Try again.`)
+    if (reached._tag === 'None') return yield* refused({ why: 'unreachable', where: found.path.join('/') })
     const target = reached.value
     const where = found.path.join('/')
 
     const there = yield* branchOn(clone, target, branch)
-    if (there === undefined) return yield* refused(`Althar couldn’t reach ${where} to read its branches. Try again.`)
+    if (there === undefined) return yield* refused({ why: 'branches_unread', where })
     const held = `refs/althar/start/${branch}`
     // From the default branch as the host has it now; or the one there already, which the person gets.
     const start = yield* fetchInto(clone, target, there === null ? base : branch, held)
-    if (start === null) return yield* refused(`Althar couldn’t read ${there === null ? base : branch} on ${where}. Try again.`)
+    if (start === null) return yield* refused({ why: 'unread', branch: there === null ? base : branch, where })
     let at = there ?? start
     if (there === null) {
       const failed = yield* pushTo(clone, target, branch, start, '').pipe(
@@ -74,7 +70,7 @@ export const makeBranch = (input: { readonly projectId: string; readonly reposit
         const made = yield* fetchInto(clone, target, branch, held)
         if (made === null) {
           yield* Effect.ignore(git(clone, 'update-ref', '-d', held))
-          return yield* refused(`${where} didn’t take the new branch: ${failed}`)
+          return yield* refused({ why: 'not_taken', where, said: failed })
         }
         at = made
       }

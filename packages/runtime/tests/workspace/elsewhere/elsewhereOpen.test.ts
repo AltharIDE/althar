@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { codedError } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { lockedInodes, namesIn, openElsewhere, openWords, processesOf, toolOf } from '../../../src/workspace/elsewhere/open'
+import { lockedInodes, namesIn, openElsewhere, processesOf, toolOf } from '../../../src/workspace/elsewhere/open'
+import { toolNames } from '../../../src/workspace/elsewhere/places'
 
 /*
  * Telling that Claude Code or Codex still has a conversation open (workspace/elsewhere/open.ts, DEV-264), from what each writes
@@ -105,6 +107,8 @@ describe('telling a conversation is open in another process', () => {
   )
 
   it('says which tool has it, and what to do', () => {
+    // Refused with its code, by the tool's name, in the words a client released before codes read.
+    const openWords = (agent: 'claude_code' | 'codex') => codedError({ _tag: 'OpenElsewhere', tool: toolNames[agent] }).message
     assert.strictEqual(
       openWords('claude_code'),
       'Claude Code still has this conversation open in another window. Close it there and send again.',
