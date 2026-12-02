@@ -25,13 +25,17 @@ export type Block =
   /** A screen from the brand pack, framed as the home page frames them (src/docs/pictures/). */
   | { shot: Shot; alt: string; caption: string }
   /** A drawing of how Althar's parts fit (src/docs/Drawing.tsx). */
-  | { drawing: 'how-it-fits'; caption: string }
+  | { drawing: Drawing; caption: string }
+  /** A table: its head, then its rows, each cell running text. */
+  | { table: { head: readonly string[]; rows: readonly (readonly string[])[] } }
   /** Words on screen, each with what it means: a board's lanes, a project's views. */
   | { terms: readonly { term: string; says: string }[] }
   /** A card for each agent Althar runs (AGENT_DOCS). */
   | { agents: true }
 
 /** The brand pack's screens the docs show (brand/src/pages/screenshots.ts). */
+export type Drawing = 'how-it-fits' | 'homes' | 'workers'
+
 export type Shot = 'first-run' | 'project-home' | 'plan' | 'graph' | 'review'
 
 export interface Section {
@@ -42,7 +46,7 @@ export interface Section {
 }
 
 export interface DocPage {
-  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/tasks'
+  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/tasks' | '/docs/homes' | '/docs/workers'
   title: string
   lede: string
   sections: readonly Section[]
@@ -732,9 +736,234 @@ export const TASKS: DocPage = {
   ],
 }
 
+export const HOMES: DocPage = {
+  path: '/docs/homes',
+  title: 'Homes',
+  lede: 'A home is the computer that runs Althar for you: your projects, their tasks and the agents working on them. This computer is your first. A server that stays on can be another, so work keeps going while your computer sleeps.',
+  sections: [
+    {
+      id: 'what-a-home-holds',
+      title: 'What a home holds',
+      blocks: [
+        {
+          p: 'Everything a project is lives on its home: its conversation and tasks, their history, the coordinator, the tasks’ folders and the agents working in them. A window is where you look at a home, not where its work is.',
+        },
+        {
+          drawing: 'homes',
+          caption: 'This computer is your first home. A server’s home opens in a window of its own beside it, with its own projects.',
+        },
+        { note: 'Nothing syncs between homes. A project lives on the home it was made on, and its code stays there.' },
+      ],
+    },
+    {
+      id: 'this-computer',
+      title: 'This computer',
+      blocks: [
+        {
+          p: 'Out of the box, Althar’s home runs on this computer, beside its window. Work carries on with the window closed: on a Mac whenever its last window closes, and on Windows and Linux when you’ve chosen to keep Althar working in the background. Quit asks first while work runs. Quitting stops every agent, and each carries on with its turn at the next launch.',
+        },
+        {
+          p: '**Keep this computer awake while work runs**, in **Settings › Work on this computer**, stops it going to sleep when it’s idle, though not on battery unless you say so. Closing a laptop’s lid still puts it to sleep, and that stops every agent.',
+        },
+      ],
+    },
+    {
+      id: 'on-a-server',
+      title: 'A home on a server',
+      blocks: [
+        {
+          p: 'A Linux server can be a home of its own: `althar-host`, running as a service of your login there. Its tasks keep going while your computer sleeps or is off, and you open its projects from your window, each home in a window of its own.',
+        },
+        {
+          steps: [
+            'Open **File › Computers…** (⌘⇧H, or Ctrl+Shift+H), and choose **Connect a home…**.',
+            'To make one, choose **Set one up**, then **Over SSH**, and type the server’s address as you would after `ssh`. Althar installs `althar-host` there and starts it, a step at a time, and carries on with the dialog closed.',
+            'To reach one that’s already running, connect over SSH, or with a pairing code: on the server, `althar-host pair` prints one.',
+          ],
+        },
+        { note: 'Homes are still experimental. Expect some rough edges, and use Report a problem to tell us what you run into.' },
+        {
+          p: 'Althar from Flathub can’t set a home up, since its sandbox keeps your SSH keys out of reach. Set it up by hand from the [host’s README](https://github.com/AltharIDE/althar/tree/main/apps/host#readme), then connect.',
+        },
+      ],
+    },
+    {
+      id: 'its-agents',
+      title: 'What its agents run with',
+      blocks: [
+        {
+          p: 'A server’s agents are its own. They sign in there, on that home’s accounts, and run with what a terminal there has: the PATH and the variables its login shell sets.',
+        },
+        {
+          p: 'Its MCP servers and skills are that login’s too. A window on the home offers the ones your computer has that it hasn’t, at the top of **Settings › MCP servers** and **Settings › Skills**, to add in one press.',
+        },
+      ],
+    },
+    {
+      id: 'your-word',
+      title: 'What a window on a server can’t do',
+      blocks: [
+        {
+          p: 'A window on another computer’s home does most of what yours does: it starts tasks, talks to leads, makes projects, signs the home’s agents in and changes its settings. What it can’t do is speak for you. It doesn’t answer a permission or a question, push, merge or ship, post a review, turn an automation on, or loosen the rules. Those controls aren’t shown there, and a message typed there asking to merge doesn’t merge.',
+        },
+        {
+          note: 'Nothing on a computer can tell your window apart from an agent running as you, so on another computer’s home Althar lets neither speak for you. Permissions there can be answered with a security key the home’s administrator registers.',
+          yours: true,
+        },
+      ],
+    },
+    {
+      id: 'sleep-and-offline',
+      title: 'When a computer sleeps or goes offline',
+      blocks: [
+        {
+          table: {
+            head: ['', 'This computer as home', 'A home on a server'],
+            rows: [
+              [
+                'You close the window',
+                'Work carries on, on a Mac; elsewhere, when Althar keeps working in the background',
+                'Work carries on, and the window reconnects where it was',
+              ],
+              ['You quit Althar', 'Every agent stops, and carries on at the next launch', 'Nothing stops: only your window closes'],
+              ['Your computer sleeps', 'Every agent stops', 'Work carries on'],
+              [
+                'Your computer goes offline',
+                'Work under way waits for the connection, then carries on; new work waits too',
+                'Your window reconnects when you’re back',
+              ],
+            ],
+          },
+        },
+        { p: 'A worker doesn’t keep work going without its home: see [Workers](/docs/workers#reaching-its-home).' },
+      ],
+    },
+    {
+      id: 'updates',
+      title: 'Updates',
+      blocks: [
+        {
+          p: 'Each home updates on its own: updating Althar on your computer doesn’t update a server’s home. A server’s home downloads and checks each release itself, and applies it when you say, from its window or the Updates glyph in the bar. Althar asks first where a restart would stop tasks.',
+        },
+        {
+          p: 'A window and a home of the same major version work together, whichever is newer. A newer window greys out what an older home can’t do yet, and says so; across major versions, it says which one to update.',
+        },
+      ],
+    },
+    {
+      id: 'secrets',
+      title: 'A server home’s secrets',
+      blocks: [
+        {
+          p: 'A server’s home keeps the secrets of its code hosts and trackers in a vault, encrypted with a master key it keeps outside its profile, at `~/.config/althar-host/master-key`. Back the key up apart from the profile: a copy of both together is a copy anyone can open.',
+        },
+      ],
+    },
+  ],
+}
+
+export const WORKERS: DocPage = {
+  path: '/docs/workers',
+  title: 'Workers',
+  lede: 'A worker is a Linux machine of yours that runs a home’s tasks: their agents, their setup, tests and dev servers, there instead of on your computer. Their work comes back to the home as commits. Workers are in early access.',
+  sections: [
+    {
+      id: 'what-runs-where',
+      title: 'What runs where',
+      blocks: [
+        {
+          drawing: 'workers',
+          caption:
+            'The home keeps the conversation and sends each task to a worker. Its work comes back as it goes, and goes out to your code host from the home.',
+        },
+        {
+          note: 'A worker never speaks for you. It runs what its home sends, for the projects picked for it, and hands back changes for the home to review and publish.',
+        },
+      ],
+    },
+    {
+      id: 'adding',
+      title: 'Adding a worker',
+      blocks: [
+        {
+          p: 'A worker is any 64-bit Linux machine, x64 or arm64, with systemd 254 or later. It works for whichever home added it: this computer, or a home on a server.',
+        },
+        {
+          steps: [
+            'In the home’s window, open **Settings › Computers**, choose [[Add a worker]], and type its SSH address as you would after `ssh`.',
+            'Althar uses your own SSH and its keys, and asks you to trust the machine’s key the first time. It installs the worker’s signed release there, enrolls it with the home, and starts it as a service.',
+            'Once it shows in **Settings › Computers**, pick the projects it works on and sign its agents in: Codex with a one-time code, Claude Code in your browser. A worker takes no task until it has a project.',
+          ],
+        },
+        {
+          p: 'For a machine you can’t reach over SSH, choose **With a code** and run the line it shows on the machine. The code works once, for ten minutes. Sign its agents in on the machine itself.',
+        },
+        {
+          p: 'The worker runs as a service of its login, so that login must linger to keep it running once setup’s SSH session ends. Logged in as root, Althar makes a user of its own, `althar`. Otherwise it turns lingering on where it may, or shows the line for the machine’s administrator: `sudo loginctl enable-linger -- <user>`.',
+        },
+      ],
+    },
+    {
+      id: 'reaching-its-home',
+      title: 'How it reaches its home',
+      blocks: [
+        {
+          p: 'A worker connects to its home, never the other way round, on port 6770. One whose home is this computer must be able to reach it: on the same network, or over a private network such as Tailscale. The two trust each other by keys made for the purpose, with no certificates to copy.',
+        },
+        {
+          p: 'A worker doesn’t keep work going on its own. If its home is this computer and it sleeps or quits, what ran on the worker stops; the worker keeps the task’s folder, and its home picks the work up again when it’s back. For work that carries on while your computer sleeps, give it a [home on a server](/docs/homes#on-a-server).',
+        },
+      ],
+    },
+    {
+      id: 'running-a-task',
+      title: 'Running a task on one',
+      blocks: [
+        {
+          p: 'A plan’s **Runs on** picks a worker, or **Any free worker**, which prefers one that reported in lately, then the most free memory, disk and cores. The task menu’s **Runs on** moves a running task, with its work, once its lead’s turn ends.',
+        },
+        {
+          p: 'The home sends the task’s code as a git bundle. A project’s history goes once, up to 4 GiB, and later tasks send only what’s new; the conversation says how much went. The work comes back as checkpoints every few seconds, so the home has the lead’s commits and edits before it records a turn as done.',
+        },
+        {
+          p: 'A dev server the lead starts on the worker opens beside the task, through the home, as **Worker preview**. To have a task’s files on your computer, choose **Save a local copy** in its **Worktree** part.',
+        },
+      ],
+    },
+    {
+      id: 'its-agents',
+      title: 'Its agents and servers',
+      blocks: [
+        {
+          p: 'A worker’s agents sign in there, on accounts of their own, so what they use counts against those accounts, and a task on it offers only the models signed in there. Each worker has its own **Agents at once**, so workers add to what a home can run.',
+        },
+        {
+          p: 'MCP servers reached over HTTP connect through the home, where their credentials stay. One that starts as a command has to be installed on the worker too.',
+        },
+        {
+          p: 'Agents on a worker run as its Linux login, and can read what that login can. On newer Ubuntu, their sandbox needs an AppArmor rule, which setup adds where it may.',
+        },
+      ],
+    },
+    {
+      id: 'updates-and-removing',
+      title: 'Updates, and removing one',
+      blocks: [
+        {
+          p: 'A worker updates itself: it checks hourly and switches while it runs no task. A newer release shows under the Updates glyph and in **Settings › Computers**, to take now.',
+        },
+        {
+          p: '**Remove**, in **Settings › Computers**, stops the home giving it work, and the worker takes itself off the machine: its services, its folder and its program. Its agents’ sign-ins, `~/.codex` and `~/.claude`, stay, since they’re the agents’ own, and so does its login.',
+        },
+      ],
+    },
+  ],
+}
+
 export const DOC_GROUPS: readonly DocGroup[] = [
   { name: 'Get started', icon: 'goal', pages: [INSTALLING, AGENTS_PAGE], out: [] },
   { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, TASKS], out: [] },
+  { name: 'Where work runs', icon: 'computer', pages: [HOMES, WORKERS], out: [] },
   {
     name: 'Building Althar',
     icon: 'terminal',

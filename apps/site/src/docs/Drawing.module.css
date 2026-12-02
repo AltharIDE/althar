@@ -48,3 +48,30 @@
   .tasks li::before { height: 21px; }
   .tasks li:not(:last-child)::after { top: 20px; }
 }
+
+/* ---- Two computers, and what passes between them ---- */
+
+.machines { display: grid; grid-template-columns: minmax(0, 1fr) 176px minmax(0, 1fr); align-items: stretch; padding: 14px 0 6px; }
+.wires { align-self: center; }
+.machine { position: relative; padding: 22px 18px 16px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line-2); }
+.machineName { position: absolute; top: -10px; left: 12px; display: flex; align-items: baseline; gap: 8px; padding: 0 8px; background: var(--n-2); font-size: 13.5px; font-weight: 600; color: var(--t-1); white-space: nowrap; }
+.machineName span { font-size: 12.5px; font-weight: 400; color: var(--t-3); }
+.machineHolds { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.machineHolds li { font-size: 13.5px; line-height: 1.45; color: var(--t-2); }
+
+/* A wire: its words over a line, the arrow at the end it goes to. */
+.wires { display: grid; gap: 18px; padding: 0 10px; }
+.wireLine { position: relative; margin: 0; padding-bottom: 8px; text-align: center; font-size: 12.5px; line-height: 1.35; color: var(--t-3); }
+.wireLine::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--t-4); }
+.wireLine::after { content: ''; position: absolute; bottom: -4px; right: -1px; border: 4.5px solid transparent; border-left: 7px solid var(--t-4); border-right: 0; }
+.back::after { right: auto; left: -1px; border-left: 0; border-right: 7px solid var(--t-4); }
+
+@media (max-width: 640px) {
+  .machines { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .wires { gap: 6px; padding: 14px 0 22px 26px; }
+  .wireLine { padding: 0; text-align: left; }
+  .wireLine::before { left: -18px; right: auto; top: -14px; bottom: -22px; width: 1px; height: auto; }
+  .wireLine:not(:first-child)::before { display: none; }
+  .wireLine::after { content: '↓'; position: static; margin-left: 6px; border: 0; color: var(--t-3); }
+  .back::after { content: '↑'; }
+}
