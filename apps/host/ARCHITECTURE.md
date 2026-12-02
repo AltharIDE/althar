@@ -45,7 +45,7 @@ The master key is outside the profile/backups/worktree roots, including canonica
 
 ## Trust and lifecycle
 
-A fresh private socket launch secret grants `socket` authority. SSH access is not person authority. The host does not create a window connection, protected paired-client key or an approval bypass. Signed owner keys, version negotiation, revocation, durable admission and feed positions use the shared API's existing contracts. A public/private-network TLS listener is optional and separate from the private socket; no relay or remote filesystem is added. API health authenticates and reads connection information rather than probing agents; it is bounded to 10 seconds, or 30 seconds with readiness retry. Disk/crypto work uses asynchronous filesystem operations; no blocking subprocess runs on the host thread. Parsing is bounded by private-file size limits.
+A fresh private socket launch secret grants `socket` authority. SSH access is not person authority. The host does not create a window connection, protected paired-client key or an approval bypass. Signed owner keys, version negotiation, revocation, durable admission and feed positions use the shared API's existing contracts. A public/private-network TLS listener is optional and separate from the private socket, as is a link to Althar's relay; no remote filesystem is added. API health authenticates and reads connection information rather than probing agents; it is bounded to 10 seconds, or 30 seconds with readiness retry. Disk/crypto work uses asynchronous filesystem operations; no blocking subprocess runs on the host thread. Parsing is bounded by private-file size limits.
 
 The systemd unit delivers a private or OS-sealed credential, announces actual API readiness, rate-limits restart loops and terminates the full cgroup on shutdown. Helper arguments are passed without shell interpolation; unit paths escape systemd quoting/specifiers and suppress environment expansion in ExecStart. A small generated shell launcher uses fixed, quoted arguments and selects one immutable release for both Node and JavaScript. Installer writes only marked managed user units, reloads, and starts the home only when asked. It never changes lingering policy.
 
@@ -115,3 +115,20 @@ WebSocket upgrade, disables compression, owns keepalive/teardown and reuses
 the shared RPC's admission, receipts, history and authorization. Device
 revocation closes live connections and every call rechecks credentials.
 Desktop/host updates remain independent; existing updater recovery rules hold.
+
+## Phones through Althar's relay
+
+`relay.ts` reads the private file `configure-network --relay` names, strictly:
+a version, the pass and relay key paths, and optionally the relay's domain
+and a certificate authority, nothing else. Each file is the host user's own,
+mode 0600, one link, outside project storage, and the 32-byte relay key
+outside the profile too, as the worker relay's files are. Configuring refuses
+a pass that isn't one, is for another relay key, or has ended; the starting
+home refuses one for another home, and waits for a renewal of one that has
+ended since. The home serves the runtime's relayed door and link
+(`serveRelay`) with the network listener's certificate and key, so a phone
+pins the same key either way, and reads the pass file again for each
+renewal. `pair` puts the running home's relay names, from its connection
+information, in each code. The link and the door are bounded and described
+in [transport-node](../../packages/transport-node/ARCHITECTURE.md#the-relay-link);
+the relay's own contract is [PROTOCOL.md](../relay/PROTOCOL.md).

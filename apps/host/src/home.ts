@@ -8,6 +8,7 @@ import { type Secrets, signInsOf } from '@althar/runtime'
 import { type HostOptions as RuntimeOptions, startHost } from '@althar/runtime/host'
 
 import { configuredHome } from './configuration'
+import { readRelayPassFile } from './relay'
 import { HostError } from './errors'
 import type { HostOptions } from './options'
 import { journalStderr } from './agentLog'
@@ -125,17 +126,32 @@ export const serveHome = (
       const network = yield* readNetworkConfiguration(options.profile)
       let networkFingerprint: string | undefined
       if (network !== undefined) {
-        const files = yield* networkFiles(options, network)
+        const files = yield* networkFiles(options, network, 'load')
         yield* Effect.gen(function* () {
           if (files.approvalKeys !== undefined && files.approvalKeys.homeId !== host.homeId)
             return yield* new HostError({ code: 'InvalidConfig', message: 'The approval keys belong to a different home.' })
-          return yield* host.listenNetwork({
+          yield* host.listenNetwork({
             ...files.config,
             certificate: files.certificate,
             key: files.key,
             version: HOST_VERSION,
             ...(files.approvalKeys === undefined ? {} : { approvalCredentials: files.approvalKeys.credentials }),
           })
+          // Phones in through Althar's relay too, to the same certificate and key, where it is configured.
+          const relay = files.relay
+          if (relay !== undefined)
+            yield* host
+              .serveRelay({
+                certificate: files.certificate,
+                key: files.key,
+                domain: relay.domain,
+                relayKey: relay.key,
+                pass: relay.pass,
+                software: `althar-host ${HOST_VERSION}`,
+                renewal: readRelayPassFile(relay.passPath),
+                ...(relay.ca === undefined ? {} : { ca: relay.ca }),
+              })
+              .pipe(Effect.mapError((error) => new HostError({ code: 'InvalidConfig', message: error.message })))
         }).pipe(Effect.ensuring(Effect.sync(() => files.key.fill(0))))
         networkFingerprint = files.networkFingerprint
       }

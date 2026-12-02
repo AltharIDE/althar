@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 
 import { ClientDeviceId, ClientName, ClientPublicKey, ClientSignature, HomeId, RegisteredClient } from './identities'
+import { RelayNames } from './relayNames'
 
 export const PairingToken = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/))
 export const PairingTokenHash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
@@ -40,6 +41,8 @@ export const PairingCode = Schema.Struct({
   ...tlsTrust,
   token: PairingToken,
   expiresAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** The home's relay names, in order, where it has a relay pass (as ConnectionInfo has them). Older phones ignore them. */
+  relays: Schema.optional(RelayNames),
 })
 export type PairingCode = typeof PairingCode.Type
 

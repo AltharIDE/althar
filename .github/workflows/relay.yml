@@ -1,0 +1,61 @@
+name: relay
+
+# The relay (apps/relay): formatting, Clippy, its unit and integration tests, and a build of the binary and the local
+# example. The integration tests run real nodes on loopback, a few seconds in all. The fuzz targets in apps/relay/fuzz
+# need nightly and run by hand. Then the relay with the home: the built binary between the runtime's link and relayed
+# door and a paired phone (packages/runtime/tests/relay), so a change to either side that the other reads differently
+# fails here.
+on:
+  # From queue.yml, for a pull request in the merge queue.
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/relay/**'
+      - 'packages/contracts/src/relay*.ts'
+      - 'packages/transport-node/src/relay*.ts'
+      - 'packages/transport-node/src/ed25519.ts'
+      - 'packages/runtime/src/relayedDoor.ts'
+      - 'packages/runtime/src/networkApi.ts'
+      - 'packages/runtime/tests/relay/**'
+      - 'packages/runtime/vite.relay.config.ts'
+      - '.github/workflows/relay.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Rust relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked -p althar-relay --all-targets -- -D warnings
+      - run: cargo test --locked -p althar-relay
+      - run: cargo build --locked -p althar-relay --bins --examples
+
+  together:
+    name: Relay and home together
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - run: cargo build --locked -p althar-relay
+      - run: bun run test:relay
+        working-directory: packages/runtime
