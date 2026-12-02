@@ -150,6 +150,8 @@ interface Launch {
   /** The end of what it printed on stderr alone. */
   stderr: () => string
   url: string | null
+  /** Where it answers on its worker, as the person reads it: its port by the worker's name (hermes-box:5173); null off a worker, or before it says. */
+  shown: string | null
   /** How it ended by itself: its exit code, or the signal that killed it. */
   ended: { readonly at: string; readonly code: number | null; readonly signal: string | null } | null
   /** It was stopped, not ended by itself. */
@@ -396,6 +398,7 @@ export class Launches extends Context.Service<
         command: launch.command,
         label: launch.name ?? shortCommand(launch.command),
         url: launch.url,
+        ...(launch.shown === null ? {} : { shown: launch.shown }),
         startedAt: launch.startedAt,
         ended: launch.ended === null ? null : { at: launch.ended.at, code: launch.ended.code },
       })
@@ -555,6 +558,7 @@ export class Launches extends Context.Service<
         where: launch.where,
         command: launch.command,
         url: launch.url,
+        ...(launch.shown === null ? {} : { shown: launch.shown }),
         startedAt: launch.startedAt,
         ended:
           launch.ended === null
@@ -586,6 +590,7 @@ export class Launches extends Context.Service<
                 if (port === null) return
                 launch.preview.port = port
                 launch.url = workerPreviewAddress(launch.projectId, launch.id)
+                if (launch.workerId !== null) launch.shown = `${workerCalled(config.workers, launch.projectId, launch.workerId)}:${port}`
               } else launch.url = url
               yield* toldCard(launch)
               return yield* told(launch.projectId)
@@ -884,6 +889,7 @@ export class Launches extends Context.Service<
                   : { preview: { open: remote.preview, port: null, requests: yield* Semaphore.make(3) } }),
                 card: null,
                 printed: printed.early,
+                shown: null,
                 stderr: owned?.stderrTail ?? (() => ''),
                 url: null,
                 ended: null,

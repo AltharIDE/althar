@@ -53,6 +53,7 @@ import { MINUTE, SECOND } from '../../shared/words/time'
 import { UnsentBringIn } from '../elsewhere/UnsentBringIn'
 import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/thread/ThreadHost'
 import { takesImages, useAttachments } from '../../shared/composer/useAttachments'
+import type { PageRun } from '../../../main/browser/page'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { useFootShown } from '../foot/shown'
@@ -453,7 +454,14 @@ export function ProjectView({
       return true
     })
   })
-  const opener = useOpener(about, showTalkForPage)
+  // A run's page beside the coordinator's conversation says whether its run stopped, and runs it again where it ran.
+  const runProject = model.runProject
+  const runAgain = useCallback((run: PageRun) => void runProject(run.taskId, run.runnableId) === undefined, [runProject])
+  const pageRuns = useMemo(
+    () => (model.coordinator?.launches === undefined ? undefined : { launches: model.coordinator.launches, again: runAgain }),
+    [model.coordinator?.launches, runAgain],
+  )
+  const opener = useOpener(about, showTalkForPage, pageRuns)
   const { where: pageWhere } = usePage(about, useServices().host.pages)
   const wasBeside = useRef(false)
   useEffect(() => {

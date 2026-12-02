@@ -16090,6 +16090,16 @@
             }
           ]
         },
+        "shown": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "startedAt": {
           "type": "string"
         },
@@ -20829,6 +20839,16 @@
                 },
                 {
                   "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "shown": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
                 {
                   "type": "null"
