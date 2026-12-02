@@ -80,7 +80,7 @@ import { ago, clock, runningCalmly } from '../../shared/time'
 import { runsOnOf, useWorkers } from '../../shared/useWorkers'
 import { text as stuckText } from '../task/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
-import { ArtifactOnBoard } from '../canvases/ArtifactOnBoard'
+import { ArtifactAsk, ArtifactOnBoard, askedIn, StandaloneAsk } from '../canvases/ArtifactOnBoard'
 import { arrivesQuietly, markArrived, watch } from './arrived'
 import s from './Board.module.css'
 import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } from './lanes'
@@ -801,12 +801,13 @@ const askedOf = (call: BoardCall): Pick<Card, 'why' | 'command' | 'commandWhole'
  * A permission, or a checkout ask, of a task the board shows no card of as waiting: an artifact's chat, or a plan not
  * started. The same card as a waiting task's: its task's title, what it asks, and its task a press away, to decide there.
  */
-export const permissionCardOf = (call: BoardCall): Card => ({
+export const permissionCardOf = (call: BoardCall, artifact = false): Card => ({
   status: TaskStatus.Yours,
   word: callKindOf(call),
   title: whereOf(call),
   at: ago(call.createdAt),
-  ...askedOf(call),
+  // An artifact's chat never has its command on the board: it is in its chat.
+  ...(artifact ? { why: askedIn(call), whyOneLine: true } : askedOf(call)),
 })
 
 /** Whether a call asks for an answer of yes or no: a permission, or a checkout; not a question or a stuck step. */
@@ -1648,13 +1649,24 @@ export function BoardView({
           {asks.map((ask) =>
             // An artifact's own chat asking: the artifact, its question answered on it (ADR-104).
             ask.waiting !== null && ask.waiting.task.artifact !== undefined && projectId !== undefined ? (
-              <ArtifactOnBoard
-                key={ask.waiting.task.taskId}
-                data-move={ask.waiting.task.taskId}
-                projectId={projectId}
-                work={ask.waiting.task}
-                call={ask.waiting.call}
-              />
+              isAsk(ask.waiting.call) ? (
+                <ArtifactAsk
+                  key={ask.waiting.task.taskId}
+                  data-move={ask.waiting.task.taskId}
+                  projectId={projectId}
+                  taskId={ask.waiting.task.taskId}
+                  work={ask.waiting.task}
+                  card={permissionCardOf(ask.waiting.call, true)}
+                />
+              ) : (
+                <ArtifactOnBoard
+                  key={ask.waiting.task.taskId}
+                  data-move={ask.waiting.task.taskId}
+                  projectId={projectId}
+                  work={ask.waiting.task}
+                  call={ask.waiting.call}
+                />
+              )
             ) : ask.waiting !== null ? (
               <BoardCard
                 taskId={ask.waiting.task.taskId}
@@ -1665,6 +1677,22 @@ export function BoardView({
                 {...parentOf(ask.waiting.task, onOpen)}
                 errands={ask.waiting.task.errands}
                 onOpen={() => onOpen(ask.waiting.task.threadId)}
+              />
+            ) : isAsk(ask.call) && projectId !== undefined && ask.call.taskId !== null ? (
+              <StandaloneAsk
+                key={ask.call.id}
+                projectId={projectId}
+                taskId={ask.call.taskId}
+                data-move={ask.call.id}
+                artifact={permissionCardOf(ask.call, true)}
+                other={
+                  <BoardCard
+                    taskId={ask.call.taskId}
+                    data-move={ask.call.id}
+                    {...permissionCardOf(ask.call)}
+                    onOpen={() => onOpen(ask.call.threadId)}
+                  />
+                }
               />
             ) : isAsk(ask.call) ? (
               <BoardCard

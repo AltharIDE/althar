@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -262,6 +262,72 @@ describe('an artifact’s own chat on the board', () => {
     view(board([chatOn('waiting')], [question]), client)
     await userEvent.click(await screen.findByRole('button', { name: 'Answer A' }))
     await waitFor(() => expect(screen.getByText(/Your answer didn’t go/)).toBeTruthy())
+  })
+
+  const permission = (over: Partial<BoardCall>): BoardCall => ({
+    ...question,
+    id: 'p_ask',
+    kind: 'permission',
+    command: 'git grep x',
+    question: undefined,
+    ...over,
+  })
+
+  const viewOf = (snapshot: BoardSnapshot, listCanvases: () => Promise<CanvasSummary[]>) => {
+    const { client } = fakeClient({ listCanvases: vi.fn(listCanvases) })
+    const services = servicesFor(client)
+    services.cache.setQueryData(keys.board(PROJECT), snapshot)
+    return render(
+      <ServicesProvider value={services}>
+        <BoardView projectId={PROJECT} lanes={lanesOf(snapshot)} agents={[]} now={NOW} onOpen={vi.fn()} />
+      </ServicesProvider>,
+    )
+  }
+
+  it('says what a permission asks in a line, never the script nor a title that carries it, and opens its room when pressed', async () => {
+    const script = 'for b in overview dock star; do cat > $b.html <<EOF\n<!doctype html>\nEOF\ndone'
+    for (const title of [script, 'Run git grep x']) {
+      const { container, unmount } = viewOf(
+        board([chatOn('waiting', null)], [permission({ title, command: title === script ? script : 'git grep x' })]),
+        async () => [],
+      )
+      expect(await screen.findByText('Wants to run a command')).toBeTruthy()
+      expect(container.textContent).not.toContain('git grep')
+      expect(container.textContent).not.toContain('cat >')
+      // The compact card of a task's permission, with no preview to reserve.
+      expect(container.querySelector('img')).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: TITLE }))
+      // Before its first version, by its chat's task.
+      expect(takeAsked(PROJECT)).toBe(CHAT)
+      expect(navigated.to.at(-1)).toMatchObject({ params: { projectId: PROJECT }, search: { room: 'artifacts' } })
+      unmount()
+    }
+  })
+
+  it('says what can’t be undone on a permission that can’t', async () => {
+    const merge = permission({
+      title: 'gh pr merge 635',
+      command: 'gh pr merge 635',
+      irreversible: {
+        kind: 'publish',
+        verb: 'Merge #635',
+        done: 'Merged #635',
+        stays: 'The merge stays.',
+        through: { command: 'gh pr merge 635' },
+      },
+    })
+    viewOf(board([chatOn('waiting')], [merge]), async () => [canvas(1)])
+    // One line, whole on hover.
+    expect((await screen.findByText('Merge #635. Can’t be undone.')).getAttribute('title')).toBe('Merge #635. Can’t be undone.')
+  })
+
+  it('keeps the command off the board for a permission set aside, its chat no longer waiting, and opens its room', async () => {
+    const { container } = viewOf(board([chatOn('running')], [permission({ title: 'Run git grep x' })]), async () => [canvas(1)])
+    expect(await screen.findByText('Wants to run a command')).toBeTruthy()
+    expect(container.textContent).not.toContain('git grep')
+    const asked = (await screen.findByText('Wants to run a command')).closest('article')
+    await userEvent.click(within(asked as HTMLElement).getByRole('button', { name: TITLE }))
+    expect(navigated.to.at(-1)).toMatchObject({ search: { room: 'artifacts' } })
   })
 
   it('works on in Running as its tile, with what is coming', async () => {
