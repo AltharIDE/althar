@@ -1,6 +1,6 @@
 import { type GoalLead, endGoalRound, goalLaunchChoice, pauseGoal, runnableGoal } from './threadGoals'
 import { type MessageSender, type SentCanvasComment, type UndoTurnResult, workerName, workerNameOf } from '@althar/contracts'
-import { type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
+import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { Commands, bumpRevision } from '@althar/persistence-sqlite'
 import type { AgentExited, AgentRequestFailed, PermissionDecision, PermissionRequest, SessionEvent } from '@althar/provider-adapters'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Schema, Scope } from 'effect'
@@ -156,8 +156,6 @@ export class Sessions extends Context.Service<
        * worker in the background, the thread saying for whom, and this answers at once, with no session id yet.
        */
       readonly waitsAside?: boolean
-      /** A socket's start, which gives none of the person's word: what they said that a turn took and gave back waits for it. */
-      readonly bySocket?: boolean
     }): Effect.Effect<string, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
     /**
      * Starts the agent last on the thread again, on the model and effort it
@@ -171,18 +169,22 @@ export class Sessions extends Context.Service<
      * Tries the thread's last turn again, as the person asked, where it
      * failed (ADR-060): what they said in it goes again, with what waits
      * since, to the agent on the thread, started again where it went. False,
-     * and nothing done, where neither a failed turn nor an ended session can be retried.
+     * and nothing done, where neither a failed turn nor an ended session can be retried. `byPerson` where the person's
+     * own client asked: only theirs lets go what was held for them (`held_for_person`); anyone else's, as the
+     * coordinator's tool's, sends again what isn't theirs, and holds what is for them.
      */
     tryAgain(
       threadId: string,
+      byPerson?: boolean,
     ): Effect.Effect<boolean, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
     /** Whether Try again can act now: the same rule the window uses for its error's action. */
     retryable(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
     /**
-     * Whether Try again would send again only the thread's latest turn, which failed, with nothing the person said on the
-     * thread since: all a socket may try again, as what goes again counts as the person's word (`tryAgain`).
+     * Whether Try again would send none of the person's words: the thread's latest turn failed, nothing it took is theirs,
+     * and nothing of theirs waits, held or queued. All a socket may try again: what goes again at its press would count
+     * as the person's word, at a time a socket chose.
      */
-    retriesLastFailedAlone(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
+    retriesNothingOfTheirs(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
     /** Serializes preparation and acceptance in arrival order, holding delivery until the whole burst is ready. */
     accepting<A, E, R>(threadId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -315,8 +317,6 @@ export class Sessions extends Context.Service<
       readonly accountId?: string
       /** The person switched, not Althar: the new agent's first turn is theirs, and goes on at once (ADR-037). */
       readonly byPerson?: boolean
-      /** A socket switched, which gives none of the person's word: what they said that a turn took and gave back waits for it. */
-      readonly bySocket?: boolean
     }): Effect.Effect<string, NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
     /** Stops the turn running, if there is one; the session waits for what comes next. */
     interrupt(threadId: string, by?: 'person', background?: boolean): Effect.Effect<void, NoSession>
@@ -605,7 +605,7 @@ export class Sessions extends Context.Service<
         JOIN provider_sessions s ON s.id = (SELECT prior.id FROM provider_sessions prior WHERE prior.thread_id = t.id
           ORDER BY (SELECT max(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = prior.id) DESC,
             prior.started_at DESC, prior.rowid DESC LIMIT 1)
-        JOIN user_inputs i ON i.thread_id = t.id AND i.state = 'queued'
+        JOIN user_inputs i ON i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
         WHERE t.kind IN ('coordinator', 'task') AND p.archived_at IS NULL
           AND t.waits_for_place IS NULL
           AND NOT EXISTS (SELECT 1 FROM helpers h WHERE h.thread_id = t.id)
@@ -1661,18 +1661,38 @@ export class Sessions extends Context.Service<
         Effect.fail(new SessionFailed({ agentId, reason: 'Stopped before it started.', summary: 'Stopped before it started.' }))
 
       /**
-       * What the person said, from their window or a paired device, that a turn took and gave back, queued again: it waits for
-       * their own word, which a socket's start or switch doesn't give (decisions: foundations, "A socket's message past what
-       * the person said and was held").
+       * What the person said, from their window or a paired device, that a turn took and gave back as its service was out of
+       * reach: kept on the input (`held_for_person`), it waits for their own word, whatever starts or resumes the thread
+       * (decisions: foundations, "A socket's message past what the person said and was held"). Every session leaves it aside.
        */
       const heldForPerson = (threadId: string) =>
         Effect.map(
           sessionsSql<{ id: string }>`
-            SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-            WHERE i.thread_id = ${threadId} AND i.state = 'queued' AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')
-              AND EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.user_input_id = i.id)`,
+            SELECT id FROM user_inputs WHERE thread_id = ${threadId} AND state = 'queued' AND held_for_person = 1`,
           (rows) => rows.map((one) => one.id),
         )
+
+      /**
+       * What was held for the person, let go by their own word: their message, their Try again or their switch. It goes next,
+       * as theirs; each says so, so every window reads it as on its way again.
+       */
+      const releaseHeld = (threadId: string, actorId: ActorId) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const held = yield* sql<{ id: string; projectId: ProjectId }>`
+            SELECT id, project_id FROM user_inputs WHERE thread_id = ${threadId} AND held_for_person = 1`
+          for (const one of held) {
+            const revision = yield* change('user_inputs', one.id, { heldForPerson: 0 })
+            yield* fact({
+              projectId: one.projectId,
+              aggregateType: 'user_input',
+              aggregateId: one.id,
+              revision,
+              type: 'user_input.released',
+              actorId,
+            })
+          }
+        })
 
       const startLocked = (
         input: {
@@ -1683,8 +1703,6 @@ export class Sessions extends Context.Service<
           readonly accountId?: string
           readonly recovering?: string
           readonly goalRevision?: number
-          /** As `start`'s: what the person said that a turn took and gave back waits for their word. */
-          readonly bySocket?: boolean
           /** Who it stands in for, as the session it starts again after did. */
           readonly standsIn?: StandIn
           /** The thread's stops counted as its start was asked for (`stopsOf`). */
@@ -1789,7 +1807,8 @@ export class Sessions extends Context.Service<
               SELECT i.id FROM user_inputs i WHERE i.thread_id = ${input.threadId} AND i.state IN ('queued', 'noted')
                 AND EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
                   WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)`).map((one) => one.id)
-              const held = input.bySocket === true ? yield* heldForPerson(input.threadId) : []
+              // What was held for the person waits aside, whoever starts it: only their own word lets it go.
+              const held = yield* heldForPerson(input.threadId)
               const blocked = input.recovering === undefined && held.length === 0 ? undefined : new Set([...given, ...held])
               // The coordinator's brief reads the project's records and its copies, and nothing of the session: it is written while
               // the agent starts, which takes longer, so the person's first words to it wait for neither twice.
@@ -2161,8 +2180,8 @@ export class Sessions extends Context.Service<
           const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${input.threadId}`
           if (thread === undefined) return yield* new NotFound({ kind: 'thread', id: input.threadId })
           let acceptedNow = false
-          // The person's word: what waits on it hears it as they send, not when a turn takes it up. Althar's own words, and what
-          // other tasks' leads and the coordinator pass on, are not the person's.
+          // The person's word: what waits on it hears it as they send, not when a turn takes it up. Althar's own words, what other
+          // tasks' leads and the coordinator pass on, and a socket's message are not the person's: a socket's goes on its own.
           const personSays = input.quiet !== true && (input.sender?.kind === 'window' || input.sender?.kind === 'paired_device')
           // What follows from it is owed with it (FollowUps.ts): a launch that stops before it is done leaves it to the next.
           let owed: Owed | undefined
@@ -2282,6 +2301,8 @@ export class Sessions extends Context.Service<
                   actorId: input.envelope.actorId,
                   commandId: input.envelope.commandId,
                 })
+                // The person's own word lets go of what was held for them: it goes with this, as theirs.
+                if (personSays) yield* releaseHeld(input.threadId, input.envelope.actorId)
                 acceptedNow = true
                 if (personSays) owed = yield* followUps.owe(thread.projectId, { _tag: 'PersonSaid', threadId: input.threadId, inputId })
                 return { inputId, sequence }
@@ -2450,7 +2471,6 @@ export class Sessions extends Context.Service<
           readonly origin?: 'news' | 'system'
         }
         readonly byPerson?: boolean
-        readonly bySocket?: boolean
         /** As `startLocked`'s. */
         readonly stopsSince?: number
         readonly handedOn?: boolean
@@ -2536,8 +2556,9 @@ export class Sessions extends Context.Service<
                   })
                 return yield* briefFor(thread, { kind: 'takeover', from })
               }).pipe(beforeTakingOver(connected))
-              // A socket's switch leaves aside what the person said that a turn took and gave back, as a start of its does.
-              const held = input.bySocket === true ? yield* heldForPerson(input.threadId) : []
+              // The person's switch lets go of what was held for them, for the new agent; anyone else's leaves it aside.
+              if (input.byPerson === true) yield* releaseHeld(input.threadId, input.message?.envelope.actorId ?? instance.personId)
+              const held = input.byPerson === true ? [] : yield* heldForPerson(input.threadId)
               const started = yield* activate(
                 connected,
                 {
@@ -3360,20 +3381,19 @@ export class Sessions extends Context.Service<
           return { last, retryable: ready && (last?.state === 'failed' || running === undefined || running.deliveryHeld === 'recovery') }
         })
 
-      const retriesLastFailedAlone = (threadId: string) =>
+      const retriesNothingOfTheirs = (threadId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [last] = yield* sql<{ id: string; state: string; requestedAt: string }>`
-            SELECT id, state, requested_at FROM turn_deliveries WHERE thread_id = ${threadId}
-            ORDER BY requested_at DESC, rowid DESC LIMIT 1`
+          const [last] = yield* sql<{ id: string; state: string }>`
+            SELECT id, state FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at DESC, rowid DESC LIMIT 1`
           if (last?.state !== 'failed') return false
-          // What the person said since, or waits to go beside it: none of its own inputs, nor news, nor one taken back.
-          const [since] = yield* sql<{ id: string }>`
-            SELECT i.id FROM user_inputs i WHERE i.thread_id = ${threadId} AND i.input_origin != 'news'
-              AND i.state NOT IN ('withdrawn', 'superseded') AND (i.accepted_at >= ${last.requestedAt} OR i.state = 'queued')
-              AND i.id NOT IN (SELECT user_input_id FROM turn_delivery_inputs WHERE delivery_id = ${last.id})
+          // What the person said, from their window or a paired device: in the turn that failed, or waiting, held or queued.
+          const [theirs] = yield* sql<{ id: string }>`
+            SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+            WHERE i.thread_id = ${threadId} AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')
+              AND (i.state = 'queued' OR i.id IN (SELECT user_input_id FROM turn_delivery_inputs WHERE delivery_id = ${last.id}))
             LIMIT 1`
-          return since === undefined
+          return theirs === undefined
         })
 
       /** What the thread's last start that failed was started on, as its notice says (sessionConnections.ts, `unstarted`). */
@@ -3394,18 +3414,23 @@ export class Sessions extends Context.Service<
           }
         })
 
-      const tryAgain = (threadId: string) =>
+      const tryAgain = (threadId: string, byPerson = false) =>
         Effect.gen(function* () {
           const retry = yield* retryOf(threadId)
           const { last, retryable } = retry
           if (!retryable) return false
+          // The person's own Try again lets go what was held for them, before anything starts; anyone else's leaves it aside.
+          if (byPerson) yield* releaseHeld(threadId, instance.personId)
+          const aside = byPerson
+            ? undefined
+            : yield* Effect.map(heldForPerson(threadId), (ids) => (ids.length === 0 ? undefined : new Set(ids)))
           if ('started' in retry && retry.started !== undefined) {
             yield* start({ threadId, ...retry.started })
             return true
           }
           const previous = threads.get(threadId)
           if (previous?.deliveryHeld === 'recovery') {
-            previous.blockedInputs = undefined
+            previous.blockedInputs = aside
             previous.deliveryHeld = null
             yield* Queue.offer(previous.wake, undefined)
             return true
@@ -3413,16 +3438,22 @@ export class Sessions extends Context.Service<
           // A lost idle session, including an error kept by an older version: start afresh from the thread's record.
           if (last?.state !== 'failed') return yield* startLast(threadId)
           const sql = yield* SqlClient.SqlClient
-          // Its input, including news, unless it waits already, as after a usage limit or a lost connection.
-          const said = yield* sql<{ id: string }>`
-            SELECT i.id FROM turn_delivery_inputs di JOIN user_inputs i ON i.id = di.user_input_id
+          // Its input, including news, unless it waits already, as after a usage limit or a lost connection. Tried again by
+          // anyone but the person, what they said in it is held for them, and goes only at their own word.
+          const said = yield* sql<{ id: string; theirs: number }>`
+            SELECT i.id, (a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')) AS theirs
+            FROM turn_delivery_inputs di JOIN user_inputs i ON i.id = di.user_input_id JOIN actors a ON a.id = i.author_actor_id
             WHERE di.delivery_id = ${last.id} AND i.state NOT IN ('queued', 'withdrawn')`
+          const holds = byPerson ? [] : said.filter((input) => input.theirs === 1).map((input) => input.id)
           yield* sql.withTransaction(
             Effect.forEach(
               said,
               (input) =>
                 Effect.gen(function* () {
-                  const revision = yield* change('user_inputs', input.id, { state: 'queued' })
+                  const revision = yield* change('user_inputs', input.id, {
+                    state: 'queued',
+                    ...(holds.includes(input.id) ? { heldForPerson: 1 } : {}),
+                  })
                   yield* fact({
                     projectId: last.projectId,
                     aggregateType: 'user_input',
@@ -3437,7 +3468,7 @@ export class Sessions extends Context.Service<
           )
           const running = threads.get(threadId)
           if (running !== undefined && !running.stopping) {
-            running.blockedInputs = undefined
+            running.blockedInputs = aside === undefined && holds.length === 0 ? undefined : new Set([...(aside ?? []), ...holds])
             running.deliveryHeld = null
             if (running.retryBrief !== undefined) running.brief = running.retryBrief
             yield* Queue.offer(running.wake, undefined)
@@ -3471,9 +3502,9 @@ export class Sessions extends Context.Service<
         recoverQueued,
         start: ({ waitsAside, ...input }) => run(waitsAside === true ? startAside(input) : start(input)),
         startLast: (threadId) => run(startLast(threadId)),
-        tryAgain: (threadId) => run(tryAgain(threadId)),
+        tryAgain: (threadId, byPerson) => run(tryAgain(threadId, byPerson)),
         retryable: (threadId) => run(Effect.map(retryOf(threadId), (retry) => retry.retryable)),
-        retriesLastFailedAlone: (threadId) => run(retriesLastFailedAlone(threadId)),
+        retriesNothingOfTheirs: (threadId) => run(retriesNothingOfTheirs(threadId)),
         accepting: inputBatches.accepting,
         placement: (threadId) => run(placement(threadId)),
         send: (input) => run(send(input)),

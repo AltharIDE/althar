@@ -275,7 +275,7 @@ export const queriesKit = Effect.gen(function* () {
           -- The model the item's turn ran on, as its delivery recorded it; a session's own is what it is on now,
           -- so an earlier round would take the name of the model it moved to. Else the session's, as before.
           COALESCE(d.model, s.model) AS model,
-          u.state AS input_state, u.disposition, u.dictated, i.created_at,
+          u.state AS input_state, u.held_for_person AS input_held, u.disposition, u.dictated, i.created_at,
           EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries td ON td.id = di.delivery_id
             WHERE di.user_input_id = u.id AND td.state IN ('pending', 'delivered')) AS input_claimed,
           -- Queued, and the thread's last start since it was written failed, with no session since, live or not, and

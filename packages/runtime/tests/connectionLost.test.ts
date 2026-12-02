@@ -278,13 +278,13 @@ describe('a coordinator turn whose connection is lost', () => {
       assert.isTrue((yield* (yield* Queries).coordinator(project.projectId)).retryable)
       // Back, Try again sends it again, to the same session, and it is answered.
       state.down = undefined
-      assert.isTrue(yield* sessions.tryAgain(threadId))
+      assert.isTrue(yield* sessions.tryAgain(threadId, true))
       const turns = yield* until(turnsOf(threadId), (all) => all[1]?.state === 'completed')
       assert.include(turns[1]?.prompt ?? '', body)
       const kept = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${threadId}`
       assert.lengthOf(kept, 1)
       // Its last turn answered, there is nothing to try again.
-      assert.isFalse(yield* sessions.tryAgain(threadId))
+      assert.isFalse(yield* sessions.tryAgain(threadId, true))
     }).pipe(Effect.provide(layer))
   })
 })
@@ -330,7 +330,7 @@ describe('a lead’s turn after its plan whose connection is lost', () => {
       assert.isTrue(snapshot.retryable)
       // What the person said is kept for it, and Try again sends it again, in the same session.
       const count = ended.length
-      assert.isTrue(yield* sessions.tryAgain(task.threadId))
+      assert.isTrue(yield* sessions.tryAgain(task.threadId, true))
       const retried = yield* until(turnsOf(task.threadId), (all) => all[count]?.state === 'completed')
       assert.include(retried[count]?.prompt ?? '', scenarios.slow)
       const kept = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${task.threadId}`

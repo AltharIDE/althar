@@ -898,6 +898,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const lost = errorClass === 'session_lost'
       // Out of usage, or its service out of reach (ADR-060): nothing more goes to it until what carries the work on says so.
       const held = errorClass === 'usage_limit' || (!compacting && errorClass === 'transient')
+      // Its service out of reach, what the person said in it waits for their own word (decisions: foundations, "A socket's
+      // message past what the person said and was held"). A usage limit's wait is the account's, which its reset ends.
+      const heldTheirs = !compacting && errorClass === 'transient' ? inputs.filter(personsWord).map((input) => input.id) : []
       const state = prevented
         ? 'interrupted'
         : errorClass !== undefined
@@ -957,8 +960,12 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           // agent that carries on; Althar's own prompts are given again by what carries the work on.
           const back = prevented || refused ? inputs : lost ? inputs.filter((input) => input.body !== COMPACT) : held ? inputs : []
           for (const input of back) {
-            // A note goes back to being one: it still starts no turn of its own.
-            const inputRevision = yield* change('user_inputs', input.id, { state: input.state === 'noted' ? 'noted' : 'queued' })
+            // A note goes back to being one: it still starts no turn of its own. What the person said, out of reach, is held for
+            // them, on the input: only their own word lets it go, whatever else starts or resumes the thread meanwhile.
+            const inputRevision = yield* change('user_inputs', input.id, {
+              state: input.state === 'noted' ? 'noted' : 'queued',
+              ...(heldTheirs.includes(input.id) ? { heldForPerson: 1 } : {}),
+            })
             yield* fact({
               projectId: thread.projectId,
               aggregateType: 'user_input',
@@ -970,6 +977,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           }
         }),
       )
+      // What the person said waits aside from here, as it does for any session the thread starts later.
+      if (heldTheirs.length > 0) running.blockedInputs = new Set([...(running.blockedInputs ?? []), ...heldTheirs])
       // A brief the agent never read goes with the next turn: refused, or out of usage before it began.
       // A compaction left the brief where it was.
       // So does the time it was told first, after a gap: its turn has ended since, so it isn't owed it by the gap any more.
@@ -1215,25 +1224,18 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           running.deliveryHeld = null
         }
         if (running.deliveryHeld === 'transient') {
-          const waiting = yield* run(
+          // New words let the hold go. What the person said in the turn held waits aside all the same (`held_for_person`): a
+          // socket's message goes on its own, and only the person's own word, which lets theirs go as it comes, sends it.
+          const fresh = yield* run(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
-              return yield* sql<{ id: string; author: string; senderKind: string; held: number }>`
-                  SELECT i.id, a.kind AS author, i.sender_kind,
-                    EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.user_input_id = i.id
-                      AND di.delivery_id = ${running.heldTurn ?? ''}) AS held
-                  FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-                  WHERE i.thread_id = ${thread.threadId} AND i.state = 'queued'`
+              return (yield* sql<{ id: string }>`SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+                  WHERE i.thread_id = ${thread.threadId} AND i.state = 'queued' AND a.kind = 'person' AND i.held_for_person = 0
+                    AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.user_input_id = i.id
+                      AND di.delivery_id = ${running.heldTurn ?? ''})`).some((input) => !running.blockedInputs?.has(input.id))
             }),
-          ).pipe(Effect.map((rows) => rows.filter((input) => !running.blockedInputs?.has(input.id))))
-          const fresh = waiting.filter((input) => input.author === 'person' && input.held === 0)
-          if (fresh.length === 0) return
-          // New words let the hold go, but only the person's own let what they said go with them, as theirs. A socket's message
-          // goes on its own: what the person said waits for their next word or their Try again, as it was.
-          if (!fresh.some(personsWord)) {
-            const theirs = waiting.filter(personsWord).map((input) => input.id)
-            if (theirs.length > 0) running.blockedInputs = new Set([...(running.blockedInputs ?? []), ...theirs])
-          }
+          )
+          if (!fresh) return
           running.deliveryHeld = null
         }
         if (running.deliveryHeld === 'usage_limit') {

@@ -51,8 +51,6 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
             ...(model === undefined ? {} : { model }),
             ...(effort === undefined ? {} : { effort }),
             waitsAside: true,
-            // A socket's start gives none of the person's word: what they said that a turn gave back waits for it.
-            ...(identity.role === 'socket' ? { bySocket: true } : {}),
           }),
         ),
       // Interrupted by the person, a conflict its lead was resolving is theirs (ADR-030): handed over first, so the turn's end doesn't ask the lead again.
@@ -73,10 +71,12 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
       TryAgain: ({ threadId }) =>
         api(
           Effect.gen(function* () {
-            // What goes again counts as the person's word: a socket tries again only the latest turn, which failed, with nothing said since.
-            if (identity.role === 'socket' && !(yield* sessions.retriesLastFailedAlone(threadId)))
+            // What goes again at a press counts as the person's word: a socket tries again only a failed turn with none of theirs
+            // in it or waiting. Only the person's own Try again lets go what was held for them.
+            if (identity.role === 'socket' && !(yield* sessions.retriesNothingOfTheirs(threadId)))
               return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
-            if (!(yield* sessions.tryAgain(threadId))) return yield* new RetryRefused()
+            if (!(yield* sessions.tryAgain(threadId, sender.kind === 'window' || sender.kind === 'paired_device')))
+              return yield* new RetryRefused()
           }),
         ),
       CompactContext: ({ commandId, threadId }) =>

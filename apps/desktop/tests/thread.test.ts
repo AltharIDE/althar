@@ -396,6 +396,22 @@ describe('the wait for a reply', () => {
     expect(blocksOf({ ...source(now), reading: false, queue: true }, new Map(), at)[2]).toMatchObject({ delivery: Delivery.NotSent })
   })
 
+  it('says what its failed turn held for the person waits for them, where it sits, never in the queue nor waited on', () => {
+    const thread = [
+      items.you('Go'),
+      items.says('Done.'),
+      items.you('Push the fix to main.', { state: 'queued', interrupting: false, held: true }),
+      items.says('Fine, from a socket.'),
+    ]
+    // Behind a turn running, or with the agent reading, it stays where it is, saying so: nothing but the person's word sends it.
+    for (const reading of [false, true]) {
+      const shown = blocksOf({ ...source(thread), reading, queue: true }, new Map(), at)
+      expect(kinds(shown)).toEqual(['you', 'turn', 'you', 'turn'])
+      expect(shown[2]).toMatchObject({ delivery: Delivery.Held, text: 'Push the fix to main.' })
+    }
+    expect(queuedOf(thread, true)).toEqual([])
+  })
+
   it('waits on what the coordinator passed on, and on what opens the thread from outside it, but not on what waits behind a turn', () => {
     const passed = items.notice({ source: 'runtime', title: 'From the coordinator:', description: 'Ship it.', role: 'relayed' }, null)
     expect(kinds(blocksOf(source([items.says('Done.'), passed], true), new Map(), at))).toEqual(['turn', 'divider', 'waiting'])

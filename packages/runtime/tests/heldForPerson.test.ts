@@ -1,0 +1,174 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { ProjectId } from '@althar/domain'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { Coordinator } from '../src/Coordinator'
+import { Instance } from '../src/Instance'
+import { Plans } from '../src/Plans'
+import { Sessions } from '../src/Sessions'
+import * as Runtime from '../src/Runtime'
+import { commandId, privateSocketClient, served } from './socket'
+import { callTool, runtime, task, turns, until } from './support'
+
+/*
+ * What the person said, held for them as its turn failed with its agent's service out of reach, kept on the input
+ * (`held_for_person`): whatever a socket on the home's private socket does next, or a restart, starts nothing that sends
+ * it as theirs. Only their own word does: here, their next message.
+ */
+
+const SAID = 'Push the fix to main.'
+
+const over = (row: { readonly state: string }) => row.state !== 'pending' && row.state !== 'delivered'
+
+const say = (threadId: string, body: string) =>
+  Effect.gen(function* () {
+    const sessions = yield* Sessions
+    return yield* sessions.send({
+      envelope: yield* Runtime.envelope('thread.send', { threadId, body }),
+      threadId,
+      body,
+      sender: { kind: 'window' },
+    })
+  })
+
+/** A task whose lead's turn on what the person said failed as its service was out of reach: that message, held for them. */
+const heldOn = (service: { down: 'offline' | undefined }) =>
+  Effect.gen(function* () {
+    const sessions = yield* Sessions
+    const { project, task: created } = yield* task()
+    const { threadId } = created
+    yield* sessions.start({ threadId, agentId: 'codex' })
+    yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+    service.down = 'offline'
+    const asked = yield* say(threadId, SAID)
+    yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+    service.down = undefined
+    return { projectId: project.projectId as ProjectId, taskId: created.taskId, threadId, inputId: asked.inputId }
+  })
+
+/** The turns that took an input, oldest first, with their origin and what they asked. */
+const tookIt = (inputId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ origin: string; state: string; prompt: string }>`
+      SELECT d.origin, d.state, d.prompt FROM turn_deliveries d JOIN turn_delivery_inputs di ON di.delivery_id = d.id
+      WHERE di.user_input_id = ${inputId} ORDER BY d.requested_at, d.rowid`,
+  )
+
+/**
+ * Once a socket's message has gone, alone: what the person said is still held, taken by no turn but the one that failed;
+ * then their own message sends it, as theirs.
+ */
+const stillTheirs = (threadId: string, inputId: string, client: Effect.Success<typeof privateSocketClient>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* client.Send({ commandId: commandId(), threadId, body: 'How is it going?', disposition: 'after_current' })
+    yield* until(
+      sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId} AND prompt LIKE ${'%How is it going?%'}`,
+      (rows) => rows.length > 0 && rows.every(over),
+    )
+    assert.deepStrictEqual(
+      (yield* tookIt(inputId)).map((turn) => turn.state),
+      ['failed'],
+    )
+    const [held] = yield* sql<{
+      state: string
+      heldForPerson: number
+    }>`SELECT state, held_for_person FROM user_inputs WHERE id = ${inputId}`
+    assert.deepStrictEqual(held, { state: 'queued', heldForPerson: 1 })
+    // Its thread says so, read from the socket as from the window: it waits for the person.
+    const shown = (yield* client.GetThread({ threadId })).items.find((item) => item.kind === 'user_message' && item.content.text === SAID)
+    assert.deepInclude(shown?.kind === 'user_message' ? shown.input : null, { state: 'queued', held: true })
+    yield* say(threadId, 'Keep it small.')
+    const taken = yield* until(tookIt(inputId), (rows) => rows.length === 2 && rows.every(over))
+    assert.strictEqual(taken[1]?.origin, 'person')
+    assert.include(taken[1]?.prompt ?? '', 'Keep it small.')
+  })
+
+describe('What the person said, held for them, against what a socket does next', () => {
+  for (const how of ['goal', 'resume', 'start plan', 'coordinator'] as const) {
+    it.live(`waits for their own word: a socket’s ${how}`, () => {
+      const service: { down: 'offline' | undefined } = { down: undefined }
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* privateSocketClient
+          const instance = yield* Instance
+          const held = yield* heldOn(service)
+          const { threadId, taskId, projectId } = held
+          if (how === 'goal') {
+            yield* client.StopSession({ commandId: commandId(), threadId })
+            yield* client.SetThreadGoal({ commandId: commandId(), threadId, control: { action: 'set', objective: 'Tidy the docs.' } })
+          } else if (how === 'resume') {
+            // A plan's run stopped and carried on again from a socket.
+            const plans = yield* Plans
+            yield* client.StopSession({ commandId: commandId(), threadId })
+            const planId = yield* plans.propose({
+              projectId,
+              taskId,
+              steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+              reason: null,
+              actorId: instance.personId,
+            })
+            yield* plans.start(planId, instance.personId)
+            yield* until(
+              Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${taskId}`),
+              (rows) => rows[0]?.state === 'running',
+            )
+            yield* client.StopTask({ commandId: commandId(), taskId })
+            yield* until(
+              Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${taskId}`),
+              (rows) => rows[0]?.state === 'suspended',
+            )
+            yield* client.ResumeTask({ commandId: commandId(), taskId })
+          } else if (how === 'start plan') {
+            const plans = yield* Plans
+            yield* client.StopSession({ commandId: commandId(), threadId })
+            const planId = yield* plans.propose({
+              projectId,
+              taskId,
+              steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+              reason: null,
+              actorId: instance.personId,
+            })
+            yield* client.StartPlan({ commandId: commandId(), planId })
+          } else {
+            // The coordinator passing something on to the task's lead, as a socket's message to it may ask: its lead starts.
+            yield* client.StopSession({ commandId: commandId(), threadId })
+            const coordinatorThread = yield* (yield* Coordinator).thread(projectId)
+            const said = yield* callTool(
+              { role: 'coordinator', projectId, threadId: coordinatorThread, sessionId: 'coordinator-session', taskId: null },
+              'message_lead',
+              { task: taskId, message: 'The person asked to check the docs.' },
+            )
+            assert.include(said, 'Passed on')
+          }
+          yield* stillTheirs(threadId, held.inputId, client)
+        }),
+      ).pipe(Effect.provide(served(runtime(':memory:', { connection: () => service.down }))))
+    })
+  }
+
+  it.live('waits for their own word after a restart, whatever a socket starts then', () => {
+    const service: { down: 'offline' | undefined } = { down: undefined }
+    const database = join(mkdtempSync(join(tmpdir(), 'althar-held-')), 'profile.sqlite')
+    return Effect.gen(function* () {
+      const held = yield* heldOn(service).pipe(Effect.provide(runtime(database, { connection: () => service.down })))
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* privateSocketClient
+          yield* client.SetThreadGoal({
+            commandId: commandId(),
+            threadId: held.threadId,
+            control: { action: 'set', objective: 'Tidy the docs.' },
+          })
+          yield* stillTheirs(held.threadId, held.inputId, client)
+        }),
+      ).pipe(Effect.provide(served(runtime(database, { connection: () => service.down }))))
+    })
+  })
+})

@@ -574,8 +574,6 @@ export class Coordinator extends Context.Service<
                 agentId: pick.agentId,
                 ...(pick.model === null ? {} : { model: pick.model }),
                 ...(pick.effort === null ? {} : { effort: pick.effort }),
-                // Started by a socket's message, it leaves aside what the person said that a turn gave back, for their word.
-                ...(input.sender?.kind === 'socket' ? { bySocket: true } : {}),
               })
               // One started meanwhile, as a fresh session taking the conversation over does: what was said waits for it.
               .pipe(Effect.catchTag('SessionRunning', () => Effect.void))
@@ -2382,7 +2380,7 @@ export class Coordinator extends Context.Service<
           return `Offered ${task.slug} a review by ${named(step)}: a line in your thread with Add and No thanks. Nothing is added until the person adds it.`
         })
 
-      /** Tries a task lead's last turn again where it failed, as its Try again does: what was said in it goes again. */
+      /** Tries a task lead's last turn again where it failed, as its Try again does: what was said in it goes again, but the person's words. */
       const tryAgain = (access: ToolAccess, asked: typeof OnTask.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, asked.task)
@@ -3740,7 +3738,7 @@ export class Coordinator extends Context.Service<
           name: 'try_again',
           roles: POOL,
           description:
-            "Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went. Nothing where its last turn didn't fail.",
+            "Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went, but for what the person said, which waits for their own Try again or message. Nothing where its last turn didn't fail.",
           input: {
             type: 'object',
             properties: {

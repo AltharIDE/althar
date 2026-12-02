@@ -133,6 +133,8 @@ export interface ItemRow {
   readonly inputClaimed?: number
   /** A queued message no agent is on its way to read: its thread's last start since it was written failed, none since. */
   readonly inputUnsent?: number
+  /** A queued message of the person's held for them, as its turn failed: it waits for their own word (`held_for_person`). */
+  readonly inputHeld?: number
   readonly disposition: string | null
   /** For a message the person said: some of it was dictated. */
   readonly dictated?: number | null
@@ -215,6 +217,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
                 interrupting: row.disposition === 'interrupt_and_continue',
                 ...(row.inputClaimed === 1 ? { claimed: true } : {}),
                 ...(row.inputUnsent === 1 ? { unsent: true } : {}),
+                ...(row.inputState === 'queued' && row.inputHeld === 1 ? { held: true } : {}),
                 ...(row.dictated === 1 ? { dictated: true } : {}),
               },
       }

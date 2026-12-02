@@ -774,8 +774,10 @@ export function ThreadBlocks({
             at={block.at}
             delivery={block.delivery}
             {...(onUndoFrom === undefined || !undoable?.includes(block.id) ? {} : { onUndo: () => onUndoFrom(block.id) })}
-            // Not sent: trying the thread again starts its agent to read it.
-            {...(block.delivery !== Delivery.NotSent || onTryAgain === undefined ? {} : { onSendAgain: onTryAgain })}
+            // Not sent: trying the thread again starts its agent to read it. Held for the person: their Try again sends it.
+            {...((block.delivery !== Delivery.NotSent && block.delivery !== Delivery.Held) || onTryAgain === undefined
+              ? {}
+              : { onSendAgain: onTryAgain })}
             {...(queued === undefined ? {} : { text: { queued } })}
             // The images sent with it, each opening full size with the others; then its files and folders, a chip each.
             {...(block.pictures.length + block.files.length === 0

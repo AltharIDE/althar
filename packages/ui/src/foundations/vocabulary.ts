@@ -419,6 +419,8 @@ export enum Delivery {
   Interrupting = 'interrupting',
   /** No agent is on its way to read it: the one started for it couldn't start. It waits for you to send it again. */
   NotSent = 'not-sent',
+  /** Its turn failed with the agent's service out of reach: it goes only when you try again, or say something more. */
+  Held = 'held',
 }
 
 /** How far a permission reaches when you allow it always. */

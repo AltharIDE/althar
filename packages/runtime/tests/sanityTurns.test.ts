@@ -310,7 +310,7 @@ describe('the coordinator’s news', () => {
       assert.include(failed[1]?.prompt ?? '', 'Pull request #42: Merged.')
       // Back, the person presses Try again: the coordinator still hasn't heard that #42 merged.
       state.down = undefined
-      assert.isTrue(yield* sessions.tryAgain(threadId))
+      assert.isTrue(yield* sessions.tryAgain(threadId, true))
       const again = yield* until(turns(threadId), (rows) => rows.length >= 3 && rows.every(over))
       assert.strictEqual(again[2]?.state, 'completed')
       assert.include(again[2]?.prompt ?? '', 'What changed?')

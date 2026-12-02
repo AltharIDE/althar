@@ -7062,7 +7062,7 @@ Authenticated API fallback for operations without a dedicated tool. A REST call 
 
 ### try_again
 
-Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went. Nothing where its last turn didn't fail.
+Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went, but for what the person said, which waits for their own Try again or message. Nothing where its last turn didn't fail.
 
 ```json
 {

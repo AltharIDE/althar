@@ -1955,6 +1955,7 @@ CREATE TABLE user_inputs (
   sender_kind TEXT NOT NULL DEFAULT 'internal' CHECK (sender_kind IN ('window', 'paired_device', 'socket', 'internal')),
   sender_device_id TEXT,
   input_origin TEXT NOT NULL DEFAULT 'system' CHECK (input_origin IN ('news', 'system')),
+  held_for_person INTEGER NOT NULL DEFAULT 0 CHECK (held_for_person IN (0, 1)),
   UNIQUE (thread_id, sequence),
   CHECK ((state = 'superseded') = (superseded_by_input_id IS NOT NULL)),
   FOREIGN KEY (thread_id, project_id) REFERENCES threads (id, project_id),

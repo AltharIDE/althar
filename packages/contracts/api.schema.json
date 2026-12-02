@@ -25516,6 +25516,16 @@
                     }
                   ]
                 },
+                "held": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "interrupting": {
                   "type": "boolean"
                 },

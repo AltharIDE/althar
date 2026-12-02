@@ -94,10 +94,8 @@ export const modelsHandlers = ({
               ...(model === undefined ? {} : { model }),
               ...(effort === undefined ? {} : { effort }),
               ...(message === undefined ? {} : { message }),
-              // The person's switch: its first turn goes on at once (ADR-037). A socket's gives none of their word: what they
-              // said that a turn gave back waits for it.
+              // The person's switch: its first turn goes on at once (ADR-037).
               byPerson: sender.kind === 'window' || sender.kind === 'paired_device',
-              ...(sender.kind === 'socket' ? { bySocket: true } : {}),
             })
             // Links in what the person said unfurl on their message, as when it is sent on its own.
             if (message !== undefined) yield* Effect.forkDetach(issues.unfurlInput(message.envelope.commandId))
