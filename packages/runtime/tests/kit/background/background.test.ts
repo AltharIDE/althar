@@ -256,6 +256,58 @@ describe('background work by name', () => {
     }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
   )
 
+  it.effect('holds a loop whose first round comes before it listens, from what grows the record during that round', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      const feed = yield* Queue.sliding<void>(1)
+      let rounds = 0
+      yield* background.run('Reading', (loop) =>
+        Effect.gen(function* () {
+          yield* loop.claim(feed)
+          let first = true
+          yield* Effect.forever(
+            Effect.gen(function* () {
+              if (!first) yield* loop.listen(feed)
+              first = false
+              // The record grows while it reads, as a commit beside it does.
+              yield* loop.round(Effect.sync(() => (rounds += 1) === 1 && Queue.offerUnsafe(feed, undefined)))
+            }),
+          )
+        }),
+      )
+      yield* settle()
+      assert.strictEqual(rounds, 2)
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
+  it.effect('is settled while it waits out a back-off, though the record grows meanwhile, and goes on once a tick ends it', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      const feed = yield* Queue.sliding<void>(1)
+      let rounds = 0
+      yield* background.run('Backing off', (loop) =>
+        Effect.forever(
+          Effect.andThen(
+            loop.listen(feed),
+            loop
+              .round(Effect.suspend(() => ((rounds += 1) === 1 ? Effect.fail('unreadable') : Effect.void)))
+              .pipe(Effect.catch(() => loop.rest(Duration.hours(1)))),
+          ),
+        ),
+      )
+      yield* Queue.offer(feed, undefined)
+      yield* settle()
+      assert.strictEqual(rounds, 1)
+      // It grows while the loop waits out its back-off: nothing is under way until it is over.
+      yield* Queue.offer(feed, undefined)
+      const settled = yield* Effect.forkChild(settle())
+      yield* turns
+      assert.isDefined(settled.pollUnsafe(), 'settled while it rests')
+      yield* tick('Backing off')
+      assert.strictEqual(rounds, 2)
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
   it.effect('handles each event it hears in a round of its own, in order, from the moment it is offered', () =>
     Effect.gen(function* () {
       const background = yield* Background

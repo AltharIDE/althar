@@ -1386,6 +1386,8 @@ export class Automations extends Context.Service<
 
       const clock = (loop: Loop) =>
         Effect.gen(function* () {
+          // It looks first, then waits: what wakes it meanwhile is its work already.
+          yield* loop.claim(wake)
           yield* loop.round(recover)
           for (;;) {
             const next = yield* loop.round(Effect.tap(look, () => watch))

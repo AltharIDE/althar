@@ -226,6 +226,8 @@ export class Nudges extends Context.Service<
       yield* (yield* Background).run('Nudges.read', (loop) =>
         Effect.gen(function* () {
           const grown = yield* ledger.listen
+          // Its first read comes before it listens: what grows the record meanwhile is its work already.
+          yield* loop.claim(grown)
           let seen: ReadonlyMap<string, unknown> | undefined
           // Where the record stood as it was last read: none before the first read, or after one that couldn't be.
           let cursor: number | undefined
