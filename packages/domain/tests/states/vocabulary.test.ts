@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Predicate, Schema } from 'effect'
 
-import * as Vocabulary from '../src/vocabulary'
+import * as Vocabulary from '../../src/states/vocabulary'
 
 const vocabularies = Object.entries(Vocabulary).flatMap(([name, value]) =>
   Schema.isSchema(value) && 'literals' in value && Array.isArray(value.literals)

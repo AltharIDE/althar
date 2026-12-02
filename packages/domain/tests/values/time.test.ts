@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { now, Timestamp } from '../src/time'
+import { now, Timestamp } from '../../src/values/time'
 
 describe('time', () => {
   it.effect('is read from the Effect clock, in UTC with milliseconds', () =>

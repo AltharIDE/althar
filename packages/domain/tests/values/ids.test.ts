@@ -2,8 +2,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { Ids, newId, TaskId, RunId } from '../src/ids'
-import { WebCrypto } from './crypto'
+import { Ids, newId, TaskId, RunId } from '../../src/values/ids'
+import { WebCrypto } from '../crypto'
 
 describe('ids', () => {
   it.effect('are a prefix, an underscore and 32 hex digits', () =>

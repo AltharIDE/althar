@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 
-import { ActorId, CommandId, DeviceId } from './ids'
-import { Timestamp } from './time'
+import { ActorId, CommandId, DeviceId } from '../values/ids'
+import { Timestamp } from '../values/time'
 
 /**
  * A request to change authoritative state (docs/architecture/02). The command

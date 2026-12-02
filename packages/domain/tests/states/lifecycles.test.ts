@@ -15,8 +15,8 @@ import {
   runLifecycle,
   taskLifecycle,
   transition,
-} from '../src/lifecycles'
-import { AttentionState, IssueChangeState, RunState, TaskState } from '../src/vocabulary'
+} from '../../src/states/lifecycles'
+import { AttentionState, IssueChangeState, RunState, TaskState } from '../../src/states/vocabulary'
 
 const lifecycles = [
   { lifecycle: nodeAttemptLifecycle as Lifecycle<string>, states: NodeAttemptState.literals as ReadonlyArray<string> },
