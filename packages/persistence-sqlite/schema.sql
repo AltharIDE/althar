@@ -1504,6 +1504,8 @@ CREATE TABLE sandbox_places (
   path TEXT NOT NULL,
   process_id TEXT NOT NULL REFERENCES processes(id) ON DELETE CASCADE,
   shape TEXT NOT NULL CHECK (shape IN ('file', 'folder')),
+  missing INTEGER NOT NULL CHECK (missing IN (0, 1)),
+  seen TEXT CHECK (seen IS NULL OR missing = 1),
   PRIMARY KEY (path, process_id)
 ) STRICT;
 

@@ -202,6 +202,51 @@ describe('a program that is still arriving', () => {
   })
 })
 
+describe.skipIf(process.platform !== 'linux')('a launch looked again after, its program still arriving', () => {
+  it.live("is settled before the next launch, so the next one's end sweeps the places both recorded", () => {
+    let looked = 0
+    // A real process, whose launches each record where its sandbox may leave a placeholder (sandboxLeftovers.ts).
+    const arriving = changed((entry) =>
+      entry.definition.id !== 'process-sandboxed'
+        ? entry
+        : {
+            ...entry,
+            definition: {
+              ...entry.definition,
+              program: () => {
+                looked += 1
+                return looked <= 1 ? 'Its own program for this computer is missing.' : undefined
+              },
+            },
+          },
+    )
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* task()
+      const sessionId = yield* sessions.start({ threadId: created.threadId, agentId: 'process-sandboxed' })
+      const launches = yield* sql<{ id: string; state: string }>`
+        SELECT id, state FROM processes WHERE provider_session_id = ${sessionId} AND purpose = 'agent' ORDER BY launched_at, rowid`
+      assert.deepStrictEqual(
+        launches.map((launch) => launch.state),
+        ['unknown', 'running'],
+      )
+      const recorded = yield* sql<{ processId: string }>`SELECT DISTINCT process_id FROM sandbox_places`
+      assert.sameMembers(
+        recorded.map((row) => row.processId),
+        launches.map((launch) => launch.id),
+      )
+      yield* sessions.stop(created.threadId)
+      // None held by the first launch for ever: its places go with the second's.
+      yield* until(sql`SELECT path FROM sandbox_places`, (rows) => rows.length === 0)
+    }).pipe(
+      Effect.provide(
+        runtime(':memory:', {}, { agents: arriving, programWait: { every: Duration.millis(10), within: Duration.seconds(5) } }),
+      ),
+    )
+  })
+})
+
 describe('a program another start is bringing', () => {
   it.live('is looked for as a launch now would be, so the start goes on as soon as it is kept', () => {
     const folder = mkdtempSync(join(tmpdir(), 'althar-agents-'))
