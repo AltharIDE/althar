@@ -139,8 +139,6 @@ const MADE: ReadonlyArray<readonly [reason: string, message: string, code: SentC
   ['NotFound', 'This picture isn’t kept here.', { _tag: 'NotFound', what: 'picture' }],
   ['NotFound', 'This workspace snapshot is unavailable.', { _tag: 'NotFound', what: 'snapshot' }],
   ['NotFound', 'This worker preview connection is unavailable.', { _tag: 'NotFound', what: 'preview' }],
-  // A file a worker couldn't give, in the worker's words.
-  ['NotFound', 'The worker couldn’t read src/a.ts.', { _tag: 'WorkerRefused', why: 'file_unread' }],
   [
     'WorkerUnavailable',
     'Finish downloading an earlier workspace snapshot first.',
@@ -281,6 +279,10 @@ describe('a refusal', () => {
     // A command whose outcome a home before codes couldn't confirm is unknown, never refused: the person mustn't send it again.
     assert.isTrue(refusedAs(before('CommandOutcomeUnknown', 'Althar stopped.'), 'CommandRefused', 'outcome_unknown'))
     assert.isTrue(refusedAs(before('CommandUnavailable', 'Althar could not record it.'), 'CommandRefused', 'unrecorded'))
+    // Not found in words of no code's, as a canvas removed or a file a worker couldn't give in its own words, is not found:
+    // a draft on a removed canvas is on an earlier version (canvases/draftVersions.ts).
+    assert.isTrue(refusedAs(before('NotFound', 'Canvas was removed'), 'NotFound'))
+    assert.isTrue(refusedAs(before('NotFound', 'The worker couldn’t read src/a.ts.'), 'NotFound'))
   })
 
   it('said in words before codes is decided as its code, never with another why', () => {

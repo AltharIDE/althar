@@ -71,7 +71,8 @@ const BEFORE: Readonly<Record<string, Before>> = {
   WorkerNotAdded: { names: ['WorkerRefused'], why: 'not_added' },
   WorkerNotChanged: { names: ['WorkerRefused'], why: 'not_changed' },
   // What a home's workers and windows elsewhere asked for that isn't there; else a file a worker couldn't give, in its words.
-  NotFound: { names: ['NotFound'], otherwise: { name: 'WorkerRefused', why: 'file_unread' } },
+  // A file a worker couldn't give was sent as not found, in the worker's own words, which tell it from no other.
+  NotFound: { names: ['NotFound'] },
   // The agents' catalog's words for an agent it blocks are its own.
   AcpConnectionRefused: { names: ['AgentConnectionRefused'], otherwise: { name: 'AgentConnectionRefused', why: 'blocked' } },
   // A preset, a goal, or where a task runs: by its words alone.
