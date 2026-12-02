@@ -1,21 +1,15 @@
+import { type AppIcon, shownIcon } from './appIcons'
 import { readPreferences, writePreference } from './preferences'
 
 /*
  * The icon the person gave Althar, kept in the profile's desktop.json
- * (preferences.ts). Each icon is a picture in resources/icons; cobalt is the
- * one Althar starts with, and what any unreadable choice falls back to.
+ * (preferences.ts). What can be chosen, and until when, is appIcons.ts.
  */
 
-export const APP_ICONS = ['cobalt', 'cobalt-dark', 'paper', 'ink', 'solid', 'solid-dark'] as const
-export type AppIcon = (typeof APP_ICONS)[number]
-export const DEFAULT_APP_ICON: AppIcon = 'cobalt'
-
-export const isAppIcon = (value: unknown): value is AppIcon =>
-  typeof value === 'string' && (APP_ICONS as ReadonlyArray<string>).includes(value)
-
-export const readAppIcon = async (profile: string): Promise<AppIcon> => {
+/** The icon kept, or Cobalt where what is kept isn't an icon, or is a season's that is over. */
+export const readAppIcon = async (profile: string, now: Date = new Date()): Promise<AppIcon> => {
   const { icon } = await readPreferences(profile)
-  return isAppIcon(icon) ? icon : DEFAULT_APP_ICON
+  return shownIcon(icon, now)
 }
 
 /** Keeps the icon, and whatever else the file holds. */

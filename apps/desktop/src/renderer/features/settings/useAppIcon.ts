@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 
 import { usePress } from '../../data/press'
 import { useServices } from '../../data/services'
-import { type AppIcon, isAppIcon } from '../../shared/appIcons'
+import { shownIcon } from '../../../main/appIcons'
+import type { AppIcon } from '../../shared/appIcons'
 
 /*
  * The app's icon, as Settings shows and changes it. A new choice shows at
  * once. If the main process can't keep it, and it is still the latest, the
  * last icon that was kept comes back and the view says so; a choice already
- * replaced fails quietly. Where there is no Dock, there is no icon to choose.
+ * replaced fails quietly. Where there is no Dock, there is no icon to choose;
+ * one it doesn't know, or a season's that is over, shows as Cobalt.
  */
 
 export interface AppIconModel {
@@ -35,7 +37,7 @@ export const useAppIcon = (): AppIconModel => {
       setIcon(next)
     }
     void host.appIcon().then(
-      (answer) => answer !== null && read(isAppIcon(answer) ? answer : 'cobalt'),
+      (answer) => answer !== null && read(shownIcon(answer)),
       () => read('cobalt'),
     )
     return () => {

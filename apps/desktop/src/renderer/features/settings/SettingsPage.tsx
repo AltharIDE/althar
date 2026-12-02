@@ -729,7 +729,8 @@ function NotificationsSection() {
 /** Where Althar shows while the person is in another app, as the screen would look; and the app's icon, in a Dock, where there is one. */
 function AppearanceSection({ appIcon, edge }: Looks) {
   const glance = shownGlance(useEdgeGlance())
-  const icon = appIcons.find((one) => one.value === appIcon.icon)
+  const offered = appIcons()
+  const icon = offered.find((one) => one.value === appIcon.icon)
   const { spot } = edge
   const words = spot === null ? null : edgeWords(spot)
   const { preferences, set, failed } = usePreferences()
@@ -822,7 +823,7 @@ function AppearanceSection({ appIcon, edge }: Looks) {
                 <Choices
                   label={text.icon}
                   layout="tiles"
-                  options={appIcons.map((one) => ({ value: one.value, title: one.title, picture: <img src={one.picture} alt="" /> }))}
+                  options={offered.map((one) => ({ value: one.value, title: one.title, picture: <img src={one.picture} alt="" /> }))}
                   value={appIcon.icon}
                   onChange={appIcon.choose}
                 />
