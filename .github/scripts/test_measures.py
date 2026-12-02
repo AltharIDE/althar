@@ -144,7 +144,7 @@ FAKE = {
     'packages/runtime/src/briefs.ts': "const settling = `The review found:\\n\\n${found}\\n\\nSettle each: fix what holds.`",
     'packages/provider-adapters/src/refusals.ts': "// What the person declined, said back.\nconst said = `The person declined ${title}. Carry on without it.`",
     # Three reads of those words, by a regex and two searches; a marker, the test's own words and a string it says don't count.
-    'packages/provider-adapters/src/testing/FakeAgent.ts': "\n".join([
+    'packages/provider-adapters/src/testing/fakeAgent.ts': "\n".join([
         "if (text.includes('Settle each') || text.includes('[lead:finish]')) settle()",
         "const resumed = /The person declined|not allowed/.test(text)",
         "if (text.startsWith(\"Carry on without it\") && /\\bpush pls\\b/i.test(text)) push()",

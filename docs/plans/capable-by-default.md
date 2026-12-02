@@ -163,7 +163,7 @@ the code at `6fa8c335e`; file and line references were checked there.
 - MCP calls and the list: an ask rule per person's server for Claude Code
   (`mcp__<server>`), the agent's own per-tool ask elsewhere where it has
   one, and the adapter keeping the tool and server claude-agent-acp sends
-  in `_meta` (`AgentConnection.ts` drops it now). The rules read a call by
+  in `_meta` (`agentConnection.ts` drops it now). The rules read a call by
   server, tool and arguments: the host and tracker servers people use by
   tool name, any server by what its name says, a general `graphql` or `api`
   tool by its mutation or method and path, as ADR-081's gated call is

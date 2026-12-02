@@ -547,7 +547,7 @@ A provider may launch shells, tools, language servers, or tests. Those form a
 **process tree**. Stopping only the first process can leave descendants running.
 
 On Unix-like systems, Althar uses an owned process group. On Windows it uses
-a Job Object, through a keeper (`packages/provider-adapters/src/keeper.ts`):
+a Job Object, through a keeper (`packages/provider-adapters/src/processes/keeper.ts`):
 a small C# program, built at first use by the .NET Framework 4 compiler that
 comes with Windows, as Node can't make a job without a native module. Althar
 spawns the keeper with the command; the keeper starts it suspended, puts it in

@@ -659,7 +659,7 @@ process (3.7).
 
 - **3.3 Agents as strategies (M).** Landed: what differs between agents is
   said by each agent's entry in the registry, as its `strategy`
-  (`AgentStrategy`, `packages/provider-adapters/src/registry.ts`), which
+  (`AgentStrategy`, `packages/provider-adapters/src/registry/registry.ts`), which
   every entry says whole: whether its adapter runs `/compact`; how its
   plan's usage is read (`usage`: its own channel first, Codex's app-server,
   then its plan's endpoint; what its sessions say, then the endpoint, Claude
@@ -692,8 +692,8 @@ process (3.7).
   and sync's records by the person's agent), are gone but one, Codex as
   another tool naming its worktrees' folders by their parent. Every agent
   runs the same commands with the same arguments and environment and says
-  the same words, which provider-adapters' `tests/strategy.test.ts` and
-  `tests/serverKeepers.test.ts` hold per agent, as the runtime took each
+  the same words, which provider-adapters' `tests/registry/strategy.test.ts` and
+  `tests/servers/serverKeepers.test.ts` hold per agent, as the runtime took each
   branch by its id. `althar/no-agent-ids` refuses an agent's id, as the
   registry writes it or `claude`, compared, asked with `in`, looked for in
   a list or a set, or keyed on in the runtime's `src`; the lines that name

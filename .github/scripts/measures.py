@@ -40,7 +40,7 @@ VALUE_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?fr
 ANY_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|(?:^|\n)\s*import\s*['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]\s*\)""")
 JSON_EXTRACT = re.compile(r'\bjson_extract\b', re.I)
 CODE_HOSTS = ('github', 'gitlab', 'bitbucket')
-# The agent registry's ids (packages/provider-adapters/src/registry.ts), and `claude`, the runtime's name for Claude Code.
+# The agent registry's ids (packages/provider-adapters/src/registry/registry.ts), and `claude`, the runtime's name for Claude Code.
 AGENTS = ('claude-code', 'claude', 'codex', 'opencode', 'copilot', 'copilot-direct', 'junie', 'grok', 'kimi', 'mistral-vibe', 'qwen-code',
           'antigravity')
 TEST = re.compile(r'\bit\.(live|effect)(?:\.\w+(?:\([^)]*\))?)?\(')

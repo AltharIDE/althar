@@ -41,7 +41,7 @@ export default defineConfig({
       },
       /* But where those two are made, and the fake agent, whose scratch files are a test's. */
       {
-        files: ['packages/provider-adapters/src/removal.ts', 'packages/provider-adapters/src/testing/**'],
+        files: ['packages/provider-adapters/src/processes/removal.ts', 'packages/provider-adapters/src/testing/**'],
         rules: { 'althar/one-removal': 'off' },
       },
       /* The runtime, what it runs, and the app's main process start no process and copy no folder synchronously (lint/thread.js). */

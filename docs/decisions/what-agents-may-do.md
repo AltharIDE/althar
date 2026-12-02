@@ -114,7 +114,7 @@ flowchart TB
 Why "when unsure, allow": every ask or refusal beyond the list cost the
 person time and agents kept working around them. An agent that is refused is
 told the command and the reason in the same turn; a refusal that leaves it
-silent is followed up with both (`AgentConnection.ts`).
+silent is followed up with both (`agentConnection.ts`).
 
 ## Asking is the person's word
 

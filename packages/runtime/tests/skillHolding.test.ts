@@ -26,7 +26,7 @@ import { items, lastSession, runtime, sessionMetas, sessionsAsked, task, until }
  * and projects each is given in (ADR-097, "Skills"): in a home of the test's own,
  * never the real `~/.claude`, `~/.agents` or `~/.config/opencode`, with a store of
  * the test's own. What each agent's session carries for those held back is the
- * registry's (`provider-adapters/tests/heldSkills.test.ts`); here, which are held.
+ * registry's (`provider-adapters/tests/servers/heldSkills.test.ts`); here, which are held.
  */
 
 const skillMd = (name: string, description = `Use when testing ${name}.`, called = name) =>

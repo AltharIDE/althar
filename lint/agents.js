@@ -29,7 +29,7 @@ import { defineRule } from 'vite-plus/lint/plugins'
  *   `OtherTool` (`elsewhere/places.ts`, `elsewhere/look.ts`): where each keeps its store, and Codex naming its worktrees.
  */
 
-/** The agents' ids, as the registry names them (packages/provider-adapters/src/registry.ts), and `claude`, the person's Claude Code. */
+/** The agents' ids, as the registry names them (packages/provider-adapters/src/registry/registry.ts), and `claude`, the person's Claude Code. */
 export const AGENT_IDS = new Set([
   'claude-code',
   'codex',
@@ -107,9 +107,9 @@ export const noAgentIds = defineRule({
     type: 'problem',
     messages: {
       named:
-        '{{name}} is an agent’s id, decided by here. What differs between agents is said by the agent’s entry: ask its `strategy` (packages/provider-adapters/src/registry.ts), or for the person’s own agents their keeper (`keeperOf`, serverKeepers.ts), never its id (docs/plans/refactor.md, 3.3).',
+        '{{name}} is an agent’s id, decided by here. What differs between agents is said by the agent’s entry: ask its `strategy` (packages/provider-adapters/src/registry/registry.ts), or for the person’s own agents their keeper (`keeperOf`, serverKeepers.ts), never its id (docs/plans/refactor.md, 3.3).',
       keyed:
-        '{{name}} keys this object by an agent’s id: a table by agent decides by its id as a comparison does. What an agent has its own goes in its `strategy` (packages/provider-adapters/src/registry.ts), or its keeper, and is read from the agent; where nothing is decided by it, name the property otherwise, or make it for each agent (`eachSynced`) (docs/plans/refactor.md, 3.3).',
+        '{{name}} keys this object by an agent’s id: a table by agent decides by its id as a comparison does. What an agent has its own goes in its `strategy` (packages/provider-adapters/src/registry/registry.ts), or its keeper, and is read from the agent; where nothing is decided by it, name the property otherwise, or make it for each agent (`eachSynced`) (docs/plans/refactor.md, 3.3).',
     },
   },
   create(context) {

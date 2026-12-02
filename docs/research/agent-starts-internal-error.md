@@ -69,7 +69,7 @@ error, and started cleanly once the package was back.
 ## What changed
 
 - Every package pins one exact version of each adapter, with its patch,
-  checked by `packages/provider-adapters/tests/adapterPins.test.ts`.
+  checked by `packages/provider-adapters/tests/programs/adapterPins.test.ts`.
 - Before Claude Code or Codex starts, `bundledPrograms.ts` looks for its own
   program as its adapter finds it and checks it against its SDK's version: a
   missing or older copy is looked for again every few seconds for up to a

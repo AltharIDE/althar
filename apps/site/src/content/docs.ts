@@ -100,7 +100,7 @@ export const INSTALLING: DocPage = {
   ],
 }
 
-/** How each agent Althar runs is paid for, got and signed in, as its entry in the agents' registry has it (packages/provider-adapters/src/registry.ts). */
+/** How each agent Althar runs is paid for, got and signed in, as its entry in the agents' registry has it (packages/provider-adapters/src/registry/registry.ts). */
 export interface AgentDoc {
   agent: Agent
   /** What pays for it, as the README says: a plan, a key, or either. */

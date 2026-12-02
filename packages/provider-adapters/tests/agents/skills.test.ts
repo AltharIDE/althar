@@ -9,10 +9,10 @@ import { projectRun, putObject } from '@althar/skills'
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { skillsAmong, skillsIn } from '../../src/skills'
-import { locate } from '../../src/installs'
-import { adapterNode } from '../../src/process'
-import { agents, bundledClaude, bundledCodex } from '../../src/registry'
+import { skillsAmong, skillsIn } from '../../src/servers/skills'
+import { locate } from '../../src/programs/installs'
+import { adapterNode } from '../../src/processes/process'
+import { agents, bundledClaude, bundledCodex } from '../../src/registry/registry'
 
 /*
  * A skill in the person's folders or the repository reaches the real agent,

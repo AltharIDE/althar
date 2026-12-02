@@ -168,7 +168,7 @@ project out. A store skill is on while any role gets it: turning its last
 role off turns it off in the store. A session holds back each one its role or
 project doesn't get (`heldSkillsFor`). A store skill is left out of the run's
 copies and its brief. One the agent loads itself is held back in the agent,
-the way each documents (`provider-adapters/src/heldSkills.ts`, read against
+the way each documents (`provider-adapters/src/servers/heldSkills.ts`, read against
 Claude Code 2.1.318, codex-acp 2.5.0 with Codex 0.165.0, and OpenCode 2.2.6):
 
 - Claude Code: a `Skill(<name>)` deny rule, a plugin's skill as

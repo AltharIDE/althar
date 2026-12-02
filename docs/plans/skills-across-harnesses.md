@@ -26,7 +26,7 @@ was fast-forwarded to that fetched commit before this design was written. The
 adapter registry currently has three connected harnesses: Claude Code, Codex,
 and OpenCode. Its `home.shared` filters select existing files and folders to
 share in Althar-managed homes; they do not form a common skill catalog or
-install/update mechanism. [The registry](../../packages/provider-adapters/src/registry.ts)
+install/update mechanism. [The registry](../../packages/provider-adapters/src/registry/registry.ts)
 does not resolve a common set or pin skill versions for a run.
 
 | Harness | Native skill discovery documented upstream | What Althar currently shares |

@@ -1380,7 +1380,7 @@ format.
 
 Althar manages no skills yet: each agent finds the person's own and the
 repository's where it always does, and a task's thread says what its lead's
-agent could see and what it loaded (`provider-adapters/src/skills.ts`).
+agent could see and what it loaded (`provider-adapters/src/servers/skills.ts`).
 Everything below it in this section is the model for later, not what runs.
 
 Where each finds them, read from the real agents on 3 November 2026
