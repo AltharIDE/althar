@@ -236,10 +236,12 @@ export const agentSaid = (error: unknown, whose?: Whose): string | undefined => 
           return classed(message, '', false, whose) ?? sentence(own(firstErrorLine(message)))
       }
     }
+    // In the words of their codes, which a step's call and the log say too.
     case 'OptionUnavailable':
-      return `The agent doesn't offer ${text(error, 'value')}.`
-    case 'TurnInProgress':
-      return 'The lead is still on its last turn.'
+    case 'TurnInProgress': {
+      const code = codeOf(error)
+      return code === undefined ? undefined : codeWords(code)
+    }
     // An agent that couldn't start: the sentence Althar wrote when it failed, or nothing where there was none to say.
     case 'SessionFailed':
       return text(error, 'summary')
@@ -297,8 +299,11 @@ export const words = (
         return "Althar can't send that file."
       case 'NoteRefused':
         return 'Althar can’t keep that note.'
+      // One that carries its code has its files in its words already; one kept from before codes, its sentence alone.
       case 'UndoRefused':
-        return `${text(error, 'message')}${Array.isArray(fieldOf(error, 'files')) ? ` ${(fieldOf(error, 'files') as unknown[]).join(', ')}` : ''}`.trim()
+        return fieldOf(error, 'code') !== undefined
+          ? text(error, 'message')
+          : `${text(error, 'message')}${Array.isArray(fieldOf(error, 'files')) ? ` ${(fieldOf(error, 'files') as unknown[]).join(', ')}` : ''}`.trim()
       case 'InstallFailed':
         return text(error, 'summary')
       case 'SessionFailed': {
@@ -313,8 +318,6 @@ export const words = (
         const summary = text(error, 'summary')
         return `${agentName(text(error, 'agentId'))}’s model didn't change.${summary === '' ? '' : ` ${summary}`}`
       }
-      case 'CoordinatorUnavailable':
-        return `${text(error, 'agentName')} isn't signed in. Sign it in, or pick another agent for the coordinator.`
       case 'GitFailed': {
         const args = fieldOf(error, 'args')
         const command = `git ${Array.isArray(args) ? subcommandOf(args.map(String)) : ''}`
@@ -332,8 +335,6 @@ export const words = (
         const code = fieldOf(error, 'code')
         return typeof code === 'number' ? `${command} failed with code ${code}, without saying why.` : `${command} didn't work.`
       }
-      case 'DatabaseInUse':
-        return 'Another copy of Althar is using this profile.'
       // Said by its code, but where a connection's sign-in pushed: whose, and what the host's tokens need, which its adapter says.
       case 'PushRefused': {
         const why = text(error, 'why')

@@ -58,6 +58,8 @@ const BARE = [
   'OutwardUncertain',
   'DraftUntitled',
   'CommandIdReused',
+  'TurnInProgress',
+  'DatabaseInUse',
 ] as const satisfies ReadonlyArray<ErrorCode['_tag']>
 
 /** The runtime's errors that carry their code whole, made as they are refused, and are said by it. */
@@ -147,8 +149,16 @@ const made = (error: unknown): unknown => {
         detail: text(error, 'detail'),
       }
     }
-    case 'NoChangeToOpen':
-      return { _tag: tag, why: fieldOf(error, 'why'), ...(text(error, 'detail') === '' ? {} : { files: text(error, 'detail') }) }
+    case 'NoChangeToOpen': {
+      // The files by their paths, and in the words a home of the release before sent them in, for its clients.
+      const paths = fieldOf(error, 'files')
+      return {
+        _tag: tag,
+        why: fieldOf(error, 'why'),
+        ...(text(error, 'detail') === '' ? {} : { files: text(error, 'detail') }),
+        ...(Array.isArray(paths) && paths.length > 0 ? { paths: strings(error, 'files') } : {}),
+      }
+    }
     case 'ChangedSinceSeen': {
       const what = fieldOf(error, 'what')
       return { _tag: tag, ...(what === undefined ? {} : { what }) }
@@ -170,8 +180,8 @@ const made = (error: unknown): unknown => {
         why,
         folder: basename(path),
         ...(why === 'taken' ? { in: basename(dirname(path)) } : {}),
-        ...(typeof count === 'number' ? { count } : {}),
-        ...(Array.isArray(fieldOf(error, 'names')) ? { names: strings(error, 'names') } : {}),
+        ...(why === 'too_many' && typeof count === 'number' ? { count } : {}),
+        ...(why === 'repositories_inside' && Array.isArray(fieldOf(error, 'names')) ? { names: strings(error, 'names') } : {}),
       }
     }
     case 'CloneRefused':
@@ -181,13 +191,10 @@ const made = (error: unknown): unknown => {
         remote: text(error, 'remote'),
         host: text(error, 'host'),
       }
-    case 'PublishRefused':
-      return {
-        _tag: tag,
-        why: oneOf(fieldOf(error, 'reason'), ['has_remote', 'taken'], 'push_failed'),
-        remote: text(error, 'remote'),
-        host: text(error, 'host'),
-      }
+    case 'PublishRefused': {
+      const why = oneOf(fieldOf(error, 'reason'), ['has_remote', 'taken'], 'push_failed')
+      return { _tag: tag, why, remote: text(error, 'remote'), ...(why === 'has_remote' ? {} : { host: text(error, 'host') }) }
+    }
     case 'RepositoryRefused':
       return text(error, 'reason') === 'taken'
         ? { _tag: tag, why: 'taken', name: text(error, 'name'), in: basename(text(error, 'parent')) }
@@ -202,9 +209,19 @@ const made = (error: unknown): unknown => {
       return { _tag: tag, why: fieldOf(error, 'reason') }
     case 'UnknownAgent':
       return { _tag: tag, agentId: text(error, 'agentId') }
+    case 'OptionUnavailable':
+      return { _tag: tag, value: text(error, 'value') }
+    case 'CoordinatorUnavailable':
+      return { _tag: tag, name: text(error, 'agentName') }
+    // Each by its name, where its words name it.
     case 'ImageRefused':
-    case 'FileRefused':
-      return { _tag: tag, why: fieldOf(error, 'reason'), ...some('name', text(error, 'name')) }
+    case 'FileRefused': {
+      const why = fieldOf(error, 'reason')
+      const named = (
+        tag === 'ImageRefused' ? ['unsupported', 'too_large', 'missing'] : ['too_large', 'too_many_files', 'unreadable', 'missing']
+      ).includes(String(why))
+      return { _tag: tag, why, ...(named ? some('name', text(error, 'name')) : {}) }
+    }
     case 'NoteRefused': {
       const most = fieldOf(error, 'most')
       return { _tag: tag, why: fieldOf(error, 'why'), ...(typeof most === 'number' ? { most } : {}) }
@@ -213,8 +230,9 @@ const made = (error: unknown): unknown => {
       return { _tag: tag, ...some('service', productName(text(error, 'product')) ?? '') }
     case 'NotAnIssue':
       return { _tag: tag, what: text(error, 'what') }
+    // Said by the home, naming its computer: nothing of it crosses that the code's words would need.
     case 'CliSignedOut':
-      return { _tag: tag, tool: text(error, 'tool'), host: text(error, 'host') }
+      return { _tag: tag }
     case 'CliUnanswered':
       return { _tag: tag, tool: text(error, 'tool') }
     case 'CliElsewhere':
@@ -222,35 +240,39 @@ const made = (error: unknown): unknown => {
     case 'OtherAccount':
       return { _tag: tag, login: text(error, 'login'), expected: text(error, 'expected') }
     case 'ConnectorFailed': {
-      const said = text(error, 'message')
-      return {
-        _tag: tag,
-        why: oneOf(
-          fieldOf(error, 'reason'),
-          ['unauthorized', 'forbidden', 'not_found', 'rate_limited', 'unreachable', 'invalid_response'],
-          'rejected',
-        ),
-        service: productName(text(error, 'product')) ?? 'The service',
-        said: said === '' ? '' : lastLine(said),
-      }
+      const why = oneOf(
+        fieldOf(error, 'reason'),
+        ['unauthorized', 'forbidden', 'not_found', 'rate_limited', 'unreachable', 'invalid_response'],
+        'rejected',
+      )
+      // What the service said, only for a refusal its words quote: elsewhere it is a request's own error, or a page's body.
+      const said = why === 'forbidden' || why === 'rejected' ? lastLine(text(error, 'message')) : ''
+      return { _tag: tag, why, service: productName(text(error, 'product')) ?? 'The service', ...some('said', said) }
     }
     case 'PushRefused': {
       // Every fact is redacted here, for a refusal kept before Althar hid secrets in what git said.
       const why = text(error, 'why')
       const signIn = fieldOf(error, 'signIn')
       const needs = fieldOf(error, 'needs')
+      // Pushed with a connection's sign-in and refused: whose, and what its host's tokens need, which only its home says.
+      const withSignIn = (why === 'forbidden' || why === 'denied') && typeof signIn === 'object' && signIn !== null
+      const held = why === 'protected' && Array.isArray(needs)
+      // Only what its words say: what the remote said, for one it refused, or its push address, or the files held back; the host
+      // by name, where the person's own git pushed there.
+      const saysSaid = why === 'refused' || why === 'no_push_address' || held
+      const saysHost = !withSignIn && ['forbidden', 'denied', 'protected', 'unreachable', 'unanswered', 'failed'].includes(why)
       return {
         _tag: tag,
-        // Pushed with a connection's sign-in and refused: whose, and what its host's tokens need, which only its home says.
-        why: (why === 'forbidden' || why === 'denied') && typeof signIn === 'object' && signIn !== null ? `sign_in_${why}` : why,
+        why: withSignIn ? `sign_in_${why}` : why,
         remote: redacted(text(error, 'remote')),
-        ...some('said', redacted(text(error, 'said'))),
-        ...some('host', redacted(text(error, 'host'))),
-        ...(why === 'protected' && Array.isArray(needs) ? { needs: strings(error, 'needs') } : {}),
+        ...(saysSaid ? some('said', redacted(text(error, 'said'))) : {}),
+        ...(saysHost ? some('host', redacted(text(error, 'host'))) : {}),
+        ...(held ? { needs: strings(error, 'needs') } : {}),
       }
     }
+    // The command that signs it out, only where it stays: the words say it then, and it names a folder on the home's computer.
     case 'SignOutFailed':
-      return { _tag: tag, staying: fieldOf(error, 'staying') === true, line: text(error, 'line') }
+      return fieldOf(error, 'staying') === true ? { _tag: tag, staying: true, line: text(error, 'line') } : { _tag: tag, staying: false }
     case 'DraftClosed':
       return { _tag: tag, ...stateOf(error, ['filed', 'discarded', 'filing']) }
     case 'ChangesClosed':

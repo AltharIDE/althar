@@ -149,19 +149,19 @@ const BARE = {
 const PROJECTS: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'NotARepository', path: '/a/b' }, said: "/a/b isn't a git repository. Choose another folder." },
   {
-    code: { _tag: 'FolderRefused', why: 'unreadable', folder: 'app', names: ['a', 'b', 'c', 'd', 'e'] },
+    code: { _tag: 'FolderRefused', why: 'unreadable', folder: 'app' },
     said: 'Althar can’t read app. Give it access to the folder, then choose it again.',
   },
   {
-    code: { _tag: 'FolderRefused', why: 'too_wide', folder: 'app', names: ['a', 'b', 'c', 'd', 'e'] },
+    code: { _tag: 'FolderRefused', why: 'too_wide', folder: 'app' },
     said: 'app holds too much to be one project. Choose the folder its code is in.',
   },
   {
-    code: { _tag: 'FolderRefused', why: 'too_many', folder: 'app', names: ['a', 'b', 'c', 'd', 'e'] },
+    code: { _tag: 'FolderRefused', why: 'too_many', folder: 'app' },
     said: 'app has too many files, too many to start a repository with. Choose the folder its code is in.',
   },
   {
-    code: { _tag: 'FolderRefused', why: 'too_many', folder: 'app', count: 0, names: ['a', 'b', 'c', 'd', 'e'] },
+    code: { _tag: 'FolderRefused', why: 'too_many', folder: 'app', count: 0 },
     said: 'app has 0 files, too many to start a repository with. Choose the folder its code is in.',
   },
   {
@@ -177,11 +177,11 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
     said: 'app has git repositories inside it: a, b, c and 2 more. Choose one of them, or the folder each is in.',
   },
   {
-    code: { _tag: 'FolderRefused', why: 'broken_repository', folder: 'app', names: ['a', 'b', 'c', 'd', 'e'] },
+    code: { _tag: 'FolderRefused', why: 'broken_repository', folder: 'app' },
     said: 'app has a .git that git can’t read. Mend it, or choose another folder.',
   },
   {
-    code: { _tag: 'FolderRefused', why: 'taken', folder: 'app', in: 'p', names: ['a', 'b', 'c', 'd', 'e'] },
+    code: { _tag: 'FolderRefused', why: 'taken', folder: 'app', in: 'p' },
     said: 'There’s a folder named app in p already, with something in it. Choose another place.',
   },
   {
@@ -191,7 +191,7 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'CloneRefused', why: 'not_found', remote: 'x', host: '' }, said: 'x isn’t a repository’s address.' },
   { code: { _tag: 'CloneRefused', why: 'not_found', remote: 'x', host: 'GitHub' }, said: 'GitHub has no x that Althar can see.' },
   { code: { _tag: 'CloneRefused', why: 'failed', remote: 'x', host: 'GitHub' }, said: 'x couldn’t be cloned from GitHub.' },
-  { code: { _tag: 'PublishRefused', why: 'has_remote', remote: 'x', host: 'GitLab' }, said: 'Its repository is on x already.' },
+  { code: { _tag: 'PublishRefused', why: 'has_remote', remote: 'x' }, said: 'Its repository is on x already.' },
   {
     code: { _tag: 'PublishRefused', why: 'taken', remote: 'x', host: 'GitLab' },
     said: 'There’s a x on GitLab already. Choose another name.',
@@ -236,36 +236,23 @@ const PROJECTS: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'ImageRefused', why: 'too_large' }, said: 'An image is over 5 MB.' },
   { code: { _tag: 'ImageRefused', why: 'too_large', name: 'shot.png' }, said: 'shot.png is over 5 MB.' },
   { code: { _tag: 'ImageRefused', why: 'too_many' }, said: 'A message can carry at most 10 images.' },
-  { code: { _tag: 'ImageRefused', why: 'too_many', name: 'shot.png' }, said: 'A message can carry at most 10 images.' },
   { code: { _tag: 'ImageRefused', why: 'missing' }, said: "An image isn't kept any more. Add it again." },
   { code: { _tag: 'ImageRefused', why: 'missing', name: 'shot.png' }, said: "shot.png isn't kept any more. Add it again." },
   { code: { _tag: 'ImageRefused', why: 'unkept' }, said: 'Images can’t be sent here.' },
-  { code: { _tag: 'ImageRefused', why: 'unkept', name: 'shot.png' }, said: 'Images can’t be sent here.' },
   { code: { _tag: 'FileRefused', why: 'too_large' }, said: 'A file is over 50 MB.' },
   { code: { _tag: 'FileRefused', why: 'too_large', name: 'a.txt' }, said: 'a.txt is over 50 MB.' },
   { code: { _tag: 'FileRefused', why: 'too_many_files' }, said: 'A file holds over 2,000 files.' },
   { code: { _tag: 'FileRefused', why: 'too_many_files', name: 'a.txt' }, said: 'a.txt holds over 2,000 files.' },
   { code: { _tag: 'FileRefused', why: 'too_many' }, said: 'A message can carry at most 10 files and folders.' },
-  { code: { _tag: 'FileRefused', why: 'too_many', name: 'a.txt' }, said: 'A message can carry at most 10 files and folders.' },
   { code: { _tag: 'FileRefused', why: 'too_much' }, said: "A message's files come to at most 100 MB together." },
-  { code: { _tag: 'FileRefused', why: 'too_much', name: 'a.txt' }, said: "A message's files come to at most 100 MB together." },
   { code: { _tag: 'FileRefused', why: 'unreadable' }, said: "Althar couldn't read A file." },
   { code: { _tag: 'FileRefused', why: 'unreadable', name: 'a.txt' }, said: "Althar couldn't read a.txt." },
   { code: { _tag: 'FileRefused', why: 'missing' }, said: "A file isn't there any more. Add it again." },
   { code: { _tag: 'FileRefused', why: 'missing', name: 'a.txt' }, said: "a.txt isn't there any more. Add it again." },
   { code: { _tag: 'FileRefused', why: 'nowhere' }, said: "The task's folder isn't ready yet." },
-  { code: { _tag: 'FileRefused', why: 'nowhere', name: 'a.txt' }, said: "The task's folder isn't ready yet." },
   { code: { _tag: 'FileRefused', why: 'gone' }, said: 'The task’s worktree and branch are gone, so there is nowhere to put the file.' },
   {
-    code: { _tag: 'FileRefused', why: 'gone', name: 'a.txt' },
-    said: 'The task’s worktree and branch are gone, so there is nowhere to put the file.',
-  },
-  {
     code: { _tag: 'FileRefused', why: 'in_way' },
-    said: 'Something else is where the task’s folder goes. Move it away, then send the file again.',
-  },
-  {
-    code: { _tag: 'FileRefused', why: 'in_way', name: 'a.txt' },
     said: 'Something else is where the task’s folder goes. Move it away, then send the file again.',
   },
   { code: { _tag: 'NoteRefused', why: 'empty' }, said: 'A note needs some words.' },
@@ -298,7 +285,7 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'ReviewDraftIncomplete', missing: 'verdict' }, said: 'Choose a verdict before you post the review.' },
   { code: { _tag: 'ReviewDraftIncomplete', missing: 'summary' }, said: 'A review needs a summary.' },
   { code: { _tag: 'ReviewDraftIncomplete', missing: 'comment' }, said: 'Write the comment, or drop it.' },
-  { code: { _tag: 'CliSignedOut', tool: 'gh', host: 'github.com' } },
+  { code: { _tag: 'CliSignedOut' } },
   { code: { _tag: 'CliUnanswered', tool: 'gh' }, said: "gh didn't answer in time. Try again in a moment." },
   {
     code: { _tag: 'CliElsewhere', tool: 'gh', address: 'http://x' },
@@ -343,71 +330,62 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'AccountRefused', why: 'no_sign_out' },
     said: 'This agent has no command that signs it out. Sign in again to switch accounts.',
   },
-  { code: { _tag: 'SignOutFailed', staying: false, line: 'claude logout' } },
+  { code: { _tag: 'SignOutFailed', staying: false } },
   {
     code: { _tag: 'SignOutFailed', staying: true, line: 'claude logout' },
     said: "Couldn't sign this account out. Try again, or run claude logout in Terminal.",
   },
   { code: { _tag: 'OutwardUncertain' }, said: 'That may have gone through. Check on the host before trying again.' },
   {
-    code: { _tag: 'ConnectorFailed', why: 'unauthorized', service: 'GitHub', said: 'Bad credentials' },
+    code: { _tag: 'ConnectorFailed', why: 'unauthorized', service: 'GitHub' },
     said: "GitHub no longer takes Althar's sign-in. Sign in to it again.",
   },
-  { code: { _tag: 'ConnectorFailed', why: 'forbidden', service: 'GitHub', said: '' }, said: "GitHub won't let this account do that." },
+  { code: { _tag: 'ConnectorFailed', why: 'forbidden', service: 'GitHub' }, said: "GitHub won't let this account do that." },
   {
     code: { _tag: 'ConnectorFailed', why: 'forbidden', service: 'GitHub', said: 'Bad credentials' },
     said: "GitHub won't let this account do that: Bad credentials.",
   },
+  { code: { _tag: 'ConnectorFailed', why: 'not_found', service: 'GitHub' }, said: "GitHub can't find it any more." },
   {
-    code: { _tag: 'ConnectorFailed', why: 'not_found', service: 'GitHub', said: 'Bad credentials' },
-    said: "GitHub can't find it any more.",
-  },
-  {
-    code: { _tag: 'ConnectorFailed', why: 'rate_limited', service: 'GitHub', said: 'Bad credentials' },
+    code: { _tag: 'ConnectorFailed', why: 'rate_limited', service: 'GitHub' },
     said: 'GitHub is rate limiting. Try again in a little while.',
   },
   {
-    code: { _tag: 'ConnectorFailed', why: 'unreachable', service: 'GitHub', said: 'Bad credentials' },
+    code: { _tag: 'ConnectorFailed', why: 'unreachable', service: 'GitHub' },
     said: "Althar couldn't reach GitHub. Try again in a moment.",
   },
-  { code: { _tag: 'ConnectorFailed', why: 'rejected', service: 'GitHub', said: '' }, said: 'GitHub said no.' },
+  { code: { _tag: 'ConnectorFailed', why: 'rejected', service: 'GitHub' }, said: 'GitHub said no.' },
   {
     code: { _tag: 'ConnectorFailed', why: 'rejected', service: 'GitHub', said: 'Bad credentials' },
     said: 'GitHub said no: Bad credentials.',
   },
   {
-    code: { _tag: 'ConnectorFailed', why: 'invalid_response', service: 'GitHub', said: 'Bad credentials' },
+    code: { _tag: 'ConnectorFailed', why: 'invalid_response', service: 'GitHub' },
     said: "GitHub answered in a way Althar didn't understand.",
   },
   { code: { _tag: 'GitFailed' } },
   {
-    code: { _tag: 'PushRefused', why: 'behind', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'behind', remote: 'origin/main' },
     said: 'origin/main has commits that aren’t here yet, so it didn’t take the push. Bring them in, then push again.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'behind', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
-    said: 'origin/main has commits that aren’t here yet, so it didn’t take the push. Bring them in, then push again.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'denied', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'denied', remote: 'origin/main' },
     said: 'git couldn’t sign in to push to origin/main. Push once from a terminal so your sign-in is kept, then push again here.',
   },
-  { code: { _tag: 'PushRefused', why: 'sign_in_denied', remote: 'origin/main', said: 'hook declined' } },
+  { code: { _tag: 'PushRefused', why: 'sign_in_denied', remote: 'origin/main' } },
   {
-    code: { _tag: 'PushRefused', why: 'denied', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
+    code: { _tag: 'PushRefused', why: 'denied', remote: 'origin/main', host: 'GitLab' },
     said: 'GitLab didn’t accept your sign-in, so nothing was pushed. Sign git in to GitLab from a terminal, then try again.',
   },
-  { code: { _tag: 'PushRefused', why: 'sign_in_denied', remote: 'origin/main', said: 'hook declined', host: 'GitLab' } },
   {
-    code: { _tag: 'PushRefused', why: 'forbidden', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'forbidden', remote: 'origin/main' },
     said: 'Your account can’t push to this repository on origin/main, so nothing was pushed. Push to a fork of it, or ask its owners for access.',
   },
-  { code: { _tag: 'PushRefused', why: 'sign_in_forbidden', remote: 'origin/main', said: 'hook declined' } },
+  { code: { _tag: 'PushRefused', why: 'sign_in_forbidden', remote: 'origin/main' } },
   {
-    code: { _tag: 'PushRefused', why: 'forbidden', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
+    code: { _tag: 'PushRefused', why: 'forbidden', remote: 'origin/main', host: 'GitLab' },
     said: 'Your account can’t push to this repository on GitLab, so nothing was pushed. Push to a fork of it, or ask its owners for access.',
   },
-  { code: { _tag: 'PushRefused', why: 'sign_in_forbidden', remote: 'origin/main', said: 'hook declined', host: 'GitLab' } },
   {
     code: { _tag: 'PushRefused', why: 'protected', remote: 'origin/main' },
     said: 'The branch is protected, so origin/main didn’t take the push. Push to another branch or a fork, or ask its owners to let you push to it.',
@@ -433,20 +411,12 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
     said: 'Nothing was pushed:  is a skill or OpenSpec file, which stays on this computer. To push it, turn on “Write Althar-managed skills” and “Push skill/OpenSpec files” in the project’s Settings, under Repository files.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'protected', remote: 'origin/main', said: 'hook declined' },
-    said: 'The branch is protected, so origin/main didn’t take the push. Push to another branch or a fork, or ask its owners to let you push to it.',
-  },
-  {
     code: { _tag: 'PushRefused', why: 'protected', remote: 'origin/main', said: 'hook declined', needs: [] },
     said: 'Nothing was pushed: hook declined is a skill or OpenSpec file, which stays on this computer. To push it, turn on what it needs in the project’s Settings, under Repository files.',
   },
   {
     code: { _tag: 'PushRefused', why: 'protected', remote: 'origin/main', said: 'hook declined', needs: ['writeSkills', 'pushProtected'] },
     said: 'Nothing was pushed: hook declined is a skill or OpenSpec file, which stays on this computer. To push it, turn on “Write Althar-managed skills” and “Push skill/OpenSpec files” in the project’s Settings, under Repository files.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'protected', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
-    said: 'The branch is protected on GitLab, so it didn’t take the push. Push to another branch or a fork, or ask its owners to let you push to it.',
   },
   {
     code: { _tag: 'PushRefused', why: 'protected', remote: 'origin/main', said: 'hook declined', host: 'GitLab', needs: [] },
@@ -464,85 +434,56 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
     said: 'Nothing was pushed: hook declined is a skill or OpenSpec file, which stays on this computer. To push it, turn on “Write Althar-managed skills” and “Push skill/OpenSpec files” in the project’s Settings, under Repository files.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'unreachable', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'unreachable', remote: 'origin/main' },
     said: 'Althar couldn’t reach origin/main, so nothing was pushed. Check this computer’s connection, then try again.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'unreachable', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
+    code: { _tag: 'PushRefused', why: 'unreachable', remote: 'origin/main', host: 'GitLab' },
     said: 'Althar couldn’t reach GitLab, so nothing was pushed. Check this computer’s connection, then try again.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'unanswered', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'unanswered', remote: 'origin/main' },
     said: 'origin/main didn’t answer in time, so Althar stopped waiting for the push. git may have been waiting for a sign-in it couldn’t ask for here: sign git in to origin/main from a terminal, then try again.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'unanswered', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
+    code: { _tag: 'PushRefused', why: 'unanswered', remote: 'origin/main', host: 'GitLab' },
     said: 'GitLab didn’t answer in time, so Althar stopped waiting for the push. git may have been waiting for a sign-in it couldn’t ask for here: sign git in to GitLab from a terminal, then try again.',
   },
   { code: { _tag: 'PushRefused', why: 'refused', remote: 'origin/main' }, said: 'origin/main refused the push.' },
-  { code: { _tag: 'PushRefused', why: 'refused', remote: 'origin/main', host: 'GitLab' }, said: 'origin/main refused the push.' },
   {
     code: { _tag: 'PushRefused', why: 'refused', remote: 'origin/main', said: 'hook declined' },
     said: 'origin/main refused the push: hook declined.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'refused', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
-    said: 'origin/main refused the push: hook declined.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'failed', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'failed', remote: 'origin/main' },
     said: 'Althar couldn’t push to origin/main. What git said is under Details.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'failed', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
+    code: { _tag: 'PushRefused', why: 'failed', remote: 'origin/main', host: 'GitLab' },
     said: 'Althar couldn’t push to GitLab. What git said is under Details.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'moved', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'moved', remote: 'origin/main' },
     said: 'origin/main has commits pushed since you looked, so nothing was replaced. Look again before replacing them.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'moved', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
-    said: 'origin/main has commits pushed since you looked, so nothing was replaced. Look again before replacing them.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'never', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'never', remote: 'origin/main' },
     said: 'The project’s rules never allow force pushes, so origin/main’s commits stay. Ask the lead to merge instead.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'never', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
-    said: 'The project’s rules never allow force pushes, so origin/main’s commits stay. Ask the lead to merge instead.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'contributor_force_push', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'contributor_force_push', remote: 'origin/main' },
     said: 'Althar never force-pushes to a contributor’s branch. Ask the lead to bring in origin/main’s commits, then push again.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'contributor_force_push', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
-    said: 'Althar never force-pushes to a contributor’s branch. Ask the lead to bring in origin/main’s commits, then push again.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'maintainer_edits_disabled', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'maintainer_edits_disabled', remote: 'origin/main' },
     said: 'Maintainer edits are disabled on origin/main. Ask the author to allow maintainer edits, then push again.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'maintainer_edits_disabled', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
-    said: 'Maintainer edits are disabled on origin/main. Ask the author to allow maintainer edits, then push again.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'fork_gone', remote: 'origin/main', said: 'hook declined' },
+    code: { _tag: 'PushRefused', why: 'fork_gone', remote: 'origin/main' },
     said: 'origin/main’s branch was on a fork that is gone, so nothing was pushed. Close it, and what’s here goes in a new pull request.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'fork_gone', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
-    said: 'origin/main’s branch was on a fork that is gone, so nothing was pushed. Close it, and what’s here goes in a new pull request.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'unplaced', remote: 'origin/main', said: 'hook declined' },
-    said: 'The host doesn’t say where origin/main’s branch is, and this project’s remotes don’t settle it, so nothing was pushed.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'unplaced', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
+    code: { _tag: 'PushRefused', why: 'unplaced', remote: 'origin/main' },
     said: 'The host doesn’t say where origin/main’s branch is, and this project’s remotes don’t settle it, so nothing was pushed.',
   },
   {
@@ -550,15 +491,7 @@ const HOSTS: ReadonlyArray<PinnedSentence> = [
     said: 'This clone’s push address for origin/main is ‘’, which isn’t a repository, so nothing was pushed. Set another with git remote set-url --push.',
   },
   {
-    code: { _tag: 'PushRefused', why: 'no_push_address', remote: 'origin/main', host: 'GitLab' },
-    said: 'This clone’s push address for origin/main is ‘’, which isn’t a repository, so nothing was pushed. Set another with git remote set-url --push.',
-  },
-  {
     code: { _tag: 'PushRefused', why: 'no_push_address', remote: 'origin/main', said: 'hook declined' },
-    said: 'This clone’s push address for origin/main is ‘hook declined’, which isn’t a repository, so nothing was pushed. Set another with git remote set-url --push.',
-  },
-  {
-    code: { _tag: 'PushRefused', why: 'no_push_address', remote: 'origin/main', said: 'hook declined', host: 'GitLab' },
     said: 'This clone’s push address for origin/main is ‘hook declined’, which isn’t a repository, so nothing was pushed. Set another with git remote set-url --push.',
   },
 ]
@@ -669,10 +602,30 @@ const HOME: ReadonlyArray<PinnedSentence> = [
   },
   { code: { _tag: 'RequestFailed' }, said: 'Althar could not complete this action.' },
   { code: { _tag: 'ConnectionClosed' }, said: 'The Althar connection closed.' },
+  { code: { _tag: 'OptionUnavailable', value: 'max' }, said: "The agent doesn't offer max." },
+  { code: { _tag: 'TurnInProgress' }, said: 'The lead is still on its last turn.' },
   {
-    code: { _tag: 'OpenElsewhere', tool: 'Codex' },
+    code: { _tag: 'CoordinatorUnavailable', name: 'Codex' },
+    said: "Codex isn't signed in. Sign it in, or pick another agent for the coordinator.",
+  },
+  { code: { _tag: 'DatabaseInUse' }, said: 'Another copy of Althar is using this profile.' },
+  {
+    code: { _tag: 'OpenElsewhere', agent: 'codex' },
     said: 'Codex still has this conversation open in another window. Close it there and send again.',
   },
+  {
+    code: { _tag: 'OpenElsewhere', agent: 'claude_code' },
+    said: 'Claude Code still has this conversation open in another window. Close it there and send again.',
+  },
+  ...byWhy(
+    {
+      unsaved: 'Althar couldn’t save whether phones are let in. Check the profile’s folder and try again.',
+      certificate: 'Althar couldn’t keep the certificate phones check. Check the profile’s folder and try again.',
+      port_taken: undefined,
+      shut_unsaved: 'Phones are shut out now, but Althar couldn’t save that, so they’d be let in again when it restarts. Try again.',
+    },
+    (why) => ({ _tag: 'PhonesRefused', why }),
+  ),
 ]
 
 /** A pull request attached to a task, refused: PR #12, on northwind/web. */
@@ -742,12 +695,16 @@ const ATTACH: ReadonlyArray<PinnedSentence> = [
     said: 'Its lead is at work in its worktree. Stop it, or wait for its turn to end, then attach PR #12.',
   },
   {
-    code: { _tag: 'AttachRefused', why: 'uncommitted', name: 'PR #12', files: 'a.ts, b.ts' },
+    code: { _tag: 'AttachRefused', why: 'uncommitted', name: 'PR #12', files: ['a.ts', 'b.ts'] },
     said: 'What isn’t committed in its worktree would be lost: a.ts, b.ts. Commit it or drop it, then attach PR #12.',
   },
   {
-    code: { _tag: 'AttachRefused', why: 'conflicts', name: 'PR #12', files: 'a.ts' },
+    code: { _tag: 'AttachRefused', why: 'conflicts', name: 'PR #12', files: ['a.ts'] },
     said: 'The task’s own commits conflict with PR #12’s head in a.ts, so its branch stays as it was.',
+  },
+  {
+    code: { _tag: 'AttachRefused', why: 'conflicts', name: 'PR #12', files: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts', 'g.ts'] },
+    said: 'The task’s own commits conflict with PR #12’s head in a.ts, b.ts, c.ts, d.ts, e.ts and 2 more, so its branch stays as it was.',
   },
 ]
 
@@ -1151,6 +1108,12 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   },
   ...byWhy(OPEN_FILES, (why) => ({ _tag: 'NoChangeToOpen', why, files: 'a.ts, b.ts' })),
   ...byWhy(OPEN_BARE, (why) => ({ _tag: 'NoChangeToOpen', why })),
+  // By their paths, which a home of this release sends beside the words it sent before: five named, the rest counted.
+  ...byWhy(OPEN_FILES, (why) => ({ _tag: 'NoChangeToOpen', why, files: 'a.ts, b.ts', paths: ['a.ts', 'b.ts'] })),
+  {
+    code: { _tag: 'NoChangeToOpen', why: 'uncommitted', paths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts'] },
+    said: 'The lead left changes it didn’t commit, in a.ts, b.ts, c.ts, d.ts, e.ts and 1 more. Ask it to commit them, then open the pull request again.',
+  },
   { code: { _tag: 'ChangedSinceSeen' }, said: 'The pull request changed since you looked. Look again, then accept it.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'branch' }, said: 'The branch changed since you looked. Look again, then push.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'folder' }, said: 'The task’s folder changed since you looked. Look again, then remove it.' },

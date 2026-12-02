@@ -48,7 +48,7 @@ export const cloneRefused = ({ why, remote, host }: CodeOf<'CloneRefused'>): str
 }
 
 /** Why a project's repository couldn't be put on a host, by why. */
-export const publishRefused = ({ why, remote, host }: CodeOf<'PublishRefused'>): string | undefined => {
+export const publishRefused = ({ why, remote, host = '' }: CodeOf<'PublishRefused'>): string | undefined => {
   switch (why) {
     case 'has_remote':
       return `Its repository is on ${remote} already.`

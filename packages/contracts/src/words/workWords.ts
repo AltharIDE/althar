@@ -1,5 +1,6 @@
 import type { CodeOf } from '../versions/errorCodes'
 import { planUnfitWords, workerModelWords, workerUnfitWords } from '../workers/workerPlacement'
+import { fiveOf } from './sentence'
 
 /*
  * What a client says of the codes about a task's work: its changes and presets, the review after a merge, skills and
@@ -193,7 +194,7 @@ export const screenshotsRefused = ({ why, caption = '', service = '', noun = '' 
 }
 
 export const attachRefused = (code: CodeOf<'AttachRefused'>): string | undefined => {
-  const { name = '', state = '', branch = '', path = '', pushes = '', task = '', files = '', repositories = [], said = '' } = code
+  const { name = '', state = '', branch = '', path = '', pushes = '', task = '', files = [], repositories = [], said = '' } = code
   switch (code.why) {
     case 'task_closed':
       return `The task is ${state}: only an open one follows a pull request.`
@@ -236,9 +237,9 @@ export const attachRefused = (code: CodeOf<'AttachRefused'>): string | undefined
     case 'lead_working':
       return `Its lead is at work in its worktree. Stop it, or wait for its turn to end, then attach ${name}.`
     case 'uncommitted':
-      return `What isn’t committed in its worktree would be lost: ${files}. Commit it or drop it, then attach ${name}.`
+      return `What isn’t committed in its worktree would be lost: ${fiveOf(files)}. Commit it or drop it, then attach ${name}.`
     case 'conflicts':
-      return `The task’s own commits conflict with ${name}’s head in ${files}, so its branch stays as it was.`
+      return `The task’s own commits conflict with ${name}’s head in ${fiveOf(files)}, so its branch stays as it was.`
     case 'unknown':
       return undefined
   }

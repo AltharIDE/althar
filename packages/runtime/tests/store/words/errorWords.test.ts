@@ -11,6 +11,7 @@ import {
   RuleOnAnotherList,
   RulesChanged,
   SessionFailed,
+  UndoRefused,
 } from '../../../src/kit/errors/errors'
 import { ReviewDraftClosed, ReviewDraftIncomplete } from '../../../src/workflow/reviews/reviews'
 import { StartTimedOut } from '../../../src/sessions/state'
@@ -81,6 +82,14 @@ describe('the words for what went wrong', () => {
       said(new RulesChanged({ projectId: 'p', revision: 3, expected: 2 })),
       "The project's rules changed meanwhile. Make the change again.",
     )
+  })
+
+  it('says undo’s files once, whether or not its code is one a client lists', () => {
+    const refused = UndoRefused.of('edited', ['a.ts', 'b.ts'])
+    assert.strictEqual(said(refused), 'These files changed after the turn. Keep or move those edits before undoing. a.ts, b.ts')
+    // A why the contract doesn't list: said by its own words, which name the files already.
+    const unlisted = new UndoRefused({ code: { ...refused.code, why: 'new' } as never, message: refused.message, files: refused.files })
+    assert.strictEqual(said(unlisted), refused.message)
   })
 
   it('says a message already with the agent can’t be taken back', () => {
