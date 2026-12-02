@@ -3,8 +3,8 @@ import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vite-plus/test'
 
-import { NOT_FOUND, PAGE_META, pageMeta } from '../src/content/pages'
-import { withMeta } from '../src/lib/meta'
+import { NOT_FOUND, PAGE_META, pageMeta } from '../../src/content/pages'
+import { withMeta } from '../../src/lib/meta'
 import sharp from 'sharp'
 
 const HTML = `<!doctype html>
@@ -55,7 +55,7 @@ describe('page meta', () => {
 
   it('has its preview image in public/og, a JPEG or PNG at 1200×630', async () => {
     for (const p of pages) {
-      const { format, width, height } = await sharp(readFileSync(resolve(import.meta.dirname, `../public${p.image}`))).metadata()
+      const { format, width, height } = await sharp(readFileSync(resolve(import.meta.dirname, `../../public${p.image}`))).metadata()
       expect(format).toBe(p.image.endsWith('.jpg') ? 'jpeg' : 'png')
       expect([width, height]).toEqual([1200, 630])
     }

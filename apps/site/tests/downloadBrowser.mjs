@@ -1,4 +1,4 @@
-// Run against the site: node tests/download-browser.mjs http://localhost:5424
+// Run against the site: node tests/downloadBrowser.mjs http://localhost:5424
 // Real mounted links, with the browser's system and GitHub's answer controlled.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { SHIFTS, ShiftKind, UPCOMING, type Shift } from '../src/content/shifts'
+import { SHIFTS, ShiftKind, UPCOMING, type Shift } from '../../src/content/shifts'
 import {
   byMonth,
   countByKind,
@@ -12,7 +12,7 @@ import {
   soonestFirst,
   stillAhead,
   untilWord,
-} from '../src/shifts/group'
+} from '../../src/shifts/group'
 
 const shift = (id: string, date: string, kind = ShiftKind.Model): Shift => ({
   id,

@@ -1,11 +1,11 @@
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { pairingLinkOf } from '../../../packages/contracts/src/homes/pairing'
-import { PHONE_APP } from '../src/content/phone'
-import { Pair, PairPage, readCode } from '../src/pair/Pair'
-import { appLinks } from '../worker/appLinks'
-import worker from '../worker/index'
+import { pairingLinkOf } from '../../../../packages/contracts/src/homes/pairing'
+import { PHONE_APP } from '../../src/content/phone'
+import { Pair, PairPage, readCode } from '../../src/pair/Pair'
+import { appLinks } from '../../worker/appLinks'
+import worker from '../../worker/index'
 
 /*
  * althar.ai/pair, as a phone without Althar opens it from the computer's

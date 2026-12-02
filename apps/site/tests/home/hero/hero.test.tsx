@@ -1,13 +1,13 @@
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { AGENTS } from '../src/content/agents'
-import { HERO } from '../src/content/home'
-import { Hero } from '../src/home/Hero'
-import { modelOf, pose, rest } from '../src/home/hero/gl'
-import { type Box, type Frame, meets, plate } from '../src/home/hero/plate'
-import { DEPTH, type Mesh, point, POINT_RADIUS, solid } from '../src/home/hero/solid'
-import { type At, bodiesAt, FADE, nameBox, type Name, placeNames, unnamed } from '../src/home/hero/system'
+import { AGENTS } from '../../../src/content/agents'
+import { HERO } from '../../../src/content/home'
+import { Hero } from '../../../src/home/Hero'
+import { modelOf, pose, rest } from '../../../src/home/hero/gl'
+import { type Box, type Frame, meets, plate } from '../../../src/home/hero/plate'
+import { DEPTH, type Mesh, point, POINT_RADIUS, solid } from '../../../src/home/hero/solid'
+import { type At, bodiesAt, FADE, nameBox, type Name, placeNames, unnamed } from '../../../src/home/hero/system'
 
 /** Frames the first screen meets, as Hero.tsx measures them in a browser: its size (100svh, 640 to 1060 tall; on a short phone taller, to keep the orrery's room), where the picture starts and where the words' band begins. */
 const FRAMES: Record<string, Frame> = {

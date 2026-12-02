@@ -154,8 +154,12 @@ const mainExport = (program, stem) => {
     return { name: own ?? 'its default export', component: isComponent(value, own, declared) }
   }
   const component = ([name, value]) => isComponent(value, name, declared)
+  // Named as the file is: exactly, where a file exports a component and a value its name differs from in case alone.
   const found =
-    exported.find(([name]) => name === 'default' || name?.toLowerCase() === stem.toLowerCase()) ?? exported.find(component) ?? exported[0]
+    exported.find(([name]) => name === 'default' || name === stem) ??
+    exported.find(([name]) => name?.toLowerCase() === stem.toLowerCase()) ??
+    exported.find(component) ??
+    exported[0]
   return found === undefined ? undefined : { name: found[0] === 'default' ? 'its default export' : found[0], component: component(found) }
 }
 

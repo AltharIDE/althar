@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { prerender } from 'react-dom/static'
 
-import { App } from './App'
+import { App } from './app/App'
 
 /*
  * What the build renders to static HTML (scripts/prerender.ts): each page,

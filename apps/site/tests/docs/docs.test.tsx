@@ -1,13 +1,13 @@
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { AGENTS } from '../src/content/agents'
-import { AGENT_DOCS, DOC_GROUPS, DOC_PAGES, docPage } from '../src/content/docs'
-import { INSTALL } from '../src/content/facts'
-import { PAGE_META } from '../src/content/pages'
-import { Inline } from '../src/docs/Blocks'
-import { Docs } from '../src/docs/Docs'
-import { Pathname } from '../src/lib/pathname'
+import { AGENTS } from '../../src/content/agents'
+import { AGENT_DOCS, DOC_GROUPS, DOC_PAGES, docPage } from '../../src/content/docs'
+import { INSTALL } from '../../src/content/facts'
+import { PAGE_META } from '../../src/content/pages'
+import { Inline } from '../../src/docs/Blocks'
+import { Docs } from '../../src/docs/Docs'
+import { Pathname } from '../../src/lib/pathname'
 
 /*
  * The docs, a page at each address, as the prerender writes them: each

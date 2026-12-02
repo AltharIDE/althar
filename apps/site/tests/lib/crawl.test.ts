@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
 
-import { asPublished, CURRENT, isOut, RELEASES, releaseUrl } from '../src/content/changelog'
-import { LINKS } from '../src/content/facts'
-import { PAGE_META, type PagePath } from '../src/content/pages'
-import { SHIFTS, UPCOMING } from '../src/content/shifts'
-import { changelogMd, indexed, llmsTxt, MARKDOWN, robotsTxt, shiftsMd, sitemapXml } from '../src/lib/crawl'
-import { structuredData } from '../src/lib/structured'
+import { asPublished, CURRENT, isOut, RELEASES, releaseUrl } from '../../src/content/changelog'
+import { LINKS } from '../../src/content/facts'
+import { PAGE_META, type PagePath } from '../../src/content/pages'
+import { SHIFTS, UPCOMING } from '../../src/content/shifts'
+import { changelogMd, indexed, llmsTxt, MARKDOWN, robotsTxt, shiftsMd, sitemapXml } from '../../src/lib/crawl'
+import { structuredData } from '../../src/lib/structured'
 
 const ORIGIN = 'https://example.test'
 const HIDDEN = Object.values(PAGE_META).filter((page) => !page.index)
@@ -83,22 +83,22 @@ describe('what crawlers are given', () => {
     // The newest release, before its publish time is recorded and after, whatever the real record says today.
     const newest = RELEASES[0]!
     const at = '2020-01-02T09:15:00Z'
-    const real = (await import('../src/content/published')).PUBLISHED
+    const real = (await import('../../src/content/published')).PUBLISHED
     const before = Object.fromEntries(Object.entries(real).filter(([version]) => version !== newest.version))
     expect(asPublished(newest, before).date).not.toBe('2020-01-02')
     expect(asPublished(newest, { [newest.version]: at }).date).toBe('2020-01-02')
     // Every page reads the changelog afresh, with the record as given.
     const pages = async (published: Readonly<Record<string, string>>) => {
       vi.resetModules()
-      vi.doMock('../src/content/published', () => ({ PUBLISHED: published }))
+      vi.doMock('../../src/content/published', () => ({ PUBLISHED: published }))
       try {
         return {
-          changelog: await import('../src/content/changelog'),
-          crawl: await import('../src/lib/crawl'),
-          structured: await import('../src/lib/structured'),
+          changelog: await import('../../src/content/changelog'),
+          crawl: await import('../../src/lib/crawl'),
+          structured: await import('../../src/lib/structured'),
         }
       } finally {
-        vi.doUnmock('../src/content/published')
+        vi.doUnmock('../../src/content/published')
       }
     }
     // A day after the publish time, so the release is in the test's past.

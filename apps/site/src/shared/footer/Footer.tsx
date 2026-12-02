@@ -4,7 +4,7 @@ import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 
 
 import { ASPECT, type Clear, engravingUrl, LAND_Y, LIGHTHOUSE_X } from './engraving'
 import s from './Footer.module.css'
-import { Links, Signature, YEAR } from './parts'
+import { Links, Signature, YEAR } from './Links'
 
 /*
  * The page's last word, as a print: the words in cobalt ink over the

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { THESIS_SOURCE } from '../src/thesis/Thesis'
-import { classifyFigure, figureLabels } from '../src/thesis/ThesisFigure'
+import { THESIS_SOURCE } from '../../src/thesis/Thesis'
+import { classifyFigure, figureLabels } from '../../src/thesis/ThesisFigure'
 
 const figures = [...THESIS_SOURCE.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1]?.trim() ?? '')
 

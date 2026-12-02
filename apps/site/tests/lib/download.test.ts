@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
-import { type Asset, otherMac, pickAsset } from '../src/lib/download'
+import { type Asset, otherMac, pickAsset } from '../../src/lib/download'
 
 /*
  * Which of a release's files a system gets: the files as the release
@@ -142,14 +142,14 @@ function api(answer: { assets: Asset[] } | number | Error) {
 /** The lookup, loaded fresh so it asks the API again. */
 const lookup = async () => {
   vi.resetModules()
-  return (await import('../src/lib/download')).findDownload
+  return (await import('../../src/lib/download')).findDownload
 }
 
 describe('detectOs', () => {
   afterEach(() => vi.unstubAllGlobals())
   const detect = async () => {
     vi.resetModules()
-    return (await import('../src/shared/OsMark')).detectOs()
+    return (await import('../../src/shared/OsMark')).detectOs()
   }
 
   it('reads a Mac, Windows and Linux from the user agent', async () => {

@@ -1020,6 +1020,11 @@ check(tsx, 'file-names', fileNames, {
       filename: at('packages/kit/src/parts/Pending.tsx'),
       code: "export const pendingText = { waiting: 'Waiting' }\nexport function ThreadPending() { return <div /> }",
     },
+    // A component named as the file is, before a value whose name differs from it in case alone.
+    {
+      filename: at('packages/kit/src/parts/Typing.tsx'),
+      code: 'export const typing = (text) => text.length\nexport function Typing() { return <div /> }',
+    },
     // Named after what they cover, or the tool's own way.
     { filename: at('packages/kit/tests/TaskCard.test.tsx'), code: 'export {}' },
     { filename: at('packages/kit/tests/stories.thread.test.tsx'), code: 'export {}' },

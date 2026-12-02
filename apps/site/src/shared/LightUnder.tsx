@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useState, useSyncExternalStore } from 'react'
 
 import { cx } from '../lib/cx'
-import s from './lightUnder.module.css'
+import s from './LightUnder.module.css'
 
 /*
  * Where the page is dark enough for the nav to turn to smoked glass over

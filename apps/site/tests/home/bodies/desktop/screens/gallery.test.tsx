@@ -4,12 +4,12 @@ import { resolve } from 'node:path'
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { SCREENS } from '../src/home/bodies/desktop/screens/list'
-import SIZES from '../src/home/bodies/desktop/screens/sizes.json'
-import { Story } from '../src/home/story/Story'
+import { SCREENS } from '../../../../../src/home/bodies/desktop/screens/list'
+import SIZES from '../../../../../src/home/bodies/desktop/screens/sizes.json'
+import { Story } from '../../../../../src/home/story/Story'
 
-const screens = resolve(import.meta.dirname, '../src/home/bodies/desktop/screens')
-const brand = resolve(import.meta.dirname, '../../../brand/export/screenshots')
+const screens = resolve(import.meta.dirname, '../../../../../src/home/bodies/desktop/screens')
+const brand = resolve(import.meta.dirname, '../../../../../../../brand/export/screenshots')
 
 describe('the gallery', () => {
   it('has each screen’s pictures, made from the brand pack’s screenshot of it (bun run screens)', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { MENU_SCROLL_SLACK, scrolledAway } from '../src/shared/menuScroll'
+import { MENU_SCROLL_SLACK, scrolledAway } from '../../src/shared/menuScroll'
 
 /*
  * The open menu allows a short move of the page, then closes. The boundary

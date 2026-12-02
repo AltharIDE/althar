@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { pinnedHeight, progress, trackHeight, trackRun } from '../src/home/story/scroll'
+import { pinnedHeight, progress, trackHeight, trackRun } from '../../../src/home/story/scroll'
 
 /*
  * The home page's scenes are sized in windows, and a window is the small one

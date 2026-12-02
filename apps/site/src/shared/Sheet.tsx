@@ -2,7 +2,7 @@ import { STAGE_WORD } from '../content/facts'
 import { STORY } from '../content/tally'
 import { DEFINITION, REVISIONS } from '../content/sheet'
 import { cx } from '../lib/cx'
-import s from './sheet.module.css'
+import s from './Sheet.module.css'
 
 /*
  * The pieces a drawing set would carry, used on both pages: task 418's steps

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { listLayout } from '../src/thesis/prose'
+import { listLayout } from '../../src/thesis/prose'
 
 const phrase = (text: string) => ({ text, nested: false })
 

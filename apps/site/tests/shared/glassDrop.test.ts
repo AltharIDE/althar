@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
-import { glassDrop } from '../src/shared/glassDrop'
+import { glassDrop } from '../../src/shared/glassDrop'
 
 /*
  * The nav's drop, driven by hand: a row of items at known offsets, frames

@@ -2,7 +2,7 @@ import { Logo } from '@althar/ui/foundations'
 import { LINKS } from '../../content/facts'
 import { cx } from '../../lib/cx'
 import { useDownload } from '../../lib/download'
-import s from './parts.module.css'
+import s from './Links.module.css'
 
 /** The footer's links, in two short groups. The download becomes the reader's own installer once known (Links). */
 export const GROUPS = [
