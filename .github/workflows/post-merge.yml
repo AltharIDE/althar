@@ -107,8 +107,9 @@ jobs:
     name: harness (packages/runtime ${{ matrix.shard }})
     needs: plan
     runs-on: ubuntu-24.04
-    # A few times a part's usual run, so a hang fails here, not at the limit.
-    timeout-minutes: 15
+    # A few times a part's usual run (about ten minutes), so a hang fails here, not at the limit. 15 was too close: a
+    # slow runner took one part, whose tests all passed, a minute and three quarters as long, and its report was lost.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -180,6 +181,17 @@ jobs:
           pattern: runtime-blob-*
           path: packages/runtime/.vitest/blob
           merge-multiple: true
+      # A part that didn't finish (timed out, cancelled) left no report. Merged without it, the coverage is three parts'
+      # and fails the gate as a dip that isn't one: say which part is missing instead.
+      - run: |
+          missing=""
+          for i in 0 1 2 3; do
+            if [ ! -s ".vitest/blob/part-$i.json" ]; then
+              echo "::error::Part $((i + 1))/4 of the runtime's tests left no report: see why in harness (packages/runtime $((i + 1))/4). Its coverage can't be measured without it."
+              missing=1
+            fi
+          done
+          [ -z "$missing" ]
       # Tests with an open flaky issue run, but don't fail this job (packages/testing).
       - uses: ./.github/actions/flaky/quarantine
         with:

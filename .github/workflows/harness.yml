@@ -188,8 +188,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.runtime == 'true' && github.event_name == 'pull_request' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
-    # A few times a part's usual run, so a hang fails here, not at the limit.
-    timeout-minutes: 15
+    # A few times a part's usual run (about ten minutes), so a hang fails here, not at the limit. 15 was too close: a
+    # slow runner took one part, whose tests all passed, a minute and three quarters as long, and its report was lost.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
