@@ -172,15 +172,15 @@ class Tests(unittest.TestCase):
         self.assertFalse(module.Gate.applies(gate, 'windows', ['apps/site/src/index.astro']))
         self.assertTrue(module.Gate.applies(gate, 'site', ['apps/site/src/index.astro']))
         self.assertFalse(module.Gate.applies(gate, 'stress', ['README.md']))
-        self.assertFalse(module.Gate.applies(gate, 'stress', ['packages/runtime/src/Sessions.ts']))
+        self.assertFalse(module.Gate.applies(gate, 'stress', ['packages/runtime/src/sessions/sessions.ts']))
         self.assertTrue(module.Gate.applies(gate, 'stress', ['packages/runtime/tests/sessions.test.ts']))
-        self.assertTrue(module.Gate.applies(gate, 'desktop', ['packages/runtime/src/Sessions.ts']))
+        self.assertTrue(module.Gate.applies(gate, 'desktop', ['packages/runtime/src/sessions/sessions.ts']))
 
     def test_smoke_decision_uses_the_pr_heads_files(self):
         gate = self.gate()
         head = module.subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
         self.assertFalse(module.Gate.smoke_applies(gate, head, ['README.md']))
-        self.assertTrue(module.Gate.smoke_applies(gate, head, ['packages/runtime/src/Sessions.ts']))
+        self.assertTrue(module.Gate.smoke_applies(gate, head, ['packages/runtime/src/sessions/sessions.ts']))
 
 
 if __name__ == '__main__': unittest.main()
