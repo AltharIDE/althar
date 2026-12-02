@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { createServer as createTcpServer } from 'node:net'
+import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,7 +20,6 @@ import {
   runAgentMethod,
   sizeOfBytes,
   type AgentRunAssignment,
-  type WorkerAgentProcess,
 } from '../src/agentRuns/agentRuns.ts'
 import { agentToolsMethod } from '../src/agentRuns/agentTools.ts'
 import { agentPreviewMethod } from '../src/agentRuns/agentPreviews.ts'
@@ -242,6 +241,7 @@ const hello = (
         folderFiles: newer.folderFiles === true,
         folderRuns: newer.folderRuns === true,
         refPuts: newer.refPuts === true,
+        keptHelpers: false,
       },
     ],
   },
@@ -283,6 +283,7 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await pending
@@ -338,6 +339,7 @@ void test('stops a run no lead holds any more, and frees the slot once the worke
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await pending
@@ -377,6 +379,7 @@ void test('confirms agent stop while provider output is backpressured', { timeou
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await opening
@@ -410,6 +413,7 @@ void test('receives only verified files for the exact active checkout', { timeou
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await pending
@@ -470,6 +474,7 @@ void test(
         toolsPort: 0,
         skillsPath: '',
         mcpCommands: [],
+        helpers: [],
       },
     })
     const agent = await pending
@@ -528,6 +533,7 @@ void test(
         toolsPort: 0,
         skillsPath: '',
         mcpCommands: [],
+        helpers: [],
       },
     })
     const agent = await pending
@@ -611,6 +617,7 @@ void test('verifies the staged-file digest independently of the working checkout
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await opening
@@ -674,6 +681,7 @@ void test(
         toolsPort: 0,
         skillsPath: '',
         mcpCommands: [],
+        helpers: [],
       },
     })
     const agent = await opening
@@ -809,6 +817,7 @@ void test('rejects worker command registrations inside a task checkout', { timeo
           executable: '/private/worker/workspace/script',
         },
       ],
+      helpers: [],
     },
   })
   await rejected
@@ -832,6 +841,7 @@ void test('binds the selected helper skills to its own process and streams their
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await pending
@@ -887,6 +897,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await opening
@@ -1024,6 +1035,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await pending
@@ -1070,6 +1082,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
       toolsPort: 5001,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   const agent = await pending
@@ -1693,9 +1706,141 @@ void test(
   },
 )
 
+void test(
+  'the native worker keeps a lead going through a dropped connection, and the home takes it up again where its conversation was',
+  { timeout: 40_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path } = await fixture(t)
+    const workspaces = join(root, 'workspaces')
+    mkdirSync(workspaces, { mode: 0o700 })
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: repo })
+        .toString()
+        .trim()
+    git('init', '--quiet', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'Home source\n')
+    git('add', 'README.md')
+    git('commit', '--quiet', '-m', 'Base')
+    const head = git('rev-parse', 'HEAD')
+    git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-p', head, '-m', 'Snapshot'))
+    const archive = join(root, 'checkout.bundle')
+    git('bundle', 'create', archive, 'refs/althar/worker-snapshot')
+    const bundle = readFileSync(archive)
+    const checkout = {
+      size: bundle.length,
+      head,
+      sha256: createHash('sha256').update(bundle).digest(),
+      contents: async function* () {
+        yield bundle
+      },
+    }
+    // The worker reaches its home through a relay that can be cut, as a network that drops.
+    const sockets = new Set<Socket>()
+    const relay = createTcpServer((inbound) => {
+      const outbound = connectTcp(home.port, '127.0.0.1')
+      sockets.add(inbound)
+      sockets.add(outbound)
+      inbound.pipe(outbound)
+      outbound.pipe(inbound)
+      const close = () => {
+        inbound.destroy()
+        outbound.destroy()
+        sockets.delete(inbound)
+        sockets.delete(outbound)
+      }
+      for (const socket of [inbound, outbound]) {
+        socket.on('error', close)
+        socket.on('close', close)
+      }
+    })
+    relay.listen(0, '127.0.0.1')
+    await once(relay, 'listening')
+    const drop = () => {
+      for (const socket of sockets) socket.destroy()
+    }
+    t.after(() => {
+      drop()
+      relay.close()
+    })
+    // Its agents echo what they're told: the lead's conversation, as plain lines.
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + (relay.address() as AddressInfo).port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)))
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    const until = async (done: () => boolean, why: string, ms = 8000) => {
+      for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(ms) })) {
+        if (child.exitCode !== null) throw new Error(stderr)
+        if (done()) return
+      }
+      throw new Error(`${why}\n${stderr}`)
+    }
+    await until(() => pool.list(projectId).some((slot) => !slot.busy), 'The worker never connected')
+    // The task's folder, kept by its worker, and its lead at work in it.
+    const folder = await pool.start(workerId, { ...placement, providerId: '' }, { keep: true, checkout })
+    folder.output.resume()
+    let heard = ''
+    const lead = await folder.startHelper!({
+      id: 'proc_' + 'd'.repeat(32),
+      directory: '',
+      providerId,
+      output: (bytes) => void (heard += Buffer.from(bytes).toString()),
+    })
+    let ended = false
+    void lead.exit.then(
+      () => (ended = true),
+      () => (ended = true),
+    )
+    await lead.write!(Buffer.from('a prompt\n'))
+    await until(() => heard === 'a prompt\n', 'The lead never answered')
+
+    // Mid-turn, the connection drops. The lead goes on there; what it is told meanwhile waits for the worker.
+    drop()
+    await until(() => folder.away?.() === true, 'The home never saw the connection drop')
+    await lead.write!(Buffer.from('said while away\n'))
+    equal(ended, false)
+
+    // The worker connects again by itself, and the home takes the folder up again, its lead in it, where it was.
+    await until(() => folder.away?.() === false, 'The home never took the folder up again', 20_000)
+    await until(() => heard === 'a prompt\nsaid while away\n', `The lead lost its conversation: ${JSON.stringify(heard)}`)
+    await lead.write!(Buffer.from('and after\n'))
+    await until(() => heard.endsWith('and after\n'), 'The lead stopped answering after the drop')
+    equal(ended, false)
+    ok(folder.ownsRun())
+
+    // Only the person stopping it stops it.
+    await lead.stop()
+    equal((await lead.exit).outcome, AgentRunOutcome.STOPPED)
+    equal((await folder.stop()).outcome, AgentRunOutcome.STOPPED)
+  },
+)
+
 const readyFrame = (runId: string, workspacePath = '/private/worker/workspace', toolsPort = 0): AgentWorkerFrame['payload'] => ({
   case: 'ready',
-  value: { $typeName: 'althar.worker.v1.AgentRunReady', runId, workspacePath, toolsPort, skillsPath: '', mcpCommands: [] },
+  value: { $typeName: 'althar.worker.v1.AgentRunReady', runId, workspacePath, toolsPort, skillsPath: '', mcpCommands: [], helpers: [] },
 })
 const newer = { sideBySide: true, manyCommands: true, terminals: true, folderFiles: true, folderRuns: true }
 
@@ -1880,6 +2025,7 @@ void test(
         toolsPort: 4300,
         skillsPath: '',
         mcpCommands: [],
+        helpers: [],
       },
     })
     await delay(50)
@@ -1948,6 +2094,7 @@ void test('a kept run waits, neither taken up nor stopped, until the home has wh
       toolsPort: 0,
       skillsPath: '',
       mcpCommands: [],
+      helpers: [],
     },
   })
   await delay(50)
@@ -2173,27 +2320,24 @@ void test(
     ok(kept.listFiles !== undefined && kept.writeFile !== undefined)
     await within('a canvas written', kept.writeFile('.althar/canvases/flow/index.html', Buffer.from('<p>v1</p>')))
     deepEqual(await within('the canvases listed', kept.listFiles('.althar/canvases')), [{ path: 'flow/index.html', size: 9 }])
-    // The home's streams end, as when it restarts: the worker keeps both folders going for it.
-    const taken = new Promise<WorkerAgentProcess>((resolve) => {
-      pool.keepRuns({
-        wants: (_worker, run) => (run.runId === kept.runId ? { toolPort } : undefined),
-        taken: (_worker, _run, process) => resolve(process),
-        lost: (_worker, runId) => ok(runId !== kept.runId, `${runId} was lost: ${stderr}`),
-      })
+    // The home's streams end, as when the connection drops: the worker keeps both folders going, and the home holds them.
+    pool.keepRuns({
+      wants: () => undefined,
+      taken: () => ok(false, `A folder the home held was taken up afresh: ${stderr}`),
+      lost: (_worker, runId) => ok(runId !== kept.runId, `${runId} was lost: ${stderr}`),
     })
     revoke()
-    await within(
-      'the kept stream ending',
-      kept.exit.catch(() => undefined),
-    )
-    await within(
-      'the other stream ending',
-      beside.exit.catch(() => undefined),
-    )
+    const away = async (what: string, done: () => boolean, ms = 15_000) => {
+      for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(ms) })) if (done()) return
+      throw new Error(`${what} didn't happen within ${ms} ms. The worker said:\n${stderr}`)
+    }
+    await away('the streams ending', () => kept.away?.() === true && beside.away?.() === true)
+    // One the home lets go meanwhile ends here; its worker stops it as it comes back.
+    await rejects(beside.stop(), /isn’t connected/)
     restore()
-    // Back: the one the home wants is taken up as it was, and the other, which it doesn't, is stopped.
-    const again = await within('the kept folder taken up again', taken, 25_000)
-    equal(again.workspacePath, kept.workspacePath)
+    // Back: the one it held is taken up again as it was, the same to the home, and the other is stopped.
+    await away('the kept folder taken up again', () => kept.away?.() === false, 25_000)
+    const again = kept
     equal(Buffer.from((await within('a file read again', again.readFile!('kept.txt'))).bytes).toString(), 'still here\n')
     for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(15000) })) if (!runs.has(beside.runId)) break
     ok(!runs.has(beside.runId), stderr)

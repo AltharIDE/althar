@@ -19,6 +19,7 @@ import { deferred, type Deferred } from './deferred.ts'
 import { MAX_WORKER_BUNDLE_BYTES, sourceOf, transferMsOf, validCheckout, type WorkerCheckout } from './agentCheckout.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { askedWhenFree } from './ledgerFrames.ts'
+import { makeKeptHelper, type KeptHelper } from './agentKept.ts'
 
 /** The most commands, helpers and terminals at once in a folder on a worker of an older release; a newer one runs as many as it has room for. */
 export const OLDER_WORKER_COMMANDS = 8
@@ -89,6 +90,8 @@ interface Command {
   readonly write?: (bytes: Uint8Array) => Promise<void>
   readonly checkout: boolean
   readonly delivery: AbortController
+  /** A helper of a run kept through a dropped connection: its conversation, which outlives this stream. */
+  readonly kept?: KeptHelper
   phase: 'starting' | 'running' | 'stopping'
   timeout?: NodeJS.Timeout
 }
@@ -115,6 +118,11 @@ export const makeManagedCommands = (
   release: { readonly terminals?: boolean; readonly most?: number } = { most: OLDER_WORKER_COMMANDS },
   /** Whether `ownsRun` failed only because another connection held the home's worker ledger for a moment. */
   busy: (error: unknown) => boolean = () => false,
+  /**
+   * The helpers of a run its worker keeps through a dropped connection, by id, as they outlive each of its streams: those
+   * started here join it once ready, and those taken up again here are given back (`adopt`). None for any other run.
+   */
+  keep?: Map<string, KeptHelper>,
 ) => {
   const active = new Map<string, Command>()
   const expired = () => invalid('The worker did not confirm the managed command in time.')
@@ -151,13 +159,15 @@ export const makeManagedCommands = (
     const assets = helper && input.skills !== undefined ? workerSkillBundle(input.skills) : undefined
     const transfer = checkout !== undefined || assets !== undefined
     const managed = create(AgentManagedRefSchema, { runId, commandId: input.id })
+    const kept = helper && keep !== undefined ? makeKeptHelper(input.id, checkout !== undefined, input.output) : undefined
     const record: Command = {
       ready: deferred(),
       exit: deferred(),
-      output: input.output,
+      output: kept?.deliver ?? input.output,
       phase: 'starting',
       checkout: checkout !== undefined,
       delivery: new AbortController(),
+      ...(kept === undefined ? {} : { kept }),
       ...(transfer ? {} : { timeout: setTimeout(expired, COMMAND_TIMEOUT).unref() }),
       stop: async () => {
         if (active.get(input.id) === record && record.phase !== 'stopping') {
@@ -171,20 +181,22 @@ export const makeManagedCommands = (
         const result = await record.exit.promise
         if (result.outcome === AgentRunOutcome.UNCONFIRMED) throw new Error('The worker could not confirm that the command stopped.')
       },
-      ...(helper
-        ? {
-            write: async (bytes: Uint8Array) => {
-              for (let start = 0; start < bytes.byteLength; start += MAX_CHUNK) {
-                if (!ownsRun() || active.get(input.id) !== record || record.phase !== 'running')
-                  throw new Error('The worker helper has stopped.')
-                await send({
-                  case: 'helperInput',
-                  value: create(AgentManagedInputSchema, { managed, data: bytes.subarray(start, start + MAX_CHUNK) }),
-                })
-              }
-            },
-          }
-        : {}),
+      ...(kept !== undefined
+        ? { write: kept.write }
+        : helper
+          ? {
+              write: async (bytes: Uint8Array) => {
+                for (let start = 0; start < bytes.byteLength; start += MAX_CHUNK) {
+                  if (!ownsRun() || active.get(input.id) !== record || record.phase !== 'running')
+                    throw new Error('The worker helper has stopped.')
+                  await send({
+                    case: 'helperInput',
+                    value: create(AgentManagedInputSchema, { managed, data: bytes.subarray(start, start + MAX_CHUNK) }),
+                  })
+                }
+              },
+            }
+          : {}),
     }
     void record.ready.promise.catch(() => undefined)
     void record.exit.promise.catch(() => undefined)
@@ -243,6 +255,23 @@ export const makeManagedCommands = (
       })
     }
     return record.ready.promise
+  }
+  /** How a kept helper's record here reaches its worker: what it is sent, a frame at a time, and its stop. */
+  const streamOf = (id: string, record: Command) => {
+    const managed = create(AgentManagedRefSchema, { runId, commandId: id })
+    return {
+      send: async (data: Uint8Array) => {
+        if (!ownsRun() || active.get(id) !== record || record.phase !== 'running') throw new Error('The worker helper has stopped.')
+        await send({ case: 'helperInput', value: create(AgentManagedInputSchema, { managed, data }) })
+      },
+      stop: () => {
+        if (active.get(id) !== record || record.phase === 'stopping') return
+        record.phase = 'stopping'
+        clearTimeout(record.timeout)
+        record.timeout = setTimeout(expired, COMMAND_TIMEOUT).unref()
+        post({ case: 'managedStop', value: managed })
+      },
+    }
   }
   /** A terminal in the folder: its shell's output as it comes, what is typed to it, its size, until it ends or is stopped. */
   const terminal = async (input: WorkerTerminalRequest): Promise<WorkerTerminalProcess> => {
@@ -333,6 +362,14 @@ export const makeManagedCommands = (
             return Promise.reject(new Error('Choose a valid worker preview port.'))
           return previews.open(commandId, port, () => ownsRun() && active.get(commandId) === command && command.phase === 'running', signal)
         }
+        const kept = command.kept
+        if (kept !== undefined && keep !== undefined) {
+          // Its conversation outlives this stream: what it is sent and says, and its end, are its own (agentKept.ts).
+          kept.bind(streamOf(commandId, command), 0)
+          keep.set(commandId, kept)
+          command.ready.resolve({ exit: kept.exit, stop: kept.stop, write: kept.write, ownsProcess: () => !kept.settled() })
+          return
+        }
         command.ready.resolve({
           exit: command.exit.promise,
           stop: command.stop,
@@ -362,6 +399,10 @@ export const makeManagedCommands = (
       previews?.close(managed.commandId)
       command.ready.reject(new Error('The worker could not start this command. Check its project folder and worker log.'))
       command.exit.resolve(frame.value)
+      if (command.kept !== undefined) {
+        keep?.delete(managed.commandId)
+        command.kept.end(frame.value)
+      }
     },
     close: (error: Error) => {
       for (const [id, command] of active) {
@@ -370,8 +411,58 @@ export const makeManagedCommands = (
         clearTimeout(command.timeout)
         command.ready.reject(error)
         command.exit.reject(error)
+        command.kept?.lose(error)
+        keep?.delete(id)
       }
       active.clear()
+    },
+    /**
+     * This stream ended and its run's worker keeps it: its helpers at work go on there, kept for the next stream to take up
+     * (`adopt`); anything else of it ends here, as `close` ends it.
+     */
+    detach: (error: Error) => {
+      for (const [id, command] of active) {
+        const kept = command.kept
+        if (kept !== undefined && command.phase === 'running') {
+          clearTimeout(command.timeout)
+          kept.unbind()
+          continue
+        }
+        previews?.close(id)
+        command.delivery.abort()
+        clearTimeout(command.timeout)
+        command.ready.reject(error)
+        command.exit.reject(error)
+        kept?.lose(error)
+        keep?.delete(id)
+      }
+      active.clear()
+    },
+    /**
+     * A kept helper taken up again on this stream, its worker having taken `inputReceived` of what it was sent: what comes
+     * of it arrives here, and what is sent to it goes from here, the rest of what it was sent first. False where that rest
+     * isn't kept: it is stopped.
+     */
+    adopt: (kept: KeptHelper, inputReceived: number): boolean => {
+      const record: Command = {
+        ready: deferred(),
+        exit: deferred(),
+        output: kept.deliver,
+        phase: 'running',
+        checkout: kept.checkout,
+        delivery: new AbortController(),
+        kept,
+        stop: kept.stop,
+        write: kept.write,
+      }
+      void record.ready.promise.catch(() => undefined)
+      void record.exit.promise.catch(() => undefined)
+      active.set(kept.id, record)
+      if (kept.bind(streamOf(kept.id, record), inputReceived)) return true
+      kept.lose(new Error('The home lost what it sent the helper while its worker was away.'))
+      keep?.delete(kept.id)
+      streamOf(kept.id, record).stop()
+      return false
     },
   }
 }
