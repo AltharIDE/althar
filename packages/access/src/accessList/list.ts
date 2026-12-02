@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { organizationRoles, projectAccessLevels } from './roles'
+import { organizationRoles, projectAccessLevels } from '../permissions/roles'
 
 /**
  * The access list Althar Cloud compiles for one home: who may act there, through which teams and grants, on which
@@ -108,7 +108,7 @@ export const Grant = Schema.Struct({
 export type Grant = typeof Grant.Type
 
 export const AccessList = Schema.Struct({
-  /** The permission catalog it was compiled for (catalog.ts). */
+  /** The permission catalog it was compiled for (permissions/catalog.ts). */
   catalog: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   home: HomeId,
   organization: OrganizationId,

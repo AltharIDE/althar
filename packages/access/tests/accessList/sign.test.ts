@@ -2,8 +2,8 @@ import { generateKeyPairSync } from 'node:crypto'
 
 import { describe, expect, it } from 'vitest'
 
-import { canonical, signAccessList, verifyAccessList } from '../src'
-import { id, NOW, northbank } from './fixtures'
+import { canonical, signAccessList, verifyAccessList } from '../../src'
+import { id, NOW, northbank } from '../fixtures'
 
 const keyPair = () => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { indexList, type Own, resolveSetup, type SetupItem } from '../src'
-import { FN, northbank, P, PROJ, T } from './fixtures'
+import { indexList, type Own, resolveSetup, type SetupItem } from '../../src'
+import { FN, northbank, P, PROJ, T } from '../fixtures'
 
 const index = indexList(northbank)
 const none: Own = { added: [], choices: new Map() }

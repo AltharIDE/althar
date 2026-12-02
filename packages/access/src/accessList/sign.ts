@@ -2,7 +2,7 @@ import { createPrivateKey, createPublicKey, sign as signBytes, verify as verifyB
 
 import { Schema } from 'effect'
 
-import { CATALOG_VERSION } from './catalog'
+import { CATALOG_VERSION } from '../permissions/catalog'
 import { type AccessList, AccessList as AccessListSchema } from './list'
 
 /**

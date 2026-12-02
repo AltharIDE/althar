@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 
-import { teamsOf, type Index } from './authorize'
-import { FunctionId, ProjectId, TeamId } from './list'
+import { teamsOf, type Index } from '../permissions/authorize'
+import { FunctionId, ProjectId, TeamId } from '../accessList/list'
 
 /**
  * Which presets, skills and MCP servers reach one person's sessions on one project. Setup follows where the work is:

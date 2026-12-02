@@ -1,5 +1,5 @@
 import { type Permission, permissionInfo } from './catalog'
-import type { AccessList, Grant, Person, Project, Team } from './list'
+import type { AccessList, Grant, Person, Project, Team } from '../accessList/list'
 import {
   accessRank,
   anyTaskFrom,

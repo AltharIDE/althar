@@ -10,7 +10,7 @@ import {
   projectAccessLevels,
   projectPermissions,
   teamAdminPermissions,
-} from '../src'
+} from '../../src'
 
 describe('the catalog and the roles', () => {
   it('names every permission as resource.action, in lower case', () => {

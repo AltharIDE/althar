@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { authorize, holdsSeat, indexList, reachOf, type Request, visibleProjects } from '../src'
-import { NOW, northbank, P, PROJ, REPO, SVC, T } from './fixtures'
+import { authorize, holdsSeat, indexList, reachOf, type Request, visibleProjects } from '../../src'
+import { NOW, northbank, P, PROJ, REPO, SVC, T } from '../fixtures'
 
 const index = indexList(northbank)
 const person = (id: string) => ({ kind: 'person' as const, id })

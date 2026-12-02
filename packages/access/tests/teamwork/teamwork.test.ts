@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { decideWake, defaultWakeLimits, type Delivered, mayOnRequest, type Message, overlaps } from '../src'
+import { decideWake, defaultWakeLimits, type Delivered, mayOnRequest, type Message, overlaps } from '../../src'
 
 describe('overlaps', () => {
   const mine = { task: 'vat', owner: 'ana', touches: [{ repository: 'api', paths: ['src/cart/schema.sql', 'src/vat/'] }] }
