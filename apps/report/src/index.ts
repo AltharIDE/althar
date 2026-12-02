@@ -1,8 +1,8 @@
-import { describe, titleOf } from './describe'
-import { type Limiter, isRateLimitBinding, limiterOf } from './limits'
-import { type Fetch, type Linear, LinearFailed, type SetupCache, makeLinear } from './linear'
-import { type Submission, declaredTooLarge, essenceOf, readForm, readSubmission } from './report'
-import { isRecord, nameOf } from './values'
+import { describe, titleOf } from './reports/describe'
+import { type Limiter, isRateLimitBinding, limiterOf } from './reports/limits'
+import { type Fetch, type Linear, LinearFailed, type SetupCache, makeLinear } from './linear/linear'
+import { type Submission, declaredTooLarge, essenceOf, readForm, readSubmission } from './reports/report'
+import { isRecord, nameOf } from './reports/values'
 
 /*
  * The report service: a Cloudflare Worker with one route, POST /reports,

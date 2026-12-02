@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { makeFakeLinear } from '../src/testing/fakeLinear'
-import { INSTALL_ID, MiB, type Sample, formOf, jpegBytes, logs, png, post, run, sampleReport, without } from './support'
+import { makeFakeLinear } from '../../src/testing/fakeLinear'
+import { INSTALL_ID, MiB, type Sample, formOf, jpegBytes, logs, png, post, run, sampleReport, without } from '../support'
 
 /*
  * What the Worker turns away, and how: the route, the method, the content

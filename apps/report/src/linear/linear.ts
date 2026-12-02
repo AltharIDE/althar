@@ -1,4 +1,4 @@
-import { isRecord, nameOf } from './values'
+import { isRecord, nameOf } from '../reports/values'
 
 /*
  * Linear, over its GraphQL API: the few calls that turn a report into an

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
-import type { Fetch, SetupCache } from '../src/linear'
-import { FAKE_TEAM_ID, FAKE_TRIAGE_STATE_ID, type FakeLinear, makeFakeLinear } from '../src/testing/fakeLinear'
-import { isRecord } from '../src/values'
+import type { Fetch, SetupCache } from '../../src/linear/linear'
+import { FAKE_TEAM_ID, FAKE_TRIAGE_STATE_ID, type FakeLinear, makeFakeLinear } from '../../src/testing/fakeLinear'
+import { isRecord } from '../../src/reports/values'
 import {
   API_KEY,
   EMAIL,
@@ -18,7 +18,7 @@ import {
   run,
   sampleReport,
   variablesOf,
-} from './support'
+} from '../support'
 
 /*
  * A report through to Linear: where the issue lands, its label, the

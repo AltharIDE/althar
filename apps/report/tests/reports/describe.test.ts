@@ -1,8 +1,8 @@
 import { describe as group, expect, it } from 'vite-plus/test'
 
-import { FALLBACK_TITLE, describe, titleOf } from '../src/describe'
-import { type Report, readReport } from '../src/report'
-import { INSTALL_ID, TEXT, sampleReport } from './support'
+import { FALLBACK_TITLE, describe, titleOf } from '../../src/reports/describe'
+import { type Report, readReport } from '../../src/reports/report'
+import { INSTALL_ID, TEXT, sampleReport } from '../support'
 
 /*
  * The issue's title and description: the first line as the title, cut

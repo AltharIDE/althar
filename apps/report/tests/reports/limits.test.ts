@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
-import { makeFakeLinear } from '../src/testing/fakeLinear'
-import { INSTALL_ID, IP, envOf, fakeLimit, formOf, post, run } from './support'
+import { makeFakeLinear } from '../../src/testing/fakeLinear'
+import { INSTALL_ID, IP, envOf, fakeLimit, formOf, post, run } from '../support'
 
 /*
  * The rate limits: per IP address before the body is read, per install once
