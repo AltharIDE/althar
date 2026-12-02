@@ -6,7 +6,8 @@ that sleep on the real clock, the places that write a node attempt's, an attenti
 state or what an external link last saw, its forks that don't start by name through its registry of background work, its listeners on Live, the
 reads in its queries that run on the store's writer, the errors it sends with no code, the places the fake agent reads
 Althar's own words to know what to do, the desktop client's methods written by hand, the window's features' imports of
-each other, the window's presses that still wait on an answer, and the packages not yet moved into folders, whose
+each other, the window's presses that still wait on an answer, the places the window and the command line decide by an
+error's words rather than its code, and the packages not yet moved into folders, whose
 structure tables are exempt (docs/decisions/foundations.md, "What CI gates" and "How the code is laid out").
 Run on a pull request as merged with main, and on a merge-queue group as it will land, this refuses a count above
 main's baseline, and a baseline the file raises: a pull request may lower a baseline, never raise it. A count below its
@@ -33,6 +34,8 @@ RUNTIME_TESTS = 'packages/runtime/tests'
 CLIENT = 'apps/desktop/src/renderer/data/client.ts'
 FEATURES = 'apps/desktop/src/renderer/features'
 WINDOW = 'apps/desktop/src/renderer'
+# The clients that decide by what an error says: the desktop app, its main process too, and the command line.
+CLIENTS = ('apps/desktop/src', 'apps/cli/src')
 
 # A value import or re-export of a file beside it: not `import type` or `export type`, which nothing runs.
 VALUE_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?from\s+['"](\.[^'"]+)['"]""", re.S)
@@ -74,6 +77,18 @@ EXPECTED = re.compile(r'\bexport\s+const\s+expected\s*=\s*new\s+Set\(\[(.*?)\]\)
 # (scripts/structure/move.ts).
 WORDS_FILE = 'packages/runtime/src/store/words/words.ts'
 CODES_FILE = 'packages/runtime/src/kit/errors/errorCodes.ts'
+# A decision made by an error's reason, why or message, rather than its code (the contract's `refusalOf`): one of them
+# compared with words or a constant, searched, or a switch or a set of them; not a test of its type or of it being empty.
+ERRORISH = r'(?:failure|error|failed|refused|err|read\??\.error|result\.failure|failed\.value|\w+\.error)'
+SAID = r'\??\.(?:reason|why|message)'
+WORD = r'''(?:'[^'\n]+'|"[^"\n]+"|\b[A-Z][A-Z0-9_]+\b)'''
+DECIDES = re.compile(
+    rf'(?<!typeof )\b{ERRORISH}{SAID}\s*[!=]==?\s*{WORD}'
+    rf'|{WORD}\s*[!=]==?\s*{ERRORISH}{SAID}\b'
+    rf'|\b{ERRORISH}{SAID}\??\.(?:includes|startsWith|endsWith|match|test)\('
+    rf'|\.test\(\s*{ERRORISH}{SAID}\s*\)'
+    r'|\.has\([^)\n]*\.reason\b'
+    rf'|\bswitch\s*\(\s*{ERRORISH}\??\.(?:reason|why)\s*\)')
 # A fork of the runtime's own, called or passed to pipe; those in the registry that starts background work by name don't count.
 FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
 REGISTRY = 'packages/runtime/src/kit/background/background.ts'
@@ -332,6 +347,7 @@ def count(tree):
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
     found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})
+    found['client-decisions-by-words'] = (sum(len(DECIDES.findall(source)) for folder in CLIENTS for source in tree.sources(folder).values()), {})
     unmoved = exempt(tree)
     found['structure-exempt-packages'] = (len(unmoved), {'packages': unmoved} if unmoved else {})
     return found

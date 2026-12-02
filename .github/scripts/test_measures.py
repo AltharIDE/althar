@@ -171,6 +171,7 @@ class Counts(unittest.TestCase):
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,
+            'client-decisions-by-words': 0,
             'runtime-unnamed-forks': 2,
             'runtime-live-listeners': 2,
             'runtime-writer-reads': 2,
@@ -211,6 +212,23 @@ class Counts(unittest.TestCase):
         }
         found = measures.count(measures.Tree(Tree(tree).root))
         self.assertEqual(found['runtime-uncoded-errors'], (3, {'made': 2, 'worded': 1}))
+
+    def test_counts_where_a_client_decides_by_an_errors_words(self):
+        tree = {
+            # Four decided by what an error says: its reason, its why and its message, compared, searched and among a set.
+            'apps/desktop/src/renderer/features/task/useTask.ts': "\n".join([
+                "if (failure instanceof ApiError && failure.reason === 'PushRefused' && failure.why === 'behind') bringIn()",
+                "if (read.isError && /too large/.test(read.error.message)) offer()",
+                "const final = (error: ApiError) => FINAL.has(error.reason)",
+                # By its code, a check of its type or of it being empty, and words as they are shown, don't count.
+                "if (refusedAs(failure, 'PushRefused', 'behind')) bringIn()",
+                "const said = typeof failed.message === 'string' && failed.message !== '' ? failed.message : ''",
+            ]),
+            # The command line's too; a test's are apart.
+            'apps/cli/src/attachment/attachment.ts': "error instanceof ApiError && error.reason !== 'ConnectionClosed'",
+            'apps/cli/src/attachment/attachment.test.ts': "if (failure.reason === 'SnapshotRequired') again()",
+        }
+        self.assertEqual(Tree({**RUNTIME, **tree}).count()['client-decisions-by-words'], 5)
 
     def test_counts_the_packages_not_moved_into_folders(self):
         tree = {
