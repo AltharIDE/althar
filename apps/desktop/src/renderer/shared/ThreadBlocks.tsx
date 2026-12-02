@@ -758,6 +758,14 @@ export function ThreadBlocks({
   const last = blocks.findLast((block) => block.kind === 'turn' || block.kind === 'waiting')
   const ending = last?.kind === 'turn' && !last.live ? last.said.at(-1) : undefined
   const failed = ending?.kind === 'notice' && ending.tone === 'error' ? last?.id : undefined
+  // What the person said that the failed turn took and holds for them: that turn's Try again is the one for it, so its own line
+  // offers none. Held behind turns since, its line is the only place to try it again.
+  const onFailed = new Set<string>()
+  if (failed !== undefined && retryable === true)
+    for (let at = blocks.findIndex((block) => block.id === failed) - 1; at >= 0 && blocks[at]?.kind !== 'turn'; at--) {
+      const block = blocks[at]
+      if (block?.kind === 'you') onFailed.add(block.id)
+    }
   // Signing in again the agent whose turn it was: the thread's own, where the turn doesn't say.
   const signInAs = (agentId: string | null) => {
     const who = agentId ?? session?.agentId ?? null
@@ -775,7 +783,9 @@ export function ThreadBlocks({
             delivery={block.delivery}
             {...(onUndoFrom === undefined || !undoable?.includes(block.id) ? {} : { onUndo: () => onUndoFrom(block.id) })}
             // Not sent: trying the thread again starts its agent to read it. Held for the person: their Try again sends it.
-            {...((block.delivery !== Delivery.NotSent && block.delivery !== Delivery.Held) || onTryAgain === undefined
+            {...((block.delivery !== Delivery.NotSent && block.delivery !== Delivery.Held) ||
+            onTryAgain === undefined ||
+            onFailed.has(block.id)
               ? {}
               : { onSendAgain: onTryAgain })}
             {...(queued === undefined ? {} : { text: { queued } })}

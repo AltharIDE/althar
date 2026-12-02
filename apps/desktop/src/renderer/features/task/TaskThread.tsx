@@ -469,6 +469,14 @@ export function TaskThread({
           compact: onCompact !== undefined,
           signIn: onSignIn === undefined ? null : (block.agentId ?? session?.agentId ?? null),
         }
+  // What the person said that the failed last round took and holds for them: that round's Try again is the one for it, so
+  // its own line offers none. Held behind rounds since, its line is the only place to try it again.
+  const onFailed = new Set<string>()
+  if (last?.kind === 'round' && outOf(last)?.again === true)
+    for (let at = rounds.indexOf(last) - 1; at >= 0 && rounds[at]?.kind !== 'round'; at--) {
+      const block = rounds[at]
+      if (block?.kind === 'you') onFailed.add(block.id)
+    }
   // The pictures already shown, by their names: a later report's retakes of a view aren't shown again. Read through
   // every round in order, drawn or not, as only those near the view are drawn.
   const seen = new Set<string>()
@@ -631,7 +639,7 @@ export function TaskThread({
             threadId={threadId}
             undoable={shared.undoable?.includes(block.id) === true}
             onUndoFrom={shared.onUndoFrom}
-            onTryAgain={onTryAgain}
+            onTryAgain={onFailed.has(block.id) ? undefined : onTryAgain}
           />
         )
       default:

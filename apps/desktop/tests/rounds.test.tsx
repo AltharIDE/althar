@@ -537,6 +537,29 @@ describe('what the person said, held for them as its turn failed', () => {
     await userEvent.click(within(said).getByRole('button', { name: 'Try again' }))
     expect(client.tryAgain).toHaveBeenCalledWith({ threadId: 'th1' })
   })
+
+  it('offers one Try again for one failure: the failed round’s, where the held message went with it and nothing since', async () => {
+    const failed = items.notice({ severity: 'error', title: 'Codex couldn’t answer.', failure: 'transient' })
+    const { client } = fakeClient({
+      getThread: vi.fn(async () =>
+        snapshot({
+          retryable: true,
+          items: [
+            items.you('Go'),
+            items.says('On it.'),
+            items.you('Push the fix to main.', { state: 'queued', interrupting: false, held: true }),
+            failed,
+          ],
+        }),
+      ),
+    })
+    withServices(<Task />, client)
+    const said = (await screen.findByText('Push the fix to main.')).closest('article') as HTMLElement
+    expect(within(said).getByText('Waiting for you')).toBeTruthy()
+    expect(within(said).queryByRole('button', { name: 'Try again' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(client.tryAgain).toHaveBeenCalledWith({ threadId: 'th1' })
+  })
 })
 
 describe('a task’s thread in rounds, on its screen', () => {
