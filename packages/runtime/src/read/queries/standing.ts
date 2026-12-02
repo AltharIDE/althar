@@ -27,7 +27,7 @@ import { beforeFirstStep, checkoutWaitOf, planWaits, reviewerChange } from '../.
 import { localTakenFor } from '../../workspace/worktrees/local'
 import { planTowardChoices } from '../../workspace/projects/towards'
 import { Changes } from '../../workflow/changes/changes'
-import { STUCK_AFTER } from '../../workflow/changes/changeRecords'
+import { lastRerunAt, STUCK_AFTER } from '../../workflow/changes/changeRecords'
 import { checksAppearing } from '../../workflow/changes/checksAppear'
 import { handedOf, issueCardsWaiting, issueChangesWaiting, issueDraftsWaiting, kindOf } from '../../workspace/tasks/kinds'
 import { reviewOfferOf } from '../../workflow/reviews/offer'
@@ -217,8 +217,16 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
             AND json_extract(o.payload, '$.id') IN (${`stuck:${head}`}, ${`unreadable:${head}`})
             AND o.kind IN ('checks_stuck', 'checks_unreadable')) AS stuck`
       if (row === undefined) return false
+      if (row.stuck === 1) return true
+      if (row.since === null) return false
+      // Run again since, its clock starts with that attempt, as the runtime's does (`stuckOn`).
+      const reruns = yield* sql<{ at: string; payload: string }>`
+        SELECT o.observed_at AS at, o.payload FROM observations o JOIN external_links l ON l.id = o.subject_id
+          WHERE o.subject_type = 'external_link' AND l.task_id = ${taskId} AND l.kind = 'change' AND o.kind = 'checks_rerun'`
+      const rerunAt = lastRerunAt(reruns, head)
+      const since = rerunAt !== null && rerunAt > row.since ? rerunAt : row.since
       const limit = Duration.toMillis(config.checksStuck ?? STUCK_AFTER)
-      return row.stuck === 1 || (row.since !== null && (yield* nowFor(row.since, limit)) - Date.parse(row.since) >= limit)
+      return (yield* nowFor(since, limit)) - Date.parse(since) >= limit
     })
   const SETTLED_KEPT = 1_000
 

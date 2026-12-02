@@ -28,6 +28,7 @@ import {
   type Store,
   snapshotOf,
   refusalOf,
+  lastRerunAt,
 } from './changeRecords'
 import { LOGS_TO_LEAD, logForLead, queueDetailOf, readLog } from '../../connections/codeHosts/checkLogs'
 import { RuntimeConfig } from '../../store/instance/config'
@@ -78,16 +79,22 @@ import { addItem } from '../../store/threads/threads'
 import { summarize } from '../../store/words/words'
 
 /**
- * The failed checks among `counted` that ended before another check on the same head started again and passed: a gate that waits
- * on other checks (a merge queue's, say) fails with them, and doesn't run again by itself once they pass on a rerun, the lead's,
- * Althar's or anyone's. Only where the host says when each ran.
+ * The failed checks among `counted` that ended before a check they may wait on recovered: one seen failed or cancelled on the
+ * same head (`troubled`) that has passed since, its run ending after theirs. A gate that waits on other checks (a merge queue's,
+ * say) fails with them, and doesn't run again by itself once they pass on a rerun, the lead's, Althar's or anyone's. Only where
+ * the host says when each ended; a check that only passed late, never seen in trouble, isn't one it waited on.
  */
-export const afterOthers = (counted: ReadonlyArray<Check>, all: ReadonlyArray<Check>) =>
+export const afterOthers = (counted: ReadonlyArray<Check>, all: ReadonlyArray<Check>, troubled: ReadonlySet<string>) =>
   counted.filter((check) => {
     if (check.state !== 'failed' || check.completedAt == null) return false
     const ended = Date.parse(check.completedAt)
     return all.some(
-      (other) => other.id !== check.id && other.state === 'passed' && other.startedAt != null && Date.parse(other.startedAt) > ended,
+      (other) =>
+        other.name !== check.name &&
+        troubled.has(other.name) &&
+        other.state === 'passed' &&
+        other.completedAt != null &&
+        Date.parse(other.completedAt) > ended,
     )
   })
 
@@ -584,7 +591,9 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             // Run again by Althar after the checks they waited on passed (`afterOthers`), its head's checks are back in its hands: a
             // hand-off before that was of the failure it ran again.
             const back =
-              head === null ? undefined : said.findLast((one) => one.kind === 'checks_rerun' && one.ref === `rerun:${head}:after`)
+              head === null
+                ? undefined
+                : said.findLast((one) => one.kind === 'checks_rerun' && one.ref?.startsWith(`rerun:${head}:after:`) === true)
             const handedOf = (sha: string | null) =>
               said.findLast(
                 (one) => one.kind === 'checks_handed' && one.sha === sha && (sha !== head || back === undefined || one.at > back.at),
@@ -800,7 +809,13 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             SELECT observed_at AS at FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
               AND kind = 'checks_running' AND json_extract(payload, '$.id') = ${`running:${sha}`} LIMIT 1`
         if (since === undefined) return
-        const ran = (yield* Clock.currentTimeMillis) - Date.parse(since.at)
+        // Run again since, its clock starts with that attempt: a rerun long after the head was pushed isn't stuck at once.
+        const reruns = yield* sql<{ at: string; payload: string }>`
+            SELECT observed_at AS at, payload FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
+              AND kind = 'checks_rerun'`
+        const rerunAt = lastRerunAt(reruns, sha)
+        const from = rerunAt !== null && rerunAt > since.at ? rerunAt : since.at
+        const ran = (yield* Clock.currentTimeMillis) - Date.parse(from)
         if (ran < Duration.toMillis(stuckAfter)) return
         const hands = yield* handsOf(link.taskId)
         // The checks on a lead's fix too, after the person has looked (ADR-070).
@@ -809,6 +824,31 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         if (!(yield* heard(link, 'checks_stuck', `stuck:${sha}`, { sha }))) return
         yield* dependencies.taken(link.taskId, 'stuck')
         yield* sayOn(link, `The checks on ${name} are still running after ${spanOf(ran)}.`)
+      })
+
+    /**
+     * The checks seen failed or cancelled on `sha`: in each failure heard on it, and in what was last read of it. Those passing
+     * since recovered, and what failed waiting on them may run again (`afterOthers`).
+     */
+    const troubledOn = (link: LinkRow, sha: string, before: Snapshot) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const rows = yield* sql<{ payload: string }>`
+            SELECT payload FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id} AND kind = 'checks'`
+        type Listed = ReadonlyArray<{ readonly name: string; readonly state: string }>
+        const lists = rows.flatMap((row): ReadonlyArray<Listed> => {
+          const said = JSON.parse(row.payload) as {
+            readonly sha?: unknown
+            readonly list?: ReadonlyArray<{ readonly name: string; readonly state: string }>
+          }
+          return said.sha === sha && Array.isArray(said.list) ? [said.list] : []
+        })
+        const last: ReadonlyArray<Listed> = before.checks?.sha === sha ? [before.checks.list ?? []] : []
+        return new Set(
+          [...lists, ...last].flatMap((list) =>
+            list.flatMap((one) => (one.state === 'failed' || one.state === 'cancelled' ? [one.name] : [])),
+          ),
+        )
       })
 
     /** Whether its plan or Ship still owns publication: a person's overlapping turn cannot push ahead of its review. */
@@ -1039,32 +1079,43 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           const settled =
             reran === null || reran.started || (yield* Clock.currentTimeMillis) - Date.parse(reran.at) > Duration.toMillis(RERUN_SHOWS)
           // A check that failed for others it waits on, as a gate on a workflow's run, still fails once they pass on a rerun: its
-          // failure was theirs, so it runs again, once a head (`afterOthers`), and how it ends is what is heard of them.
+          // failure was theirs, so it runs again, once for each attempt that failed so (`afterOthers`), and how it ends is what is
+          // heard of them.
           if (settled && own.outcome === 'failed' && now.state === 'open' && now.conflicts !== true) {
-            const behind = afterOthers(
+            const candidates = afterOthers(
               ran.filter((check) => counts(check.name)),
               ran,
+              yield* troubledOn(link, sum.sha, before),
             )
-            if (
+            const behind: Array<Check> = []
+            if (candidates.length > 0 && !(yield* roundUnderWay(link.taskId, now.url)))
+              for (const check of candidates)
+                // Kept before it is asked, so each attempt is asked once: an answer lost on the way may still have run it.
+                if (yield* heard(link, 'checks_rerun_after', `after:${sum.sha}:${check.name}:${check.completedAt}`, { sha: sum.sha }))
+                  behind.push(check)
+            const ranThem =
               behind.length > 0 &&
-              !(yield* roundUnderWay(link.taskId, now.url)) &&
-              // Kept before it is asked, so it is asked once: an answer lost on the way may still have run it.
-              (yield* heard(link, 'checks_rerun_after', `after:${sum.sha}`, { sha: sum.sha }))
-            ) {
-              const ranThem = (yield* Effect.forEach(behind, (check) =>
-                host.rerun(repository, check).pipe(Effect.orElseSucceed(() => false)),
-              )).some(Boolean)
-              if (ranThem) {
-                happened = true
-                rerunning = true
-                yield* heard(link, 'checks_rerun', `rerun:${sum.sha}:after`, { sha: sum.sha, after: true })
-                yield* sayOn(
-                  link,
-                  behind.length === 1
-                    ? `Running ${behind[0]?.name} on ${name} again: it failed before the checks it waits on passed.`
-                    : `Running ${behind.length} failed checks on ${name} again: they failed before the checks they wait on passed.`,
-                )
-              }
+              (yield* Effect.forEach(behind, (check) => host.rerun(repository, check).pipe(Effect.orElseSucceed(() => false)))).some(
+                Boolean,
+              )
+            if (ranThem) {
+              happened = true
+              rerunning = true
+              yield* heard(
+                link,
+                'checks_rerun',
+                `rerun:${sum.sha}:after:${behind.map((check) => `${check.name}@${check.completedAt}`).join(',')}`,
+                {
+                  sha: sum.sha,
+                  after: true,
+                },
+              )
+              yield* sayOn(
+                link,
+                behind.length === 1
+                  ? `Running ${behind[0]?.name} on ${name} again: it failed before the checks it waits on passed.`
+                  : `Running ${behind.length} failed checks on ${name} again: they failed before the checks they wait on passed.`,
+              )
             }
           }
           // The same head may fail on an optional check first and on a required one later, its host's outcome failed both times:
