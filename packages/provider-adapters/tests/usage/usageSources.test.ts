@@ -861,7 +861,10 @@ describe('taking one string out of a credential file', () => {
 })
 
 describe('only the reader opens a credential store', () => {
-  const files = readdirSync(SRC, { encoding: 'utf8', recursive: true }).filter((name) => name.endsWith('.ts'))
+  // Named with forward slashes on every system, so the reader and the store are found by their paths on Windows too.
+  const files = readdirSync(SRC, { encoding: 'utf8', recursive: true })
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => name.replaceAll('\\', '/'))
 
   it('is imported, as code, only by the reader, and not exported from the package', () => {
     for (const name of files.filter((n) => n !== 'usage/usageRead.ts' && n !== 'usage/credentialStore.ts')) {
