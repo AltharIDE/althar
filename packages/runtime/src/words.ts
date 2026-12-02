@@ -112,6 +112,17 @@ export const modelGoneWords = (model: string, within: string) =>
 /** An agent that couldn't start where the folder it starts in is gone: deleted by hand, or a Local task's checkout moved. */
 export const folderGoneWords = (path: string) => `Its folder isn't there any more: ${path}.`
 
+/**
+ * The quiet line for MCP servers a worker doesn't have: its words, and `about`, which names the worker and the set so the
+ * thread says it once and again only where either changes.
+ */
+export const missingMcpLine = (worker: string, names: ReadonlyArray<string>) => ({
+  about: `mcp-missing:${worker}:${[...names].sort().join(',')}`,
+  ...(names.length === 1
+    ? { title: `${names[0]} isn’t on ${worker}.`, description: null }
+    : { title: `${names.length} of its MCP servers aren’t on ${worker}.`, description: names.join(', ') }),
+})
+
 /** What the home sent a worker as a task started there, for the thread: its size, and what it carried. */
 export const sentWords = (sent: { readonly bytes: number; readonly thin: boolean; readonly keeps: boolean }, worker: string): string => {
   const size = sendSizeWords(sent.bytes)

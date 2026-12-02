@@ -74,7 +74,7 @@ import { workerSkillFiles } from './workerSkills'
 import { workerStdioMcp } from './workerMcp'
 import { startsAgain } from './startAgain'
 import { workerOpeningOf, workerRefusal } from './workerOpening'
-import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from './words'
+import { folderGoneWords, missingMcpLine, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from './words'
 
 export interface SessionConnectionsDependencies {
   readonly accounts: Accounts['Service']
@@ -1026,19 +1026,22 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
         })
       }
-      // Skills it should have had and didn't get are said in the thread, as the other things a start couldn't do are.
+      // Servers the worker lacks are said as a quiet line, once: again only where the worker or the set changes.
       if (unavailableMcp.length > 0) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'warning',
-          // Named by the worker it started on: one server by its name, several listed.
-          ...(unavailableMcp.length === 1
-            ? { title: `${unavailableMcp[0]} isn’t on ${workerNameOf(selectedWorker ?? '')}.`, description: null }
-            : {
-                title: `${unavailableMcp.length} of its MCP servers aren’t on ${workerNameOf(selectedWorker ?? '')}.`,
-                description: unavailableMcp.join(', '),
-              }),
-        })
+        const worker = placedOn === undefined ? workerNameOf(selectedWorker ?? '') : workerName(placedOn)
+        const line = missingMcpLine(worker, unavailableMcp)
+        const last = yield* sql<{ about: string | null }>`
+          SELECT json_extract(content, '$.about') AS about FROM thread_items
+          WHERE thread_id = ${thread.threadId} AND kind = 'notice' AND undone_at IS NULL
+            AND json_extract(content, '$.about') LIKE 'mcp-missing:%'
+          ORDER BY sequence DESC LIMIT 1`
+        if (last[0]?.about !== line.about) {
+          yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            ...line,
+          })
+        }
       }
       const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
       if (setUp.failed !== undefined || skillsUnable) {
