@@ -263,7 +263,7 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
     [{ workerId, busy: false }],
   )
   deepEqual(pool.list('proj_' + '9'.repeat(32)), [])
-  await rejects(pool.start(workerId, { ...placement, providerId: 'other' }), /unavailable/)
+  await rejects(pool.start(workerId, { ...placement, providerId: 'other' }), /isn’t available on the worker/)
 
   const pending = pool.start(workerId, placement)
   // A second start is turned away as one to wait for, not as a failure.
@@ -1083,7 +1083,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
     pool.openTools(workerId, runId, () => undefined),
     undefined,
   )
-  await rejects(pool.start(workerId, placement), /unavailable/)
+  await rejects(pool.start(workerId, placement), /isn’t available on the worker/)
   reassign()
   equal(agent.ownsRun(), false)
   tunnel.send({ case: 'data', value: Buffer.from('withdrawn') })

@@ -1216,7 +1216,7 @@ describe('the Settings tab', () => {
     )
     const page = screen.getByRole('main')
     await userEvent.click(await within(page).findByRole('button', { name: /^box/ }))
-    expect(within(page).getByText('Not signed in')).toBeTruthy()
+    expect(within(page).getByText('Not signed in on this worker')).toBeTruthy()
     expect(within(page).queryByRole('button', { name: 'Sign in' })).toBeNull()
   })
 

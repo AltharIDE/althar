@@ -77,7 +77,10 @@ describe('worker placement', () => {
         'Linux worker 111111 is out of disk space or memory.',
       )
     assert.strictEqual(workerProblem(worker, []), 'Choose a lead to run it on a worker.')
-    assert.strictEqual(workerProblem({ ...worker, providers: ['claude-code'] }, [lead]), 'Linux worker 111111 doesn’t have this agent.')
+    assert.strictEqual(
+      workerProblem({ ...worker, providers: ['claude-code'] }, [lead]),
+      'Linux worker 111111 doesn’t have the lead’s agent.',
+    )
     assert.deepStrictEqual(workerUnfit({ ...worker, providers: ['claude-code'] }, [lead]), { kind: 'agent', agentId: 'codex' })
     assert.strictEqual(automaticWorker([{ ...worker, busy: true }, worker], [lead], 2), undefined)
   })

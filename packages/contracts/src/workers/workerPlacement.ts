@@ -205,7 +205,8 @@ export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
     case 'lead':
       return chooseLead
     case 'agent':
-      return `${name} doesn’t have this agent.`
+      // Pinned: the words clients released before codes say it in (`PINNED_SENTENCES`).
+      return `${name} doesn’t have the lead’s agent.`
     case 'signedOut':
       return `The agent is signed out on ${name}. See Settings › Computers.`
     case 'unchecked':
