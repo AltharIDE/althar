@@ -556,6 +556,8 @@ describe('a normal task assigned to a worker', () => {
             workerId,
             connected: true,
             busy: true,
+            // The worker is reserved while the agent waits for permission.
+            activity: 'idle',
             capacity,
             providers: ['codex'],
             projects: [{ id: project.id, name: project.name }],
