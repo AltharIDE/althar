@@ -620,7 +620,7 @@ function ReviewsSection({ connections }: { connections: ConnectionsModel }) {
   return (
     <>
       <SettingList>
-        {postTeam !== null && (
+        {postTeam?.set !== undefined && (
           <SettingSwitch
             title={text.postTeamTitle}
             note={text.postTeamNote}

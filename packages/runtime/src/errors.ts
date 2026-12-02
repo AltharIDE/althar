@@ -380,11 +380,12 @@ export class ChangedSinceSeen extends Schema.TaggedError<ChangedSinceSeen>()('Ch
 
 /**
  * A draft the person posted or filed changed since the revision their window showed them, as a socket or its drafter may
- * change it: a review's (`review`) or an issue's (`issue`). Nothing went; they look again, then press again.
+ * change it: a review's (`review`) or an issue's (`issue`); or an automation they turned on or ran, as the coordinator may
+ * change it (`automation`). Nothing went; they look again, then press again.
  */
 export class DraftChanged extends Schema.TaggedError<DraftChanged>()('DraftChanged', {
   draftId: Schema.String,
-  what: Schema.Literals(['review', 'issue']),
+  what: Schema.Literals(['review', 'issue', 'automation']),
 }) {}
 
 /**

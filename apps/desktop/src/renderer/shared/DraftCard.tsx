@@ -22,8 +22,11 @@ import { clock } from './time'
  */
 
 export interface DraftActions {
-  /** Files it as its card shows it: the draft's revision, which the runtime refuses where it changed since. */
-  readonly onFile: (draftId: string, revision?: number) => void
+  /**
+   * Files it as its card shows it: the draft's revision, which the runtime refuses where it changed since; `atOnce`, and
+   * once it went, the rest at once from now on.
+   */
+  readonly onFile: (draftId: string, revision?: number, atOnce?: boolean) => void
   readonly onChange: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
@@ -97,11 +100,8 @@ export function DraftCard({ draft, actions }: { draft: IssueDraftContent; action
         void actions.onChange(draft.draftId, edit).finally(() => setSaving(false))
       }}
       onDiscard={() => actions.onDiscard(draft.draftId)}
-      // Filed at once from now on: this one too.
-      onAlwaysAtOnce={() => {
-        actions.onFile(draft.draftId, draft.revision)
-        actions.onPrefer(true)
-      }}
+      // Filed at once from now on: this one too, and the rest only once it went.
+      onAlwaysAtOnce={() => actions.onFile(draft.draftId, draft.revision, true)}
       onAlwaysAsk={() => actions.onPrefer(false)}
       saving={saving}
     />

@@ -187,8 +187,11 @@ export interface Conversation<S extends Talk> {
   readonly choose: (choice: Choice) => Promise<boolean>
   /** Answers the agent's question: what went wrong, in words, or null when it went through. */
   readonly answerQuestion: (attentionId: string, answers: Readonly<Record<string, FieldAnswer>>) => Promise<string | null>
-  /** Files an issue the agent drafted, as the person says, as its card showed it (`revision`); changes it before; or throws it away. */
-  readonly fileIssueDraft: (draftId: string, revision?: number) => Promise<void>
+  /**
+   * Files an issue the agent drafted, as the person says, as its card showed it (`revision`); `atOnce`, Always file at once,
+   * says to the agent, only once this one went, that the rest are filed at once. Changes it before; or throws it away.
+   */
+  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<void>
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
@@ -702,8 +705,11 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
         (failure: unknown) => messageOf(failure),
       ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    fileIssueDraft: (draftId, revision) =>
-      act(() => asSeen(draftId, () => client.fileIssueDraft({ draftId, ...(revision === undefined ? {} : { revision }) }))),
+    fileIssueDraft: (draftId, revision, atOnce) =>
+      act(async () => {
+        await asSeen(draftId, () => client.fileIssueDraft({ draftId, ...(revision === undefined ? {} : { revision }) }))
+        if (atOnce === true && threadId !== null) await client.preferIssueCards({ threadId, atOnce: true })
+      }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft({ draftId, ...edit })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.

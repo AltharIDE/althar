@@ -187,6 +187,7 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   // No client released before codes was sent it: a home sends it only to a window that says which draft it saw.
   { code: { _tag: 'DraftChanged', what: 'review' }, said: 'The review draft changed since you looked. Look again, then post it.' },
   { code: { _tag: 'DraftChanged', what: 'issue' }, said: 'The issue draft changed since you looked. Look again, then file it.' },
+  { code: { _tag: 'DraftChanged', what: 'automation' }, said: 'The automation changed since you looked. Look at it again first.' },
   ...(Object.keys(BARE) as Array<keyof typeof BARE>).map((tag): PinnedSentence => ({ code: { _tag: tag }, said: BARE[tag] })),
 ]
 

@@ -169,7 +169,9 @@ export const codeWords = (code: ErrorCode): string | undefined => {
         ? 'The review draft changed since you looked. Look again, then post it.'
         : code.what === 'issue'
           ? 'The issue draft changed since you looked. Look again, then file it.'
-          : undefined
+          : code.what === 'automation'
+            ? 'The automation changed since you looked. Look at it again first.'
+            : undefined
     case 'SessionRunning':
       return 'An agent is already working on this task.'
     case 'NoSession':

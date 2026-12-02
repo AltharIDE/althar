@@ -311,6 +311,8 @@ export const queriesKit = Effect.gen(function* () {
             WHERE r.provider_session_id = i.provider_session_id AND r.tool_call_id = i.tool_call_id
             ORDER BY d.decided_at DESC, d.id DESC LIMIT 1) AS decided_by,
           q.state AS question_state, q.payload AS question_payload,
+          -- A draft's revision, as its row has it, whatever wrote it: what Post and File send, read here rather than from the card.
+          coalesce(idr.revision, rdr.revision) AS draft_revision,
           -- An agent's tool call that asks the person is the question it asks, which stands in its place.
           (x.tool_call_id IS NOT NULL) AS asks
         FROM thread_items i
@@ -318,6 +320,8 @@ export const queriesKit = Effect.gen(function* () {
           WHERE thread_id = ${threadId} AND kind = 'question') x
           ON i.kind = 'tool_call' AND x.provider_session_id = i.provider_session_id AND x.tool_call_id = i.tool_call_id
         LEFT JOIN attention_requests q ON i.kind = 'question' AND q.id = i.subject_id
+        LEFT JOIN issue_drafts idr ON i.kind = 'issue_draft' AND idr.id = i.subject_id
+        LEFT JOIN review_drafts rdr ON i.kind = 'review_draft' AND rdr.id = i.subject_id
         LEFT JOIN turn_deliveries d ON d.id = i.delivery_id
         LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
         LEFT JOIN user_inputs u ON u.id = i.user_input_id

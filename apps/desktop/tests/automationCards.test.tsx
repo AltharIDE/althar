@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type CoordinatorSnapshot } from '@althar/contracts'
+import { ApiError, codedError, type CoordinatorSnapshot } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
 import { useBoard } from '../src/renderer/features/board/useBoard'
@@ -58,6 +58,19 @@ function Project({
 const talking = (...cards: CoordinatorSnapshot['items']) => vi.fn(async () => coordinatorSnapshot({ items: cards }))
 
 describe('an automation’s card in the coordinator’s thread', () => {
+  it('turns one on and runs it as the card shows it, and says so where the coordinator changed it since', async () => {
+    const { client } = fakeClient({
+      getCoordinator: talking(items.automation({ revision: 2 }, 'ia1')),
+      turnOnAutomation: vi.fn(async () => Promise.reject(codedError({ _tag: 'DraftChanged', what: 'automation' }))),
+    })
+    withServices(<Project />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1', revision: 2 })
+    expect(await screen.findByText(/The automation changed since you looked\. Look at it again first\./)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Try it once now' }))
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1', revision: 2 })
+  })
+
   it('proposed: the whole card, changed there, its limits folded out, tried once, and turned on, by the card’s item', async () => {
     const { client } = fakeClient({ getCoordinator: talking(items.automation({}, 'ia1')) })
     withServices(<Project />, client)

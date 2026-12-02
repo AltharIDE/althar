@@ -1035,6 +1035,41 @@ describe('reviewing someone else’s pull request', () => {
     ).pipe(Effect.provide(served(runtime(':memory:', {}, { connectors: fakeConnectors({ github }) }))))
   })
 
+  it.live('posts a draft its connection, made again, took over, as its card shows it after', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    const { pull } = pullRequest(at, github)
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { projectId, coordinator } = yield* project(at.working)
+        yield* callTool(coordinator, 'review_pull_request', { pull_request: linkTo(pull.number), lead: { agent: 'claude-code' } })
+        const { task } = yield* reviewTask(projectId)
+        const threadId = task?.threadId ?? ''
+        yield* callTool(lead(projectId, threadId, task?.id ?? ''), 'draft_review', { verdict: 'changes', summary: 'Retries never stop.' })
+        const window = yield* windowClient
+        const [before] = yield* cardsIn(threadId)
+        // Signed in anew: the connection removed and made again, which takes the draft over, its revision with it, and writes
+        // no card. The card read says the draft's revision as its row has it.
+        const connections = yield* Connections
+        const instance = yield* Instance
+        const sql = yield* SqlClient.SqlClient
+        const [was] = yield* sql<{ id: string }>`SELECT connection_id AS id FROM review_drafts WHERE id = ${before?.draftId ?? ''}`
+        yield* connections.remove(was?.id ?? '', instance.personId)
+        yield* connections.connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
+        const [moved] = yield* sql<{ connectionId: string; revision: number }>`
+          SELECT connection_id, revision FROM review_drafts WHERE id = ${before?.draftId ?? ''}`
+        assert.notStrictEqual(moved?.connectionId, was?.id)
+        const [now] = yield* cardsIn(threadId)
+        assert.strictEqual(now?.revision, moved?.revision)
+        assert.isAbove(now?.revision ?? 0, before?.revision ?? 0)
+        // Posted as the card shows it, it posts.
+        yield* window.PostReviewDraft({ commandId: commandId(), draftId: now?.draftId ?? '', revision: now?.revision ?? 0 })
+        assert.lengthOf(github.reviewsPosted, 1)
+      }),
+    ).pipe(Effect.provide(served(runtime(':memory:', {}, { connectors: fakeConnectors({ github }) }))))
+  })
+
   it.live('replaces a draft that waits when the lead drafts again, and a discarded one posts nothing', () => {
     const at = hosted()
     const github = makeFakeService({ pushUrl: () => at.bare })

@@ -2067,7 +2067,7 @@ export function TaskView({
                               <DraftCard
                                 draft={draft}
                                 actions={{
-                                  onFile: (draftId, revision) => void model.fileIssueDraft(draftId, revision),
+                                  onFile: (draftId, revision, atOnce) => void model.fileIssueDraft(draftId, revision, atOnce),
                                   onChange: model.changeIssueDraft,
                                   onDiscard: (draftId) => void model.discardIssueDraft(draftId),
                                   onPrefer: (atOnce) => void model.preferIssueCards(atOnce),

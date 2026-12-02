@@ -83,9 +83,11 @@ export function AutomationInThread({
       },
     )
   }
+  // Each press sends the definition the card shows: one the coordinator changed since is refused, and the card read again.
+  const seen = card.revision
   const turnOn = () =>
     act(
-      () => actions.turnOn(id, itemId),
+      () => actions.turnOn(id, itemId, seen),
       (was) => ({ ...was, ...shownAs.on }),
     )
   const said = error === null ? null : <Problem className={s.cardFailure}>{text.failed(error)}</Problem>
@@ -104,7 +106,7 @@ export function AutomationInThread({
           busy={pressed}
           onAnswer={() =>
             act(
-              () => (ask === 'resume' ? actions.turnOn(id, itemId) : actions.runNow(id, itemId)),
+              () => (ask === 'resume' ? actions.turnOn(id, itemId, seen) : actions.runNow(id, itemId, seen)),
               (was) => (was.ask === null ? was : { ...was, ask: { ...was.ask, done: true } }),
             )
           }
@@ -154,7 +156,7 @@ export function AutomationInThread({
               (was) => ({ ...was, definition: changed }),
             )
           }
-          onTryOnce={() => act(() => actions.runNow(id, itemId))}
+          onTryOnce={() => act(() => actions.runNow(id, itemId, seen))}
           onTurnOn={turnOn}
           busy={pressed}
         />

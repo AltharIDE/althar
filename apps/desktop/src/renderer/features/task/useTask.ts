@@ -98,6 +98,16 @@ const overTask = ({ setting, show }: Showing): ShowingOver<ThreadSnapshot> => ({
 /** A draft's revision, as its card showed it, where it showed one: a card written before it was said sends none. */
 const seenAt = (revision: number | undefined) => (revision === undefined ? {} : { revision })
 
+/** What File all says of the drafts it left as they changed since the person looked, by their titles, and whether others were filed. */
+export const changedWords = (titles: ReadonlyArray<string>, others: boolean) => {
+  const named = titles.map((title) => `“${title}”`)
+  const listed = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
+  const rest = others ? '; the rest were' : ''
+  return named.length === 1
+    ? `${listed} changed since you looked, so it wasn’t filed${rest}. Look at it again, then file it.`
+    : `${listed} changed since you looked, so they weren’t filed${rest}. Look at them again, then file them.`
+}
+
 /** The presses that are the task's own, not its outputs'. */
 const OWN: ReadonlySet<string> = new Set(Object.values(presses))
 
@@ -348,10 +358,15 @@ export interface TaskModel {
   /** An automation's review: lets its next reviews post themselves, then posts this one, as its card showed it. */
   readonly postReviewsFromNow: (draftId: string, automationId: string, revision?: number) => Promise<void>
   readonly discardReview: (draftId: string) => Promise<void>
-  /** Files an issue the lead drafted, as the person says, as its card showed it (`revision`); changes it before; or throws it away. */
-  readonly fileIssueDraft: (draftId: string, revision?: number) => Promise<void>
-  /** Files each of these drafts in turn, as one press, each as its card showed it: File all. */
-  readonly fileIssueDrafts: (drafts: ReadonlyArray<{ readonly draftId: string; readonly revision?: number | undefined }>) => Promise<void>
+  /**
+   * Files an issue the lead drafted, as the person says, as its card showed it (`revision`), and, `atOnce`, the rest at once
+   * from now on once it went; changes it before; or throws it away.
+   */
+  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<void>
+  /** Files each of these drafts in turn, as one press, each as its card showed it: File all. Those changed since are left, and said. */
+  readonly fileIssueDrafts: (
+    drafts: ReadonlyArray<{ readonly draftId: string; readonly revision?: number | undefined; readonly title: string }>,
+  ) => Promise<void>
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
@@ -1059,19 +1074,28 @@ export const useTask = (threadId: string): TaskModel => {
     changeReview: (draftId, edit) => act(() => client.changeReviewDraft({ draftId, ...edit })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     postReview: (draftId, revision) => act(() => asSeen(draftId, () => client.postReviewDraft({ draftId, ...seenAt(revision) }))),
+    // Its next reviews post themselves only once this one went, as the person saw it: one refused turns nothing on.
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     postReviewsFromNow: (draftId, automationId, revision) =>
       act(async () => {
-        await client.setAutomationPostsReviews({ automationId, on: true })
         await asSeen(draftId, () => client.postReviewDraft({ draftId, ...seenAt(revision) }))
+        await client.setAutomationPostsReviews({ automationId, on: true })
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     discardReview: (draftId) => act(() => client.discardReviewDraft({ draftId })),
     fileIssueDraft: conversation.fileIssueDraft,
+    // Each as its card showed it: one changed since is left, its card read again, and the rest are filed; then it says which.
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     fileIssueDrafts: (drafts) =>
       act(async () => {
-        for (const { draftId, revision } of drafts) await asSeen(draftId, () => client.fileIssueDraft({ draftId, ...seenAt(revision) }))
+        const changed: Array<string> = []
+        for (const { draftId, revision, title } of drafts)
+          await asSeen(draftId, () => client.fileIssueDraft({ draftId, ...seenAt(revision) })).catch((failure: unknown) => {
+            if (!(failure instanceof ApiError && failure.reason === 'DraftChanged')) throw failure
+            changed.push(title)
+          })
+        if (changed.length > 0)
+          throw new ApiError({ reason: 'DraftChanged', message: changedWords(changed, changed.length < drafts.length) })
       }, presses.fileIssues),
     changeIssueDraft: conversation.changeIssueDraft,
     discardIssueDraft: conversation.discardIssueDraft,

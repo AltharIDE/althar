@@ -554,6 +554,44 @@ describe('automations', () => {
     }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
   })
 
+  it.live('turns on and runs only as the person saw it: one the coordinator changed since goes nothing until they press again', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const cards = Effect.map(
+        sql<{ content: string }>`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation' ORDER BY sequence`,
+        (rows) => rows.map((row) => JSON.parse(row.content) as AutomationCard),
+      )
+      const automationId = yield* automations.propose({ projectId, threadId, actorId, definition: NOTES })
+      const [seen] = yield* cards
+      assert.strictEqual(seen?.revision, 1)
+      // The coordinator changes it after the person's window showed it, as a socket's message may ask: their presses of what
+      // they saw change nothing.
+      yield* automations.changeFor({ automationId, threadId, actorId, definition: { ...NOTES, prompt: 'Write it all again.' } })
+      assert.deepInclude(yield* Effect.flip(automations.turnOn(automationId, actorId, undefined, 1)), {
+        _tag: 'DraftChanged',
+        what: 'automation',
+      })
+      assert.deepInclude(yield* Effect.flip(automations.runNow(automationId, actorId, undefined, 1)), {
+        _tag: 'DraftChanged',
+        what: 'automation',
+      })
+      assert.deepInclude(yield* automationRow(automationId), { definition: 2, state: 'proposed' })
+      // Its cards show it as it is now, and pressed again from them, it turns on.
+      assert.deepStrictEqual(
+        (yield* cards).map((card) => card.revision),
+        [2, 2],
+      )
+      assert.strictEqual((yield* automations.read(automationId)).revision, 2)
+      yield* automations.turnOn(automationId, actorId, undefined, 2)
+      assert.strictEqual((yield* automationRow(automationId))?.state, 'on')
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
   it.live('leaves an unreadable saved definition out of the list and clears its scheduled time on the card', () =>
     Effect.gen(function* () {
       const automations = yield* Automations

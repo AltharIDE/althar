@@ -19,7 +19,7 @@ import { Background, type Loop } from './Background'
 import { RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { envelope } from './envelope'
-import { NotFound } from './errors'
+import { DraftChanged, NotFound } from './errors'
 import { contained, keptGoing } from './Failures'
 import { Instance } from './Instance'
 import { Live } from './Live'
@@ -232,12 +232,15 @@ export class Automations extends Context.Service<
       readonly definition: AutomationDefinition
       readonly actorId: ActorId
     }): Effect.Effect<{ readonly again: boolean }, unknown>
-    /** Turns an automation on, or back on: no slot before now counts. `itemId`, the card it was asked on. */
-    turnOn(automationId: string, actorId: ActorId, itemId?: string): Effect.Effect<void, unknown>
+    /**
+     * Turns an automation on, or back on: no slot before now counts. `itemId`, the card it was asked on. `seen`, the
+     * definition the person's window showed, by number: `DraftChanged` where it changed since, and nothing changes.
+     */
+    turnOn(automationId: string, actorId: ActorId, itemId?: string, seen?: number): Effect.Effect<void, unknown>
     /** Pauses an automation: nothing of it starts until it is turned on again. A run under way finishes. */
     pause(automationId: string, actorId: ActorId): Effect.Effect<void, unknown>
-    /** Runs an automation once now, with every limit a run has, whether it is on or not yet. */
-    runNow(automationId: string, actorId: ActorId, itemId?: string): Effect.Effect<void, unknown>
+    /** Runs an automation once now, with every limit a run has, whether it is on or not yet. `seen` as `turnOn`'s. */
+    runNow(automationId: string, actorId: ActorId, itemId?: string, seen?: number): Effect.Effect<void, unknown>
     /** Deletes an automation: nothing of it starts again; the tasks its runs made stay. */
     remove(automationId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /** Puts back what the coordinator changed an automation from, as its card shows it. */
@@ -348,7 +351,7 @@ export class Automations extends Context.Service<
             yield* updateItem(item.projectId, item.id, 'automation', {
               ...content,
               // A card showing what the coordinator changed keeps it; any other shows the automation as it is now.
-              ...(content.was === null && definition !== null ? { definition } : {}),
+              ...(content.was === null && definition !== null ? { definition, revision: row.definition } : {}),
               state: row.state,
               nextAt: definition === null ? null : nextAtOf(row, definition, paused),
             })
@@ -360,6 +363,8 @@ export class Automations extends Context.Service<
         readonly threadId: string
         readonly automationId: string
         readonly definition: AutomationDefinition
+        /** The definition's number: what Turn on and Run now send from the card. */
+        readonly revision: number
         readonly was?: AutomationDefinition
         readonly wasState?: Row['state']
         readonly ask?: 'resume' | 'run'
@@ -371,6 +376,7 @@ export class Automations extends Context.Service<
           ask: input.ask === undefined ? null : { what: input.ask, done: false },
           state: 'proposed',
           nextAt: null,
+          revision: input.revision,
           // What it stood at before the coordinator's change, for Undo; the window doesn't read it.
           ...(input.wasState === undefined ? {} : { wasState: input.wasState }),
         })
@@ -506,15 +512,20 @@ export class Automations extends Context.Service<
           return true
         })
 
-      const turnOn = (automationId: string, actorId: ActorId, itemId?: string) =>
+      /** Whether an automation is still on the definition the person saw: a change since, the coordinator's, refuses their press. */
+      const asSeen = (row: Row, seen: number | undefined) => seen === undefined || row.definition === seen
+
+      const turnOn = (automationId: string, actorId: ActorId, itemId?: string, seen?: number) =>
         Effect.gen(function* () {
-          yield* stand(
+          const moved = yield* stand(
             automationId,
-            (row) => row.state !== 'on',
+            (row) => row.state !== 'on' && asSeen(row, seen),
             { state: 'on', since: yield* timestamp, pausedBy: null, pauseReason: null },
             'automation.turned_on',
             actorId,
           )
+          if (!moved && !asSeen(yield* load(automationId), seen))
+            return yield* new DraftChanged({ draftId: automationId, what: 'automation' })
           yield* answered(itemId)
         })
 
@@ -1147,9 +1158,11 @@ export class Automations extends Context.Service<
           ),
         )
 
-      const runNow = (automationId: string, _actorId: ActorId, itemId?: string) =>
+      const runNow = (automationId: string, _actorId: ActorId, itemId?: string, seen?: number) =>
         Effect.gen(function* () {
           const row = yield* load(automationId)
+          // Run as the person saw it: the definition it runs is the one read here, which they saw, or none runs.
+          if (!asSeen(row, seen)) return yield* new DraftChanged({ draftId: automationId, what: 'automation' })
           const definition = yield* definitionIn(row)
           yield* fire(row, definition, 'now', null, nowOf())
           yield* answered(itemId)
@@ -1433,6 +1446,7 @@ export class Automations extends Context.Service<
         pauseReason: row.state === 'paused' ? row.pauseReason : null,
         nextAt: nextAtOf(row, definition, paused),
         latest,
+        revision: row.definition,
       })
 
       const list = (projectId: string) =>
@@ -1487,7 +1501,13 @@ export class Automations extends Context.Service<
           provide(
             Effect.gen(function* () {
               const automationId = yield* make({ projectId: input.projectId, definition: input.definition, actorId: input.actorId })
-              yield* cardIn({ projectId: input.projectId, threadId: input.threadId, automationId, definition: input.definition })
+              yield* cardIn({
+                projectId: input.projectId,
+                threadId: input.threadId,
+                automationId,
+                definition: input.definition,
+                revision: 1,
+              })
               // Its card says when it would first run.
               yield* refreshCards(automationId)
               return automationId
@@ -1519,6 +1539,8 @@ export class Automations extends Context.Service<
                 threadId: input.threadId,
                 automationId: row.id,
                 definition: input.definition,
+                // The definition `define` wrote: the next after the one it was.
+                revision: row.definition + 1,
                 was,
                 wasState: row.state,
               })
@@ -1526,9 +1548,9 @@ export class Automations extends Context.Service<
               return { again }
             }),
           ),
-        turnOn: (automationId, actorId, itemId) => provide(turnOn(automationId, actorId, itemId)),
+        turnOn: (automationId, actorId, itemId, seen) => provide(turnOn(automationId, actorId, itemId, seen)),
         pause: (automationId, actorId) => provide(Effect.asVoid(pauseBy(automationId, actorId, 'person', null))),
-        runNow: (automationId, actorId, itemId) => provide(runNow(automationId, actorId, itemId)),
+        runNow: (automationId, actorId, itemId, seen) => provide(runNow(automationId, actorId, itemId, seen)),
         remove: (automationId, actorId) =>
           provide(
             Effect.asVoid(
@@ -1576,7 +1598,14 @@ export class Automations extends Context.Service<
             Effect.gen(function* () {
               const row = yield* load(input.automationId)
               const definition = yield* definitionIn(row)
-              yield* cardIn({ projectId: row.projectId, threadId: input.threadId, automationId: row.id, definition, ask: input.what })
+              yield* cardIn({
+                projectId: row.projectId,
+                threadId: input.threadId,
+                automationId: row.id,
+                definition,
+                revision: row.definition,
+                ask: input.what,
+              })
               yield* refreshCards(row.id)
             }),
           ),

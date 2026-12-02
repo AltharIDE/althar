@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 
+import { canCall } from '../../data/client'
 import { useServices } from '../../data/services'
 import { useSetting } from './useSetting'
 
@@ -15,7 +16,8 @@ export interface PostTeamReviewsModel {
   readonly on: boolean
   /** The last change couldn't be kept. */
   readonly failed: boolean
-  readonly set: (on: boolean) => void
+  /** Absent in a window on another computer's home, which keeps it: reviews posting themselves are the person's word. */
+  readonly set?: (on: boolean) => void
 }
 
 /** Null until the settings are read. */
@@ -31,5 +33,7 @@ export const usePostTeamReviews = (): PostTeamReviewsModel | null => {
     [change, client],
   )
 
-  return settings === undefined ? null : { on: settings.postTeamReviews, failed, set }
+  // Letting reviews post themselves is the person's own word: a home on another computer keeps it from its window, which
+  // reads it but shows no switch.
+  return settings === undefined ? null : { on: settings.postTeamReviews, failed, ...(canCall(client, 'SetPostTeamReviews') ? { set } : {}) }
 }

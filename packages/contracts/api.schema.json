@@ -2642,6 +2642,18 @@
             }
           ]
         },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "$ref": "#/$defs/AutomationState"
         },
@@ -2981,6 +2993,18 @@
             }
           ]
         },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "schedule": {
           "$ref": "#/$defs/Schedule"
         },
@@ -3061,6 +3085,18 @@
             {
               "enum": [true],
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
             },
             {
               "type": "null"
@@ -8414,14 +8450,14 @@
             "what": {
               "anyOf": [
                 {
-                  "enum": ["review", "issue"],
+                  "enum": ["review", "issue", "automation"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["review", "issue"]
+                        "enum": ["review", "issue", "automation"]
                       }
                     }
                   ],
@@ -33245,6 +33281,18 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "automationId"],
@@ -34315,7 +34363,7 @@
         "required": ["commandId", "on"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "type": "null"
       }
@@ -36622,6 +36670,18 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
               },
               {
                 "type": "null"

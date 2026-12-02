@@ -159,8 +159,8 @@ export interface ProjectModel {
     repositoryId: string,
     branch: string,
   ) => Promise<void>
-  /** Files an issue the coordinator drafted, as its card showed it (`revision`). */
-  readonly fileIssueDraft: (draftId: string, revision?: number) => Promise<void>
+  /** Files an issue the coordinator drafted, as its card showed it (`revision`), and, `atOnce`, the rest at once once it went. */
+  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<void>
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },

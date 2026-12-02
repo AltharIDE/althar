@@ -135,6 +135,8 @@ export interface ItemRow {
   readonly inputUnsent?: number
   /** A queued message of the person's held for them, as its turn failed: it waits for their own word (`held_for_person`). */
   readonly inputHeld?: number
+  /** A draft's revision, from its row: what its card's Post or File sends, whatever changed it last. */
+  readonly draftRevision?: number | null
   readonly disposition: string | null
   /** For a message the person said: some of it was dictated. */
   readonly dictated?: number | null
@@ -172,6 +174,10 @@ const decodeDraft = Schema.decodeUnknownOption(IssueDraftCard)
 const decodeIssueChanges = Schema.decodeUnknownOption(IssueChangesCard)
 const decodeReviewDraft = Schema.decodeUnknownOption(ReviewDraftCard)
 const decodeAutomation = Schema.decodeUnknownOption(AutomationCard)
+
+/** A draft's card with its row's revision, where the row is there to say it; else the revision its card kept, if any. */
+const withRevision = <C extends { readonly revision?: number | undefined }>(card: C, revision: number | null | undefined): C =>
+  revision == null ? card : { ...card, revision }
 const decodePushRequest = Schema.decodeUnknownOption(PushRequestItem.fields.content)
 const decodeTaskAsk = Schema.decodeUnknownOption(TaskAskItem.fields.content)
 const decodeSettingChange = Schema.decodeUnknownOption(SettingChangeCard)
@@ -477,11 +483,12 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
         },
       }
     }
-    // An issue draft's card: Althar writes it whole with each change to the draft.
+    // An issue draft's card: Althar writes it whole with each change to the draft. Its revision is the row's, as a change
+    // that writes no card, as a connection made again taking the draft over, still moves it.
     case 'issue_draft':
       return Option.match(decodeDraft(parse(row.content)), {
         onNone: () => undefined,
-        onSome: (card) => ({ ...base, kind: 'issue_draft' as const, content: card }),
+        onSome: (card) => ({ ...base, kind: 'issue_draft' as const, content: withRevision(card, row.draftRevision) }),
       })
     // An automation's card, written whole as the coordinator proposes or changes it, and kept current with where it stands.
     case 'automation':
@@ -495,11 +502,11 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
         onNone: () => undefined,
         onSome: (card): ThreadItem => ({ ...base, kind: 'issue_changes', content: card }),
       })
-    // A review draft's card, written whole with each change to the draft, as an issue draft's is.
+    // A review draft's card, written whole with each change to the draft, as an issue draft's is, with its row's revision.
     case 'review_draft':
       return Option.match(decodeReviewDraft(parse(row.content)), {
         onNone: () => undefined,
-        onSome: (card): ThreadItem => ({ ...base, kind: 'review_draft', content: card }),
+        onSome: (card): ThreadItem => ({ ...base, kind: 'review_draft', content: withRevision(card, row.draftRevision) }),
       })
     case 'push_request':
       // Althar writes it whole, as the contract has it; one that doesn't read so is left out.
