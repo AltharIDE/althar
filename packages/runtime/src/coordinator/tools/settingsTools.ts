@@ -43,6 +43,9 @@ import { FolderCleanup } from '../../workflow/tasks/folderCleanup'
 import { homeWorkers } from '../../workspace/workers/homeWorkers'
 import { Instance } from '../../store/instance/instance'
 import { Models } from '../../agents/models/models'
+import type { PlanUsage } from '../../agents/accounts/planUsage'
+import type { Sessions } from '../../sessions/sessions'
+import { turnAgentOff } from '../../sessions/turningOff'
 import { notesOf } from '../../store/threads/notes'
 import type { Permissions } from '../../policy/permissions/permissions'
 import { newProjectDefaultsOf, plansAndReviewsOf, setNewProjectDefaults, setPlansAndReviews } from '../../policy/plansAndReviews'
@@ -149,6 +152,8 @@ type Needs =
   | Agents
   | RuntimeConfig
   | CanvasSaves
+  | Sessions
+  | PlanUsage
 
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, inner: unknown) =>
@@ -806,8 +811,7 @@ export class SettingsTools extends Context.Service<
                   return yield* new ToolRefused({ message: `Althar has no agent ${agentId}.` })
               if (agentsOff !== undefined)
                 for (const agent of catalog)
-                  if (agent.off !== agentsOff.includes(agent.agentId))
-                    yield* models.setAgentOff({ agentId: agent.agentId, off: !agent.off })
+                  if (agent.off !== agentsOff.includes(agent.agentId)) yield* turnAgentOff(agent.agentId, !agent.off)
               for (const [agentId, off] of Object.entries(
                 (change['turnedOff'] as Record<string, ReadonlyArray<string>> | undefined) ?? {},
               )) {

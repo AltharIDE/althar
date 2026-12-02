@@ -406,20 +406,24 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
     Effect.gen(function* () {
       const currentModel = yield* modelOnStep(on.run.taskId, on.step, agentId)
       const out = Option.getOrNull(yield* accountId === null ? limits.out(agentId, on.run.projectId) : limits.outAccount(accountId))
-      if ((yield* usageLimitOfRun(on.run)) === 'move') {
+      // An agent the person turned off is never waited for, nor asked about: its work moves on whatever the project's rule says.
+      const off = yield* isAgentOff(agentId)
+      if (off || (yield* usageLimitOfRun(on.run)) === 'move') {
         const { implement, review: plannedReview } = yield* stepsOf(on.run)
         const planned = on.step === 'review' ? plannedReview : implement
         const other = yield* otherStepOf(on.run, on.step === 'review' ? 'review' : 'implement')
-        // The same agent's next account first, on the same model, where the project turned that on; then the next free agent.
-        const next = (yield* nextAccount(agentId, on.run.projectId))
-          ? { agentId, model: currentModel, ownWork: false }
-          : yield* limits.free({
-              besides: [agentId],
-              projectId: on.run.projectId,
-              ...(planned === undefined ? {} : { planned }),
-              from: { agentId, model: currentModel },
-              ...(other === undefined ? {} : { other, ...(on.step === 'review' ? { reviewing: true } : {}) }),
-            })
+        // The same agent's next account first, on the same model, where the project turned that on, unless the agent is off;
+        // then the next free agent.
+        const next =
+          !off && (yield* nextAccount(agentId, on.run.projectId))
+            ? { agentId, model: currentModel, ownWork: false }
+            : yield* limits.free({
+                besides: [agentId],
+                projectId: on.run.projectId,
+                ...(planned === undefined ? {} : { planned }),
+                from: { agentId, model: currentModel },
+                ...(other === undefined ? {} : { other, ...(on.step === 'review' ? { reviewing: true } : {}) }),
+              })
         if (next !== undefined) {
           const { model } = next
           const to =
@@ -544,15 +548,17 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const resetsAt = out?.resetsAt ?? null
       const fromNamed = yield* limits.named(agentId, currentModel, accountId)
       const from = whoWords(fromNamed)
-      if (usageLimitOf((yield* policies.current(thread.projectId)).rules) === 'move') {
-        // The same agent's next account first, where the project turned that on; then the next free agent.
-        const next = (yield* nextAccount(agentId, thread.projectId))
-          ? { agentId, model: currentModel }
-          : yield* limits.free({
-              besides: [agentId],
-              projectId: thread.projectId,
-              from: { agentId, model: currentModel },
-            })
+      const off = yield* isAgentOff(agentId)
+      if (off || usageLimitOf((yield* policies.current(thread.projectId)).rules) === 'move') {
+        // The same agent's next account first, where the project turned that on, unless the agent is off; then the next free agent.
+        const next =
+          !off && (yield* nextAccount(agentId, thread.projectId))
+            ? { agentId, model: currentModel }
+            : yield* limits.free({
+                besides: [agentId],
+                projectId: thread.projectId,
+                from: { agentId, model: currentModel },
+              })
         if (next !== undefined) {
           const { model } = next
           const to =

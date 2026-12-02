@@ -164,8 +164,9 @@ export function AgentAccounts({
       {...(readOnly
         ? {}
         : {
-            // An agent whose sign-in every folder shares has its one account (the registry's `home.accounts`).
-            ...(agent.addsAccounts ? { onAdd: () => signIn.add(agent.id) } : {}),
+            // An agent whose sign-in every folder shares has its one account (the registry's `home.accounts`): added only where
+            // the person removed it, which brings it back.
+            ...(agent.addsAccounts || agent.accounts.length === 0 ? { onAdd: () => signIn.add(agent.id) } : {}),
             onSignIn: (accountId: string) => signIn.again(agent.id, accountId),
             onRename: (accountId: string, name: string) => void start.renameAccount(accountId, name),
             onMove: (accountId: string, to: 'up' | 'down') => void start.moveAccount(agent.id, accountId, to),

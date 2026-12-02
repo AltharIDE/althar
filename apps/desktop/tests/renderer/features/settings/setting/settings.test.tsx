@@ -547,6 +547,16 @@ describe('the Settings tab', () => {
     expect(client.removeAccount).not.toHaveBeenCalled()
   })
 
+  it('signs an agent that keeps one account in again once that account was removed, rather than leave no way back', async () => {
+    const one = agents.map((agent) => (agent.id === 'codex' ? { ...agent, addsAccounts: false, accounts: [] } : agent))
+    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: one })) })
+    withServices(<Settings />, client)
+    await userEvent.click(await screen.findByRole('tab', { name: /^Codex/ }))
+    expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(vi.mocked(client.findAccounts).mock.calls.flat()).toContain('codex')
+  })
+
   it('offers to download an agent that isn’t on this Mac, in its tab', async () => {
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
     withServices(<Settings />, client, fakeHost())

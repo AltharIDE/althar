@@ -592,6 +592,8 @@ export const onWorker = (
         effort: on !== null && on === home?.model ? home.effort : null,
         defaults: home?.defaults ?? [],
         blocked: home?.blocked ?? [],
+        // Turned off on the home, it is off on every worker too: the picker leaves it out (`catalogOf`).
+        ...(home?.off === true ? { off: true } : {}),
         probing: false,
         images: home?.images ?? null,
       }

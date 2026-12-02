@@ -12,6 +12,8 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
+import { turnAgentOff } from '../../../src/sessions/turningOff'
+import { Models } from '../../../src/agents/models/models'
 import { LEAD_MERGES } from '../../../src/sessions/state'
 import { notices, onTestClock, repository, runtime, until } from '../../support/support'
 
@@ -327,6 +329,43 @@ describe('a session its agent has lost', () => {
       )
       assert.strictEqual(step?.state, 'succeeded')
       assert.include(yield* titles(task.threadId), 'Fake codex had lost this conversation. Started it afresh.')
+    }).pipe(Effect.provide(withQueries())),
+  )
+})
+
+describe('a live lead whose agent the person turns off', () => {
+  it.live('hands its thread to the next agent from its next turn, saying so, and never gives that agent another', () =>
+    Effect.gen(function* () {
+      const projectId = yield* opened
+      const task = yield* started(projectId, 'Do it. [lead:finish]')
+      yield* finished(task.threadId)
+      // Turned off as Settings' switch does: the live Codex lead is moved from its next turn.
+      yield* turnAgentOff('codex', true)
+      yield* until(titles(task.threadId), (said) => said.some((title) => title?.startsWith('Fake codex is turned off') === true))
+      yield* say(task.threadId, 'Carry on.')
+      const all = yield* until(sessionsOn(task.threadId), (rows) => rows.length === 2 && rows[1]?.state === 'active')
+      assert.strictEqual(all[0]?.agentId, 'codex')
+      assert.notStrictEqual(all[1]?.agentId, 'codex')
+      // What the person said went to the new lead, not to Codex.
+      const said = yield* until(prompts(task.threadId), (rows) => rows.some((row) => row.prompt.includes('Carry on.')))
+      assert.strictEqual(said.find((row) => row.prompt.includes('Carry on.'))?.providerSessionId, all[1]?.id)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('starts a lost session afresh where its work goes now, not on the agent turned off', () =>
+    Effect.gen(function* () {
+      const projectId = yield* opened
+      const task = yield* started(projectId, 'Do it. [lead:finish]')
+      yield* finished(task.threadId)
+      // Only the switch's record: the live session isn't moved first, so its loss is what hands it over.
+      yield* (yield* Models).setAgentOff({ agentId: 'codex', off: true })
+      yield* say(task.threadId, 'Look again. [lead:lost-once]')
+      const [old, fresh] = yield* until(sessionsOn(task.threadId), (all) => all.length === 2 && all[1]?.state === 'active')
+      assert.strictEqual(old?.agentId, 'codex')
+      assert.notStrictEqual(fresh?.agentId, 'codex')
+      const said = yield* titles(task.threadId)
+      assert.isTrue(said.some((title) => title?.startsWith('Fake codex is turned off') === true))
+      assert.notInclude(said, AFRESH)
     }).pipe(Effect.provide(withQueries())),
   )
 })

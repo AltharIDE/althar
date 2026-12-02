@@ -246,11 +246,14 @@ export const routeWords = (input: {
   readonly from: { readonly agent: string; readonly model: string | null }
   /** Where it carries on: the same model through another agent, or (`otherModel`) another model where none has it. */
   readonly to?: { readonly agent: string; readonly model: string | null; readonly otherModel?: boolean }
-  /** The agent itself is turned off, not only its model: the work goes to the next that can take it. */
-  readonly agentOff?: boolean
+  /**
+   * The agent itself can't take work, not only its model: turned off (`true`), or left with no account (`no_account`). The
+   * work goes to the next that can take it.
+   */
+  readonly agentOff?: boolean | 'no_account'
 }): string => {
-  if (input.agentOff === true) {
-    const off = `${input.from.agent} is turned off`
+  if (input.agentOff !== undefined && input.agentOff !== false) {
+    const off = input.agentOff === 'no_account' ? `${input.from.agent} has no account here` : `${input.from.agent} is turned off`
     if (input.to === undefined) return `${off}, and no other agent has room to take the work.`
     if (input.to.otherModel !== true && input.to.model !== null) return `${off}: ${input.to.model} carries on through ${input.to.agent}.`
     return `${off}, so ${whoWords(input.to)} takes the work over.`
@@ -408,9 +411,9 @@ export class Limits extends Context.Service<
       readonly besides?: ReadonlyArray<string>
     }): Effect.Effect<
       | { readonly kind: 'here' }
-      | { readonly kind: 'elsewhere'; readonly to: Takeover; readonly off?: true }
+      | { readonly kind: 'elsewhere'; readonly to: Takeover; readonly off?: 'off' | 'no_account' }
       | { readonly kind: 'none' }
-      | { readonly kind: 'off' },
+      | { readonly kind: 'off'; readonly why: 'off' | 'no_account' },
       Failure
     >
     /**
@@ -906,7 +909,8 @@ export class Limits extends Context.Service<
           const agent = definition?.name ?? agentId
           // Off, it can't take work whatever its accounts say, and the person is never asked to sign in to it.
           if (yield* agentOff(agentId)) return { agent, why: 'off' } as Unable
-          if ((yield* allowed(agentId, projectId)).length === 0) return undefined
+          // With no account at all, as when the person removed its last, nothing of it can run.
+          if ((yield* allowed(agentId, projectId)).length === 0) return { agent, why: 'signed_out' } as Unable
           const open = yield* runnable(agentId, projectId)
           if (open.length === 0) return { agent, why: 'signed_out' } as Unable
           const found = yield* out(agentId, projectId)
@@ -1075,7 +1079,13 @@ export class Limits extends Context.Service<
           }),
         route: (input) =>
           Effect.gen(function* () {
-            if (yield* agentOff(input.agentId)) {
+            // Turned off, or left with no account to run on: nothing of it can take the work.
+            const why = (yield* agentOff(input.agentId))
+              ? ('off' as const)
+              : (yield* accounts.of(input.agentId)).length === 0
+                ? ('no_account' as const)
+                : undefined
+            if (why !== undefined) {
               // Turned off as a whole: the same model through another agent first, else the next free model, as a fallback
               // for usage takes it; never back to the agent itself.
               const list = yield* ranked({
@@ -1085,10 +1095,10 @@ export class Limits extends Context.Service<
                 ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
               })
               const next = list.find((one) => one.sameModel) ?? list[0]
-              if (next === undefined) return { kind: 'off' as const }
+              if (next === undefined) return { kind: 'off' as const, why }
               return {
                 kind: 'elsewhere' as const,
-                off: true as const,
+                off: why,
                 to: {
                   agentId: next.agentId,
                   model: next.model,

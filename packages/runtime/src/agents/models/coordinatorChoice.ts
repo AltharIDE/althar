@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Agents } from '../../store/instance/config'
@@ -6,6 +6,7 @@ import { NotFound } from '../../kit/errors/errors'
 import { Instance } from '../../store/instance/instance'
 import { agentsOff, blockedModelsOf } from './preferences'
 import { SignIns } from '../accounts/signIns'
+import { Installs, isInstalled } from '../installs/installs'
 
 /** The same coordinator for conversation and permission judgments: its last choice here, else the last agent used, of those not turned off. */
 export const suggestedCoordinator = (projectId: string) =>
@@ -22,10 +23,23 @@ export const suggestedCoordinator = (projectId: string) =>
     const [anywhere] = yield* sql<{ agentId: string; model: string | null; effort: string | null }>`
       SELECT agent_id, model, effort FROM provider_sessions ORDER BY started_at DESC, rowid DESC LIMIT 1`
     const last = here ?? anywhere
-    // Never one the person turned off: the first of the rest instead, as it starts anyway where its work can go (`route`).
+    // Never one the person turned off. Where the last is off, or can't run here (not installed, signed out, no account), the
+    // first of the rest that can, in the agents' order; with none, the first not off, which says it isn't available.
     const off = yield* agentsOff
+    // Where installs are known here: one not on this computer can't run.
+    const installs = yield* Effect.serviceOption(Installs)
     const on = agents.list.filter((candidate) => !off.includes(candidate.definition.id))
-    const entry = on.find((candidate) => candidate.definition.id === last?.agentId) ?? on[0]
+    const runs = (candidate: (typeof on)[number]) =>
+      Option.isNone(installs) || isInstalled(installs.value, candidate.definition)
+        ? Effect.map(signIns.of(candidate.definition.id), (status) => status !== 'signed_out')
+        : Effect.succeed(false)
+    const lastOne = on.find((candidate) => candidate.definition.id === last?.agentId)
+    let entry = lastOne !== undefined && (yield* runs(lastOne)) ? lastOne : undefined
+    for (const candidate of on) {
+      if (entry !== undefined) break
+      if (yield* runs(candidate)) entry = candidate
+    }
+    entry ??= lastOne ?? on[0]
     if (entry === undefined) return null
     const agentId = entry.definition.id
     const status = yield* signIns.of(agentId)
