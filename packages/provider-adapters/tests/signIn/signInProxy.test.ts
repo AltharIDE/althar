@@ -163,7 +163,12 @@ describe('the way out a Codex sign-in takes on a Mac', () => {
   })
 
   it('forwards plain HTTP, sent by its whole address', async () => {
-    const server = http.createServer((request, response) => response.end(`got ${request.url}`))
+    // What it was asked is kept, not echoed back, and its answer is its own.
+    const asked: Array<string | undefined> = []
+    const server = http.createServer((request, response) => {
+      asked.push(request.url)
+      response.end('got it')
+    })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const proxy = await openResolvingProxy(at('127.0.0.1'))
     try {
@@ -178,7 +183,8 @@ describe('the way out a Codex sign-in takes on a Mac', () => {
           })
           .on('error', reject)
       })
-      expect(answer).toBe('got /a?b=1')
+      expect(answer).toBe('got it')
+      expect(asked).toEqual(['/a?b=1'])
     } finally {
       proxy.close()
       server.close()
