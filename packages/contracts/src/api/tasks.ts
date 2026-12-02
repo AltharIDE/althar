@@ -3,7 +3,7 @@ import { RpcGroup } from 'effect/rpc'
 import { FeedPosition } from '../identities'
 import { KnownArray } from '../open'
 import { call, ClientAuthority, command } from './rpc'
-import { BoardCall, BoardTask, CheckoutAsk, Cursor, TaskSummary, WorksIn } from './shared'
+import { BoardCall, BoardTask, CheckoutAsk, Cursor, DraftLeft, TaskSummary, WorksIn } from './shared'
 
 export const MoveOutcome = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('moved') }),
@@ -47,6 +47,12 @@ export const BoardSnapshot = Schema.Struct({
   calls: KnownArray('kind', [BoardCall]),
   /** How many tasks the project has settled (done or abandoned), in all: `tasks` holds only the most recent of them. */
   settledTotal: Schema.Number,
+  /**
+   * The issue drafts the project's settled tasks left that the person hasn't filed or discarded, the most recently settled
+   * task's first: each its card as its task's thread shows it, and the task it came from. They hold no task in Needs you; the
+   * coordinator's conversation lists them, to file or discard. Absent from a runtime before it.
+   */
+  drafts: Schema.optional(Schema.Array(DraftLeft)),
 })
 export type BoardSnapshot = typeof BoardSnapshot.Type
 

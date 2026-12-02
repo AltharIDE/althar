@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { boardRows } from '../boardProjections'
+import { settledDrafts } from '../settledDrafts'
 import type { Queries } from '../Queries'
 import { callsIn } from './calls'
 import type { Cards } from './cards'
@@ -30,11 +31,13 @@ export const boardReads = (
       forget((owner) => owner.projectId === projectId && !onIt.has(owner.taskId))
       const calls = yield* callsIn(projectId)
       const cards = tasks.flat()
+      const drafts = yield* settledDrafts(projectId)
       return {
         cursor: at,
         tasks: cards,
         calls: calls.map((one) => one.call),
         settledTotal: counted?.total ?? 0,
+        ...(drafts.length === 0 ? {} : { drafts }),
       } satisfies BoardSnapshot
     })
 
