@@ -130,7 +130,7 @@ describe('checking a GitHub connection', () => {
       for (const request of sent) {
         assert.strictEqual(request.method, 'GET')
         // git's own question of a push goes to the web host, as git sends it.
-        if (!request.url.startsWith(GH)) continue
+        if (new URL(request.url).origin !== GH) continue
         assert.strictEqual(request.headers['x-github-api-version'], '2022-11-28')
         assert.strictEqual(request.headers.accept, 'application/vnd.github+json')
       }
