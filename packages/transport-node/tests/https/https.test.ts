@@ -19,20 +19,20 @@ import { Clock, Deferred, Effect, Layer, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
-import { homeHttpsAgent, httpsJson, httpsOrigin, tlsPublicKeyPin } from '../src/https'
-import { createDeviceKey, decodePairingCode, encodePairingCode, completeDevicePairing, signDeviceMessage } from '../src/pairing'
+import { homeHttpsAgent, httpsJson, httpsOrigin, tlsPublicKeyPin } from '../../src/https/https'
+import { createDeviceKey, decodePairingCode, encodePairingCode, completeDevicePairing, signDeviceMessage } from '../../src/https/pairing'
 import {
   openHttpsConnection,
   prepareApprovalKeyEnrollment,
   preparePermissionApproval,
   webSocketPort,
   webSocketServer,
-} from '../src/webSocket'
-import { apiClient } from '../src/client'
-import { readFrame } from '../src/authentication'
+} from '../../src/https/webSocket'
+import { apiClient } from '../../src/client/client'
+import { readFrame } from '../../src/stream/authentication'
 
-const certificate = readFileSync(new URL('./fixtures/tls/certificate.pem', import.meta.url))
-const key = readFileSync(new URL('./fixtures/tls/key.pem', import.meta.url))
+const certificate = readFileSync(new URL('../fixtures/tls/certificate.pem', import.meta.url))
+const key = readFileSync(new URL('../fixtures/tls/key.pem', import.meta.url))
 const homeId = `home_${'1'.repeat(32)}`
 const deviceId = `dev_${'2'.repeat(32)}`
 const identity = { homeId, deviceId, actorId: `act_${'3'.repeat(32)}`, role: 'socket' as const }
@@ -283,9 +283,9 @@ describe('secure bootstrap and device keys', () => {
   it.live('accepts a renewed certificate under the trusted chain only with the pinned key', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const renewed = readFileSync(new URL('./fixtures/tls/renewed-certificate.pem', import.meta.url))
-        const other = readFileSync(new URL('./fixtures/tls/other-certificate.pem', import.meta.url))
-        const otherKey = readFileSync(new URL('./fixtures/tls/other-key.pem', import.meta.url))
+        const renewed = readFileSync(new URL('../fixtures/tls/renewed-certificate.pem', import.meta.url))
+        const other = readFileSync(new URL('../fixtures/tls/other-certificate.pem', import.meta.url))
+        const otherKey = readFileSync(new URL('../fixtures/tls/other-key.pem', import.meta.url))
         let requests = 0
         const handle = (_request: IncomingMessage, response: ServerResponse) => {
           requests++

@@ -11,12 +11,12 @@ import {
 import { Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
-import { AUTH_FRAME_LIMIT, authenticateApiClient } from './authentication'
-import { MAX_SOCKET_FRAME } from './streamPort'
+import { AUTH_FRAME_LIMIT, authenticateApiClient } from '../stream/authentication'
+import { MAX_SOCKET_FRAME } from '../stream/streamPort'
 import { readLocalEndpoint } from './endpoint'
-import { transportError } from './errors'
-import { openApiSocket } from './socket'
-import type { StreamPort } from './streamPort'
+import { transportError } from '../stream/errors'
+import { openApiSocket } from '../stream/socket'
+import type { StreamPort } from '../stream/streamPort'
 
 export interface ApiConnection {
   readonly port: StreamPort

@@ -5,7 +5,7 @@ import { getCACertificates } from 'node:tls'
 import { Clock, Effect, Schema } from 'effect'
 import { HomeTlsTrust, TLS_CERTIFICATE_MAX_BYTES } from '@althar/contracts'
 
-import { transportError } from './errors'
+import { transportError } from '../stream/errors'
 
 export const httpsOrigin = (given: string): string => {
   try {

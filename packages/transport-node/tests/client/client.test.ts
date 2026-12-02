@@ -11,10 +11,10 @@ import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
-import { authenticateApiClient, readFrame } from '../src/authentication'
-import { apiClient, openLocalConnection } from '../src/client'
-import { socketPort } from '../src/socketPort'
-import { openApiSocket } from '../src/socket'
+import { authenticateApiClient, readFrame } from '../../src/stream/authentication'
+import { apiClient, openLocalConnection } from '../../src/client/client'
+import { socketPort } from '../../src/stream/socketPort'
+import { openApiSocket } from '../../src/stream/socket'
 
 const homeId = `home_${'1'.repeat(32)}`
 const identity: ClientIdentity = { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' }

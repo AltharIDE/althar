@@ -1,11 +1,11 @@
 import { HomeId, ClientDeviceId } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 
-import { AUTH_FRAME_LIMIT } from './authentication'
+import { AUTH_FRAME_LIMIT } from '../stream/authentication'
 import { receiveBridgeIdentity } from './bridgeProtocol'
-import { TransportError, transportError } from './errors'
+import { TransportError, transportError } from '../stream/errors'
 import { startSsh, stopSsh, type SshRuntime } from './sshProcess'
-import { streamPort } from './streamPort'
+import { streamPort } from '../stream/streamPort'
 import type { SshConnectionOptions, SshTarget } from './sshArguments'
 
 const RemoteStatus = Schema.Struct({

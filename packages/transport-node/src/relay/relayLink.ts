@@ -21,7 +21,7 @@ import {
 } from '@althar/contracts'
 import { Cause, Clock, Deferred, Effect, Exit, Queue, Random, Schema, Scope } from 'effect'
 
-import { transportError, type TransportError } from './errors'
+import { transportError, type TransportError } from '../stream/errors'
 import {
   RELAY_EXPORTER_LABEL,
   RELAY_FRAME_LIMIT,

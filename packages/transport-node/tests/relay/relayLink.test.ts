@@ -11,8 +11,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Random, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { RELAY_LINK_ALPN, relayKey } from '../src/relayFrames'
-import { relayLink, type RelayAnswer, type RelayClient, type RelayLinkEvent, type RelayNodeAddress } from '../src/relayLink'
+import { RELAY_LINK_ALPN, relayKey } from '../../src/relay/relayFrames'
+import { relayLink, type RelayAnswer, type RelayClient, type RelayLinkEvent, type RelayNodeAddress } from '../../src/relay/relayLink'
 import {
   type NodeLink,
   passSigner,
@@ -23,10 +23,10 @@ import {
   signedPass,
   silentHop,
   testAuthority,
-} from './fakeRelay'
+} from '../fakeRelay'
 
-const certificate = readFileSync(new URL('./fixtures/tls/certificate.pem', import.meta.url))
-const key = readFileSync(new URL('./fixtures/tls/key.pem', import.meta.url))
+const certificate = readFileSync(new URL('../fixtures/tls/certificate.pem', import.meta.url))
+const key = readFileSync(new URL('../fixtures/tls/key.pem', import.meta.url))
 const DOMAIN = 'relay.test'
 /** A phone's trust in the home: its certificate, pinned, whatever name it was given. */
 const pinned = {

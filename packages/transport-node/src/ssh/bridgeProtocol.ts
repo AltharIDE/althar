@@ -1,9 +1,9 @@
 import { API_VERSION, HomeId, homeVersionWords, type ClientIdentity } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 
-import { Authenticated, readFrame } from './authentication'
-import { TransportReason, transportError } from './errors'
-import { MAX_SOCKET_FRAME, type StreamPort } from './streamPort'
+import { Authenticated, readFrame } from '../stream/authentication'
+import { TransportReason, transportError } from '../stream/errors'
+import { MAX_SOCKET_FRAME, type StreamPort } from '../stream/streamPort'
 
 /** This bridge authenticates only the SSH account's existing socket authority. It never conveys a launch secret. */
 export const BridgeRejected = Schema.Struct({

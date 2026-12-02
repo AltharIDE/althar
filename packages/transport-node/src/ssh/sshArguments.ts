@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path'
 import { API_VERSION, HomeId } from '@althar/contracts'
 import { Schema } from 'effect'
 
-import { transportError } from './errors'
+import { transportError } from '../stream/errors'
 
 export interface SshTarget {
   readonly target: string

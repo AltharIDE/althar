@@ -5,7 +5,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Exit, Layer, Stream } from 'effect'
 import { Rpc, RpcGroup, RpcServer } from 'effect/rpc'
 
-import { apiClient } from '../src/client'
+import { apiClient } from '../../src/client/client'
 
 /*
  * A client of a newer release on a home of an older one: the home says every

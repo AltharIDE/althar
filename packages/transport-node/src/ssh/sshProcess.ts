@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 
 import { Effect, Option } from 'effect'
 
-import { TransportError, transportError } from './errors'
+import { TransportError, transportError } from '../stream/errors'
 import { sshArguments, sshEnvironment, type SshTarget } from './sshArguments'
 
 export type SshSpawn = (program: string, args: ReadonlyArray<string>, options: SpawnOptionsWithoutStdio) => ChildProcessWithoutNullStreams

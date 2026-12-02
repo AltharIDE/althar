@@ -12,7 +12,7 @@ import {
 import { Clock, Effect, Schema } from 'effect'
 
 import { homeHttpsAgent, httpsJson, httpsOrigin, pairedCertificate } from './https'
-import { TransportError, transportError } from './errors'
+import { TransportError, transportError } from '../stream/errors'
 
 const invalid = () => transportError('InvalidConnection', 'Use a new pairing code from the host. This code is invalid or expired.')
 export interface DeviceKey {

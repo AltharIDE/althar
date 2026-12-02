@@ -2,7 +2,7 @@ import { MessageChannel } from 'node:worker_threads'
 import { API_VERSION, emitterPort } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { authenticateApiClient } from '../src/authentication'
+import { authenticateApiClient } from '../../src/stream/authentication'
 
 describe('shared client authentication', () => {
   it.live('never signs a challenge for another home, device or API version', () =>

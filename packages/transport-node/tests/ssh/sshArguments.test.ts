@@ -3,8 +3,8 @@ import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { sshArguments, sshEnvironment, sshReleaseInfoArguments, sshUpdateArguments } from '../src/sshArguments'
-import { sshProgram } from '../src/sshProcess'
+import { sshArguments, sshEnvironment, sshReleaseInfoArguments, sshUpdateArguments } from '../../src/ssh/sshArguments'
+import { sshProgram } from '../../src/ssh/sshProcess'
 
 describe('SSH transport arguments', () => {
   it('uses strict host checking, existing SSH config, no forwarded agent/TTY, and a pinned home', () => {

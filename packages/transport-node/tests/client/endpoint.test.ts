@@ -6,7 +6,7 @@ import { Effect } from 'effect'
 import { afterEach, describe, expect, it } from 'vitest'
 import { removeTreeSync } from '@althar/testing'
 
-import { readLocalEndpoint } from '../src/endpoint'
+import { readLocalEndpoint } from '../../src/client/endpoint'
 
 const roots: string[] = []
 afterEach(() => {

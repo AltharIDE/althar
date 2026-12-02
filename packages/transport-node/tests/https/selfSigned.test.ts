@@ -5,8 +5,8 @@ import { connect, createServer } from 'node:tls'
 
 import { describe, expect, it } from 'vitest'
 
-import { tlsPublicKeyPin } from '../src/https'
-import { issueCertificate, newKey, selfSignedCertificate } from '../src/selfSigned'
+import { tlsPublicKeyPin } from '../../src/https/https'
+import { issueCertificate, newKey, selfSignedCertificate } from '../../src/https/selfSigned'
 
 describe('a home’s self-signed certificate', () => {
   it('is a P-256 certificate signed by its own key, for the names given, into 2049', () => {

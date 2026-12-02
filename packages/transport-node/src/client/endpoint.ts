@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path'
 import { API_VERSION, HomeId, homeVersionWords } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 
-import { TransportError, transportError } from './errors'
+import { TransportError, transportError } from '../stream/errors'
 
 export const LocalApiEndpoint = Schema.Struct({
   protocol: Schema.Literal(1),

@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import { decodeWire, encodeWire } from '@althar/contracts'
 import { describe, expect, it } from 'vitest'
 
-import { streamPort } from '../src/streamPort'
+import { streamPort } from '../../src/stream/streamPort'
 
 const frame = (value: unknown) => {
   const body = Buffer.from(encodeWire(value))

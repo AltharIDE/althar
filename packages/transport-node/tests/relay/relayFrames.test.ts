@@ -13,9 +13,9 @@ import {
   relayKey,
   relayLinkProof,
   relayRefusal,
-} from '../src/relayFrames'
-import { isStrongKey } from '../src/ed25519'
-import { relayBackoff } from '../src/relayLink'
+} from '../../src/relay/relayFrames'
+import { isStrongKey } from '../../src/relay/ed25519'
+import { relayBackoff } from '../../src/relay/relayLink'
 
 /** The vectors the relay, the home and Althar Cloud are all tested against (apps/relay/PROTOCOL.md). */
 const vectors = Schema.decodeUnknownSync(
@@ -23,7 +23,7 @@ const vectors = Schema.decodeUnknownSync(
     keys: Schema.Struct({ home: Schema.Struct({ seed: Schema.String, publicKey: Schema.String }) }),
     linkProof: Schema.Struct({ exporterLabel: Schema.String, exporter: Schema.String, signingInput: Schema.String, proof: Schema.String }),
   }),
-)(JSON.parse(readFileSync(new URL('../../../apps/relay/testdata/vectors.json', import.meta.url), 'utf8')))
+)(JSON.parse(readFileSync(new URL('../../../../apps/relay/testdata/vectors.json', import.meta.url), 'utf8')))
 
 const framed = (body: string | Buffer) => {
   const bytes = typeof body === 'string' ? Buffer.from(body, 'utf8') : body

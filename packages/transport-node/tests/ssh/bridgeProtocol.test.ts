@@ -4,8 +4,8 @@ import { API_VERSION } from '@althar/contracts'
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { receiveBridgeIdentity, socketReady } from '../src/bridgeProtocol'
-import { streamPort } from '../src/streamPort'
+import { receiveBridgeIdentity, socketReady } from '../../src/ssh/bridgeProtocol'
+import { streamPort } from '../../src/stream/streamPort'
 
 const homeId = `home_${'1'.repeat(32)}`
 const identity = { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' as const }

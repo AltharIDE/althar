@@ -5,9 +5,9 @@ import { until } from '@althar/testing/effect'
 import { Effect, Fiber } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { inspectSshHost, openSshConnection } from '../src/ssh'
-import { socketReady } from '../src/bridgeProtocol'
-import { sshProgram, type SshRuntime, type SshSpawn } from '../src/sshProcess'
+import { inspectSshHost, openSshConnection } from '../../src/ssh/ssh'
+import { socketReady } from '../../src/ssh/bridgeProtocol'
+import { sshProgram, type SshRuntime, type SshSpawn } from '../../src/ssh/sshProcess'
 
 const homeId = `home_${'1'.repeat(32)}`
 const identity = { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' as const }

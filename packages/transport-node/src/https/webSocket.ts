@@ -10,10 +10,10 @@ import {
 import { Effect, Schema } from 'effect'
 import WebSocket, { createWebSocketStream, WebSocketServer } from 'ws'
 
-import { AUTH_FRAME_LIMIT, Authenticated, readFrame } from './authentication'
+import { AUTH_FRAME_LIMIT, Authenticated, readFrame } from '../stream/authentication'
 import { httpsJson, homeHttpsAgent, httpsOrigin, type HomeDial } from './https'
-import { streamPort, MAX_SOCKET_FRAME } from './streamPort'
-import { transportError, type TransportError } from './errors'
+import { streamPort, MAX_SOCKET_FRAME } from '../stream/streamPort'
+import { transportError, type TransportError } from '../stream/errors'
 
 export const webSocketServer = () =>
   new WebSocketServer({ noServer: true, clientTracking: false, perMessageDeflate: false, maxPayload: MAX_SOCKET_FRAME + 4 })

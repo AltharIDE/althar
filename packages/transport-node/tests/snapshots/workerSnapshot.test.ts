@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerSnapshot, WorkerSnapshotChunkRequest } from '@althar/contracts'
 import { expect, it } from 'vitest'
-import { installWorkerSnapshot, workerCopyFolder } from '../src/workerSnapshot'
+import { installWorkerSnapshot, workerCopyFolder } from '../../src/snapshots/workerSnapshot'
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd })

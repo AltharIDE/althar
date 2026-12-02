@@ -4,7 +4,7 @@ import { emitterPort } from '@althar/contracts'
 import { assert, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber } from 'effect'
 
-import { untilPortCloses } from '../src/lifetime'
+import { untilPortCloses } from '../../src/client/lifetime'
 
 it.live('supports a caller-owned port without close notifications while serving completes normally', () =>
   Effect.gen(function* () {
