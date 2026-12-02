@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path'
-import { isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
+import { CANVASES_FOLDER, isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { CommandIdReused, Commands, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import type { AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
@@ -223,6 +223,32 @@ export const foldersOf = (thread: ThreadContext): ReadonlyArray<string> =>
   thread.role === 'coordinator'
     ? [thread.folder.folder]
     : [...new Set([thread.cwd, ...thread.repositories.map((repository) => repository.worktree)])]
+
+/**
+ * Where a task's agent writes its canvases' files, as canvas_publish and canvas_look read them (sessions/input/sentFiles.ts,
+ * agentFolderOf): in its one repository's copy, whatever folder in it the project is about; with several, in the folder
+ * that holds them, never in one of them. Its own, as its worktrees are: the rules let it write there unasked.
+ */
+export const canvasesFolderOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'>) => {
+  const [first] = thread.repositories
+  return join(
+    first === undefined ? thread.cwd : thread.repositories.length === 1 ? first.worktree : dirname(first.worktree),
+    CANVASES_FOLDER,
+  )
+}
+
+/**
+ * Where a task's agent works, as its rules read it (RuleContext): where it starts, the folders it writes in as its own,
+ * unasked, each repository's worktree and its canvases' folder, which with several repositories is beside them, as an
+ * artifact's chat's is; and those that are the person's own checkouts, as a Local task's are (ADR-091), where what isn't
+ * committed is theirs too.
+ */
+export const ownPlacesOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'>) => ({
+  worktree: thread.cwd,
+  worktrees: thread.repositories.map((repository) => repository.worktree),
+  canvases: canvasesFolderOf(thread),
+  shared: thread.repositories.filter((repository) => repository.local === 1).map((repository) => repository.worktree),
+})
 
 /** Where an agent starts among a task's repositories: in the one, or the folder in it the project is about; among several, the folder that holds them. */
 export const startIn = (repositories: ReadonlyArray<{ readonly worktree: string; readonly within: string | null }>) => {
