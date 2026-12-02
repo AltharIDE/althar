@@ -1500,6 +1500,17 @@ CREATE TABLE runtime_instances (
   ended_at TEXT CHECK (ended_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
 ) STRICT;
 
+CREATE TABLE sandbox_places (
+  path TEXT NOT NULL,
+  process_id TEXT NOT NULL REFERENCES processes(id) ON DELETE CASCADE,
+  shape TEXT NOT NULL CHECK (shape IN ('file', 'folder')),
+  missing INTEGER NOT NULL CHECK (missing IN (0, 1)),
+  seen TEXT CHECK (seen IS NULL OR missing = 1),
+  PRIMARY KEY (path, process_id)
+) STRICT;
+
+CREATE INDEX sandbox_places_by_process ON sandbox_places (process_id);
+
 CREATE TABLE "schema_migrations" (
   migration_id integer PRIMARY KEY NOT NULL,
   created_at datetime NOT NULL DEFAULT current_timestamp,

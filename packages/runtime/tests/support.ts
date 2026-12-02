@@ -229,15 +229,23 @@ export const definition = (
   ownHelpers: { off: true, how: 'nothing of its own', kept: 'none' },
   // Where agents differ, as the registry's agent of the same id says it, so the runtime takes each one's ways as it would
   // that agent's; an id the registry hasn't has none.
-  strategy: registry[id as AgentId]?.strategy ?? PLAIN_STRATEGY,
+  // `process-sandboxed`: a sandbox that may leave a placeholder file at its folder's root (sandboxLeftovers.ts).
+  strategy:
+    id === 'process-sandboxed'
+      ? { ...PLAIN_STRATEGY, sandboxLeaves: { files: SANDBOXED_FILES } }
+      : (registry[id as AgentId]?.strategy ?? PLAIN_STRATEGY),
 })
+
+/** Where the fake `process-sandboxed` agent's sandbox may leave an empty read-only file, as Claude Code's does. */
+export const SANDBOXED_FILES = ['.sandboxed', '.also-sandboxed']
 
 /**
  * Agents for tests: the fake agent, in this process, under any id, on the
  * runtime's clock. The id `process` runs it as a real process with Bun, on
  * the system's, and `process-temp` too, with a temp folder of its own as
- * Antigravity's launch asks (`privateTemp`); `missing` names a command that
- * doesn't exist.
+ * Antigravity's launch asks (`privateTemp`), and `process-sandboxed`, whose
+ * sandbox may leave placeholders (`SANDBOXED_FILES`); `missing` names a
+ * command that doesn't exist.
  */
 export const fakeAgents = (
   options: FakeAgentOptions = {},
@@ -256,7 +264,7 @@ export const fakeAgents = (
         launches.push({ agentId, cwd, env, options: session, launched: launchedEnv(agentId, cwd, env, session) })
         // As a real process, it carries whose work it is, as every agent does (machine.ts).
         const work = env[WORK]
-        return agentId === 'process' || agentId === 'process-temp'
+        return agentId === 'process' || agentId === 'process-temp' || agentId === 'process-sandboxed'
           ? {
               _tag: 'Process',
               spec: {
@@ -392,6 +400,8 @@ export const runtime = (
     readonly oneAccount?: ReadonlyArray<string>
     readonly stalls?: StallOptions
     readonly stopGrace?: Duration.Duration
+    /** What sandboxes are mounted on, as a test says it (sandboxLeftovers.ts); /proc's unless it does. */
+    readonly sandboxMounts?: RuntimeOptions['sandboxMounts']
     readonly permissionJudgeTimeout?: Duration.Duration
     /** Where what is known of models comes from; nothing is fetched without it. */
     readonly modelFacts?: ModelFactsOptions
@@ -479,6 +489,7 @@ export const runtime = (
     keptFor: more.keptFor ?? (process.env.ALTHAR_TEST_KEEP_CARDS === '1' ? KEPT_FOR : Duration.zero),
     ...(more.stalls === undefined ? {} : { stalls: more.stalls }),
     ...(more.stopGrace === undefined ? {} : { stopGrace: more.stopGrace }),
+    ...(more.sandboxMounts === undefined ? {} : { sandboxMounts: more.sandboxMounts }),
     ...(more.permissionJudgeTimeout === undefined ? {} : { permissionJudgeTimeout: more.permissionJudgeTimeout }),
     ...(more.modelFacts === undefined ? {} : { modelFacts: more.modelFacts }),
     ...(more.editors === undefined ? {} : { editors: more.editors }),

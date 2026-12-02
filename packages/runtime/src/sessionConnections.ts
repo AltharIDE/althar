@@ -62,6 +62,7 @@ import {
   toolRoleOf,
   upFrontSaid,
 } from './sessionState'
+import { lookAtPlaces, recordPlaces, sweepPlaces } from './sandboxLeftovers'
 import { type RunSkills, refusalOf, runSkills } from './Skills'
 import { blockGoalAfterDisconnect } from './threadGoals'
 import { addItem, betweenTurns, recorder } from './threads'
@@ -221,6 +222,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     treeOfLeft,
     wakeFor,
   } = dependencies
+  /** What sandboxes are mounted on: read from /proc unless a test says (sandboxLeftovers.ts). */
+  const sandboxMounts = runtimeConfig.sandboxMounts
 
   /** Starts waiting for their agent to list their model again, by thread: a stop calls each off (`callOffWaits`). */
   const modelWaits = new Map<string, Set<Deferred.Deferred<void>>>()
@@ -259,6 +262,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       yield* permissions.withdrawAll(running.sessionId)
       // What it asked the person stays for them: the answer goes to the agent on the thread next.
       yield* questions.release(running.sessionId)
+      // What its sandbox is mounted on now, while it still runs: what may be taken away once it has gone (sandboxLeftovers.ts).
+      yield* lookAtPlaces(sandboxMounts)
       yield* Scope.close(running.scope, Exit.void)
       const stop: StopReport | undefined = running.connection.process === undefined ? undefined : yield* running.connection.process.stopped
       const exit = yield* running.connection.closed.pipe(Effect.timeoutOption(Duration.seconds(3)))
@@ -352,6 +357,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // One that went on its own is reported (ADR-047), by its agent and how its process ended: never what it wrote.
       if (state === 'lost' && interrupted)
         yield* failures.report(Cause.die(agentLost(running.entry.definition.id, exit)), 'agent', running.entry.definition.id)
+      // Its process has gone, and its end is said: what its sandbox left is taken away (sandboxLeftovers.ts).
+      yield* sweepPlaces(sandboxMounts)
     }).pipe(
       Effect.ensuring(
         Effect.suspend(() => {
@@ -572,6 +579,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           state: 'launching',
           launchedAt: yield* timestamp,
         })}`
+        // Where its sandbox may leave a placeholder that isn't there now, taken away once it has gone (sandboxLeftovers.ts).
+        yield* recordPlaces(processId, foldersOf(thread), definition.strategy.sandboxLeaves).pipe(
+          Effect.catchCause((cause) => Effect.logWarning('Could not record where its sandbox may leave placeholders', cause)),
+        )
       }
       // Read again once the agent is spawned, before it asks anything: the rules then know its temp folder.
       let requestContext: RequestContext = {
@@ -945,7 +956,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         const signInEnded = existsSync(folder) && (yield* signedOutRefusal(started.cause, entry.definition, account))
         // Its own program missing, or of another version, as while an install of Althar is still under way: looked for again a
         // while, before anything is said.
-        if (first && program !== undefined && check !== undefined) return yield* new ProgramArriving({ check })
+        if (first && program !== undefined && check !== undefined) {
+          // Its launch is over: the next is a process of its own, and this one holds no place its sandbox might leave.
+          if (processId !== undefined) yield* change('processes', processId, { state: 'unknown', endedAt: yield* timestamp })
+          return yield* new ProgramArriving({ check })
+        }
         // A model it listed lately and doesn't now, its sign-in not in question: its list may be short for a while, as Codex's
         // can be, so it is asked again a while before anything is said. One it never listed is said at once, as before.
         const missing =
@@ -980,6 +995,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', { reason })
           }),
         )
+        yield* sweepPlaces(sandboxMounts)
         // The thread says why nothing happened, as well as the call that asked.
         yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
           source: 'runtime',
@@ -1287,6 +1303,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           yield* sessionFact(thread, sessionId, revision, `provider_session.${state}`, { reason: Cause.pretty(cause) })
         }),
       )
+      yield* sweepPlaces(sandboxMounts)
     }).pipe(Effect.catchCause((left) => Effect.logWarning('Could not let go of a session that never took over', left)))
 
   /** Runs what comes between a session starting and its taking over the thread; should it fail, the session is let go. */
@@ -1517,6 +1534,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       ).pipe(Effect.timeoutOption(stopGrace))
       if (Option.isNone(ended)) {
         yield* Deferred.succeed(running.stopRequest, intent)
+        yield* lookAtPlaces(sandboxMounts).pipe(Effect.provideService(SqlClient.SqlClient, sessionsSql))
         yield* Scope.close(running.scope, Exit.void)
       }
       yield* Deferred.await(running.ended)
