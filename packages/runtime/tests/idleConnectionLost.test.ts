@@ -151,12 +151,18 @@ describe('a connection lost after a clean turn', () => {
       controls[0]!.close()
       yield* until(sessionState(one.sessionId), ([row]) => row?.state === 'lost')
       assert.strictEqual((yield* turns(one.threadId))[1]?.state, 'failed')
-      const before = yield* (yield* Queries).thread(one.threadId)
-      assert.isTrue(before.retryable)
+      // A lead that went on its own mid-turn, on what the person said, is carried on by Althar as its session ends
+      // (lostLead.ts), on a fiber of its own: reading Try again's offer here raced that, as the fresh session's start takes it
+      // away. What this means to read is the retry itself, in a fresh session, and the line that says it started again.
       held.open(scenarios.slow)
-      assert.isTrue(yield* (yield* Sessions).tryAgain(one.threadId, true))
       const retried = yield* until(turns(one.threadId), (all) => all[2]?.state === 'completed')
       assert.include(retried[2]?.prompt ?? '', scenarios.slow)
+      assert.notStrictEqual(retried[2]?.providerSessionId, one.sessionId)
+      assert.isTrue(
+        (yield* items(one.threadId)).some(
+          (item) => item.kind === 'notice' && item.content.title === 'Started again after its agent stopped on its own.',
+        ),
+      )
     }).pipe(Effect.provide(layer))
   })
 })
