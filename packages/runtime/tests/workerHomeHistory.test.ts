@@ -70,6 +70,7 @@ const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' 
       terminals: false,
       folderFiles: false,
       folderRuns: false,
+      refPuts: false,
     },
   ],
 })

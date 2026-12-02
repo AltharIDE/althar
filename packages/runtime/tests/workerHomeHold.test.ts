@@ -23,7 +23,7 @@ const workspaceId = 'ws_' + '3'.repeat(32)
  * A worker that starts agents beside its run's own (or not, `shares`): what the home asks of it, recorded. Each run's own
  * agent, each helper and each command ends when the home stops it.
  */
-const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boolean }) => {
+const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boolean; readonly refs?: boolean }) => {
   const asked = {
     runs: [] as Array<{ providerId: string; skills: boolean; setup: boolean }>,
     stopped: 0,
@@ -33,6 +33,8 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     commandsStopped: 0,
     checkpoints: 0,
     written: [] as Array<{ path: string; text: string }>,
+    /** Each bring's refs, by name at commit, and the heads its bundle carries, as git lists them. */
+    brought: [] as Array<{ refs: Array<string>; heads: Array<string> }>,
   }
   let reachable = true
   let refusing = false
@@ -119,6 +121,18 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
           ? {
               writeFile: async (path: string, bytes: Uint8Array) => {
                 asked.written.push({ path, text: Buffer.from(bytes).toString() })
+              },
+            }
+          : {}),
+        ...(options.refs === true
+          ? {
+              bringRefs: async (refs, bundle) => {
+                const file = join(mkdtempSync(join(tmpdir(), 'althar-brought-')), 'refs.bundle')
+                const chunks: Array<Uint8Array> = []
+                for await (const chunk of bundle.contents(new AbortController().signal)) chunks.push(chunk)
+                writeFileSync(file, Buffer.concat(chunks))
+                const heads = execFileSync('git', ['bundle', 'list-heads', file]).toString().trim().split('\n')
+                asked.brought.push({ refs: refs.map(({ name, commit }) => `${name} ${commit}`), heads })
               },
             }
           : {}),
@@ -364,6 +378,72 @@ it.live('puts a canvas’s files in the task’s folder open on its worker, and 
     )
     assert.include(refused.message, 'Update the worker to put a canvas’s files')
   }),
+)
+
+it.live(
+  'brings refs the home fetched to a task’s folder on its worker, at once where it is open and as it opens, and says where its release can’t take them',
+  () =>
+    Effect.gen(function* () {
+      const worktree = repository()
+      const git = (...args: Array<string>) =>
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', ...args], { cwd: worktree })
+          .toString()
+          .trim()
+      // Main moved on at the remote, as the home fetched it.
+      git('checkout', '-q', '-b', 'later')
+      git('commit', '-q', '--allow-empty', '-m', 'On main')
+      const main = git('rev-parse', 'HEAD')
+      git('update-ref', 'refs/remotes/origin/main', main)
+      git('checkout', '-q', '-')
+      git('tag', 'v1', main)
+      const worker = fakeWorker({ shares: true, refs: true })
+      const service = workerExecution(() => worker.pool)
+      const asking = { workerId, projectId, worktree }
+      // Nothing of the task open there: it goes as its folder opens.
+      assert.strictEqual(yield* service.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/main', commit: main }] }), 'later')
+      assert.deepStrictEqual(worker.asked.brought, [])
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* service.open(lead(worktree))
+          // Only what the checkout lacks: main's commit, on the task's own.
+          assert.deepStrictEqual(worker.asked.brought, [
+            { refs: [`refs/remotes/origin/main ${main}`], heads: [`${main} refs/remotes/origin/main`] },
+          ])
+          assert.strictEqual(yield* service.bringRefs!({ ...asking, refs: [{ name: 'refs/tags/v1', commit: main }] }), 'brought')
+          assert.deepStrictEqual(worker.asked.brought[1]?.refs, [`refs/tags/v1 ${main}`])
+        }),
+      )
+      // Closed, its lead gone, and opened again: it has all the home brought it.
+      yield* until(
+        Effect.sync(() => worker.asked.stopped),
+        (stopped) => stopped >= 1,
+      )
+      yield* Effect.scoped(service.open(lead(worktree)))
+      assert.deepStrictEqual(worker.asked.brought[2]?.refs, [`refs/remotes/origin/main ${main}`, `refs/tags/v1 ${main}`])
+      // Fetched again on the home since, and one whose commit the home no longer has: neither keeps a new one from going.
+      yield* until(
+        Effect.sync(() => worker.asked.stopped),
+        (stopped) => stopped >= 2,
+      )
+      git('commit', '-q', '--allow-empty', '-m', 'Main again')
+      git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'))
+      yield* service.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/gone', commit: 'f'.repeat(40) }] })
+      yield* service.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/feature', commit: main }] })
+      yield* Effect.scoped(service.open(lead(worktree)))
+      assert.deepStrictEqual(worker.asked.brought[3]?.refs, [
+        `refs/remotes/origin/main ${main}`,
+        `refs/tags/v1 ${main}`,
+        `refs/remotes/origin/feature ${main}`,
+      ])
+      const older = workerExecution(() => fakeWorker({ shares: true }).pool)
+      const refused = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* older.open(lead(worktree))
+          return yield* Effect.flip(older.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/main', commit: main }] }))
+        }),
+      )
+      assert.include(refused.message, 'older release that can’t take a branch from its home')
+    }),
 )
 
 /**

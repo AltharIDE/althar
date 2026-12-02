@@ -2,6 +2,7 @@ import { type CodeHost, parseLink, parseRemote, type Repository } from '@althar/
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { forkOf, parentRemote } from './forks'
 import { commitOf, type FetchSource, fetchSpecs, git, gitOutcome, hostNameOf, namedRemotes, redactUrl, remoteHeads } from './git'
@@ -10,6 +11,7 @@ import { canonicalHost } from './sshHosts'
 import { ToolRefused } from './toolErrors'
 import { defineTool } from './toolDefinition'
 import { ToolServer } from './ToolServer'
+import { bringToWorker } from './workerExecution'
 
 /*
  * Fetching from the code host, which only Althar reaches (ADR-011, ADR-066):
@@ -25,7 +27,9 @@ import { ToolServer } from './ToolServer'
  * Run a branch (Launches.ts) fetches what it runs this way; a lead asks for
  * what its worktree lacks with fetch_from_remote, since it carries no
  * sign-in of its own; and the Run menu lists what there is to run, fetched
- * fresh as it opens.
+ * fresh as it opens. A task that works on a worker has its checkout there,
+ * which shares no refs with the person's repository: what its lead fetched
+ * is brought there too, as its start was (workerExecution.ts, `bringToWorker`).
  */
 
 /** What is asked for: a remote's branch or tag by name, or a pull request by its number or link. */
@@ -111,6 +115,9 @@ const numberOf = (which: string) => {
 
 const sameRepository = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join('/').toLowerCase() === b.join('/').toLowerCase()
 
+/** What fetching needs: the store, this computer, its connections and tools, and the runtime's config, for a task's worker. */
+type Needs = SqlClient.SqlClient | Instance | Connections | ToolServer | RuntimeConfig
+
 export class Fetches extends Context.Service<
   Fetches,
   {
@@ -126,13 +133,14 @@ export class Fetches extends Context.Service<
     offered(projectId: string, text?: string): Effect.Effect<ReadonlyArray<Offered>, unknown>
   }
 >()('@althar/runtime/Fetches') {
-  static readonly layer: Layer.Layer<Fetches, never, SqlClient.SqlClient | Instance | Connections | ToolServer> = Layer.effect(
+  static readonly layer: Layer.Layer<Fetches, never, Needs> = Layer.effect(
     Fetches,
     Effect.gen(function* () {
       const connections = yield* Connections
       const instance = yield* Instance
       const toolServer = yield* ToolServer
       const sqlClient = yield* SqlClient.SqlClient
+      const config = yield* RuntimeConfig
 
       /** How to reach a remote of the repository: null where it has none by that name. */
       const reachOf = (repository: string, remote: string) =>
@@ -461,8 +469,8 @@ export class Fetches extends Context.Service<
             if (one === undefined || wanted.length > 1)
               return yield* new ToolRefused({ message: 'Give one of branch, tag or pull_request.' })
             // Into the person's repository, which the worktree shares its refs with: Althar's git never runs in the lead's.
-            const places = yield* sqlClient<{ name: string; slug: string; repository: string }>`
-              SELECT b.display_name AS name, b.slug, l.path AS repository
+            const places = yield* sqlClient<{ name: string; slug: string; repository: string; worktree: string }>`
+              SELECT b.display_name AS name, b.slug, l.path AS repository, w.path AS worktree
               FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
               JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
               WHERE w.task_id = ${access.taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
@@ -498,7 +506,18 @@ export class Fetches extends Context.Service<
               got.ref.startsWith('refs/remotes/') && got.branch !== null
                 ? `To work on it: \`git switch -c ${got.branch} ${at} --no-track\`.`
                 : `To look at it: \`git switch --detach ${short}\`.`
-            return `Fetched ${what} from ${got.remote}: ${at} is at ${short}${subject === '' ? '' : ` (${subject})`}. ${switching}`
+            // Working on a worker, its checkout there has it too, as the home has it now.
+            const there = yield* bringToWorker(access.taskId, place.worktree, [{ name: got.ref, commit: got.commit }]).pipe(
+              Effect.provideService(RuntimeConfig, config),
+              Effect.provideService(SqlClient.SqlClient, sqlClient),
+              Effect.result,
+            )
+            const fetched = `Fetched ${what} from ${got.remote}: ${at} is at ${short}${subject === '' ? '' : ` (${subject})`}`
+            if (there._tag === 'Failure')
+              return yield* new ToolRefused({
+                message: `${fetched} on the home, but couldn’t bring it to your checkout on the worker: ${there.failure} Don’t fetch it there yourself: it carries no sign-in.`,
+              })
+            return `${fetched}${there.success === null ? '' : ' in your checkout on the worker'}. ${switching}`
           }),
       })
 

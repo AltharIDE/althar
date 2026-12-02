@@ -6,8 +6,10 @@ import {
   AgentFilePutSchema,
   AgentFileRequestSchema,
   type AgentHomeFrame,
+  AgentRefsPutSchema,
   type AgentWorkerFrame,
 } from './gen/althar/worker/v1/control_pb.ts'
+import { transferMsOf } from './agentCheckout.ts'
 import { deferred, type Deferred } from './deferred.ts'
 
 /** The largest file a worker sends of its folder, or the home reads of its copy in its place. */
@@ -36,6 +38,31 @@ interface PendingFile {
 export type FilePayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'fileResult' | 'fileChunk' }>
 export type FilePutPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'filePutResult' }>
 export type FileListingPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'fileListing' }>
+export type RefsResultPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'refsResult' }>
+
+/** A ref the home brings into a run's checkout, by its full name there, at a commit. */
+export interface WorkerRef {
+  readonly name: string
+  readonly commit: string
+}
+
+/** The bundle that carries refs to a worker: its size, its SHA-256, and its bytes as they are read. */
+export interface WorkerRefsBundle {
+  readonly size: number
+  readonly sha256: Uint8Array
+  readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array>
+}
+
+/** The most refs one bring sets on a worker. */
+export const MAX_WORKER_REFS = 16
+const MAX_BUNDLE = 2 ** 32 - 1
+/** Where a worker sets a ref the home brings: never HEAD, nor a name of Althar's own transfer. */
+export const validWorkerRef = (ref: WorkerRef) =>
+  /^refs\/(remotes|tags|heads|althar)\//.test(ref.name) &&
+  !/^refs\/althar\/(incoming|have)\//.test(ref.name) &&
+  Buffer.byteLength(ref.name) <= 255 &&
+  !/[\p{Cc} ~^:?*[\\]|\.\.|@\{|\/\/|\/$|\.lock$|\/\./u.test(ref.name) &&
+  /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ref.commit)
 
 /** A file beneath a folder of a worker's checkout, by its path from that folder, as a listing says it. */
 export interface WorkerListedFile {
@@ -54,6 +81,8 @@ export const makeWorkerFiles = (
   owns: () => boolean,
   send: (payload: AgentHomeFrame['payload']) => void,
   invalid: (message: string) => void,
+  /** Sends a frame once the stream has room for it: a bundle's many frames go this way, in order. */
+  sendInTurn: (payload: AgentHomeFrame['payload']) => Promise<void> = async (payload) => send(payload),
 ) => {
   let active: PendingFile | undefined
   const clear = () => {
@@ -88,7 +117,102 @@ export const makeWorkerFiles = (
     if (list !== undefined) clearTimeout(list.timer)
     return list
   }
+  /** The refs being brought into the checkout now, one bring at a time, until the worker says they are set. */
+  let bringing:
+    | {
+        readonly id: string
+        readonly done: Deferred<void>
+        readonly timer: ReturnType<typeof setTimeout>
+        readonly abort: AbortController
+      }
+    | undefined
+  const bringDone = () => {
+    const bring = bringing
+    bringing = undefined
+    if (bring !== undefined) {
+      clearTimeout(bring.timer)
+      bring.abort.abort()
+    }
+    return bring
+  }
   return {
+    /**
+     * Brings refs into a repository of the checkout, from a bundle thin against what it holds: settles once the worker
+     * says each is set at its commit, or fails with why not, in words to show.
+     */
+    async bring(workspaceId: string, refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle) {
+      if (
+        !owns() ||
+        bringing !== undefined ||
+        refs.length === 0 ||
+        refs.length > MAX_WORKER_REFS ||
+        !refs.every(validWorkerRef) ||
+        new Set(refs.map((ref) => ref.name)).size !== refs.length ||
+        bundle.size <= 0 ||
+        bundle.size > MAX_BUNDLE ||
+        bundle.sha256.byteLength !== 32
+      )
+        throw new Error('The worker can’t take these refs now.')
+      const fileId = 'wfl_' + randomBytes(16).toString('hex')
+      const done = deferred<void>()
+      void done.promise.catch(() => undefined)
+      const abort = new AbortController()
+      bringing = {
+        id: fileId,
+        done,
+        abort,
+        timer: setTimeout(
+          () => invalid('The worker did not say whether it took the refs.'),
+          FILE_TIMEOUT + transferMsOf(bundle.size),
+        ).unref(),
+      }
+      const file = { runId, fileId }
+      try {
+        await sendInTurn({
+          case: 'refsPut',
+          value: create(AgentRefsPutSchema, {
+            file,
+            workspaceId,
+            size: bundle.size,
+            sha256: bundle.sha256,
+            refs: refs.map(({ name, commit }) => ({ name, commit })),
+          }),
+        })
+        let sent = 0
+        for await (const chunk of bundle.contents(abort.signal))
+          for (let offset = 0; offset < chunk.byteLength; offset += MAX_CHUNK) {
+            if (bringing?.id !== fileId) return done.promise
+            const data = chunk.subarray(offset, offset + MAX_CHUNK)
+            sent += data.byteLength
+            if (sent > bundle.size) throw new Error('The refs’ bundle grew as it was sent.')
+            await sendInTurn({ case: 'refsChunk', value: create(AgentFileChunkSchema, { file, data }) })
+          }
+        if (sent !== bundle.size) throw new Error('The refs’ bundle ended early.')
+      } catch (error) {
+        if (bringing?.id === fileId) {
+          bringDone()
+          done.reject(error instanceof Error ? error : new Error('The worker couldn’t take the refs.'))
+        }
+      }
+      return done.promise
+    },
+    brought(frame: RefsResultPayload) {
+      const bring = bringing
+      if (bring === undefined || !owns() || frame.value.file?.runId !== runId || frame.value.file.fileId !== bring.id)
+        return invalid('The worker answered refs the home didn’t bring.')
+      bringDone()
+      const { unavailable, problem } = frame.value
+      if (unavailable)
+        bring.done.reject(
+          new Error(
+            // Its own words, where they are one plain line.
+            problem !== '' && problem.length <= 300 && !/\p{Cc}/u.test(problem)
+              ? problem
+              : 'The worker couldn’t set the refs in its checkout.',
+          ),
+        )
+      else bring.done.resolve()
+    },
     /** The regular files beneath a folder of the checkout, by their paths from it, as the worker lists them. */
     list(workspaceId: string, relativePath: string): Promise<ReadonlyArray<WorkerListedFile>> {
       if (!owns() || listing !== undefined || !validWorkerFilePath(relativePath))
@@ -192,6 +316,7 @@ export const makeWorkerFiles = (
       clear()?.done.reject(cause)
       putDone()?.done.reject(cause)
       listDone()?.done.reject(cause)
+      bringDone()?.done.reject(cause)
     },
   }
 }

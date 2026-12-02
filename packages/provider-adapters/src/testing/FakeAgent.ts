@@ -1072,6 +1072,7 @@ const playTurn = async (
         if (refused !== (act.refused === true))
           script.wrong.push(`The ${role}'s ${act.call} was ${refused ? `refused: ${answer}` : 'answered, not refused'}`)
       } else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
+      else if ('merge' in act) await resolveIn(session.cwd, act.merge)
       else if ('end' in act) return { stopReason: act.end }
       else if (act.fail === 'gone') {
         aloud.gone()
@@ -1872,6 +1873,35 @@ const permissionOptions = (alwaysOnly: boolean): Array<acp.PermissionOption> =>
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
 export const fakeAgent = (options: FakeAgentOptions = {}): InProcessAgent => ({ _tag: 'InProcessAgent', app: fakeAgentApp(options) })
+
+/**
+ * The fake agent over a pair of byte streams, as an agent on a worker is reached: what the home writes to it, and what
+ * it reads of it. Its folder is the one each session is opened in, as on the worker.
+ */
+export const fakeAgentStreams = (options: FakeAgentOptions = {}) => {
+  const toAgent = new TransformStream<Uint8Array, Uint8Array>()
+  const fromAgent = new TransformStream<Uint8Array, Uint8Array>()
+  // What it writes is passed on as it comes, and ends where its connection does, as an agent that goes on its own ends.
+  const out = new TransformStream<Uint8Array, Uint8Array>()
+  const connection = fakeAgentApp(options).connect(acp.ndJsonStream(fromAgent.writable, toAgent.readable)) as acp.AcpConnection
+  const writer = out.writable.getWriter()
+  const reader = fromAgent.readable.getReader()
+  let ended = false
+  const end = () => {
+    if (ended) return
+    ended = true
+    void writer.close().catch(() => undefined)
+  }
+  void (async () => {
+    for (;;) {
+      const read = await reader.read().catch(() => ({ done: true as const, value: undefined }))
+      if (read.done || ended) return end()
+      await writer.write(read.value).catch(() => undefined)
+    }
+  })()
+  void connection.closed.then(end, end)
+  return { stdin: toAgent.writable, stdout: out.readable }
+}
 
 export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
   const now = options.now ?? Date.now

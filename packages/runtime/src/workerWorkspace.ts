@@ -8,7 +8,7 @@ import { sendSizeWords, sizeOfBytes, type WorkerBytes } from '@althar/worker-pro
 import { Effect } from 'effect'
 
 import { GitFailed } from './errors'
-import { commitTree, git, gitExactly, gitWith, gitWithin, gitWithInput, ignoredAmong, treeOf, untouched } from './git'
+import { commitTree, git, gitExactly, gitOutcome, gitWith, gitWithin, gitWithInput, ignoredAmong, treeOf, untouched } from './git'
 
 const SNAPSHOT_REF = 'refs/althar/worker-snapshot'
 const INDEX_REF = 'refs/althar/worker-index'
@@ -247,6 +247,92 @@ export const prepareWorkerWorkspace = (worktree: string, limits: WorkerSendLimit
     }
   })
 }
+
+/**
+ * A bundle of refs the home fetched for a task (`refs/remotes/origin/main`, a tag, a pull request's), to bring into its
+ * checkout on a worker as its start went there: thin against commits the checkout holds (`have`, those of them this
+ * repository has), so it carries only what is new to it. Made in a private bare repository over the worktree's objects,
+ * as a start's is, so none of the task's own refs moves. Its bytes are read from a file that goes with the scope.
+ */
+export const prepareWorkerRefs = (
+  worktree: string,
+  refs: ReadonlyArray<{ readonly name: string; readonly commit: string }>,
+  have: ReadonlyArray<string>,
+) =>
+  Effect.gen(function* () {
+    const failed = (reason: string) => new GitFailed({ args: ['bundle', 'create'], reason, cwd: worktree, stderr: '' })
+    const io = <A>(run: () => Promise<A>, message: string) => Effect.tryPromise({ try: run, catch: () => failed(message) })
+    const target = yield* Effect.acquireRelease(
+      io(() => mkdtemp(join(tmpdir(), 'althar-worker-refs-')), 'Could not make a private folder for the refs.'),
+      (path) => cleanUp(path, 'the refs sent to a worker'),
+    )
+    const objectPath = yield* git(worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
+    if (objectPath.includes('\n') || objectPath.includes('\r'))
+      return yield* failed('Git object storage with a line break in its path cannot be transferred to a worker.')
+    const [first] = refs
+    if (first === undefined) return yield* failed('There are no refs to send.')
+    yield* git(
+      target,
+      'init',
+      '--quiet',
+      '--bare',
+      '--template=',
+      first.commit.length === 64 ? '--object-format=sha256' : '--object-format=sha1',
+    )
+    yield* io(
+      () => writeFile(join(target, 'objects', 'info', 'alternates'), objectPath + '\n', { mode: 0o600 }),
+      'Could not read the worktree’s Git objects for transfer.',
+    )
+    // Each by its own name at the commit asked for: as the worktree has it there where it is there still (a tag as itself),
+    // else at that commit, as a ref fetched again since has moved. One whose commit the home no longer has is left out, so
+    // it keeps none of the others from going.
+    const sent: Array<{ readonly name: string; readonly commit: string }> = []
+    for (const ref of refs) {
+      const here = yield* gitOutcome(worktree, 'rev-parse', '--verify', '--quiet', `${ref.name}^{commit}`)
+      const object =
+        here.code === 0 && here.stdout.trim() === ref.commit
+          ? yield* git(worktree, 'rev-parse', '--verify', `${ref.name}^{object}`)
+          : (yield* gitOutcome(worktree, 'cat-file', '-e', `${ref.commit}^{commit}`)).code === 0
+            ? ref.commit
+            : undefined
+      if (object === undefined) continue
+      yield* git(target, 'update-ref', ref.name, object)
+      sent.push(ref)
+    }
+    if (sent.length === 0) return yield* failed(`The home no longer has ${refs.map((ref) => ref.name).join(', ')} as it was fetched.`)
+    const bundle = join(target, 'refs.bundle')
+    const known = yield* commitsHere(worktree, have)
+    const make = (not: ReadonlyArray<string>) =>
+      gitWithin(BUNDLE_TIMEOUT_MS, target, 'bundle', 'create', bundle, ...sent.map((ref) => ref.name), ...not)
+    // Where the checkout holds them all already, Git makes no bundle of nothing: one of their tips alone, on their parents,
+    // which it holds too, still sets them.
+    yield* make(known.map((commit) => '^' + commit)).pipe(Effect.catchTag('GitFailed', () => make(sent.map((ref) => `^${ref.commit}^@`))))
+    // Git leaves out a ref whose commit the bundle builds on (bundle.c): the checkout holds it already, and the worker sets
+    // it there at that commit. Any other left out, it couldn't, and the bundle isn't sent.
+    const heads = new Set((yield* git(target, 'bundle', 'list-heads', bundle)).split('\n').map((line) => line.slice(line.indexOf(' ') + 1)))
+    for (const ref of sent) {
+      if (heads.has(ref.name)) continue
+      const held = yield* Effect.forEach(known, (commit) => gitOutcome(worktree, 'merge-base', '--is-ancestor', ref.commit, commit))
+      if (!held.some((outcome) => outcome.code === 0))
+        return yield* failed(`The refs’ bundle left out ${ref.name}, which the worker lacks.`)
+    }
+    const { size } = yield* io(() => stat(bundle), 'The refs’ bundle was not written.')
+    const sha256 = yield* Effect.tryPromise({
+      try: async (signal) => {
+        const hash = createHash('sha256')
+        for await (const chunk of createReadStream(bundle, { signal })) hash.update(chunk)
+        return hash.digest()
+      },
+      catch: () => failed('Could not read the refs’ bundle.'),
+    })
+    return {
+      /** The refs it carries: those asked for whose commits the home still has. */
+      refs: sent,
+      size,
+      sha256: new Uint8Array(sha256),
+      contents: (signal: AbortSignal) => createReadStream(bundle, { signal }),
+    }
+  })
 
 export interface WorkerGitState {
   readonly head: string
