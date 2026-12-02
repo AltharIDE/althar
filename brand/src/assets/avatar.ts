@@ -1,7 +1,7 @@
-import { GRID, BOUNDS } from './geometry'
+import { GRID, BOUNDS } from '../drawing/geometry'
 import { type MarkStyle, markBody } from './mark'
-import { COBALT, COBALT_ON_INK, INK, PAPER } from './palette'
-import { svgDocument, num } from './svg'
+import { COBALT, COBALT_ON_INK, INK, PAPER } from '../drawing/palette'
+import { svgDocument, num } from '../drawing/svg'
 
 /*
  * Avatars: a full square, which each place then cuts to its own shape: a

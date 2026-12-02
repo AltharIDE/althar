@@ -35,7 +35,7 @@ import s from './ProjectHome.stories.module.css'
  * Meridian on an ordinary morning: two tasks the coordinator started earlier,
  * a third the person started from the board, one that needs them, and a new
  * ask answered with a plan on its countdown. Drawn from the kit's own pieces,
- * for the README's main picture (brand/src/screenshots.ts, project-home).
+ * for the README's main picture (brand/src/pages/screenshots.ts, project-home).
  */
 
 const PARTS: ProjectPart[] = [

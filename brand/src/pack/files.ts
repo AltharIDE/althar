@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import type { Raster, Written } from './catalog'
 
 /** The folder the pack is written to. */
-export const EXPORT = resolve(import.meta.dirname, '../export')
+export const EXPORT = resolve(import.meta.dirname, '../../export')
 
 export async function write(file: string, content: string | Uint8Array): Promise<void> {
   const target = resolve(EXPORT, file)

@@ -1,8 +1,8 @@
-import { AVATAR_STYLES, avatarSvg } from './avatar'
-import { NEEDS_YOU, RUNNING, tileSvg } from './emoji'
-import { type LockupLayout, lockupSvg } from './lockup'
-import { MARK_STYLES, type MarkName, markSvg } from './mark'
-import { paletteJson } from './palette'
+import { AVATAR_STYLES, avatarSvg } from '../assets/avatar'
+import { NEEDS_YOU, RUNNING, tileSvg } from '../assets/emoji'
+import { type LockupLayout, lockupSvg } from '../assets/lockup'
+import { MARK_STYLES, type MarkName, markSvg } from '../assets/mark'
+import { paletteJson } from '../drawing/palette'
 
 /*
  * Everything the pack draws, as a list of files: what each contains, and the

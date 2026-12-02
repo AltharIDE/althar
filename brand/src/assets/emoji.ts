@@ -1,6 +1,6 @@
-import { COBALT, PAPER, VIOLET } from './palette'
+import { COBALT, PAPER, VIOLET } from '../drawing/palette'
 import { markBody } from './mark'
-import { svgDocument } from './svg'
+import { svgDocument } from '../drawing/svg'
 
 /*
  * The product's two signals as emoji, for a chat that talks about it: cobalt

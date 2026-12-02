@@ -1,5 +1,5 @@
 /* Writes the review seal's letters (packages/ui/src/seal/glyphs.ts) as outlines, so the seal reads the same in any <img>,
-   which can't load a font: `bun scripts/seal-glyphs.ts`. Inter at 600 for its words, every printable ASCII letter and the
+   which can't load a font: `bun scripts/sealGlyphs.ts`. Inter at 600 for its words, every printable ASCII letter and the
    middle dot; JetBrains Mono at 500 for the commit, its hex digits only. Run it again after changing either setting. */
 
 import { writeFile } from 'node:fs/promises'
@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 
 import type { Font } from 'fontkit'
 
-import { fontFile, inter, openFont } from '../src/fonts'
+import { fontFile, inter, openFont } from '../src/drawing/fonts'
 
 const OUT = resolve(import.meta.dirname, '../../packages/ui/src/seal/glyphs.ts')
 /** Units to the em, as the seal draws them. */
@@ -51,7 +51,7 @@ const table = (set: Record<string, [number, string]>) =>
 
 await writeFile(
   OUT,
-  `/* Made by brand/scripts/seal-glyphs.ts: don't edit. The review seal's letters as outlines, each its advance and its path, in thousandths of an em, y down from the baseline. */
+  `/* Made by brand/scripts/sealGlyphs.ts: don't edit. The review seal's letters as outlines, each its advance and its path, in thousandths of an em, y down from the baseline. */
 
 export type Glyphs = Readonly<Record<string, readonly [advance: number, d: string]>>
 

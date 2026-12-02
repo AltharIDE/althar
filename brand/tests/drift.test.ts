@@ -3,10 +3,10 @@ import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { drawnFrom } from '../src/aurora'
-import { catalog } from '../src/catalog'
-import { BORE, SECTION } from '../src/geometry'
-import { COBALT, INK, PAPER, VIOLET } from '../src/palette'
+import { drawnFrom } from '../src/pages/aurora'
+import { catalog } from '../src/pack/catalog'
+import { BORE, SECTION } from '../src/drawing/geometry'
+import { COBALT, INK, PAPER, VIOLET } from '../src/drawing/palette'
 
 /*
  * What the pack keeps in step with the rest of the repository. The mark is

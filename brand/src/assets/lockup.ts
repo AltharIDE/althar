@@ -1,9 +1,9 @@
 import type { Font, GlyphPosition } from 'fontkit'
 
-import { BASELINE, BOUNDS } from './geometry'
-import { inter } from './fonts'
+import { BASELINE, BOUNDS } from '../drawing/geometry'
+import { inter } from '../drawing/fonts'
 import { type MarkStyle, markBody } from './mark'
-import { type Box, num, svgDocument } from './svg'
+import { type Box, num, svgDocument } from '../drawing/svg'
 
 /*
  * The mark and the name, as one drawing with the name's letters turned to

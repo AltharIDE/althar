@@ -1,6 +1,6 @@
-import { BORE, BOUNDS, POINT, SECTION } from './geometry'
-import { BLACK, COBALT, COBALT_ON_INK, INK, PAPER, WHITE } from './palette'
-import { type Box, svgDocument } from './svg'
+import { BORE, BOUNDS, POINT, SECTION } from '../drawing/geometry'
+import { BLACK, COBALT, COBALT_ON_INK, INK, PAPER, WHITE } from '../drawing/palette'
+import { type Box, svgDocument } from '../drawing/svg'
 
 /**
  * How the mark is coloured: its section, and the point in the bore. A point

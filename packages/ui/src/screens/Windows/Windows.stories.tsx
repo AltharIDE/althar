@@ -32,7 +32,7 @@ import s from './Windows.stories.module.css'
  * a task's bar over its Graph face, or over its conversation with a canvas or
  * the browser beside it; a project's tabs and header over its automations.
  * Drawn on the demo cast for the brand pack's screenshots
- * (brand/src/screenshots.ts), which the landing page's gallery shows.
+ * (brand/src/pages/screenshots.ts), which the landing page's gallery shows.
  */
 
 type Face = 'talk' | 'out' | 'graph'

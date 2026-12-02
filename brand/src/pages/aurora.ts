@@ -10,9 +10,9 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { BORE, DOTS, POINT_RADIUS } from '../../packages/ui/src/foundations/HalftoneMark/halftone'
-import { COLUMNS } from '../../packages/ui/src/foundations/Light/columns'
-import { COBALT } from './palette'
+import { BORE, DOTS, POINT_RADIUS } from '../../../packages/ui/src/foundations/HalftoneMark/halftone'
+import { COLUMNS } from '../../../packages/ui/src/foundations/Light/columns'
+import { COBALT } from '../drawing/palette'
 
 /* Rounded to a millionth of a grid unit: engines differ in the last digits of Math.sin, and the export (Bun) and the tests (Node) must agree. */
 const rounded = <T>(value: T): T =>
@@ -25,9 +25,9 @@ export const AURORA = rounded({
   cobalt: COBALT,
 })
 
-export const PAGE = resolve(import.meta.dirname, '../wallpapers/aurora.html')
+export const PAGE = resolve(import.meta.dirname, '../../wallpapers/aurora.html')
 /** Where the export writes down what it drew from. */
-export const DRAWN_FROM = resolve(import.meta.dirname, '../wallpapers/drawn-from.json')
+export const DRAWN_FROM = resolve(import.meta.dirname, '../../wallpapers/drawn-from.json')
 
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16)
 
