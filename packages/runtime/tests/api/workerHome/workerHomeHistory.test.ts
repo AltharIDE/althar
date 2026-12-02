@@ -169,6 +169,7 @@ const stopped: AgentRunExit = {
 const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>, freeDiskMib?: number): AgentWorkerPool => ({
   connect: () => assert.fail('No transport fixture needed'),
   connectPreview: () => assert.fail('No transport fixture needed'),
+  wantAgents: () => {},
   connected: () => [],
   openTools: () => undefined,
   history: () => history,

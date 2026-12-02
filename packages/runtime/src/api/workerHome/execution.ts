@@ -1267,6 +1267,7 @@ export const workerExecution = (
         }
       })
     },
+    wantAgents: (ids) => active()?.wantAgents(ids),
     enrolled: () => {
       const listing = ledger?.()
       if (listing === undefined) return null

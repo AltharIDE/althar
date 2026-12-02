@@ -104,6 +104,7 @@ import { type OutputSoFar, addItem, keepAltharCall, moveToEnd, toolItem } from '
 import { ToolServer } from '../agents/tools/toolServer'
 import { canUndoTask, recoverTurnUndo, undoConversation, undoTarget } from './turns/undo'
 import { agentSaid, lostWords, startedAfreshWords, summarize, words } from '../store/words/words'
+import { workerChoiceFor } from '../workspace/workers/workerOpening'
 import { taskWorker } from '../store/plans/workerExecution'
 import { awayWords, holdOn, holdWords, WORKER_WAIT, type WorkerHold, type WorkerTaken } from '../store/plans/workerWait'
 
@@ -264,7 +265,7 @@ export class Sessions extends Context.Service<
       readonly agentId?: string
       readonly model?: string
       readonly effort?: string
-    }): Effect.Effect<'later' | 'same', NoSession | Failure>
+    }): Effect.Effect<'later' | 'same', NoSession | ModelUnchanged | Failure>
     /** Explicitly resumes retained input after a failed turn or a usage reset; an ordinary input-batch wake does not retry failures. */
     wake(threadId: string): Effect.Effect<void>
     kickGoal(threadId: string, revision: number, lead?: GoalLead): Effect.Effect<void>
@@ -1402,12 +1403,16 @@ export class Sessions extends Context.Service<
        * own agent unless the picker named another (the agent going out, picked back, takes the thread again after). Shown on
        * the session going out while it still holds the thread.
        */
-      const chooseHanded = (input: { readonly agentId?: string; readonly model?: string; readonly effort?: string }, holder: Handing) =>
+      const chooseHanded = (
+        input: { readonly threadId: string; readonly agentId?: string; readonly model?: string; readonly effort?: string },
+        holder: Handing,
+      ) =>
         Effect.gen(function* () {
           const agentId = input.agentId ?? holder.pick?.agentId ?? holder.agentId
           const before = holder.pick?.agentId === agentId ? holder.pick : undefined
           const model = input.model ?? before?.model
           const effort = input.effort ?? before?.effort
+          yield* checkLeadPick(input.threadId, agentId, model)
           const pick = { agentId, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) }
           holder.pick = pick
           const { from } = holder
@@ -2313,6 +2318,9 @@ export class Sessions extends Context.Service<
           const running = threads.get(input.threadId)
           if (running === undefined) return yield* new NoSession({ threadId: input.threadId })
           const { definition } = running.entry
+          const worker = yield* leadWorker(input.threadId)
+          const refusal = worker?.refuses({ agentId: definition.id, model: input.model })
+          if (refusal !== undefined) return yield* new ModelUnchanged({ agentId: definition.id, model: input.model, summary: refusal })
           const was = optionValue(yield* running.agent.options, definition.options.effort)
           yield* running.agent
             .setOption(definition.options.model, input.model)
@@ -2704,7 +2712,11 @@ export class Sessions extends Context.Service<
           const thread = yield* placeOf(input.threadId)
           if (thread === undefined) return { input, said: undefined }
           const { lead } = thread
+          const worker = yield* leadWorker(input.threadId)
+          // A disconnected worker already has a wait path. Its readiness is checked when it comes back.
+          if (worker?.connected === false && !replacing) return { input, said: undefined }
           const way = yield* limits.route({
+            ...(worker === undefined ? {} : { accepts: worker.accepts }),
             agentId: input.agentId,
             model: input.model ?? null,
             projectId: thread.projectId,
@@ -2723,7 +2735,10 @@ export class Sessions extends Context.Service<
             } as I
             return { input: moved, said: routeWords({ from, to }) }
           }
+          const unavailable = worker?.refuses({ agentId: input.agentId, model: input.model ?? null })
+          if (unavailable !== undefined) return { input, said: undefined, refused: unavailable }
           const instead = yield* limits.modelFor({
+            ...(worker === undefined ? {} : { accepts: worker.accepts }),
             agentId: input.agentId,
             projectId: thread.projectId,
             ...(lead === undefined ? {} : { reviewing: lead }),
@@ -2818,6 +2833,7 @@ export class Sessions extends Context.Service<
           const model = failed.modelGone
           if (model === undefined) return yield* failed
           const thread = yield* placeOf(input.threadId).pipe(Effect.orElseSucceed(() => undefined))
+          const worker = yield* leadWorker(input.threadId).pipe(Effect.orElseSucceed(() => undefined))
           const tried: Array<string> = []
           const failing = (more: string) =>
             new SessionFailed({ agentId: failed.agentId, reason: failed.reason, summary: `${failed.summary} ${more}`, modelGone: model })
@@ -2833,6 +2849,7 @@ export class Sessions extends Context.Service<
                       projectId: thread.projectId,
                       gone: true,
                       besides: tried,
+                      ...(worker === undefined ? {} : { accepts: worker.accepts }),
                       ...(thread.lead === undefined ? {} : { reviewing: thread.lead }),
                     })
                     .pipe(
@@ -2882,6 +2899,22 @@ export class Sessions extends Context.Service<
             yield* sayRouted(input.threadId, started.value, goneWords({ from: { agent: from.agent, model: to.model ?? model }, to }))
             return started.value
           }
+        })
+
+      const leadWorker = (threadId: string) =>
+        Effect.gen(function* () {
+          if (runtimeConfig.workers === undefined) return undefined
+          const sql = yield* SqlClient.SqlClient
+          const [thread] = yield* sql<{ taskId: string; projectId: string }>`
+            SELECT task_id, project_id FROM threads WHERE id = ${threadId} AND kind = 'task'`
+          return thread === undefined ? undefined : yield* workerChoiceFor(runtimeConfig.workers, thread.projectId, thread.taskId)
+        })
+
+      const checkLeadPick = (threadId: string, agentId: string, model: string | undefined) =>
+        Effect.gen(function* () {
+          const worker = yield* leadWorker(threadId)
+          const summary = worker?.refuses({ agentId, model: model ?? null })
+          if (summary !== undefined) return yield* new ModelUnchanged({ agentId, model: model ?? '', summary })
         })
 
       /** Whether a thread's task runs on a worker: its lead's start there may wait for it. */
@@ -3596,6 +3629,7 @@ export class Sessions extends Context.Service<
                   const before = running.nextLead?.agentId === agentId ? running.nextLead : undefined
                   const model = input.model ?? before?.model
                   const effort = input.effort ?? before?.effort
+                  if (!own || model !== undefined) yield* checkLeadPick(input.threadId, agentId, model)
                   const same = own && (model === undefined || model === now?.model) && (effort === undefined || effort === now?.effort)
                   // Back on what it is on, with nothing being set: nothing is left to take up. While one is being set it is kept, so it
                   // is set back after.

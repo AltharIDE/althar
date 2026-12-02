@@ -1,16 +1,18 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { Readable, Writable } from 'node:stream'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Ids, newId, type ProjectId } from '@althar/domain'
-import { holds, type FakeAgentOptions } from '@althar/provider-adapters/testing'
+import { fakeAgentMain, holds, type FakeAgentOptions } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Automations } from '../../src/workflow/tasks/automations'
-import { Agents } from '../../src/store/instance/config'
+import { Agents, type RuntimeOptions } from '../../src/store/instance/config'
 import { Accounts } from '../../src/agents/accounts/accounts'
 import { Instance } from '../../src/store/instance/instance'
 import { Limits, type ModelChoice } from '../../src/agents/accounts/limits'
@@ -56,6 +58,7 @@ const withAgents = (
   providerPlans = false,
   /** OpenCode Go refused its sign-in, and the agents named are signed out. */
   trouble: { readonly goRefused?: boolean; readonly signedOut?: ReadonlyArray<string> } = {},
+  workers?: RuntimeOptions['workers'],
 ) => {
   const options = {
     'claude-code': { models: [claude], ...each['claude-code'] },
@@ -109,6 +112,7 @@ const withAgents = (
             },
           },
           perUse,
+          ...(workers === undefined ? {} : { workers }),
           each: options,
           ...(trouble.signedOut === undefined ? {} : { signedOut: trouble.signedOut }),
           ...(providerPlans ? { agents } : {}),
@@ -122,6 +126,7 @@ const startTask = (
   title = 'Continue the work [lead:finish]',
   reviewer?: string,
   lead: { readonly agentId: string; readonly model: string } = { agentId: 'claude-code', model: claude.id },
+  workerId?: string,
 ) =>
   Effect.gen(function* () {
     const models = yield* Models
@@ -151,7 +156,7 @@ const startTask = (
       startsIn: Duration.minutes(5),
       end: null,
     })
-    return { ...task, projectId: project.projectId, start: plans.start(id, instance.personId) }
+    return { ...task, projectId: project.projectId, start: plans.start(id, instance.personId, workerId) }
   })
 
 const cards = (projectId: string) =>
@@ -202,6 +207,96 @@ const automationRuns = (automationId: string) =>
   )
 
 describe('automatic usage takeover by model', () => {
+  for (const readyToTakeOver of [true, false]) {
+    it.live(
+      readyToTakeOver
+        ? 'skips the same model on an unready agent and starts the next worker model'
+        : 'waits for the plan when the worker has no usable replacement',
+      () => {
+        const workerId = 'wrk_' + '3'.repeat(32)
+        const large = { id: 'large', name: 'Large' }
+        const opened: string[] = []
+        const workers: NonNullable<RuntimeOptions['workers']> = {
+          list: () => [
+            {
+              workerId,
+              name: 'build-box',
+              providers: ['claude-code', 'opencode', 'codex'],
+              busy: false,
+              readiness: {
+                sandbox: { starts: true },
+                tools: [{ name: 'git', version: '2.43' }],
+                agents: [
+                  { providerId: 'claude-code', starts: true },
+                  { providerId: 'codex', starts: readyToTakeOver },
+                ],
+                models: [{ providerId: 'codex', models: [large] }],
+              },
+            },
+          ],
+          open: (request) =>
+            Effect.gen(function* () {
+              opened.push(request.providerId)
+              const path = repository()
+              const child = spawn('bun', [fakeAgentMain], { cwd: path, stdio: ['pipe', 'pipe', 'ignore'] })
+              const exited = once(child, 'exit')
+              const stop = Effect.promise(async () => {
+                if (child.exitCode === null && child.signalCode === null) child.kill()
+                await exited
+              })
+              yield* Effect.addFinalizer(() => stop)
+              return {
+                path,
+                toolPort: request.toolPort,
+                transport: {
+                  _tag: 'Remote',
+                  stdin: Writable.toWeb(child.stdin),
+                  stdout: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+                  exited: Effect.promise(() =>
+                    exited.then(([code, signal]) => ({ code: code as number | null, signal: signal as string | null })),
+                  ),
+                  stop,
+                },
+                checkpoint: Effect.void,
+              }
+            }),
+        }
+        return Effect.gen(function* () {
+          const task = yield* startTask(undefined, undefined, undefined, workerId)
+          const sql = yield* SqlClient.SqlClient
+          const [account] = yield* (yield* Accounts).of('claude-code')
+          yield* sql`INSERT INTO plan_usage_readings ${sql.insert({
+            accountId: account!.id,
+            agentId: 'claude-code',
+            source: 'agent',
+            windows: JSON.stringify([
+              { kind: 'weekly', model: claude.id, usedPercent: 98, resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
+            ]),
+            observedAt: new Date().toISOString(),
+          })}`
+          yield* task.start
+          if (readyToTakeOver) {
+            yield* until(agentsOn(task.threadId), (all) => all.some((one) => one.agentId === 'codex'))
+            assert.deepStrictEqual(opened, ['codex'])
+            assert.deepStrictEqual(yield* agentsOn(task.threadId), [{ agentId: 'codex', model: large.id }])
+          } else {
+            yield* until(items(task.threadId), (rows) =>
+              rows.some(
+                (row) =>
+                  row.kind === 'notice' &&
+                  typeof row.content.title === 'string' &&
+                  row.content.title.includes('No other model is ready on this worker'),
+              ),
+            )
+            assert.isEmpty(opened)
+            assert.isEmpty(yield* agentsOn(task.threadId))
+          }
+          yield* noCall
+        }).pipe(Effect.provide(withAgents({ codex: { models: [sol, large] } }, [], false, {}, workers)))
+      },
+    )
+  }
+
   it.live('continues a turn on the same model on another agent with room, with its brief, commits and unfinished work', () => {
     const back = Date.now() + 3_600_000
     return Effect.gen(function* () {

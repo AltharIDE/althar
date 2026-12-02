@@ -986,7 +986,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
   )
   worker.send({
     case: 'heartbeat',
-    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', wantedAgents: [], reportsSignIn: false, signedIn: [], sequence: 1 },
   })
   equal((await worker.read())?.case, 'stop')
   worker.send({
@@ -1035,7 +1035,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
   const unconfirmed = rejects(agent.exit, /not enrolled/)
   worker.send({
     case: 'heartbeat',
-    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', wantedAgents: [], reportsSignIn: false, signedIn: [], sequence: 1 },
   })
   await rejects(worker.read(), { code: status.UNAUTHENTICATED })
   await unconfirmed
@@ -1091,7 +1091,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
   deepEqual(received, ['granted'])
   worker.send({
     case: 'heartbeat',
-    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', wantedAgents: [], reportsSignIn: false, signedIn: [], sequence: 1 },
   })
   equal((await worker.read())?.case, 'stop')
   worker.send({

@@ -143,11 +143,13 @@ export const computerWorkerOf = (worker: HomeWorker, agentName: (id: string) => 
     diskFree: capacity === undefined ? null : mibOf(capacity.freeDiskMib),
     agents: worker.providers.map((id) => {
       const mark = brandOf(id)
+      const checked = worker.readiness?.agents?.find((agent) => agent.providerId === id)
       return {
         id,
         name: agentName(id),
         ...(mark === undefined ? {} : { mark }),
         ...(signedIn === undefined ? {} : { signedIn: signedIn.includes(id) }),
+        ...(checked === undefined ? {} : { started: checked.starts }),
       }
     }),
     projects: worker.projects.map(({ name }) => name),

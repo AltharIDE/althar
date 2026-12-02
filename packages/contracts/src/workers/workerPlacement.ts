@@ -99,13 +99,25 @@ export const workerUnfit = (
   if (!readiness.tools.some((tool) => tool.name === 'git')) return { kind: 'git' }
   const lead = workerLead(steps)
   if (lead === undefined) return { kind: 'lead' }
-  if (!worker.providers.includes(lead.agentId)) return { kind: 'agent', agentId: lead.agentId }
-  if (worker.signedIn !== undefined && !worker.signedIn.includes(lead.agentId)) return { kind: 'signedOut', agentId: lead.agentId }
-  // And only where its check started the lead's agent once, as a run starts it.
-  const started = readiness.agents?.find((agent) => agent.providerId === lead.agentId)
+  return workerAgentUnfit(worker, lead.agentId) ?? repositoriesUnfit(repositories, workerRepositoryLimit(worker, steps))
+}
+
+/** Whether the worker has checked this agent and can start it now. */
+export const workerAgentUnfit = (
+  worker: Pick<ProjectWorker, 'providers' | 'signedIn' | 'readiness' | 'offline'> | undefined,
+  agentId: string,
+): WorkerUnfit | undefined => {
+  if (worker === undefined || worker.offline === true) return { kind: 'gone' }
+  const readiness = worker.readiness
+  if (readiness === undefined) return { kind: 'unchecked' }
+  const { sandbox } = readiness
+  if (!sandbox.starts) return { kind: 'sandbox', problem: sandbox.problem, ...(sandbox.fix === undefined ? {} : { fix: sandbox.fix }) }
+  if (!worker.providers.includes(agentId)) return { kind: 'agent', agentId }
+  if (worker.signedIn !== undefined && !worker.signedIn.includes(agentId)) return { kind: 'signedOut', agentId }
+  const started = readiness.agents?.find((agent) => agent.providerId === agentId)
   if (started?.starts !== true)
-    return { kind: 'agentStarts', agentId: lead.agentId, ...(started?.problem === undefined ? {} : { problem: started.problem }) }
-  return repositoriesUnfit(repositories, workerRepositoryLimit(worker, steps))
+    return { kind: 'agentStarts', agentId, ...(started?.problem === undefined ? {} : { problem: started.problem }) }
+  return undefined
 }
 
 /** The models a worker's agent offers there, as its check found them; none where it hasn't said. */
@@ -193,15 +205,15 @@ export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
     case 'lead':
       return chooseLead
     case 'agent':
-      return `${name} doesn’t have the lead’s agent.`
+      return `${name} doesn’t have this agent.`
     case 'signedOut':
-      return `The lead’s agent isn’t signed in on ${name}. Sign it in from its sheet in Settings › Computers.`
+      return `The agent is signed out on ${name}. See Settings › Computers.`
     case 'unchecked':
       return `${name} hasn’t checked it can run a task yet. A worker checks itself as it starts, and an older one updates itself within the hour.`
     case 'agentStarts':
       return unfit.problem === undefined
-        ? `${name} hasn’t started the lead’s agent once yet: it does as the agent signs in there.`
-        : `The lead’s agent couldn’t start on ${name}: ${unfit.problem}`
+        ? `This agent isn’t ready on ${name}. See Settings › Computers.`
+        : `The agent couldn’t start on ${name}. See Settings › Computers for details.`
     case 'sandbox':
       return unfit.problem === 'NoUserNamespaces'
         ? `${name} can’t start its agents’ sandbox until its administrator allows it once: Settings › Computers has the command.`

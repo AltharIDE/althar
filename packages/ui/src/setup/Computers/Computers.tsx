@@ -73,7 +73,13 @@ export interface ComputerWorker {
    * The agents it can run, by name, each with its mark where it has one; `signedIn` where it says, as a worker its home
    * set up does, and `id` to sign one in by.
    */
-  agents: readonly { id?: string | undefined; name: string; mark?: Brand | undefined; signedIn?: boolean | undefined }[]
+  agents: readonly {
+    id?: string | undefined
+    name: string
+    mark?: Brand | undefined
+    signedIn?: boolean | undefined
+    started?: boolean | undefined
+  }[]
   /** The projects it may work on, by name. */
   projects: readonly string[]
   /** Those projects, by id, where the window picks them (`ComputersProps.onProjects`). */
@@ -165,6 +171,8 @@ export interface ComputersText {
   pickProjects: string
   signedIn: string
   notSignedIn: string
+  agentCouldNotStart: string
+  signInOnWorker: string
   signIn: string
   signInHere: string
   signInSteps: {
@@ -276,7 +284,9 @@ export const computersText: ComputersText = {
   noProjects: 'None yet',
   pickProjects: 'Pick the projects it works on. It takes no tasks until one is picked.',
   signedIn: 'Signed in',
-  notSignedIn: 'Not signed in',
+  notSignedIn: 'Not signed in on this worker',
+  agentCouldNotStart: 'Couldn’t start',
+  signInOnWorker: 'Sign in on this worker',
   signIn: 'Sign in',
   signInHere: 'Sign in on the worker itself: this window can’t reach it over SSH.',
   signInSteps: {
@@ -951,9 +961,9 @@ function Agents({
                 {agent.name}
               </span>
               {agent.signedIn === true ? (
-                <span className={s.agentState}>{t.signedIn}</span>
+                <span className={s.agentState}>{agent.started === false ? t.agentCouldNotStart : t.signedIn}</span>
               ) : canSignIn && agent.id !== undefined && signing === null ? (
-                <LinkButton onClick={() => onSignIn(agent.id ?? '')}>{t.signIn}</LinkButton>
+                <LinkButton onClick={() => onSignIn(agent.id ?? '')}>{t.signInOnWorker}</LinkButton>
               ) : (
                 <span className={s.agentState}>{t.notSignedIn}</span>
               )}

@@ -336,12 +336,23 @@ export const WorkerJustAdded: Story = {
     await userEvent.click(c.getByRole('checkbox', { name: 'meridian' }))
     await expect(args.onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_meridian'])
     await expect(c.getByText('Signed in')).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'Sign in' }))
+    await userEvent.click(c.getByRole('button', { name: 'Sign in on this worker' }))
     await expect(args.onSignIn).toHaveBeenCalledWith(ADDED.id, 'codex')
   },
 }
 
 /** Its agent signing in, with a one-time code to enter on the provider's page. */
+export const WorkerAgentStatus: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [{ ...ADDED, agents: ADDED.agents.map((agent) => (agent.signedIn ? { ...agent, started: false } : agent)) }],
+    },
+    onSignIn: fn(),
+  },
+}
+
 export const WorkerSigningIn: Story = {
   args: {
     opened: ADDED.id,

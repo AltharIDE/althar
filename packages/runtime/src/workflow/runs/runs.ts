@@ -1,4 +1,5 @@
 import type { PlaceTo, TaskPlaced } from '../../workspace/workers/taskPlaces'
+import { workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { readGoal } from '../../sessions/threadGoals'
 import { createHash } from 'node:crypto'
 import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRoute } from '@althar/contracts'
@@ -19,7 +20,7 @@ import { Agents, RuntimeConfig } from '../../store/instance/config'
 import { NotConnected } from '../../connections/connections'
 import { Connectivity } from '../../connections/connectivity'
 import { envelope } from '../../store/records/envelope'
-import { NoChangeToOpen, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
+import { NoChangeToOpen, NotFound, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
 import { evidenceForReview } from '../../store/artifacts/evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from '../../store/instance/failures'
@@ -381,6 +382,7 @@ export class Runs extends Context.Service<
       const connectivity = yield* Connectivity
       const agentsHere = yield* Agents
       const scope = yield* Effect.scope
+      const workers = (yield* RuntimeConfig).workers
       const blankPause = (yield* RuntimeConfig).idle?.blank ?? BLANK_PAUSE
       const publishAgain = (yield* RuntimeConfig).publishAgain ?? Duration.seconds(30)
       const externalEvery = Duration.toMillis((yield* RuntimeConfig).externalWaitEvery ?? Duration.seconds(30))
@@ -1696,8 +1698,10 @@ export class Runs extends Context.Service<
           const other = yield* otherStepOf(on.run, on.step === 'review' ? 'review' : 'implement')
           // One standing in on another model than the step's own: the step's own model comes first, its own lead included.
           const own = planned?.model != null && failed.model !== null && !(yield* limits.sameModel)(planned, failed)
+          const worker = on.step === 'review' ? undefined : yield* workerChoiceFor(workers, on.run.projectId, on.taskId)
           return yield* limits.free({
             besides: [failed.agentId],
+            ...(worker === undefined ? {} : { accepts: worker.accepts }),
             projectId: on.run.projectId,
             from: own ? planned : failed,
             ...(planned === undefined ? {} : { planned }),
@@ -2502,7 +2506,16 @@ export class Runs extends Context.Service<
               yield* begin(run, attemptId, sessionId, run.threadId)
             }),
           )
-          if (begun._tag === 'Failure')
+          if (begun._tag === 'Failure') {
+            const error = Cause.findErrorOption(begun.cause)
+            if (
+              implement !== undefined &&
+              Option.isSome(error) &&
+              error.value instanceof SessionFailed &&
+              (yield* going(run)) &&
+              (yield* heldLow(run, 'settle', attemptId, round, implement, true))
+            )
+              return
             yield* Effect.andThen(
               letRefusalThrough(begun.cause),
               stuck(
@@ -2518,6 +2531,7 @@ export class Runs extends Context.Service<
                 },
               ),
             )
+          }
           yield* touchCard(run.taskId)
         })
 
@@ -2625,7 +2639,7 @@ export class Runs extends Context.Service<
           const instead = agentId === undefined && implement !== undefined ? yield* insteadOf(run, implement) : undefined
           // The plan's model and effort are for the plan's lead; another starts on the model chosen for it, or its own.
           const planned = agentId === undefined && instead === undefined
-          const chosen = instead?.model ?? (planned ? (implement?.model ?? null) : (model ?? null))
+          const chosen = instead !== undefined ? instead.model : planned ? (implement?.model ?? null) : (model ?? null)
           const thinks = planned ? (implement?.effort ?? null) : (effort ?? null)
           const chosenAccount = accountId ?? instead?.accountId
           // Nearly out, the lead's next step moves to a lighter model of its agent, and the thread says why (README 7).
@@ -2710,6 +2724,7 @@ export class Runs extends Context.Service<
         steerSettle,
         unavailable,
       } = makeRunCapacity({
+        workers,
         agentsHere,
         logOf,
         autoModels,
@@ -2873,6 +2888,15 @@ export class Runs extends Context.Service<
           if (lead !== undefined && (yield* heldLow(current, 'implement', attemptId, 0, lead))) return true
           const begun = yield* Effect.exit(leadOn(current))
           if (begun._tag === 'Failure') {
+            const error = Cause.findErrorOption(begun.cause)
+            if (
+              lead !== undefined &&
+              Option.isSome(error) &&
+              error.value instanceof SessionFailed &&
+              (yield* going(current)) &&
+              (yield* heldLow(current, 'implement', attemptId, 0, lead, true))
+            )
+              return true
             yield* letRefusalThrough(begun.cause)
             const { implement } = yield* stepsOf(current)
             yield* stuck(
@@ -2942,6 +2966,7 @@ export class Runs extends Context.Service<
         soonAgain,
         startAgain,
       } = yield* makeRunRecovery({
+        workers,
         admit,
         asking,
         atWork,

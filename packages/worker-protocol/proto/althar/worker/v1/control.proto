@@ -464,6 +464,8 @@ message AgentWorkerHeartbeat {
   repeated string signed_in = 4;
   // Its check again, with every fourth heartbeat.
   AgentWorkerReadiness readiness = 5;
+  // In the home’s reply, the agent programs to have ready on its worker.
+  repeated string wanted_agents = 6;
 }
 
 message AgentFileRef {

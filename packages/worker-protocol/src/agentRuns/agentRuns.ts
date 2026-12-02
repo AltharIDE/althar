@@ -248,7 +248,7 @@ export const unreadyOf = (readiness: WorkerReadiness | undefined, providerId: st
   if (readiness === undefined) return 'The worker hasn’t checked it can run a task yet.'
   if (!readiness.sandbox.starts) return 'The worker’s agents’ sandbox can’t start there.'
   const started = readiness.agents.find((agent) => agent.providerId === providerId)
-  return started?.starts === true ? undefined : 'The worker hasn’t started this agent there, or it couldn’t.'
+  return started?.starts === true ? undefined : 'This agent isn’t ready on the worker. See Settings › Computers.'
 }
 
 /** A worker's check as it reported it, kept to what can be shown and trusted. */
@@ -597,6 +597,7 @@ export const makeAgentWorkerPool = (
 ) => {
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
+  let wantedAgents: ReadonlyArray<string> = []
   const streamsOf = (workerId: string): ReadonlyArray<Slot> => [...(slots.get(workerId) ?? [])]
   /** The stream that said last what its worker is: each says the same, the latest most recently. */
   const latest = (workerId: string): Slot | undefined => streamsOf(workerId).at(-1)
@@ -1431,7 +1432,13 @@ export const makeAgentWorkerPool = (
             sampledAt = performance.now()
           }
           renew(AGENT_WORKER_LEASE_MS)
-          sendControl({ case: 'heartbeat', value: create(AgentWorkerHeartbeatSchema, { sequence }) })
+          sendControl({
+            case: 'heartbeat',
+            value: create(AgentWorkerHeartbeatSchema, {
+              sequence,
+              wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
+            }),
+          })
           return
         }
         if (recovering !== undefined) {
@@ -1713,6 +1720,9 @@ export const makeAgentWorkerPool = (
   return {
     connect,
     connectPreview: previews.connect,
+    wantAgents: (ids: ReadonlyArray<string>): void => {
+      wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
+    },
     /** What takes up the runs workers kept going after their streams ended (`AgentKeptRuns`). */
     keepRuns: (handlers: AgentKeptRuns): void => {
       kept = handlers
@@ -1862,7 +1872,7 @@ export const makeAgentWorkerPool = (
           new Error(
             placement.providerId === '' && known !== undefined && supports(known, placement.projectId, placement.providerId) === false
               ? 'Update this worker to open a task’s folder there with no agent of its own.'
-              : 'This worker is unavailable for that project and provider.',
+              : 'This agent isn’t available on the worker. See Settings › Computers.',
           ),
         )
       if (!validWorkerProtocolId(placement.workspaceId, 'ws_')) return Promise.reject(new Error('The worker needs a valid workspace ID.'))

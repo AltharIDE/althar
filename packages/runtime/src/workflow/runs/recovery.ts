@@ -20,7 +20,7 @@ import {
   NotFound,
   NotHeld,
   NothingToWaitFor,
-  type SessionFailed,
+  SessionFailed,
   type SessionRunning,
   type TaskRefused,
   type UnknownAgent,
@@ -56,6 +56,8 @@ import { moveRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { standInOf, whenBack } from '../../sessions/standIn'
 import { addItem } from '../../store/threads/threads'
+import type { WorkerExecutionPlatform } from '../../store/plans/workerExecution'
+import { workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { summarize } from '../../store/words/words'
 
@@ -77,6 +79,7 @@ export interface Placed extends Omit<Interrupted, 'current'> {
 }
 
 interface RunRecoveryDependencies {
+  readonly workers: WorkerExecutionPlatform | undefined
   readonly admit: (
     run: RunRow,
     key: 'implement' | 'review' | 'settle' | 'publish',
@@ -297,6 +300,14 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
      * Abandoning stops the run; for a review, the task goes on without it
      * and is ready.
      */
+    const checkWorkerRetry = (projectId: string, taskId: string, step: StuckInfo['step'], answer: StuckAnswer) =>
+      Effect.gen(function* () {
+        if (answer.kind !== 'retry' || (step !== 'implement' && step !== 'settle')) return
+        const worker = yield* workerChoiceFor(dependencies.workers, projectId, taskId)
+        const message = worker?.refuses({ agentId: answer.agentId, model: answer.model ?? null })
+        if (message !== undefined) return yield* new ToolRefused({ message })
+      })
+
     const answerStuck = (input: {
       readonly envelope: CommandEnvelope
       readonly attentionId: string
@@ -327,6 +338,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                   SELECT agent_id FROM agent_accounts WHERE id = ${answer.accountId} AND removed_at IS NULL`
               if (owner?.agentId !== answer.agentId) return yield* new NotFound({ kind: 'account', id: answer.accountId })
             }
+            yield* checkWorkerRetry(row.projectId, row.taskId, (JSON.parse(row.payload) as StuckInfo).step, answer)
             const at = yield* timestamp
             const revision = yield* moveAttention(input.attentionId, {
               to: 'answered',
@@ -584,6 +596,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           round: held.iteration,
           open: 0,
         }
+        yield* checkWorkerRetry(current.projectId, current.taskId, info.step, answer)
         /** Its hold ends, read where it is written: false where the reset, or the person's stop, came first. */
         const release = <R>(then: Effect.Effect<void, unknown, R>) =>
           sql.withTransaction(
@@ -1288,6 +1301,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const current = yield* currentRun(held.taskId)
         if (current === undefined) return
         const reason = connection === undefined ? 'usage_limit' : 'agent_unavailable'
+        if (!placed && connection === undefined && held.nodeKey !== 'review') {
+          const worker = yield* workerChoiceFor(dependencies.workers, current.projectId, current.taskId)
+          const message = worker?.refuses(held)
+          // The reset does not release the hold until its worker can start it. The holds loop retries.
+          if (message !== undefined) return yield* new SessionFailed({ agentId: held.agentId, reason: message, summary: message })
+        }
         const resumed = yield* busy.enter(
           held.taskId,
           (room) =>

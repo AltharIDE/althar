@@ -1224,7 +1224,7 @@ describe('a normal task assigned to a worker', () => {
         assert.strictEqual(yield* refused({ chat: true }), 'An aside runs on the home.')
         assert.strictEqual(
           yield* refused({ repositories: ['api'], steps: [{ ...request.steps[0]!, agentId: 'claude-code' }] }),
-          'Linux worker 555555 doesn’t have the lead’s agent.',
+          'Linux worker 555555 doesn’t have this agent.',
         )
         assert.lengthOf((yield* client.ListTasks({ projectId: project.id })).tasks, 0)
         assert.strictEqual(opened, 0)
