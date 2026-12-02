@@ -17,8 +17,10 @@ use crate::wire::AgentWorkerFrame;
 
 /// What of a helper's output is kept after it went, for a home whose stream lost the last of it on the way.
 pub(crate) const RESENDABLE: usize = 4 * 1024 * 1024;
-/// What of it is held unsent while no stream takes it: the helper waits to say more once there is this much.
-pub(crate) const HELD: usize = 32 * 1024 * 1024;
+/// What of it is held unsent while no stream takes it: the helper waits to say more once there is this much. Less than
+/// its home keeps unread of a lead's output (LEAD_BUFFER_BYTES in the runtime), so all it held goes at once when it is
+/// taken up again.
+pub(crate) const HELD: usize = 4 * 1024 * 1024;
 
 /// A helper's output, from `start`, counted from its first byte: what went to the home as far as `sent`, then what
 /// hasn't yet.
