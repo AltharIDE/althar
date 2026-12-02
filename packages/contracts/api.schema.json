@@ -7748,6 +7748,26 @@
       "required": ["agentId", "model", "effort"],
       "type": "object"
     },
+    "EditorPlace": {
+      "additionalProperties": true,
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "folder": {
+          "type": "string"
+        }
+      },
+      "required": ["folder", "file"],
+      "type": "object"
+    },
     "Elsewhere": {
       "additionalProperties": true,
       "properties": {
@@ -31781,6 +31801,77 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "PlaceInTask": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["taskId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EditorPlace"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "PlaceOfCode": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EditorPlace"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "PlacePlan": {

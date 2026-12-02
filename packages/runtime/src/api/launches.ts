@@ -71,49 +71,67 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
     const sql = yield* SqlClient.SqlClient
     const openingFolder = (taskId: string) => holdingFolder(taskId, Effect.void)
     const config = yield* RuntimeConfig
+    /**
+     * Where a task's folder is, and one of its files where a path is given: its worktree, or with several the folder that
+     * holds them, which its changes' paths start from. A path from its changes, never one that leaves the folder, by `..`
+     * or by a link. Null where the task works on a worker, or the path leaves it.
+     */
+    const placeInTask = (taskId: string, path: string | undefined) =>
+      Effect.gen(function* () {
+        if ((yield* taskWorker(taskId)) !== null) return null
+        yield* openingFolder(taskId)
+        const worktrees = yield* sql<{ path: string }>`
+              SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} ORDER BY created_at, rowid`
+        const [first] = worktrees
+        if (first === undefined) return yield* new NotFound({ kind: 'task worktree', id: taskId })
+        const folder = yield* Effect.sync(() => realOf(worktrees.length > 1 ? dirname(first.path) : first.path))
+        const file = path === undefined ? null : yield* Effect.sync(() => realOf(resolve(folder, path)))
+        return file !== null && !isInside(folder, file) ? null : { folder, file }
+      })
+    /**
+     * A file an agent named: a task's in its folder, as a task's folder is found, with several worktrees the one that holds
+     * them; the coordinator's in the person's own checkout of its repository. Never a path that leaves the folder, by `..`
+     * or by a link; the folder alone where the file isn't there, as on another branch. Null where it names none there.
+     */
+    const placeOfCode = (threadId: string, path: string) =>
+      Effect.gen(function* () {
+        const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
+        if (thread?.taskId != null) {
+          if ((yield* taskWorker(thread.taskId)) !== null) return null
+          yield* openingFolder(thread.taskId)
+        }
+        const place = yield* queries.codeRoots(threadId)
+        const found = codeRootOf(place, path)
+        if (found === null) return null
+        const whole = place.kind === 'task' && place.roots.length > 1
+        const folder = yield* Effect.sync(() => realOf(whole ? dirname(found.root.editor) : found.root.editor))
+        const file = yield* Effect.sync(() => realOf(resolve(folder, whole ? path : found.path)))
+        if (!isInside(folder, file)) return null
+        return { folder, file: isThere(file) ? file : null }
+      })
     return {
       ListEditors: () => Effect.succeed(config.editors?.list() ?? []),
       OpenInEditor: ({ taskId, editor, path, line }) =>
         api(
           Effect.gen(function* () {
             const open = config.editors?.open
-            if (open === undefined || (yield* taskWorker(taskId)) !== null) return false
-            yield* openingFolder(taskId)
-            // The task's folder: its worktree, or with several the folder that holds them, which its changes' paths start from.
-            const worktrees = yield* sql<{ path: string }>`
-              SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} ORDER BY created_at, rowid`
-            const [first] = worktrees
-            if (first === undefined) return yield* new NotFound({ kind: 'task worktree', id: taskId })
-            const folder = yield* Effect.sync(() => realOf(worktrees.length > 1 ? dirname(first.path) : first.path))
-            // A path from the task's changes, never one that leaves its folder, by `..` or by a link.
-            const file = path === undefined ? null : yield* Effect.sync(() => realOf(resolve(folder, path)))
-            if (file !== null && !isInside(folder, file)) return false
-            return yield* open(editor, folder, file, line ?? null)
+            if (open === undefined) return false
+            const place = yield* placeInTask(taskId, path)
+            return place === null ? false : yield* open(editor, place.folder, place.file, line ?? null)
           }),
         ),
-      // A file an agent named: a task's in its folder, as OpenInEditor opens it; the coordinator's in the person's own checkout.
       OpenCode: ({ threadId, editor, path, line }) =>
         api(
           Effect.gen(function* () {
             const open = config.editors?.open
             if (open === undefined) return false
-            const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
-            if (thread?.taskId != null) {
-              if ((yield* taskWorker(thread.taskId)) !== null) return false
-              yield* openingFolder(thread.taskId)
-            }
-            const place = yield* queries.codeRoots(threadId)
-            const found = codeRootOf(place, path)
-            if (found === null) return false
-            // A task's folder as OpenInEditor opens it, with several worktrees the one that holds them; else the repository's.
-            const whole = place.kind === 'task' && place.roots.length > 1
-            const folder = yield* Effect.sync(() => realOf(whole ? dirname(found.root.editor) : found.root.editor))
-            // Never a path that leaves the folder, by `..` or by a link; the folder alone where the file isn't there, as on another branch.
-            const file = yield* Effect.sync(() => realOf(resolve(folder, whole ? path : found.path)))
-            if (!isInside(folder, file)) return false
-            return yield* open(editor, folder, isThere(file) ? file : null, isThere(file) ? (line ?? null) : null)
+            const place = yield* placeOfCode(threadId, path)
+            return place === null ? false : yield* open(editor, place.folder, place.file, place.file === null ? null : (line ?? null))
           }),
         ),
+      // Where the same would open, for a window on another computer that opens it in an editor of its own.
+      PlaceInTask: ({ taskId, path }) => api(placeInTask(taskId, path)),
+      PlaceOfCode: ({ threadId, path }) => api(placeOfCode(threadId, path)),
       StopBackground: ({ threadId, id }) => api(sessions.stopBackground(threadId, id)),
       ReadBackgroundOutput: ({ threadId, id }) => api(sessions.backgroundOutput(threadId, id)),
       ClearBackground: ({ threadId, id }) => api(sessions.clearBackground(threadId, id)),

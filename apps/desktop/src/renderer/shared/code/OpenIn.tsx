@@ -2,7 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 
 import { Button, Menu, MenuItem, SplitButton } from '@althar/ui/primitives'
 
-import { useServices } from '../../data/Services'
+import type { EditorPlace } from '@althar/contracts'
+
+import { canCall } from '../../data/client'
+import { type Services, useServices } from '../../data/Services'
 import { usePreferences } from '../window/usePreferences'
 
 /*
@@ -10,6 +13,9 @@ import { usePreferences } from '../window/usePreferences'
  * line: the one Settings says files open in (the first found until one is
  * chosen), or another from its menu, which becomes the one they open in.
  * The system's file manager (Finder, File Explorer, Files) shows the file.
+ * In a window on another computer's home, the editors here that open a
+ * folder over SSH open the home's own, where the home says it is
+ * (`PlaceInTask`, `PlaceOfCode`), through the SSH the window reaches it by.
  */
 
 export const text = {
@@ -26,16 +32,41 @@ export interface Editors {
   readonly open: (editor: string, at?: { readonly path?: string; readonly line?: number }) => void
 }
 
-/** The editors found on this Mac, read once for the window; none until they are. */
-export const useEditorList = (enabled = true): Editors['editors'] => {
-  const { client } = useServices()
-  return useQuery({ queryKey: ['editors'], queryFn: () => client.listEditors(), staleTime: Number.POSITIVE_INFINITY, enabled }).data ?? []
+type Found = ReadonlyArray<{ readonly id: string; readonly name: string }>
+
+/**
+ * The editors here: this computer's own, or, in a window on another's home, those here that open its files over SSH; none
+ * on a home too old to say where they are.
+ */
+const editorsOf = ({ client, host }: Pick<Services, 'client' | 'host'>): Promise<Found> =>
+  client.connection === undefined
+    ? client.listEditors()
+    : canCall(client, 'PlaceInTask')
+      ? (host.homes?.editors?.() ?? Promise.resolve([]))
+      : Promise.resolve([])
+
+/** Opens a place on another computer's home in an editor here, at a line: whether it opened. */
+export const openOnHome = async (
+  { host }: Pick<Services, 'host'>,
+  editor: string,
+  place: EditorPlace | null,
+  line?: number,
+): Promise<boolean> =>
+  place === null
+    ? false
+    : ((await host.homes?.openInEditor?.(editor, place.folder, place.file, place.file === null ? null : (line ?? null))) ?? false)
+
+/** The editors found here, read once for the window; none until they are. */
+export const useEditorList = (): Editors['editors'] => {
+  const services = useServices()
+  return useQuery({ queryKey: ['editors'], queryFn: () => editorsOf(services), staleTime: Number.POSITIVE_INFINITY }).data ?? []
 }
 
 /** The editors found on this Mac, with whether they are still being looked for, and looking again. */
 export const useEditorsRead = () => {
-  const { client, cache } = useServices()
-  const query = useQuery({ queryKey: ['editors'], queryFn: () => client.listEditors(), staleTime: Number.POSITIVE_INFINITY })
+  const services = useServices()
+  const { cache } = services
+  const query = useQuery({ queryKey: ['editors'], queryFn: () => editorsOf(services), staleTime: Number.POSITIVE_INFINITY })
   return {
     editors: query.data ?? [],
     /** Not read yet: no editors isn't known to be none. */
@@ -65,12 +96,20 @@ export const useEditorPictures = (): Readonly<Record<string, string>> => {
 
 /** The editors on this Mac, the one files open in, and opening a task's folder in one. */
 export const useEditors = (taskId: string): Editors => {
-  const { client } = useServices()
+  const services = useServices()
+  const { client } = services
   const { preferences, set } = usePreferences()
   const editors = useEditorList()
   const main = editors.find((editor) => editor.id === preferences.editor) ?? editors[0]
   const open = (editor: string, at: { readonly path?: string; readonly line?: number } = {}) => {
     if (editor !== preferences.editor) set('editor', editor)
+    if (client.connection !== undefined) {
+      void client
+        .placeInTask({ taskId, ...(at.path === undefined ? {} : { path: at.path }) })
+        .then((place) => openOnHome(services, editor, place, at.line))
+        .catch(() => false)
+      return
+    }
     void client.openInEditor({
       taskId,
       editor,

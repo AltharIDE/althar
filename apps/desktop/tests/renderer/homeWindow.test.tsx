@@ -1,6 +1,7 @@
 import { createMemoryHistory, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { Api, SOCKET_CALLS, socketCallsOf } from '@althar/contracts'
@@ -10,6 +11,7 @@ import { AutomationsView } from '../../src/renderer/features/automations/Automat
 import { HomeHolds } from '../../src/renderer/features/homes/HomeHolds'
 import { projectRoute } from '../../src/renderer/features/project/route'
 import { SettingsPage } from '../../src/renderer/features/settings/SettingsPage'
+import { OpenIn } from '../../src/renderer/shared/code/OpenIn'
 import { type Section, SECTIONS } from '../../src/renderer/features/settings/setting/sections'
 import { useStart } from '../../src/renderer/features/start/useStart'
 import { rootRoute } from '../../src/renderer/root'
@@ -175,6 +177,48 @@ describe('a window on another computer’s home', () => {
       }
       view.unmount()
     }
+  })
+
+  it('opens the home’s files in an editor on this Mac, over SSH, where the home says they are', async () => {
+    const fake = onHomeWindow({ placeInTask: async () => ({ folder: '/srv/althar/t1', file: '/srv/althar/t1/src/app.ts' }) })
+    render(
+      <ServicesProvider value={servicesFor(fake.client, fakeHost({ homes: runner.homes }))}>
+        <OpenIn taskId="t1" path="src/app.ts" line={12} />
+      </ServicesProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Open in Cursor' }))
+    await waitFor(() => expect(runner.homes.openInEditor).toHaveBeenCalledWith('cursor', '/srv/althar/t1', '/srv/althar/t1/src/app.ts', 12))
+    expect(fake.client.listEditors).not.toHaveBeenCalled()
+    expect(fake.client.openInEditor).not.toHaveBeenCalled()
+  })
+
+  it('lists under Editor the editors here that open the home’s files, and offers an older home’s update instead', async () => {
+    function Page() {
+      return <SettingsPage start={useStart({ recheck: true })} section="editor-and-browser" onSection={() => {}} />
+    }
+    const page = (fake: ReturnType<typeof onHomeWindow>) =>
+      render(
+        <ServicesProvider value={servicesFor(fake.client, fakeHost({ homes: runner.homes }))}>
+          <Page />
+        </ServicesProvider>,
+      )
+    const view = page(onHomeWindow())
+    const editors = await screen.findByRole('radiogroup', { name: 'Open files in' })
+    expect(within(editors).getByRole('radio', { name: 'Cursor' })).toBeTruthy()
+    expect(screen.queryByText('No editor found')).toBeNull()
+    view.unmount()
+    const every = [...Api.requests.keys()]
+    page(
+      onHomeWindow(
+        {},
+        SOCKET_CALLS.filter((tag) => tag !== 'PlaceInTask'),
+        every.filter((tag) => tag !== 'PlaceInTask'),
+      ),
+    )
+    expect(
+      await screen.findByText(/Update runner-1 to open its files in an editor here|Opening runner-1’s files in an editor here comes/),
+    ).toBeTruthy()
+    expect(screen.queryByText('No editor found')).toBeNull()
   })
 
   it.each(SECTIONS.map((section) => [section]))('loads Settings › %s, with what it can show', async (section) => {

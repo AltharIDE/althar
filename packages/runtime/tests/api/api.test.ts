@@ -2169,6 +2169,13 @@ describe('editors, through the API', () => {
         assert.isTrue(yield* client.OpenInEditor({ commandId: commandId(), taskId: task.id, editor: 'zed', path: 'src/a.ts', line: 12 }))
         assert.isTrue(yield* client.OpenInEditor({ commandId: commandId(), taskId: task.id, editor: 'zed' }))
         assert.isFalse(yield* client.OpenInEditor({ commandId: commandId(), taskId: task.id, editor: 'zed', path: '../../etc/passwd' }))
+        // Where it opens, for a window on another computer to open in its own editor: the same folder and file, never outside.
+        assert.deepStrictEqual(yield* client.PlaceInTask({ taskId: task.id, path: 'src/a.ts' }), {
+          folder: worktree,
+          file: join(worktree, 'src/a.ts'),
+        })
+        assert.deepStrictEqual(yield* client.PlaceInTask({ taskId: task.id }), { folder: worktree, file: null })
+        assert.isNull(yield* client.PlaceInTask({ taskId: task.id, path: '../../etc/passwd' }))
         // Nor out by a link inside it.
         symlinkSync(tmpdir(), join(worktree, 'out'))
         assert.isFalse(yield* client.OpenInEditor({ commandId: commandId(), taskId: task.id, editor: 'zed', path: 'out/anything.txt' }))
@@ -2245,6 +2252,16 @@ describe('editors, through the API', () => {
           yield* client.OpenCode({ commandId: commandId(), threadId: task.threadId, editor: 'zed', path: 'src/gone.ts', line: 4 }),
         )
         assert.isFalse(yield* client.OpenCode({ commandId: commandId(), threadId: task.threadId, editor: 'zed', path: '../x.ts' }))
+        // Where each opens, for a window on another computer: the file in its folder, the folder alone, or nothing.
+        assert.deepStrictEqual(yield* client.PlaceOfCode({ threadId: task.threadId, path: 'src/retry.ts' }), {
+          folder: worktree,
+          file: join(worktree, 'src', 'retry.ts'),
+        })
+        assert.deepStrictEqual(yield* client.PlaceOfCode({ threadId: task.threadId, path: 'src/gone.ts' }), {
+          folder: worktree,
+          file: null,
+        })
+        assert.isNull(yield* client.PlaceOfCode({ threadId: task.threadId, path: '../x.ts' }))
 
         // The coordinator's, on the default branch: what the task wrote isn't there, and opens in the person's own checkout.
         const { threadId } = yield* client.GetCoordinator({ projectId: project.id })

@@ -249,6 +249,9 @@ contextBridge.exposeInMainWorld('althar', {
     addThisComputerServers: (names: ReadonlyArray<string>, agents: ReadonlyArray<SyncedAgent>) =>
       ask('althar:homes-add-this-computer-servers', names, agents),
     thisComputerSkills: () => ask('althar:homes-this-computer-skills'),
+    editors: () => ask('althar:homes-editors'),
+    openInEditor: (editor: string, folder: string, file: string | null, line: number | null) =>
+      ask('althar:homes-open-in-editor', editor, folder, file, line),
     cancelCheck: () => ask('althar:homes-cancel'),
     setup: () => ask('althar:homes-setup'),
     // Not where this build can't set a home up (the Flatpak): the dialog offers setting it up by hand instead.

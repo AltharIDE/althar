@@ -83,6 +83,12 @@ export interface Asks {
     agents: ReadonlyArray<SyncedAgent>,
   ) => { readonly cancelled?: boolean; readonly failed: ReadonlyArray<string> }
   'althar:homes-this-computer-skills': () => ReadonlyArray<OwnSkill>
+  /**
+   * This computer's editors that open a folder over SSH, for a window on a home reached over SSH; none otherwise. Opening
+   * one on a place on the home (`PlaceInTask`, `PlaceOfCode`) at a line, through the home's SSH: whether it went.
+   */
+  'althar:homes-editors': () => ReadonlyArray<{ readonly id: string; readonly name: string }>
+  'althar:homes-open-in-editor': (editor: string, folder: string, file: string | null, line: number | null) => boolean
 
   // The window itself.
   'althar:maximized': () => boolean

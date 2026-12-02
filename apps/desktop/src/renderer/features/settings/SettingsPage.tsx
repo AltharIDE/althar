@@ -48,7 +48,7 @@ import { type StoragePlace, useServices } from '../../data/Services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/models/agents'
 import { systemAccentState } from '../../shared/window/accent'
 import { useAppVersion } from '../../shared/window/appVersion'
-import { LAST_WITHOUT_HOME_SETTINGS } from '../../../homes/homes'
+import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
 import { behindText, HomeBehind } from '../homes/HomeBehind'
 import { useHomeName } from '../homes/useHomes'
 import { device, platform } from '../../shared/words/device'
@@ -840,15 +840,31 @@ function AppearanceSection({ appIcon, edge }: Looks) {
 
 /* ---- the editor ------------------------------------------------------------------- */
 
+export const editorText = {
+  /** On another computer's home, whose files open here over SSH. */
+  onHome: (home: string) => ({
+    none: `No editor here opens ${home}’s files`,
+    noneLine: `${home}’s files open in VS Code, Cursor, Windsurf or Zed on ${device.this}, through the SSH this window reaches it by. Install one, and it shows here.`,
+  }),
+}
+
+/**
+ * The editor files open in. On another computer's home they are this computer's that open a folder over SSH, and its
+ * files open there through the SSH the window reaches it by; an older home that can't say where they are offers its update.
+ */
 function EditorSection() {
+  const { client } = useServices()
+  const home = useHomeName()
   const { preferences, set, failed } = usePreferences()
   const { editors, loading, looking, again } = useEditorsRead()
   const pictures = useEditorPictures()
+  if (home.remote && !canCall(client, 'PlaceInTask')) return <HomeBehind line={behindText.editor} since={LAST_WITHOUT_PROJECT_SETTINGS} />
   // Until they are read, none isn't known: nothing yet, not an empty state that gives way.
   if (loading) return null
   return (
     <>
       <OpenFilesIn
+        {...(home.remote ? { text: editorText.onHome(home.name) } : {})}
         onLookAgain={again}
         looking={looking}
         editors={editors.map((editor) => ({
