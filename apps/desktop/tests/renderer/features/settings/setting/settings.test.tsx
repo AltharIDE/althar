@@ -1032,13 +1032,13 @@ describe('the Settings tab', () => {
     expect(within(page).getByText('studio runs an older Althar: update it to remove its workers from here.')).toBeTruthy()
   })
 
-  it('on another computer’s home, offers its code hosts alone, and on an older one its update in place of signing in or connecting', async () => {
+  it('on another computer’s home, offers its code hosts and trackers, and on an older one its update in place of signing in or connecting', async () => {
     const studio = onLinuxHome('studio')
     const current = fakeClient({ connection: studio.connection, listConnections: vi.fn(async () => connectionList) })
     withServices(<Settings at="code-hosts" />, current.client, fakeHost({ homes: studio.homes }))
     const page = screen.getByRole('main')
-    expect(await within(page).findByRole('button', { name: /Connect GitHub|^Connect$/ })).toBeTruthy()
-    expect(within(page).queryByText('Linear')).toBeNull()
+    expect((await within(page).findAllByRole('button', { name: /Connect GitHub|^Connect$/ })).length).toBeGreaterThan(0)
+    expect(within(page).getAllByText('Linear').length).toBeGreaterThan(0)
     cleanup()
     const older = studio.connection.calls.filter((call) => call !== 'ConnectToken' && call !== 'StartAccountSignIn')
     const old = fakeClient({ connection: { ...studio.connection, calls: older }, listConnections: vi.fn(async () => connectionList) })
@@ -1074,7 +1074,7 @@ describe('the Settings tab', () => {
     expect(linked.client.startAccountSignIn).not.toHaveBeenCalled()
   })
 
-  it('on another computer’s home, puts its sections under its name and what it runs, and this computer’s under This Mac', async () => {
+  it('on another computer’s home, puts its sections under its name alone, and this computer’s under This Mac', async () => {
     const studio = onLinuxHome('studio')
     const { client } = fakeClient({
       connection: studio.connection,
@@ -1082,8 +1082,9 @@ describe('the Settings tab', () => {
     })
     withServices(<Settings at="mcp-servers" />, client, fakeHost({ homes: studio.homes }))
     const nav = screen.getByRole('navigation', { name: 'Settings' })
-    const home = await within(nav).findByRole('list', { name: /^studio/ })
-    expect(await within(nav).findByText('Ubuntu 24.04.1 LTS')).toBeTruthy()
+    const home = await within(nav).findByRole('list', { name: 'studio' })
+    // What it runs isn't said under its name: the person knows the computer by its name.
+    expect(within(nav).queryByText('Ubuntu 24.04.1 LTS')).toBeNull()
     for (const name of ['Agents', 'MCP servers', 'Skills', 'Code hosts and trackers', 'Tasks', 'Pull requests', 'Computers'])
       expect(within(home).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy()
     const here = within(nav).getByRole('list', { name: 'This Mac' })
@@ -1154,13 +1155,13 @@ describe('the Settings tab', () => {
     expect(screen.queryByRole('button', { name: 'Clean up' })).toBeNull()
   })
 
-  it('on another computer’s home, leaves trusting outside code, reviews posting themselves and removing folders to the person', async () => {
+  it('on another computer’s home, sets what Run it does with outside code, and leaves reviews posting themselves to the person', async () => {
     const studio = onLinuxHome('studio')
     const { client } = fakeClient({ connection: studio.connection })
     withServices(<Settings at="pull-requests" />, client, fakeHost({ homes: studio.homes }))
     expect(await screen.findByRole('switch', { name: /Althar as co-author/ })).toBeTruthy()
     expect(screen.queryByRole('switch', { name: /Post reviews of my team/ })).toBeNull()
-    expect(screen.queryByText('When I say Run it on code from outside the team')).toBeNull()
+    expect(await screen.findByText('When I say Run it on code from outside the team')).toBeTruthy()
     // About is this Mac's, under its heading; its storage is measured by this Mac's own runtime, which this window doesn't reach.
     const here = within(screen.getByRole('navigation', { name: 'Settings' })).getByRole('list', { name: 'This Mac' })
     await userEvent.click(within(here).getByRole('button', { name: 'About Althar' }))

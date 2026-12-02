@@ -3,8 +3,10 @@ import type { KeyboardEvent, ReactNode, SyntheticEvent } from 'react'
 import { Icon, type IconName } from '@althar/ui/foundations'
 import { EmptyState } from '@althar/ui/setup'
 
+import { LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
 import { canCall, homeLacksCall } from '../../data/client'
 import { useServices } from '../../data/Services'
+import { behindText, HomeBehind } from './HomeBehind'
 import s from './Homes.module.css'
 import { useHomeName } from './useHomes'
 
@@ -15,18 +17,16 @@ import { useHomeName } from './useHomes'
  * part, a calm line on what is there and still works there; where it shows it
  * but won't take a change from here, the part as it stands, unchangeable, under
  * one quiet line. Never an error, and never a placeholder waiting on a read
- * that won't come. Where it is because the home has no such call at all, being
- * of an older release (`has`), the line says to update it there instead. In
- * this computer's own window every call is the window's, and the part is just
- * itself.
+ * that won't come. Where it is because the home is of an older release, which
+ * doesn't have the call or doesn't let a window on another computer make it yet
+ * (`homeLacksCall`), its update in the line's place, run from here where the
+ * window can: the part shown as it stands under it, or nothing more where the
+ * home doesn't show it. In this computer's own window every call is the
+ * window's, and the part is just itself.
  */
 
 export const holdsText = {
   cantChange: (home: string) => `This window can’t change these on ${home} yet.`,
-  /** Where the home's Althar is older than the window's, without a call the part changes with. */
-  olderChange: (home: string) => `The Althar on ${home} is older than this one. Update it there to change these here.`,
-  /** Where it is without a call the part reads with. */
-  olderShow: (home: string) => `The Althar on ${home} is older than this one, and can’t show this here yet. Update it there.`,
 }
 
 /** Why a part isn't shown, before what still holds there: the same words wherever it is. */
@@ -84,21 +84,22 @@ export function HomeHolds({
   if (!remote) return <>{children}</>
   const older = (tags: ReadonlyArray<string>) => tags.some((tag) => homeLacksCall(client, tag))
   if (reads.some((tag) => !canCall(client, tag)))
-    return (
-      <EmptyState
-        variant="flush"
-        icon={unshown.icon}
-        title={unshown.title(name)}
-        line={older(reads) ? holdsText.olderShow(name) : unshown.line}
-      />
+    return older(reads) ? (
+      <HomeBehind line={behindText.shown} since={LAST_WITHOUT_PROJECT_SETTINGS} />
+    ) : (
+      <EmptyState variant="flush" icon={unshown.icon} title={unshown.title(name)} line={unshown.line} />
     )
   if (changes.every((tag) => canCall(client, tag))) return <>{children}</>
   return (
     <div className={s.holds}>
-      <p className={s.holdsLine}>
-        <Icon name="lock" size={13} className={s.holdsIcon} />
-        {older(changes) ? holdsText.olderChange(name) : holdsText.cantChange(name)}
-      </p>
+      {older(changes) ? (
+        <HomeBehind line={behindText.settings} since={LAST_WITHOUT_PROJECT_SETTINGS} />
+      ) : (
+        <p className={s.holdsLine}>
+          <Icon name="lock" size={13} className={s.holdsIcon} />
+          {holdsText.cantChange(name)}
+        </p>
+      )}
       <Held>{children}</Held>
     </div>
   )

@@ -419,7 +419,7 @@ describe('an error over the API', () => {
             ['NotFound', "That task isn't there any more.", { _tag: 'NotFound', what: 'task' }],
           )
         const socket = yield* client({ kind: 'socket' })
-        const kept = yield* Effect.flip(socket.GetAgentCatalog({}))
+        const kept = yield* Effect.flip(socket.ListEditors({}))
         assert.instanceOf(kept, ApiError)
         if (kept instanceof ApiError)
           assert.deepStrictEqual(

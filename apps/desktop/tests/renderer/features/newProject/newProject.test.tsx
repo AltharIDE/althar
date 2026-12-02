@@ -1184,7 +1184,9 @@ describe('a new project on a home on another computer', () => {
   })
 
   it('makes it with a code host and a tracker connected there, offering neither where the home won’t let this window use them', async () => {
-    const at = onHome({ listConnections: vi.fn(async () => connected) })
+    // A home of a release before a window on another computer could set a project's tracker, nor publish its code there.
+    const before = SOCKET_CALLS.filter((tag) => tag !== 'SetProjectTracker' && tag !== 'ListContainers')
+    const at = onHome({ listConnections: vi.fn(async () => connected) }, before)
     await userEvent.click(way(/^Start empty/))
     await named('Tide Tables')
     await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))

@@ -136,5 +136,5 @@ export const PlansApi = RpcGroup.make(
   /** Discards changes to issues: nothing changes on the tracker. The person's own window's, as discarding a draft is. */
   command('DiscardIssueChanges', { changesId: Schema.String }, Schema.Void),
   /** The person's open issues on the connected trackers, and in the project's repository. */
-  call('ListIssues', { projectId: Schema.String }, IssueList),
+  call('ListIssues', { projectId: Schema.String }, IssueList, { socket: true }),
 ).middleware(ClientAuthority)

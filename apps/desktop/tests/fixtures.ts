@@ -1227,6 +1227,8 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getMissedReports: vi.fn(async () => []),
     openInEditor: vi.fn(async () => true),
     openCode: vi.fn(async () => true),
+    placeInTask: vi.fn(async () => null),
+    placeOfCode: vi.fn(async () => null),
     // Names no code, unless a test says what they name.
     findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
       place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/retry-the-checkout' }] },
@@ -1590,6 +1592,11 @@ export const onLinuxHome = (name = 'studio') => {
     onOpen: vi.fn(off),
     onProject: vi.fn(off),
     onNewProject: vi.fn(off),
+    editors: vi.fn(async () => [
+      { id: 'cursor', name: 'Cursor' },
+      { id: 'zed', name: 'Zed' },
+    ]),
+    openInEditor: vi.fn(async () => true),
   }
   return {
     homes,

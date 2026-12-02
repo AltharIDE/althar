@@ -62,7 +62,7 @@ describe('a client on a home of an older release', () => {
         assert.strictEqual((yield* Effect.flip(Stream.runDrain(api.Watch({})))).reason, 'HomeLacks')
         assert.deepStrictEqual((yield* api.GetConnectionInfo({})).has, ['GetConnectionInfo'])
         // One a socket can't make on any home isn't put down to its age: it goes, and the home refuses it as before.
-        const went = yield* Effect.exit(api.GetAgentCatalog({}))
+        const went = yield* Effect.exit(api.ListEditors({}))
         assert.include(Exit.isFailure(went) ? Cause.pretty(went.cause) : 'answered', 'Unknown request tag')
       }),
     ),

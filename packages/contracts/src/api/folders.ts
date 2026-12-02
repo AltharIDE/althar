@@ -83,12 +83,12 @@ export const FoldersApi = RpcGroup.make(
    */
   call('GetStorageSize', { place: PlaceId, refresh: Schema.Boolean }, StorageSize),
   /** Removes every finished task's folder nothing holds, whatever its wait; their branches stay, and each comes back when its task needs it. */
-  command('CleanUpFolders', {}, FoldersFreed),
+  command('CleanUpFolders', {}, FoldersFreed, { socket: true }),
   /**
    * Removes one finished task's folder by hand, though something holds it,
    * but while something runs from it. `seen` is what the person was told
    * holds it as they chose to: where more would be lost with it now, it
    * stays, refused (`ChangedSinceSeen`).
    */
-  command('RemoveTaskFolder', { taskId: Schema.String, seen: Schema.NullOr(FolderHeld) }, FoldersFreed),
+  command('RemoveTaskFolder', { taskId: Schema.String, seen: Schema.NullOr(FolderHeld) }, FoldersFreed, { socket: true }),
 ).middleware(ClientAuthority)

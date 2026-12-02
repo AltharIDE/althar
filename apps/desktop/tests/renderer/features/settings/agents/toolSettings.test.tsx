@@ -177,15 +177,24 @@ describe('Settings › MCP servers', () => {
     const homes = { ...studio.homes, thisComputerServers: vi.fn(async () => servers), addThisComputerServers }
     withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes })
     // Those the home has aren't named; those it hasn't are, with the variable the home needs set too.
-    const line = await main().findByRole('note')
-    expect(line.textContent).toContain('not on studio: github and sentry')
+    const line = await main().findByRole('note', { name: '2 MCP servers on this Mac aren’t on studio' })
+    expect(
+      within(line)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['github', 'sentry'])
     expect(line.textContent).toContain('github reads GITHUB_TOKEN: set it on studio too.')
-    await userEvent.click(within(line).getByRole('button', { name: 'Add them to studio' }))
+    await userEvent.click(within(line).getByRole('button', { name: 'Add to studio' }))
     // Said no: offered again, nothing said wrong.
-    expect(await within(main().getByRole('note')).findByRole('button', { name: 'Add them to studio' })).toBeTruthy()
-    await userEvent.click(within(main().getByRole('note')).getByRole('button', { name: 'Add them to studio' }))
+    expect(await within(main().getByRole('note')).findByRole('button', { name: 'Add to studio' })).toBeTruthy()
+    await userEvent.click(within(main().getByRole('note')).getByRole('button', { name: 'Add to studio' }))
     // Said at once, while main adds them into the agents signed in on the home, by name alone.
-    expect(main().getByRole('note').textContent).toContain('Adding github and sentry to studio')
+    expect(main().getByRole('note').textContent).toContain('Adding to studio…')
+    expect(
+      within(main().getByRole('note'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['github', 'sentry'])
     expect(within(main().getByRole('note')).queryByRole('button')).toBeNull()
     expect(addThisComputerServers).toHaveBeenLastCalledWith(['github', 'sentry'], ['claude'])
     expect(client.addServer).not.toHaveBeenCalled()
@@ -203,9 +212,9 @@ describe('Settings › MCP servers', () => {
     }))
     const homes = { ...studio.homes, thisComputerServers: vi.fn(async () => [{ name: 'github', reads: [] }]), addThisComputerServers }
     withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes })
-    await userEvent.click(within(await main().findByRole('note')).getByRole('button', { name: 'Add it to studio' }))
+    await userEvent.click(within(await main().findByRole('note')).getByRole('button', { name: 'Add to studio' }))
     expect(await within(main().getByRole('note')).findByText(/its `claude` command isn’t on this computer/)).toBeTruthy()
-    expect(within(main().getByRole('note')).getByRole('button', { name: 'Add it to studio' })).toBeTruthy()
+    expect(within(main().getByRole('note')).getByRole('button', { name: 'Add to studio' })).toBeTruthy()
   })
 
   it('adds a server to the home’s agents signed in there, else to OpenCode’s settings, which need no program to write', () => {
@@ -376,9 +385,13 @@ describe('Settings › Skills', () => {
       ...fakeHost(),
       homes: { ...studio.homes, thisComputerSkills: vi.fn(async () => own) },
     })
-    const line = await main().findByRole('note')
-    expect(line.textContent).toContain('not on studio: release-notes and rewritten')
-    await userEvent.click(within(line).getByRole('button', { name: 'Add them to studio' }))
+    const line = await main().findByRole('note', { name: '2 skills on this Mac aren’t on studio' })
+    expect(
+      within(line)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['release-notes', 'rewritten'])
+    await userEvent.click(within(line).getByRole('button', { name: 'Add to studio' }))
     // Each staged on the home at the commit approved here; only the one whose files are those approved here is approved there.
     await waitFor(() => expect(main().getByRole('note').textContent).toContain('rewritten isn’t on GitHub as you approved it here'))
     expect(client.stageSkill).toHaveBeenCalledWith({ repo: 'acme/agent-skills', ref: approved, subpath: 'skills/release-notes' })

@@ -162,7 +162,8 @@ test('a home’s MCP servers name this computer’s it hasn’t, and add them th
     const main = remote.getByRole('main')
     await expect(main.getByRole('button', { name: /^linear/ })).toBeVisible()
     const line = main.getByRole('note')
-    await expect(line).toContainText('not on runner-1: github')
+    await expect(line).toHaveAccessibleName('An MCP server on this Mac isn’t on runner-1')
+    await expect(line.getByRole('listitem')).toHaveText(['github'])
     // The variable it reads where it runs is named, for the home to have too; what its settings write out never shows.
     await expect(line).toContainText('github reads GITHUB_TOKEN: set it on runner-1 too.')
     await still(remote)
@@ -178,7 +179,7 @@ test('a home’s MCP servers name this computer’s it hasn’t, and add them th
       return said.length
     })
     expect(asked).toBe(0)
-    await line.getByRole('button', { name: 'Add it to runner-1' }).click()
+    await line.getByRole('button', { name: 'Add to runner-1' }).click()
     await expect
       .poll(() =>
         electronApp.evaluate(() => (globalThis as { asked?: ReadonlyArray<{ message: string }> }).asked?.map((one) => one.message)),

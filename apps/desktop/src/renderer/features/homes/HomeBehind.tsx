@@ -41,6 +41,15 @@ export const behindText = {
     update: (home: string) => `Update ${home} to change these from here`,
     coming: (home: string) => `Changing these from here comes with ${home}’s next update`,
   },
+  editor: {
+    update: (home: string) => `Update ${home} to open its files in an editor here`,
+    coming: (home: string) => `Opening ${home}’s files in an editor here comes with its next update`,
+  },
+  /** A part of a project's settings the home doesn't show this window yet. */
+  shown: {
+    update: (home: string) => `Update ${home} to show this here`,
+    coming: (home: string) => `This shows here with ${home}’s next update`,
+  },
   /** Under the title, where no release brings it yet. */
   unreleased: (home: string) => `No Althar host release has it yet. Once one does, update ${home} here.`,
 } satisfies Record<string, Behind | ((home: string) => string)>

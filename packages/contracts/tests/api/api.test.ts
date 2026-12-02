@@ -771,19 +771,34 @@ describe('the calls a socket may make', () => {
     // A home's status line: its runs, and terminals opened there, read and typed into, the stream of what they print too.
     for (const tag of ['ListLaunches', 'StopLaunch', 'OpenTerminal', 'ListTerminals', 'AttachTerminal', 'WriteTerminal', 'CloseTerminal'])
       assert.include(SOCKET_CALLS, tag)
-    // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window: an
-    // answer. A goal doesn't: a socket sets one as it talks to leads, and it drives a lead as the socket's messages do.
-    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer'])
-      assert.notInclude(SOCKET_CALLS, tag)
+    // Putting a repository on a host and the person's word stay with the person's own window: an answer. A goal doesn't: a
+    // socket sets one as it talks to leads, and it drives a lead as the socket's messages do.
+    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'Answer']) assert.notInclude(SOCKET_CALLS, tag)
     for (const tag of ['Send', 'SetThreadGoal']) assert.include(SOCKET_CALLS, tag)
     // Where a plan runs is chosen and started from any window, a remote home's too.
     for (const tag of ['StartPlan', 'PlacePlan']) assert.include(SOCKET_CALLS, tag)
-    // The home's own settings change from its window; a project's rules stay with the project's own settings, and letting
-    // reviews post themselves, with no press of the person's, stays theirs.
+    // The home's own settings and a project's change from its window, every one, as from this computer's own: its rules,
+    // repositories and their setup, its tracker and its removal too. Letting reviews post themselves, with no press of the
+    // person's, stays theirs.
     for (const tag of ['SetAgentsAtOnce', 'SetPlansAndReviews', 'ListPresets', 'SetFolderWait', 'GetTaskFolders'])
       assert.include(SOCKET_CALLS, tag)
-    for (const tag of ['SetProjectRules', 'SetRunOutside', 'SetPostTeamReviews', 'CleanUpFolders', 'RemoveTaskFolder', 'RemovePreset'])
-      assert.notInclude(SOCKET_CALLS, tag)
+    for (const tag of [
+      'SetProjectRules',
+      'SetRepository',
+      'AddRepositories',
+      'LeaveOutRepository',
+      'SetProjectTracker',
+      'ListContainers',
+      'SetArtifactsHome',
+      'RemoveProject',
+      'SetRunOutside',
+      'CleanUpFolders',
+      'RemoveTaskFolder',
+      'RemovePreset',
+      'SaveAcpConnection',
+    ])
+      assert.include(SOCKET_CALLS, tag)
+    assert.notInclude(SOCKET_CALLS, 'SetPostTeamReviews')
     // Its MCP servers and skills show and change there too; a server's sign-in opens a browser where it runs, so stays.
     for (const tag of ['GetAgentTools', 'ListSkills', 'AddServer', 'ApproveSkill']) assert.include(SOCKET_CALLS, tag)
     assert.notInclude(SOCKET_CALLS, 'SignInToolServer')
@@ -811,7 +826,8 @@ describe('the calls a socket may make', () => {
     ])
       assert.include(SOCKET_CALLS, tag)
     // What stays the person's word: answering, pushing, merging, posting, publishing, running outside code, turning an
-    // automation on or running it, loosening what agents may do, and what can't be undone.
+    // automation on or running it, loosening what a task's agents may do from its thread, and what can't be undone of a
+    // task. A project's settings, its rules too, aren't among them: they change from any window, as above.
     for (const tag of [
       'Answer',
       'AnswerQuestion',
@@ -838,11 +854,9 @@ describe('the calls a socket may make', () => {
       'RunAutomationNow',
       'UndoTurn',
       'ForgetConversation',
-      'RemoveProject',
       'MoveTask',
       'DropMove',
       'WorkToward',
-      'SaveAcpConnection',
     ])
       assert.notInclude(SOCKET_CALLS, tag)
   })
