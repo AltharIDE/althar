@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useSyncExternalStore } from 'react'
+import { type ReactNode, useSyncExternalStore } from 'react'
 
 import type { BoardCall, BoardSnapshot, BoardTask } from '@althar/contracts'
 import { ArtifactTile, BoardCard, type BoardCardProps } from '@althar/ui/board'
@@ -59,6 +59,9 @@ export const choicesOf = (call: BoardCall | null) => {
   return { field: field.id, text: field.question, options: field.options.map((one) => ({ value: one.value, label: one.label })) }
 }
 
+/** The props of a card that stands for an artifact's ask: all but how it opens, which is the artifact's. */
+type ArtifactAskCard = Omit<BoardCardProps, 'onOpen' | 'current' | 'text'>
+
 /**
  * What a permission its chat asks says in one short line, never its command, nor the title the agent's adapter gave it,
  * which is often the command with a verb in front: what can't be undone, by its action and so; else, for a command, that
@@ -86,11 +89,32 @@ export function ArtifactAsk({
   projectId: string
   taskId: string
   work?: BoardTask
-  card: Omit<BoardCardProps, 'onOpen' | 'current' | 'text'>
+  card: ArtifactAskCard
   'data-move'?: string
 }) {
   const { open } = useArtifact(projectId, taskId, work)
   return <BoardCard {...card} onOpen={open} {...rest} />
+}
+
+/**
+ * A permission no card of the board waits on, by its task: an artifact's chat set aside, or left in another lane, is still
+ * an artifact, so its command stays off the board and its press opens its room; any other task's is `other`.
+ */
+export function StandaloneAsk({
+  projectId,
+  taskId,
+  artifact,
+  other,
+  ...rest
+}: {
+  projectId: string
+  taskId: string
+  artifact: ArtifactAskCard
+  other: ReactNode
+  'data-move'?: string
+}) {
+  const { chat } = useArtifact(projectId, taskId)
+  return chat?.artifact !== undefined ? <ArtifactAsk projectId={projectId} taskId={taskId} work={chat} card={artifact} {...rest} /> : other
 }
 
 export function ArtifactOnBoard({

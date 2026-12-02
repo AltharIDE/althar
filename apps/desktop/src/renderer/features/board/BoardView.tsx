@@ -80,8 +80,7 @@ import { ago, clock, runningCalmly } from '../../shared/time'
 import { runsOnOf, useWorkers } from '../../shared/useWorkers'
 import { text as stuckText } from '../task/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
-import { useArtifact } from '../canvases/ArtifactInThread'
-import { ArtifactAsk, ArtifactOnBoard, askedIn } from '../canvases/ArtifactOnBoard'
+import { ArtifactAsk, ArtifactOnBoard, askedIn, StandaloneAsk } from '../canvases/ArtifactOnBoard'
 import { arrivesQuietly, markArrived, watch } from './arrived'
 import s from './Board.module.css'
 import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } from './lanes'
@@ -810,18 +809,6 @@ export const permissionCardOf = (call: BoardCall, artifact = false): Card => ({
   // An artifact's chat never has its command on the board: it is in its chat.
   ...(artifact ? { why: askedIn(call), whyOneLine: true } : askedOf(call)),
 })
-
-/**
- * A permission no card of the board waits on: its task's card, and where it is decided. An artifact's chat set aside, or
- * left in another lane, is still an artifact: its command stays off the board and its press opens its room.
- */
-function StandaloneAsk({ projectId, call, onOpen }: { projectId: string; call: BoardCall; onOpen: () => void }) {
-  const taskId = call.taskId ?? ''
-  const { chat } = useArtifact(projectId, taskId)
-  if (chat?.artifact !== undefined)
-    return <ArtifactAsk projectId={projectId} taskId={taskId} work={chat} data-move={call.id} card={permissionCardOf(call, true)} />
-  return <BoardCard taskId={taskId} data-move={call.id} {...permissionCardOf(call)} onOpen={onOpen} />
-}
 
 /** Whether a call asks for an answer of yes or no: a permission, or a checkout; not a question or a stuck step. */
 const isAsk = (call: BoardCall) => call.stuck === null && call.kind !== 'question'
@@ -1692,7 +1679,21 @@ export function BoardView({
                 onOpen={() => onOpen(ask.waiting.task.threadId)}
               />
             ) : isAsk(ask.call) && projectId !== undefined && ask.call.taskId !== null ? (
-              <StandaloneAsk key={ask.call.id} projectId={projectId} call={ask.call} onOpen={() => onOpen(ask.call.threadId)} />
+              <StandaloneAsk
+                key={ask.call.id}
+                projectId={projectId}
+                taskId={ask.call.taskId}
+                data-move={ask.call.id}
+                artifact={permissionCardOf(ask.call, true)}
+                other={
+                  <BoardCard
+                    taskId={ask.call.taskId}
+                    data-move={ask.call.id}
+                    {...permissionCardOf(ask.call)}
+                    onOpen={() => onOpen(ask.call.threadId)}
+                  />
+                }
+              />
             ) : isAsk(ask.call) ? (
               <BoardCard
                 taskId={ask.call.taskId ?? ''}
