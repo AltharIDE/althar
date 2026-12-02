@@ -90,7 +90,7 @@ export interface LoadWorker {
   id: string
   /** As the person knows it: Linux worker 3f9a2c. */
   name: string
-  state: WorkerState
+  state: WorkerState | 'updating'
   /** How busy it is against its own number, where it says: the home's tasks at work there, and how many it takes at once. */
   agents?: { running: number; atOnce: number }
   /** Its CPU in use, 0 to 1, where it reports it. */

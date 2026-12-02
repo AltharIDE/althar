@@ -658,6 +658,15 @@ describe('a normal task assigned to a worker', () => {
                 projectIds: [projectId],
                 ...(held === undefined ? {} : { workspaceId: held }),
               },
+              {
+                workerId: 'wrk_' + '6'.repeat(32),
+                connected: true,
+                sideBySide: true,
+                updating: true,
+                busy: true,
+                providers: ['codex'],
+                projectIds: [projectId],
+              },
             ],
             open: (request) =>
               Effect.gen(function* () {
@@ -687,11 +696,15 @@ describe('a normal task assigned to a worker', () => {
         )
         assert.isDefined(held)
         const named = { taskId: task.id, threadId: task.threadId, title: 'Follow up on the worker', project: project.name }
-        assert.deepStrictEqual((yield* client.GetWorkers({})).workers[0]?.task, named)
+        const [legacy, updating] = (yield* client.GetWorkers({})).workers
+        assert.deepInclude(legacy, { activity: 'idle', busy: true, task: named })
+        assert.deepInclude(updating, { activity: 'updating', busy: true, tasks: [] })
+        assert.isDefined(updating?.atOnce)
         // Gone offline during it, the worker still names it.
         online = false
         const [gone] = (yield* client.GetWorkers({})).workers
         assert.deepInclude(gone, { connected: false, busy: true, task: named })
+        assert.isUndefined(gone?.activity)
       }),
     ),
   )

@@ -181,8 +181,10 @@ describe('a worker, as the window lists it', () => {
   it('lists it for the load popover on one line: its agents of its number, its CPU and memory, and offline since when', () => {
     // Never as one task: an older release takes one, and a stopped task isn't at work there.
     expect(loadWorkerOf(worker)).toEqual({ id: worker.workerId, name: workerName(worker), state: 'free' })
-    // An older worker's task is the workspace it holds, its agent stopped or not: no count to give, only where it stands.
-    expect(loadWorkerOf({ ...worker, busy: true, task })).toEqual({ id: worker.workerId, name: workerName(worker), state: 'working' })
+    const legacy = { ...worker, busy: true, tasks: [task], task }
+    expect(loadWorkerOf({ ...legacy, activity: 'idle' })).toEqual({ id: worker.workerId, name: workerName(worker), state: 'free' })
+    expect(loadWorkerOf({ ...legacy, activity: 'working' }).state).toBe('working')
+    expect(loadWorkerOf(legacy).state).toBe('working')
     const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
     const two = { ...worker, capacity, atOnce, tasks: [task, { ...task, taskId: 't2', title: 'Fix that' }], task }
     expect(loadWorkerOf(two)).toMatchObject({ state: 'working', agents: { running: 2, atOnce: 3 } })
@@ -192,9 +194,9 @@ describe('a worker, as the window lists it', () => {
     const used = { ...two, capacity: { ...capacity, totalMemoryMib: 8192, cpuPercent: 46 } }
     expect(loadWorkerOf(used)).toMatchObject({ cpu: 0.46, memory: 0.75 })
     expect(loadWorkerOf({ ...used, tasks: [], task: null })).toMatchObject({ state: 'free', agents: { running: 0, atOnce: 3 } })
-    // Updating, it runs nothing and the home reads no load: at work, in words, never 0 of its number.
-    const updating = { ...worker, sideBySide: true, busy: true, tasks: [], task: null }
-    expect(loadWorkerOf(updating)).toMatchObject({ state: 'working' })
+    const updating = { ...worker, activity: 'updating', busy: true, atOnce, tasks: [], task: null } as const
+    expect(loadWorkerOf(updating)).toMatchObject({ state: 'updating' })
+    expect(loadWorkerOf({ ...updating, connected: false }).state).toBe('offline')
     expect(loadWorkerOf(updating)).not.toHaveProperty('agents')
     expect(loadWorkerOf({ ...worker, capacity: { ...capacity, freeDiskMib: 0 } }).state).toBe('full')
     // Offline: since when it left, where the home says.

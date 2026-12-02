@@ -17,7 +17,6 @@ import {
   type LoadRow,
   type LoadWorker,
   percent,
-  type WorkerState,
 } from './load'
 import s from './LoadPeek.module.css'
 
@@ -58,7 +57,7 @@ export interface LoadPeekText {
   runningOn: (machine: string) => string
   workers: string
   /** Where a worker stands, at its row's end. */
-  workerState: Record<WorkerState, string>
+  workerState: Record<LoadWorker['state'], string>
   /** A worker's agents at work, of how many it takes at once. */
   workerAgents: (running: number, atOnce: number) => string
   /** Offline, and since when. */
@@ -91,7 +90,7 @@ export const loadPeekText: LoadPeekText = {
   running: 'Running',
   runningOn: (machine) => `Running on ${machine}`,
   workers: 'Workers',
-  workerState: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline' },
+  workerState: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline', updating: 'Updating' },
   workerAgents: (running, atOnce) => `${running} of ${atOnce}`,
   workerAway: (since) => `Offline ${since}`,
   workerCpu: (p) => `CPU ${p}%`,
@@ -248,7 +247,7 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
 /** Where a worker stands, in a few words at its row's end: offline and since when, full, free, or its agents of its number. */
 function standingOf(worker: LoadWorker, t: LoadPeekText) {
   if (worker.state === 'offline') return worker.away === undefined ? t.workerState.offline : t.workerAway(worker.away)
-  if (worker.state === 'full') return t.workerState.full
+  if (worker.state === 'full' || worker.state === 'updating') return t.workerState[worker.state]
   const agents = worker.agents
   if (agents === undefined || (agents.running === 0 && worker.state === 'free')) return t.workerState[worker.state]
   return t.workerAgents(agents.running, agents.atOnce)

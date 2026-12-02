@@ -103,6 +103,16 @@ export const homeWorkers = (
     }
     const workers = enrolled.map((worker): HomeWorker => {
       const { busy, tasks, ...more } = runs(worker)
+      const load = loads.get(worker.workerId)
+      const activity = !worker.connected
+        ? undefined
+        : worker.updating === true
+          ? 'updating'
+          : load === undefined
+            ? undefined
+            : load.running.length > 0
+              ? 'working'
+              : 'idle'
       return {
         workerId: worker.workerId,
         ...(worker.name === undefined ? {} : { name: worker.name }),
@@ -115,6 +125,7 @@ export const homeWorkers = (
         ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
         connected: worker.connected,
         busy,
+        ...(activity === undefined ? {} : { activity }),
         tasks,
         ...(more.atOnce === undefined ? {} : { atOnce: more.atOnce }),
         ...(more.inUse === undefined ? {} : { inUse: more.inUse }),

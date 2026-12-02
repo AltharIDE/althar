@@ -12201,6 +12201,24 @@
     "HomeWorker": {
       "additionalProperties": true,
       "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "enum": ["idle", "working", "updating"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["idle", "working", "updating"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
         "anyProject": {
           "type": "boolean"
         },

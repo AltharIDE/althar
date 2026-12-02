@@ -1,5 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
+import { OpenLiterals } from '../open'
 import {
   WorkerPreviewRequest,
   WorkerPreviewResponse,
@@ -135,6 +136,8 @@ export const HomeWorker = Schema.Struct({
    * offline, it still holds the workspace of a task it went offline during, until it says it stopped.
    */
   busy: Schema.Boolean,
+  /** What a connected worker is doing, independent of whether it is holding a workspace or taking more tasks. */
+  activity: Schema.optionalKey(OpenLiterals(['idle', 'working', 'updating'], 'unknown')),
   /**
    * The home's tasks whose agents are at work there now, however many. None from an older home, which says only `task`.
    */

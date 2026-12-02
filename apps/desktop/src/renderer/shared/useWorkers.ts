@@ -179,24 +179,30 @@ export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker
   return { title: 'Its agents’ sandbox can’t start.', body: 'Its check found bubblewrap couldn’t make a sandbox there.' }
 }
 
-/**
- * A worker as the load popover lists it, on one line: where it stands, its agents at work of its own number where the home reads them, its CPU
- * and memory in use where it reports them, and offline, since when. Never as one task: it runs as many as its number.
- */
+/** A worker in the load popover, with its live activity and the readings it reports. */
 export const loadWorkerOf = (worker: HomeWorker, now: Date = new Date()): LoadWorker => {
-  const state = workerStateOf(worker)
-  const { capacity } = worker
-  const leftAt = worker.seen?.leftAt
+  const { activity, capacity, atOnce } = worker
+  const working = activity === 'working' || (activity !== 'idle' && workerStateOf(worker) === 'working')
+  const state = !worker.connected
+    ? 'offline'
+    : activity === 'updating' || worker.update?.state === 'started'
+      ? 'updating'
+      : working
+        ? 'working'
+        : capacity?.freeMemoryMib === 0 || capacity?.freeDiskMib === 0
+          ? 'full'
+          : 'free'
+  const away = state === 'offline' && worker.seen?.leftAt !== undefined ? ago(worker.seen.leftAt, now) : ''
   return {
     id: worker.workerId,
     name: workerName(worker),
     state,
-    // Its count only where the home reads its load, a worker that runs tasks side by side: an older one's `task` is the
-    // workspace it holds, stopped or not, and one updating runs none, so those say where they stand in words.
-    ...(worker.atOnce === undefined ? {} : { agents: { running: tasksOf(worker).length, atOnce: worker.atOnce.count } }),
+    ...(atOnce === undefined || state === 'updating' || state === 'offline'
+      ? {}
+      : { agents: { running: tasksOf(worker).length, atOnce: atOnce.count } }),
     ...(capacity?.cpuPercent === undefined ? {} : { cpu: capacity.cpuPercent / 100 }),
     ...(capacity?.totalMemoryMib === undefined ? {} : { memory: Math.max(0, 1 - capacity.freeMemoryMib / capacity.totalMemoryMib) }),
-    ...(state === 'offline' && leftAt !== undefined && ago(leftAt, now) !== '' ? { away: ago(leftAt, now) } : {}),
+    ...(away === '' ? {} : { away }),
   }
 }
 
