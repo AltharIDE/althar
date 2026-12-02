@@ -28,6 +28,7 @@ import {
   type OnePressAction,
   type FoundAccount,
   type ProjectRulesView,
+  type AgentSettingsFile,
   type SandboxEdits,
   Api,
   ApiError,
@@ -148,6 +149,13 @@ interface Written {
    * never shows, or that has gone. Asked of more than one call takes, it reads in as many.
    */
   readonly getThreadItems: (threadId: string, itemIds: Iterable<string>) => Promise<ReadonlyMap<string, ThreadItem | null>>
+  /** The person's word on a repository's agent settings files, as they were shown them: each sent as the contract takes it. */
+  readonly decideAgentSettings: (input: {
+    readonly projectId: string
+    readonly repositoryId: string
+    readonly trusted: boolean
+    readonly files: ReadonlyArray<AgentSettingsFile>
+  }) => Promise<void>
   /**
    * Runs `start`, and every read it starts goes behind (`BACKGROUND`): a read nobody waits on, as the change feed starts
    * them to keep what a screen holds current, which the runtime answers a few at a time, after a press. What `start`
@@ -390,6 +398,10 @@ export const connect = async (
         })
   const written: Written = {
     ...(connection === undefined ? {} : { connection }),
+    decideAgentSettings: ({ files, ...input }) =>
+      command((commandId) =>
+        api.DecideAgentSettings({ commandId, ...input, files: files.map(({ agent, file, hash, runs }) => ({ agent, file, hash, runs })) }),
+      ),
     getSearchDocuments: (after, search, signal) =>
       settle(
         api.GetSearchDocuments({

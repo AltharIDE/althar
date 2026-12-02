@@ -355,6 +355,7 @@ export const layers = {
         'taskTitle.ts',
         'searchRows.ts',
         'notes.ts',
+        'repositoryTrust.ts',
         'canvasComments.ts',
         'Artifacts.ts',
         'handed.ts',
