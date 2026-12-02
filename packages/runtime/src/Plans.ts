@@ -39,6 +39,8 @@ import { setToward } from './towards'
 import { Runs } from './Runs'
 import type { PlanStep, TaskEnd, TaskEnding } from './planParameters'
 import { blockedIn } from './waits'
+import { beforeFirstStep } from './runRecords'
+import { rewritePlacement } from './taskPlaces'
 import { homeOnlyOf, workerRequirementsOf } from './workerRequirements'
 
 /*
@@ -135,9 +137,16 @@ export class Plans extends Context.Service<
      * (`auto`), or null for the home. Its countdown starts it there, as Start does without a worker of its own. One counting
      * down that the chosen place can't take now is held, so it waits for the person rather than failing as its time comes.
      * Whether it was held. With `chosenAt`, when the person chose it, a choice older than the one the plan has changes nothing,
-     * so choices that reach it out of order leave the latest.
+     * so choices that reach it out of order leave the latest. Started here, its first step still waiting for room, a worker
+     * takes it now, its waiting step then waiting for that worker; with `lead`, its lead on that model there.
      */
-    place(planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number): Effect.Effect<boolean, unknown>
+    place(
+      planId: string,
+      runsOn: string | null,
+      actorId: ActorId,
+      chosenAt?: number,
+      lead?: { readonly model: string },
+    ): Effect.Effect<boolean, unknown>
     /** What keeps a plan not yet begun from starting where it is placed, in the words its card says it; undefined where nothing does. */
     problem(planId: string): Effect.Effect<string | undefined, unknown>
     /**
@@ -541,7 +550,7 @@ export class Plans extends Context.Service<
           return true
         })
 
-      const place = (planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number) =>
+      const place = (planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number, lead?: { readonly model: string }) =>
         Effect.gen(function* () {
           const later = (plan: PlanRow) => {
             const before = parametersOf(plan).runsOnChosenAt
@@ -565,7 +574,7 @@ export class Plans extends Context.Service<
           )
           // A choice made before the one it has, reaching it after: the later one stands.
           if (!placed && (yield* load(planId)).state === 'proposed') return false
-          if (!placed && runsOn !== null && (yield* moveOut(planId, runsOn, actorId, chosenAt))) return false
+          if (!placed && runsOn !== null && (yield* moveOut(planId, runsOn, actorId, chosenAt, lead)) !== 'begun') return false
           if (!placed)
             return yield* new ApiError({ reason: 'Invalid', message: 'This task has started already, so where it runs can’t change now.' })
           return yield* holdIfUnfit(planId, actorId)
@@ -573,46 +582,63 @@ export class Plans extends Context.Service<
 
       /**
        * Started here, its first step waiting for room among the agents at work on this computer (held back for its memory or
-       * CPU, or every agent busy) or for its checkout: placed on a worker, it starts there now, checked as a start is. Its
-       * waiting step leaves this computer's line in the same transaction that places it, so it never waits in both. Whether it
-       * moved: false where it had begun here, or already waits on a worker. A worker that turns it down as it starts leaves it
-       * to start here again, at the back of the line, and the start's refusal is what the person reads.
+       * CPU, or every agent busy): placed on a worker, it waits for that worker instead, and starts there as soon as it has
+       * room, at once where it is free. Checked as a start is, before anything moves; one the worker can't take stays where it
+       * waits, and the person reads why. Its waiting step stays as it is: only where its run and plan say it runs changes, in
+       * one write, so nothing is lost between two places if Althar stops. A pick made before the plan's last choice changes
+       * nothing, as for a plan not begun. The lead's model, where given, is the one checked there and kept. Whether it moved:
+       * false where it had begun, or already runs on a worker.
        */
-      const moveOut = (planId: string, runsOn: string, actorId: ActorId, chosenAt?: number) =>
+      const moveOut = (
+        planId: string,
+        runsOn: string,
+        actorId: ActorId,
+        chosenAt?: number,
+        lead?: { readonly model: string },
+      ): Effect.Effect<'moved' | 'stale' | 'begun', unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom> =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const moved = yield* sql.withTransaction(
             Effect.gen(function* () {
               const plan = yield* load(planId)
-              const { runsOn: _was, runsOnChosenAt: _then, ...rest } = parametersOf(plan)
-              if (plan.state !== 'accepted' || rest.workerId !== undefined) return undefined
-              const parameters = JSON.stringify({ ...rest, runsOn, ...(chosenAt === undefined ? {} : { runsOnChosenAt: chosenAt }) })
-              // The same checks as its start makes, before anything of it moves: one the worker can't take stays where it waits.
-              yield* placeOn(undefined)({ ...plan, parameters })
-              if (!(yield* runs.unstart(plan.taskId, actorId))) return undefined
-              const revision = yield* change('task_plans', planId, { state: 'proposed', startsAt: null, decidedAt: null, parameters })
-              yield* fact({
-                projectId: plan.projectId,
-                aggregateType: 'task_plan',
-                aggregateId: planId,
-                revision,
-                type: 'task_plan.changed',
+              const { runsOn: _was, runsOnChosenAt: before, ...rest } = parametersOf(plan)
+              if (plan.state !== 'accepted' || rest.workerId !== undefined) return 'begun' as const
+              if (chosenAt !== undefined && before !== undefined && chosenAt <= before) return 'stale' as const
+              if (!(yield* beforeFirstStep(plan.taskId))) return 'begun' as const
+              const steps = rest.steps.map((step) =>
+                step.key === 'implement' && lead !== undefined ? { ...step, model: lead.model } : step,
+              )
+              const placing = { ...rest, steps, runsOn, ...(chosenAt === undefined ? {} : { runsOnChosenAt: chosenAt }) }
+              // The same checks as its start makes, which name the worker where any free one was asked for.
+              const placed = yield* placeOn(undefined)({ ...plan, parameters: JSON.stringify(placing) })
+              const workerId = (JSON.parse(placed.parameters ?? '{}') as { workerId?: string }).workerId
+              if (workerId === undefined) return 'begun' as const
+              yield* rewritePlacement(
+                plan.taskId,
+                (now) => ({
+                  ...now,
+                  workerId,
+                  ...(now.steps === undefined
+                    ? {}
+                    : {
+                        steps: (now.steps as ReadonlyArray<PlanStep>).map((step) =>
+                          step.key === 'implement' && lead !== undefined ? { ...step, model: lead.model } : step,
+                        ),
+                      }),
+                  runsOn,
+                  ...(chosenAt === undefined ? {} : { runsOnChosenAt: chosenAt }),
+                }),
                 actorId,
-              })
-              return plan
+              )
+              return { taskId: plan.taskId, workerId }
             }),
           )
-          if (moved === undefined) return false
+          if (typeof moved === 'string') return moved
+          const folders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${moved.taskId} AND access = 'write'`
+          config.workers?.placed?.({ worktrees: folders.map((folder) => folder.path), workerId: moved.workerId })
           yield* touchCard(moved.taskId)
-          yield* start(planId, actorId).pipe(
-            Effect.catch((error) =>
-              start(planId, actorId, false, null).pipe(
-                Effect.catchCause((cause) => Effect.logWarning('Could not start a task here again after its worker turned it down', cause)),
-                Effect.andThen(Effect.fail(error)),
-              ),
-            ),
-          )
-          return true
+          yield* busy.wake
+          return 'moved' as const
         })
 
       /** Plans that couldn't start when their time came, each waiting a while before it is tried again. */
@@ -668,7 +694,7 @@ export class Plans extends Context.Service<
         propose,
         start: (planId, actorId, workerId) => provide(start(planId, actorId, false, workerId)),
         hold: (planId, actorId) => provide(hold(planId, actorId)),
-        place: (planId, runsOn, actorId, chosenAt) => provide(place(planId, runsOn, actorId, chosenAt)),
+        place: (planId, runsOn, actorId, chosenAt, lead) => provide(place(planId, runsOn, actorId, chosenAt, lead)),
         problem: (planId) =>
           provide(
             Effect.gen(function* () {

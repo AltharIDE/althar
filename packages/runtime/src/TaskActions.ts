@@ -1660,7 +1660,8 @@ export class TaskActions extends Context.Service<
           const [accepted] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${plan.id}`
           const waitsHere = (JSON.parse(accepted?.parameters ?? '{}') as { workerId?: string }).workerId === undefined
           if (place.kind !== 'home' && waitsHere && (yield* beforeFirstStep(task.id))) {
-            yield* plainly(plans.place(plan.id, place.kind === 'any' ? 'auto' : place.worker.workerId, actorOf(access)), task.slug)
+            const to = place.kind === 'any' ? 'auto' : place.worker.workerId
+            yield* plainly(plans.place(plan.id, to, actorOf(access), undefined, model === undefined ? undefined : { model }), task.slug)
             yield* did(access, asked, task, `Placed “${task.title}” on ${placeName}`, `placed this task on ${placeName}`)
             return `${task.slug} hadn’t begun here: it goes to ${placeName} now, and starts there once it has room.`
           }

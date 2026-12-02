@@ -32,7 +32,13 @@ const attempt = (taskId: string) =>
     JOIN nodes n ON n.id=a.node_id JOIN workflow_executions e ON e.id=n.execution_id
     JOIN runs r ON r.id=e.run_id WHERE r.task_id=${taskId} ORDER BY a.rowid`
   })
-const start = (projectId: ProjectId, title: string, workerId?: string) =>
+const start = (
+  projectId: ProjectId,
+  title: string,
+  workerId?: string,
+  /** Its lead's model, and when the person picked the home on its card before it started. */
+  options: { readonly model?: string; readonly homeChosenAt?: number } = {},
+) =>
   Effect.gen(function* () {
     const created = yield* (yield* Projects).createTask({
       envelope: yield* Runtime.envelope('task.create', { title }),
@@ -46,12 +52,13 @@ const start = (projectId: ProjectId, title: string, workerId?: string) =>
     const plan = yield* plans.propose({
       projectId,
       taskId: created.taskId,
-      steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+      steps: [{ key: 'implement', agentId: 'codex', model: options.model ?? null, skipped: false }],
       reason: null,
       actorId: actor,
       end: null,
       held: true,
     })
+    if (options.homeChosenAt !== undefined) yield* plans.place(plan, null, actor, options.homeChosenAt)
     yield* plans.start(plan, actor, workerId)
     return { ...created, planId: plan }
   })
@@ -280,7 +287,7 @@ describe('pressure and the real admission queue', () => {
           readiness: {
             sandbox: { starts: true },
             tools: [{ name: 'git', version: '2.43.0' }],
-            models: [],
+            models: [{ providerId: 'codex', models: [{ id: 'gpt-new', name: 'GPT New' }] }],
             agents: [{ providerId: 'codex', starts: true }],
           },
         },
@@ -326,20 +333,49 @@ describe('pressure and the real admission queue', () => {
         yield* until(busy.held, (now) => !now.has(waiting.taskId))
         assert.deepStrictEqual(
           (yield* attempt(waiting.taskId)).map((row) => row.state),
-          ['cancelled', 'running'],
-          'the step that waited here is taken back, and one runs on the worker',
+          ['running'],
+          'the step that waited here is the one that runs on the worker: only where it runs changed, in one write',
         )
         assert.isNull((yield* cardOf)?.queued ?? null)
         // Under way, where it runs no longer changes.
         assert.instanceOf(yield* Effect.flip(plans.place(waiting.planId, workerId, actor, 2)), ApiError)
-        // A lead held back here asks to run on the worker itself (change_part): it goes there, as the card sends it.
-        const also = yield* start(projectId, 'Also held back')
+        const placement = (planId: string) =>
+          Effect.map(
+            sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`,
+            ([row]) => JSON.parse(row?.parameters ?? '{}') as { workerId?: string; steps: Array<{ key: string; model: string | null }> },
+          )
+        // The person picked the worker, then This Mac, as it counted down: the later pick started it here, and the earlier,
+        // reaching the home after, moves nothing.
+        const kept = yield* start(projectId, 'Kept here', undefined, { homeChosenAt: 5 })
+        yield* queued(kept.taskId)
+        yield* until(busy.held, (now) => now.get(kept.taskId) === 'memory')
+        assert.isFalse(yield* plans.place(kept.planId, workerId, actor, 3))
+        assert.isUndefined((yield* placement(kept.planId)).workerId)
+        assert.strictEqual((yield* attempt(kept.taskId)).at(-1)?.holdReason, 'machine_busy')
+        assert.strictEqual((yield* busy.held).get(kept.taskId), 'memory')
+        // A lead held back here asks to run on the worker itself (change_part): it goes there, as the card sends it, on the
+        // model it names, the one the worker offers, rather than the one it was planned on, which the worker doesn't.
+        const also = yield* start(projectId, 'Also held back', undefined, { model: 'gpt-old' })
         yield* queued(also.taskId)
         yield* until(busy.held, (now) => now.get(also.taskId) === 'memory')
         const lead: ToolAccess = { role: 'lead', projectId, threadId: also.threadId, sessionId: 'none', taskId: also.taskId }
         assert.include(
           yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'build-box', why: 'Room there.' }),
+          'doesn’t offer gpt-old',
+        )
+        assert.isUndefined((yield* placement(also.planId)).workerId)
+        assert.include(
+          yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'build-box', model: 'gpt-new', why: 'Room there.' }),
           'it goes to build-box now',
+        )
+        const moved = yield* placement(also.planId)
+        assert.strictEqual(moved.workerId, workerId)
+        assert.strictEqual(moved.steps.find((step) => step.key === 'implement')?.model, 'gpt-new')
+        const [run] = yield* sql<{ parameters: string }>`SELECT parameters FROM runs WHERE task_id = ${also.taskId} AND state = 'running'`
+        assert.strictEqual(
+          (JSON.parse(run?.parameters ?? '{}') as typeof moved).steps.find((step) => step.key === 'implement')?.model,
+          'gpt-new',
+          'its lead opens there on the model named',
         )
         // The worker runs one task at a time and has the first: it waits for the worker now, never for this computer's memory.
         yield* until(busy.waitsForWorker, (now) => now.get(also.taskId) === workerId)
