@@ -527,9 +527,11 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
   // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person: why, in its lead's line.
   const why = card.phase === 'ready' ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? null) : null
   // Something in its way is the person's, as the board has it in Needs you: a reason handed back, or its open pull request not
-  // ready to accept, or ready once they push, or checks Althar gave up waiting on (checks only running, it is under way, never
-  // ready). Nothing asks a question, so its way in opens it, rather than offering to answer one that was never asked.
-  const inTheWay = why !== null || word === readyText.blocked || word === readyText.readyOnPush || word === readyText.checksStuck
+  // ready to accept, or ready once they push, or commits only they push while its checks run, or checks Althar gave up waiting
+  // on (checks only running, it is under way, never ready). Nothing asks a question, so its way in opens it, rather than
+  // offering to answer one that was never asked.
+  const asks: ReadonlyArray<string | null> = [readyText.blocked, readyText.readyOnPush, readyText.toPush, readyText.checksStuck]
+  const inTheWay = why !== null || asks.includes(word)
   // Waiting for a free agent, it says so, rather than that it runs.
   // Held for a usage limit, it is paused until the reset, as on the board, unless the person moves it on.
   // Discarded once it had begun: it stopped there, and says it was discarded.

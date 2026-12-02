@@ -397,9 +397,10 @@ describe('a task’s card in the Talk room', () => {
       checks: ReturnType<typeof change>['checks'],
       gone: string,
       at: { readonly phase: 'ready' | 'running'; readonly step: string } = { phase: 'ready', step: 'review' },
+      more: Partial<ReturnType<typeof change>> = {},
     ) => {
       vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId: id }) =>
-        items.card(card({ ...at, plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks }) }), id),
+        items.card(card({ ...at, plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks, ...more }) }), id),
       )
       act(() => emit(changed('task', 't1', 'th1', 'p1')))
       await waitFor(async () => expect((await theCard()).queryByText(gone)).toBeNull())
@@ -417,8 +418,17 @@ describe('a task’s card in the Talk room', () => {
     expect(running.getByText('Checks running')).toBeTruthy()
     expect(running.queryByText('Ready')).toBeNull()
     expect(running.queryByRole('button', { name: /Answer/ })).toBeNull()
+    // Commits only the person pushes while they run: theirs, asked to push, never "Ready" as one ready to accept is.
+    const toPush = await moved(
+      { outcome: 'running', passed: 1, failed: 0, running: 1, total: 2, failing: [], list },
+      'Checks running',
+      { phase: 'ready', step: 'review' },
+      { localHead: 'def456', unpushed: 2 },
+    )
+    expect(toPush.getByText('Push its commits')).toBeTruthy()
+    expect(toPush.queryByText('Ready')).toBeNull()
     // They fail, and its lead handed nothing back: not ready to accept, saying which failed, as the board's card does.
-    const failed = await moved(change().checks, 'Checks running')
+    const failed = await moved(change().checks, 'Push its commits')
     expect(failed.getByText('Not ready to accept')).toBeTruthy()
     expect(failed.getByText('test failed')).toBeTruthy()
     expect(failed.queryByText('Ready')).toBeNull()

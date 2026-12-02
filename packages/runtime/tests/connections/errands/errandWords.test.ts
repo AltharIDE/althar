@@ -1,3 +1,4 @@
+import type { ChangeSummary } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 
 import {
@@ -115,27 +116,71 @@ describe('the card says an errand from what Althar knows', () => {
   })
 })
 
+/** The pull request as the card's full summary has it, for whether a merge is Althar's alone: its checks running. */
+const pull = (more: Partial<ChangeSummary> = {}): ChangeSummary => ({
+  product: 'github',
+  number: 773,
+  title: 'A worker run’s preview opens beside',
+  url: URL,
+  state: 'open',
+  draft: false,
+  noun: 'pull request',
+  short: 'PR',
+  prefix: '#',
+  repository: 'AltharIDE/althar',
+  slug: null,
+  additions: null,
+  deletions: null,
+  changedFiles: null,
+  checks: { outcome: 'running', passed: 41, failed: 0, running: 2, total: 43, failing: [], list: [] },
+  head: 'abc',
+  listening: true,
+  localHead: 'abc',
+  unpushed: 0,
+  diverged: null,
+  ...more,
+})
+const failedCheck = { outcome: 'failed' as const, passed: 42, failed: 1, running: 0, total: 43, failing: ['test'], list: [] }
+
 describe('a merge Althar carries asks nothing of the person', () => {
   // #1381 sat in Needs you as "Checks running · Merges once checks pass": nothing there was the person's.
   it('waiting on checks, however long they run, the queue or its turn, by the pull request or by its task', () => {
-    assert.isTrue(carriesMerge([merge()], change()))
-    assert.isTrue(carriesMerge([merge({ stands: 'checks' })], change()))
-    assert.isTrue(carriesMerge([merge({ target: 'task:a-worker-run-s-preview' })], change()))
+    assert.isTrue(carriesMerge([merge()], pull()))
+    assert.isTrue(carriesMerge([merge({ stands: 'checks' })], pull()))
+    assert.isTrue(carriesMerge([merge({ target: 'task:a-worker-run-s-preview' })], pull()))
     for (const stands of ['queued', 'automerge', 'merging', 'enqueue', 'update', 'behind', 'ahead', 'wait'])
-      assert.isTrue(carriesMerge([merge({ stands })], change()), stands)
+      assert.isTrue(carriesMerge([merge({ stands })], pull()), stands)
+    // The lead's commits going up on their own are on their way, not the person's.
+    assert.isTrue(carriesMerge([merge({ stands: 'checks' })], pull({ localHead: 'def', unpushed: 2, pushing: { held: null } })))
   })
 
   it('not on hold, red, in conflict, stuck or empty, nor for another pull request, nor one merged', () => {
-    assert.isFalse(carriesMerge([merge({ paused: true })], change()))
-    for (const stands of ['red', 'conflict', 'stuck', 'empty', 'settle'])
-      assert.isFalse(carriesMerge([merge({ stands })], change()), stands)
-    assert.isFalse(carriesMerge([merge()], change({ conflicts: true })))
-    assert.isFalse(carriesMerge([merge()], change({ checks: { outcome: 'failed' } })))
-    assert.isFalse(carriesMerge([merge({ target: 'https://github.com/AltharIDE/althar/pull/774' })], change()))
-    assert.isFalse(carriesMerge([merge({ tool: 'push_tag' })], change()))
-    assert.isFalse(carriesMerge([merge()], change({ state: 'merged' })))
+    assert.isFalse(carriesMerge([merge({ paused: true })], pull()))
+    for (const stands of ['red', 'conflict', 'stuck', 'empty', 'settle']) assert.isFalse(carriesMerge([merge({ stands })], pull()), stands)
+    assert.isFalse(carriesMerge([merge({ target: 'https://github.com/AltharIDE/althar/pull/774' })], pull()))
+    assert.isFalse(carriesMerge([merge({ tool: 'push_tag' })], pull()))
+    assert.isFalse(carriesMerge([merge()], pull({ state: 'merged' })))
     assert.isFalse(carriesMerge([merge()], null))
-    assert.isFalse(carriesMerge([], change()))
+    assert.isFalse(carriesMerge([], pull()))
+  })
+
+  it('never where the pull request has something of the person’s, whatever the line last read', () => {
+    // Read or not, the line's last word is older than what the card sees now: until it reads again, the pull request decides.
+    for (const stands of [undefined, 'checks', 'queued', 'behind']) {
+      const carried = [merge({ stands })]
+      assert.isFalse(carriesMerge(carried, pull({ checks: failedCheck })), `${stands} and a failed check`)
+      assert.isFalse(carriesMerge(carried, pull({ conflicts: true })), `${stands} and a conflict`)
+      assert.isFalse(
+        carriesMerge(carried, pull({ diverged: { kind: 'rewritten', local: 1, onPullRequest: 1 } })),
+        `${stands} and a parted branch`,
+      )
+      // A pressed merge is held to the head the person saw: commits only they push would be left off it.
+      assert.isFalse(carriesMerge(carried, pull({ localHead: 'def', unpushed: 2 })), `${stands} and commits to push`)
+      assert.isFalse(
+        carriesMerge(carried, pull({ localHead: 'def', unpushed: 2, pushing: { held: 'Pushed by hand before' } })),
+        `${stands} and commits Althar held`,
+      )
+    }
   })
 })
 
