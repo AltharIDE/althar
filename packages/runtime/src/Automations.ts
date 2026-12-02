@@ -1377,7 +1377,7 @@ export class Automations extends Context.Service<
           for (;;) {
             const next = yield* loop.round(Effect.tap(look, () => watch))
             const wait = Math.max(1_000, Math.min(next - nowOf(), tick))
-            yield* Effect.raceFirst(Queue.take(wake), loop.sleep(Duration.millis(wait)))
+            yield* loop.take(wake, Duration.millis(wait))
           }
         })
       yield* (yield* Background).run('Automations.clock', (loop) => provide(keptGoing('Automations.clock', clock(loop))))

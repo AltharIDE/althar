@@ -1360,7 +1360,8 @@ export class Busy extends Context.Service<
        * merged one's lead goes back to work for it (ADR-034). Nor while the
        * end of a session on the thread is still owed (FollowUps.ts): what
        * follows from it says whether its turn went with it, before a restart
-       * starts it again.
+       * starts it again. Those threads are read once a look, from what is owed
+       * now (the index of what is claimed), not for each thread that waits.
        */
       const restored = Effect.gen(function* () {
         const rows = yield* sql<{ threadId: string; taskId: string; kind: string; nodeKey: string | null; since: string }>`
@@ -1369,8 +1370,8 @@ export class Busy extends Context.Service<
           WHERE h.waits_for_place IS NOT NULL AND k.state IN ('draft', 'open', 'done') AND p.archived_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = h.task_id AND r.state = 'suspended'
               AND r.created_at = (SELECT max(created_at) FROM runs WHERE task_id = h.task_id))
-            AND NOT EXISTS (SELECT 1 FROM work_items w JOIN provider_sessions s ON s.id = w.subject_id
-              WHERE w.state = 'claimed' AND w.kind = ${kindOf('SessionEnded')} AND s.thread_id = h.id)`
+            AND h.id NOT IN (SELECT s.thread_id FROM work_items w JOIN provider_sessions s ON s.id = w.subject_id
+              WHERE w.state = 'claimed' AND w.kind = ${kindOf('SessionEnded')})`
         const live = new Set((yield* sessions.onTasks).map((session) => session.threadId))
         return yield* Effect.forEach(
           rows.filter((row) => !live.has(row.threadId)),
