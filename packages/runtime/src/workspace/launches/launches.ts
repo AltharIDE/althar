@@ -156,16 +156,31 @@ interface Launch {
   stopped: boolean
 }
 
-/** Why the project can't run that way: its code, and its words for the person or an agent. */
+/** Why the project can't run that way: of which kind, its code, and its words for the person or an agent. */
 export class LaunchRefused extends Schema.TaggedError<LaunchRefused>()('LaunchRefused', {
+  /** `unknown`: nothing says how it runs; `elsewhere`: no copy here to run it in; `which`: the repository or runnable named isn't one, or none was in a project of several; `fetch`: the branch or pull request asked for couldn't be fetched; `aside`: an aside, which never sets its copy up to run. */
+  why: Schema.Literals(['unknown', 'elsewhere', 'which', 'fetch', 'aside']),
   code: carried<'LaunchRefused'>(),
   message: Schema.String,
 }) {}
 
+/** Of which kind each refusal is, by its code's why: those not here are of none to run here (`elsewhere`). */
+const kinds: Partial<Record<Carried<'LaunchRefused'>['why'], LaunchRefused['why']>> = {
+  no_repository_named: 'which',
+  branch_in_worktree: 'which',
+  runnable_gone: 'which',
+  other_repository: 'which',
+  which_repository: 'which',
+  which_repository_in: 'which',
+  aside: 'aside',
+  no_way_to_run: 'unknown',
+  unfetched: 'fetch',
+}
+
 /** Refused by its code, in its words; what names this computer, or what a worker or a fetch said, in the home's (`said`). */
 const launchRefused = (code: Omit<Carried<'LaunchRefused'>, '_tag'>, said?: string) => {
   const full: Carried<'LaunchRefused'> = { _tag: 'LaunchRefused', ...code }
-  return new LaunchRefused({ code: full, message: saidOf(full, said) })
+  return new LaunchRefused({ why: kinds[code.why] ?? 'elsewhere', code: full, message: saidOf(full, said) })
 }
 
 /** How often, and for how long, a run is read for where it answers. */
@@ -1465,7 +1480,7 @@ export class Launches extends Context.Service<
               Effect.fail(
                 new ToolRefused({
                   message:
-                    error.code.why === 'no_way_to_run'
+                    error.why === 'unknown'
                       ? `${error.message.replace(/ Ask the coordinator to keep how it runs\.$/, '')} Read the repository and keep how it runs with set_run_command, then run it again.`
                       : error.message,
                 }),

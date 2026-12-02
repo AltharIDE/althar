@@ -108,6 +108,8 @@ const MADE = new Set([
   'Forbidden',
   'SnapshotRequired',
   'RequestFailed',
+  // Made by a client's own end of its connection.
+  'ConnectionClosed',
   'CommandRefused',
   'DeviceRefused',
   'ConnectionRefused',
