@@ -6,11 +6,11 @@ import { type Host, type HostOptions, startHost } from '@althar/runtime/host'
 import { Cause, Deferred, Duration, Effect, Exit, Layer, Queue } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
-import type { AttachedApi } from './attachment'
+import type { AttachedApi } from '../attachment/attachment'
 import { inOrder, watching } from './following'
-import { type Action, HELP, parseLine } from './input'
+import { type Action, HELP, parseLine } from '../terminal/input'
 import type { Options } from './options'
-import { printer } from './printer'
+import { printer } from '../terminal/printer'
 
 /*
  * The command line's own task, on a runtime this process starts: a client of

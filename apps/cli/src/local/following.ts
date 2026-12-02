@@ -1,7 +1,7 @@
 import { type HeardEvent, isKnownEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Queue, Stream } from 'effect'
 
-import type { Printer } from './printer'
+import type { Printer } from '../terminal/printer'
 
 /*
  * Following the command line's thread: what its watch hears and the thread

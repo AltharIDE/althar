@@ -8,7 +8,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Logger } from 'effect'
 import { vi } from 'vitest'
 
-import { logFile, terminalLogger } from '../src/logs'
+import { logFile, terminalLogger } from '../../src/terminal/logs'
 
 describe('the runtime’s log lines', () => {
   it('leaves the line about a call that failed off the terminal, and writes the rest as before', () => {

@@ -5,12 +5,12 @@ import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Fiber, Stream } from 'effect'
 
-import { attachedSession, attachmentFailure, startCommand, type AttachedApi } from '../src/attachment'
-import { parseAttachmentOptions } from '../src/attachmentOptions'
-import { attachmentLines } from '../src/attachmentInput'
-import { attachmentPrinter, terminalText } from '../src/attachmentPrinter'
-import { messageOf } from '../src/local'
-import { exitWhenWritten, terminalWrite } from '../src/terminalWrite'
+import { attachedSession, attachmentFailure, startCommand, type AttachedApi } from '../../src/attachment/attachment'
+import { parseAttachmentOptions } from '../../src/attachment/attachmentOptions'
+import { attachmentLines } from '../../src/attachment/attachmentInput'
+import { attachmentPrinter, terminalText } from '../../src/attachment/attachmentPrinter'
+import { messageOf } from '../../src/local/local'
+import { exitWhenWritten, terminalWrite } from '../../src/terminal/terminalWrite'
 
 const homeId = `home_${'1'.repeat(32)}`
 const threadId = `thr_${'2'.repeat(32)}`

@@ -9,7 +9,7 @@ import { removeTreeSync } from '@althar/testing'
 import { assert, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { testWorkerCopy } from '../src/workerCopy'
+import { testWorkerCopy } from '../../src/workers/workerCopy'
 
 it.live('releases a mismatched snapshot without downloading or running a local command', () =>
   Effect.gen(function* () {

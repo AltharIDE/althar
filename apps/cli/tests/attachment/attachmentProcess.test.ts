@@ -10,7 +10,7 @@ import { removeTreeSync } from '@althar/testing'
 import { until } from '@althar/testing/effect'
 import { assert, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
-import { runAttachment } from '../src/attachment'
+import { runAttachment } from '../../src/attachment/attachment'
 import { Readable } from 'node:stream'
 
 it.live('attaches the built CLI to an already locked profile and disconnects on quit or SIGINT without stopping the home', () =>

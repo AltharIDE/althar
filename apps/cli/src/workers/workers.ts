@@ -7,9 +7,9 @@ import { configureWorkers, withWorkerStore, workerCertificate } from '@althar/ru
 import { apiClient, openLocalConnection } from '@althar/transport-node'
 import { Effect } from 'effect'
 
-import { attachedClient } from './attachment'
-import { attachmentTarget, requireVerifiedHome } from './attachmentOptions'
-import { type WorktreesDefault, worktreesOf } from './options'
+import { attachedClient } from '../attachment/attachment'
+import { attachmentTarget, requireVerifiedHome } from '../attachment/attachmentOptions'
+import { type WorktreesDefault, worktreesOf } from '../local/options'
 import { testWorkerCopy } from './workerCopy'
 
 export const WORKER_USAGE = `Usage:

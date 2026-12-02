@@ -5,7 +5,7 @@ import { spawnOwned } from '@althar/provider-adapters'
 import { installWorkerSnapshot, workerCopyFolder } from '@althar/transport-node'
 import { Deferred, Effect, Exit, Fiber, Scope } from 'effect'
 
-import { terminalWrite } from './terminalWrite'
+import { terminalWrite } from '../terminal/terminalWrite'
 
 interface SnapshotClient<E> {
   readonly PrepareWorkerSnapshot: (input: WorkerSnapshotRequest) => Effect.Effect<WorkerSnapshot, E>

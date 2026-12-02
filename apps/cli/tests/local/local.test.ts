@@ -13,8 +13,8 @@ import { until } from '@althar/testing/effect'
 import { assert, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer, Queue, Stream } from 'effect'
 
-import type { AttachedApi } from '../src/attachment'
-import { localSession, startLocal } from '../src/local'
+import type { AttachedApi } from '../../src/attachment/attachment'
+import { localSession, startLocal } from '../../src/local/local'
 
 /** Claude Code's entry, signed in, led by the scripted fake agent in this process, with no sandbox or service of its own to look for. */
 const claude = (home: string): AgentDefinition => {

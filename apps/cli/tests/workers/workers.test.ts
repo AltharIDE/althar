@@ -11,9 +11,9 @@ import { removeTreeSync } from '@althar/testing'
 import { assert, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 
-import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
-import { attachedClient } from '../src/attachment'
-import { runWorkers, saveFetchedFile } from '../src/workers'
+import { workerCertificates } from '../../../../packages/worker-protocol/integration/workerCertificates'
+import { attachedClient } from '../../src/attachment/attachment'
+import { runWorkers, saveFetchedFile } from '../../src/workers/workers'
 
 it.live('configures a local worker listener and grants a certificate access to a project on its running home', () =>
   Effect.gen(function* () {

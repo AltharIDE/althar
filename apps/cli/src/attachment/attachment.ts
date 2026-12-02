@@ -8,7 +8,7 @@ import { Effect, Stream } from 'effect'
 import { type AttachmentOptions, type AttachmentTarget, ATTACH_USAGE } from './attachmentOptions'
 import { attachmentPrinter, terminalText } from './attachmentPrinter'
 import { attachmentLines } from './attachmentInput'
-import { parseLine } from './input'
+import { parseLine } from '../terminal/input'
 
 export type AttachedApi = Effect.Success<ReturnType<typeof apiClient>>['api']
 export interface AttachmentIO {

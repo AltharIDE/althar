@@ -4,9 +4,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { inOrder, type Step, watching } from '../src/following'
-import { messageOf } from '../src/local'
-import { printer } from '../src/printer'
+import { inOrder, type Step, watching } from '../../src/local/following'
+import { messageOf } from '../../src/local/local'
+import { printer } from '../../src/terminal/printer'
 
 /** The thread as the API reads it, with only what the printer looks at. */
 const thread = (given: Record<string, unknown> = {}) =>
