@@ -22,22 +22,27 @@ use crate::{
     agent_preview::forward_preview,
     agent_setup::workspace_folder,
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
+    agent_terminal::{FRONT, PRINTED, UNIT_FLOW, UNIT_SIZE, login_shell, side, terminal_args},
     agent_workspace::WorkspaceTransfer,
     valid_id,
     wire::{
         AgentHelperStart, AgentManagedExit, AgentManagedInput, AgentManagedOutput, AgentManagedRef,
-        AgentManagedStart, AgentPreviewOpen, AgentRunOutcome, AgentSkillFiles,
-        AgentWorkspaceSetupSource, AgentWorkspaceSource,
-        agent_worker_frame::Payload as WorkerMessage,
+        AgentManagedStart, AgentPreviewOpen, AgentRunOutcome, AgentSkillFiles, AgentTerminalFlow,
+        AgentTerminalFront, AgentTerminalSize, AgentTerminalStart, AgentWorkspaceSetupSource,
+        AgentWorkspaceSource, agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
-const MAX_COMMANDS: usize = 8;
+/// What a helper may be sent before it reads it, in pieces; a terminal, which a paste can fill, more.
+const HELPER_INPUT: usize = 48;
+const TERMINAL_INPUT: usize = 1024;
 
 pub(crate) struct ManagedCommands<'a> {
     run_id: &'a str,
     root: &'a Path,
     parent: &'a str,
+    /// The tools the run's setup installs (`name@version`): each command and helper finds them first, as its agent does.
+    tools: Vec<String>,
     outgoing: Sender,
     lease: watch::Sender<Instant>,
     active: HashMap<String, ActiveCommand>,
@@ -75,7 +80,16 @@ struct ActiveCommand {
     stop: watch::Sender<bool>,
     group: watch::Receiver<Option<PathBuf>>,
     input: Option<mpsc::Sender<Vec<u8>>>,
+    /// A terminal's size and whether what it prints is held, as the home said them last.
+    terminal: Option<watch::Sender<TerminalState>>,
     checkout: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TerminalState {
+    cols: u16,
+    rows: u16,
+    held: bool,
 }
 
 enum Program {
@@ -84,6 +98,10 @@ enum Program {
         executable: PathBuf,
         args: Vec<String>,
     },
+    Terminal {
+        cols: u16,
+        rows: u16,
+    },
 }
 
 impl<'a> ManagedCommands<'a> {
@@ -91,6 +109,7 @@ impl<'a> ManagedCommands<'a> {
         run_id: &'a str,
         root: &'a Path,
         parent: &'a str,
+        tools: &[String],
         outgoing: Sender,
         until: Instant,
     ) -> Self {
@@ -99,6 +118,7 @@ impl<'a> ManagedCommands<'a> {
             run_id,
             root,
             parent,
+            tools: tools.to_vec(),
             outgoing,
             lease,
             active: HashMap::new(),
@@ -161,6 +181,64 @@ impl<'a> ManagedCommands<'a> {
         )
     }
 
+    /// A terminal in the run's folder, `directory` within it: its shell in a pseudo-terminal of the size the home gave.
+    pub(crate) fn terminal(&mut self, request: AgentTerminalStart) -> io::Result<()> {
+        self.launch(
+            request.managed,
+            request.directory,
+            Program::Terminal {
+                cols: side(request.cols),
+                rows: side(request.rows),
+            },
+            HelperFiles::default(),
+        )
+    }
+
+    /// A terminal's new size, or what it prints held or let go: to its unit, as it next reads.
+    pub(crate) fn terminal_size(&self, request: AgentTerminalSize) -> io::Result<()> {
+        let terminal = self.terminal_of(request.managed)?;
+        terminal.send_modify(|state| {
+            state.cols = side(request.cols);
+            state.rows = side(request.rows);
+        });
+        Ok(())
+    }
+
+    pub(crate) fn terminal_flow(&self, request: AgentTerminalFlow) -> io::Result<()> {
+        let terminal = self.terminal_of(request.managed)?;
+        terminal.send_modify(|state| state.held = request.paused);
+        Ok(())
+    }
+
+    fn terminal_of(
+        &self,
+        managed: Option<AgentManagedRef>,
+    ) -> io::Result<&watch::Sender<TerminalState>> {
+        let invalid = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid worker terminal identity",
+            )
+        };
+        let managed = managed
+            .filter(|id| id.run_id == self.run_id && valid_id(&id.command_id, "proc_"))
+            .ok_or_else(invalid)?;
+        // One that ended in between: what was said for it is no longer anyone's.
+        static ENDED: std::sync::OnceLock<watch::Sender<TerminalState>> =
+            std::sync::OnceLock::new();
+        Ok(match self.active.get(&managed.command_id) {
+            Some(command) => command.terminal.as_ref().ok_or_else(invalid)?,
+            None => ENDED.get_or_init(|| {
+                watch::channel(TerminalState {
+                    cols: 80,
+                    rows: 24,
+                    held: false,
+                })
+                .0
+            }),
+        })
+    }
+
     pub(crate) fn helper(
         &mut self,
         request: AgentHelperStart,
@@ -194,7 +272,8 @@ impl<'a> ManagedCommands<'a> {
                     .parent()
                     .ok_or_else(|| io::Error::other("No helper workspace root"))?;
                 let destination = site.join(&scope);
-                let transfer = WorkspaceTransfer::create(destination.clone(), &scope, &source)?;
+                let transfer =
+                    WorkspaceTransfer::create(destination.clone(), &scope, &source, site)?;
                 Ok::<_, io::Error>(CheckoutUpload {
                     destination,
                     source,
@@ -350,9 +429,9 @@ impl<'a> ManagedCommands<'a> {
         Ok(())
     }
 
+    /// As many as its computer has room for: each is a unit of its own, which systemd refuses where there is none.
     fn can_launch(&self, managed: &AgentManagedRef) -> bool {
-        self.active.len() + usize::from(self.pending.is_some()) < MAX_COMMANDS
-            && !self.active.contains_key(&managed.command_id)
+        !self.active.contains_key(&managed.command_id)
             && self
                 .pending
                 .as_ref()
@@ -371,7 +450,7 @@ impl<'a> ManagedCommands<'a> {
         if !self.can_launch(&managed) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "Too many or duplicate managed commands",
+                "Duplicate managed command",
             ));
         }
         Ok(managed)
@@ -387,11 +466,27 @@ impl<'a> ManagedCommands<'a> {
         let managed = self.validate(managed)?;
         let (stop, stopped) = watch::channel(false);
         let (process, group) = watch::channel(None);
-        let (input, incoming) = if matches!(program, Program::Provider { .. }) {
-            let (send, receive) = mpsc::channel(48);
-            (Some(send), Some(receive))
-        } else {
-            (None, None)
+        let (input, incoming) = match program {
+            Program::Provider { .. } => {
+                let (send, receive) = mpsc::channel(HELPER_INPUT);
+                (Some(send), Some(receive))
+            }
+            Program::Terminal { .. } => {
+                let (send, receive) = mpsc::channel(TERMINAL_INPUT);
+                (Some(send), Some(receive))
+            }
+            Program::Shell(_) => (None, None),
+        };
+        let (terminal, shown) = match program {
+            Program::Terminal { cols, rows } => {
+                let (send, receive) = watch::channel(TerminalState {
+                    cols,
+                    rows,
+                    held: false,
+                });
+                (Some(send), Some(receive))
+            }
+            _ => (None, None),
         };
         self.active.insert(
             managed.command_id.clone(),
@@ -399,6 +494,7 @@ impl<'a> ManagedCommands<'a> {
                 stop,
                 group,
                 input,
+                terminal,
                 checkout: files
                     .checkout
                     .as_ref()
@@ -407,6 +503,7 @@ impl<'a> ManagedCommands<'a> {
         );
         let root = self.root.to_owned();
         let parent = self.parent.to_owned();
+        let tools = self.tools.clone();
         let outgoing = self.outgoing.clone();
         let lease = self.lease.subscribe();
         self.tasks.spawn(async move {
@@ -414,12 +511,13 @@ impl<'a> ManagedCommands<'a> {
                 managed,
                 root,
                 parent,
+                tools,
                 outgoing,
                 directory,
                 program,
             };
             let (outcome, exit_code) = requested
-                .run(lease, stopped, process, incoming, files)
+                .run(lease, stopped, process, incoming, shown, files)
                 .await;
             let id = requested.managed.command_id.clone();
             let _ = send(
@@ -472,6 +570,7 @@ struct Command {
     managed: AgentManagedRef,
     root: PathBuf,
     parent: String,
+    tools: Vec<String>,
     outgoing: Sender,
     directory: String,
     program: Program,
@@ -484,6 +583,7 @@ impl Command {
         mut stopped: watch::Receiver<bool>,
         process: watch::Sender<Option<PathBuf>>,
         incoming: Option<mpsc::Receiver<Vec<u8>>>,
+        shown: Option<watch::Receiver<TerminalState>>,
         files: HelperFiles,
     ) -> (AgentRunOutcome, Option<u32>) {
         if *stopped.borrow() {
@@ -536,7 +636,13 @@ impl Command {
             return (AgentRunOutcome::StartFailed, None);
         };
         process.send_replace(Some(unit.group.clone()));
-        let result = self.serve(&mut unit, &mut lease, stopped, incoming).await;
+        let result = match shown {
+            Some(shown) => {
+                self.serve_terminal(&mut unit, &mut lease, stopped, incoming, shown)
+                    .await
+            }
+            None => self.serve(&mut unit, &mut lease, stopped, incoming).await,
+        };
         process.send_replace(None);
         if !stop_group(&unit.name, &unit.group).await {
             return (AgentRunOutcome::Unconfirmed, None);
@@ -552,6 +658,7 @@ impl Command {
         );
         let mut args = vec!["--agent-unit".into()];
         match &self.program {
+            Program::Terminal { cols, rows } => args = terminal_args(*cols, *rows, &login_shell()),
             Program::Shell(text) => {
                 if text.len() > CHUNK_BYTES || text.contains('\0') || text.trim().is_empty() {
                     return Err(io::Error::new(
@@ -574,7 +681,95 @@ impl Command {
                 args.extend(fixed.iter().map(OsString::from));
             }
         }
-        AgentUnit::open(name, &cwd, &args, Some(&self.parent)).await
+        AgentUnit::open_with(name, &cwd, &args, Some(&self.parent), &self.tools).await
+    }
+
+    /// A terminal's unit: what its shell prints comes in frames, with what runs in front of it; its size and whether what
+    /// it prints is held go to it as the home says them.
+    async fn serve_terminal(
+        &self,
+        unit: &mut AgentUnit,
+        lease: &mut watch::Receiver<Instant>,
+        mut stopped: watch::Receiver<bool>,
+        mut incoming: Option<mpsc::Receiver<Vec<u8>>>,
+        mut shown: watch::Receiver<TerminalState>,
+    ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
+        if *stopped.borrow_and_update() {
+            return Ok((AgentRunOutcome::Stopped, None));
+        }
+        let mut until = *lease.borrow_and_update();
+        timeout_at(until, unit.input.write_u64_le(local_deadline(until))).await??;
+        timeout_at(
+            until,
+            send(
+                &self.outgoing,
+                WorkerMessage::ManagedReady(self.managed.clone()),
+            ),
+        )
+        .await??;
+        let mut said = *shown.borrow_and_update();
+        let mut data = vec![0; CHUNK_BYTES];
+        loop {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(until) => return Ok((AgentRunOutcome::Unconfirmed, None)),
+                _ = stopped.changed() => return Ok((AgentRunOutcome::Stopped, None)),
+                changed = lease.changed() => {
+                    changed?;
+                    until = *lease.borrow_and_update();
+                    update_unit_lease(&mut unit.input, until).await?;
+                }
+                changed = shown.changed() => {
+                    changed?;
+                    let now = *shown.borrow_and_update();
+                    timeout_at(until, async {
+                        if (now.cols, now.rows) != (said.cols, said.rows) {
+                            unit.input.write_u8(UNIT_SIZE).await?;
+                            unit.input.write_u16_le(now.cols).await?;
+                            unit.input.write_u16_le(now.rows).await?;
+                        }
+                        if now.held != said.held {
+                            unit.input.write_u8(UNIT_FLOW).await?;
+                            unit.input.write_u8(u8::from(now.held)).await?;
+                        }
+                        Ok::<_, io::Error>(())
+                    }).await??;
+                    said = now;
+                }
+                input = async { match &mut incoming { Some(source) => source.recv().await, None => std::future::pending().await } } => {
+                    let Some(input) = input else { return Ok((AgentRunOutcome::Stopped, None)); };
+                    timeout_at(until, unit_write(&mut unit.input, &input)).await??;
+                }
+                kind = unit.output.read_u8() => {
+                    let kind = match kind {
+                        Ok(kind) => kind,
+                        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                            let result = timeout(STOP_TIMEOUT, unit.child.wait()).await??;
+                            return Ok(match result.code().and_then(|code| u8::try_from(code).ok()) {
+                                Some(COULD_NOT_START) => (AgentRunOutcome::StartFailed, None),
+                                None | Some(LOST_LEASE) => (AgentRunOutcome::Unconfirmed, None),
+                                Some(code) => (AgentRunOutcome::Exited, Some(u32::from(code))),
+                            });
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    let size = usize::from(unit.output.read_u16_le().await?);
+                    if size == 0 || size > data.len() {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid terminal output frame").into());
+                    }
+                    unit.output.read_exact(&mut data[..size]).await?;
+                    let message = match kind {
+                        PRINTED => WorkerMessage::ManagedOutput(AgentManagedOutput { managed: Some(self.managed.clone()), data: data[..size].to_vec() }),
+                        FRONT => WorkerMessage::TerminalFront(AgentTerminalFront {
+                            managed: Some(self.managed.clone()),
+                            name: String::from_utf8_lossy(&data[..size]).into_owned(),
+                        }),
+                        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid terminal output frame").into()),
+                    };
+                    timeout_at(until, send(&self.outgoing, message)).await??;
+                }
+            }
+        }
     }
 
     async fn serve(

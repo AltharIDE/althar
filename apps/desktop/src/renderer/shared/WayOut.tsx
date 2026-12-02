@@ -1,4 +1,4 @@
-import { LinkButton, Problem } from '@althar/ui'
+import { LinkButton, Problem } from '@althar/ui/primitives'
 
 import s from './ThreadBlocks.module.css'
 

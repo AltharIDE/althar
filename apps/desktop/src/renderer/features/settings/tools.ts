@@ -1,13 +1,13 @@
 import type { AgentStatus, AgentTools, ServerDetail, SyncedAgent, SyncSince, SyncView, ToolRow } from '@althar/contracts'
+import { Brand } from '@althar/ui/foundations'
 import {
-  Brand,
   type ServerTileModel,
   type SkillTileModel,
   type ToolAgentView,
   type ToolFileView,
   type ToolProjectView,
   type ToolSyncModel,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
 import { serverBrand } from '../../shared/mcpServers'
 import { kitInk } from '../../shared/inks'

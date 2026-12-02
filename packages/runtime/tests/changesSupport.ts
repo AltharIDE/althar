@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 
 import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService } from '@althar/connectors/testing'
+import type { Script } from '@althar/provider-adapters/testing'
 import { Duration, Effect, Layer } from 'effect'
 
 import { Connections } from '../src/Connections'
@@ -24,7 +25,8 @@ export const refused = new ConnectorFailed({
 })
 /** A runtime on fake hosts, listening to its changes as often as `listenEvery` says: a tenth of a second unless said. */
 export const runtimeWith = (
-  services: { readonly github?: FakeService; readonly linear?: FakeService },
+  /** The hosts, and what the test says its agents do, turn by turn, where it says. */
+  { script, ...services }: { readonly github?: FakeService; readonly linear?: FakeService; readonly script?: Script },
   file = ':memory:',
   listenEvery: Duration.Duration = Duration.millis(100),
   /** Agents on a key, paid per use, which Althar won't hand a step on to by itself. */
@@ -32,7 +34,11 @@ export const runtimeWith = (
 ) =>
   Queries.layer.pipe(
     Layer.provideMerge(
-      runtime(file, {}, { connectors: fakeConnectors(services), listenEvery, ...(perUse === undefined ? {} : { perUse }) }),
+      runtime(file, script === undefined ? {} : { script }, {
+        connectors: fakeConnectors(services),
+        listenEvery,
+        ...(perUse === undefined ? {} : { perUse }),
+      }),
     ),
   )
 

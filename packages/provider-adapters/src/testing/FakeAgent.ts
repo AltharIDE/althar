@@ -1,6 +1,7 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -13,6 +14,28 @@ import type { InProcessAgent } from '../AgentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../background'
 import { REFUSAL_META } from '../registry'
 import { recorded } from './recorded'
+import { type Role, roleOf, type Script, type Turn } from './script'
+
+/**
+ * What Codex keeps in its own log of a thread, as it does (`$CODEX_HOME/logs_2.sqlite`, the columns Althar reads): only
+ * where a test set `CODEX_HOME`.
+ */
+const codexLogs = (thread: string, body: string) => {
+  const home = process.env['CODEX_HOME']
+  if (home === undefined) return
+  const now = Date.now()
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
+  const db = new DatabaseSync(join(home, 'logs_2.sqlite'))
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
+      level TEXT NOT NULL, target TEXT NOT NULL, feedback_log_body TEXT, thread_id TEXT)`)
+    db.prepare(
+      `INSERT INTO logs (ts, ts_nanos, level, target, feedback_log_body, thread_id) VALUES (?, ?, 'WARN', 'codex_core::responses_retry', ?, ?)`,
+    ).run(Math.floor(now / 1000), (now % 1000) * 1_000_000, body, thread)
+  } finally {
+    db.close()
+  }
+}
 
 /** A program run to its end, as `git` is, without stopping whatever else runs in this process meanwhile. */
 const run = promisify(execFile)
@@ -20,13 +43,16 @@ const run = promisify(execFile)
 /*
  * A scripted ACP agent for tests, so the adapter's contract runs in CI without
  * signing in to anything. It speaks real ACP through the same SDK the agents
- * use. The prompt's text picks a scenario. It starts every session in a bypass
- * mode, so tests show the adapter always moves a session out of it. It takes
- * images in a prompt unless told not to, and says first what images it was
- * sent: `saw images: image/png 68 B, …`. Then what files and folders: one
- * linked it opens by its path, as an agent does with its own tools, and says
- * its first line, or a folder's files; one whose words came in the prompt it
- * says so of (`saw files: notes.log (linked, 2 KB): first line …`).
+ * use. A test tells it what to do: in its process, by the turns it scripts for
+ * each role (`script.ts`), whatever a prompt says; otherwise by what the
+ * person's words carry, a scenario's name or a role's markers. It knows its
+ * role by the tools Althar offers it, never by its brief. It starts every
+ * session in a bypass mode, so tests show the adapter always moves a session
+ * out of it. It takes images in a prompt unless told not to, and says first
+ * what images it was sent: `saw images: image/png 68 B, …`. Then what files
+ * and folders: one linked it opens by its path, as an agent does with its own
+ * tools, and says its first line, or a folder's files; one whose words came in
+ * the prompt it says so of (`saw files: notes.log (linked, 2 KB): first line …`).
  */
 
 /** The markers in the words of the files a prompt links, after a blank line; nothing where there are none. */
@@ -73,6 +99,11 @@ export const scenarios = {
   fetch: 'fetch',
   /** A tool call that says what it is, then asks permission with nothing but its id, as Codex does for an MCP tool. */
   bareAsk: 'bare-ask',
+  /**
+   * Asks for one of Althar's own tools as Claude Code's bridge does (claude-agent-acp 0.113.0): titled by server and tool,
+   * `althar: report_review`, of kind `other`, the tool's name only in `_meta.claudeCode`.
+   */
+  claudeMcpAsk: 'claude-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
   updates: 'updates',
   /** Usage updates that carry Claude Code's rate-limit event in `_meta`: the five-hour window at 82 percent, then the weekly at 40. */
@@ -342,9 +373,12 @@ export interface FakeAgentOptions {
    * prompt ends as the agents' did when theirs was (`recorded.ts`): offline
    * or given a server error, as Claude Code ends its turn, having used
    * nothing; `waits`, as Codex waits for the network, its turn not ending
-   * until the connection is back, when it carries on, or it is cancelled.
+   * until the connection is back, when it carries on, or it is cancelled;
+   * `local`, as Codex failed for a file in its way (DEV-285): its stream
+   * says it retries and then that it had an internal error, and only its
+   * log, under `CODEX_HOME`, says why.
    */
-  readonly connection?: () => 'offline' | 'server' | 'waits' | 'lost' | undefined
+  readonly connection?: () => 'offline' | 'server' | 'waits' | 'lost' | 'local' | undefined
   /**
    * Offer effort as OpenCode does: as a model's variants, with a `default`
    * that leaves it at its own. The small model has none, and a third, huge
@@ -391,6 +425,8 @@ export interface FakeAgentOptions {
    * one request at a time and is at its turn. It answers once this says no.
    */
   readonly holdsSets?: () => boolean
+  /** What a test says each role's turns do (`script.ts`): played before anything it was sent is read. */
+  readonly script?: Script
 }
 
 /** The holds a test opens, by marker, for an agent to go on from (`FakeAgentOptions.holds`). */
@@ -435,8 +471,11 @@ interface SessionState {
   markers: Set<string>
   /** Markers it has played once already, such as `[lead:hang-once]`. */
   played: Set<string>
-  /** It was briefed as a project's coordinator: it plans what a lead's markers say, and plays none of them itself. */
-  coordinator: boolean
+  /**
+   * Who it is, by the tools Althar offers it (`roleOf`), learned at its first prompt; none without them. The coordinator
+   * plans what a lead's markers say, and plays none of them itself.
+   */
+  role: Role | undefined
   /** Commands it has run with `run`, so each is a tool call of its own. */
   runs: number
   /** Why Althar refused the last call, where its answer said so (`REFUSAL_META`), as Claude Code's adapter hands it the model. */
@@ -470,6 +509,13 @@ const TIME_AGAIN = /^\(It is now [^\n]* on the person's computer\.\)\n\n/
 /** What `bun dev` prints, coloured as Vite colours it. */
 const SERVING =
   '\n  \u001b[32mVITE\u001b[39m v7.1.0  ready in 312 ms\n\n  ➜  Local:   \u001b[36mhttp://localhost:\u001b[1m5173\u001b[22m/\u001b[39m\n  ➜  Network: use --host to expose\n'
+
+/**
+ * The file beside a quiet server's output that says, a JSON line each, when
+ * the fake agent spawned it, whether it listened and on which port, and how
+ * it ended: what a test that waits for its port says when it gives up.
+ */
+export const serverSeen = (outputPath: string) => `${outputPath}.seen`
 
 /**
  * Leaves `bun dev` running in the background (`background`), as Claude Code
@@ -527,10 +573,19 @@ const leaveRunning = async (
     server.unref()
     closeSync(out)
   } else if (options.quiet === true) {
-    // A server whose output says nothing: its own process holds the file open and listens on a port it chose.
+    // A server whose output says nothing: its own process holds the file open and listens on a port it chose. Where it
+    // started, on which port, and how it ended go in a file beside its output (`serverSeen`), for a test to say what it saw.
     const out = openSync(outputPath, 'a')
-    server = spawn(process.execPath, ['-e', "require('net').createServer().listen(0, '127.0.0.1')"], { stdio: ['ignore', out, out] })
+    const seen = serverSeen(outputPath)
+    // Begun again for each: the folder is shared, and a session's name comes again in the next run.
+    writeFileSync(seen, '')
+    const note = (what: Record<string, unknown>) => appendFileSync(seen, `${JSON.stringify({ at: Date.now(), ...what })}\n`)
+    const listen = `const s = require('net').createServer(); s.on('error', (e) => require('fs').appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ at: Date.now(), server: 'error', message: String(e) }) + '\\n')); s.listen(0, '127.0.0.1', () => require('fs').appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ at: Date.now(), server: 'listening', pid: process.pid, port: s.address().port }) + '\\n'))`
+    server = spawn(process.execPath, ['-e', listen], { stdio: ['ignore', out, out] })
     closeSync(out)
+    note({ agent: 'spawned', pid: server.pid ?? null, agentPid: process.pid })
+    server.on('error', (error) => note({ agent: 'spawn failed', message: String(error) }))
+    server.on('exit', (code, signal) => note({ agent: 'server exited', code, signal }))
   }
   session.background.set(id, { toolCallId, outputPath, ...(server === undefined ? {} : { process: server }) })
   await notify({
@@ -620,13 +675,13 @@ const playStall = async (
   }
   // Its first session in its worktree is lost, as claude-agent-acp drops one whose Claude Code process died, and it answers
   // the prompt as that did on 2 November 2026; the coordinator that plans it only passes the marker on.
-  if (session.markers.has(session.coordinator ? '[coordinator:lost-once]' : '[lead:lost-once]') && !lostIn.has(session.cwd)) {
+  if (session.markers.has(session.role === 'coordinator' ? '[coordinator:lost-once]' : '[lead:lost-once]') && !lostIn.has(session.cwd)) {
     lostIn.add(session.cwd)
     throw new acp.RequestError(-32002, 'Resource not found', { sessionId: 'lost' })
   }
   if (session.markers.has('[lead:refuse]')) return { stopReason: 'refusal' }
   // The coordinator that plans it only passes the marker on.
-  if (session.markers.has('[lead:signed-out]') && !session.coordinator) throw acp.RequestError.authRequired()
+  if (session.markers.has('[lead:signed-out]') && session.role !== 'coordinator') throw acp.RequestError.authRequired()
   if (once('[lead:long-once]')) return { stopReason: 'max_tokens' }
   if (session.markers.has('[lead:wedge-once]') && !wedgedIn.has(session.cwd)) {
     wedgedIn.add(session.cwd)
@@ -693,10 +748,9 @@ const playStall = async (
  * (`[coordinator:plan-effort]` puts its lead on the large model at high
  * effort; `[after:<slug>]` makes it wait for that task), and `[coordinator:start]` starts one at once, without a plan;
  * `[coordinator:review]` starts a review of the pull request whose link the
- * person gave, `[coordinator:keep-note]` keeps what the person said
+ * person gave, `[coordinator:artifact]` starts an artifact (with the lead markers it is given), `[coordinator:keep-note]` keeps what the person said
  * before it as one of the project's notes, and `[coordinator:automate]`
- * proposes the release notes automation, every Friday at 16:00; a review's lead, `[lead:review]`, drafts asking for changes with a
- * comment on each of its first two changed lines, or, `[lead:review-approve]`, approves it;
+ * proposes the release notes automation, every Friday at 16:00;
  * `[lead:finish]` finishes the step, and so does being told to carry on with
  * it after, with `[lead:answered]` saying it only answered the person; asked to,
  * `[lead:wait-for-person]` asks the person a question with `wait_for_person`
@@ -721,26 +775,22 @@ const playStall = async (
  * `[lead:edit]` commits a change when it finishes, as a lead is asked to; `[lead:nothing]` says it built
  * nothing, so a task with a review runs none;
  * `[lead:scratch]` leaves a scratch file lying about too, and deletes it when
- * Althar says it isn't committed; `[lead:evidence]` saves a screenshot in
+ * Althar refuses its report for it; `[lead:evidence]` saves a screenshot in
  * the worktree, uncommitted, and finishes with it, a test run and something
  * it couldn't try, and settling, a new run and nothing left untried.
  * Asked in words with `[lead:show]`, it shows two screenshots in the thread
  * with show_pictures, whether a step is open or not.
  * Finishing, it says what the task built, and says it again settling a
- * review that changed the work (with `[lead:built-unsaid]`, only once told
- * to); set aside, it leaves what it said standing;
- * `[review:evidence]` reads each evidence file its brief names, and says so
- * in its summary. Asked for its pull request's description
- * in the repository's template, it fills it in, ticking a box it shouldn't.
- * Told what people said on its pull
- * request, `[lead:answer]`
- * replies there; told its checks failed, `[lead:fix]` commits a fix and
+ * review that changed the work (with `[lead:built-unsaid]`, only once Althar
+ * refuses its report without it); set aside, it leaves what it said standing.
+ * Asked for its pull request's description in the repository's template, it
+ * fills it in, ticking a box it shouldn't. Told its checks failed, `[lead:fix]` commits a fix and
  * says again what the task built, `[lead:fix-more]` commits other work after it,
  * `[lead:fix-late]` leaves the full tests running and commits it once they
  * end, and `[lead:fix-hold]` works on after it until it is interrupted. Asked to "push pls" once its pull request is open,
  * `[lead:push]` commits what it has and asks the person to push it; asked to "tidy pls", `[lead:commit]` commits and ends its
  * turn, asking no one to push it; asked to "bring main in pls", `[lead:merge-main]` merges origin/main, keeping both sides of
- * a conflict, and commits the merge ("and tidy" commits other work after it). Sent back by the merge queue and told to, `[lead:update-branch]` calls update_branch. Told its checks failed, `[lead:fix-push]` commits a fix and calls push_to_pull_request itself, and out of tries, brings them to the person with hand_checks_to_person; `[lead:checks-main]` reads the default branch's checks and, where one fails there, brings it to the person instead; `[lead:fix-gone]` goes on its own instead, as an agent that crashes does, each time it is told. Asked to bring its branch up to date, `[lead:resolve]`
+ * a conflict, and commits the merge ("and tidy" commits other work after it). Asked to bring its branch up to date, `[lead:resolve]`
  * merges what it was told to, keeps both sides of each conflict and commits
  * the merge; `[lead:resolve-more]` does too, then commits other work on top
  * of it in two commits; `[lead:resolve-fix]` commits one fix on top of the
@@ -762,7 +812,7 @@ const playStall = async (
 export const BUILT = 'Checkout retries once when the payment call fails, in `src/checkout.ts`. Try a checkout with the network off.'
 export const BUILT_SETTLED =
   'Checkout retries once when the payment call fails, in `src/checkout.ts`, and the README heading names it. Try a checkout with the network off.'
-/** The proposal a `[lead:points-back]` lead writes on the way, and its questions: long, as the compaction lead's was. */
+/** A long proposal and its questions, as the lead that compacted the ADRs wrote them on the way. */
 export const POINTED_PROPOSAL = [
   '## Proposal: twelve current-state decisions',
   '',
@@ -952,6 +1002,91 @@ const untilStopped = async (session: SessionState, marker: string) => {
   while (!session.cancelled && !session.closed && session.holds?.opened(marker) !== true) await pause(10)
 }
 
+/** A client of the MCP server a session was given, for Althar's tools; its caller closes it. */
+const toolsClient = async (tools: NonNullable<SessionState['tools']>) => {
+  const client = new Client({ name: 'fake-agent', version: '1.0.0' })
+  const transport = new StreamableHTTPClientTransport(new URL(tools.url), { requestInit: { headers: tools.headers } })
+  // The SDK's transport types its optional fields loosely, which strict optional types reject.
+  await client.connect(transport as Parameters<typeof client.connect>[0])
+  return client
+}
+
+/**
+ * Learns who a session is at its first prompt, by the tools Althar offers it (`roleOf`), never by what it was told. Where
+ * they can't be listed, the prompt fails, saying so, rather than play a role it guessed.
+ */
+const learnRole = async (session: SessionState) => {
+  if (session.tools === undefined || session.role !== undefined) return
+  try {
+    const client = await toolsClient(session.tools)
+    try {
+      session.role = roleOf(new Set((await client.listTools()).tools.map((tool) => tool.name)))
+    } finally {
+      await client.close()
+    }
+  } catch (error) {
+    throw acp.RequestError.internalError({ details: `The fake agent couldn't list Althar's tools to know its role: ${String(error)}` })
+  }
+}
+
+/** Whether a session judges a permission request: started with no tools at all, as its definition's judge asks (`fake: { tools: [] }`). */
+const judges = (session: SessionState) => {
+  const fake = session.meta?.['fake']
+  return typeof fake === 'object' && fake !== null && 'tools' in fake && Array.isArray(fake.tools) && fake.tools.length === 0
+}
+
+/**
+ * Plays a turn a test scripted (`script.ts`) for a session of this role: each act in order, then the turn's end, keeping
+ * what it was given and what each call was answered, and where a call went otherwise than its act says. It reads nothing
+ * it was sent; a call's input the test makes of it is the test's reading.
+ */
+const playTurn = async (
+  session: SessionState,
+  role: Role,
+  turn: Turn,
+  given: string,
+  script: Script,
+  aloud: {
+    readonly say: (said: string) => Promise<void>
+    readonly step: (title: string) => Promise<void>
+    /** Closes its connection, as an agent that crashes goes. */
+    readonly gone: () => void
+  },
+): Promise<acp.PromptResponse> => {
+  script.given.push({ role, prompt: given })
+  const client = session.tools === undefined || !turn.some((act) => 'call' in act) ? undefined : await toolsClient(session.tools)
+  try {
+    for (const act of turn) {
+      if ('say' in act) await aloud.say(act.say)
+      else if ('uses' in act) await aloud.step(act.uses)
+      else if ('call' in act) {
+        if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
+        const input = typeof act.input === 'function' ? act.input(given) : act.input
+        const result = await client.callTool({ name: act.call, arguments: { ...input } })
+        const content = Array.isArray(result.content) ? result.content : []
+        const answer = content
+          .map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : ''))
+          .join('')
+        const refused = result.isError === true
+        script.answered.push({ role, call: act.call, answer, refused })
+        if (refused !== (act.refused === true))
+          script.wrong.push(`The ${role}'s ${act.call} was ${refused ? `refused: ${answer}` : 'answered, not refused'}`)
+      } else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
+      else if ('end' in act) return { stopReason: act.end }
+      else if (act.fail === 'gone') {
+        aloud.gone()
+        return { stopReason: 'end_turn' }
+      } else if (act.fail === 'signed-out') throw acp.RequestError.authRequired()
+      else if (act.fail === 'usage-limit') throw new acp.RequestError(-32603, 'Claude AI usage limit reached')
+      else if (act.fail === 'lost') throw new acp.RequestError(-32002, 'Resource not found', { sessionId: 'lost' })
+      else throw new acp.RequestError(-32603, API_ERROR_MESSAGE)
+    }
+    return { stopReason: 'end_turn' }
+  } finally {
+    await client?.close()
+  }
+}
+
 const playRole = async (
   session: SessionState,
   text: string,
@@ -965,24 +1100,15 @@ const playRole = async (
     readonly printsAfterEnd?: boolean
     readonly again?: boolean
   }) => Promise<void> = () => Promise.resolve(),
-  /** What it says on the way, and a step of work between, each in the thread as the turn goes. */
-  aloud: {
-    readonly say: (said: string) => Promise<void>
-    readonly step: (title: string) => Promise<void>
-    /** A session update of its own, such as a tool call it streams. */
-    readonly update?: (update: Record<string, unknown>) => Promise<void>
-  } = {
-    say: () => Promise.resolve(),
-    step: () => Promise.resolve(),
-  },
+  /** A session update of its own, in the thread as the turn goes, such as a tool call it streams. */
+  update?: (update: Record<string, unknown>) => Promise<void>,
+  /** Told what each of its calls was answered, and whether it was refused. */
+  heard: (call: string, answer: string, refused: boolean) => void = () => undefined,
 ): Promise<string | undefined> => {
   for (const marker of text.match(/\[(coordinator|lead|review):[a-z-]+\]/g) ?? []) session.markers.add(marker)
-  // A later round of review: told to check the fixes, or to read a Ship, as a round once was by its number.
-  // Told in its brief too, as a reviewer started afresh for it is: the words say it wherever they stand.
-  const laterRound =
-    text.startsWith('Round ') ||
-    text.includes('A check of the fixes, not another review.') ||
-    text.includes('More to review. The person ships')
+  // A later round of review: told to check the fixes, or to read a Ship. Told in its brief too, as a reviewer started afresh
+  // for it is: the words say it wherever they stand.
+  const laterRound = text.includes('A check of the fixes, not another review.') || text.includes('More to review. The person ships')
   const asked =
     session.markers.size > 0 ||
     text.includes('Settle each') ||
@@ -990,10 +1116,7 @@ const playRole = async (
     text.startsWith('More to review') ||
     text.includes('[lead:call ')
   if (session.tools === undefined || !asked) return undefined
-  const client = new Client({ name: 'fake-agent', version: '1.0.0' })
-  const transport = new StreamableHTTPClientTransport(new URL(session.tools.url), { requestInit: { headers: session.tools.headers } })
-  // The SDK's transport types its optional fields loosely, which strict optional types reject.
-  await client.connect(transport as Parameters<typeof client.connect>[0])
+  const client = await toolsClient(session.tools)
   try {
     const available = new Set((await client.listTools()).tools.map((tool) => tool.name))
     // Whether the last call was refused: streamed, a refused call ends failed, as an agent's does.
@@ -1002,7 +1125,9 @@ const playRole = async (
       const result = await client.callTool({ name, arguments: args })
       refused = result.isError === true
       const content = Array.isArray(result.content) ? result.content : []
-      return content.map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : '')).join('')
+      const answer = content.map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : '')).join('')
+      heard(name, answer, refused)
+      return answer
     }
     /*
      * One of Althar's tools called as Claude Code calls it, its input streamed: the call first with nothing in it, then its
@@ -1011,12 +1136,11 @@ const playRole = async (
      */
     let streamed = 0
     const callStreamed = async (name: string, args: Record<string, unknown>) => {
-      const notify = aloud.update
-      if (notify === undefined) return await call(name, args)
+      if (update === undefined) return await call(name, args)
       const toolCallId = `althar-${name}-${++streamed}`
       const meta = { claudeCode: { toolName: `mcp__althar__${name}` } }
       const pace = text.includes('[coordinator:slowly]') ? 1200 : 15
-      await notify({
+      await update({
         sessionUpdate: 'tool_call',
         toolCallId,
         title: `mcp__althar__${name}`,
@@ -1028,12 +1152,12 @@ const playRole = async (
       const fields = Object.entries(args)
       for (let i = 1; i < fields.length; i++) {
         await pause(pace)
-        await notify({ sessionUpdate: 'tool_call_update', toolCallId, rawInput: Object.fromEntries(fields.slice(0, i)), _meta: meta })
+        await update({ sessionUpdate: 'tool_call_update', toolCallId, rawInput: Object.fromEntries(fields.slice(0, i)), _meta: meta })
       }
       await pause(pace)
-      await notify({ sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress', rawInput: args, _meta: meta })
+      await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress', rawInput: args, _meta: meta })
       const answer = await call(name, args)
-      await notify({
+      await update({
         sessionUpdate: 'tool_call_update',
         toolCallId,
         status: refused ? 'failed' : 'completed',
@@ -1044,7 +1168,7 @@ const playRole = async (
     }
     // A lead's helper (ADR-087) has no step to finish: it does what its brief's markers say in its folder, slowly
     // (`[lead:slowly]`), writing a file (`[lead:write]`) or committing one (`[lead:commit]`), and its last words are its result.
-    if (text.includes('You are a helper in Althar')) {
+    if (session.role === 'helper') {
       if (text.includes('[lead:slowly]')) await takesAWhile(session, '[lead:slowly]', 6_000)
       if (text.includes('[lead:write]')) appendFileSync(join(session.cwd, 'draft.md'), 'A first draft.\n')
       if (text.includes('[lead:commit]')) await commitIn(session.cwd, 'change.txt', 'Change it')
@@ -1067,47 +1191,16 @@ const playRole = async (
             { severity: 'nit', file: 'README.md', claim: 'A typo.' },
           ],
         })
-      // Asked to look at the lead's evidence, it reads each file its brief names, and says what it found: by its absolute
-      // path, a Windows one (`D:\…`) too.
-      const looked = session.markers.has('[review:evidence]')
-        ? ` Read: ${[...text.matchAll(/^- [^\n]*: ((?:\/|[A-Za-z]:\\)[^\n]+)$/gm)]
-            .map(([, path = '']) => `${path.split(/[\\/]/).at(-1) ?? ''} (${statSync(path).size} bytes)`)
-            .join(', ')}.`
-        : ''
       if (text.includes('[review:findings]') && !laterRound)
         return await call('report_review', {
           verdict: 'changes_requested',
-          summary: `The heading needs fixing.${looked}`,
+          summary: 'The heading needs fixing.',
           findings: [{ severity: 'major', file: 'README.md', line: 1, claim: 'The heading is wrong.' }],
         })
       // A round of work after the plan is reviewed for what changed since, as a later round is.
       if (text.includes('[review:') || laterRound || text.startsWith('More to review'))
-        return await call('report_review', { verdict: 'pass', summary: `The change holds.${looked}` })
+        return await call('report_review', { verdict: 'pass', summary: 'The change holds.' })
       return undefined
-    }
-    // A review's lead, `[lead:review]`, reads the change from where its brief says and drafts: changes asked for, a blocking
-    // comment on its first changed line and a minor one on its second; `[lead:review-approve]` approves it, with nothing to say.
-    if (available.has('draft_review') && (session.markers.has('[lead:review]') || session.markers.has('[lead:review-approve]'))) {
-      if (session.markers.has('[lead:review-approve]'))
-        return await call('draft_review', { verdict: 'approve', summary: 'It does what it says.', comments: [] })
-      const base = /`git diff ([0-9a-f]{7,64})`/.exec(text)?.[1] ?? 'HEAD~1'
-      const diff = (await run('git', ['diff', '--unified=0', '--no-color', base, 'HEAD'], { cwd: session.cwd })).stdout
-      const lines: Array<{ path: string; line: number }> = []
-      let path = ''
-      for (const row of diff.split('\n')) {
-        if (row.startsWith('+++ b/')) path = row.slice('+++ b/'.length)
-        const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row)?.[1]
-        if (hunk !== undefined && path !== '') lines.push({ path, line: Number(hunk) })
-      }
-      const [first, second] = lines
-      return await call('draft_review', {
-        verdict: 'changes',
-        summary: 'The fix is right, but it needs a test.',
-        comments: [
-          ...(first === undefined ? [] : [{ ...first, body: 'Nothing covers this.', severity: 'blocking' }]),
-          ...(second === undefined ? [] : [{ ...second, body: 'Could be named better.', severity: 'minor' }]),
-        ],
-      })
     }
     if (available.has('finish_step')) {
       // A lead that takes a while over what it was asked, `[lead:slowly]`: long enough to be seen at work.
@@ -1161,7 +1254,8 @@ const playRole = async (
           done.add(marker)
           answers.push(await call(name, args === undefined ? {} : (JSON.parse(args) as Record<string, unknown>)))
         }
-        if (answers.length > 0 && !text.includes('[lead:finish]')) return answers.join('\n')
+        // With `[lead:wait]` too, it works on after its calls, as a lead does with a helper beside it.
+        if (answers.length > 0 && !text.includes('[lead:finish]') && !text.includes('[lead:wait]')) return answers.join('\n')
       }
       // Told in these words to move its task on (`[lead:task-done]`, `[lead:task-keep]`, `[lead:task-discard]`), it does, and says what it was told.
       const moved = /\[lead:task-(done|keep|discard)\]/.exec(text)?.[1]
@@ -1180,6 +1274,13 @@ const playRole = async (
         })
         return 'Those are the two states.'
       }
+      // Asked to start an artifact (`[lead:artifact]`), it starts one whose own chat draws the store screenshots.
+      if (text.includes('[lead:artifact]') && available.has('start_artifact'))
+        return await call('start_artifact', {
+          title: 'Store screenshots',
+          request: 'Screenshots for the store listing. [lead:canvas-store]',
+          lead: { agent: 'claude-code' },
+        })
       // Asked to draw (`[lead:canvas]`), it writes three of the project's canvases in its folder and publishes them (ADR-104):
       // a document of directions with a diagram in it, a chart as an SVG, and a page of the sign-in, which opens beside it.
       // Asked again (`[lead:canvas-again]`), it gets the directions, reads what the person said on them, changes them in
@@ -1203,6 +1304,19 @@ const playRole = async (
         if (text.includes('[lead:canvas-boards]')) {
           draw('gift-a-class', CANVAS_BOARDS)
           await told('canvas_publish', { name: 'gift-a-class', title: 'Gift a class', note: 'Three directions, and the receipt' })
+          return said.join('\n\n')
+        }
+        // Asked for tall ones (`[lead:canvas-tall]`), three boards taller than the panel shows, two pages and a picture.
+        if (text.includes('[lead:canvas-tall]')) {
+          draw('gift-screens', CANVAS_TALL)
+          await told('canvas_publish', { name: 'gift-screens', title: 'Gift screens', note: 'The three screens, full height' })
+          return said.join('\n\n')
+        }
+        // Asked for store screenshots (`[lead:canvas-store]`), phone screens at the store's points, three times over in pixels,
+        // and the app's mark as an SVG board.
+        if (text.includes('[lead:canvas-store]')) {
+          draw('store-screens', CANVAS_STORE)
+          await told('canvas_publish', { name: 'store-screens', title: 'Store screens', note: 'The screenshots, and the mark' })
           return said.join('\n\n')
         }
         if (text.includes('[lead:canvas-open]')) {
@@ -1230,6 +1344,23 @@ const playRole = async (
         await told('canvas_publish', { name: 'checkout-funnel', title: 'Checkout funnel', open: false })
         draw('sign-in-page', { 'index.html': CANVAS_PAGE, 'site.css': CANVAS_PAGE_CSS })
         await told('canvas_publish', { name: 'sign-in-page', title: 'Sign-in page', note: 'Direction A, as a page' })
+        return said.join('\n\n')
+      }
+      // Asked what is on an app that isn't open, it calls launch wrong first, then opens it by its name and reads it,
+      // saying what each call answered.
+      if (text.includes('[lead:computer-launch]') && available.has('computer')) {
+        const said: Array<string> = []
+        const told = async (args: Record<string, unknown>) => {
+          const answer = await call('computer', args)
+          said.push(answer)
+          return answer
+        }
+        await told({ op: 'request', reason: 'Open Planner and read today’s list.' })
+        await told({ op: 'launch', target: 'Planner' })
+        const opened = await told({ op: 'launch', app: 'Planner' })
+        const window = /"id":"([0-9a-f-]{36})"/.exec(opened)?.[1]
+        if (window !== undefined) await told({ op: 'observe', target: window })
+        await told({ op: 'release' })
         return said.join('\n\n')
       }
       // The two native test apps pass a file using their own UI.
@@ -1356,11 +1487,11 @@ const playRole = async (
           : session.markers.has('[lead:fix-untracked]')
             ? { evidence: [{ kind: 'screenshot', caption: 'An untracked file', path: 'untracked.png' }] }
             : {}
-        // What the task built, said again where settling changed it; or, unsaid, once Althar asks for it.
+        // What the task built, said again where settling changed it; or, unsaid, once Althar refuses its report without it.
         const built = aside ? {} : { built: BUILT_SETTLED }
         if (session.markers.has('[lead:built-unsaid]') && !aside) {
           const answer = await call('finish_step', { summary: 'Fixed the heading.', findings, ...shown })
-          if (!answer.startsWith('Settling changed the work')) return answer
+          if (!refused) return answer
         }
         return await call('finish_step', { summary: 'Fixed the heading.', findings, ...built, ...shown })
       }
@@ -1418,55 +1549,15 @@ const playRole = async (
         if (session.markers.has('[lead:edit]')) await commitIn(session.cwd, 'change.txt', 'Change it')
         return await finish()
       }
-      // Shaped like the lead that compacted the ADRs, `[lead:points-back]`: progress lines, its whole proposal on the way,
-      // finish_step, then a short last message that only points at the proposal above. Told to say it again, it does, in full.
-      if (session.markers.has('[lead:points-back]') && available.has('finish_step')) {
-        if (text.startsWith('Your last message points back')) return `${POINTED_PROPOSAL}\n\n${POINTED_QUESTIONS}`
-        if (text.includes('[lead:points-back]')) {
-          await aloud.say('Reading the ADRs first.')
-          await aloud.step('Read docs/decisions')
-          await aloud.say('Grouping them by what each decides now.')
-          await aloud.step('Read docs/architecture')
-          await aloud.say(`${POINTED_PROPOSAL}\n\n${POINTED_QUESTIONS}`)
-          await aloud.step('Write the proposal')
-          // It built something, so its step has a review: nothing built runs none.
-          await commitIn(session.cwd, 'compact.md', 'Compact the ADRs')
-          await call('finish_step', { summary: 'Proposed a dozen current-state decisions; waiting on the answers.', built: BUILT })
-          return 'The proposal is above: answer the questions and I’ll compact the ADRs.'
-        }
-      }
-      // Fixes and pushes it itself, as a lead may while the person hasn't seen the change yet: each fix a commit of its own.
-      // Started again for it, it reads its brief first: the failure is in what it is told, not always at the start.
-      // Out of tries, it says what it tried, and changes nothing more.
-      if (session.markers.has('[lead:fix-push]') && /That was the last of your \d+ tries/.test(text))
-        return await call('hand_checks_to_person', {
-          why: 'Tried three fixes to the retry limit; the test still fails.',
-          fix: 'The test expects a limit the brief doesn’t give.',
-        })
-      // A failure that fails on main too: it reads main's checks, and brings it to the person, changing nothing.
-      if (session.markers.has('[lead:checks-main]') && /(^|\n\n)Checks failed on /.test(text)) {
-        const main = await call('read_default_branch_checks', {})
-        const failing = /^- (\S+): failed/m.exec(main)?.[1]
-        if (failing === undefined) return 'Main is fine.'
-        return await call('hand_checks_to_person', {
-          why: `Fails on main too: \`${failing}\` fails in limit.test.ts`,
-          fix: 'Fixing it on main brings this one green.',
-        })
-      }
-      if (session.markers.has('[lead:fix-push]') && /(^|\n\n)Checks failed on /.test(text)) {
-        await commitIn(session.cwd, `fixed-${Date.now()}.txt`, 'Fix the failing check')
-        await call('push_to_pull_request', {})
-        await call('finish_step', { summary: 'Fixed the failing check, and pushed it.', built: BUILT_FIXED })
-        return 'Fixed the failing check, and pushed it.'
-      }
       // Asked to resolve a conflict, as a fresh session is with its brief after a restart, it does that rather than finish.
       const resolving = /Bring the branch up to date: merge \S+ into it/.test(text)
       if (!resolving && (text.includes('[lead:finish]') || (toldToGoOn && session.markers.has('[lead:finish]')))) {
         if (session.markers.has('[lead:edit]')) await commitIn(session.cwd, 'change.txt', 'Change it')
         if (!session.markers.has('[lead:scratch]')) return await finish()
         appendFileSync(join(session.cwd, 'scratch.log'), 'trying things\n')
+        // Refused while it lies about, it deletes it.
         const answer = await call('finish_step', { summary: 'Did the task.', built: BUILT })
-        if (!/These aren.t committed/.test(answer)) return answer
+        if (!refused) return answer
         rmSync(join(session.cwd, 'scratch.log'))
         return await finish()
       }
@@ -1481,23 +1572,11 @@ const playRole = async (
         if (/\band tidy\b/i.test(text)) await commitIn(session.cwd, 'tidied.txt', 'Tidy up')
         return 'Merged main in, and committed the merge.'
       }
-      // Sent back by the merge queue and told an update from main is update_branch's, it calls that, and nothing of its plan again.
-      const sentBack = /The merge queue took (PR #\d+) out/.exec(text)?.[1]
-      if (session.markers.has('[lead:update-branch]') && sentBack !== undefined && text.includes('call update_branch'))
-        return await call('update_branch', { pull_request: sentBack.slice(3) })
       // Asked to tidy up, it commits and ends its turn: what goes up, and when, isn't its to say.
       if (session.markers.has('[lead:commit]') && /\btidy pls\b/i.test(text)) {
         // Within its turn, as a lead commits before it answers: what the turn's end looks at has it.
         await commitIn(session.cwd, 'tidied.txt', 'Tidy up')
         return 'Tidied up, and committed it.'
-      }
-      // What people said on the task's pull request, and its checks.
-      if (available.has('reply_on_pull_request') && session.markers.has('[lead:answer]') && / commented on /.test(text)) {
-        const thread = /\(thread (\S+)\)/.exec(text)?.[1]
-        return await call('reply_on_pull_request', {
-          body: 'Seconds, the same as charges.',
-          ...(thread === undefined ? {} : { thread_id: thread }),
-        })
       }
       // Asked to resolve a conflict with the branch its own goes into: merged and settled, or not.
       const merging = /Bring the branch up to date: merge (\S+) into it/.exec(text)?.[1]
@@ -1629,6 +1708,17 @@ const playRole = async (
       const asked = ask.slice(0, ask.indexOf('[coordinator:review]')).split('\n').at(-1) ?? ''
       const link = /https?:\/\/\S+/.exec(asked)?.[0] ?? /#\d+/.exec(asked)?.[0] ?? ''
       return await call('review_pull_request', { pull_request: link, lead: { agent: 'claude-code', reason: 'Careful.' } })
+    }
+    // Asked for something to look at (`[coordinator:artifact]`), it starts an artifact, passing its chat the markers it was
+    // given; the person's line, up to its first stop, is its title.
+    if (available.has('start_artifact') && ask.includes('[coordinator:artifact]')) {
+      const markers = ask.match(/\[lead:[a-z-]+\]/g) ?? []
+      const asked = (ask.slice(0, ask.indexOf('[coordinator:artifact]')).split('\n').at(-1) ?? '').replace(/^\[\w+\]\s*/, '')
+      return await call('start_artifact', {
+        title: asked.split(/[.!?]/)[0]?.trim() || 'Gift a class',
+        request: `${asked.trim()} ${markers.join(' ')}`,
+        lead: { agent: 'claude-code' },
+      })
     }
     // Asked for something small, it starts it at once, passing its lead the markers it was given.
     if (available.has('start_task') && ask.includes('[coordinator:start]')) {
@@ -1856,7 +1946,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         cwd: params.cwd,
         holds: options.holds,
         tools: (() => {
-          const server = params.mcpServers.find((candidate) => 'type' in candidate && candidate.type === 'http')
+          const server = params.mcpServers.find(
+            (candidate) => 'type' in candidate && candidate.type === 'http' && candidate.name === 'althar',
+          )
           return server === undefined || !('url' in server)
             ? undefined
             : { url: server.url, headers: Object.fromEntries(server.headers.map((header) => [header.name, header.value])) }
@@ -1864,7 +1956,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         markers: new Set(),
         played: new Set(),
         contextSize: CONTEXT_SIZE,
-        coordinator: false,
+        role: undefined,
         runs: 0,
         background: new Map(),
         served: 0,
@@ -1949,7 +2041,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
     })
     .onRequest(acp.methods.agent.session.close, async ({ params }) => {
       const closing = sessions.get(params.sessionId)
-      await options.beforeClose?.(params.sessionId, closing?.coordinator === true)
+      await options.beforeClose?.(params.sessionId, closing?.role === 'coordinator')
       if (closing !== undefined) closing.closed = true
       sessions.delete(params.sessionId)
       options.closed?.(params.sessionId)
@@ -2040,19 +2132,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         await update(said.retrying)
         return said.ended
       }
+      if (down === 'local') {
+        codexLogs(params.sessionId, recorded.codex.local.log)
+        await update(recorded.codex.local.retrying)
+        return recorded.codex.local.ended
+      }
       if (down === 'waits') {
         await update(recorded.codex.waiting)
         while (!session.cancelled && options.connection?.() === 'waits') await pause(10)
         if (session.cancelled) return { stopReason: 'cancelled' }
       }
       const say = (said: string) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: said } })
-      // A process-transport test can check cleanup of a child the agent never reported as a background job.
-      const childFile = /\[test-child:([^\]]+)\]/.exec(text)?.[1]
-      if (childFile !== undefined) {
-        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-        child.unref()
-        writeFileSync(childFile, String(child.pid))
-      }
       // A step of work between what it says, so each is a message of its own, as an agent's tool call between them makes it.
       let steps = 0
       const aloud = {
@@ -2063,6 +2153,29 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
         },
         update: (value: Record<string, unknown>) => update(value as unknown as acp.SessionUpdate),
+      }
+      // Who it is, by the tools it is offered; then the turn the test scripted for that role, if any, whatever it was sent.
+      await learnRole(session)
+      const { role } = session
+      const script = options.script
+      const scripted = role === undefined ? undefined : script?.[role].shift()
+      if (scripted !== undefined && role !== undefined && script !== undefined)
+        return await playTurn(session, role, scripted, prompted, script, {
+          ...aloud,
+          gone: () => connections.get(shared(client))?.close(),
+        })
+      // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).
+      if (role !== undefined && script?.given.some((one) => one.role === role) === true)
+        script.wrong.push(`The ${role} was prompted after its last scripted turn: ${prompted.slice(0, 200)}`)
+      // What Althar answered each call it plays from its markers, kept where the test has a script.
+      const heard = (call: string, answer: string, refused: boolean) =>
+        role === undefined ? undefined : void script?.answered.push({ role, call, answer, refused })
+      // A process-transport test can check cleanup of a child the agent never reported as a background job.
+      const childFile = /\[test-child:([^\]]+)\]/.exec(text)?.[1]
+      if (childFile !== undefined) {
+        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+        child.unref()
+        writeFileSync(childFile, String(child.pid))
       }
       const ended = (usage?: acp.Usage): acp.PromptResponse => ({ stopReason: 'end_turn', ...(usage === undefined ? {} : { usage }) })
       // Signed out, as its account no longer is, where the prompt says `[signed-out]`.
@@ -2265,7 +2378,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           : `answer=${answer.action}`
       }
 
-      if (text.startsWith('You are the project coordinator, judging one permission request')) {
+      if (judges(session)) {
         const reply =
           options.judgment === undefined
             ? '{"decision":"allow","reason":"This action is needed for the task."}'
@@ -2296,19 +2409,20 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           text,
           (how) => leaveRunning(params.sessionId, session, client, 'claude', how),
           (plan) => leaveTests(params.sessionId, session, client, plan),
-          aloud,
+          aloud.update,
+          heard,
         )
         if (after !== undefined) await say(after)
         return ended()
       }
       // A lead that asks the person first, `[lead:ask]`, once: then it plays its part with the answer. The coordinator that plans it only passes the marker on.
-      if (text.includes('You are the coordinator of the project')) session.coordinator = true
-      if (text.includes('[lead:ask]') && !session.played.has('[lead:ask]') && !session.coordinator) {
+      const coordinator = session.role === 'coordinator'
+      if (text.includes('[lead:ask]') && !session.played.has('[lead:ask]') && !coordinator) {
         session.played.add('[lead:ask]')
         await say(await askPerson('one'))
         if (session.cancelled) return { stopReason: 'cancelled' }
       }
-      if (text.includes('[lead:permission]') && !session.played.has('[lead:permission]') && !session.coordinator) {
+      if (text.includes('[lead:permission]') && !session.played.has('[lead:permission]') && !coordinator) {
         session.played.add('[lead:permission]')
         const toolCall = {
           toolCallId: 'lead-deploy',
@@ -2328,20 +2442,12 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       if (stalled !== undefined) return stalled
       // `[lead:gone-once]` goes on its own in its first turn in its worktree, as an agent that crashes does; `[lead:gone-twice]` in its
       // first two. Counted by worktree, as the session started again after is a new one.
-      if (!session.coordinator && goesOnItsOwn(session)) {
-        connections.get(shared(client))?.close()
-        return ended()
-      }
-      // Told its checks failed, or to see them through after its agent went, `[lead:fix-gone]` goes before it does anything.
-      if (
-        (session.markers.has('[lead:fix-gone]') || text.includes('[lead:fix-gone]')) &&
-        /(^|\n\n)(Checks failed on |Your agent stopped)/.test(text)
-      ) {
+      if (!coordinator && goesOnItsOwn(session)) {
         connections.get(shared(client))?.close()
         return ended()
       }
       // One that never reports says its work is done in words, without Althar's tools.
-      if (options.noReport === true && !session.coordinator) {
+      if (options.noReport === true && !coordinator) {
         await say("Done. Althar's finish_step and report_review aren't among my tools.")
         return ended()
       }
@@ -2355,7 +2461,8 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             text,
             (how) => leaveRunning(params.sessionId, session, client, 'claude', how),
             (plan) => leaveTests(params.sessionId, session, client, plan),
-            aloud,
+            aloud.update,
+            heard,
           )
       // Stopped while it played its part, the turn was cancelled, as an agent says.
       if (played !== undefined && session.cancelled) return { stopReason: 'cancelled' }
@@ -2645,6 +2752,19 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           }
           await update({ sessionUpdate: 'tool_call', ...described, status: 'pending' })
           const chosen = await ask({ toolCallId: 'call-4' }, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.claudeMcpAsk: {
+          const asked = {
+            toolCallId: 'call-5',
+            title: 'althar: report_review',
+            kind: 'other' as const,
+            rawInput: { verdict: 'pass', summary: 'Fine.' },
+            _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'sdk' } } },
+          }
+          await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
+          const chosen = await ask(asked, permissionOptions(false))
           await say(`chosen=${chosen}`)
           return ended()
         }
@@ -2971,6 +3091,65 @@ const CANVAS_BOARDS: Readonly<Record<string, string | Uint8Array>> = {
     '<div class="receipt"><h1>Sam gave you a class</h1><p>An evening on the wheel at kiln, two hours, clay and firing included.</p><dl><dt>From</dt><dd>Sam</dd><dt>Valid</dt><dd>A year</dd></dl><button class="go">Pick a date</button></div>',
     true,
   ),
+}
+
+/** Store screenshots: each screen's band of colour along its foot, which tells one board's drawing from another's of its size. */
+export const STORE_BANDS = { give: '#d94f30', pick: '#2f6fd9', sent: '#2fa35a' } as const
+const band = (colour: string) => `<div style="position:fixed;left:0;right:0;bottom:0;height:48px;background:${colour}"></div>`
+/** The app's mark, an SVG board, as the lead publishes it. */
+export const STORE_MARK =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2b211b"/><circle cx="256" cy="256" r="136" fill="none" stroke="#f6f1ea" stroke-width="40"/></svg>'
+const CANVAS_STORE: Readonly<Record<string, string | Uint8Array>> = {
+  'canvas.json': JSON.stringify({
+    pages: [
+      {
+        name: 'Screenshots',
+        boards: [
+          { name: 'Give a class', file: 'store/give.html', width: 440, height: 956 },
+          { name: 'Pick the class', file: 'store/pick.html', width: 440, height: 956 },
+          { name: 'Sent', file: 'store/sent.html', width: 440, height: 956 },
+        ],
+      },
+      { name: 'Marks', boards: [{ name: 'Mark', file: 'marks/mark.svg', width: 512, height: 512 }] },
+    ],
+  }),
+  'kiln.css': BOARD_CSS,
+  'store/give.html': board(
+    `<h1 data-part="title">Give someone a class</h1><div class="card" data-part="card"><h2>An evening on the wheel</h2>For Ana, from Sam.</div>${AMOUNTS}<button class="go" data-part="go">Send the gift</button>${band(STORE_BANDS.give)}`,
+    true,
+  ),
+  'store/pick.html': board(
+    `<h1 data-part="title">Pick the class</h1>${CLASSES}<button class="go" data-part="go">Send the gift</button>${band(STORE_BANDS.pick)}`,
+    true,
+  ),
+  'store/sent.html': board(
+    `<div class="receipt"><h1>Your gift is on its way</h1><p>We emailed Ana a card with a link to pick her date.</p></div>${band(STORE_BANDS.sent)}`,
+    true,
+  ),
+  'marks/mark.svg': STORE_MARK,
+}
+
+const tall = (title: string) =>
+  board(
+    `<h1 data-part="title">${title}</h1><p><a href="https://example.com/terms" data-part="terms">How gifts work</a></p><input aria-label="Name" data-part="name">${AMOUNTS}${CLASSES}${CLASSES}${CLASSES}<button class="go" data-part="go">Send the gift</button>`,
+  )
+const CANVAS_TALL: Readonly<Record<string, string | Uint8Array>> = {
+  'canvas.json': JSON.stringify({
+    pages: [
+      {
+        name: 'Screens',
+        boards: [
+          { name: 'Choose', file: 'screens/choose.html', width: 1440, height: 1800 },
+          { name: 'Pay', file: 'screens/pay.html', width: 1440, height: 1800 },
+          { name: 'Sent', file: 'screens/sent.png', width: 1440, height: 1800 },
+        ],
+      },
+    ],
+  }),
+  'kiln.css': BOARD_CSS,
+  'screens/choose.html': tall('Choose the gift'),
+  'screens/pay.html': tall('Pay for it'),
+  'screens/sent.png': Buffer.from(SCREENSHOT_PNG, 'base64'),
 }
 
 const CANVAS_PAGE_CSS = `body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f2ec; color: #141417; font: 14px/1.45 Inter, -apple-system, system-ui, sans-serif }

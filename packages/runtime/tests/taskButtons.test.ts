@@ -15,6 +15,7 @@ import type { ToolAccess } from '../src/ToolServer'
 import { callTool, HOST, hosted, notices, repository, runtime, until } from './support'
 
 import { ask, cards, connect, git, pushByHand, runtimeWith, tipOf } from './changesSupport'
+import { identify } from '@althar/testing'
 
 /*
  * The buttons of a task's Change card and menu, as tools (ADR-097, "Matching the window"): the coordinator, or a lead,
@@ -30,8 +31,7 @@ const opened = () => {
   const tip = tipOf(bare)
   const github = makeFakeService({ pushUrl: () => bare, headOf: () => tip() })
   github.addRepository(['meridian', 'api'])
-  git(working, 'config', 'user.name', 'Fake')
-  git(working, 'config', 'user.email', 'fake@althar.test')
+  identify(working, 'Fake', 'fake@althar.test')
   const ready = Effect.gen(function* () {
     yield* connect('github', HOST)
     const projectId = yield* ask(
@@ -113,6 +113,10 @@ describe('a task’s buttons, as tools', () => {
       )
       assert.include(yield* titles(task.threadId), 'Its lead set this task to resolve conflicts only when asked: the person resolves them')
       assert.match(yield* callTool(lead, 'move_to_front', {}), /^Nothing changed: add-a-retry isn't in Up next/)
+      assert.strictEqual(
+        yield* callTool(lead, 'start_anyway', {}),
+        'Nothing changed: nothing of add-a-retry waits for a place among the agents at work.',
+      )
 
       const both = yield* callTool(coordinator, 'resolve_conflicts', { task: task.slug, automatically: null, now: true })
       assert.include(both, 'resolves conflicts as its project says now.')
@@ -157,7 +161,8 @@ describe('settle_task, from a lead', () => {
       )
       assert.include(yield* titles(one.threadId), 'The lead of “Read the logs” kept this task for later: the person asked')
 
-      // Made a review of a pull request: its lead settles only it, and done waits for its draft to be posted.
+      // Made a review of a pull request: its lead settles only it; with nothing drafted to post, as where its draft couldn't be
+      // saved (DEV-315), done settles it (one with a draft waits for it to be posted, as reviews.test.ts has it).
       const at = new Date().toISOString()
       yield* sql`INSERT INTO external_links ${sql.insert({
         id: 'xlink_a5500000000000000000000000000002',
@@ -178,10 +183,7 @@ describe('settle_task, from a lead', () => {
         yield* callTool(lead, 'settle_task', { task: one.slug, how: 'discard' }),
         'A review’s lead settles only its own review.',
       )
-      assert.match(
-        yield* callTool(coordinator, 'settle_task', { task: other.slug, how: 'done' }),
-        /reviews a pull request: it settles once its draft is posted/,
-      )
+      assert.match(yield* callTool(coordinator, 'settle_task', { task: other.slug, how: 'done' }), /^Marked read-the-logs done/)
     }).pipe(Effect.provide(runtime())),
   )
 })

@@ -11,7 +11,6 @@ import { Coordinator } from '../src/Coordinator'
 import { coordinatorNews, modelNamer } from '../src/coordinatorNews'
 import { NotAnIssue, NotFound } from '../src/errors'
 import { Instance } from '../src/Instance'
-import { IssueChanges } from '../src/IssueChanges'
 import { Issues } from '../src/Issues'
 import { Plans } from '../src/Plans'
 import { Policies } from '../src/Policies'
@@ -117,6 +116,8 @@ describe('an issue', () => {
       yield* issues.unfurlInput(envelope.commandId)
 
       const [said] = (yield* items(threadId)).filter((item) => item.kind === 'user_message')
+      // Beside who sent it, which the message keeps.
+      assert.deepStrictEqual(said?.content.sender, { kind: 'internal' })
       const links = (said?.content.links ?? []) as ReadonlyArray<Record<string, unknown>>
       assert.deepInclude(links[0], {
         kind: 'issue',

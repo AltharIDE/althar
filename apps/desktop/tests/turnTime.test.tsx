@@ -1,5 +1,5 @@
 import type { ThreadItem, TurnTime } from '@althar/contracts'
-import { WorkedFor } from '@althar/ui'
+import { WorkedFor } from '@althar/ui/thread'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'

@@ -1,10 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback } from 'react'
 
-import type { AppSettings, PlansAndReviews, PlansAndReviewsChange } from '@althar/contracts'
+import type { PlansAndReviews, PlansAndReviewsChange } from '@althar/contracts'
 
-import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
+import { useSetting } from './useSetting'
 
 /*
  * How long work goes on alone, as Settings shows and changes it: the plan's
@@ -23,29 +22,15 @@ export interface PlansAndReviewsModel {
 
 /** Null until the settings are read. */
 export const usePlansAndReviews = (): PlansAndReviewsModel | null => {
-  const { client, cache } = useServices()
-  const settings = useQuery(reads(client).settings()).data
-  const [failed, setFailed] = useState(false)
-  // Changes in the order they were made: only the latest failing reads again.
-  const made = useRef(0)
-
+  const { client } = useServices()
+  const { settings, failed, change } = useSetting()
   const set = useCallback(
-    (change: PlansAndReviewsChange) => {
-      const at = ++made.current
-      cache.setQueryData<AppSettings>(keys.settings, (was) =>
-        was === undefined ? was : { ...was, plansAndReviews: { ...was.plansAndReviews, ...definedOf(change) } },
-      )
-      setFailed(false)
-      client.setPlansAndReviews(change).then(
-        () => undefined,
-        () => {
-          if (at !== made.current) return
-          void cache.refetchQueries({ queryKey: keys.settings })
-          setFailed(true)
-        },
-      )
-    },
-    [cache, client],
+    (asked: PlansAndReviewsChange) =>
+      change(
+        (was) => ({ ...was, plansAndReviews: { ...was.plansAndReviews, ...definedOf(asked) } }),
+        () => client.setPlansAndReviews(asked),
+      ),
+    [change, client],
   )
 
   return settings === undefined ? null : { value: settings.plansAndReviews, failed, set }

@@ -8,8 +8,8 @@
    SITE_URL serves the site from another origin (a staging domain); by
    default it is SITE, althar.ai. */
 
-import { readFile, rm, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { SITE } from '../src/content/facts'
@@ -39,10 +39,15 @@ type Manifest = Record<string, { file: string; css?: string[]; imports?: string[
 const manifest = JSON.parse(await readFile(resolve(dist, '.vite/manifest.json'), 'utf8')) as Manifest
 const shell = await readFile(resolve(dist, 'index.html'), 'utf8')
 
-/* Every page the entry loads lazily must be in LAZY, or its words flash unstyled before its stylesheet arrives. */
+/*
+ * Every page the entry loads lazily must be in LAZY, or its words flash unstyled before its stylesheet arrives. A page
+ * is the site's own module: what the kit loads lazily for itself, as Mermaid's drawing when a diagram shows, has no
+ * page and no stylesheet of its own, whichever chunk the build puts the code that loads it in.
+ */
 const lazyPages = Object.entries(manifest)
   .filter(([, chunk]) => chunk.isEntry)
   .flatMap(([, chunk]) => chunk.dynamicImports ?? [])
+  .filter((module) => module.startsWith('src/'))
 const unlisted = lazyPages.filter((module) => !Object.values(LAZY).includes(module))
 if (unlisted.length > 0) throw new Error(`prerender: add ${unlisted.join(', ')} to LAZY, so its stylesheets are in its page's head`)
 
@@ -71,7 +76,7 @@ const lazyHead = (module: string | undefined): string => {
 const fill = (html: string, body: string, head: string) =>
   html.replace('<div id="app"></div>', `<div id="app">${body}</div>`).replace('</head>', `${head}</head>`)
 
-/** / is index.html, and /shifts is shifts.html: Cloudflare serves each at its path, with no trailing slash. */
+/** / is index.html, /shifts is shifts.html and /docs/agents docs/agents.html: Cloudflare serves each at its path, with no trailing slash. */
 const fileOf = (path: string) => resolve(dist, path === '/' ? 'index.html' : `.${path}.html`)
 
 const written: string[] = []
@@ -80,6 +85,7 @@ for (const page of Object.values(entry.PAGE_META)) {
   // The enterprise page is a 3D scene drawn on a canvas, kept out of search: it opens in the browser, as before.
   const body = path === '/enterprise' ? '' : await entry.render(path)
   const html = entry.withMeta(shell, page, origin, entry.structuredData(path, origin))
+  await mkdir(dirname(fileOf(path)), { recursive: true })
   await writeFile(fileOf(path), fill(html, body, lazyHead(LAZY[path])))
   written.push(path)
 }

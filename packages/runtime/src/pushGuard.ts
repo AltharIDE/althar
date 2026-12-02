@@ -3,7 +3,6 @@ import { realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { type RemoveFailed, removeFully } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 
 import { gitWithin } from './git'
@@ -30,7 +29,8 @@ import type { GitRun } from './rules'
  * was pointed elsewhere included.
  *
  * What it stops it names on a line of its own (`STOPPED`), which Althar
- * reads on the failed call to count it as a refusal (`guardStopIn`).
+ * reads on the failed call to count it as a refusal (`guardStopIn`, in
+ * toolCalls.ts).
  *
  * It reads only the task's own repositories, by their git folder, which
  * every worktree of one shares, and a push to one of their remotes from
@@ -111,14 +111,6 @@ const HOW =
 
 /** The line after what the guard says, naming the kind it stopped, for the record to count. */
 const STOPPED = '(stopped by Althar: %s)'
-
-/** The kind of what git's guard stopped, where a failed command's output says it did. */
-export const guardStopIn = (printed: string): 'default-branch' | 'force-push' | 'delete-branch' | undefined =>
-  /\(stopped by Althar: (default-branch|force-push|delete-branch)\)/.exec(printed)?.[1] as
-    | 'default-branch'
-    | 'force-push'
-    | 'delete-branch'
-    | undefined
 
 /**
  * The guard, in the task's repositories: a push of the default branch, of a
@@ -356,10 +348,3 @@ const whereRuns = (run: GitRun): Effect.Effect<string | undefined> =>
     // A remote's URL as its config has it, which is what git hands the hook; a URL or a path named itself.
     return `${top}\t${((yield* gitSays(folder, 'remote', 'get-url', '--push', remote)) ?? '') || remote}`
   })
-
-/**
- * Takes a session's pass away, as when it has ended: tried again where Windows still holds it, and a failure if it
- * stays, as a pass left behind would still let the session push.
- */
-export const dropPass = (sessionId: string, at: Guard | undefined = made): Effect.Effect<void, RemoveFailed> =>
-  at === undefined ? Effect.void : removeFully(passOf(sessionId, at))

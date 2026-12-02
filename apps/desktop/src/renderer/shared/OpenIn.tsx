@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { Button, Menu, MenuItem, SplitButton } from '@althar/ui'
+import { Button, Menu, MenuItem, SplitButton } from '@althar/ui/primitives'
 
 import { useServices } from '../data/services'
 import { usePreferences } from './usePreferences'

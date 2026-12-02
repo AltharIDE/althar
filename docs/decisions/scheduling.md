@@ -40,6 +40,39 @@ its installs, builds and tests easily takes several GB and many cores.
   (see [The quick lane](#the-quick-lane)). Cards then say "4 of 4 agents busy,
   and 1 more".
 
+### On the home's workers
+
+A task whose accepted plan placed it on one of the home's workers (ADR-103)
+runs its lead there, and its lead's helpers with it. They take none of this
+computer's places, and neither this computer's number nor its memory or CPU
+holds them back. Its review runs here and takes a place here as any does. So
+capacity adds up: this computer's number, plus each worker's own.
+
+- **Each worker has its own Agents at once,** in Settings › Computers, as this
+  computer has: the person's number where they set one (kept per worker, under
+  `agents_at_once:<worker id>`), else a default worked out from the worker's
+  own cores and memory by the same formula (`workerAtOnce.ts`). A worker says
+  its cores and all the memory its runs may use (`total_memory_mib`). An older
+  one says only what memory is free, so its default is worked out from that,
+  with what its tasks at work there take added back.
+- **A worker counts tasks, by their agents at work there,** as this computer
+  counts agents: a task whose lead or helper is starting or in a turn there,
+  or whose leftovers are at work. A folder a task still keeps open on the
+  worker takes no place, nor does a finished, kept, stopped or abandoned task's.
+  A lead placed there waits only while as many other tasks are at work there as
+  the worker's number, or while the worker updates, and Up next says "Waits for
+  hermes-box · 3 of 3 at work". What the person says to a task at rest there
+  takes a place as its fresh start would, so it waits too while the worker is
+  full, whether its lead's session is still open or not.
+- **A worker of an older release runs one task at a time** (its agent stream
+  holds one run). A lead placed on it waits while another task's agent is at
+  work there, or while it still holds another task's workspace, and Settings
+  says to update it to run several.
+- **Runs on, the plan card, the load popover and Settings › Computers say the
+  same thing.** Each shows how busy a worker is against its number ("2 of 3 at
+  work"), never one task as if it were the worker's. A worker is busy, so that
+  "Any free worker" passes over it, only once it is full.
+
 ### What counts as an agent at work
 
 - **These count:** a task's lead or reviewer while starting or in a turn,
@@ -116,12 +149,23 @@ A waiting step is written in the store as held for a busy computer, and a
 waiting round keeps what it will ask its lead. After a restart they wait on in
 the same order. A waiting task can be stopped, and resumed it waits again.
 While its first step waits, its plan can still be changed. Its card and view
-say what it waits for, such as "Waiting: 4 of 4 agents busy on this Mac". A
-waiting task is left out of its own count, so it never waits behind itself.
+say what it waits for, such as "Waiting: 4 of 4 agents busy on this Mac". The
+count and the tasks named on hover are every agent at work on this computer,
+the task's own among them, so every card and the load meter say the same
+number. A task with an agent of its own starting or in a turn doesn't say it
+waits, and the load meter doesn't count it among those that do: it is at work,
+and what else of it waits, such as a helper, goes on beside that.
 Up next keeps no line of the computer's places: the load meter's popover shows
 Agents beside CPU and memory, how many are at work of the number and how many
 tasks wait, and it and the Agents at once slider say when host pressure lets
-fewer work for now, and whether memory or the CPU is why.
+fewer work for now, and whether memory or the CPU is why. While it does, the
+tasks it holds back are said where the person waits for them: Busy marks each
+waiting task that would have a place with the person's number (`Queued.held`,
+with why), Up next heads those rows "Held back until memory frees up", with how
+many may work of the number, which opens the popover, and the rows past them
+"Waiting for an agent to finish"; the task's header and the chip over its
+composer say the same. Start anyway, on a held row or the chip, starts it now
+as what the person did, which never waits (`StartAnyway`).
 
 ## The quick lane
 
@@ -264,7 +308,9 @@ dependency bump.
   coordinator. It starts a task from its prompt, which ends in a report, a
   draft pull request or a ready one. Or it reviews pull requests that someone
   other than the person opened and no task reviews yet: up to five a run,
-  oldest first, one review task each. A review run is an ordinary review
+  oldest first, one review task each. By default it takes every eligible open
+  pull request ready for review. It can take only those the host says ask
+  the connected account or its team for review. A review run is an ordinary review
   ([reviews.md](reviews.md)).
 - **It waits its turn and keeps small.** A run's work goes after everything
   else, one automation's task at a time. It is skipped, and says why, in these
@@ -423,6 +469,8 @@ how it stands.
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
+- 29 Nov 2026: cards, Up next and the load meter count the same agents at work, a waiting task's own included, and a task with an agent at work isn't said or counted to wait.
+- 23 Nov 2026: what host pressure holds back is said in Up next, on the held task's header and chip, and Start anyway starts one as the person's own start.
 - 16 Nov 2026: tasks wait for their blockers, plain ones the coordinator and leads set, and start by themselves once they have merged (DEV-228, DEV-230).
 - 12 Nov 2026: leads can yield on durable external conditions and resume when they are met, without holding an agent place (DEV-176).
 - 11 Nov 2026: the runtime reads the computer in the background while the meter is on, so the peek's trace isn't empty when a window comes back into view.

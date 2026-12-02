@@ -9,21 +9,20 @@ import {
   ranChecks,
   standingOf,
 } from '@althar/contracts'
-import type { IconName } from '@althar/ui'
+import type { IconName } from '@althar/ui/foundations'
 
 // Where a change stands, and a ready task's word, are the one rule every place, the runtime's too, reads them by.
 export {
   type Blocker,
   checkFailuresOf,
-  forShip,
   goingUp,
   isBlocked,
+  mergesWhenGreen,
   personPushes,
   pushResolves,
   ranChecks,
   readyText,
   readyWordOf,
-  requiredChecksOf,
   standingOf,
   type ChangeStanding as Standing,
   type NextThing as Next,

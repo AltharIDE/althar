@@ -9,7 +9,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Cause, Deferred, Duration, Effect, Fiber, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { ActionNotPerformed } from '../src/toolErrors'
+import { ActionNotPerformed, ToolRefused } from '../src/toolErrors'
 import { Live } from '../src/Live'
 import { postCard } from '../src/cards'
 import { Coordinator } from '../src/Coordinator'
@@ -21,7 +21,8 @@ import { timestamp } from '../src/records'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { addItem } from '../src/threads'
-import { ToolRefused, ToolServer, type ToolAccess } from '../src/ToolServer'
+import { defineTool } from '../src/toolDefinition'
+import { ToolServer, type ToolAccess } from '../src/ToolServer'
 import { callTool, callToolAtOnce, repository, runtime, task, turns, until } from './support'
 
 /** Defer background sweeps in tests that call the reminder or merge-line sweep directly. */
@@ -102,22 +103,25 @@ const setup = (role: 'coordinator' | 'lead' = 'coordinator') =>
       request: { method: 'test' },
       waits: [{ kind: 'checks', target: 'head-a' }],
     }
-    yield* (yield* ToolServer).serve(role, [
-      {
+    yield* (yield* ToolServer).serve([
+      defineTool({
         name: step.tool,
-        kind: 'asked-for',
+        roles: role,
         description: 'Test only; counts actions and reaches no host.',
         input: { type: 'object' },
-        action: (input, current) =>
-          Effect.sync(() => {
-            assert.strictEqual(current.byPerson, current.origin === 'person')
-            const args = input as {
+        decode: (input) =>
+          Effect.succeed(
+            input as {
               messageId?: string
               errandId?: string
               step?: string
               target?: string
               request?: Record<string, unknown>
-            }
+            },
+          ),
+        action: (args, current) =>
+          Effect.sync(() => {
+            assert.strictEqual(current.byPerson, current.origin === 'person')
             return {
               ...args,
               target: args.target ?? step.target,
@@ -142,7 +146,7 @@ const setup = (role: 'coordinator' | 'lead' = 'coordinator') =>
                 }),
             } satisfies AskedAction
           }),
-      },
+      }),
     ])
     return {
       sql,
@@ -212,10 +216,13 @@ describe('the person’s word through the tool boundary', () => {
           draft: true,
         })
         const [task] = yield* s.sql<{ slug: string }>`SELECT slug FROM tasks WHERE id = ${other.taskId}`
+        // A step of another tool waits only on a task's result, which Althar watches: here one recorded already.
+        yield* addItem({ projectId: s.access.projectId as ProjectId, threadId: other.threadId }, 'step_result', { step: 'implement' })
+        const step = { ...s.step, waits: [{ kind: 'lead_done', target: task!.slug }] }
         const message = yield* s.say()
-        const kept = yield* callTool(s.access, 'keep_errand', { message, steps: [{ ...s.step, taskId: task!.slug }] })
+        const kept = yield* callTool(s.access, 'keep_errand', { message, steps: [{ ...step, taskId: task!.slug }] })
         assert.match(kept, /^errand_/)
-        assert.strictEqual(yield* s.errands.keep(s.access, message, [{ ...s.step, taskId: other.taskId }]), kept)
+        assert.strictEqual(yield* s.errands.keep(s.access, message, [{ ...step, taskId: other.taskId }]), kept)
         const [row] = yield* s.sql<{ taskId: string }>`SELECT task_id FROM errand_steps WHERE errand_id = ${kept}`
         assert.strictEqual(row?.taskId, other.taskId)
         yield* s.say({ kind: 'internal' })
@@ -228,10 +235,14 @@ describe('the person’s word through the tool boundary', () => {
     Effect.gen(function* () {
       const s = yield* setup()
       const message = yield* s.say()
+      const tag = { key: 'tag', tool: 'push_tag', target: 'meridian/api tag v1.0.0', request: { tag: 'v1.0.0' } }
       for (const kind of ['pull_request_opened', 'merged', 'imaginary']) {
         const answer = yield* callTool(s.access, 'keep_errand', {
           message,
-          steps: [s.step, { ...s.step, key: 'later', waits: [{ kind, target: 'release' }] }],
+          steps: [
+            { ...tag, waits: [{ kind: 'post-merge', target: 'head-a' }] },
+            { ...s.step, key: 'later', waits: [{ kind, target: 'release' }] },
+          ],
         })
         assert.include(answer, `cannot watch wait kind "${kind}"`)
         assert.include(answer, 'Watched kinds: task_pull_request, task_merged')
@@ -239,7 +250,10 @@ describe('the person’s word through the tool boundary', () => {
         assert.lengthOf(yield* s.sql`SELECT id FROM errands`, 0)
       }
       assert.include(
-        yield* callTool(s.access, 'keep_errand', { message, steps: [{ ...s.step, taskId: 'missing' }] }),
+        yield* callTool(s.access, 'keep_errand', {
+          message,
+          steps: [{ ...s.step, taskId: 'missing', waits: [{ kind: 'lead_done', target: 'missing' }] }],
+        }),
         'This project has no task missing',
       )
       const foreign = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
@@ -250,7 +264,10 @@ describe('the person’s word through the tool boundary', () => {
         draft: true,
       })
       assert.include(
-        yield* callTool(s.access, 'keep_errand', { message, steps: [{ ...s.step, taskId: task.taskId }] }),
+        yield* callTool(s.access, 'keep_errand', {
+          message,
+          steps: [{ ...s.step, taskId: task.taskId, waits: [{ kind: 'lead_done', target: task.taskId }] }],
+        }),
         'This project has no task',
       )
       assert.include(
@@ -512,11 +529,26 @@ describe('the person’s word through the tool boundary', () => {
       const s = yield* setup()
       const message = yield* s.say({ kind: 'window' }, 'Once it’s green, do the test action, then again on the second')
       const step = { ...s.step, request: { method: 'test' } }
+      // Another tool's step waits on a task's result, which Althar watches: here one recorded already.
+      const green = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: s.access.projectId as ProjectId,
+        title: 'Green work',
+        draft: true,
+      })
+      const [task] = yield* s.sql<{ slug: string }>`SELECT slug FROM tasks WHERE id = ${green.taskId}`
+      yield* addItem({ projectId: s.access.projectId as ProjectId, threadId: green.threadId }, 'step_result', { step: 'implement' })
       const kept = yield* callTool(s.access, 'keep_errand', {
         message,
         steps: [
-          { ...step, says: 'Do the test action', waits: [{ kind: 'checks', target: 'head-a', says: 'its checks pass' }] },
-          { ...step, key: 'second', target: 'repo/#2', says: 'Do it again on the second', waits: [{ kind: 'checks', target: 'head-a' }] },
+          { ...step, says: 'Do the test action', waits: [{ kind: 'lead_done', target: task!.slug, says: 'its checks pass' }] },
+          {
+            ...step,
+            key: 'second',
+            target: 'repo/#2',
+            says: 'Do it again on the second',
+            waits: [{ kind: 'lead_done', target: task!.slug }],
+          },
         ],
       })
       const id = /errand_\w+/.exec(kept)?.[0] ?? kept
@@ -543,9 +575,198 @@ describe('the person’s word through the tool boundary', () => {
       )
       assert.strictEqual(
         notices[0]?.details,
-        'You said: “Once it’s green, do the test action, then again on the second”\n\n1. Do the test action once its checks pass\n2. Do it again on the second once its checks pass',
+        'You said: “Once it’s green, do the test action, then again on the second”\n\n1. Do the test action once its checks pass\n2. Do it again on the second once its lead finishes',
       )
     }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('refuses malformed task merge and release waits before keeping any step', () =>
+    Effect.gen(function* () {
+      const s = yield* setup('lead')
+      const message = yield* s.say()
+      const taskId = s.access.taskId ?? ''
+      const merge: ErrandStep = {
+        key: 'merge',
+        tool: 'merge_pull_request',
+        taskId,
+        target: `task:${taskId}`,
+        request: {},
+        waits: [{ kind: 'task_pull_request', target: taskId }],
+      }
+      for (const [steps, reason] of [
+        [[], 'distinct keys'],
+        [[merge, merge], 'distinct keys'],
+        [[{ ...merge, key: '' }], 'needs a tool, target and what it waits on'],
+        [[{ ...merge, tool: '' }], 'needs a tool, target and what it waits on'],
+        [[{ ...merge, target: '' }], 'needs a tool, target and what it waits on'],
+        [[{ ...merge, waits: [] }], 'needs a tool, target and what it waits on'],
+        [[{ ...merge, tool: 'test_asked' }], 'A task PR merge uses tool'],
+        [[{ ...merge, taskId: undefined }], 'A task PR merge uses tool'],
+        [[{ ...merge, head: 'head-a' }], 'A task PR merge uses tool'],
+        [[{ ...merge, branch: 'main' }], 'A task PR merge uses tool'],
+        [[{ ...merge, target: 'task:no-such-task' }], 'task target must name the same task'],
+        [[{ ...merge, request: { title: 'New title' } }], 'A task PR merge request is'],
+        [[{ ...merge, request: { method: 3 } }], 'A task PR merge request is'],
+        [[{ ...merge, request: { method: 'fast-forward' } }], 'A task PR merge request is'],
+        [[{ ...merge, request: { method: 'squash', now: 'yes' } }], 'A task PR merge request is'],
+        [[{ ...merge, waits: [{ kind: 'checks', target: 'head-a' }] }], 'A task PR merge waits on task_pull_request'],
+        [[{ ...merge, waits: [{ kind: 'task_pull_request', target: '   ' }] }], 'nonempty target'],
+        [[{ ...merge, waits: [{ kind: 'task_pull_request', target: 'missing' }] }], 'wait must name this step’s task'],
+        [[{ ...merge, target: 'repo/#1' }], 'task_pull_request watches a merge_pull_request step'],
+        [[{ ...s.step, waits: [{ kind: 'task_merged', target: taskId }] }], 'task_merged watches a push_tag step'],
+        [[{ ...s.step, tool: 'publish_release', waits: s.step.waits }], 'Use: draft'],
+        [[{ ...s.step, waits: [{ kind: 'run', target: 'v1' }] }], 'run watches a release step'],
+      ] satisfies ReadonlyArray<readonly [ReadonlyArray<ErrandStep>, string]>) {
+        const refused = yield* Effect.flip(s.errands.keep(s.access, message, steps))
+        assert.include(refused.message, reason)
+      }
+      assert.deepStrictEqual(yield* s.sql`SELECT id FROM errands`, [])
+      assert.deepStrictEqual(yield* s.sql`SELECT errand_id FROM errand_steps`, [])
+      const valid = { ...merge, request: { method: 'squash', now: false } }
+      const id = yield* s.errands.keep(s.access, message, [valid])
+      assert.strictEqual(yield* s.errands.keep(s.access, message, [valid]), id)
+      assert.deepStrictEqual(yield* s.sql`SELECT errand_id FROM errand_steps`, [{ errandId: id }])
+    }).pipe(Effect.provide(slowDays())),
+  )
+
+  it.live('needs a live turn or a recorded press and leaves closed errands closed', () =>
+    Effect.gen(function* () {
+      const s = yield* setup('lead')
+      const message = yield* s.say()
+      const id = yield* s.errands.keep(s.access, message, [s.step])
+      const ask = (errandId: string, read: FreshAction) =>
+        s.errands.execute(s.step.tool, s.access, {
+          errandId,
+          step: s.step.key,
+          target: s.step.target,
+          request: s.step.request,
+          ...(s.step.head === undefined ? {} : { head: s.step.head }),
+          ...(s.step.branch === undefined ? {} : { branch: s.step.branch }),
+          read: Effect.succeed(read),
+          act: () => Effect.die('An already finished action must not run again.'),
+        })
+      const project = s.access.projectId as ProjectId
+      const taskId = s.access.taskId ?? ''
+      assert.match((yield* errandLines(project, taskId))[0] ?? '', /^Waiting for repo\/#1: checks head-a/)
+      assert.include((yield* Effect.flip(s.errands.resume(s.access, id, message))).message, 'Only a paused errand')
+      assert.include((yield* Effect.flip(s.errands.pause({ ...s.access, role: 'reviewer' }, id, 'Hold it.'))).message, 'does not belong')
+      assert.include((yield* Effect.flip(s.errands.pause(s.access, 'missing', 'Hold it.'))).message, 'does not belong')
+      assert.strictEqual(yield* s.errands.pause(s.access, id, 'Hold this for now.'), 'Paused the errand.')
+      assert.strictEqual(yield* s.errands.pause(s.access, id, 'Another reason.'), 'This errand is paused.')
+      assert.match((yield* errandLines(project, taskId))[0] ?? '', /^Paused for repo\/#1: Hold this for now/)
+      assert.strictEqual(yield* s.errands.cancel(s.access, id, message), 'Called off the errand.')
+      assert.strictEqual(yield* s.errands.cancel(s.access, id, message), 'This errand is cancelled.')
+      yield* s.errands.callOff('missing', 'Nothing to close.')
+      yield* s.errands.callOff(id, 'Keep the original reason.')
+      const press = yield* s.errands.keepPressed(project, s.access.threadId, 'test-press', 'Do this now.', [s.step])
+      yield* s.sql`UPDATE turn_deliveries SET state = 'completed' WHERE thread_id = ${s.access.threadId}`
+      const done = { state: 'done', head: 'head-a', branch: 'main' } satisfies FreshAction
+      assert.include((yield* Effect.flip(ask(id, done))).message, 'only during a live turn')
+      assert.strictEqual(yield* ask(press, done), 'Already done.')
+      yield* s.errands.callOff(press, 'Keep the completed step.')
+      assert.deepStrictEqual(yield* s.sql`SELECT state, reason FROM errands WHERE id = ${press}`, [{ state: 'done', reason: null }])
+      assert.deepStrictEqual(yield* errandLines(project, taskId), [])
+    }).pipe(Effect.provide(slowDays())),
+  )
+
+  it.live('reads back an uncertain answer before retrying and gives a recurring action a new receipt', () =>
+    Effect.gen(function* () {
+      const s = yield* setup()
+      const messageId = yield* s.say()
+      const id = yield* s.errands.keep(s.access, messageId, [s.step])
+      let made = 0
+      let reads = 0
+      let readBacks = 0
+      let found: FreshAction = { state: 'waiting', head: 'head-a', branch: 'main', reason: 'The host still has it queued.' }
+      const read = Effect.sync(() => {
+        reads++
+        return { state: 'ready', head: 'head-a', branch: 'main' } satisfies FreshAction
+      })
+      const readBack = Effect.sync(() => {
+        readBacks++
+        return found
+      })
+      const action = {
+        target: s.step.target,
+        request: s.step.request,
+        head: 'head-a',
+        branch: 'main',
+        read,
+        readBack,
+        act: () =>
+          Effect.sync(() => {
+            made++
+            return made === 1 ? { pending: true as const, answer: 'Queued.' } : 'Applied.'
+          }),
+      }
+      const run = (binding: { readonly errandId: string; readonly step: string } | { readonly messageId: string; readonly recurs: true }) =>
+        s.errands.execute(s.step.tool, s.access, { ...action, ...binding })
+      const kept = { errandId: id, step: s.step.key }
+      assert.strictEqual(yield* run(kept), 'Queued.')
+      assert.include((yield* Effect.flip(run(kept))).message, 'host still has it queued')
+      found = { state: 'done', head: 'head-a', branch: 'main' }
+      assert.strictEqual(yield* run(kept), 'Already done.')
+      assert.deepStrictEqual({ made, reads, readBacks }, { made: 1, reads: 1, readBacks: 2 })
+      const later = { messageId, recurs: true as const }
+      assert.strictEqual(yield* run(later), 'Applied.')
+      assert.deepStrictEqual({ made, reads, readBacks }, { made: 2, reads: 2, readBacks: 2 })
+      const receipts = yield* s.sql<{ state: string; response: string }>`
+        SELECT state, response FROM mutation_receipts WHERE operation = ${s.step.tool} ORDER BY rowid`
+      assert.deepStrictEqual(receipts, [
+        { state: 'confirmed', response: JSON.stringify('Already done.') },
+        { state: 'confirmed', response: JSON.stringify('Applied.') },
+      ])
+    }).pipe(Effect.provide(slowDays())),
+  )
+
+  it.live('checks fresh objections, heads and task waits before making any outward write', () =>
+    Effect.gen(function* () {
+      const s = yield* setup('lead')
+      const projectId = s.access.projectId as ProjectId
+      const messageId = yield* s.say()
+      const taskId = s.access.taskId ?? ''
+      const waiting = { ...s.step, waits: [{ kind: 'lead_done', target: taskId }] }
+      const id = yield* s.errands.keep(s.access, messageId, [waiting])
+      const direct = { messageId }
+      const kept = { errandId: id, step: s.step.key }
+      s.set({ state: 'objection' })
+      assert.include(yield* callTool(s.access, s.step.tool, direct), 'A new objection needs the person’s word again.')
+      s.set({ state: 'ended' })
+      assert.include(yield* callTool(s.access, s.step.tool, direct), 'The target changed or someone else acted on it.')
+      s.set({ state: 'ready', branch: 'main', head: 'new-head', pushedBy: 'lead' })
+      assert.include(yield* callTool(s.access, s.step.tool, direct), 'The head moved. Read it again')
+      s.set({ state: 'unknown', branch: 'main', head: 'head-a' })
+      assert.include(yield* callTool(s.access, s.step.tool, direct), 'This step still waits')
+      assert.include(yield* callTool(s.access, s.step.tool, kept), 'This step still waits for its task')
+      yield* s.sql`UPDATE tasks SET state = 'abandoned', settled_at = ${yield* timestamp} WHERE id = ${taskId}`
+      assert.include(yield* callTool(s.access, s.step.tool, kept), 'was discarded without a record of a finished lead step')
+      // The reminder leaves a terminal wait for the task watcher to pause with its specific reason.
+      yield* s.sql`UPDATE errands SET news_at = '2000-01-01T00:00:00.000Z' WHERE id = ${id}`
+      yield* s.errands.remind(projectId)
+      assert.deepStrictEqual(yield* s.sql`SELECT reminded_at FROM errands WHERE id = ${id}`, [{ remindedAt: null }])
+      assert.deepStrictEqual(yield* s.sql`SELECT id FROM mutation_receipts WHERE operation = ${s.step.tool}`, [])
+      assert.deepStrictEqual(s.counts(), { acts: 0, reads: 4 })
+    }).pipe(Effect.provide(slowDays())),
+  )
+
+  it.live('ignores a stale read of a held errand and leaves a later hold for the next sweep', () =>
+    Effect.gen(function* () {
+      const s = yield* setup()
+      const errand = yield* s.errands.keep(s.access, yield* s.say(), [s.step])
+      const row = s.sql<{ state: string; revision: number; reason: string | null }>`
+        SELECT state, revision, reason FROM errands WHERE id = ${errand}`
+      yield* s.errands.pause(s.access, errand, 'Waiting for the reviewer.')
+      const [held] = yield* row
+      if (held === undefined) throw new Error('Expected a held errand.')
+      yield* s.errands.resume(s.access, errand, yield* s.say({ kind: 'window' }, 'Carry on.'))
+      const closing = { revision: held.revision, done: [s.step.key], happened: [], left: undefined }
+      yield* s.errands.settle(errand, closing)
+      assert.strictEqual((yield* row)[0]?.state, 'open')
+      yield* s.errands.pause(s.access, errand, 'Wait for security review.')
+      yield* s.errands.settle(errand, closing)
+      assert.deepInclude((yield* row)[0], { state: 'paused', reason: 'Wait for security review.' })
+      assert.deepStrictEqual(yield* s.sql`SELECT state FROM errand_steps WHERE errand_id = ${errand}`, [{ state: 'waiting' }])
+    }).pipe(Effect.provide(slowDays())),
   )
 
   it.live('a person’s objection pauses even during a fresh read, and only fresh word resumes', () =>
@@ -758,10 +979,10 @@ describe('the person’s word through the tool boundary', () => {
         yield* sql`INSERT INTO provider_sessions ${sql.insert({ id: sessionId, projectId: access.projectId, threadId: access.threadId, agentId: 'claude-code', state: 'active', startedAt: yield* timestamp })}`
         const turnId = yield* newId(Ids.turnDelivery)
         yield* sql`INSERT INTO turn_deliveries ${sql.insert({ id: turnId, projectId: access.projectId, threadId: access.threadId, providerSessionId: sessionId, controllerGeneration: 1, state: 'delivered', origin: 'news', requestedAt: yield* timestamp })}`
-        yield* (yield* ToolServer).serve('coordinator', [
-          {
+        yield* (yield* ToolServer).serve([
+          defineTool({
             name: 'test_asked',
-            kind: 'asked-for',
+            roles: 'coordinator',
             description: 'Read back only.',
             input: { type: 'object' },
             action: () =>
@@ -775,7 +996,7 @@ describe('the person’s word through the tool boundary', () => {
                 read: Effect.succeed({ state: 'done' as const, head: 'head-a', branch: 'main', answer: 'Read back after restart.' }),
                 act: () => Effect.die('Must not act twice'),
               }),
-          },
+          }),
         ])
         assert.strictEqual(yield* callTool(access, 'test_asked'), 'Read back after restart.')
         assert.strictEqual((yield* sql<{ state: string }>`SELECT state FROM errands WHERE id = ${saved.id}`)[0]?.state, 'done')
@@ -797,6 +1018,30 @@ describe('the person’s word through the tool boundary', () => {
         yield* advance('23 hours')
         yield* s.errands.remind(s.access.projectId)
         assert.lengthOf(yield* reminders, 1)
+      }).pipe(Effect.provide(slowDays())),
+    ),
+  )
+
+  it.live('a held errand reminds the person once, not every day, and once more only when it is held again', () =>
+    errandTime((advance) =>
+      Effect.gen(function* () {
+        const s = yield* setup()
+        const id = yield* s.errands.keep(s.access, yield* s.say(), [s.step])
+        const held = s.sql`SELECT id FROM thread_items WHERE thread_id = ${s.access.threadId} AND content LIKE '%Errand still on hold%'`
+        yield* s.errands.pause(s.access, id, 'The person said to wait.')
+        for (let day = 0; day < 13; day++) {
+          yield* advance('25 hours')
+          yield* s.errands.remind(s.access.projectId)
+        }
+        // Its hold said so once, then one reminder: not one each day it stays held, as the errands of 15 Nov did.
+        assert.lengthOf(yield* held, 1)
+        yield* s.errands.resume(s.access, id, yield* s.say({ kind: 'window' }, 'Go ahead now'))
+        yield* s.errands.pause(s.access, id, 'The person said to wait again.')
+        for (let day = 0; day < 3; day++) {
+          yield* advance('25 hours')
+          yield* s.errands.remind(s.access.projectId)
+        }
+        assert.lengthOf(yield* held, 2)
       }).pipe(Effect.provide(slowDays())),
     ),
   )
@@ -872,10 +1117,10 @@ describe('the word in real Sessions turns', () => {
           const word = yield* (yield* Errands).turn(access)
           assert.strictEqual(word.origin, input.origin)
           assert.isFalse(word.byPerson)
-          yield* (yield* ToolServer).serve('lead', [
-            {
+          yield* (yield* ToolServer).serve([
+            defineTool({
               name: 'test_live_asked',
-              kind: 'asked-for',
+              roles: 'lead',
               description: 'Test only.',
               input: { type: 'object' },
               action: () =>
@@ -886,7 +1131,7 @@ describe('the word in real Sessions turns', () => {
                   read: Effect.die('Must refuse before reading'),
                   act: () => Effect.die('Must not act'),
                 }),
-            },
+            }),
           ])
           assert.match(yield* callTool(access, 'test_live_asked'), /window or a paired device/)
         }),

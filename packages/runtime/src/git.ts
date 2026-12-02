@@ -215,6 +215,26 @@ export const gitOutcome = (
     })),
   )
 
+/** A git command run with `env` over Althar's own: a commit written as someone (commitIdentity.ts). */
+export const gitWith = (
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+  ...args: ReadonlyArray<string>
+): Effect.Effect<string, GitFailed> => run(60_000, cwd, args, env)
+
+/** As `gitOutcome`, with `env` over Althar's own. */
+export const gitOutcomeWith = (
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+  ...args: ReadonlyArray<string>
+): Effect.Effect<{ readonly code: number; readonly stdout: string }> =>
+  runProcess(60_000, cwd, args, env, undefined).pipe(
+    Effect.map(({ error, stdout }) => ({
+      code: error === null ? 0 : typeof error.code === 'number' ? error.code : 128,
+      stdout: stdout.trim(),
+    })),
+  )
+
 /** A git command's output exactly as it wrote it, for output whose spaces and last line matter, such as a diff. */
 export const gitExactly = (cwd: string, ...args: ReadonlyArray<string>): Effect.Effect<string, GitFailed> =>
   run(60_000, cwd, args, {}, false)
@@ -222,14 +242,6 @@ export const gitExactly = (cwd: string, ...args: ReadonlyArray<string>): Effect.
 /** A git command with text on stdin, for lists too large to pass in its arguments. */
 export const gitWithInput = (cwd: string, input: string, ...args: ReadonlyArray<string>): Effect.Effect<string, GitFailed> =>
   run(60_000, cwd, args, {}, false, input)
-
-/** Who git commits as: the person, or Althar where this computer names no one. */
-export const committerIn = (cwd: string) =>
-  Effect.map(gitOutcome(cwd, 'config', 'user.email'), (email) =>
-    email.stdout !== '' || process.env.GIT_COMMITTER_EMAIL !== undefined
-      ? []
-      : ['-c', 'user.name=Althar', '-c', 'user.email=althar@localhost'],
-  )
 
 /** A blob's bytes, as base64, every byte as it was: a picture at a commit, which text would spoil. */
 export const blobBase64 = (cwd: string, object: string): Effect.Effect<string, GitFailed> =>
@@ -385,6 +397,22 @@ const runProcess = (
       (running) => Effect.sync(running.stop),
     ),
   )
+
+/**
+ * Of `paths`, those git leaves out of a worktree for its ignore rules (its own .gitignore files, its info/exclude, the
+ * person's global ignores): a file it doesn't track that one of them matches. Asked on its input, never in its arguments.
+ */
+export const ignoredAmong = (cwd: string, paths: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<string>, GitFailed> => {
+  if (paths.length === 0) return Effect.succeed([])
+  const args = ['check-ignore', '-z', '--stdin']
+  return Effect.flatMap(runProcess(60_000, cwd, args, {}, paths.map((path) => path + '\0').join('')), (result) => {
+    const code = result.error === null ? 0 : typeof result.error.code === 'number' ? result.error.code : 128
+    // 1: none of them is ignored.
+    if (code === 1) return Effect.succeed([])
+    if (code !== 0) return Effect.fail(new GitFailed({ args, cwd, stderr: result.stderr.trim() }))
+    return Effect.succeed(result.stdout.split('\0').filter((path) => path !== ''))
+  })
+}
 
 /** A copy of a worktree's index, in a folder of its own: git may refresh the copy as it reads, never the worktree's own. */
 const indexCopy = (cwd: string, args: ReadonlyArray<string>) =>
@@ -548,6 +576,13 @@ export const askedRemoteTip = (cwd: string, target: { readonly url: string; read
   )
 
 /**
+ * Whether a remote, by URL, advertises any ref at all, a branch, a tag or any other: a repository just made on its host,
+ * with no commits yet, advertises none.
+ */
+export const remoteHasRefs = (cwd: string, target: { readonly url: string; readonly header: string | null }) =>
+  run(60_000, cwd, ['ls-remote', target.url], signedIn(target)).pipe(Effect.map((listed) => listed.trim() !== ''))
+
+/**
  * Fetches a remote's branch by URL into a ref here, as a push is signed in:
  * the commit it is at, or git's failure where it can't be fetched.
  */
@@ -591,18 +626,6 @@ export const fetchedRefs = (
     ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', target.url, ...refs.map((ref) => `+${ref.from}:${ref.into}`)],
     signedIn(target),
   ).pipe(Effect.asVoid)
-
-/** As fetchedRefs: whether git could, the reason only in the log. */
-export const fetchRefs = (
-  cwd: string,
-  target: { readonly url: string; readonly header: string | null },
-  refs: ReadonlyArray<{ readonly from: string; readonly into: string }>,
-) =>
-  fetchedRefs(cwd, target, refs).pipe(
-    Effect.as(true),
-    Effect.tapError(loggedFetch('refs')),
-    Effect.orElseSucceed(() => false),
-  )
 
 /**
  * Where git fetches from: a URL with the header that signs Althar in, or a

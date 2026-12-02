@@ -1,5 +1,5 @@
-import type { ClientPage, PhoneAccess, RegisteredClient } from '@althar/contracts'
-import type { PairedPhone, PairPhoneState } from '@althar/ui'
+import { ApiError, type ClientPage, codeWords, type PhoneAccess, type RegisteredClient } from '@althar/contracts'
+import type { PairedPhone, PairPhoneState } from '@althar/ui/setup'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
@@ -12,18 +12,30 @@ import { useNow } from '../../shared/time'
  * them in where this window can, a code made as it opens and asked after
  * until a phone uses it or its five minutes run out, and the phones paired.
  * Every press shows its result at once; the home catches up behind, and a
- * refusal comes back in the home's own words.
+ * refusal comes back in the window's words for its code, else in the home's.
  */
 
 const STATUS_EVERY = 1_500
 const ACCESS = ['phones', 'access'] as const
 const DEVICES = ['phones', 'devices'] as const
 
-const problemOf = (error: unknown) =>
-  error instanceof Error && error.message !== '' ? error.message : 'The home didn’t answer. Try again.'
-/** Refusals that trying again won't change: this window may not make codes. */
+/** A refusal in the window's words for its code, else the home's; one that says nothing, as the home not answering. */
+const problemOf = (error: unknown) => {
+  const said =
+    error instanceof ApiError
+      ? ((error.code === undefined ? undefined : codeWords(error.code)) ?? error.message)
+      : error instanceof Error
+        ? error.message
+        : ''
+  return said !== '' ? said : 'The home didn’t answer. Try again.'
+}
+/**
+ * Refusals that trying again won't change: this window may not make codes, as its home says, or as its own client says
+ * before asking, where its home doesn't take them from it or doesn't have them, being older.
+ */
+const FINAL: ReadonlySet<string> = new Set(['Forbidden', 'HomeKeeps', 'HomeLacks'])
 const refused = (error: unknown) =>
-  typeof error === 'object' && error !== null && 'reason' in error && (error as { reason: unknown }).reason === 'Forbidden'
+  typeof error === 'object' && error !== null && 'reason' in error && FINAL.has(String((error as { reason: unknown }).reason))
 
 /** When a device paired, in words: Today, Yesterday, or the day. */
 export const pairedWords = (createdAt: string, now: string) => {
@@ -47,9 +59,10 @@ const pairedOnly = (page: ClientPage) => page.clients.filter((device) => device.
  * What the window's home has paired with a code, kept fresh, with Remove at
  * once. Each removal is held by its device until a fresh read from the home
  * no longer has it, so a read begun before the press can't bring it back, and
- * a refusal puts back only the device it was for.
+ * a refusal puts back only the device it was for. Not read where the window
+ * may not pair one (`reads`), whose home wouldn't list them for it.
  */
-export function usePairedPhones() {
+export function usePairedPhones(reads = true) {
   const { client } = useServices()
   const queries = useQueryClient()
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set())
@@ -57,11 +70,12 @@ export function usePairedPhones() {
   const [problem, setProblem] = useState<string | null>(null)
   const devices = useQuery({
     queryKey: DEVICES,
+    enabled: reads,
     queryFn: async () => {
       const all: RegisteredClient[] = []
       let after: string | undefined
       for (let page = 0; page < 10; page++) {
-        const got = await client.pairedDevices(after)
+        const got = await client.listClientDevices({ limit: 100, ...(after === undefined ? {} : { after }) })
         all.push(...pairedOnly(got))
         if (got.next === null) break
         after = got.next
@@ -76,7 +90,7 @@ export function usePairedPhones() {
       return next
     })
   const removal = useMutation({
-    mutationFn: (id: string) => client.removePairedDevice(id),
+    mutationFn: (deviceId: string) => client.revokeConnectionDevice({ deviceId }),
     onMutate: (id) => {
       setProblem(null)
       setRemoving((was) => new Set([...was, id]))
@@ -100,7 +114,9 @@ export function usePairedPhones() {
     void queries.invalidateQueries({ queryKey: DEVICES })
   }
   const shown = devices.data?.filter((device) => !removing.has(device.deviceId)) ?? null
-  return { devices: shown, fresh, problem, remove: (id: string) => removal.mutate(id), paired }
+  // A list that couldn't be read says so, rather than looking like a home with no phones.
+  const said = problem ?? (devices.isError && devices.data === undefined ? problemOf(devices.error) : null)
+  return { devices: shown, fresh, problem: said, remove: (id: string) => removal.mutate(id), paired }
 }
 
 /** One pairing, from opening to Done: what PairPhone shows, and what its presses do. */
@@ -111,7 +127,7 @@ export function usePairing(onPaired: (deviceId: string) => void) {
   const [round, setRound] = useState(0)
   const [paired, setPaired] = useState<{ round: number; device: string } | null>(null)
   const [ranOut, setRanOut] = useState<number | null>(null)
-  const access = useQuery({ queryKey: ACCESS, queryFn: () => client.phoneAccess(), staleTime: 0, retry: false })
+  const access = useQuery({ queryKey: ACCESS, queryFn: () => client.getPhoneAccess(), staleTime: 0, retry: false })
   const reachable = access.data !== undefined && access.data.origin !== null
   const made = useQuery({
     queryKey: ['phones', 'code', round],
@@ -129,13 +145,13 @@ export function usePairing(onPaired: (deviceId: string) => void) {
     refetchOnReconnect: false,
   })
   const letting = useMutation({
-    mutationFn: () => client.setPhoneAccess(true),
+    mutationFn: () => client.setPhoneAccess({ on: true }),
     onSuccess: (now) => queries.setQueryData(ACCESS, now),
   })
   // Stop letting phones in: closed at once, open again with the home's reason if it refuses.
   const [shutProblem, setShutProblem] = useState<string | null>(null)
   const shutting = useMutation({
-    mutationFn: () => client.setPhoneAccess(false),
+    mutationFn: () => client.setPhoneAccess({ on: false }),
     onMutate: () => {
       setShutProblem(null)
       const was = queries.getQueryData<PhoneAccess>(ACCESS)
@@ -166,7 +182,7 @@ export function usePairing(onPaired: (deviceId: string) => void) {
     gcTime: 0,
     queryFn: async () => {
       if (waiting === null) return null
-      const status = await client.pairingStatus(waiting.tokenHash)
+      const status = await client.getPairingStatus({ tokenHash: waiting.tokenHash })
       if (status.state === 'paired') {
         setPaired({ round, device: status.device.name })
         onPaired(status.device.deviceId)

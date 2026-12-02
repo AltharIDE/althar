@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -86,6 +86,21 @@ describe('downloading an artifact', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Download' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /The diagram’s words/ }))
     expect(download.mock.calls[1]?.[0]).not.toHaveProperty('svg')
+  })
+
+  it('offers a diagram’s source at once, and what is made from the drawing once it has drawn', async () => {
+    const download = vi.fn<NonNullable<CanvasesHost['download']>>(async () => ({ kind: 'cancelled' }))
+    const body = document.createElement('div')
+    withServices(
+      <DownloadCanvas projectId={PROJECT} canvasId={CANVAS} name="sign-in" kind="mermaid" version={1} manifest={MANIFEST} body={body} />,
+      fakeClient().client,
+      hostWith(download),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }))
+    expect((await screen.findByRole('menuitem', { name: /^SVG/ })).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('menuitem', { name: /The diagram’s words/ }).getAttribute('aria-disabled')).toBeNull()
+    body.innerHTML = '<svg viewBox="0 0 10 10"></svg>'
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: /^SVG/ }).getAttribute('aria-disabled')).toBeNull())
   })
 
   it('says why a download failed, and tries again', async () => {

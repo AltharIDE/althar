@@ -8,6 +8,8 @@ import { MessageChannel } from 'node:worker_threads'
 import {
   type MessageSender,
   Api,
+  API_CALLS,
+  API_VERSION,
   ApiError,
   GOAL_LENGTH,
   GOAL_ROUNDS,
@@ -32,9 +34,11 @@ import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
 import { fakeGitHub, install } from '../../skills/tests/support'
+import { defineTool } from '../src/toolDefinition'
 import { ToolServer } from '../src/ToolServer'
 import { thisDevice } from '../src/device'
-import { connection, isInside, services } from '../src/Api'
+import { connection, services } from '../src/Api'
+import { isInside } from '../src/api/launches'
 import {
   ChangedSinceSeen,
   CantMerge,
@@ -55,13 +59,13 @@ import {
 import { NotConnected } from '../src/Connections'
 import { forgetTold } from '../src/forks'
 import { Projects } from '../src/Projects'
-import { Terminals } from '../src/Terminals'
 import * as Runtime from '../src/Runtime'
 import { ALWAYS } from '../src/sandboxReach'
 import { Folders } from '../src/Folders'
 import { ClientIdentities } from '../src/ClientIdentities'
 import { listProcesses, marksOf, WORK } from '../src/machine'
-import { itemOf, stuckOf } from '../src/Queries'
+import { stuckOf } from '../src/queries/calls'
+import { itemOf } from '../src/queries/items'
 import { agentSaid, summarize, words } from '../src/words'
 import { type AgentEntry, Agents, Connectors, type RuntimeOptions } from '../src/Config'
 import { type Failure, Failures } from '../src/Failures'
@@ -325,6 +329,16 @@ describe('the API', () => {
       assert.isAbove(newer?.revision ?? 0, limited?.revision ?? 0)
       yield* send('/goal pause')
       assert.strictEqual((yield* goal)[0]?.status, 'paused')
+      // Each change the person made is said in the thread as Althar's line, in order.
+      const lines = (yield* client.GetThread({ threadId: task.threadId, limit: 200 })).items.flatMap((item) =>
+        item.kind === 'notice' && item.content.source === 'runtime' && item.content.title.includes('goal') ? [item.content.title] : [],
+      )
+      assert.deepStrictEqual(lines, [
+        'You set a goal: Keep checking the result',
+        'You cleared the goal.',
+        'You set a goal: Verify the next result',
+        'You paused the goal.',
+      ])
     }).pipe(Effect.scoped),
   )
 
@@ -417,11 +431,14 @@ describe('the API', () => {
     })
   }
 
-  for (const sender of [{ kind: 'socket' }, { kind: 'paired_device', deviceId: 'phone' }] as const) {
-    it.live(`enforces goal control permissions for a ${sender.kind === 'socket' ? 'socket' : 'paired device'}`, () => {
+  // A goal is set from any client of the person's, a socket's too; kept as its sender's, it is told to its lead as the
+  // person's only where it is, and its own turns are Althar's whoever set it, as they always were.
+  for (const sender of [{ kind: 'window' }, { kind: 'paired_device', deviceId: 'phone' }, { kind: 'socket' }] as const) {
+    const persons = sender.kind !== 'socket'
+    it.live(`sets a goal from a ${sender.kind.replace('_', ' ')}, as ${persons ? 'the person’s' : 'none of the person’s word'}`, () => {
       const gate = holds()
       return Effect.gen(function* () {
-        const { client, context } = yield* connected({ sender, agents: fakeAgents({ holds: gate }) })
+        const { client, context, store } = yield* connected({ sender, agents: fakeAgents({ holds: gate }) })
         const { threadId } = yield* Effect.gen(function* () {
           const projects = yield* Projects
           const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
@@ -441,13 +458,6 @@ describe('the API', () => {
           lead: { agentId: 'codex', model: 'small', effort: 'low' },
         })
         const send = (body: string) => client.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
-        if (sender.kind === 'socket') {
-          assert.strictEqual((yield* Effect.flip(set)).reason, 'Forbidden')
-          assert.strictEqual((yield* Effect.flip(send(`/goal ${objective}`))).reason, 'Forbidden')
-          assert.isNull((yield* client.GetThread({ threadId, limit: 0 })).task.goal)
-          return
-        }
-
         const accepted = yield* set
         assert.include(accepted, { status: 'active', objective })
         assert.deepStrictEqual(yield* set, accepted)
@@ -457,6 +467,25 @@ describe('the API', () => {
         const thread = yield* until(client.GetThread({ threadId }), (snapshot) => snapshot.session?.turnRunning === true)
         assert.include(thread.session, { agentId: 'codex', model: 'small', effort: 'low' })
         assert.isTrue(thread.items.some((item) => item.kind === 'notice' && item.content.title === 'Goal · active'))
+        const [round] = yield* until(
+          store(
+            Effect.flatMap(
+              SqlClient.SqlClient,
+              (sql) => sql<{ origin: string; prompt: string; setBy: string }>`
+                SELECT d.origin, d.prompt, g.set_by FROM turn_deliveries d JOIN thread_goals g ON g.thread_id = d.thread_id
+                WHERE d.thread_id = ${threadId} AND d.goal_round = 1 AND d.state = 'delivered'`,
+            ),
+          ),
+          (rows) => rows.length > 0,
+        )
+        assert.strictEqual(round?.setBy, sender.kind)
+        if (persons) assert.include(round?.prompt ?? '', `The person set an Althar goal. Objective: ${JSON.stringify(objective)}`)
+        else {
+          assert.include(round?.prompt ?? '', 'An Althar goal was set through the local socket')
+          assert.notInclude(round?.prompt ?? '', 'The person set')
+        }
+        // Its turn is Althar's, as every goal's own is: the person's word comes with their message, never with a goal.
+        assert.strictEqual(round?.origin, 'system')
         yield* send('/goal pause')
         assert.strictEqual((yield* client.GetThread({ threadId, limit: 0 })).task.goal?.status, 'paused')
       }).pipe(Effect.ensuring(Effect.sync(() => gate.open('[lead:slowly]'))), Effect.scoped)
@@ -575,12 +604,48 @@ describe('the API', () => {
     ),
   )
 
+  it.live('refuses a client of another major version before any call, saying which of the two to update', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { context } = yield* connected()
+        for (const [version, words] of [
+          [API_VERSION + 1, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
+          [API_VERSION - 1, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+        ] as const) {
+          // Through the runtime's own middleware, as a window or a phone of that version meets it.
+          const channel = new MessageChannel()
+          yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+          yield* Effect.forkScoped(
+            Layer.launch(
+              connection(
+                emitterPort(channel.port1, (data) => data),
+                { kind: 'window' },
+              ),
+            ).pipe(Effect.provideContext(context)),
+          )
+          const protocol = yield* Layer.build(
+            clientProtocol(
+              emitterPort(channel.port2, (data) => data),
+              version,
+            ),
+          )
+          const other = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+          const refused = yield* Effect.flip(other.GetConnectionInfo({}))
+          assert.instanceOf(refused, ApiError)
+          assert.deepInclude(refused, { reason: 'ApiVersionMismatch', message: words, clientVersion: version, runtimeVersion: API_VERSION })
+        }
+      }),
+    ),
+  )
+
   it.live('opens a project by its grant, runs a task, and says what changes after a cursor', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const status = yield* client.Status({})
         assert.strictEqual(status.apiVersion, 1)
+        // What the home has it says to every client, a window too, so one of a newer release makes none it lacks.
+        assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
         assert.deepStrictEqual(
           status.agents.map((agent) => [agent.id, agent.signIn]),
           [
@@ -1349,6 +1414,61 @@ describe('the API', () => {
       }),
     ),
   )
+
+  it.live('says a message is not sent while no agent is on its way to read it, and sends it again', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, grant, context } = yield* connected()
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Unsent' })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: task.threadId,
+          body: 'my message not sending',
+          disposition: 'after_current',
+        })
+        const message = (thread: ThreadSnapshot) =>
+          thread.items.flatMap((item) => (item.kind === 'user_message' && item.content.text === 'my message not sending' ? [item] : []))[0]
+        // Queued for a lead that hasn't started yet, it is on its way.
+        assert.isUndefined(message(yield* client.GetThread({ threadId: task.threadId }))?.input?.unsent)
+        // Refused before any session is recorded, as for a task abandoned meanwhile: unsent too, and its start can be tried
+        // again, though no session ever was.
+        const gone = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Abandoned meanwhile' })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: gone.threadId,
+          body: 'my message not sending',
+          disposition: 'after_current',
+        })
+        yield* client.AbandonTask({ commandId: commandId(), taskId: gone.id })
+        yield* Effect.flip(client.StartSession({ commandId: commandId(), threadId: gone.threadId, agentId: 'codex' }))
+        const early = yield* client.GetThread({ threadId: gone.threadId, fresh: true })
+        assert.isNull(early.session)
+        assert.deepInclude(message(early)?.input, { state: 'queued', unsent: true })
+        assert.isTrue(early.retryable)
+        // Its lead couldn't start: nothing is on its way to read it.
+        yield* Effect.flip(client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'missing' }))
+        assert.deepInclude(message(yield* client.GetThread({ threadId: task.threadId, fresh: true }))?.input, {
+          state: 'queued',
+          unsent: true,
+        })
+        // Stuck so before starts that failed said what they were started on: its failed session says it all the same.
+        const sql = Context.get(context, SqlClient.SqlClient)
+        yield* sql`UPDATE thread_items SET content = json_remove(content, '$.startFailed') WHERE thread_id = ${task.threadId}`
+        assert.deepInclude(message(yield* client.GetThread({ threadId: task.threadId, fresh: true }))?.input, {
+          state: 'queued',
+          unsent: true,
+        })
+        // Sent again, by a lead that starts: it reads it, and it isn't said to be unsent any more.
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        const read = yield* until(
+          client.GetThread({ threadId: task.threadId, fresh: true }),
+          (thread) => message(thread)?.input?.state === 'delivered',
+        )
+        assert.isUndefined(message(read)?.input?.unsent)
+      }),
+    ),
+  )
 })
 
 describe('accounts, through the API', () => {
@@ -1405,6 +1525,32 @@ describe('accounts, through the API', () => {
         }),
       ),
   )
+
+  it.live('signs the usual folder’s account out, which stays, and says the line to run where the agent didn’t', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client } = yield* connected()
+        const codex = (yield* client.Status({})).agents.find((agent) => agent.id === 'codex')
+        assert.isTrue(codex?.signsOut)
+        const main = codex?.accounts[0]?.id ?? ''
+        yield* client.SignOutAccount({ commandId: commandId(), accountId: main })
+        assert.deepStrictEqual(
+          (yield* client.Status({})).agents.find((agent) => agent.id === 'codex')?.accounts.map((account) => account.id),
+          [main],
+        )
+        process.env.FAKE_SIGN_OUT_FAILS = '1'
+        try {
+          const failed = yield* Effect.flip(client.SignOutAccount({ commandId: commandId(), accountId: main }))
+          assert.deepStrictEqual(
+            [failed.reason, failed.message],
+            ['SignOutFailed', "Couldn't sign this account out. Try again, or run fake-logout in Terminal."],
+          )
+        } finally {
+          delete process.env.FAKE_SIGN_OUT_FAILS
+        }
+      }),
+    ),
+  )
 })
 
 it.live('opens Copilot CLI on the selected enterprise host and reports that host through the API', () =>
@@ -1438,6 +1584,12 @@ it.live('opens Copilot CLI on the selected enterprise host and reports that host
         }),
       )
       assert.strictEqual(rejected.reason, 'AccountRefused')
+      assert.lengthOf(opened, count)
+      // An account that isn't there is refused as it was without a host, opening nothing.
+      const gone = yield* Effect.flip(client.SignInAccount({ commandId: commandId(), accountId: 'acc_gone', host: 'company.ghe.com' }))
+      const plain = yield* Effect.flip(client.SignInAccount({ commandId: commandId(), accountId: 'acc_gone' }))
+      assert.strictEqual(gone.reason, plain.reason)
+      assert.strictEqual(gone.message, plain.message)
       assert.lengthOf(opened, count)
     }),
   ),
@@ -2731,6 +2883,51 @@ describe('the coordinator, through the API', () => {
           (yield* Effect.flip(client.GetCoordinator({ projectId: 'prj_missing' }))).message,
           "That project isn't there any more.",
         )
+      }),
+    ),
+  )
+
+  it.live('keeps a task’s work on this Mac when the person or the project’s rule says so, and lets it go up again', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, grant, store } = yield* connected({ countdown: Duration.minutes(5) })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        // The project's rule keeps its tasks' work here: a plan made now says so on its card.
+        yield* client.SetProjectRules({ commandId: commandId(), projectId: project.id, end: 'here' })
+        const empty = yield* client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: empty.threadId,
+          body: 'Add a retry. [coordinator:plan]',
+          disposition: 'after_current',
+        })
+        const planned = yield* until(client.GetCoordinator({ projectId: project.id, limit: 50 }), (snapshot) =>
+          snapshot.items.some((item) => item.kind === 'task' && item.content.plan !== null),
+        )
+        const card = planned.items.find((item) => item.kind === 'task')
+        const planId = card?.kind === 'task' ? (card.content.plan?.id ?? '') : ''
+        assert.strictEqual(card?.kind === 'task' ? card.content.plan?.end : undefined, 'here')
+        yield* client.HoldPlan({ commandId: commandId(), planId })
+        const endOnCard = Effect.map(client.GetThreadItem({ threadId: planned.threadId, itemId: card?.id ?? '' }), (item) =>
+          item?.kind === 'task' ? item.content.plan?.end : undefined,
+        )
+        const stored = store(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [row] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`
+            const { end, here, endChosen } = JSON.parse(row?.parameters ?? '{}') as { end?: unknown; here?: unknown; endChosen?: unknown }
+            return { end, here, endChosen }
+          }),
+        )
+        const steps = [{ key: 'implement' as const, agentId: 'claude-code', model: null, skipped: false }]
+        // Another ending takes it off: the work goes up as a draft pull request.
+        yield* client.ChangePlan({ commandId: commandId(), planId, steps, end: 'draft' })
+        assert.strictEqual(yield* endOnCard, 'draft')
+        assert.deepStrictEqual(yield* stored, { end: 'draft', here: undefined, endChosen: true })
+        // And back: kept on this Mac, nothing goes up until the person ships it, as for a quick task.
+        yield* client.ChangePlan({ commandId: commandId(), planId, steps, end: 'here' })
+        assert.strictEqual(yield* endOnCard, 'here')
+        assert.deepStrictEqual(yield* stored, { end: null, here: true, endChosen: true })
       }),
     ),
   )
@@ -4171,10 +4368,10 @@ describe('connection authority', () => {
           const first = rows[0]!
           const answer = yield* Effect.provideContext(
             Effect.gen(function* () {
-              yield* (yield* ToolServer).serve('lead', [
-                {
+              yield* (yield* ToolServer).serve([
+                defineTool({
                   name: 'test_connection_asked',
-                  kind: 'asked-for',
+                  roles: 'lead',
                   description: 'Test only.',
                   input: { type: 'object' },
                   action: () =>
@@ -4189,7 +4386,7 @@ describe('connection authority', () => {
                           return 'Acted on the live word.'
                         }),
                     }),
-                },
+                }),
               ])
               return yield* callTool(
                 {
@@ -4270,9 +4467,15 @@ describe('a project set up where it starts, through the API', () => {
   it.live('lists the host’s repositories and owners, and clones one into the folder chosen, to open as a project', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, grant, connectionId } = yield* setUp()
+        const { client, grant, github, connectionId } = yield* setUp()
         const listed = yield* client.ListHostRepositories({ connectionId })
         assert.deepInclude(listed[0], { path: ['you', 'tidepool'], description: 'Tide tables', private: true })
+        // Whether that is all the account has, as the host says: fewer where its token was given some.
+        assert.deepStrictEqual(yield* client.ReadHostReach({ connectionId }), { limited: null })
+        github.limitReach({ by: 'token', url: `${HOST}/settings/personal-access-tokens`, owner: 'you' })
+        assert.deepStrictEqual(yield* client.ReadHostReach({ connectionId }), {
+          limited: { by: 'token', url: `${HOST}/settings/personal-access-tokens`, owner: 'you' },
+        })
         assert.deepStrictEqual(yield* client.ListRepositoryOwners({ connectionId }), [{ id: 'you', name: 'You', kind: 'user' }])
         const parent = realpathSync(mkdtempSync(join(tmpdir(), 'althar-code-')))
         const cloned = yield* client.CloneRepository({
@@ -4290,6 +4493,26 @@ describe('a project set up where it starts, through the API', () => {
           client.CloneRepository({ commandId: commandId(), grant: yield* grant(parent), from: { url: `${HOST}/you/tidepool.git` } }),
         )
         assert.deepInclude(again, { reason: 'FolderRefused', why: 'taken' })
+        // Given a folder of its own, as a second of one name is: cloned beside the first, there.
+        const beside = yield* client.CloneRepository({
+          commandId: commandId(),
+          grant: yield* grant(parent),
+          from: { connectionId, path: ['you', 'tidepool'] },
+          folder: 'you-tidepool',
+        })
+        assert.strictEqual(beside.path, join(parent, 'you-tidepool'))
+        assert.strictEqual(originOf(beside.path), `${HOST}/you/tidepool.git`)
+        // A folder that is anything but a name is refused, and nothing is cloned outside the place.
+        const outside = yield* Effect.flip(
+          client.CloneRepository({
+            commandId: commandId(),
+            grant: yield* grant(parent),
+            from: { connectionId, path: ['you', 'tidepool'] },
+            folder: '../elsewhere',
+          }),
+        )
+        assert.deepInclude(outside, { reason: 'FolderRefused', why: 'taken' })
+        assert.isFalse(existsSync(join(parent, '..', 'elsewhere')))
       }),
     ),
   )
@@ -4383,44 +4606,53 @@ describe('a project set up where it starts, through the API', () => {
 })
 
 describe('terminals, through the API', () => {
-  it.live('are the window’s alone: a paired device opens, reads, types into, resizes and closes none', () =>
+  // A home's window reaches it over SSH, with a socket's authority, or paired; either opens the home's own shell there.
+  for (const sender of [{ kind: 'paired_device', deviceId: 'phone-1' }, { kind: 'socket' }] as const) {
+    it.live(`open in a ${sender.kind === 'socket' ? 'home’s window over SSH' : 'paired window'}, run what is typed, and close`, () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client, context } = yield* connected({ sender })
+          const projectId = yield* Effect.provideContext(
+            Effect.gen(function* () {
+              const opened = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+              return opened.projectId
+            }),
+            context,
+          )
+          const id = 'term_home01'
+          const shown = yield* client.OpenTerminal({ commandId: commandId(), id, projectId, taskId: null, cols: 80, rows: 24 })
+          assert.strictEqual(shown.id, id)
+          assert.deepStrictEqual(
+            (yield* client.ListTerminals({ projectId })).map((one) => one.id),
+            [id],
+          )
+          yield* client.ResizeTerminal({ id, cols: 100, rows: 30 })
+          yield* client.WriteTerminal({ id, data: 'echo althar-home\r' })
+          // What was typed comes back, and then what the shell printed for it: the word twice.
+          const printed = yield* client.AttachTerminal({ id }).pipe(
+            Stream.filter((chunk) => chunk._tag === 'Data'),
+            Stream.scan(
+              () => '',
+              (was, chunk) => was + chunk.data,
+            ),
+            Stream.takeUntil((all) => all.split('althar-home').length > 2),
+            Stream.runLast,
+          )
+          assert.isTrue(Option.isSome(printed) && printed.value.split('althar-home').length > 2)
+          yield* client.CloseTerminal({ commandId: commandId(), id })
+          assert.deepStrictEqual(yield* client.ListTerminals({ projectId }), [])
+        }),
+      ),
+    )
+  }
+
+  it.live('say a terminal they don’t have is gone, and close it as closed', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, context } = yield* connected({ sender: { kind: 'paired_device', deviceId: 'phone-1' } })
-        const projectId = yield* Effect.provideContext(
-          Effect.gen(function* () {
-            const opened = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
-            return opened.projectId
-          }),
-          context,
-        )
-        const refused = <A, E>(call: Effect.Effect<A, E>) =>
-          Effect.map(Effect.flip(call), (error) => (error instanceof ApiError ? error.reason : String(error)))
-        const reasons = [
-          yield* refused(client.OpenTerminal({ commandId: commandId(), id: 'term_phone1', projectId, taskId: null, cols: 80, rows: 24 })),
-          yield* refused(client.ListTerminals({ projectId })),
-          yield* refused(Stream.runDrain(client.AttachTerminal({ id: 'term_phone1' }))),
-          yield* refused(client.WriteTerminal({ id: 'term_phone1', data: 'echo hi\n' })),
-          yield* refused(client.ResizeTerminal({ id: 'term_phone1', cols: 100, rows: 30 })),
-          yield* refused(client.CloseTerminal({ commandId: commandId(), id: 'term_phone1' })),
-        ]
-        assert.deepStrictEqual(reasons, Array(6).fill('Forbidden'))
-        // The window's own calls go through: to the shells it has, and to none it hasn't.
         const { client: window } = yield* connected({})
-        assert.deepStrictEqual(yield* window.ListTerminals({ projectId }), [])
         const unknown = yield* Effect.flip(Stream.runDrain(window.AttachTerminal({ id: 'term_none' })))
         assert.strictEqual(unknown.reason, 'NotFound')
         yield* window.CloseTerminal({ commandId: commandId(), id: 'term_none' })
-        // No shell was started for it.
-        assert.deepStrictEqual(
-          yield* Effect.provideContext(
-            Effect.gen(function* () {
-              return yield* (yield* Terminals).ofProject(projectId)
-            }),
-            context,
-          ),
-          [],
-        )
       }),
     ),
   )

@@ -61,14 +61,12 @@ describe('the window’s watch', () => {
     expect(heard).toEqual(['t1', 'i1'])
   })
 
-  it('puts plan usage in the cache as it comes, whole, tells whoever listens, and marks each model’s room to read again', async () => {
-    const { client, cache, feed, emit, read } = opened()
+  it('puts plan usage in the cache as it comes, whole, and tells whoever listens', async () => {
+    const { client, cache, feed, emit } = opened()
     const heard: Array<string> = []
     feed.listen((event) => heard.push(event._tag))
-    await cache.fetchQuery(read.modelRooms('p1'))
     const usage = planUsage([usageAccount({ accountName: 'side' })])
     emit({ _tag: 'PlanUsage', usage })
-    expect(cache.getQueryState(keys.modelRooms('p1'))?.isInvalidated).toBe(true)
     expect(cache.getQueryData(keys.planUsage)).toEqual(usage)
     emit({ _tag: 'PlanUsage', usage: planUsage() })
     expect(cache.getQueryData(keys.planUsage)).toEqual(planUsage())
@@ -124,7 +122,7 @@ describe('the window’s watch', () => {
     expect(client.listProjects).toHaveBeenCalledTimes(2)
     expect(client.getHome).toHaveBeenCalledTimes(2)
     expect(client.getBoard).toHaveBeenCalledTimes(3)
-    expect(vi.mocked(client.getBoard).mock.calls.filter(([id]) => id === 'p2')).toHaveLength(1)
+    expect(vi.mocked(client.getBoard).mock.calls.filter(([{ projectId }]) => projectId === 'p2')).toHaveLength(1)
     expect(client.listConnections).toHaveBeenCalledTimes(1)
 
     // A change of a task that left its card as it was reads no board, whatever it is of: the runtime says which moved one.
@@ -356,7 +354,7 @@ describe('the window’s watch', () => {
 
   it('reads a project’s automations again as one changes or runs, and the page of the one it is, only while they show', async () => {
     const { client, cache, emit, read } = opened()
-    vi.mocked(client.getAutomation).mockImplementation(async (automationId: string) => ({
+    vi.mocked(client.getAutomation).mockImplementation(async ({ automationId }) => ({
       cursor: 6,
       automation: automationView({ id: automationId, projectId: automationId === 'auto9' ? 'p2' : 'p1' }),
     }))
@@ -371,7 +369,7 @@ describe('the window’s watch', () => {
       new QueryObserver(cache, read.automation('auto2')),
       new QueryObserver(cache, read.automation('auto9')),
     ].map((observer) => observer.subscribe(() => undefined))
-    const pages = () => vi.mocked(client.getAutomation).mock.calls.map(([id]) => id)
+    const pages = () => vi.mocked(client.getAutomation).mock.calls.map(([{ automationId }]) => automationId)
     // One changed: the tab, and its own page.
     emit(changed('automation', 'auto1', null, 'p1'))
     await settle()
@@ -567,10 +565,10 @@ describe('the window’s reads', () => {
   it('reads the home from where it was pinned, for each window', async () => {
     const { client, cache, read } = opened()
     await cache.fetchQuery(read.home())
-    expect(client.getHome).toHaveBeenLastCalledWith(undefined)
+    expect(client.getHome).toHaveBeenLastCalledWith({ cached: true })
     homeSince(client).since = '2026-10-07T09:00:00.000Z'
     await cache.fetchQuery({ ...read.home(), staleTime: 0 })
-    expect(client.getHome).toHaveBeenLastCalledWith('2026-10-07T09:00:00.000Z')
+    expect(client.getHome).toHaveBeenLastCalledWith({ since: '2026-10-07T09:00:00.000Z', cached: true })
     expect(homeSince(fakeClient().client).since).toBeUndefined()
   })
 

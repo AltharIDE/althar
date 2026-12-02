@@ -76,14 +76,12 @@ export const waitOutcome = (mode: 'any' | 'all', observations: ReadonlyArray<Obs
     : 'waiting'
 }
 
+/** What wait_for says of an input it can't read. */
+export const WAIT_FOR_UNREAD = 'Give a reason and conditions: a pull_request, checks on a ref, or a time in UTC.'
+
 /** Resolve names to the project's connected repositories before retaining a target. */
-export const prepareExternalWait = (projectId: string, input: unknown) =>
+export const prepareExternalWait = (projectId: string, asked: typeof WaitFor.Type) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(WaitFor)(input).pipe(
-      Effect.mapError(
-        () => new ToolRefused({ message: 'Give a reason and conditions: a pull_request, checks on a ref, or a time in UTC.' }),
-      ),
-    )
     const seconds = asked.timeout_seconds ?? 86_400
     const reason = asked.reason.replace(/\s+/g, ' ').trim()
     if (reason.length === 0 || reason.length > 240 || asked.conditions.length === 0 || asked.conditions.length > 16)

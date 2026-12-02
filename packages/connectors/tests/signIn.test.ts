@@ -213,6 +213,25 @@ describe('a refresh', () => {
       assert.strictEqual(error.reason, 'unauthorized')
     }),
   )
+
+  it.effect('takes the next of a service’s single-use refresh tokens, and says one spent is a sign-in to do again', () =>
+    Effect.gen(function* () {
+      const tokenUrl = 'https://auth.atlassian.com/oauth/token'
+      const { fetch } = stubFetch([
+        ['POST', tokenUrl, { json: { access_token: 'trello_2', refresh_token: 'refresh_2', expires_in: 3_600 } }],
+      ])
+      const renewed = yield* refreshToken({ product: 'trello', fetch, tokenUrl, clientId: 'trello-app', refreshToken: 'refresh_1' })
+      assert.deepInclude(renewed, { accessToken: 'trello_2', refreshToken: 'refresh_2' })
+      // Atlassian refuses a spent one with a 403, as unauthorized_client.
+      const spent = stubFetch([
+        ['POST', tokenUrl, { status: 403, json: { error: 'unauthorized_client', error_description: 'refresh_token is invalid' } }],
+      ])
+      const error = yield* Effect.flip(
+        refreshToken({ product: 'trello', fetch: spent.fetch, tokenUrl, clientId: 'trello-app', refreshToken: 'refresh_1' }),
+      )
+      assert.deepInclude(error, { reason: 'unauthorized', message: 'refresh_token is invalid' })
+    }),
+  )
 })
 
 describe('a browser sign-in with PKCE', () => {

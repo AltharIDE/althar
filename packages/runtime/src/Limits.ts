@@ -8,7 +8,7 @@ import {
   type WindowKind,
 } from '@althar/provider-adapters'
 import type { ProjectId } from '@althar/domain'
-import { Clock, Context, Duration, Effect, Layer, Option, Random, Schema } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Random, type Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type Account, Accounts } from './Accounts'
@@ -225,12 +225,15 @@ export const noReportWords = (input: {
   readonly from: { readonly agent: string; readonly model: string | null }
   readonly to: { readonly agent: string; readonly model: string | null }
   readonly step?: keyof typeof outStep
+  /** What it last did, as `lastDone` says it, where its thread says anything. */
+  readonly did?: string | null
 }): string => {
   const same = input.from.model !== null && input.from.model === input.to.model
   const name = (who: { readonly agent: string; readonly model: string | null }) =>
     who.model === null ? who.agent : same ? `${who.model} on ${who.agent}` : who.model
   const work = input.step === undefined ? 'the step' : outStep[input.step].work
-  return `${name(input.from)} ended twice without a report. ${name(input.to)} takes ${work} over.`
+  const did = input.did === undefined || input.did === null ? '' : ` ${input.did}`
+  return `${name(input.from)} ended twice without a report.${did} ${name(input.to)} takes ${work} over.`
 }
 
 /**
@@ -247,6 +250,15 @@ export const routeWords = (input: {
   if (input.to.otherModel !== true) return `${off}: it carries on through ${input.to.agent}.`
   return `${off}, and no other agent with room offers it, so ${whoWords(input.to)}, a different model, takes the work over.`
 }
+
+/**
+ * What a thread says where the agent the work was given stopped listing its model, and still didn't when asked again a
+ * while: it carries on with the same model through another agent.
+ */
+export const goneWords = (input: {
+  readonly from: { readonly agent: string; readonly model: string | null }
+  readonly to: { readonly agent: string }
+}): string => `${input.from.agent} stopped listing ${input.from.model ?? 'its model'}: it carries on through ${input.to.agent}.`
 
 /** Words that open a sentence. */
 export const capitalized = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`
@@ -310,7 +322,8 @@ export class Limits extends Context.Service<
     nearlyOut(agentId: string, projectId?: string, model?: string): Effect.Effect<Option.Option<Room>, Failure>
     /**
      * The account a session on the agent runs on, of those the project
-     * allows: the one given; else the thread's own, while it can and isn't
+     * allows and, where the model is named, not known not to offer it: the
+     * one given; else the thread's own, while it can and isn't
      * nearly out; else, where the project rotates, follow its account strategy
      * among those not signed out or out of usage; where it doesn't, the first not signed out; else the
      * first. Room is for the model where named, so a model's own window
@@ -377,6 +390,10 @@ export class Limits extends Context.Service<
       readonly projectId: string
       /** The other step's, where the work is a review of it: the review never goes to it (`standing`'s `reviewing`). */
       readonly reviewing?: ModelChoice
+      /** The agent stopped listing the model: it goes elsewhere as one turned off there does. */
+      readonly gone?: boolean
+      /** Other agents it doesn't go to, as ones that stopped listing it too. */
+      readonly besides?: ReadonlyArray<string>
     }): Effect.Effect<
       { readonly kind: 'here' } | { readonly kind: 'elsewhere'; readonly to: Takeover } | { readonly kind: 'none' },
       Failure
@@ -658,7 +675,7 @@ export class Limits extends Context.Service<
             const agent = agents.list.find((entry) => entry.definition.id === choice.agentId)
             const offered = catalog.find((one) => one.agentId === choice.agentId)
             const model = offered?.models.find((one) => one.id === (choice.model ?? offered.model))
-            return makerOf(agent === undefined || model === undefined ? null : facts.of(agent.definition, model), choice.agentId, model)
+            return makerOf(agent === undefined || model === undefined ? null : facts.of(agent.definition, model), agent?.definition, model)
           }
           const otherMaker = makerFor(input.other)
           const fromMaker = makerFor(input.from ?? input.planned)
@@ -700,7 +717,7 @@ export class Limits extends Context.Service<
                     : [{ id: preferred, name: preferred ?? entry.definition.name }]
             for (const model of candidates) {
               const fact = model.id === null ? null : facts.of(entry.definition, { id: model.id, name: model.name })
-              const maker = makerOf(fact, agentId, model.id === null ? undefined : { id: model.id, name: model.name })
+              const maker = makerOf(fact, entry.definition, model.id === null ? undefined : { id: model.id, name: model.name })
               const ownWork =
                 input.other !== undefined &&
                 (otherMaker !== null && maker !== null ? maker === otherMaker : agentId === input.other.agentId)
@@ -713,7 +730,10 @@ export class Limits extends Context.Service<
                     (fact.intelligence ?? 0) / 1000
               let room: boolean | undefined
               let accountId: string | undefined
+              // Only an account that may offer the model: one known not to (Models' `lacking`) would fail its turn.
+              const lacking = model.id === null ? [] : yield* models.lacking(agentId, model.id)
               for (const account of yield* byStrategy(yield* runnable(agentId, input.projectId), model.id ?? undefined, input.projectId)) {
+                if (lacking.includes(account.id)) continue
                 if (Option.isSome(yield* outOf(account))) continue
                 const status = yield* signIns.account(account)
                 // A model the agent picks itself goes through the provider of its default.
@@ -809,7 +829,10 @@ export class Limits extends Context.Service<
       const nearlyOut = (agentId: string, projectId?: string, model?: string) =>
         Effect.gen(function* () {
           const low: Array<Room> = []
+          // Of those that may offer the model: one known not to is no way to it, room or not.
+          const lacking = model === undefined ? [] : yield* models.lacking(agentId, model)
           for (const account of yield* runnable(agentId, projectId)) {
+            if (lacking.includes(account.id)) continue
             if (Option.isSome(yield* outOf(account))) continue
             const room = yield* roomOf(account, model)
             if (!nearly(room)) return Option.none<Room>()
@@ -834,8 +857,11 @@ export class Limits extends Context.Service<
               projectId: input.projectId,
               ...(input.planned === undefined ? {} : { planned: input.planned }),
             })
+            // An account known not to offer the model runs its own default instead: the pair the person picks always runs.
+            const lacking = model === null ? [] : yield* models.lacking(agentId, model)
             for (const account of yield* allowed(agentId, input.projectId))
-              if (account.id !== input.accountId) found.push({ agentId, accountId: account.id, model })
+              if (account.id !== input.accountId)
+                found.push({ agentId, accountId: account.id, model: lacking.includes(account.id) ? null : model })
           }
           return found
         })
@@ -952,14 +978,27 @@ export class Limits extends Context.Service<
           ),
         pick: (input) =>
           Effect.gen(function* () {
-            // One given is the agent's own: another agent's would sign it in as someone else.
+            // A model named runs on an account offered it: each plan has models of its own, and one known not to offer it
+            // (Models' `lacking`) is passed. One not asked yet may.
+            const lacking = input.model === undefined ? [] : yield* models.lacking(input.agentId, input.model)
+            const all = yield* allowed(input.agentId, input.projectId)
+            const offered = all.filter((account) => !lacking.includes(account.id))
+            // Every account the project allows is known not to offer it, where another of the agent's is known to: it can't run
+            // here, as the project keeps that one out. Where none is known to, the model may still be offered, as an agent's
+            // older list leaves out what its maker offers now, so every one allowed is as before.
+            if (offered.length === 0 && lacking.length > 0) {
+              const every = yield* accounts.of(input.agentId)
+              if (every.some((account) => !lacking.includes(account.id)))
+                return yield* new NotFound({ kind: 'offered_model', id: input.model ?? input.agentId })
+            }
+            // One given is the agent's own: another agent's would sign it in as someone else. Given but known not to offer the
+            // model, as a choice read before its account said, the step goes to one of the agent's that may instead.
             if (input.accountId !== undefined) {
               const given = yield* accounts.get(input.accountId)
               if (given.agentId !== input.agentId) return yield* new NotFound({ kind: 'account', id: input.accountId })
-              return given
+              if (!lacking.includes(given.id) || offered.length === 0) return given
             }
-            const all = yield* allowed(input.agentId, input.projectId)
-            const list = all
+            const list = offered.length === 0 ? all : offered
             const rotate = yield* rotating(input.projectId)
             // One it can run on: not signed out, and, where the project rotates, not out of usage.
             const runs = (account: Account) =>
@@ -1013,15 +1052,19 @@ export class Limits extends Context.Service<
           Effect.gen(function* () {
             if (input.model === null) return { kind: 'here' as const }
             // Read as it is kept, not from the agent's models: asking the agent isn't started for it, and a list a moment
-            // stale (as Codex's can be) never moves a lead that is fine where it is.
-            const [off] = yield* sql<{ model: string }>`
-              SELECT model FROM model_blocks WHERE agent_id = ${input.agentId} AND model = ${input.model}`
+            // stale (as Codex's can be) never moves a lead that is fine where it is. One its agent stopped listing, asked
+            // again a while, goes as one turned off does.
+            const [off] =
+              input.gone === true
+                ? [{ model: input.model }]
+                : yield* sql<{ model: string }>`
+                    SELECT model FROM model_blocks WHERE agent_id = ${input.agentId} AND model = ${input.model}`
             if (off === undefined) return { kind: 'here' as const }
             // Turned off there: the same model through another agent with room, never another model unasked.
             const same = (yield* ranked({
               projectId: input.projectId,
               from: { agentId: input.agentId, model: input.model },
-              besides: [input.agentId],
+              besides: [input.agentId, ...(input.besides ?? [])],
               ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
             })).find((one) => one.sameModel)
             if (same === undefined) return { kind: 'none' as const }

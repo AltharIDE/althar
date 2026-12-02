@@ -42,9 +42,6 @@ import {
   pathsOf,
   credentialReason,
   secretOf,
-  commandIn,
-  field,
-  COMMAND_KEPT,
 } from './rulePaths'
 import {
   lineReadings,
@@ -65,26 +62,11 @@ import {
   assignment,
   INTERPRETERS,
 } from './shellCommands'
+import { COMMAND_KEPT, commandIn, field } from './toolCalls'
 import { hostOf } from '@althar/contracts'
 import type { PermissionRequest, McpCall } from '@althar/provider-adapters'
 import { existsSync, statSync, readFileSync, realpathSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
-
-export {
-  type Verdict,
-  RULES,
-  type RuleId,
-  type CommandRule,
-  type AllowRule,
-  type ProjectRuleSet,
-  sayAllowRule,
-  sayRules,
-  MVP_RULES,
-  type RuleContext,
-} from './ruleContext'
-export { commandOf, commandIn, essentials, pathsOf } from './rulePaths'
-export { type Parsed, parseCommandLine, withoutQuotedHeredocs, programOf, shortCommand, readsWeb } from './shellCommands'
-export { type ReaderVerdict, ALTHAR_TOOL, OFFLINE, type ReaderOptions, decideReader } from './readerRules'
 
 /** Visible irreversible code-host actions. Unknown operations run (ADR-097). */
 const hostKinds = (words: ReadonlyArray<string>): ReadonlyArray<Kept> => {
@@ -1011,11 +993,19 @@ const gitReadsElsewhere = (subcommand: string, args: ReadonlyArray<string>): boo
   return false
 }
 
+/** The words that run a command as root: `sudo`, `doas` and `pkexec` before it, `su` with a command. */
+const AS_ROOT = /(?:^|[\s;&|()`$])(?:sudo|doas|pkexec)(?=\s|$)|(?:^|[\s;&|()`$])su\s+(?:\S+\s+)*-c\b/u
+
+/** What the person reads of a command run as root on a worker, why it asks: as ask cards say it (irreversible.ts). */
+export const AS_ROOT_REASON = 'Running a command as root on a worker changes it for every task and user there, so it asks you first.'
+
 const commandKinds = (text: string, context: RuleContext): ReadonlyArray<Kept> => {
   const { commands, opaque } = eachCommand(text, context)
   // What a quoted heredoc holds is text: words in it say nothing of what the command does.
   const read = withoutQuotedHeredocs(text)
   return [
+    // On a worker, as root changes the machine outside the task's worktree for good: the person says first (ADR-103).
+    ...(context.worker !== undefined && AS_ROOT.test(read) ? [kept(AS_ROOT_REASON, 'outside', 'irreversible')] : []),
     ...(opaque && /\bpush\b|\bdeploy\b|\bpublish\b|\bmerge\b/.test(read)
       ? [
           kept(

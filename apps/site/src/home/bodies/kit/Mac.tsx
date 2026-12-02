@@ -1,4 +1,4 @@
-import { Logo } from '@althar/ui'
+import { Logo } from '@althar/ui/foundations'
 import type { CSSProperties, ReactNode } from 'react'
 
 import { cx } from '../../../lib/cx'
@@ -66,26 +66,6 @@ export function Desktop({
       <div className={s.screen}>{children}</div>
       {island && <div className={s.edge}>{island}</div>}
       {menu?.open && <div className={s.menuSheet}>{menu.open}</div>}
-    </div>
-  )
-}
-
-/** A window: rounded, with the system's shadow. Its content draws its own bar. */
-export function MacWindow({
-  children,
-  className,
-  style,
-  front = true,
-}: {
-  children: ReactNode
-  className?: string
-  style?: CSSProperties
-  /** Behind another: its shadow lighter. */
-  front?: boolean
-}) {
-  return (
-    <div className={cx(s.window, !front && s.behind, className)} style={style}>
-      {children}
     </div>
   )
 }

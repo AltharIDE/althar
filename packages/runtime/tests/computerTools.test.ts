@@ -10,7 +10,7 @@ import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import * as Runtime from '../src/Runtime'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, items, repository, runtime, until } from './support'
+import { callTool, items, repository, runtime, tick, until } from './support'
 
 /*
  * A lead using this computer's native apps in its turn (computer use): each
@@ -139,10 +139,11 @@ describe('computer use in a task’s turn', () => {
       )
       assert.strictEqual(
         yield* callTool(lead, 'computer', { op: 'click', target: 'Writer' }),
-        'Give a valid computer operation and its arguments.',
+        'click: target: Expected an id Althar gave (a UUID) or "desktop", got "Writer"; observation is missing; at is missing. For example {"op":"click","target":"<window id>","observation":"<observation id>","at":{"element":"e4"}} or "at":{"x":120,"y":40}.',
       )
       assert.strictEqual(fake.calls.length, calls)
-      yield* Effect.sleep('1500 millis')
+      // The look at which turns still hold the computer goes round once more, and lets go of nothing.
+      yield* tick('ComputerTools.release')
       assert.deepStrictEqual(fake.ended, [])
     }).pipe(Effect.provide(withComputer(fake)))
   })

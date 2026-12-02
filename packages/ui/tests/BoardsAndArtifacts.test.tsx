@@ -264,12 +264,93 @@ describe('the Artifacts view as cards', () => {
     expect(onOpen).toHaveBeenCalledWith(ROWS[1])
   })
 
+  it('says which are new to you, in the card and the table, and never who made it on a card', async () => {
+    const rows = [
+      row({ id: 'gift', title: 'Gift a class', version: 4, fresh: true }),
+      row({ id: 'flow', title: 'Booking flow', version: 1, fresh: true }),
+      row({ id: 'old', title: 'Receipt' }),
+    ]
+    render(<Artifacts canvases={rows} onOpen={() => {}} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const cards = screen.getByRole('list', { name: 'The project’s artifacts' })
+    expect(within(cards).getByText('v4 new')).toBeInTheDocument()
+    expect(
+      within(cards)
+        .getAllByText('New')
+        .filter((one) => one.getAttribute('aria-hidden') !== 'true'),
+    ).toHaveLength(1)
+    // What was new and its versions share one place, one showing: the other is hidden from assistive technology.
+    expect(within(cards).getByText('4 versions')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(cards).queryByText('Lead of Gift a class')).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: 'List' }))
+    expect(screen.getByRole('button', { name: 'Gift a class, v4 new' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Receipt' })).toBeInTheDocument()
+  })
+
+  it('says one whose chat stopped before a first version isn’t drawn yet', async () => {
+    render(<Artifacts canvases={[row({ id: 'a', title: 'Widgets', drawing: true, stalled: true })]} onOpen={() => {}} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    expect(screen.getByText('Not drawn yet')).toBeInTheDocument()
+    expect(screen.queryByText('Drawing the first version')).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: 'List' }))
+    expect(screen.getByText('Not drawn yet')).toBeInTheDocument()
+  })
+
+  it('deletes only once the warning is answered, saying what stays in git', async () => {
+    const onDelete = vi.fn()
+    const saved = { repository: 'kiln', path: 'design/gift/', state: 'saved' as const }
+    const rows = [row({ id: 'gift', title: 'Gift a class', saved })]
+    render(<Artifacts canvases={rows} onOpen={() => {}} onDelete={onDelete} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const ask = async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'More' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
+      return screen.findByRole('dialog', { name: 'Delete “Gift a class”?' })
+    }
+    const dialog = await ask()
+    expect(dialog.textContent).toContain('This can’t be undone.')
+    expect(dialog.textContent).toContain('The copy in kiln/design/gift/ stays in git.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(onDelete).not.toHaveBeenCalled()
+    await userEvent.click(within(await ask()).getByRole('button', { name: 'Delete' }))
+    expect(onDelete).toHaveBeenCalledWith(rows[0])
+  })
+
+  it('offers what else a card can be asked from ⋯, or pressing it with the other button', async () => {
+    const onOpen = vi.fn()
+    const onSaveTo = vi.fn()
+    const onDownload = vi.fn()
+    const onSeen = vi.fn()
+    const rows = [row({ id: 'gift', title: 'Gift a class', version: 2, fresh: true }), row({ id: 'old', title: 'Receipt' })]
+    render(<Artifacts canvases={rows} onOpen={onOpen} onSaveTo={onSaveTo} onDownload={onDownload} onSeen={onSeen} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const [gift, old] = within(screen.getByRole('list', { name: 'The project’s artifacts' })).getAllByRole('listitem')
+    await userEvent.click(within(gift!).getByRole('button', { name: 'More' }))
+    const menu = await screen.findByRole('menu', { name: 'More' })
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((one) => one.textContent),
+    ).toEqual(['Open', 'Save to repo…', 'Download…', 'Mark as seen'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Mark as seen' }))
+    expect(onSeen).toHaveBeenCalledWith(rows[0])
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // Seen already, it has nothing to mark; the other button opens the same menu.
+    await userEvent.pointer({ keys: '[MouseRight]', target: within(old!).getByRole('button', { name: /^Receipt/ }) })
+    const again = await screen.findByRole('menu', { name: 'More' })
+    expect(within(again).queryByRole('menuitem', { name: 'Mark as seen' })).toBeNull()
+    await userEvent.click(within(again).getByRole('menuitem', { name: 'Save to repo…' }))
+    expect(onSaveTo).toHaveBeenCalledWith(rows[1])
+  })
+
   it('narrows by Filter, sorts, says when nothing matches, and shows as the table again', async () => {
     render(<Artifacts canvases={ROWS} onOpen={() => {}} />)
     await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
     const titles = () =>
       within(screen.getByRole('list', { name: 'The project’s artifacts' }))
         .getAllByRole('button')
+        .filter((one) => one.getAttribute('aria-haspopup') === null)
         .map((one) => one.textContent ?? '')
 
     await userEvent.click(screen.getByRole('button', { name: 'Updated' }))
@@ -285,7 +366,8 @@ describe('the Artifacts view as cards', () => {
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'With open comments' }))
     await userEvent.keyboard('{Escape}')
     expect(titles()).toHaveLength(1)
-    expect(screen.getByText('1 of 4')).toBeInTheDocument()
+    // No bare count beside the search: the rows say how many there are.
+    expect(screen.queryByText('1 of 4')).toBeNull()
 
     await userEvent.type(screen.getByRole('searchbox', { name: 'Find an artifact' }), 'nothing like it')
     expect(screen.getByText('Nothing matches “nothing like it”.')).toBeInTheDocument()
@@ -297,6 +379,29 @@ describe('the Artifacts view as cards', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'List' }))
     expect(screen.getByRole('table', { name: 'The project’s artifacts' })).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'The project’s artifacts' })).toBeNull()
+  })
+
+  it('names who made each in the list, leaving the cell empty where that goes without saying', async () => {
+    render(
+      <Artifacts
+        canvases={[
+          row({ id: 'own', title: 'Drawn in its chat', by: '' }),
+          row({ id: 'lead', title: 'Drawn by a lead' }),
+          row({ id: 'coordinator', title: 'Drawn by the coordinator', by: 'Coordinator' }),
+        ]}
+        onOpen={() => {}}
+      />,
+    )
+    await userEvent.click(screen.getByRole('radio', { name: 'List' }))
+    const table = screen.getByRole('table', { name: 'The project’s artifacts' })
+    const column = within(table)
+      .getAllByRole('columnheader')
+      .findIndex((one) => one.textContent?.includes('Made by'))
+    const madeBy = (title: string) =>
+      within(within(table).getByRole('row', { name: new RegExp(title) })).getAllByRole('cell')[column]?.textContent
+    expect(madeBy('Drawn in its chat')).toBe('')
+    expect(madeBy('Drawn by a lead')).toBe('Lead of Gift a class')
+    expect(madeBy('Drawn by the coordinator')).toBe('Coordinator')
   })
 
   it('keeps those saved, those commented on, or both', () => {

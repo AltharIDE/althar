@@ -226,14 +226,14 @@ describe('opt-in HTTPS home configuration', () => {
       const { options, certificate, key } = fixture()
       if (options.network === undefined) throw new Error('Missing network fixture')
       chmodSync(key, 0o644)
-      yield* Effect.flip(networkFiles(options, options.network))
+      yield* Effect.flip(networkFiles(options, options.network, 'check'))
       chmodSync(key, 0o600)
-      yield* Effect.flip(networkFiles(options, { ...options.network, origin: 'http://home.test' }))
+      yield* Effect.flip(networkFiles(options, { ...options.network, origin: 'http://home.test' }, 'check'))
       const exposed = join(options.worktrees, 'key.pem')
       copyFileSync(key, exposed)
       chmodSync(exposed, 0o600)
-      yield* Effect.flip(networkFiles(options, { ...options.network, key: exposed }))
-      yield* Effect.flip(networkFiles(options, { ...options.network, key: certificate }))
+      yield* Effect.flip(networkFiles(options, { ...options.network, key: exposed }, 'check'))
+      yield* Effect.flip(networkFiles(options, { ...options.network, key: certificate }, 'check'))
     }),
   )
 

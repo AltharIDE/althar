@@ -1,10 +1,10 @@
-import { realPath, removeTreeSync, slashPath } from '@althar/testing'
+import { deadline, realPath, removeTreeSync, slashPath } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { type AgentDefinition, type AgentId, agents as registry, type SessionOptions } from '@althar/provider-adapters'
+import { type AgentDefinition, type AgentId, agents as registry, PLAIN_STRATEGY, type SessionOptions } from '@althar/provider-adapters'
 import { codexLikeMeanings, fakeAgent, type FakeAgentOptions, fakeAgentMain } from '@althar/provider-adapters/testing'
 import { Clock, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -27,8 +27,11 @@ import {
   type SetupOptions,
   type StallOptions,
 } from '../src/Config'
+import { Background } from '../src/Background'
 import type { CliUnanswered } from '../src/errors'
+import { FollowUps, type TurnEnd } from '../src/FollowUps'
 import { Instance } from '../src/Instance'
+import { Live } from '../src/Live'
 import { Policies } from '../src/Policies'
 import { Projects } from '../src/Projects'
 import * as Runtime from '../src/Runtime'
@@ -36,12 +39,12 @@ import { ToolServer, type ToolAccess } from '../src/ToolServer'
 import { Secrets } from '../src/Secrets'
 import { Sessions } from '../src/Sessions'
 import { timestamp } from '../src/records'
-import { Ids, newId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { LoadOptions } from '../src/MachineLoad'
 import { WORK } from '../src/machine'
 import type { PlanUsageOptions } from '../src/PlanUsage'
 import type { ModelFactsOptions } from '../src/ModelFacts'
-import { KEPT_FOR } from '../src/Queries'
+import { KEPT_FOR } from '../src/queries/cards'
 
 /** The repository every test starts from, made once per worker: copying it is much quicker than running git anew. */
 let template: string | undefined
@@ -105,6 +108,9 @@ export const sessionsAsked: Array<{
   readonly agentId: string
   readonly params: Parameters<NonNullable<FakeAgentOptions['sessionAsked']>>[0]
 }> = []
+
+/** Each prompt a fake agent in this process received, when and as it read it: what a test says it was asked, failing. */
+export const promptsGot: Array<{ readonly agentId: string; readonly at: string; readonly text: string }> = []
 
 /** What the registry's launch reads of this machine for an agent's own config, set aside while it is made here. */
 const MACHINE_CONFIG = ['HOME', 'TMPDIR', 'XDG_CONFIG_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT'] as const
@@ -221,6 +227,9 @@ export const definition = (
   reviewing: {},
   knownGaps: [],
   ownHelpers: { off: true, how: 'nothing of its own', kept: 'none' },
+  // Where agents differ, as the registry's agent of the same id says it, so the runtime takes each one's ways as it would
+  // that agent's; an id the registry hasn't has none.
+  strategy: registry[id as AgentId]?.strategy ?? PLAIN_STRATEGY,
 })
 
 /**
@@ -266,6 +275,7 @@ export const fakeAgents = (
                 agent: fakeAgent({
                   now: () => clock.currentTimeMillisUnsafe(),
                   sessionAsked: (params) => void sessionsAsked.push({ agentId, params }),
+                  promptAsked: (text) => void promptsGot.push({ agentId, at: new Date().toISOString(), text }),
                   ...options,
                   ...each[agentId],
                   ...each[`${agentId}@${env.FAKE_HOME === undefined ? 'usual' : basename(env.FAKE_HOME)}`],
@@ -363,6 +373,14 @@ export const runtime = (
     readonly publishAgain?: Duration.Duration
     /** How long a task is under way after its agent went or its lead's turn ended; none at all unless a test says. */
     readonly betweenAgents?: Duration.Duration
+    /** How a start waits for an agent's own program that isn't there yet: a moment unless a test says. */
+    readonly programWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
+    /** Where Althar keeps the agents it downloads; none unless a test says. */
+    readonly agentsRoot?: string
+    /** What Althar's own downloads reach (an agent's program); nothing unless a test says. */
+    readonly download?: Fetch
+    /** How a start asks its agent again for a model it listed lately and doesn't now: a moment unless a test says. */
+    readonly modelWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
     /** How long cards are kept between reads at most, until their task moves: none unless a test says, as most write the store by hand. */
     readonly keptFor?: Duration.Duration
     readonly each?: Readonly<Record<string, FakeAgentOptions>>
@@ -412,6 +430,8 @@ export const runtime = (
     readonly zone?: RuntimeOptions['zone']
     /** The disk finished tasks' folders are on; a roomy one unless a test says, so no test removes them for the Mac it runs on being full. */
     readonly disk?: RuntimeOptions['disk']
+    /** Which device a path is on; the system's own unless a test says. */
+    readonly device?: RuntimeOptions['device']
     /** Whether agents' services answer, and how long a step waits to try one again; no service answers any test unless it says. */
     readonly connectivity?: RuntimeOptions['connectivity']
     /** When what settled tasks left running is first looked for, and how often after; not within a test unless it says. */
@@ -419,6 +439,12 @@ export const runtime = (
     readonly leftEvery?: Duration.Duration
     /** How often what waits for a checkout is looked at again (ADR-091): every 100 milliseconds unless a test says. */
     readonly localEvery?: Duration.Duration
+    /** Told each look for where something an agent left running answers from its port, to say what a test saw. */
+    readonly serving?: RuntimeOptions['serving']
+    /** The home's workers, where a test places work on one; none unless it says. */
+    readonly workers?: RuntimeOptions['workers']
+    /** A release, as a packaged app starts it: a move its lifecycle forbids made, not refused. */
+    readonly release?: boolean
   } = {},
 ) =>
   Runtime.layer({
@@ -444,6 +470,10 @@ export const runtime = (
     publishAgain: more.publishAgain ?? Duration.zero,
     ...(more.agentConfigs === undefined ? {} : { agentConfigs: more.agentConfigs }),
     betweenAgents: more.betweenAgents ?? Duration.zero,
+    programWait: more.programWait ?? { every: Duration.millis(10), within: Duration.millis(100) },
+    ...(more.agentsRoot === undefined ? {} : { agentsRoot: more.agentsRoot }),
+    ...(more.download === undefined ? {} : { fetch: more.download }),
+    modelWait: more.modelWait ?? { every: Duration.millis(10), within: Duration.millis(50) },
     // Cards worked out afresh on every read, as most tests write the store by hand; `ALTHAR_TEST_KEEP_CARDS=1` keeps them as
     // Althar does, to run any test on the cache production reads through.
     keptFor: more.keptFor ?? (process.env.ALTHAR_TEST_KEEP_CARDS === '1' ? KEPT_FOR : Duration.zero),
@@ -459,21 +489,25 @@ export const runtime = (
     // A round waits a moment, not two seconds, for its lead to report what it left running after its turn: the fake
     // agents report it within the turn, but where a test says.
     idle: { reports: Duration.millis(300), ...more.idle },
+    ...(more.serving === undefined ? {} : { serving: more.serving }),
     ...(more.onDevice === undefined ? {} : { onDevice: more.onDevice }),
     ...(more.screenshot === undefined ? {} : { screenshot: more.screenshot }),
     ...(more.page === undefined ? {} : { page: more.page }),
     ...(more.computer === undefined ? {} : { computer: more.computer }),
     ...(more.computerEnded === undefined ? {} : { computerEnded: more.computerEnded }),
     ...(more.skills === undefined ? {} : { skills: more.skills }),
+    ...(more.workers === undefined ? {} : { workers: more.workers }),
     busy: { machine: ROOMY, pressure: false, ...more.busy },
     ...(more.automations === undefined ? {} : { automations: more.automations }),
     ...(more.zone === undefined ? {} : { zone: more.zone }),
     disk: more.disk ?? (() => Effect.succeed(ROOMY_DISK)),
+    ...(more.device === undefined ? {} : { device: more.device }),
     // No test reaches a real service: one asked about answers, as it would online, unless the test says.
     connectivity: { answers: () => Effect.succeed(true), ...more.connectivity },
     leftFirst: more.leftFirst ?? Duration.hours(1),
     ...(more.leftEvery === undefined ? {} : { leftEvery: more.leftEvery }),
     local: { every: more.localEvery ?? Duration.millis(100) },
+    ...(more.release === undefined ? {} : { release: more.release }),
   })
 
 /** A disk with half of its 1 TB free: room enough that no finished task's folder goes for want of space. */
@@ -556,6 +590,83 @@ export const onTestClock = <A, E, R>(test: Effect.Effect<A, E, R>) =>
       return yield* test
     }),
   )
+
+/** Where in a test a helper of this file was asked for: the first frame outside it, the testing package and dependencies. */
+const askedFrom = () => {
+  const frames = (new Error().stack ?? '').split('\n').slice(1)
+  const outside = frames.find(
+    (frame) =>
+      /:\d+:\d+\)?$/.test(frame) && !/[\\/]tests[\\/]support\.ts:|[\\/](packages[\\/]testing[\\/]src|node_modules)[\\/]/.test(frame),
+  )
+  return outside === undefined ? undefined : (/\((.+)\)$/.exec(outside)?.[1] ?? outside.trim().replace(/^at /, ''))
+}
+
+/**
+ * `waiting` on the runtime's background work, given until its test's own time is nearly up (@althar/testing's
+ * `deadline`), told by a real timer, so a test on a TestClock it doesn't move gives up too. Giving up, it says what it
+ * waited for, where the test asked, and what the registry knew then.
+ */
+const inTime = <A, E>(waiting: Effect.Effect<A, E>, what: string, where: string | undefined) =>
+  Effect.flatMap(Background, (background) =>
+    Effect.raceFirst(
+      waiting,
+      Effect.callback<never>((resume) => {
+        const late = Effect.flatMap(background.running, (running) =>
+          Effect.die(
+            new Error(`Timed out waiting for ${what}${where === undefined ? '' : ` (at ${where})`}; last saw ${JSON.stringify(running)}`),
+          ),
+        )
+        // The test's own time is the real clock's, which a TestClock doesn't move.
+        const timer = setTimeout(() => resume(late), Math.max(0, deadline() - Date.now()))
+        return Effect.sync(() => clearTimeout(timer))
+      }),
+    ),
+  )
+
+/**
+ * Waits until nothing the runtime's registry knows (Background.ts) is in a round: a loop's rounds, each with the
+ * moment a woken loop gathers in, and what a round hands on through `fork`. What a round forks any other way isn't
+ * waited for (`runtime-unnamed-forks` counts it): a test waits for what that work does instead. A gather sleeps on the
+ * Clock: on the test's clock, a test that woke a loop moves the clock on (`TestClock.adjust`) or ticks the loop, or
+ * this waits to its deadline.
+ */
+export const settle = () => {
+  const where = askedFrom()
+  return inTime(
+    Effect.flatMap(Background, (background) => background.settled),
+    'background work to settle',
+    where,
+  )
+}
+
+/**
+ * Runs the named loop's next round now, cutting its sleep short (between rounds, or the moment a woken round gathers
+ * in), and waits until that round is over. It fails as that round failed, or as the loop ended before it.
+ */
+export const tick = (name: string) => {
+  const where = askedFrom()
+  return inTime(
+    Effect.flatMap(Background, (background) => background.tick(name)),
+    `a round of ${name}`,
+    where,
+  )
+}
+
+/**
+ * A turn's end no agent ran, as a session says one (sessionTurns.ts): what follows from it owed in a transaction of its
+ * own, then given as Live says the turn ended, in one step. A test settles for what follows.
+ */
+export const endTurn = (turn: Omit<TurnEnd, '_tag'>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const followUps = yield* FollowUps
+    const live = yield* Live
+    const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${turn.threadId}`
+    if (thread === undefined) return yield* Effect.die(new Error(`No thread ${turn.threadId} to end a turn on.`))
+    const ended: TurnEnd = { _tag: 'TurnEnded', ...turn }
+    const owed = yield* sql.withTransaction(followUps.owe(thread.projectId, ended))
+    yield* Effect.uninterruptible(Effect.andThen(followUps.release(owed), live.publish(ended)))
+  })
 
 /** The thread's items, oldest first, with their content parsed. */
 export const items = (threadId: string) =>

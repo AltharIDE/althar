@@ -1,19 +1,22 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useSearch } from '@tanstack/react-router'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ModelRoom, PlanUsage } from '@althar/contracts'
+import type { Client } from '../src/renderer/data/client'
+import type { ModelRoom, PlanUsage, Status } from '@althar/contracts'
 
-import { PlanGauge } from '@althar/ui'
+import { PlanGauge } from '@althar/ui/chrome'
 
 import type { Host } from '../src/renderer/data/services'
+import { SettingsPage } from '../src/renderer/features/settings/SettingsPage'
+import { useStart } from '../src/renderer/features/start/useStart'
 import { TabsFrame } from '../src/renderer/features/tabs/TabsFrame'
 import { elapsedOf, limitWords, planOf, roomOf, windowName } from '../src/renderer/features/usage/plan'
 import { waitsWords } from '../src/renderer/shared/agents'
 import { ModelChoice } from '../src/renderer/shared/ModelChoice'
 import { clock } from '../src/renderer/shared/time'
-import { agents, fakeClient, fakeHost, planUsage, project, usageAccount } from './fixtures'
+import { agents, fakeClient, fakeHost, planUsage, project, usageAccount, usual } from './fixtures'
 import { withServices } from './render'
 
 /*
@@ -154,8 +157,8 @@ describe('what the window says of a plan', () => {
       ['Codex', 50, 'side'],
     ])
     expect(read[1]?.limit).toBe('weekly limit')
-    // Opened, the tightest account first, each named where there are several.
-    expect(read[1]?.accounts.map((account) => account.name)).toEqual(['work', 'side'])
+    // Opened, the account work goes to first, then the rest tightest first, each named where there are several.
+    expect(read[1]?.accounts.map((account) => account.name)).toEqual(['side', 'work'])
     // A model's own window is in the detail, not the agent's figure.
     expect(read[0]?.accounts[0]?.windows.map((window) => [window.label, window.left])).toEqual([
       ['5 hours', 3],
@@ -168,13 +171,17 @@ describe('what the window says of a plan', () => {
       accountId: 'acc_codex_side',
       accountName: 'side',
       windows: [{ kind: 'five_hour', label: null, usedPercent: 20, resetsAt: RESET }],
-      fault: { kind: 'sign_in_again', message: 'Sign in to Codex to see its usage.' },
+      fault: { kind: 'sign_in_again', message: 'Signed out. Sign in again to read usage.' },
     })
     const work = usageAccount({ windows: [{ kind: 'five_hour', label: null, usedPercent: 97, resetsAt: RESET }] })
     const [codex] = planOf(planUsage([work, signedOut]), NOW).agents
     // Side's saved 80% runs nothing: new work starts on Work, at 3%.
     expect([codex?.left, codex?.account]).toEqual([3, 'work'])
-    expect(codex?.accounts.map((account) => account.name)).toEqual(['work', 'side'])
+    // Side last, said signed out, so the peek gives its card its own Sign in.
+    expect(codex?.accounts.map((account) => [account.name, account.signedOut])).toEqual([
+      ['work', undefined],
+      ['side', true],
+    ])
     // With every account signed out, it has no room: it says why in place of a figure, after every agent that can run,
     // its last numbers kept in the detail.
     const claude = usageAccount({
@@ -189,7 +196,7 @@ describe('what the window says of a plan', () => {
     expect([first?.name, first?.left, first?.stopped]).toEqual(['Claude Code', 1, undefined])
     expect([out?.name, out?.stopped]).toEqual(['Codex', 'Signed out'])
     expect(out?.accounts[0]?.windows[0]?.left).toBe(80)
-    expect(out?.accounts[0]?.fault).toBe('Sign in to Codex to see its usage.')
+    expect(out?.accounts[0]?.fault).toBe('Signed out. Sign in again to read usage.')
     // Nor does a picker give its own default model the saved 80%.
     expect(roomOf({ id: 'codex:' }, [], planUsage([signedOut]), NOW)).toBeUndefined()
   })
@@ -258,10 +265,10 @@ describe('what the window says of a plan', () => {
     expect(both).toMatchObject({ name: 'OpenCode Go', connected: 'Connected' })
     expect(both?.stopped).toBeUndefined()
     expect(both?.signIn).toBeUndefined()
-    // Each account says how it stands in the detail.
-    expect(both?.accounts.map((account) => [account.name, account.fault])).toEqual([
-      ['Personal', 'OpenCode Go needs signing in again.'],
-      ['Account 2', why],
+    // Each account says how it stands in the detail, the one signed out last.
+    expect(both?.accounts.map((account) => [account.name, account.fault, account.signedOut])).toEqual([
+      ['Account 2', why, undefined],
+      ['Personal', 'OpenCode Go needs signing in again.', true],
     ])
     // Account 2 refused too: nothing runs, so the row signs Go in again.
     expect(planOf(planUsage([personal, { ...fresh, fault: again }]), NOW).agents[0]).toMatchObject({ stopped: 'Signed out', signIn: true })
@@ -317,10 +324,90 @@ describe('what the window says of a plan', () => {
     expect(signIn).toHaveBeenCalledWith('opencode')
   })
 
+  it('signs one account in again from its card, in Settings, where the agent still runs on another', () => {
+    const work = usageAccount({ windows: [{ kind: 'five_hour', label: null, usedPercent: 40, resetsAt: RESET }] })
+    const side = usageAccount({
+      accountId: 'acc_codex_side',
+      accountName: 'side',
+      windows: [{ kind: 'weekly', label: null, usedPercent: 20, resetsAt: WEEK }],
+      fault: { kind: 'sign_in_again', message: 'Signed out. Sign in again to read usage.' },
+    })
+    const signIn = vi.fn()
+    render(<PlanGauge agents={planOf(planUsage([side, work]), NOW).agents} defaultOpen onSignIn={signIn} />)
+    // The row has a figure, from Work: no Sign in again beside it.
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Codex/ }))
+    const card = within(screen.getByRole('group', { name: 'side' }))
+    expect(card.getByRole('alert').textContent).toContain('side Signed out')
+    expect(within(screen.getByRole('group', { name: 'work' })).queryByRole('alert')).toBeNull()
+    fireEvent.click(card.getByRole('button', { name: 'Sign in' }))
+    expect(signIn).toHaveBeenCalledWith('codex', 'acc_codex_side')
+  })
+
+  it('keeps an account every window of which has reset since, beside one still read, and runs on one signed in', () => {
+    const SIGNED_OUT = { kind: 'sign_in_again' as const, message: 'Signed out. Sign in again to read usage.' }
+    const MONTH = '2026-10-15T09:00:00.000Z'
+    // Plus read now; Main signed out, its month sent apart as reset: Main stays, with its card's own Sign in.
+    const plus = usageAccount({ accountName: 'Plus', windows: [{ kind: 'five_hour', label: null, usedPercent: 39, resetsAt: RESET }] })
+    const main = usageAccount({
+      accountId: 'acc_codex_main',
+      accountName: 'Main',
+      windows: [],
+      resetWindows: [{ kind: 'monthly', label: null, usedPercent: 19, resetsAt: MONTH }],
+      fault: SIGNED_OUT,
+    })
+    const [codex] = planOf(planUsage([plus, main]), NOW).agents
+    expect(codex).toMatchObject({ left: 61, account: 'Plus' })
+    expect(codex?.accounts.map((one) => [one.name, one.signedOut, one.windows.map((window) => [window.label, window.unread])])).toEqual([
+      ['Plus', undefined, [['5 hours', undefined]]],
+      ['Main', true, [['Month', true]]],
+    ])
+    // Its only reading from an account signed out, the other signed in but reset since: work can start there, so it isn't
+    // signed out, only not read since reset.
+    const reset = { ...plus, windows: [], resetWindows: plus.windows, resetSince: true }
+    const out = { ...main, windows: [{ kind: 'weekly' as const, label: null, usedPercent: 30, resetsAt: WEEK }], resetWindows: [] }
+    const [agent] = planOf(planUsage([reset, out]), NOW).agents
+    expect([agent?.unread, agent?.stopped, agent?.signIn]).toEqual(['Not read since reset', undefined, undefined])
+    expect(agent?.accounts.map((one) => [one.name, one.signedOut])).toEqual([
+      ['Plus', undefined],
+      ['Main', true],
+    ])
+    // Both signed out: then it is.
+    expect(planOf(planUsage([{ ...reset, fault: SIGNED_OUT }, out]), NOW).agents[0]).toMatchObject({ stopped: 'Signed out', signIn: true })
+  })
+
+  it('says why an account wasn’t read again over the rows the runtime sends as reset, and keeps a signed-out one’s card', () => {
+    const after = new Date('2026-10-20T00:00:00.000Z')
+    const expired = { kind: 'expired' as const, message: 'Sign-in expired. Claude Code renews it on its next run.' }
+    // As the runtime sends it once every window has reset: none current, each apart as reset, and the fault.
+    const claudeReset = { ...claudeBoth, windows: [], resetWindows: claudeBoth.windows, resetSince: true, fault: expired }
+    const plus = usageAccount({
+      accountName: 'Plus',
+      windows: [{ kind: 'weekly', label: null, usedPercent: 30, resetsAt: '2026-10-25T00:00:00.000Z' }],
+    })
+    const main = usageAccount({
+      accountId: 'acc_codex_main',
+      accountName: 'Main',
+      windows: [],
+      resetWindows: [{ kind: 'weekly', label: null, usedPercent: 10, resetsAt: WEEK }],
+      resetSince: true,
+      fault: { kind: 'sign_in_again', message: 'Signed out. Sign in again to read usage.' },
+    })
+    render(<PlanGauge agents={planOf(planUsage([claudeReset, plus, main]), after).agents} defaultOpen onSignIn={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Claude Code/ }))
+    expect(screen.getByText(expired.message)).toBeTruthy()
+    expect(screen.getAllByText(/, not read since$/).length).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: /^Codex/ }))
+    const card = within(screen.getByRole('group', { name: 'Main' }))
+    expect(card.getByRole('alert').textContent).toContain('Main Signed out')
+    expect(card.getByText(/, not read since$/)).toBeTruthy()
+    expect(card.getByRole('button', { name: 'Sign in' })).toBeTruthy()
+  })
+
   it('shows no room in the bar for an agent whose only account is signed out', async () => {
     const signedOut = usageAccount({
       windows: [{ kind: 'five_hour', label: null, usedPercent: 20, resetsAt: RESET }],
-      fault: { kind: 'sign_in_again', message: 'Sign in to Codex to see its usage.' },
+      fault: { kind: 'sign_in_again', message: 'Signed out. Sign in again to read usage.' },
     })
     const plan = planOf(planUsage([signedOut]), NOW)
     render(<PlanGauge agents={plan.agents} defaultOpen />)
@@ -331,29 +418,52 @@ describe('what the window says of a plan', () => {
   })
 
   it('says how old numbers are only once they are old, and why a read failed that the person can act on', () => {
-    const old = usageAccount({ observedAt: '2026-10-15T08:00:00.000Z', fault: { kind: 'expired', message: 'Its sign-in has expired.' } })
+    const old = usageAccount({
+      observedAt: '2026-10-15T08:00:00.000Z',
+      fault: { kind: 'expired', message: 'Sign-in expired. Claude Code renews it on its next run.' },
+    })
     const [account] = planOf(planUsage([old]), NOW).agents[0]?.accounts ?? []
-    expect(account?.age).toBe('read 2h ago')
-    expect(account?.fault).toBe('Its sign-in has expired.')
+    expect(account?.age).toBe('Last read 2h ago')
+    expect(account?.fault).toBe('Sign-in expired. Claude Code renews it on its next run.')
     expect(planOf(planUsage([codexWork]), new Date('2026-10-15T10:10:00.000Z')).agents[0]?.accounts[0]?.age).toBeNull()
   })
 
-  it('shows no message for a read that must wait, only how old the saved numbers are', () => {
+  it('says a read that must wait in its short line, with the saved numbers drawn stale and how old they are', () => {
     const waiting = usageAccount({
       observedAt: '2026-10-15T09:50:00.000Z',
-      fault: { kind: 'unreachable', message: 'The provider asked Althar to wait before reading again.' },
+      fault: { kind: 'unreachable', message: 'Rate limited. Tries again later.' },
     })
     const [account] = planOf(planUsage([waiting]), new Date('2026-10-15T10:00:00.000Z')).agents[0]?.accounts ?? []
-    expect(account?.fault).toBeNull()
-    expect(account?.age).toBe('read 10m ago')
+    expect(account?.fault).toBe('Rate limited. Tries again later.')
+    expect(account?.age).toBe('Last read 10m ago')
+    expect(account?.stale).toBe(true)
     expect(account?.windows.length).toBeGreaterThan(0)
+    // Old numbers set against now's clock would mislead: no tick on a stale bar.
+    expect(account?.windows.every((window) => window.elapsed === undefined)).toBe(true)
+  })
+
+  it('says once, for the agent, what every one of its accounts failed with alike', () => {
+    const expired = { kind: 'sign_in_again' as const, message: 'Signed out. Sign in again to read usage.' }
+    const main = usageAccount({ accountName: 'Main', observedAt: '2026-10-15T09:45:00.000Z', fault: expired })
+    const pro = usageAccount({ accountId: 'acc_codex_pro', accountName: 'Pro', observedAt: '2026-10-15T09:45:00.000Z', fault: expired })
+    const agent = planOf(planUsage([main, pro]), NOW).agents[0]
+    expect(agent).toMatchObject({ stopped: 'Signed out', signIn: true, fault: expired.message })
+    expect(agent?.accounts.map((one) => [one.name, one.fault, one.age, one.stale])).toEqual([
+      ['Main', null, 'Last read 20m ago', true],
+      ['Pro', null, 'Last read 20m ago', true],
+    ])
+    // Failed differently, each says its own.
+    const other = { ...pro, fault: { kind: 'unreachable' as const, message: 'No reply. Tries again soon.' } }
+    const apart = planOf(planUsage([main, other]), NOW).agents[0]
+    expect(apart?.fault).toBeUndefined()
+    expect(apart?.accounts.map((one) => one.fault).toSorted()).toEqual(['No reply. Tries again soon.', expired.message])
   })
 
   it('leaves out an account that is waiting with no numbers yet', () => {
     const none = usageAccount({
       observedAt: null,
       windows: [],
-      fault: { kind: 'unreachable', message: 'The provider asked Althar to wait before reading again.' },
+      fault: { kind: 'unreachable', message: 'Rate limited. Tries again later.' },
     })
     expect(planOf(planUsage([none]), NOW).agents).toEqual([])
   })
@@ -510,9 +620,12 @@ describe('what the window says of a plan', () => {
     const after = new Date('2026-10-20T00:00:00.000Z')
     const codex = usageAccount({ windows: [{ kind: 'weekly', label: null, usedPercent: 30, resetsAt: '2026-10-25T00:00:00.000Z' }] })
     for (const [fault, message] of [
-      [{ kind: 'expired', message: 'Its sign-in has expired.' }, 'Its sign-in has expired.'],
+      [
+        { kind: 'expired', message: 'Sign-in expired. Claude Code renews it on its next run.' },
+        'Sign-in expired. Claude Code renews it on its next run.',
+      ],
       // Even one that passes on its own: with no numbers to keep to, it's all there is to say.
-      [{ kind: 'unreachable', message: 'The provider could not be reached.' }, 'The provider could not be reached.'],
+      [{ kind: 'unreachable', message: 'No reply. Tries again soon.' }, 'No reply. Tries again soon.'],
     ] as const) {
       const { agents } = planOf(planUsage([{ ...claudeBoth, fault }, codex]), after)
       expect(agents.map((agent) => [agent.name, agent.unread, agent.accounts.map((account) => account.fault)])).toEqual([
@@ -522,11 +635,18 @@ describe('what the window says of a plan', () => {
     }
     // As the runtime sends it once every window has reset by its own clock: none of them, and that they reset.
     const sent = planUsage([
-      { ...claudeBoth, windows: [], resetSince: true, fault: { kind: 'expired', message: 'Its sign-in has expired.' } },
+      {
+        ...claudeBoth,
+        windows: [],
+        resetSince: true,
+        fault: { kind: 'expired', message: 'Sign-in expired. Claude Code renews it on its next run.' },
+      },
     ])
     expect(
       planOf(sent, after).agents.map((agent) => [agent.unread, agent.accounts.map((account) => [account.age, account.fault])]),
-    ).toEqual([['Not read since reset', [[expect.stringMatching(/^read /), 'Its sign-in has expired.']]]])
+    ).toEqual([
+      ['Not read since reset', [[expect.stringMatching(/^Last read /), 'Sign-in expired. Claude Code renews it on its next run.']]],
+    ])
     // Signed out as well, it can't run: said as it is, not as unread.
     const [out] = planOf(planUsage([{ ...claudeBoth, fault: { kind: 'sign_in_again', message: 'Sign in.' } }]), after).agents
     expect([out?.stopped, out?.unread]).toEqual(['Signed out', undefined])
@@ -550,14 +670,31 @@ const projectRoute = createRoute({
   component: () => <textarea aria-label="Message the lead" />,
 })
 
-const windowAt = (path: string, usage: PlanUsage, host: Host = fakeHost()) => {
+/** Settings, as its route has it: an agent's tab with the sign-in asked for started, the account's where one is named. */
+function SettingsAt() {
+  const { signIn, account } = useSearch({ strict: false }) as { signIn?: string; account?: string }
+  const start = useStart({ recheck: true })
+  return (
+    <SettingsPage
+      start={start}
+      section="agents"
+      onSection={() => {}}
+      {...(signIn === undefined ? {} : { signIn })}
+      {...(account === undefined ? {} : { account })}
+    />
+  )
+}
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/settings/$section', component: SettingsAt })
+
+const windowAt = (path: string, usage: PlanUsage, host: Host = fakeHost(), overrides: Partial<Client> = {}) => {
   const router = createRouter({
-    routeTree: rootRoute.addChildren([homeRoute, projectRoute]),
+    routeTree: rootRoute.addChildren([homeRoute, projectRoute, settingsRoute]),
     history: createMemoryHistory({ initialEntries: [path] }),
   })
   const fake = fakeClient({
     listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
     getPlanUsage: vi.fn(async () => usage),
+    ...overrides,
   })
   withServices(<RouterProvider router={router} />, fake.client, host)
   return fake
@@ -626,6 +763,44 @@ describe('the plan gauge in the bar', () => {
   })
 })
 
+describe('an account signed in again from its card in the bar’s peek', () => {
+  it('opens Settings with that account’s sign-in started, not the agent’s first signed out', async () => {
+    const side = usageAccount({
+      accountId: 'acc_codex_side',
+      accountName: 'side',
+      windows: [{ kind: 'weekly', label: null, usedPercent: 20, resetsAt: WEEK }],
+      fault: { kind: 'sign_in_again', message: 'Signed out. Sign in again to read usage.' },
+    })
+    // Codex as Settings reads it: two accounts signed out, the other one first, and Work signed in; its own login the one
+    // way, so a sign-in starts at once.
+    const codex: Status = {
+      apiVersion: 1,
+      appVersion: '0.0.0',
+      agents: [
+        {
+          ...agents[1]!,
+          ways: [],
+          accounts: [
+            { ...usual('acc_codex_other', 'signed_out'), name: 'other' },
+            { ...usual('acc_codex_side', 'signed_out'), name: 'side' },
+            { ...usual('acc_codex_work', 'signed_in'), name: 'work' },
+          ],
+        },
+      ],
+    }
+    const { client } = windowAt('/', planUsage([codexWork, side]), fakeHost(), { status: vi.fn(async () => codex) })
+    await userEvent.click(await gauge())
+    const opened = await screen.findByRole('dialog', { name: 'Plan usage' })
+    await userEvent.click(within(opened).getByRole('button', { name: /^Codex/ }))
+    // A minute on: Settings reads the agents again as it opens, and starts the sign-in once that read is newer than it.
+    vi.setSystemTime(new Date(NOW.getTime() + 60_000))
+    await userEvent.click(within(within(opened).getByRole('group', { name: 'side' })).getByRole('button', { name: 'Sign in' }))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_codex_side' }))
+    expect(client.signInAccount).toHaveBeenCalledTimes(1)
+    expect(peek()).toBeNull()
+  })
+})
+
 describe('the model picker', () => {
   it('shows models and effort without account names or usage and does not read account rooms', async () => {
     const fake = fakeClient({ getPlanUsage: vi.fn(async () => planUsage([codexWork, codexSide, claude])) })
@@ -680,7 +855,7 @@ describe('a sign-in that ends soon, in the bar (DEV-196)', () => {
     const said = await screen.findByText(`Claude Code (personal)’s sign-in ends by ${clock(ENDS, NOW)}`)
     expect(said).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(fake.client.dismissSignInEnding).toHaveBeenCalledWith('acc_claude', ENDS, 'soon')
+    expect(fake.client.dismissSignInEnding).toHaveBeenCalledWith({ accountId: 'acc_claude', endsAt: ENDS, stage: 'soon' })
     expect(screen.queryByText(/sign-in ends/)).toBeNull()
   })
 

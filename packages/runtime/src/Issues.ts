@@ -16,11 +16,13 @@ import {
   type Started,
   type StatusCategory,
   type Tracker,
+  trackerCapabilities,
   unfindable,
 } from '@althar/connectors'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
+import { Cause, Context, Effect, Layer, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { touchCard } from './cards'
@@ -32,9 +34,12 @@ import { movesIssues, Policies } from './Policies'
 import { change, fact, timestamp } from './records'
 import { projectTracker } from './projectTracker'
 import { DESCRIPTION_LENGTH, descriptionWords } from './pullRequestWords'
-import { indexTask } from './Search'
+import { indexTask } from './searchRows'
 import { addItem, updateItem } from './threads'
-import { ToolRefused, ToolServer } from './ToolServer'
+import { contentOf } from './itemContent'
+import { defineTool } from './toolDefinition'
+import { ToolServer } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 
 /*
  * Issues, and links to things on connected services (docs/architecture/06;
@@ -210,10 +215,13 @@ export const keysOf = (typed: string | ReadonlyArray<string>): ReadonlyArray<str
   return once.length === 0 || once.length > RANGE ? null : once
 }
 
+/** A tracker whose issues are a repository's, on the code host it is (`repositories`): each `owner/repo#12`. */
+const inRepositories = (product: Product) => trackerCapabilities(product)?.repositories === true
+
 /** The keys of a run or list that a tracker could have: a code host's `#12`, Linear's and Jira's DEV-12, Trello's short links. */
 const keysFor = (product: Product, keys: ReadonlyArray<string>) =>
   keys.filter((key) =>
-    product === 'github' || product === 'gitlab'
+    inRepositories(product)
       ? key.includes('#')
       : product === 'trello'
         ? /^[A-Za-z0-9]{8}$/.test(key)
@@ -326,7 +334,7 @@ const summaryOf = (product: Product, issue: Issue): IssueSummary => ({
 })
 
 /** What read_issue takes: an issue, or several; with or without their latest comments. */
-const ReadAsked = Schema.Struct({
+export const ReadIssueAsked = Schema.Struct({
   issue: Schema.optional(Schema.String),
   issues: Schema.optional(Schema.Array(Schema.String)),
   comments: Schema.optional(Schema.Boolean),
@@ -343,7 +351,7 @@ export const READ_ISSUE_INPUT = {
   },
 }
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Connections | ToolServer | Policies
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Connections | ToolServer | Policies
 
 /** Why an issue couldn't be read, said to an agent: not on any connected tracker, or its tracker's failure, never one for the other. */
 export const readRefusal = (error: unknown, wanted: string): string =>
@@ -378,8 +386,8 @@ export class Issues extends Context.Service<
     read(text: string, projectId?: string): Effect.Effect<IssueRead, unknown>
     /** An issue read for an agent, with its latest comments: in words. */
     words(text: string, projectId: string): Effect.Effect<string, unknown>
-    /** read_issue, as a tool's input asks it: one issue or several, with their comments or without; a refusal said in words. */
-    readTool(input: unknown, projectId: string): Effect.Effect<string, ToolRefused>
+    /** read_issue, as its input asks it: one issue or several, with their comments or without; a refusal said in words. */
+    readTool(asked: typeof ReadIssueAsked.Type, projectId: string): Effect.Effect<string, ToolRefused>
     /** Issues found as an agent narrows them, on the project's trackers or one named; each tracker that couldn't be read said. */
     find(projectId: string, search: IssueSearch): Effect.Effect<IssuesFound, unknown>
     /**
@@ -450,14 +458,20 @@ export class Issues extends Context.Service<
       const unfurlInput = (commandId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [said] = yield* sql<{ itemId: string; projectId: ProjectId; body: string }>`
-            SELECT i.id AS item_id, i.project_id, u.body FROM user_inputs u JOIN thread_items i ON i.user_input_id = u.id
+          const [said] = yield* sql<{ itemId: string; projectId: ProjectId; body: string; content: string }>`
+            SELECT i.id AS item_id, i.project_id, u.body, i.content FROM user_inputs u JOIN thread_items i ON i.user_input_id = u.id
             WHERE u.command_id = ${commandId} LIMIT 1`
           if (said === undefined) return
           const links = linksIn(said.body).slice(0, UNFURLED)
           if (links.length === 0) return
           const unfurled = (yield* Effect.forEach(links, unfurl, { concurrency: 3 })).filter((found) => found !== null)
-          if (unfurled.length > 0) yield* updateItem(said.projectId, said.itemId, { text: said.body, links: unfurled })
+          // Beside what else the message keeps: who sent it, and the pictures, files and line comments it went with.
+          if (unfurled.length > 0)
+            yield* updateItem(said.projectId, said.itemId, 'user_message', {
+              ...contentOf('user_message', said.content),
+              text: said.body,
+              links: unfurled,
+            })
         })
 
       const readOf = (text: string, projectId?: string): Effect.Effect<IssueRead, unknown, Store> =>
@@ -510,7 +524,7 @@ export class Issues extends Context.Service<
           // Not found on any, it is nowhere; a tracker that couldn't be read is said, never taken for not having it.
           let failed: ConnectorFailed | undefined
           for (const { connectionId, product, tracker } of trackers) {
-            if (product === 'github' || product === 'gitlab') continue
+            if (inRepositories(product)) continue
             const read = yield* Effect.result(tracker.issue(wanted))
             if (read._tag === 'Success')
               return { ...summaryOf(product, read.success), body: read.success.body, connectionId, issue: read.success }
@@ -556,7 +570,7 @@ export class Issues extends Context.Service<
               ({ connectionId, product }) =>
                 (bound === null || connectionId === bound.connectionId || connectionId === host?.connectionId) &&
                 // A code host's issues are searched in the project's own repository, unless it is named.
-                (!(product === 'github' || product === 'gitlab') || connectionId === host?.connectionId),
+                (!inRepositories(product) || connectionId === host?.connectionId),
             ),
             host,
             named: false,
@@ -708,10 +722,10 @@ export class Issues extends Context.Service<
           const typed = named?.trim()
           if (typed === undefined || typed === '') {
             const path = host?.path.join('/')
-            return (product === 'github' || product === 'gitlab') && path !== undefined ? { id: path, key: path, name: path } : undefined
+            return inRepositories(product) && path !== undefined ? { id: path, key: path, name: path } : undefined
           }
           // A repository is its own path, listed or not.
-          if ((product === 'github' || product === 'gitlab') && typed.includes('/')) return { id: typed, key: typed, name: typed }
+          if (inRepositories(product) && typed.includes('/')) return { id: typed, key: typed, name: typed }
           const same = (a: string | null, b: string) => a !== null && a.trim().toLowerCase() === b.toLowerCase()
           const all = yield* tracker.containers()
           return (
@@ -765,12 +779,11 @@ export class Issues extends Context.Service<
             trackers,
             ({ connectionId, product, tracker }) => {
               // A code host's issues are listed for the project's own repository only.
-              const listed =
-                product === 'github' || product === 'gitlab'
-                  ? host?.connectionId === connectionId
-                    ? tracker.mine({ container: host.path.join('/'), limit: LISTED })
-                    : Effect.succeed([])
-                  : tracker.mine({ limit: LISTED })
+              const listed = inRepositories(product)
+                ? host?.connectionId === connectionId
+                  ? tracker.mine({ container: host.path.join('/'), limit: LISTED })
+                  : Effect.succeed([])
+                : tracker.mine({ limit: LISTED })
               // One tracker that can't answer leaves the others' issues listed.
               return listed.pipe(
                 Effect.map((issues) => issues.map((issue) => summaryOf(product, issue))),
@@ -982,12 +995,9 @@ export class Issues extends Context.Service<
           yield* touchCard(taskId)
         })
 
-      /** read_issue's input, read: one issue or several, a refusal said for what was asked. */
-      const readIssues = (value: unknown, projectId: string) =>
+      /** What read_issue asks for: one issue or several, a refusal said for what was asked. */
+      const readIssues = (asked: typeof ReadIssueAsked.Type, projectId: string) =>
         Effect.gen(function* () {
-          const asked = yield* Schema.decodeUnknownEffect(ReadAsked)(value).pipe(
-            Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-          )
           const wanted = [...(asked.issue === undefined ? [] : [asked.issue]), ...(asked.issues ?? [])]
           if (wanted.length === 0)
             return yield* new ToolRefused({ message: 'Say which issue, by its key or link, as issue; or several as issues.' })
@@ -1003,16 +1013,18 @@ export class Issues extends Context.Service<
         })
 
       // A task's lead and its reviewers can read the issue it came from, or any other; it only reads, so a review's lead too.
-      const readIssueTool = {
-        name: 'read_issue',
-        inReview: true,
-        description: READ_ISSUE,
-        input: READ_ISSUE_INPUT,
-        call: (value: unknown, access: { readonly projectId: string }) => provide(readIssues(value, access.projectId)),
-      }
-      const toolServer = yield* ToolServer
-      yield* toolServer.serve('lead', [readIssueTool])
-      yield* toolServer.serve('reviewer', [readIssueTool])
+      yield* (yield* ToolServer).serve([
+        defineTool({
+          name: 'read_issue',
+          roles: ['lead', 'reviewer'],
+          inReview: true,
+          inHelper: true,
+          description: READ_ISSUE,
+          input: READ_ISSUE_INPUT,
+          decode: ReadIssueAsked,
+          call: (asked, access) => readIssues(asked, access.projectId),
+        }),
+      ])
 
       return Issues.of({
         unfurlInput: (commandId) =>

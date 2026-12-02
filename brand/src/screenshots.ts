@@ -18,6 +18,13 @@ export interface Screenshot {
   crop?: boolean
   /** In the framed copy, a window bar above it, for a screen that doesn't draw the window's own. */
   bar?: boolean
+  /**
+   * Cut to one card the screen stands on a light of its own (the first run's
+   * card, on the window's Aurora), and framed as that card alone: on the
+   * night wallpaper, the light isn't shown twice. The card's selector, and its
+   * corners' radius, which the frame keeps.
+   */
+  card?: { selector: string; radius: number }
 }
 
 /** The wallpaper the framed copies stand on: Aurora at night, its light rising behind each window. */
@@ -57,12 +64,12 @@ export const SCREENSHOTS: readonly Screenshot[] = [
   },
   {
     file: 'first-run',
-    bar: true,
     story: 'screens-welcome--signed-in',
+    card: { selector: 'section', radius: 18 },
     /* A smaller window, so the card holds its agents without room to spare. */
     width: 1040,
     height: 720,
-    shows: 'First run: the agents you already pay for, each signed in on its own plan',
+    shows: "First run's card: the agents you already pay for, each signed in on its own plan",
   },
   {
     file: 'canvas',

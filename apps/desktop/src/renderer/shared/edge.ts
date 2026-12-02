@@ -1,4 +1,4 @@
-import { EdgeSpot, unreachable } from '@althar/ui'
+import { EdgeSpot, unreachable } from '@althar/ui/foundations'
 
 import type { EdgePlace } from '../../main/edge'
 

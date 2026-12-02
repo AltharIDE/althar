@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import type { DraftLeft } from '@althar/contracts'
-import { DraftsLeft } from '@althar/ui'
+import { DraftsLeft } from '@althar/ui/coordinator'
 
 import { DraftCard, type DraftActions } from '../../shared/DraftCard'
 

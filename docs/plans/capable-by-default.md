@@ -266,7 +266,7 @@ lasted of it).
 - **Helpers** ([tasks § Helpers](../decisions/tasks.md#helpers)) get their lead's MCP servers and skills.
 
 **As built.** One tool set: each tool is defined once and served to both
-roles (`ToolServer.serve(POOL, …)`); the coordinator has every tool but a
+roles (`defineTool` with `roles: POOL`); the coordinator has every tool but a
 lead's own task's (`finish_step`, its pull request's push and checks,
 `record_setup`, `draft_review`, `make_it_a_change`), and a task's reviewer
 reads the project's tasks only. `runtime/src/windowActions.ts` lists every
@@ -294,7 +294,7 @@ stays the person's; a test reads the screens' calls against it.
 ### 3. Host tools
 
 The environment part (gh, glab, git credential helpers and the SSH agent)
-is implemented in the [7 November limits sweep](no-arbitrary-limits-audit.md).
+is built ([what stays and why](../decisions/what-agents-may-do.md#what-stays-and-why)).
 The remaining host-tool changes below build on it.
 
 - **The person's own sign-in.** Stop taking `gh`, `glab`, git's credential

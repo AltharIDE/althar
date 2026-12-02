@@ -5,12 +5,26 @@ import { ChangeRequest } from '@althar/connectors'
 import { type ArtifactsHome, type ArtifactsPlace, CanvasSaved, type RepositoryFolders } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { Database, Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Effect, Exit, Layer, Option, Schema, Scope } from 'effect'
+import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Artifacts } from './Artifacts'
 import { readVersionFiles } from './canvasFiles'
-import { commitCanvas, folderPath, problemIn, refuse, remoteForSave, safePath, stageCanvas, withCanvasWorktree } from './canvasGit'
+import {
+  commitCanvas,
+  emptyForPullRequest,
+  emptyStart,
+  remoteIsEmpty,
+  unknownStart,
+  folderPath,
+  problemIn,
+  refuse,
+  remoteForSave,
+  safePath,
+  stageCanvas,
+  withCanvasWorktree,
+} from './canvasGit'
 import { RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { coAuthorOn, creditedMessage } from './credit'
@@ -62,7 +76,7 @@ const make = Effect.gen(function* () {
   const artifacts = yield* Artifacts
   const connections = yield* Connections
   const { worktreeRoot } = yield* RuntimeConfig
-  const context = yield* Effect.context<SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto>()
+  const context = yield* Effect.context<SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom>()
   const scope = yield* Scope.Scope
   const canvases = makeKeyedLock()
   const checkouts = makeKeyedLock()
@@ -293,7 +307,19 @@ const make = Effect.gen(function* () {
         `${row.repository} has a pull request open from ${branch} that Althar didn’t open for this artifact. Close it or rename its branch, then try again.`,
       )
       const fault = (step: string) => Effect.mapError((error: unknown) => refuse(problemIn(row.repository, branch, step, error)))
-      const base = yield* fetchedInto(checkout, remote.fetch, remote.branch, baseRef).pipe(fault('fetch'))
+      // A repository with no commits yet, nothing at all where it fetches from or pushes to, has no branch to fetch: a save
+      // straight to its default branch makes it, as its first commit, where that branch is known to be its own; a pull
+      // request has nothing to go into until it has one.
+      const base = yield* fetchedInto(checkout, remote.fetch, remote.branch, baseRef).pipe(
+        Effect.catch((failed) =>
+          Effect.flatMap(remoteIsEmpty(checkout, remote), (empty) => (empty ? Effect.succeed(null) : Effect.fail(failed))),
+        ),
+        fault('fetch'),
+      )
+      if (base === null && row.how === 'pr') return yield* refuse(emptyForPullRequest(row.repository))
+      // Only its code host can say which branch an empty repository starts on: git can't ask it, and what the checkout
+      // keeps of it (origin/HEAD) may be of another remote or stale.
+      if (base === null && pr === null) return yield* refuse(unknownStart(row.repository))
       const open =
         row.how === 'pr' && pr !== null ? yield* pr.host.findChange(pr.repository, branch).pipe(fault('read the pull request')) : null
       const remoteHead = row.how === 'pr' ? yield* askedRemoteTip(checkout, remote.target, branch).pipe(fault('read the branch')) : null
@@ -327,20 +353,24 @@ const make = Effect.gen(function* () {
           ? `Save ${version.title} v${row.nextVersion} from Althar`
           : `Update ${version.title} to v${row.nextVersion}`
       const sameOpen = open === null ? null : { number: open.number, url: open.url }
-      const commit = yield* withCanvasWorktree(checkout, worktreeRoot, start, (worktree) =>
+      const from = start ?? (yield* emptyStart(checkout).pipe(fault('save the files')))
+      const commit = yield* withCanvasWorktree(checkout, worktreeRoot, from, (worktree) =>
         Effect.gen(function* () {
           yield* stageCanvas(worktree, folderPath(row.path), wrote, files.files)
           const same =
+            start !== null &&
             previous?.version === row.nextVersion &&
             previous.commit === start &&
             previous.path === row.path &&
             (yield* gitOutcome(worktree, 'diff', '--cached', '--quiet')).code === 0
-          const commit = same ? start : yield* commitCanvas(worktree, creditedMessage(message, { coAuthor: yield* coAuthorOn, agents: [] }))
+          const commit = same
+            ? start
+            : yield* commitCanvas(worktree, creditedMessage(message, { coAuthor: yield* coAuthorOn, agents: [] }), start === null)
           yield* stillWanted(canvas, row)
           yield* pushTo(worktree, remote.target, branch, commit, lease).pipe(fault('push'))
           yield* keepPushed(canvas, row, commit, sameOpen)
           if (row.how === 'main' && remote.fetch.url === remote.target.url)
-            yield* Effect.ignore(gitOutcome(checkout, 'update-ref', baseRef, commit, base))
+            yield* Effect.ignore(gitOutcome(checkout, 'update-ref', baseRef, commit, base ?? ''))
           return commit
         }),
       ).pipe(fault('save the files'))

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { QuitWork } from '@althar/ui'
+import { QuitWork } from '@althar/ui/chrome'
 
 import type { QuitQuestion } from '../../../main/quitWork'
 import type { Host } from '../../data/services'

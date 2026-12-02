@@ -11,8 +11,8 @@ import { withServices } from './render'
 
 // What the thread's words were drawn from, each time they were drawn.
 const drawn = vi.hoisted(() => [] as string[])
-vi.mock('@althar/ui', async (actual) => {
-  const ui = await actual<typeof import('@althar/ui')>()
+vi.mock('@althar/ui/thread', async (actual) => {
+  const ui = await actual<typeof import('@althar/ui/thread')>()
   return {
     ...ui,
     Markdown: (props: ComponentProps<typeof ui.Markdown>) => {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { BoardCall, BoardSnapshot, BoardTask } from '@althar/contracts'
-import { TaskStatus } from '@althar/ui'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import { servicesFor, withServices } from './render'
 import { ServicesProvider } from '../src/renderer/data/services'
@@ -13,7 +13,7 @@ import { standsOf } from '../src/renderer/features/board/started'
 import { partsOf, type PartsActions } from '../src/renderer/features/task/parts'
 import { StartedOf, type StartedReading, startedBy, startedIn } from '../src/renderer/features/task/Started'
 import { TaskThread } from '../src/renderer/features/task/TaskThread'
-import { PartsDrill } from '@althar/ui'
+import { PartsDrill } from '@althar/ui/chrome'
 import { TaskView } from '../src/renderer/features/task/TaskView'
 import { useTask } from '../src/renderer/features/task/useTask'
 import { agents, card, change, fakeClient, items, snapshot } from './fixtures'
@@ -75,6 +75,19 @@ describe('where a started task stands, in the board’s words', () => {
     expect(state.word).toBe(word)
     if (phase === 'planned') expect(state.detail).toBe('Starts when you say')
     if (phase === 'waiting' || phase === 'ready') expect(state.detail).toBeUndefined()
+  })
+  it('says only the reason where its parent’s lead stopped it, and Folded in where its work went into another task', () => {
+    const parent = { threadId: 'thp1', title: 'Prototype: the small change card' }
+    const stopped = (more: Partial<NonNullable<BoardTask['stopped']>>) =>
+      standsOf(child({ phase: 'stopped', stopped: { by: 'althar', at: NOW, ...more } }), undefined, NOW, name)
+    expect(stopped({ who: 'lead', lead: parent, why: 'Done in this task instead.' })).toEqual({
+      tone: TaskStatus.Stopped,
+      word: 'Stopped',
+      detail: 'Done in this task instead',
+    })
+    expect(stopped({ who: 'lead', lead: parent, why: 'Asked to.', into: parent })).toEqual({ tone: TaskStatus.Done, word: 'Folded in' })
+    // Another task's lead is named, as the board names it.
+    expect(stopped({ who: 'lead', lead: { threadId: 'tho', title: 'Other' }, why: 'Asked to.' }).detail).toBe('Stopped by Other: Asked to')
   })
   it('counts down while its plan waits to start, and says it is held when it does not', () => {
     const startsAt = new Date(Date.parse(NOW) + 18_000).toISOString()

@@ -17,7 +17,9 @@ import { entriesFor, withTaskActions } from '../src/renderer/features/finder/ent
 import { entriesOf, type EntryChanges, nothingHeld, withChanges } from '../src/renderer/features/finder/held'
 import { search, type Ask, type Context } from '../src/renderer/features/finder/model'
 import { draftKey, draftOf } from '../src/renderer/shared/drafts'
-import { change, fakeClient, project, snapshot } from './fixtures'
+import type { HomeState } from '../src/homes'
+import type { Host } from '../src/renderer/data/services'
+import { change, fakeClient, fakeHost, onLinuxHome, project, snapshot } from './fixtures'
 import { withServices } from './render'
 
 class RankWorker {
@@ -83,7 +85,7 @@ const home = createRoute({ getParentRoute: () => root, path: '/', component: Whe
 const projectRoute = createRoute({ getParentRoute: () => root, path: '/projects/$projectId', component: Where })
 const thread = createRoute({ getParentRoute: () => root, path: '/threads/$threadId', component: Where })
 const settings = createRoute({ getParentRoute: () => root, path: '/settings/$section', component: Where })
-const windowAt = (overrides: Partial<Client> = {}, initial = '/projects/p1') => {
+const windowAt = (overrides: Partial<Client> = {}, initial = '/projects/p1', host: Host = fakeHost()) => {
   const router = createRouter({
     routeTree: root.addChildren([home, projectRoute, thread, settings]),
     history: createMemoryHistory({ initialEntries: [initial] }),
@@ -93,7 +95,7 @@ const windowAt = (overrides: Partial<Client> = {}, initial = '/projects/p1') => 
     getSearchDocuments: vi.fn(async () => ({ documents, next: null, indexed: true })),
     ...overrides,
   })
-  withServices(<RouterProvider router={router} />, client)
+  withServices(<RouterProvider router={router} />, client, host)
   return client
 }
 const open = async () => {
@@ -290,10 +292,32 @@ describe('Finder actions in a home window', () => {
     }
   })
 
+  it('offers a permission’s answer on a home paired over HTTPS, which takes it with the person’s security key', async () => {
+    const paired = onLinuxHome()
+    const home = {
+      id: 'remote_paired',
+      name: 'studio',
+      homeId: paired.connection.identity.homeId,
+      https: { origin: 'https://studio.example' },
+    }
+    const state = { ...(await paired.homes.state()), current: { kind: 'https', home } } as HomeState
+    const client = windowAt({ getThread: vi.fn(async () => activeThread()), connection: paired.connection }, '/threads/th1', {
+      ...fakeHost(),
+      homes: { ...paired.homes, state: vi.fn(async () => state) },
+    })
+    const dialog = await open()
+    await select(dialog, 'retry checkout', /Retry checkout deliveries/)
+    await userEvent.keyboard('{ArrowRight}')
+    expect(await within(dialog).findByRole('option', { name: /Allow Read project logs/ })).toBeTruthy()
+    // Merging stays with this computer's own window.
+    expect(within(dialog).queryByRole('option', { name: /Merge #12/ })).toBeNull()
+    expect(client.merge).not.toHaveBeenCalled()
+  })
+
   it.each([
     [/Allow Read project logs/, 'answer', [{ attentionId: 'a1', decision: 'allow' }]],
-    [/Merge #12/, 'merge', ['t1', 'abc123', change().url]],
-    [/Stop task/, 'stopTask', ['t1']],
+    [/Merge #12/, 'merge', [{ taskId: 't1', head: 'abc123', url: change().url }]],
+    [/Stop task/, 'stopTask', [{ taskId: 't1' }]],
     [/Resume task/, 'resumeTask', [{ taskId: 't1' }]],
   ] as const)('runs the chosen local task action %s for the selected task', async (name, method, args) => {
     const client = windowAt({ getThread: vi.fn(async () => activeThread()) }, '/threads/th1')

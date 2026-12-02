@@ -1,12 +1,13 @@
 import type { StartupStage } from '../../startup'
 import type { HomesHost } from '../../homes'
+import type { WorkersHost } from '../../workers'
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useEffectEvent } from 'react'
 
 import type { CanvasDownload, CanvasDownloaded, WatchEvent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import type { AppPreferences, PreferenceKey } from '../../main/appPreferences'
+import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../../main/appPreferences'
 import type { Viewport } from '../../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageState, Pointed } from '../../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../../main/canvases/boards'
@@ -186,6 +187,16 @@ export interface StorageHost {
   readonly show: (place: StoragePlace) => Promise<void>
 }
 
+/** Where new tasks' folders go (main's taskFolders.ts): as it is now, another folder from the system's picker, the default again, and shown. */
+export interface TaskFoldersHost {
+  readonly read: () => Promise<TaskFolders>
+  /** The state once a folder is chosen, why it was refused, or null where the person cancelled the picker. */
+  readonly choose: () => Promise<TaskFolders | TaskFoldersRefusal | null>
+  readonly useDefault: () => Promise<TaskFolders>
+  /** Opens it in the system's file manager; fails with what the system said. */
+  readonly show: () => Promise<void>
+}
+
 /** The welcome's own milestones passed to main. */
 export type WelcomeMilestone =
   | [action: 'step', step: import('@althar/ui/screens').WelcomeStep]
@@ -200,12 +211,16 @@ export interface Host {
     readonly subscribe: (listener: (state: ComputerState) => void) => () => void
   }
   readonly homes?: HomesHost
+  /** Adding workers over SSH, and signing their agents in; none where this build can't, as a browser's can't. */
+  readonly workers?: WorkersHost
   readonly saveWorkerSnapshot?: (request: { readonly projectId: string; readonly taskId: string }) => Promise<void>
   readonly onStartupStage?: (listener: (stage: StartupStage) => void) => () => void
   readonly startup?: (stage: string, duration?: number) => void
   readonly welcomeUsage?: (...milestone: WelcomeMilestone) => void
   /** The system Althar runs on: darwin, win32, linux; off a Mac the window's chrome is the app's own. */
   readonly platform: string
+  /** This app's version: on another computer's home, its runtime says the home's own, not this. */
+  readonly appVersion?: string
   /** DO_NOT_TRACK is set where Althar started: usage data is off, whatever its switch says. */
   readonly doNotTrack?: boolean
   /** The desktop the window sits on, and what it says of the window's own buttons and accent (`main/desktop`); absent where main said nothing, as on an edge page. */
@@ -256,6 +271,8 @@ export interface Host {
   readonly preferences: () => Promise<AppPreferences>
   /** Changes one, kept and acted on at once; all of them as they now stand. */
   readonly setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]) => Promise<AppPreferences>
+  /** Homes are still experimental: true for the one dialog in the profile, in any window, that says it first (main's claimOnce). */
+  readonly claimHomesExperimental?: () => Promise<boolean>
   /** An editor's icon as a picture's address, by its id (`ListEditors`); null where it can't be drawn. */
   readonly editorPicture: (id: string) => Promise<string | null>
   /** The Mac's alert sounds a notification can play, by name; none off a Mac. */
@@ -268,6 +285,8 @@ export interface Host {
   readonly showBackup: () => Promise<void>
   /** Where Althar keeps its data and where each is and a way to open it (About › Storage); the sizes are the runtime's (`getStorageSize`). */
   readonly storage: StorageHost
+  /** Where new tasks' folders go, on this computer; left out where a window can't choose it, as a test's. */
+  readonly taskFolders?: TaskFoldersHost
   /** Starts the runtime again on a profile that was open elsewhere, once the person has closed that; the window reloads. */
   readonly tryAgain: () => Promise<void>
   /**
@@ -367,6 +386,8 @@ export interface CanvasesHost {
   readonly onGround?: (listener: (threadId: string, news: CanvasGroundNews) => void) => () => void
   /** Saves the chosen version in the format the person picked. */
   readonly download?: (request: CanvasDownload) => Promise<CanvasDownloaded>
+  /** Clears what a deleted canvas's page kept in this app. */
+  readonly forget?: (projectId: string, canvasId: string) => void
 }
 
 /**

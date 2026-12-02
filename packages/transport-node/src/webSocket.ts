@@ -5,12 +5,13 @@ import {
   type HttpsHomeTarget,
   type PermissionApproval,
   clientChallengeMessage,
+  homeVersionWords,
 } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 import WebSocket, { createWebSocketStream, WebSocketServer } from 'ws'
 
 import { AUTH_FRAME_LIMIT, Authenticated, readFrame } from './authentication'
-import { httpsJson, homeHttpsAgent, httpsOrigin } from './https'
+import { httpsJson, homeHttpsAgent, httpsOrigin, type HomeDial } from './https'
 import { streamPort, MAX_SOCKET_FRAME } from './streamPort'
 import { transportError, type TransportError } from './errors'
 
@@ -28,7 +29,11 @@ export const webSocketPort = (socket: WebSocket) => {
   return streamPort({ readable: duplex, writable: duplex })
 }
 
-const deviceProof = (target: HttpsHomeTarget, sign: (message: string) => Effect.Effect<string, ApiError | TransportError>) =>
+const deviceProof = (
+  target: HttpsHomeTarget,
+  sign: (message: string) => Effect.Effect<string, ApiError | TransportError>,
+  dial?: HomeDial,
+) =>
   Effect.gen(function* () {
     const origin = httpsOrigin(target.origin)
     if (target.tlsCertificate === undefined)
@@ -36,12 +41,14 @@ const deviceProof = (target: HttpsHomeTarget, sign: (message: string) => Effect.
         'InvalidConnection',
         'This saved connection needs the home’s certificate. Pair it again with a new code.',
       )
-    const agent = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate })
+    const agent = yield* homeHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate }, dial)
     const challenge = yield* Schema.decodeUnknownEffect(ClientChallenge)(
       yield* httpsJson(origin, '/v1/connections/challenge', agent, { homeId: target.homeId, deviceId: target.deviceId }),
     ).pipe(Effect.mapError(() => transportError('AuthenticationFailed', 'The home returned an invalid device challenge.')))
-    if (challenge.homeId !== target.homeId || challenge.deviceId !== target.deviceId || challenge.apiVersion !== API_VERSION)
+    if (challenge.homeId !== target.homeId || challenge.deviceId !== target.deviceId)
       return yield* transportError('AuthenticationFailed', 'The home returned another device or home identity.')
+    // The home says its API's major version first, so one of another is told apart from a home that isn't this one.
+    if (challenge.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(challenge.apiVersion))
     const proof = { challenge, signature: yield* sign(clientChallengeMessage(challenge)) }
     return { agent, origin, authorization: `Althar-Device ${Buffer.from(JSON.stringify(proof)).toString('base64url')}` }
   })
@@ -95,9 +102,10 @@ export const preparePermissionApproval = (target: HttpsHomeTarget, sign: Paramet
     }).pipe(Effect.mapError(() => transportError('ApprovalUnavailable', 'This home could not open a security-key confirmation.'))),
   )
 
-export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<typeof deviceProof>[1]) =>
+/** A connection to a home's API, at its origin, or through its relay with `dial` and the home's relay name as the origin. */
+export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<typeof deviceProof>[1], dial?: HomeDial) =>
   Effect.gen(function* () {
-    const { origin, agent, authorization } = yield* deviceProof(target, sign)
+    const { origin, agent, authorization } = yield* deviceProof(target, sign, dial)
     const opened = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: (signal) =>
@@ -143,13 +151,9 @@ export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<ty
       Effect.mapError(() => transportError('AuthenticationFailed', 'The home did not confirm the authenticated device.')),
     )
     const identity = ready.identity
-    if (
-      identity.homeId !== target.homeId ||
-      identity.deviceId !== target.deviceId ||
-      identity.role !== 'socket' ||
-      ready.apiVersion !== API_VERSION
-    )
+    if (identity.homeId !== target.homeId || identity.deviceId !== target.deviceId || identity.role !== 'socket')
       return yield* transportError('AuthenticationFailed', 'The home returned an unexpected identity or authority.')
+    if (ready.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(ready.apiVersion))
     port.setFrameLimit(MAX_SOCKET_FRAME)
     return { port, identity }
   })

@@ -5,12 +5,16 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { products } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { afterEach } from 'vitest'
 
+import { Connectors } from '../src/Config'
+import { Connections } from '../src/Connections'
 import { Fetches } from '../src/Fetches'
+import { Instance } from '../src/Instance'
 import { forgetTold, tell } from '../src/forks'
 import { Launches } from '../src/Launches'
 import { Projects } from '../src/Projects'
@@ -194,6 +198,40 @@ describe('running a branch or a pull request on a connected code host', () => {
         assert.strictEqual(refused.count, 0)
         assert.includeMembers([...github.calls], ['pushTarget', 'listChanges', 'change'])
       }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }) })))))
+    }).pipe(Effect.scoped)
+  })
+
+  it.live('fetches a fork’s pull request on Bitbucket Data Center by its own ref, and refuses one whose ref it can’t fetch', () => {
+    const { path, root, fork } = onHost()
+    // Data Center keeps a pull request's head at refs/pull-requests/<n>/from: the first fork's has it, the second's is gone.
+    git(join(root, 'api.git'), 'update-ref', 'refs/pull-requests/1/from', fork)
+    return Effect.gen(function* () {
+      const { url, refused } = yield* serve(root)
+      const center = makeFakeService({ product: 'bitbucket_dc', pushUrl: () => `${url}/api.git`, pushHeader: SIGNED })
+      center.addRepository(['meridian', 'api'])
+      center.addPullRequest({ path: ['meridian', 'api'], title: 'Dark mode', author: 'sam', source: 'dark-mode', fork: ['sam', 'api'] })
+      center.addPullRequest({ path: ['meridian', 'api'], title: 'Light mode', author: 'sam', source: 'light-mode', fork: ['sam', 'api'] })
+      const connectors = Layer.succeed(
+        Connectors,
+        Connectors.of({
+          products: [{ ...products.bitbucket_dc, make: () => ({ host: center }), access: center.access }],
+          fetch: () => Promise.reject(new Error('No request expected')),
+          clientIds: {},
+          callbackPort: 0,
+          cliToken: () => Effect.succeed(null),
+        }),
+      )
+      return yield* Effect.gen(function* () {
+        const instance = yield* Instance
+        yield* (yield* Connections).connectToken({ product: 'bitbucket_dc', token: 't', actorId: instance.personId, webUrl: HOST })
+        const fetches = yield* Fetches
+        const forked = yield* fetches.fetch(path, { kind: 'pull_request', which: '1' })
+        assert.deepInclude(forked, { ref: 'refs/althar/pull/1', commit: fork })
+        // Reached, with its ref gone: refused as a fork's Althar can't fetch here, never as a host it couldn't reach.
+        const gone = yield* Effect.flip(fetches.fetch(path, { kind: 'pull_request', which: '2' }))
+        assert.strictEqual(gone.message, 'PR #2’s branch is on a fork, and Althar can’t fetch a fork’s pull request from this host yet.')
+        assert.strictEqual(refused.count, 0)
+      }).pipe(Effect.provide(runtime(':memory:', {}, { connectors })))
     }).pipe(Effect.scoped)
   })
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { act, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -129,7 +129,6 @@ describe('Save to repo, in an artifact’s head', () => {
       path: 'design/gift-a-class/',
       how: 'pr',
       follow: true,
-      makeHome: false,
     })
     expect(await screen.findByRole('button', { name: /Saving/ })).toBeTruthy()
   })
@@ -145,7 +144,7 @@ describe('Save to repo, in an artifact’s head', () => {
     ])
     await userEvent.click(await screen.findByRole('button', { name: 'In git' }))
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Save to repo' })).getByRole('button', { name: 'Stop saving' }))
-    expect(client.stopSavingCanvas).toHaveBeenCalledWith(CANVAS)
+    expect(client.stopSavingCanvas).toHaveBeenCalledWith({ canvasId: CANVAS })
     expect(await screen.findByRole('button', { name: 'Save to repo' })).toBeTruthy()
   })
 
@@ -184,7 +183,10 @@ describe('the project’s place for artifacts, in its settings', () => {
     const each = await screen.findByRole('switch', { name: /Commit each new version/ })
     await waitFor(() => expect(each.getAttribute('aria-checked')).toBe('true'))
     await userEvent.click(each)
-    expect(client.setArtifactsHome).toHaveBeenCalledWith(PROJECT, { repositoryId: 'repo_api', folder: 'design/', how: 'pr', follow: false })
+    expect(client.setArtifactsHome).toHaveBeenCalledWith({
+      projectId: PROJECT,
+      home: { repositoryId: 'repo_api', folder: 'design/', how: 'pr', follow: false },
+    })
     await waitFor(() => expect(screen.getByRole('switch', { name: /Commit each new version/ }).getAttribute('aria-checked')).toBe('false'))
   })
 
@@ -202,7 +204,10 @@ describe('the project’s place for artifacts, in its settings', () => {
     withServices(<ArtifactsGroup projectId={PROJECT} />, client)
     await userEvent.click(await screen.findByRole('combobox', { name: 'How they go in' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Straight to its default branch' }))
-    expect(client.setArtifactsHome).toHaveBeenCalledWith(PROJECT, { repositoryId: 'repo_api', folder: 'docs/', how: 'main', follow: true })
+    expect(client.setArtifactsHome).toHaveBeenCalledWith({
+      projectId: PROJECT,
+      home: { repositoryId: 'repo_api', folder: 'docs/', how: 'main', follow: true },
+    })
     expect(await screen.findByText('Committed to the repository’s default branch')).toBeTruthy()
   })
 
@@ -211,7 +216,10 @@ describe('the project’s place for artifacts, in its settings', () => {
     withServices(<ArtifactsGroup projectId={PROJECT} />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Saved in' }))
     await userEvent.click(await screen.findByRole('option', { name: 'meridian-api/design/' }))
-    expect(client.setArtifactsHome).toHaveBeenCalledWith(PROJECT, { repositoryId: 'repo_api', folder: 'design/', how: 'pr', follow: true })
+    expect(client.setArtifactsHome).toHaveBeenCalledWith({
+      projectId: PROJECT,
+      home: { repositoryId: 'repo_api', folder: 'design/', how: 'pr', follow: true },
+    })
     await waitFor(() => expect(screen.getByRole('switch', { name: /Commit each new version/ })).toHaveProperty('disabled', false))
   })
 })

@@ -269,6 +269,12 @@ export const JIRA_TRACKING: TrackerCapabilities = {
     updatedSince: 'search',
     keys: 'search',
   },
+  repositories: false,
+  gaps: {
+    project: 'Jira moves an issue to another project only by its own Move',
+    cycle: 'Jira’s sprints belong to its boards: Althar can’t set one yet',
+    estimate: 'Jira’s story points are a field each site names: Althar can’t set them yet',
+  },
 }
 const CAPABILITIES = JIRA_TRACKING
 

@@ -67,6 +67,35 @@ const access = (role: 'coordinator' | 'lead', projectId: string): ToolAccess => 
 })
 
 describe('a project of several repositories', () => {
+  it.live('refuses unavailable runnables and one kept for a different repository before fetching a branch', () =>
+    Effect.gen(function* () {
+      const launches = yield* Launches
+      const { personId } = yield* Instance
+      const { projectId } = yield* open(folderOf('api', 'web'))
+      const docs = yield* launches.keepRunnable({
+        projectId,
+        name: 'Docs',
+        command: 'npm run docs',
+        repository: 'web',
+        actorId: personId,
+      })
+      const branch = { projectId, taskId: null, threadId: null, ref: { kind: 'branch' as const, name: 'topic' } }
+      assert.deepInclude(yield* Effect.flip(launches.start({ ...branch, runnableId: 'removed' })), {
+        why: 'which',
+        message: 'The project has nothing like that to run any more.',
+      })
+      assert.deepInclude(yield* Effect.flip(launches.start({ ...branch, runnableId: docs.id, repository: 'api' })), {
+        why: 'which',
+        message: "Docs runs in another repository than api, so it can't run on its branch or pull request.",
+      })
+      assert.deepInclude(yield* Effect.flip(launches.start({ ...branch, repository: 'missing' })), {
+        why: 'which',
+        message: "There's no repository called missing in the project. Its repositories: api, web.",
+      })
+      assert.deepStrictEqual(yield* launches.ofProject(projectId), [])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('asks which repository to keep a way to run for, and keeps one named', () =>
     Effect.gen(function* () {
       const launches = yield* Launches
@@ -301,9 +330,10 @@ describe('a run that ends at once', () => {
       // Gone, and something else is where it goes: it can't be brought back.
       rmSync(worktree?.path ?? '', { recursive: true, force: true })
       writeFileSync(worktree?.path ?? '', 'not a folder')
-      assert.strictEqual(
+      // Said as it failed, not only that it did: its shell's own words, which differ by platform (ENOENT on Windows).
+      assert.match(
         yield* callTool(access('coordinator', projectId), 'run_project', { task: 'gone', run: 'Echo' }),
-        'Althar could not do that. Try again, or tell the person.',
+        /wouldn't start: |isn't installed, or isn't on /u,
       )
       // Nothing is left running.
       assert.lengthOf(yield* launches.ofProject(projectId), 0)

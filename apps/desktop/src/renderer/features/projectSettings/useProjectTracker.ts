@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 
 import type { ConnectionList, ProjectTracker, TrackerContainer } from '@althar/contracts'
-import type { ContainerChoice, TrackerChoice } from '@althar/ui'
+import type { ContainerChoice, TrackerChoice } from '@althar/ui/setup'
 
 import { productBrand } from '../../shared/products'
 import { messageOf } from '../../data/client'
@@ -90,7 +90,7 @@ export const useProjectTracker = (projectId: string, list: ConnectionList | null
       setFailed(null)
       const was = cache.getQueryData<ProjectTracker | null>(key)
       cache.setQueryData<ProjectTracker | null>(key, next)
-      void client.setProjectTracker(projectId, next).then(
+      void client.setProjectTracker({ projectId, tracker: next }).then(
         () => cache.invalidateQueries({ queryKey: key, exact: true }),
         (error: unknown) => {
           cache.setQueryData(key, was ?? null)

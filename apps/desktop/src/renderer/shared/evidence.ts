@@ -1,5 +1,6 @@
 import type { Evidence, ShownPicture } from '@althar/contracts'
-import { type EvidencePiece, EvidenceKind, type GalleryShot, unreachable } from '@althar/ui'
+import { EvidenceKind, unreachable } from '@althar/ui/foundations'
+import { type EvidencePiece, type GalleryShot } from '@althar/ui/thread'
 
 import { pictureUrl } from '../../main/pictureAddress'
 import { bytesText, linesOf, text as handedText } from './handed'

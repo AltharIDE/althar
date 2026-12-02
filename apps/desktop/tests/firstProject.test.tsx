@@ -66,7 +66,7 @@ describe('the first project, its name cleared', () => {
     await makeUnnamed()
     await openTheProject()
     await waitFor(() => expect(onProject).toHaveBeenCalledWith('p1'))
-    expect(client.openProject).toHaveBeenCalledWith('grant_picked')
+    expect(client.openProject).toHaveBeenCalledWith({ grant: 'grant_picked' })
   })
 
   it('makes one of several repositories with no name of its own', async () => {
@@ -74,7 +74,8 @@ describe('the first project, its name cleared', () => {
     await makeUnnamed()
     await openTheProject()
     await waitFor(() => expect(onProject).toHaveBeenCalledWith('p1'))
-    expect(client.openProject).toHaveBeenCalledWith('grant_picked', {
+    expect(client.openProject).toHaveBeenCalledWith({
+      grant: 'grant_picked',
       repositories: [
         { grant: 'grant_picked', path: '/w/api' },
         { grant: 'grant_picked', path: '/w/web' },

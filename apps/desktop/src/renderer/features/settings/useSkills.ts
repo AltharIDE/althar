@@ -2,9 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { InstalledSkill, SkillList, SkillReviewCard, SkillsFound, SkillUpdate } from '@althar/contracts'
-import type { SkillReviewModel } from '@althar/ui'
+import type { SkillReviewModel } from '@althar/ui/setup'
 
 import { keys, reads } from '../../data/reads'
+import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'
 import { text } from './text'
 
@@ -32,6 +33,8 @@ export interface SkillsModel {
   /** Whether Althar has skills to give at all; when it hasn't, the page says so and nothing else. */
   readonly enabled: boolean
   readonly loadFailed: boolean
+  /** Why the store couldn't be read, in the runtime's words; null where it was. */
+  readonly loadError: string | null
   /** Reads the store again. */
   readonly reload: () => void
   readonly found: SkillsFound | null
@@ -134,6 +137,7 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
     loaded: query.data !== undefined,
     enabled: query.data?.enabled ?? false,
     loadFailed: query.isError,
+    loadError: query.isError ? messageOf(query.error) : null,
     reload: reread,
     found,
     card: card === null ? null : reviewOf(card),
@@ -142,6 +146,7 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
     unchecked: (updates ?? []).flatMap((update) => (update.state === 'failed' ? [{ id: update.id, error: update.error }] : [])),
     busy,
     error,
+    // oxlint-disable-next-line althar/press-at-once -- A search of GitHub, busy from the press: what it finds is only the answer's to show.
     find: (source) =>
       run(
         () => client.findSkills({ source }),
@@ -150,6 +155,7 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
           setCard(null)
         },
       ),
+    // oxlint-disable-next-line althar/press-at-once -- A read of GitHub, busy from the press: the skill's card is only the answer's to show.
     review: (subpath) => {
       if (found === null) return
       run(() => client.stageSkill({ repo: found.repo, ref: found.ref, subpath }), setCard)
@@ -160,10 +166,12 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
       setError(null)
       setCard(update.card)
     },
+    // oxlint-disable-next-line althar/press-at-once -- A dialog the runtime answers (the skill's card): it stays, busy, so a refusal lands in it.
     install: (replace) => {
       if (card === null) return
+      const { repo, ref, sha, subpath } = card.source
       run(
-        () => client.approveSkill(card, replace),
+        () => client.approveSkill({ id: card.id, repo, ref, sha, subpath, treeHash: card.treeHash, replace }),
         () => {
           setCard(null)
           setFound(null)
@@ -178,8 +186,11 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
       setError(null)
     },
     added: addedCount,
+    // oxlint-disable-next-line althar/press-at-once -- A read of GitHub, busy from the press: which are ready is only the answer's to show.
     checkUpdates: () => run(() => client.checkSkillUpdates(), setUpdates),
-    rollBack: (id) => run(() => client.rollBackSkill(id), kept),
-    remove: (id) => run(() => client.uninstallSkill(id), reread),
+    /* oxlint-disable althar/press-at-once -- Not instant yet: busy from the press, the skill changes once the runtime has it. */
+    rollBack: (id) => run(() => client.rollBackSkill({ id }), kept),
+    remove: (id) => run(() => client.uninstallSkill({ id }), reread),
+    /* oxlint-enable althar/press-at-once */
   }
 }

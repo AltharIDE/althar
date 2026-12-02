@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useState, type ComponentProps } from 'react'
+import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { FROM_231, PLAN_432, PLAN_433 } from '../../fixtures/coordinator'
@@ -15,29 +15,35 @@ import { BlockerStands, TaskEnd, WorksIn } from '../../foundations/vocabulary'
 import { TaskLaunch, type LaunchPick, type LaunchPlace, type LaunchStep } from './TaskLaunch'
 
 /** The consumer's picker for one agent of a step: the composer's own, bordered. */
-function usePicker(
-  steps: readonly LaunchStep[],
-  setSteps: (s: readonly LaunchStep[]) => void,
-  room?: ComponentProps<typeof ModelPick>['room'],
-) {
+function usePicker(steps: readonly LaunchStep[], setSteps: (s: readonly LaunchStep[]) => void) {
   const prefs = useModelPrefs()
-  const [efforts, setEfforts] = useState<Record<string, string>>({})
+  // Each seat keeps its own pick; a step with one seat names it on its row too.
+  const [efforts, setEfforts] = useState<Readonly<Record<string, string | undefined>>>({})
   return ({ step, agent, k, owner, onOpenChange, skip }: LaunchPick) => {
     const key = `${step.id}:${k}`
+    const alone = step.agents.length === 1
+    const byDefault = (alone ? step.defaultEffort : undefined) ?? effortFor(agent, prefs.efforts)
+    const set = (patch: Partial<LaunchStep>) => setSteps(steps.map((st) => (st.id === step.id ? { ...st, ...patch } : st)))
     return (
       <ModelPick
         variant="field"
         placement="below"
         owner={owner}
-        room={room}
         model={agent}
         pinned={prefs.pinned}
-        effort={efforts[key] ?? effortFor(agent, prefs.efforts)}
-        defaultEffort={effortFor(agent, prefs.efforts)}
-        onChange={(id) =>
-          setSteps(steps.map((st) => (st.id === step.id ? { ...st, agents: st.agents.map((a, i) => (i === k ? model(id) : a)) } : st)))
-        }
-        onEffort={(level) => setEfforts({ ...efforts, [key]: level })}
+        effort={efforts[key] ?? (alone ? step.effort : undefined) ?? byDefault}
+        defaultEffort={byDefault}
+        onChange={(id) => {
+          setEfforts((was) => ({ ...was, [key]: undefined }))
+          set({
+            agents: step.agents.map((a, i) => (i === k ? model(id) : a)),
+            ...(alone ? { effort: null, defaultEffort: effortFor(model(id), prefs.efforts) } : {}),
+          })
+        }}
+        onEffort={(level) => {
+          setEfforts((was) => ({ ...was, [key]: level }))
+          if (alone) set({ effort: level })
+        }}
         onOpenChange={onOpenChange}
         /* a step with several agents can go down to one; one that can be skipped is skipped from here, as the app does */
         onRemove={
@@ -55,11 +61,10 @@ function Launch({
   plan = PLAN_432,
   wait,
   onStart = () => {},
-  room,
   ...rest
-}: Partial<Parameters<typeof TaskLaunch>[0]> & { plan?: LaunchStep[]; room?: ComponentProps<typeof ModelPick>['room'] }) {
+}: Partial<Parameters<typeof TaskLaunch>[0]> & { plan?: LaunchStep[] }) {
   const [steps, setSteps] = useState<readonly LaunchStep[]>(plan)
-  const picker = usePicker(steps, setSteps, room)
+  const picker = usePicker(steps, setSteps)
   return (
     <TaskLaunch
       task="432"
@@ -117,7 +122,7 @@ export const PicksAnotherPreset: Story = {
 export const APrototype: Story = {
   render: () => (
     <Launch
-      plan={[{ id: 'implement', label: 'Implement', agents: [OPUS], fixed: 'the lead' }]}
+      plan={[{ id: 'implement', label: 'Implement', agents: [OPUS], fixed: 'the lead', defaultEffort: 'High' }]}
       preset="Prototype"
       presets={PRESETS}
       hideEnd
@@ -159,6 +164,21 @@ export const Held: Story = {
   },
 }
 
+/** When the work is done, four endings: a draft PR, a PR for review, the branch pushed, or kept on this Mac with nothing pushed. */
+export const ChoosingAnEnding: Story = {
+  render: () => <Launch defaultHeld />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const page = within(document.body)
+    await userEvent.click(c.getByRole('button', { name: /When the work is done/ }))
+    await expect(await page.findAllByRole('menuitemradio')).toHaveLength(4)
+    await expect(page.getByRole('menuitemradio', { name: /Keep it on this Mac/ })).toBeInTheDocument()
+  },
+}
+
+/** Kept on this Mac: nothing goes up when it is done; the person pushes it, or opens a PR, from the task when they want. */
+export const KeptOnThisMac: Story = { render: () => <Launch defaultHeld defaultEnd={TaskEnd.KeepHere} /> }
+
 const PLACES: readonly LaunchPlace[] = [
   { value: 'home', label: 'This Mac', kind: 'home' },
   { value: 'auto', label: 'Any free worker', kind: 'any' },
@@ -194,6 +214,51 @@ export const WorkersOpen: Story = {
   },
 }
 
+const CHECKED: readonly LaunchPlace[] = [
+  { value: 'home', label: 'This Mac', kind: 'home' },
+  { value: 'auto', label: 'Any free worker', kind: 'any' },
+  { value: 'wrk_runner1', label: 'runner-1', kind: 'worker', hint: '12 GB free' },
+  { value: 'wrk_runner2', label: 'runner-2', kind: 'worker', hint: 'Sandbox can’t start', disabled: true },
+  { value: 'wrk_runner3', label: 'runner-3', kind: 'worker', hint: 'Claude Code signed out', disabled: true },
+]
+
+/** Workers as their own checks found them: one ready; one whose sandbox can't start, and one whose agent is signed out, greyed with why. */
+export const WorkersChecked: Story = {
+  render: function Render() {
+    const [place, choose] = useState('home')
+    return (
+      <Launch
+        held
+        estimate={undefined}
+        worksIn={WorksIn.Worktree}
+        runsOn={{ value: place, places: CHECKED, onChange: choose, note: 'The setup and lead run on the worker, the review on This Mac.' }}
+      />
+    )
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Runs on: This Mac' }))
+    await expect(await within(document.body).findByRole('menuitemradio', { name: 'runner-2' })).toHaveAttribute('aria-disabled', 'true')
+  },
+}
+
+/** Set to run on a worker whose agent doesn't offer the lead's model: Start waits until the picker has one it does. */
+export const ModelNotOnTheWorker: Story = {
+  render: () => (
+    <Launch
+      held
+      estimate={undefined}
+      worksIn={WorksIn.Worktree}
+      runsOn={{
+        value: 'wrk_runner1',
+        places: CHECKED,
+        onChange: fn(),
+        problem: 'runner-1 doesn’t offer Claude Opus 5. Pick a model it has.',
+      }}
+      startDisabled
+    />
+  ),
+}
+
 /** Set to run on any free worker. */
 export const OnAnyFreeWorker: Story = {
   ...HeldWithWorkers,
@@ -217,7 +282,7 @@ export const WorkerTaken: Story = {
           value: place,
           places: PLACES,
           onChange: choose,
-          ...(place === 'home' ? {} : { problem: 'Linux worker 3f9a2c is at work on another task.' }),
+          ...(place === 'home' ? {} : { problem: 'Linux worker 3f9a2c has no room for another task now.' }),
         }}
         startDisabled={place !== 'home'}
       />
@@ -230,6 +295,31 @@ export const WorkerTaken: Story = {
     await expect(c.getByRole('button', { name: 'Start' })).toBeEnabled()
   },
 }
+
+/** Counting down, where the home has workers: a worker chosen now is where the countdown starts it, and the clock goes on. */
+export const CountingDownWithWorkers: Story = {
+  render: function Render() {
+    const [place, choose] = useState('home')
+    return (
+      <Launch
+        wait={60}
+        startsAt={Date.now() + 60_000}
+        estimate={undefined}
+        worksIn={WorksIn.Worktree}
+        runsOn={{ value: place, places: PLACES, onChange: choose, note: 'The setup and lead run on the worker, the review on This Mac.' }}
+      />
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Runs on: This Mac' }))
+    await userEvent.click(await within(document.body).findByRole('menuitemradio', { name: 'Linux worker 3f9a2c' }))
+    await expect(c.getByRole('button', { name: 'Runs on: Linux worker 3f9a2c' })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Start now' })).toBeEnabled()
+  },
+}
+
+export const CountingDownWithWorkersDark: Story = { ...CountingDownWithWorkers, globals: { theme: 'dark' } }
 
 const started = fn()
 
@@ -283,17 +373,6 @@ export const AReview: Story = {
     await expect(reviewStarted).not.toHaveBeenCalled()
   },
 }
-
-/** The reviewer's usage stays out of its model picker. */
-const reviewerNearly = (left: number): Story => ({
-  render: () => <Launch plan={PLAN_ASKED} room={(x) => (x.runtime === CODEX.runtime ? { left, until: '18:05', account: null } : null)} />,
-  play: async ({ canvasElement }) => {
-    const said = left === 0 ? 'Out · until 18:05' : `${left}% left · until 18:05`
-    await expect(within(canvasElement).queryByText(said)).toBeNull()
-  },
-})
-export const ReviewerNearlyOut: Story = reviewerNearly(4)
-export const ReviewerOut: Story = reviewerNearly(0)
 
 const heldChanged = fn()
 const startedHeld = fn()
@@ -551,9 +630,30 @@ export const AgentOut: Story = {
 
 /** A lead and one reviewer from another maker: the plan the coordinator proposes most days. */
 const PLAN_ASKED: LaunchStep[] = [
-  { id: 'impl', label: 'Implement', agents: [OPUS], fixed: 'the lead' },
-  { id: 'review', label: 'Review', agents: [CODEX], optional: true },
+  { id: 'impl', label: 'Implement', agents: [OPUS], fixed: 'the lead', defaultEffort: 'High' },
+  { id: 'review', label: 'Review', agents: [CODEX], optional: true, defaultEffort: 'High' },
 ]
+
+/** An effort set for a step, and one nobody set, which the step runs at by default: named all the same, a little dimmer. */
+export const SetAndDefaultEffort: Story = {
+  render: () => (
+    <Launch
+      plan={[
+        { id: 'impl', label: 'Implement', agents: [OPUS], fixed: 'the lead', effort: 'Extra high', defaultEffort: 'High' },
+        { id: 'review', label: 'Review', agents: [CODEX], optional: true, defaultEffort: 'Medium' },
+      ]}
+      defaultHeld
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    // What the rows say, not the pickers lying over them, which name the effort too.
+    const row = { ignore: 'button, button *' }
+    await expect(c.getByText('Extra high', row)).toBeVisible()
+    await expect(c.getByText('Medium', row)).toHaveTextContent('Medium by default')
+  },
+}
+export const SetAndDefaultEffortDark: Story = { ...SetAndDefaultEffort, globals: { theme: 'dark' } }
 
 /** Where a plan comes from: what you asked, the coordinator's answer, and the plan under it. */
 export const InTheConversation: Story = {

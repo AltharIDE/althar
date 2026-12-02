@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { DictationPermission, DictationSettingsText } from '@althar/ui'
+import type { DictationPermission, DictationSettingsText } from '@althar/ui/setup'
 
 import { type DictationState, useServices } from '../../data/services'
 import { chooseMicrophone, type Microphone, microphoneToUse, useChosenMicrophone, useMicrophones } from '../../shared/dictation/microphones'

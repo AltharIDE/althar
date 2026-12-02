@@ -1,8 +1,10 @@
-import { type CheckoutAnswer, type CheckoutAsk, type CheckoutWait, WorksIn } from '@althar/contracts'
+import type { CheckoutAnswer, CheckoutAsk, CheckoutWait, WorksIn } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { type Crypto, Duration, Effect, Option, Queue, type Schema } from 'effect'
+import { Duration, Effect, Option, Queue, type Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { moveAttention } from './attentionRequests'
 import type { Busy } from './Busy'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
@@ -25,20 +27,13 @@ import {
   settledHolding,
   waitMove,
 } from './local'
+import { moveAttempt } from './nodeAttempts'
+import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { change, fact, timestamp } from './records'
-import {
-  type CheckoutHold,
-  type Place,
-  type PlanParameters,
-  type PlanStep,
-  type RunRow,
-  type Store,
-  type StuckInfo,
-  type TaskEnd,
-  waitingOf,
-} from './runRecords'
+import { type CheckoutHold, type Place, type RunRow, type Store, type StuckInfo, waitingOf } from './runRecords'
 import type { Sessions } from './Sessions'
 import { Setups } from './Setups'
+import { makeTaskPlaces, placesWaiting } from './taskPlaces'
 import { summarize } from './words'
 
 interface RunCheckoutsDependencies {
@@ -66,7 +61,7 @@ interface RunCheckoutsDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly waitForPlace: (
     run: Pick<RunRow, 'projectId'>,
@@ -79,6 +74,8 @@ interface RunCheckoutsDependencies {
 export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
   Effect.gen(function* () {
     const { busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace } = dependencies
+    // Moving a task between the home and its workers (taskPlaces.ts): one that waits is tried again with the moves below.
+    const places = makeTaskPlaces({ sessions })
 
     /* ---- Local tasks (ADR-091): a plan's first step takes its checkouts, or waits for them ---- */
 
@@ -101,10 +98,10 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
     /** Holds a first step for its checkout, with what it waits for: inside the caller's transaction. */
     const holdForCheckout = (run: RunRow, attemptId: string, hold: CheckoutHold) =>
       Effect.gen(function* () {
-        const revision = yield* change('node_attempts', attemptId, {
-          state: 'held',
-          holdReason: 'checkout',
-          output: JSON.stringify(hold),
+        const revision = yield* moveAttempt(attemptId, {
+          to: 'held',
+          set: { holdReason: 'checkout', output: JSON.stringify(hold) },
+          by: 'runCheckouts.holdForCheckout',
         })
         yield* fact({
           projectId: run.projectId,
@@ -267,7 +264,20 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         yield* moving(one.taskId, one.movingTo, one.change, instance.systemId).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not move a task between a worktree and its checkout', cause)),
         )
-      return held.length > 0 || moves.length > 0 || (yield* checkoutsHeld)
+      // And moves between the home and its workers that wait for the lead's turn to end.
+      const placing = yield* placesWaiting
+      for (const one of placing)
+        yield* places
+          .place({
+            taskId: one.taskId,
+            to: one.movingTo.to,
+            ...(one.movingTo.lead === undefined ? {} : { lead: one.movingTo.lead }),
+            ...(one.movingTo.fromLastTurn === true ? { fromLastTurn: true } : {}),
+            retry: true,
+            actorId: instance.systemId,
+          })
+          .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not move a task between the home and a worker', cause)))
+      return held.length > 0 || moves.length > 0 || placing.length > 0 || (yield* checkoutsHeld)
     })
 
     const workToward = (input: {
@@ -378,10 +388,10 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
             // Only what fits what was asked: waiting is for changes not committed, the branch's two answers for a branch.
             const fits = answer === 'worktree' || (answer === 'wait' ? ask.holdup === 'changes' : ask.holdup === 'branch')
             if (!fits) return yield* new NothingToWaitFor({ attentionId: input.attentionId })
-            const revision = yield* change('attention_requests', input.attentionId, {
-              state: 'answered',
-              answeredAt: yield* timestamp,
-              payload: JSON.stringify({ ...ask, answer }),
+            const revision = yield* moveAttention(input.attentionId, {
+              to: 'answered',
+              set: { answeredAt: yield* timestamp, payload: JSON.stringify({ ...ask, answer }) },
+              by: 'runCheckouts.answerCheckout',
             })
             yield* fact({
               projectId: row.projectId,
@@ -410,5 +420,15 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         yield* Queue.offer(checkoutWakes, undefined)
       })
 
-    return { answerCheckout, checkoutWakes, checkoutsEvery, lookAtCheckouts, moving, placeFirst, workToward, worksInOf }
+    return {
+      answerCheckout,
+      checkoutWakes,
+      checkoutsEvery,
+      lookAtCheckouts,
+      moving,
+      place: places.place,
+      placeFirst,
+      workToward,
+      worksInOf,
+    }
   })

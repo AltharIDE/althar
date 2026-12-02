@@ -1,4 +1,4 @@
-import { Brand, Decision, PermissionScope } from '@althar/ui'
+import { Brand, Decision, PermissionScope } from '@althar/ui/foundations'
 import { describe, expect, it } from 'vitest'
 
 import { permissionOf, replyOf, ruleWordsOf, waitedFor, waitedWords } from '../src/renderer/shared/permissions'

@@ -3,6 +3,7 @@ import { Database } from '@althar/persistence-sqlite'
 import { Cause, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { matchOf, phaseRead, phasesNow } from './Search'
 
 const sources = {
@@ -86,17 +87,22 @@ export const updateFinder = Effect.fn('Finder.index')(function* () {
 export const finderIndex = Layer.effectDiscard(
   Effect.gen(function* () {
     const services = yield* Effect.context<SqlClient.SqlClient | Database.ReadLane>()
-    yield* Effect.forkScoped(
-      Effect.forever(
-        Effect.gen(function* () {
-          const more = yield* updateFinder().pipe(
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.as(Effect.logWarning('Could not update search', cause), false),
-            ),
-          )
-          yield* Effect.sleep(more ? '20 millis' : '300 millis')
-        }),
-      ).pipe(Effect.provideContext(services), Effect.delay('300 millis')),
+    yield* (yield* Background).run('Finder.index', (loop) =>
+      Effect.andThen(
+        loop.sleep('300 millis'),
+        Effect.forever(
+          Effect.gen(function* () {
+            const more = yield* loop.round(
+              updateFinder().pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.as(Effect.logWarning('Could not update search', cause), false),
+                ),
+              ),
+            )
+            yield* loop.sleep(more ? '20 millis' : '300 millis')
+          }),
+        ).pipe(Effect.provideContext(services)),
+      ),
     )
   }),
 )

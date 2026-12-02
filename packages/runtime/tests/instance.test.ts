@@ -146,6 +146,11 @@ describe('the runtime instance', () => {
         yield* sql`INSERT INTO permission_requests ${sql.insert({ id: request, projectId: one.project.projectId, providerSessionId: sessions[0], toolCallId: 'call-1', toolKind: 'execute', title: 'make deploy', actionDigest: 'x', state: 'open', receivedAt: at })}`
         const attention = yield* newId(Ids.attentionRequest)
         yield* sql`INSERT INTO attention_requests ${sql.insert({ id: attention, projectId: one.project.projectId, permissionRequestId: request, kind: 'permission', state: 'open', createdAt: at })}`
+        // One its lead went on without, waiting for the person: nothing is left to answer it for either.
+        const asideRequest = yield* newId(Ids.permissionRequest)
+        yield* sql`INSERT INTO permission_requests ${sql.insert({ id: asideRequest, projectId: two.project.projectId, providerSessionId: sessions[1], toolCallId: 'call-2', toolKind: 'execute', title: 'git status', actionDigest: 'y', state: 'open', receivedAt: at })}`
+        const aside = yield* newId(Ids.attentionRequest)
+        yield* sql`INSERT INTO attention_requests ${sql.insert({ id: aside, projectId: two.project.projectId, permissionRequestId: asideRequest, kind: 'permission', payload: '{"setAside":true}', state: 'open', createdAt: at })}`
         return {
           crashed,
           sessions,
@@ -153,6 +158,8 @@ describe('the runtime instance', () => {
           turns,
           request,
           attention,
+          asideRequest,
+          aside,
           workspaces: [tasks[2]?.task.workspaceId ?? '', tasks[3]?.task.workspaceId ?? ''],
         }
       }).pipe(Effect.provide(runtime(file)))
@@ -176,6 +183,8 @@ describe('the runtime instance', () => {
           turns: [yield* state('turn_deliveries', seeded.turns.delivered), yield* state('turn_deliveries', seeded.turns.pending)],
           request: yield* state('permission_requests', seeded.request),
           attention: yield* state('attention_requests', seeded.attention),
+          asideRequest: yield* state('permission_requests', seeded.asideRequest),
+          aside: yield* state('attention_requests', seeded.aside),
         }
       }).pipe(Effect.provide(runtime(file)))
 
@@ -193,6 +202,8 @@ describe('the runtime instance', () => {
         turns: ['interruption_uncertain', 'failed'],
         request: 'cancelled',
         attention: 'withdrawn',
+        asideRequest: 'cancelled',
+        aside: 'withdrawn',
       })
       yield* Effect.sleep('100 millis')
       assert.isFalse(alive(sleeper.pid))

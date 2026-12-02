@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Brand } from '../src/foundations/brands/brands'
 import { ProjectInk } from '../src/foundations/ProjectMark/drawing'
-import { HomeWelcome, type HomeWelcomeProps, type WelcomeNeed } from '../src/screens/HomeWelcome/HomeWelcome'
+import { HomeWelcome, type HomeWelcomeProps, UpdateHome, type WelcomeNeed } from '../src/screens/HomeWelcome/HomeWelcome'
 
 /* runner-1's welcome, as a window on it shows it while it has no projects. */
 
@@ -155,24 +155,73 @@ describe('a home’s welcome, every time after', () => {
     expect(screen.getByRole('button', { name: 'A folder on runner-1', description: 'Couldn’t look on runner-1 just now' })).not.toBeNull()
   })
 
-  it('says under the update command where it can’t be sure that’s how the home was installed', () => {
-    welcome({ toured: true, update: { command: 'sh launcher update --apply --wait', installed: 'unknown' } })
+  it('folds the update command away under it, saying where it can’t be sure that’s how the home was installed', () => {
+    const at = welcome({ toured: true, update: { command: 'sh launcher update --apply --wait', installed: 'unknown' } })
+    expect(screen.queryByRole('button', { name: 'Copy the update command' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'How to update it' }))
     expect(screen.getByText(/That’s for a home Althar installed. If you set runner-1 up another way, update it that way/)).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the update command' }))
+    expect(at.onCopy).toHaveBeenCalledWith('sh launcher update --apply --wait')
     cleanup()
     welcome({ toured: true, update: { command: "sh '/opt/althar/launcher' update --apply --wait", installed: 'custom' } })
+    fireEvent.click(screen.getByRole('button', { name: 'How to update it' }))
     expect(screen.getByText(/If it runs runner-1 from a source checkout, pull and rebuild there instead/)).not.toBeNull()
-    cleanup()
-    welcome({ toured: true, update: { command: 'sh launcher update --apply --wait', installed: 'known' } })
-    expect(screen.queryByText(/That’s/)).toBeNull()
   })
 
-  it('asks an older home to update, with its command to copy, in place of the ways in and the tour', () => {
-    const at = welcome({ toured: false, update: { command: 'sh launcher update --apply --wait' } })
+  it('asks an older home the window can’t update to be updated there, with Check again, in place of the ways in and the tour', () => {
+    const onCheckAgain = vi.fn()
+    welcome({ toured: false, update: { command: 'sh launcher update --apply --wait' }, onCheckAgain })
     expect(screen.getByRole('heading', { name: 'Welcome to runner-1' })).not.toBeNull()
     expect(screen.queryByRole('list', { name: 'Ways in' })).toBeNull()
     expect(screen.getByText(/runner-1 runs an older Althar/)).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy the update command' }))
-    expect(at.onCopy).toHaveBeenCalledWith('sh launcher update --apply --wait')
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(onCheckAgain).toHaveBeenCalledOnce()
+  })
+
+  it('updates an older home the window reaches in one press, then says where it’s got to, or why it stopped', () => {
+    const onUpdate = vi.fn()
+    const offer = (run: NonNullable<HomeWelcomeProps['update']>['run']) => ({
+      toured: true,
+      update: { command: 'sh launcher update --apply --wait', installed: 'known' as const, run },
+      onUpdate,
+    })
+    welcome(offer({ state: 'idle' }))
+    // Only the press: nothing to copy, and nothing else the home has until it can take a project.
+    expect(screen.queryByRole('button', { name: /yourself/ })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'On runner-1' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Update runner-1' }))
+    expect(onUpdate).toHaveBeenCalledOnce()
+    cleanup()
+    welcome(offer({ state: 'running', step: 'restarting' }))
+    expect(screen.getByText('Updating runner-1')).not.toBeNull()
+    expect(screen.getByText('Restarting runner-1')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Update runner-1' })).toBeNull()
+    cleanup()
+    welcome(offer({ state: 'failed', problem: 'SSH couldn’t sign in to runner-1.' }))
+    expect(screen.getByText('SSH couldn’t sign in to runner-1.')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(onUpdate).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('button', { name: 'Update it on runner-1 yourself' })).not.toBeNull()
+  })
+
+  it('asks before an update that stops tasks running on the home', () => {
+    const onUpdate = vi.fn()
+    welcome({ toured: true, update: { command: 'sh launcher update', installed: 'known', run: { state: 'idle', busy: 1 } }, onUpdate })
+    expect(screen.getByText('1 task is running on runner-1. They stop while it restarts.')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Update runner-1' }))
+    expect(screen.getByText('Stop the running task?')).not.toBeNull()
+    expect(onUpdate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Update anyway' }))
+    expect(onUpdate).toHaveBeenCalledOnce()
+  })
+
+  it('offers Reconnect beside Try again where the window’s connection dropped on the way', () => {
+    const onCheckAgain = vi.fn()
+    const run = { state: 'failed' as const, problem: 'The new host did not become ready.', offline: true }
+    welcome({ toured: true, update: { command: 'sh launcher update', installed: 'known', run }, onCheckAgain })
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(onCheckAgain).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Try again' })).not.toBeNull()
   })
 
   it('shows what the home has along its foot, with what one that isn’t ready takes', () => {
@@ -181,6 +230,46 @@ describe('a home’s welcome, every time after', () => {
     expect(within(strip).getByText('Signed out')).not.toBeNull()
     fireEvent.click(within(strip).getByRole('button', { name: 'Copy Codex’s sign-in command' }))
     expect(at.onCopy).toHaveBeenCalledWith('codex login --device-auth')
+  })
+
+  it('signs an agent signed out on the home in from here, where it can', () => {
+    const onSignIn = vi.fn()
+    welcome({ toured: true, onSignIn })
+    const strip = screen.getByRole('list', { name: 'On runner-1' })
+    expect(within(strip).queryByRole('button', { name: /Copy/ })).toBeNull()
+    fireEvent.click(within(strip).getByRole('button', { name: 'Sign Codex in on runner-1' }))
+    expect(onSignIn).toHaveBeenCalledWith('codex')
+  })
+
+  it('connects a code host it has none of from here, where it can, and offers none where it can’t', () => {
+    const github: WelcomeNeed = { id: 'github', name: 'GitHub', brand: Brand.GitHub, state: 'connect' }
+    const onConnect = vi.fn()
+    welcome({ toured: true, needs: [...NEEDS, github], onConnect })
+    const strip = screen.getByRole('list', { name: 'On runner-1' })
+    expect(within(strip).getByText('Not connected')).not.toBeNull()
+    fireEvent.click(within(strip).getByRole('button', { name: 'Connect GitHub on runner-1' }))
+    expect(onConnect).toHaveBeenCalledWith('github')
+    cleanup()
+    welcome({ toured: true, needs: [...NEEDS, github] })
+    expect(within(screen.getByRole('list', { name: 'On runner-1' })).queryByText('GitHub')).toBeNull()
+  })
+
+  it('has a door for this computer’s projects whose code is on a host, and none where there are none', () => {
+    const at = welcome({ toured: true, here: [{ id: 'proj_site', ink: ProjectInk.Teal }] })
+    const doors = screen.getByRole('list', { name: 'Ways in' })
+    fireEvent.click(within(doors).getByRole('button', { name: /^From / }))
+    expect(at.onDoor).toHaveBeenCalledWith('here', expect.anything())
+    cleanup()
+    welcome({ toured: true })
+    expect(within(screen.getByRole('list', { name: 'Ways in' })).queryByRole('button', { name: /^From / })).toBeNull()
+  })
+
+  it('offers a home that makes projects, older than setting it up from here, its update under what it has, beside its ways in', () => {
+    const at = welcome({ toured: true, behind: { command: 'launcher update --apply --wait', run: { state: 'idle' } }, onUpdate: vi.fn() })
+    expect(screen.getByText('Update runner-1 to sign its agents in and connect GitHub or GitLab from here.')).not.toBeNull()
+    expect(screen.getByRole('list', { name: 'Ways in' })).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Update runner-1' }))
+    expect(at.onUpdate).toHaveBeenCalledOnce()
   })
 
   it('takes a repository’s address pasted anywhere but a field', () => {
@@ -198,5 +287,41 @@ describe('a home’s welcome, every time after', () => {
     expect(pasted(field, 'https://github.com/acme/api').defaultPrevented).toBe(false)
     expect(at.onPaste).toHaveBeenCalledOnce()
     field.remove()
+  })
+})
+
+describe('an older home’s update, as a strip in Settings', () => {
+  it('lies flat as a strip, says what the update brings, and checks again quietly where no release has it yet', () => {
+    const onCheckAgain = vi.fn()
+    render(
+      <UpdateHome
+        layout="strip"
+        name="runner-1"
+        update={{ command: 'launcher update', release: 'unreleased' }}
+        onCheckAgain={onCheckAgain}
+        copied={false}
+        onCopy={vi.fn()}
+        text={{ unreleased: { arrival: () => '', title: 'Signing in from here comes with its next update', line: () => 'Not yet.' } }}
+      />,
+    )
+    const strip = screen.getByRole('region', { name: 'Updating runner-1' })
+    expect(strip.dataset.layout).toBe('strip')
+    expect(within(strip).getByText('Signing in from here comes with its next update')).toBeTruthy()
+    fireEvent.click(within(strip).getByRole('button', { name: 'Check again' }))
+    expect(onCheckAgain).toHaveBeenCalled()
+    cleanup()
+    const onUpdate = vi.fn()
+    render(
+      <UpdateHome
+        layout="strip"
+        name="runner-1"
+        update={{ command: 'launcher update', run: { state: 'idle' } }}
+        onUpdate={onUpdate}
+        copied={false}
+        onCopy={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Update runner-1' }))
+    expect(onUpdate).toHaveBeenCalled()
   })
 })

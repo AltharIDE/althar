@@ -150,7 +150,7 @@ describe('what screens read from git', () => {
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'notes.md'])
       // And again as the call goes on.
       writeFileSync(join(worktree, 'more.md'), 'more\n')
-      yield* updateItem(place.projectId, id, { ...call, status: 'completed' })
+      yield* updateItem(place.projectId, id, 'tool_call', { ...call, status: 'completed' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'more.md', 'notes.md'])
     }).pipe(Effect.provide(withQueries())),
   )
@@ -165,13 +165,13 @@ describe('what screens read from git', () => {
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt'])
       // What it writes as it goes on waits for it to end: its progress moves its item with every line, and git isn't asked each time.
       writeFileSync(join(worktree, 'report.md'), 'report\n')
-      yield* updateItem(place.projectId, id, { ...call, title: 'Run the tests, 3 of 9', status: 'in_progress' })
+      yield* updateItem(place.projectId, id, 'tool_call', { ...call, title: 'Run the tests, 3 of 9', status: 'in_progress' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt'])
       // Another call starts: what was written shows. And one that ends after a later one began is read as it ends.
       yield* addItem(place, 'tool_call', { ...call, status: 'in_progress' }, { toolCallId: 'run-more' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'report.md'])
       writeFileSync(join(worktree, 'notes.md'), 'notes\n')
-      yield* updateItem(place.projectId, id, { ...call, status: 'completed' })
+      yield* updateItem(place.projectId, id, 'tool_call', { ...call, status: 'completed' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'notes.md', 'report.md'])
     }).pipe(Effect.provide(withQueries())),
   )
@@ -189,7 +189,7 @@ describe('what screens read from git', () => {
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt'])
       writeFileSync(join(worktree, 'router.ts'), 'export {}\n')
       // The old call ends: what it wrote shows, though no newer call moved.
-      yield* updateItem(place.projectId, id, { ...edit, status: 'completed' })
+      yield* updateItem(place.projectId, id, 'tool_call', { ...edit, status: 'completed' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'router.ts'])
     }).pipe(Effect.provide(withQueries())),
   )
@@ -207,9 +207,12 @@ describe('what screens read from git', () => {
       assert.strictEqual((yield* queries.thread(threadId)).task.commits, 1)
 
       // Where git can't tell, as with the repository's folder gone, it isn't merged, and that isn't kept for when it can.
-      // Hide the location before merging so a background read cannot observe the merge through the old location.
+      // The folder is hidden behind the store's back, which no kept card hears of: a card being worked out as it is hidden, as
+      // the watcher works one out once its task moves, may have read where the folder was and would read the merge through it.
+      // Read once it is hidden, the card waits for that one to end, so every read that sees the merge sees the folder gone.
       const sql = yield* SqlClient.SqlClient
       yield* sql`UPDATE repository_locations SET path = ${join(root, 'gone')}`
+      yield* card
       git(root, 'merge', '-q', '--ff-only', head)
       assert.deepStrictEqual(
         (yield* card)?.here.map((one) => one.head),

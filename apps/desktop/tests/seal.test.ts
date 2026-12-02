@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { sealUrl as runtimeSealUrl, type ReviewRecord } from '@althar/runtime/pullRequestReview'
-import { SEAL_STYLES, sealOf, sealSvg } from '@althar/ui'
+import { SEAL_STYLES, sealOf, sealSvg } from '@althar/ui/seal'
 
 /*
  * The review seal's address is written by the runtime, as a pull request

@@ -6,7 +6,7 @@ import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Artifacts } from '../src/Artifacts'
-import { evidenceGallery, galleryEditProblem } from '../src/evidenceGallery'
+import { evidenceGallery, galleryEditProblem, reportsAndGallery } from '../src/evidenceGallery'
 import { Queries } from '../src/Queries'
 import { addItem } from '../src/threads'
 import type { ToolAccess } from '../src/ToolServer'
@@ -146,6 +146,74 @@ describe('the durable visual collection', () => {
         count: number
       }>`SELECT count(*) AS count FROM thread_items WHERE thread_id = ${made.threadId} AND kind = 'step_result'`
       assert.strictEqual(row?.count, 2)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+})
+
+describe('a thread’s reports and its collection, read one after the other', () => {
+  /** A task with a report whose screenshot is kept, its collection read once; how its reports are read, and its place. */
+  const reported = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const { project, task: made } = yield* task('Show the panel')
+    const place = { projectId: project.projectId as ProjectId, threadId: made.threadId }
+    yield* addItem(place, 'step_result', { step: 'implement', gallery: { mode: 'patch' }, evidence: shots(['Panel']) })
+    yield* evidenceGallery(made.threadId)
+    const reports = sql<{ id: string; sequence: number }>`
+      SELECT id, sequence FROM thread_items WHERE thread_id = ${made.threadId} AND kind = 'step_result' AND undone_at IS NULL
+      ORDER BY sequence`
+    return { threadId: made.threadId, place, reports }
+  })
+
+  /** `reports`, with `between` done once before the first read of them: as if it landed after the collection was read. */
+  const after = <A, E, R>(between: Effect.Effect<unknown, E, R>, reports: Effect.Effect<A, E, R>) => {
+    let done = false
+    return Effect.andThen(
+      Effect.suspend(() =>
+        done
+          ? Effect.void
+          : Effect.andThen(
+              between,
+              Effect.sync(() => (done = true)),
+            ),
+      ),
+      reports,
+    )
+  }
+
+  it.live('are read again together where a report came between them', () =>
+    Effect.gen(function* () {
+      const { threadId, place, reports } = yield* reported
+      const read = yield* reportsAndGallery(
+        threadId,
+        after(addItem(place, 'step_result', { step: 'settle', gallery: { mode: 'patch' }, evidence: shots(['Hover']) }), reports),
+      )
+      assert.strictEqual(read.gallery.revision, read.reports.at(-1)?.sequence)
+      assert.deepStrictEqual(
+        read.gallery.shots.map((shot) => shot.key),
+        ['Panel', 'Hover'],
+      )
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+
+  it.live('are read again together where a report was undone between them, and show nothing of it', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { threadId, place, reports } = yield* reported
+      const later = yield* addItem(place, 'step_result', { step: 'settle', gallery: { mode: 'patch' }, evidence: shots(['Hover']) })
+      yield* evidenceGallery(threadId)
+      // Undone as a turn is (turnUndo.ts): the report marked undone, and the checkpoint made from it dropped.
+      const undo = sql.withTransaction(
+        Effect.andThen(
+          sql`UPDATE thread_items SET undone_at = '2026-11-30T09:00:00.000Z' WHERE id = ${later}`,
+          sql`DELETE FROM evidence_galleries WHERE thread_id = ${threadId}`,
+        ),
+      )
+      const read = yield* reportsAndGallery(threadId, after(undo, reports))
+      assert.strictEqual(read.gallery.revision, read.reports.at(-1)?.sequence)
+      assert.deepStrictEqual(
+        read.gallery.shots.map((shot) => shot.key),
+        ['Panel'],
+      )
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
   )
 })

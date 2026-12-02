@@ -10,7 +10,7 @@ import { SqlClient } from 'effect/sql'
 import { Projects } from '../src/Projects'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
-import { controlGoal, readGoal } from '../src/threadGoals'
+import { controlGoal, goalLine, readGoal } from '../src/threadGoals'
 import { callTool, repository, runtime, turns, until } from './support'
 
 const newTask = (scratch = false) =>
@@ -30,7 +30,7 @@ const newTask = (scratch = false) =>
 
 const objective = 'Verify the migration [lead:slowly]'
 const lead = { agentId: 'codex' }
-const setGoal = (threadId: string) => controlGoal(threadId, { action: 'set', objective }, lead)
+const setGoal = (threadId: string) => controlGoal(threadId, { action: 'set', objective }, 'window', lead)
 
 const liveGoal = (threadId: string, except: string | null = null) =>
   Effect.gen(function* () {
@@ -46,6 +46,35 @@ const liveGoal = (threadId: string, except: string | null = null) =>
   })
 
 describe('thread goals', () => {
+  it.live('keeps a goal as the socket’s once a socket changes it in any way, and as it was after the person’s pause or resume', () =>
+    Effect.gen(function* () {
+      const { threadId } = yield* newTask()
+      const sql = yield* SqlClient.SqlClient
+      const setBy = Effect.map(
+        sql<{ setBy: string | null }>`SELECT set_by FROM thread_goals WHERE thread_id = ${threadId}`,
+        ([row]) => row?.setBy,
+      )
+      yield* controlGoal(threadId, { action: 'set', objective: 'Verify the migration' }, 'window')
+      assert.strictEqual(yield* setBy, 'window')
+      // The person's own pause and resume leave it theirs.
+      yield* controlGoal(threadId, { action: 'pause' }, 'window')
+      yield* controlGoal(threadId, { action: 'resume' }, 'window')
+      assert.strictEqual(yield* setBy, 'window')
+      // A goal the person paused that a socket resumes goes on as the socket's, never as theirs, and stays so.
+      yield* controlGoal(threadId, { action: 'pause' }, 'window')
+      yield* controlGoal(threadId, { action: 'resume' }, 'socket')
+      assert.strictEqual(yield* setBy, 'socket')
+      yield* controlGoal(threadId, { action: 'pause' }, 'window')
+      yield* controlGoal(threadId, { action: 'resume' }, 'window')
+      assert.strictEqual(yield* setBy, 'socket')
+      // The person's own words make it theirs again; a socket's pause makes it the socket's.
+      yield* controlGoal(threadId, { action: 'edit', objective: 'Verify the migration on staging' }, 'paired_device')
+      assert.strictEqual(yield* setBy, 'paired_device')
+      yield* controlGoal(threadId, { action: 'pause' }, 'socket')
+      assert.strictEqual(yield* setBy, 'socket')
+    }).pipe(Effect.provide(runtime()), Effect.scoped),
+  )
+
   it.live('starts the next goal round on a full lead without compacting first', () => {
     const gate = holds()
     return Effect.gen(function* () {
@@ -65,7 +94,7 @@ describe('thread goals', () => {
       assert.strictEqual(round?.sessionId, first?.providerSessionId)
       assert.include(round?.prompt ?? '', objective)
       assert.strictEqual((yield* readGoal(threadId))?.rounds, 1)
-      yield* controlGoal(threadId, { action: 'pause' })
+      yield* controlGoal(threadId, { action: 'pause' }, 'window')
       gate.open('[lead:slowly]')
     }).pipe(Effect.provide(runtime(':memory:', { holds: gate })), Effect.scoped)
   })
@@ -83,7 +112,7 @@ describe('thread goals', () => {
         const turn = yield* liveGoal(threadId)
         assert.include(turn?.prompt ?? '', objective)
         assert.strictEqual((yield* readGoal(threadId))?.rounds, 1)
-        yield* controlGoal(threadId, { action: 'pause' })
+        yield* controlGoal(threadId, { action: 'pause' }, 'window')
         gate.open('[lead:slowly]')
       }).pipe(Effect.provide(runtime(database, { holds: gate })), Effect.scoped)
     })
@@ -137,7 +166,7 @@ describe('thread goals', () => {
       const sessions = yield* Sessions
       yield* sessions.start({ threadId: task.threadId, ...lead })
       const chosen = { ...lead, model: 'small' }
-      const { goal } = yield* controlGoal(task.threadId, { action: 'set', objective }, chosen)
+      const { goal } = yield* controlGoal(task.threadId, { action: 'set', objective }, 'window', chosen)
       yield* sessions.kickGoal(task.threadId, goal?.revision ?? 0, chosen)
       const live = yield* liveGoal(task.threadId)
       assert.include(live?.prompt ?? '', objective)
@@ -174,7 +203,7 @@ describe('thread goals', () => {
       const first = yield* setGoal(task.threadId)
       yield* sessions.kickGoal(task.threadId, first.goal?.revision ?? 0, lead)
       yield* Effect.promise(() => starting)
-      const newer = yield* controlGoal(task.threadId, { action: 'edit', objective: 'Verify production [lead:slowly]' })
+      const newer = yield* controlGoal(task.threadId, { action: 'edit', objective: 'Verify production [lead:slowly]' }, 'window')
       yield* sessions.kickGoal(task.threadId, newer.goal?.revision ?? 0)
       finishStartup()
 
@@ -217,7 +246,7 @@ describe('thread goals', () => {
       connections[0]?.close()
       const blocked = yield* until(readGoal(task.threadId), (goal) => goal?.status === 'blocked')
       assert.include(blocked, { rounds: 1 })
-      const resumed = yield* controlGoal(task.threadId, { action: 'resume' })
+      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, 'window')
       yield* sessions.kickGoal(task.threadId, resumed.goal?.revision ?? 0)
       const after = yield* liveGoal(task.threadId, before?.sessionId)
       assert.notStrictEqual(before?.sessionId, after?.sessionId)
@@ -240,12 +269,12 @@ describe('thread goals', () => {
       assert.strictEqual(failed?.errorClass, 'transient')
 
       service.down = undefined
-      const resumed = yield* controlGoal(task.threadId, { action: 'resume' })
+      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, 'window')
       yield* sessions.kickGoal(task.threadId, resumed.goal?.revision ?? 0)
       const live = yield* liveGoal(task.threadId)
       assert.strictEqual(live?.sessionId, failed?.providerSessionId)
       assert.include(yield* readGoal(task.threadId), { status: 'active', rounds: 2 })
-      yield* controlGoal(task.threadId, { action: 'pause' })
+      yield* controlGoal(task.threadId, { action: 'pause' }, 'window')
       gate.open('[lead:slowly]')
     }).pipe(Effect.provide(runtime(':memory:', { holds: gate, connection: () => service.down })), Effect.scoped)
   })
@@ -270,7 +299,7 @@ describe('thread goals', () => {
       assert.include(turn?.prompt ?? '', 'Prioritize the person’s latest message')
       assert.strictEqual((yield* readGoal(task.threadId))?.rounds, 0)
 
-      const updated = yield* controlGoal(task.threadId, { action: 'edit', objective: 'Verify production instead' })
+      const updated = yield* controlGoal(task.threadId, { action: 'edit', objective: 'Verify production instead' }, 'window')
       assert.isUndefined(updated.stopping)
       assert.include(
         yield* callTool(
@@ -287,7 +316,32 @@ describe('thread goals', () => {
         'no longer holds',
       )
       assert.include(yield* readGoal(task.threadId), { objective: 'Verify production instead', status: 'active', rounds: 0, detail: null })
-      yield* controlGoal(task.threadId, { action: 'pause' })
+      yield* controlGoal(task.threadId, { action: 'pause' }, 'window')
+      gate.open('[lead:slowly]')
+    }).pipe(Effect.provide(runtime(':memory:', { holds: gate })), Effect.scoped)
+  })
+
+  it.live('says the latest message is the person’s only where they sent it, and a socket’s goal as none of theirs', () => {
+    const gate = holds()
+    return Effect.gen(function* () {
+      const task = yield* newTask()
+      const sessions = yield* Sessions
+      const body = 'Check the local result first. [lead:slowly]'
+      yield* sessions.send({
+        envelope: yield* Runtime.envelope('thread.send', { body }),
+        threadId: task.threadId,
+        body,
+        sender: { kind: 'socket' },
+        disposition: 'after_current',
+      })
+      const { goal } = yield* controlGoal(task.threadId, { action: 'set', objective }, 'socket', lead)
+      yield* sessions.kickGoal(task.threadId, goal?.revision ?? 0, lead)
+      const [turn] = yield* until(turns(task.threadId), ([turn]) => turn?.state === 'delivered')
+      assert.include(turn?.prompt ?? '', 'Prioritize the latest message and keep this goal in view.')
+      assert.include(turn?.prompt ?? '', 'An Althar goal was set through the local socket')
+      assert.notInclude(turn?.prompt ?? '', 'person’s latest message')
+      assert.notInclude(turn?.prompt ?? '', 'The person set')
+      yield* controlGoal(task.threadId, { action: 'pause' }, 'window')
       gate.open('[lead:slowly]')
     }).pipe(Effect.provide(runtime(':memory:', { holds: gate })), Effect.scoped)
   })
@@ -309,7 +363,7 @@ describe('thread goals', () => {
       assert.strictEqual(pending?.state, 'pending')
       assert.strictEqual((yield* readGoal(task.threadId))?.rounds, 0)
 
-      const cleared = yield* controlGoal(task.threadId, { action: 'clear' })
+      const cleared = yield* controlGoal(task.threadId, { action: 'clear' }, 'window')
       assert.strictEqual(cleared.stopping, pending?.id)
       const turnId = pending?.id ?? ''
       assert.isNotEmpty(turnId)
@@ -326,14 +380,14 @@ describe('thread goals', () => {
       const task = yield* newTask()
       const sessions = yield* Sessions
       const state = readGoal(task.threadId)
-      const first = yield* controlGoal(task.threadId, { action: 'set', objective })
+      const first = yield* controlGoal(task.threadId, { action: 'set', objective }, 'window')
       yield* sessions.kickGoal(task.threadId, first.goal?.revision ?? 0)
       assert.include(yield* until(state, (goal) => goal?.status === 'blocked'), {
         rounds: 0,
         detail: 'Choose a lead, then resume the goal.',
       })
 
-      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, lead)
+      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, 'window', lead)
       yield* sessions.kickGoal(task.threadId, resumed.goal?.revision ?? 0, lead)
       assert.include(yield* until(state, (goal) => goal?.status === 'blocked'), {
         rounds: 0,
@@ -346,4 +400,46 @@ describe('thread goals', () => {
       Effect.scoped,
     ),
   )
+})
+
+describe('what the thread says of a goal changed', () => {
+  const goal = {
+    revision: 1,
+    objective: 'Ship it',
+    status: 'active' as const,
+    rounds: 0,
+    roundLimit: 12,
+    progress: null,
+    detail: null,
+    waiting: false,
+  }
+  it('says a goal set, replaced, changed, paused, resumed and cleared, as the person’s', () => {
+    for (const by of ['window', 'paired_device'] as const) {
+      assert.strictEqual(goalLine({ action: 'set', objective: ' Ship it ' }, null, goal, by), 'You set a goal: Ship it')
+      assert.strictEqual(goalLine({ action: 'set', objective: 'Ship it' }, goal, goal, by), 'You replaced the goal: Ship it')
+      assert.strictEqual(goalLine({ action: 'edit', objective: 'Ship it today' }, goal, null, by), 'You changed the goal: Ship it today')
+      assert.strictEqual(goalLine({ action: 'pause' }, goal, goal, by), 'You paused the goal.')
+      assert.strictEqual(goalLine({ action: 'resume' }, goal, goal, by), 'You resumed the goal.')
+      assert.strictEqual(goalLine({ action: 'clear' }, goal, null, by), 'You cleared the goal.')
+    }
+  })
+
+  it('says one a socket changed as another connection’s, which nothing here tells from an agent’s', () => {
+    const by = 'socket'
+    assert.strictEqual(
+      goalLine({ action: 'set', objective: ' Ship it ' }, null, goal, by),
+      'A goal was set from another connection: Ship it',
+    )
+    assert.strictEqual(
+      goalLine({ action: 'set', objective: 'Ship it' }, goal, goal, by),
+      'The goal was replaced from another connection: Ship it',
+    )
+    assert.strictEqual(
+      goalLine({ action: 'edit', objective: 'Ship it today' }, goal, null, by),
+      'The goal was changed from another connection: Ship it today',
+    )
+    assert.strictEqual(goalLine({ action: 'pause' }, goal, goal, by), 'The goal was paused from another connection.')
+    assert.strictEqual(goalLine({ action: 'resume' }, goal, goal, by), 'The goal was resumed from another connection.')
+    assert.strictEqual(goalLine({ action: 'clear' }, goal, null, by), 'The goal was cleared from another connection.')
+  })
 })
