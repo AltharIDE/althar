@@ -17,6 +17,13 @@
 .prompt { font: 500 14px var(--mono); color: var(--term-live); }
 .terminal code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 500 14px/1.5 var(--mono); color: var(--term-t1); scrollbar-width: none; }
 
+/* Lines to type or keep: the terminal's dark, scrolling sideways rather than wrapping, comments quieter. */
+.code { position: relative; margin: 6px 0 18px; border-radius: 12px; background: var(--term); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), var(--lift-2); }
+.code pre { margin: 0; padding: 14px 52px 14px 18px; overflow-x: auto; scrollbar-width: thin; }
+.code pre code { font: 500 13.5px/1.65 var(--mono); color: var(--term-t1); white-space: pre; }
+.copy { position: absolute; top: 8px; right: 8px; }
+.comment { color: color-mix(in srgb, var(--term-t1) 50%, transparent); }
+
 /* A card for each system, its mark on a cobalt wash. */
 .systems { list-style: none; margin: 8px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .systems a { display: grid; gap: 2px; height: 100%; box-sizing: border-box; padding: 16px 16px 14px; border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), var(--lift-card); text-decoration: none; transition: box-shadow var(--fast) var(--ease); }
@@ -76,7 +83,7 @@
   .table thead { display: none; }
   .table, .table tbody, .table tr, .table th, .table td { display: block; width: auto; }
   .table tr { padding: 12px 0; border-bottom: 1px solid var(--line-2); }
-  .table tbody th, .table td { padding: 0; border: 0; }
+  .table tbody th, .table td { width: auto; padding: 0; border: 0; }
   .table td { margin-top: 6px; }
   .table td::before { content: attr(data-head); display: block; font-size: 12.5px; font-weight: 600; color: var(--t-3); }
 }

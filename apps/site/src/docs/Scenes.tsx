@@ -269,7 +269,7 @@ const TRIP: { places: readonly Place[]; wires: readonly Wire[]; marks: readonly 
 
 const STEPS = [
   'The home sends the task’s code to a worker, as a git bundle.',
-  'The lead works there, and its work comes back every few seconds.',
+  'The lead works there, and its work comes back every 15 seconds and before each turn ends.',
   'Another maker’s model reviews it, on the home.',
   'The home pushes it and opens the pull request.',
 ] as const

@@ -52,6 +52,18 @@ function OnScreen({ text }: { text: string }) {
   )
 }
 
+/** A line of a command, its trailing comment, after `  #`, quieter than the command. */
+function comment(line: string) {
+  const at = line.indexOf('   #')
+  if (at === -1) return line
+  return (
+    <>
+      {line.slice(0, at)}
+      <span className={s.comment}>{line.slice(at)}</span>
+    </>
+  )
+}
+
 export function Inline({ text }: { text: string }) {
   return (
     <>
@@ -150,6 +162,24 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
               </span>
               <code>{block.terminal}</code>
               <CopyButton value={block.terminal} ghost tone="onDark" />
+            </div>
+          )
+        if ('code' in block)
+          return (
+            <div key={i} className={s.code}>
+              <pre>
+                <code>
+                  {block.code.split('\n').map((line, n) => (
+                    <span key={n} className={line.trimStart().startsWith('#') ? s.comment : undefined}>
+                      {comment(line)}
+                      {'\n'}
+                    </span>
+                  ))}
+                </code>
+              </pre>
+              <span className={s.copy}>
+                <CopyButton value={block.code} ghost tone="onDark" />
+              </span>
             </div>
           )
         if ('steps' in block)
