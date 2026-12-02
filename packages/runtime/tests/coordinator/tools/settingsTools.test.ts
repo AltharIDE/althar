@@ -118,7 +118,8 @@ const CHANGES_NAMED_AS_READS: ReadonlySet<string> = new Set(['checkAcpConnection
 const screensChanges = () => {
   const renderer = join(__dirname, '../../../../../apps/desktop/src/renderer')
   const own = ['features/settings', 'features/projectSettings'].flatMap((folder) =>
-    readdirSync(join(renderer, folder))
+    // Each feature's folders too, read whole: its screens sit in folders by what they are for.
+    readdirSync(join(renderer, folder), { encoding: 'utf8', recursive: true })
       .filter((name) => /\.tsx?$/.test(name))
       .map((name) => join(renderer, folder, name)),
   )
@@ -165,7 +166,7 @@ describe('settings, for the coordinator and leads', () => {
         const found = new RegExp(`export const ${name}[^=]*=\\s*([A-Z_]+|\\[[^\\]]*\\])`).exec(source)?.[1] ?? ''
         return found
       }
-      assert.strictEqual(listed('settings/sections.ts', 'SECTIONS'), 'SETTINGS_SECTIONS')
+      assert.strictEqual(listed('settings/setting/sections.ts', 'SECTIONS'), 'SETTINGS_SECTIONS')
       assert.strictEqual(listed('projectSettings/sections.ts', 'PROJECT_SECTIONS'), 'PROJECT_SETTINGS_SECTIONS')
       for (const id of SETTINGS_SECTIONS) assert.include(all, `\nalthar/${id} — `, `read_settings doesn't cover althar/${id}`)
       for (const id of PROJECT_SETTINGS_SECTIONS) assert.include(all, `project/${id} — `, `read_settings doesn't cover project/${id}`)
