@@ -419,6 +419,35 @@ export const WaitingForAFreeAgent: Story = {
   },
 }
 
+/** Held back for This Mac's memory: Runs on offers its workers, where a pick starts it at once. */
+export const HeldBackWithWorkers: Story = {
+  render: function Render() {
+    const [place, choose] = useState('home')
+    return (
+      <Launch
+        queued="Held back until memory frees up"
+        estimate={undefined}
+        worksIn={WorksIn.Worktree}
+        runsOn={{ value: place, places: PLACES, onChange: choose, note: 'The setup and lead run on the worker, the review on This Mac.' }}
+      />
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('status')).toHaveTextContent('Held back until memory frees up')
+    await expect(c.getByRole('button', { name: 'Runs on: This Mac' })).toBeInTheDocument()
+  },
+}
+
+/** Its menu open: the workers that can take it now, to pick. */
+export const HeldBackWorkersOpen: Story = {
+  ...HeldBackWithWorkers,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Runs on: This Mac' }))
+    await expect(await within(document.body).findByRole('menuitemradio', { name: 'Linux worker 3f9a2c' })).toBeInTheDocument()
+  },
+}
+
 const heldQueued = fn()
 
 /** A queued plan held where the plan is kept: Hold says so, and the card shows held, with Start. */
