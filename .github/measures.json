@@ -18,7 +18,7 @@
     },
     "runtime-json-extract": {
       "what": "json_extract in packages/runtime/src, in any case: a read of a JSON column's inside, which no index or schema checks. Counted in code and comments alike.",
-      "baseline": 320
+      "baseline": 319
     },
     "runtime-code-host-names": {
       "what": "Comparisons of a code host's product name in packages/runtime/src: 'github', 'gitlab' or 'bitbucket' beside ===, !==, == or !=, on either side, or as a case. A feature for every host reads its adapter's capabilities instead (foundations.md, A feature ships for every service that can have it). A comparison through a constant or a set isn't seen. Lint refuses these and more (`althar/no-host-names`, lint/hosts.js); the one left is a skill's source in the store, which names no host (agentTools.ts).",
