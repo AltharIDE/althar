@@ -82,7 +82,7 @@ done
 cat > canvas.json <<'EOF'
 { "pages": [ { "name": "Compare", "boards": [ { "name": "Six directions", "file": "overview.html", "width": 1440, "height": 1060 } ] } ] }
 EOF
-node -e "global.window={};require('./icons.js')"
+node -e "global.window={};require(require('path').resolve('icons.js'))"
 ls`,
     // A python rewrite of its own icons.js, and what it replaces and clears away after.
     `python3 - <<'PY'
