@@ -65,24 +65,24 @@ describe('the pairing page', () => {
 
 describe('the app-link files', () => {
   const env = { ASSETS: { fetch: async () => new Response('page') } }
-  it('are missing until the apps’ signers are known, so a link opens the page', async () => {
+  it('serves the signed iPhone app association for /pair', async () => {
     const apple = await worker.fetch(new Request('https://althar.ai/.well-known/apple-app-site-association'), env)
-    expect(apple.status).toBe(PHONE_APP.appleTeamId === null ? 404 : 200)
-    const android = await worker.fetch(new Request('https://althar.ai/.well-known/assetlinks.json'), env)
-    expect(android.status).toBe(PHONE_APP.androidCertificates.length === 0 ? 404 : 200)
-  })
-
-  it('name the apps by who signs them, for /pair, once known', async () => {
-    const app = { ...PHONE_APP, appleTeamId: 'ABCDE12345', androidCertificates: ['AA:BB'] }
-    const apple = appLinks('/.well-known/apple-app-site-association', app)
+    expect(apple.status).toBe(200)
     expect(apple.headers.get('content-type')).toBe('application/json')
     expect(await apple.json()).toEqual({
       applinks: {
         details: [
-          { appIDs: ['ABCDE12345.dev.althar.mobile'], components: [{ '/': '/pair', comment: 'A pairing link: the code is after the #.' }] },
+          { appIDs: ['59A9XM7G7P.dev.althar.mobile'], components: [{ '/': '/pair', comment: 'A pairing link: the code is after the #.' }] },
         ],
       },
     })
+  })
+
+  it('serves Android asset links only once its signer is known', async () => {
+    const android = await worker.fetch(new Request('https://althar.ai/.well-known/assetlinks.json'), env)
+    expect(android.status).toBe(404)
+
+    const app = { ...PHONE_APP, androidCertificates: ['AA:BB'] }
     expect(await appLinks('/.well-known/assetlinks.json', app).json()).toEqual([
       {
         relation: ['delegate_permission/common.handle_all_urls'],
