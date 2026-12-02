@@ -1,5 +1,5 @@
 import { RadioGroup } from 'radix-ui'
-import { useCallback, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
@@ -20,8 +20,8 @@ export interface SegmentedOption<V extends string> {
   kbd?: string
   /** A tooltip: more of the option's name, and a shortcut it doesn't show. */
   tooltip?: { label: string; kbd?: string }
-  /** A dot after the label: something new there, or something there waits on you (violet). */
-  dot?: 'new' | 'yours'
+  /** A dot after the label: something new there, something there waits on you (violet), or work there in motion (cobalt). */
+  dot?: 'new' | 'yours' | 'live'
   /** What the dot means, for assistive technology. */
   dotLabel?: string
 }
@@ -81,7 +81,7 @@ export function Segmented<V extends string>({ label, options, value, onChange, i
                 <VisuallyHidden>{o.label}</VisuallyHidden>
               </>
             )}
-            {o.dot && <span className={cx(s.dot, s[o.dot])} aria-hidden="true" />}
+            <Dot kind={o.dot} />
             {o.dotLabel && <VisuallyHidden>, {o.dotLabel}</VisuallyHidden>}
             {o.kbd && <Kbd className={s.kbd}>{o.kbd}</Kbd>}
           </RadioGroup.Item>
@@ -128,6 +128,39 @@ function useIndicator(value: string | null) {
   })
 
   return { ref, spot, sliding, chose: () => (chosen.current = true), landed: () => setSliding(false) }
+}
+
+/**
+ * An option's dot. One that comes grows in as its room beside the label
+ * opens; one that goes shrinks and fades as the room closes, then leaves; one
+ * that changes kind changes colour in place. What is there as the switch is
+ * first drawn is simply there.
+ */
+function Dot({ kind }: { kind: SegmentedOption<string>['dot'] }) {
+  const [shown, setShown] = useState(kind)
+  // Drawn with the switch, a dot doesn't grow in: only one that comes after does.
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    let second = 0
+    const first = requestAnimationFrame(() => (second = requestAnimationFrame(() => setSettled(true))))
+    return () => (cancelAnimationFrame(first), cancelAnimationFrame(second))
+  }, [])
+  // A dot of a kind shows as that kind; one gone keeps the last kind while it leaves.
+  if (kind !== undefined && kind !== shown) setShown(kind)
+  const leaving = kind === undefined && shown !== undefined
+  if (shown === undefined) return null
+  return (
+    <span
+      className={cx(s.dotSlot, !settled && s.dotStill, leaving && s.dotLeaving)}
+      aria-hidden="true"
+      onTransitionEnd={(event) => {
+        // Its room closed, or, with motion reduced, it faded.
+        if (leaving && (event.propertyName === 'width' || event.propertyName === 'opacity')) setShown(undefined)
+      }}
+    >
+      <span className={cx(s.dot, s[shown])} />
+    </span>
+  )
 }
 
 function Tip({ tip, children }: { tip?: { label: string; kbd?: string }; children: ReactElement }) {

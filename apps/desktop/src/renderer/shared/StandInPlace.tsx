@@ -1,4 +1,4 @@
-import { Tooltip } from '@althar/ui'
+import { Tooltip } from '@althar/ui/primitives'
 
 import { clock } from './time'
 import s from './StandInPlace.module.css'

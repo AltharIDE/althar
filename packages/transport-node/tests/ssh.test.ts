@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { inspectSshHost, openSshConnection } from '../src/ssh'
 import { socketReady } from '../src/bridgeProtocol'
-import type { SshRuntime, SshSpawn } from '../src/sshProcess'
+import { sshProgram, type SshRuntime, type SshSpawn } from '../src/sshProcess'
 
 const homeId = `home_${'1'.repeat(32)}`
 const identity = { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' as const }
@@ -101,5 +101,25 @@ describe('owned SSH API connections', () => {
     expect(
       await Effect.runPromise(Effect.scoped(Effect.flip(openSshConnection({ target: 'host', homeId }, { executable: 'relative' })))),
     ).toMatchObject({ reason: 'SshUnavailable' })
+  })
+
+  it('uses an explicitly selected executable before the Flatpak and system defaults', () => {
+    expect(sshProgram('/tools/ssh', { FLATPAK_ID: 'app.althar.althar' }, 'linux')).toBe('/tools/ssh')
+    expect(sshProgram(undefined, { FLATPAK_ID: 'app.althar.althar' }, 'linux')).toBe('/app/bin/althar-host-ssh')
+    expect(sshProgram(undefined, {}, 'linux')).toBe('/usr/bin/ssh')
+    expect(sshProgram(undefined, { SystemRoot: 'D:/System' }, 'win32')).toMatch(/^D:[/\\]System[/\\]System32[/\\]OpenSSH[/\\]ssh\.exe$/)
+    expect(sshProgram(undefined, {}, 'win32')).toMatch(/^C:\\Windows[/\\]System32[/\\]OpenSSH[/\\]ssh\.exe$/)
+  })
+
+  it('distinguishes SSH failure from a successful command with status for a different service', async () => {
+    const unavailable = fixture('process.stderr.write("private diagnostic");process.exit(255)')
+    const unexpectedStatus = fixture('process.stdout.write(JSON.stringify({state:"starting"}))')
+    const failure = (at: ReturnType<typeof fixture>) =>
+      Effect.runPromise(Effect.flip(inspectSshHost({ target: 'fixture-host' }, at.runtime)))
+
+    const error = await failure(unavailable)
+    expect(error.reason).toBe('SshUnavailable')
+    expect(error.message).not.toContain('private diagnostic')
+    expect(await failure(unexpectedStatus)).toMatchObject({ reason: 'HostUnavailable' })
   })
 })

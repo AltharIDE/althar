@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { FileArtifact, Shots } from '@althar/ui'
+import { FileArtifact, Shots } from '@althar/ui/thread'
 
 import { ApiError } from '@althar/contracts'
 

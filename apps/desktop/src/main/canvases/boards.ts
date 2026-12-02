@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { BOARDS_ENTRY, type CanvasBoards, readBoards } from '@althar/contracts'
 import { artifactPath, isDigest } from '@althar/runtime/artifacts'
 
+import { type BoardFormat } from '../../overlay/boardDownload'
 import type { Box, Picked } from '../browser/picked'
 import type { GroundChange, GroundPin, GroundState, GroundTool, GroundView } from '../../overlay/ground'
 import { fileIn, manifestAt } from './serve'
@@ -54,6 +55,8 @@ export type CanvasGroundNews =
   | { readonly kind: 'pointed'; readonly pointed: CanvasPointed }
   | { readonly kind: 'pin'; readonly n: number }
   | { readonly kind: 'key'; readonly key: 'escape' | 'older' | 'newer' | 'open' | 'close' | 'comment' }
+  /** Its view has loaded a version: it is on screen to be seen. Never said for a load that failed. */
+  | { readonly kind: 'shown'; readonly canvasId: string; readonly version: number }
 
 const VIEWS: ReadonlyArray<GroundView> = ['every', 'one']
 const TOOLS: ReadonlyArray<GroundTool> = ['point', 'hand', 'use']
@@ -122,4 +125,60 @@ export const groundPartOf = (value: unknown): { readonly page: string; readonly 
   if (!isRecord(value) || !nameIn(value.page) || !nameIn(value.board)) return null
   if (typeof value.selector !== 'string' || value.selector === '' || value.selector.length > 4_000) return null
   return { page: value.page, board: value.board, selector: value.selector }
+}
+
+const FORMATS: ReadonlyArray<BoardFormat> = ['png', 'jpg', 'pdf', 'svg']
+
+/**
+ * A board the ground asks to download, each part what it should be; null for anything else. Whether the board is there
+ * and draws at that size is the download's to check, against the version's own boards.
+ */
+export const groundDownloadOf = (
+  value: unknown,
+): { readonly page: number; readonly board: number; readonly format: BoardFormat; readonly scale: number } | null => {
+  if (!isRecord(value) || !whole(value.page, 0, 1_000) || !whole(value.board, 0, 1_000) || !whole(value.scale, 1, 3)) return null
+  if (!FORMATS.includes(value.format as BoardFormat)) return null
+  return { page: value.page, board: value.board, format: value.format as BoardFormat, scale: value.scale }
+}
+
+/** What is done with a mouse event of a canvas of boards: kept from its pages or not, and what its ground is told. */
+export interface MiddlePan {
+  readonly take: boolean
+  /** How far the middle button has dragged, in the view's pixels; null as it is let go; none where nothing changed. */
+  readonly hold?: { readonly x: number; readonly y: number } | null
+}
+
+/**
+ * The middle button on a canvas of boards moves around, from wherever it is
+ * pressed. It is heard here, before any page in the view: a board, a page
+ * inside one, or one a board went to on the web never hears the press, so
+ * nothing there is clicked or opened and the browser starts no scrolling. Its
+ * moves go on to the view, which shows the hand over them. How far it has gone
+ * is told by where it is on the screen, which says the same whichever page of
+ * the view the pointer is over.
+ */
+export const middlePan = () => {
+  let from: { readonly x: number; readonly y: number } | null = null
+  return (mouse: Electron.MouseInputEvent, zoom: number): MiddlePan => {
+    const at = { x: mouse.globalX ?? mouse.x, y: mouse.globalY ?? mouse.y }
+    if (mouse.type === 'mouseDown' && mouse.button === 'middle') {
+      from = at
+      return { take: true, hold: { x: 0, y: 0 } }
+    }
+    if (from === null) return { take: false }
+    if (mouse.type === 'mouseMove') {
+      // Let go where it wasn't heard.
+      if (mouse.button !== 'middle') {
+        from = null
+        return { take: false, hold: null }
+      }
+      return { take: false, hold: { x: (at.x - from.x) / zoom, y: (at.y - from.y) / zoom } }
+    }
+    if (mouse.type === 'mouseUp' && mouse.button === 'middle') {
+      from = null
+      return { take: true, hold: null }
+    }
+    // Another button pressed while it drags presses nothing.
+    return { take: mouse.type === 'mouseDown' || mouse.type === 'mouseUp' }
+  }
 }

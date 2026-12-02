@@ -6,26 +6,12 @@ import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 
-import {
-  ALTHAR_TOOL,
-  alwaysOf,
-  commandOf,
-  decide,
-  decideReader,
-  OFFLINE,
-  essentials,
-  matchesPattern,
-  MVP_RULES,
-  RULES,
-  parseCommandLine,
-  refusesHostsUnder,
-  pathsOf,
-  type ProjectRuleSet,
-  type RuleContext,
-  sayRules,
-  shortCommand,
-  withoutQuotedHeredocs,
-} from '../src/rules'
+import { ALTHAR_TOOL, OFFLINE, decideReader } from '../src/readerRules'
+import { MVP_RULES, type ProjectRuleSet, RULES, type RuleContext, sayRules } from '../src/ruleContext'
+import { commandOf, pathsOf } from '../src/rulePaths'
+import { alwaysOf, decide, matchesPattern, refusesHostsUnder } from '../src/rules'
+import { parseCommandLine, shortCommand, withoutQuotedHeredocs } from '../src/shellCommands'
+import { essentials } from '../src/toolCalls'
 
 const worktree = '/work/meridian/retry/app'
 /**
@@ -601,6 +587,15 @@ describe('a role that only reads', () => {
       assert.strictEqual(verdict({ kind: 'other', title }), 'allow', title)
     assert.isFalse(ALTHAR_TOOL.test('mcp__github__create_issue'))
     assert.strictEqual(verdict({ kind: 'other', title: 'mcp__github__create_issue' }), 'deny')
+  })
+
+  it("calls Althar's own tools that Claude Code's bridge titles by server and tool, naming them only in their _meta", () => {
+    // claude-agent-acp 0.113.0: a reviewer's report, and a review lead's draft and reads, refused "this role only reads" (DEV-311, DEV-315).
+    for (const tool of ['report_review', 'draft_review', 'read_pull_request', 'read_checks'])
+      assert.strictEqual(verdict({ kind: 'other', title: `althar: ${tool}`, rawInput: { verdict: 'pass' }, althar: tool }), 'allow', tool)
+    // Without the name the agent gives the tool, the title alone is still something Althar can't tell.
+    assert.strictEqual(verdict({ kind: 'other', title: 'althar: report_review', rawInput: { verdict: 'pass' } }), 'deny')
+    assert.strictEqual(decideReader(request({ kind: 'other', title: 'github: create_issue' }), { offline: true }).verdict, 'deny')
   })
 
   it('reads what a command runs past a redirect before it, or between its words', () => {

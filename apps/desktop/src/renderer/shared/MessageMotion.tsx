@@ -1,4 +1,4 @@
-import { ListMotion } from '@althar/ui'
+import { ListMotion } from '@althar/ui/lib'
 import { type ReactNode, useRef } from 'react'
 
 /**

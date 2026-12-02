@@ -3,7 +3,16 @@ import { randomBytes, X509Certificate } from 'node:crypto'
 import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:http'
 import type { Duplex } from 'node:stream'
 
-import { API_VERSION, ApiError, ClientChallenge, ClientDeviceId, ClientSignature, HomeId, PairingRegistration } from '@althar/contracts'
+import {
+  API_VERSION,
+  ApiError,
+  ClientChallenge,
+  ClientDeviceId,
+  type ClientIdentity,
+  ClientSignature,
+  HomeId,
+  PairingRegistration,
+} from '@althar/contracts'
 import { httpsOrigin, tlsPublicKeyPin, untilPortCloses, webSocketServer, webSocketPort, webSocketHeartbeat } from '@althar/transport-node'
 import { Clock, Effect, Layer, Schema, type Scope } from 'effect'
 
@@ -16,11 +25,11 @@ import { permissionApprovalPage } from './permissionApprovalPage'
 import type { ApprovalCredentials } from './permissionApprovals'
 
 const MAX_CONNECTIONS = 32
-const MAX_BODY = 16 * 1024
+export const MAX_BODY = 16 * 1024
 const ChallengeRequest = Schema.Struct({ homeId: HomeId, deviceId: ClientDeviceId })
 const Proof = Schema.Struct({ challenge: ClientChallenge, signature: ClientSignature })
-const rejected = () => new ApiError({ reason: 'ConnectionRefused', message: 'The home refused this connection request.' })
-type Services = Layer.Services<ReturnType<typeof connection>> | DevicePairings
+export const rejected = () => new ApiError({ reason: 'ConnectionRefused', message: 'The home refused this connection request.' })
+export type Services = Layer.Services<ReturnType<typeof connection>> | DevicePairings
 
 export interface NetworkApiOptions {
   readonly origin: string
@@ -68,45 +77,76 @@ const body = (request: IncomingMessage) =>
     catch: rejected,
   })
 
-/** Opt-in HTTPS ingress. A device proof is consumed before upgrading to a large-frame RPC stream. */
-export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port: number }, ApiError, Services | Scope.Scope> =>
+export const reply = (response: ServerResponse, status: number, value: unknown) => {
+  if (response.destroyed || response.writableEnded) return
+  response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+  response.end(JSON.stringify(value))
+}
+
+/**
+ * A way in to the home: its own network's listener, or the relay. Both run
+ * the same authentication, challenge and upgrade to the API; a door says who
+ * may knock at it, whom its limits count against, and what else is behind it.
+ */
+export interface Door {
+  /** Whether a request is for this door: its Host, and its Origin where a browser sent one. */
+  readonly addressed: (request: IncomingMessage) => boolean
+  /** Who a request's limits count against. */
+  readonly client: (request: IncomingMessage) => string
+  /**
+   * Serves an admitted request: the challenge, which every door serves the
+   * same, and whatever else is behind this one. Failing is refusing.
+   */
+  readonly routes: (
+    request: IncomingMessage,
+    response: ServerResponse,
+    shared: Shared,
+  ) => Effect.Effect<void, unknown, Services | Scope.Scope>
+  /** Told when a connection becomes the API's, so a door that limits how long one may take knows it is through. */
+  readonly upgraded?: (socket: Duplex) => void
+  /** Requests it serves at once, before it turns more away: 16. */
+  readonly inFlight?: number
+  /** What an upgrade to anything but the API answers: 403 on the home's own network, as it always has. */
+  readonly elsewhere?: 403 | 404
+}
+
+/** What every door does the same for the request in hand. */
+export interface Shared {
+  /** Answers `POST /v1/connections/challenge`. */
+  readonly challenge: Effect.Effect<void, unknown>
+  /** The paired device the request's proof is from, consuming the proof. */
+  readonly authenticate: Effect.Effect<ClientIdentity, unknown>
+}
+
+/** A door's handlers, with its own limits: what its server calls for each request and each upgrade. */
+export const doorway = (door: Door) =>
   Effect.gen(function* () {
-    const origin = new URL(httpsOrigin(given.origin))
     const identities = yield* ClientIdentities
-    const pairings = yield* DevicePairings
     const instance = yield* Instance
-    const approvals =
-      given.approvalCredentials === undefined ? undefined : yield* networkPermissionApprovals(origin, given.approvalCredentials)
     const context = yield* Effect.context<Services | Scope.Scope>()
     const scope = yield* Effect.scope
-    const sockets = new Set<Duplex>()
     const active = new Set<ReturnType<typeof webSocketPort>>()
     const buckets = new Map<string, { until: number; count: number }>()
+    const inFlightMost = door.inFlight ?? 16
     let inFlight = 0
-    const allowed = (request: IncomingMessage) =>
-      request.headers.host?.toLowerCase() === origin.host &&
-      (request.headers.origin === undefined || request.headers.origin === origin.origin)
     const admit = (request: IncomingMessage) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
         for (const [ip, bucket] of buckets) if (bucket.until <= now) buckets.delete(ip)
-        const ip = request.socket.remoteAddress ?? ''
+        const ip = door.client(request)
         let bucket = buckets.get(ip)
         if (bucket === undefined) {
-          if (buckets.size >= 256) return false
+          // The least recently seen is forgotten, so strangers knocking from many addresses can't keep a new one out.
+          const oldest = buckets.size >= 256 ? buckets.keys().next() : undefined
+          if (oldest !== undefined && oldest.done !== true) buckets.delete(oldest.value)
           bucket = { until: now + 60_000, count: 0 }
-          buckets.set(ip, bucket)
-        }
+        } else buckets.delete(ip)
+        buckets.set(ip, bucket)
         bucket.count++
         return bucket.count <= 60
       })
-    const reply = (response: ServerResponse, status: number, value: unknown) => {
-      if (response.destroyed || response.writableEnded) return
-      response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
-      response.end(JSON.stringify(value))
-    }
     /** Turns a WebSocket upgrade down with a status rather than a dropped connection, which reads as an unreachable home. */
-    const refuse = (socket: Duplex, status: 403 | 429 | 503) => {
+    const refuse = (socket: Duplex, status: 403 | 404 | 429 | 503) => {
       if (socket.destroyed || !socket.writable) return void socket.destroy()
       // Closed once it's written: a few bytes, so that is at once.
       socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`, () => socket.destroy())
@@ -125,6 +165,12 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
         yield* identities.check(identity)
         return identity
       })
+    const challenge = (request: IncomingMessage, response: ServerResponse) =>
+      Effect.gen(function* () {
+        const input = yield* Schema.decodeUnknownEffect(ChallengeRequest)(yield* body(request))
+        if (input.homeId !== instance.homeId) return yield* rejected()
+        reply(response, 200, yield* identities.challenge(input.deviceId))
+      })
     const run = (effect: Effect.Effect<void, unknown, Services | Scope.Scope>) =>
       Effect.runFork(
         Effect.forkIn(
@@ -135,133 +181,41 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
           scope,
         ),
       )
-    const server = createServer(
-      {
-        cert: given.certificate,
-        key: given.key,
-        minVersion: 'TLSv1.2',
-        handshakeTimeout: 10_000,
-        maxHeaderSize: MAX_BODY,
-        requestTimeout: 10_000,
-        headersTimeout: 10_000,
-        keepAliveTimeout: 5_000,
-      },
-      (request, response) => {
-        if (!allowed(request) || inFlight >= 16) {
-          reply(response, 403, { error: 'ConnectionRefused' })
-          request.resume()
-          return
-        }
-        inFlight++
-        run(
-          Effect.gen(function* () {
-            if (!(yield* admit(request))) {
-              reply(response, 429, { error: 'TryLater' })
-              return
-            }
-            if (request.method === 'GET' && request.url === '/v1/info') {
-              reply(response, 200, {
-                homeId: instance.homeId,
-                hostDeviceId: instance.deviceId,
-                apiVersion: API_VERSION,
-                version: given.version,
-              })
-              return
-            }
-            if (
-              approvals !== undefined &&
-              request.method === 'GET' &&
-              (request.url === '/approve-permission' || request.url === '/enroll-approval-key')
-            ) {
-              const nonce = randomBytes(18).toString('base64')
-              response.writeHead(200, {
-                'content-type': 'text/html; charset=utf-8',
-                'cache-control': 'no-store',
-                'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-                'referrer-policy': 'no-referrer',
-                'permissions-policy': 'publickey-credentials-create=(self), publickey-credentials-get=(self)',
-                'x-content-type-options': 'nosniff',
-                'x-frame-options': 'DENY',
-              })
-              response.end(permissionApprovalPage(nonce, request.url === '/enroll-approval-key'))
-              return
-            }
-            if (request.method !== 'POST' || request.headers['content-type']?.split(';')[0] !== 'application/json') return yield* rejected()
-            if (approvals !== undefined) {
-              if (request.url === '/v1/permission-approvals') {
-                const identity = yield* authenticate(request)
-                reply(response, 200, yield* approvals.begin(identity, yield* body(request)))
-                return
-              }
-              if (request.url === '/v1/approval-keys') {
-                reply(response, 200, yield* approvals.enroll(yield* authenticate(request)))
-                request.resume()
-                return
-              }
-              if (request.headers.origin === origin.origin && request.url === '/v1/approval-keys/view') {
-                reply(response, 200, yield* approvals.enrollmentOptions(yield* body(request)))
-                return
-              }
-              if (request.headers.origin === origin.origin && request.url === '/v1/approval-keys/export') {
-                reply(response, 200, yield* approvals.exportKey(yield* body(request)))
-                return
-              }
-              if (request.url === '/v1/permission-approvals/result') {
-                reply(response, 200, yield* approvals.result(yield* body(request)))
-                return
-              }
-              if (request.headers.origin === origin.origin && request.url === '/v1/permission-approvals/view') {
-                reply(response, 200, yield* approvals.view(yield* body(request)))
-                return
-              }
-              if (request.headers.origin === origin.origin && request.url === '/v1/permission-approvals/answer') {
-                yield* approvals.answer(yield* body(request))
-                reply(response, 200, { accepted: true })
-                return
-              }
-            }
-            if (request.url === '/v1/connections/challenge') {
-              const input = yield* Schema.decodeUnknownEffect(ChallengeRequest)(yield* body(request))
-              if (input.homeId !== instance.homeId) return yield* rejected()
-              reply(response, 200, yield* identities.challenge(input.deviceId))
-              return
-            }
-            if (request.url === '/v1/pairing/complete') {
-              const input = yield* Schema.decodeUnknownEffect(PairingRegistration)(yield* body(request))
-              const device = yield* pairings.complete(input)
-              reply(response, 200, { homeId: instance.homeId, apiVersion: API_VERSION, device })
-              return
-            }
-            reply(response, 404, { error: 'NotFound' })
-          }).pipe(
-            Effect.timeout('10 seconds'),
-            Effect.catchCause(() =>
-              Effect.sync(() => {
-                reply(response, 403, { error: 'ConnectionRefused' })
-                request.resume()
-              }),
-            ),
-            Effect.ensuring(
-              Effect.sync(() => {
-                inFlight--
-              }),
-            ),
+    const request = (request: IncomingMessage, response: ServerResponse) => {
+      if (!door.addressed(request) || inFlight >= inFlightMost) {
+        reply(response, 403, { error: 'ConnectionRefused' })
+        request.resume()
+        return
+      }
+      inFlight++
+      run(
+        Effect.gen(function* () {
+          if (!(yield* admit(request))) {
+            reply(response, 429, { error: 'TryLater' })
+            return
+          }
+          yield* door.routes(request, response, { challenge: challenge(request, response), authenticate: authenticate(request) })
+        }).pipe(
+          Effect.timeout('10 seconds'),
+          Effect.catchCause(() =>
+            Effect.sync(() => {
+              reply(response, 403, { error: 'ConnectionRefused' })
+              request.resume()
+            }),
           ),
-        )
-      },
-    )
-    server.maxConnections = 64
-    server.maxHeadersCount = 32
-    server.maxRequestsPerSocket = 100
-    server.on('connection', (socket) => {
-      sockets.add(socket)
-      socket.once('close', () => sockets.delete(socket))
-    })
-    server.on('tlsClientError', () => undefined)
+          Effect.ensuring(
+            Effect.sync(() => {
+              inFlight--
+            }),
+          ),
+        ),
+      )
+    }
     const ws = webSocketServer()
-    server.on('upgrade', (request, socket, head) => {
-      if (!allowed(request) || request.url !== '/v1/api' || request.method !== 'GET') return refuse(socket, 403)
-      if (inFlight >= 16 || active.size >= MAX_CONNECTIONS) return refuse(socket, 503)
+    const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      if (!door.addressed(request)) return refuse(socket, 403)
+      if (request.url !== '/v1/api' || request.method !== 'GET') return refuse(socket, door.elsewhere ?? 403)
+      if (inFlight >= inFlightMost || active.size >= MAX_CONNECTIONS) return refuse(socket, 503)
       inFlight++
       let upgraded = false
       // Said before the socket closes, so a phone can tell a refusal from a lost network.
@@ -282,6 +236,7 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
           ws.handleUpgrade(request, socket, head, (webSocket) => {
             upgraded = true
             request.socket.setTimeout(0)
+            door.upgraded?.(socket)
             const port = webSocketPort(webSocket)
             active.add(port)
             webSocket.once('close', () => active.delete(port))
@@ -312,14 +267,131 @@ export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port
           ),
         ),
       )
+    }
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const port of active) port.close()
+        ws.close()
+      }),
+    )
+    return { request, upgrade }
+  })
+
+/** Opt-in HTTPS ingress. A device proof is consumed before upgrading to a large-frame RPC stream. */
+export const listenNetworkApi = (given: NetworkApiOptions): Effect.Effect<{ port: number }, ApiError, Services | Scope.Scope> =>
+  Effect.gen(function* () {
+    const origin = new URL(httpsOrigin(given.origin))
+    const pairings = yield* DevicePairings
+    const instance = yield* Instance
+    const approvals =
+      given.approvalCredentials === undefined ? undefined : yield* networkPermissionApprovals(origin, given.approvalCredentials)
+    const sockets = new Set<Duplex>()
+    // The home's own network serves pairing, the home's info and the approval pages besides the challenge.
+    const doors = yield* doorway({
+      addressed: (request) =>
+        request.headers.host?.toLowerCase() === origin.host &&
+        (request.headers.origin === undefined || request.headers.origin === origin.origin),
+      client: (request) => request.socket.remoteAddress ?? '',
+      routes: (request, response, { challenge, authenticate }) =>
+        Effect.gen(function* () {
+          if (request.method === 'GET' && request.url === '/v1/info') {
+            reply(response, 200, {
+              homeId: instance.homeId,
+              hostDeviceId: instance.deviceId,
+              apiVersion: API_VERSION,
+              version: given.version,
+            })
+            return
+          }
+          if (
+            approvals !== undefined &&
+            request.method === 'GET' &&
+            (request.url === '/approve-permission' || request.url === '/enroll-approval-key')
+          ) {
+            const nonce = randomBytes(18).toString('base64')
+            response.writeHead(200, {
+              'content-type': 'text/html; charset=utf-8',
+              'cache-control': 'no-store',
+              'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+              'referrer-policy': 'no-referrer',
+              'permissions-policy': 'publickey-credentials-create=(self), publickey-credentials-get=(self)',
+              'x-content-type-options': 'nosniff',
+              'x-frame-options': 'DENY',
+            })
+            response.end(permissionApprovalPage(nonce, request.url === '/enroll-approval-key'))
+            return
+          }
+          if (request.method !== 'POST' || request.headers['content-type']?.split(';')[0] !== 'application/json') return yield* rejected()
+          if (approvals !== undefined) {
+            if (request.url === '/v1/permission-approvals') {
+              const identity = yield* authenticate
+              reply(response, 200, yield* approvals.begin(identity, yield* body(request)))
+              return
+            }
+            if (request.url === '/v1/approval-keys') {
+              reply(response, 200, yield* approvals.enroll(yield* authenticate))
+              request.resume()
+              return
+            }
+            if (request.headers.origin === origin.origin && request.url === '/v1/approval-keys/view') {
+              reply(response, 200, yield* approvals.enrollmentOptions(yield* body(request)))
+              return
+            }
+            if (request.headers.origin === origin.origin && request.url === '/v1/approval-keys/export') {
+              reply(response, 200, yield* approvals.exportKey(yield* body(request)))
+              return
+            }
+            if (request.url === '/v1/permission-approvals/result') {
+              reply(response, 200, yield* approvals.result(yield* body(request)))
+              return
+            }
+            if (request.headers.origin === origin.origin && request.url === '/v1/permission-approvals/view') {
+              reply(response, 200, yield* approvals.view(yield* body(request)))
+              return
+            }
+            if (request.headers.origin === origin.origin && request.url === '/v1/permission-approvals/answer') {
+              yield* approvals.answer(yield* body(request))
+              reply(response, 200, { accepted: true })
+              return
+            }
+          }
+          if (request.url === '/v1/connections/challenge') return yield* challenge
+          if (request.url === '/v1/pairing/complete') {
+            const input = yield* Schema.decodeUnknownEffect(PairingRegistration)(yield* body(request))
+            const device = yield* pairings.complete(input)
+            reply(response, 200, { homeId: instance.homeId, apiVersion: API_VERSION, device })
+            return
+          }
+          reply(response, 404, { error: 'NotFound' })
+        }),
     })
+    const server = createServer(
+      {
+        cert: given.certificate,
+        key: given.key,
+        minVersion: 'TLSv1.2',
+        handshakeTimeout: 10_000,
+        maxHeaderSize: MAX_BODY,
+        requestTimeout: 10_000,
+        headersTimeout: 10_000,
+        keepAliveTimeout: 5_000,
+      },
+      doors.request,
+    )
+    server.maxConnections = 64
+    server.maxHeadersCount = 32
+    server.maxRequestsPerSocket = 100
+    server.on('connection', (socket) => {
+      sockets.add(socket)
+      socket.once('close', () => sockets.delete(socket))
+    })
+    server.on('tlsClientError', () => undefined)
+    server.on('upgrade', doors.upgrade)
     yield* Effect.addFinalizer(() =>
       Effect.promise(
         () =>
           new Promise<void>((resolve) => {
-            for (const port of active) port.close()
             for (const socket of sockets) socket.destroy()
-            ws.close()
             server.close(() => resolve())
           }),
       ),

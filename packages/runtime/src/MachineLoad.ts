@@ -2,6 +2,7 @@ import type { Load, LoadOwn, LoadPoint, LoadShare } from '@althar/contracts'
 import { Clock, Context, Duration, Effect, Layer, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { Agents, RuntimeConfig } from './Config'
 import { Instance } from './Instance'
 import { Launches } from './Launches'
@@ -365,7 +366,7 @@ export class MachineLoad extends Context.Service<
         }),
       )
       // Sampling must never stop the program: a reading that fails is tried again next time.
-      yield* Effect.forkScoped(Effect.forever(Effect.sleep(sample).pipe(Effect.andThen(Effect.ignore(background)))))
+      yield* (yield* Background).every('MachineLoad.sample', sample, Effect.ignore(background))
 
       // The app enables the meter before its window asks for a load. Seed the first CPU/process counters then, without
       // waiting for a second sample, so that first window read can measure against these instead of sleeping for `settle`.

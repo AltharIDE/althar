@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Readable } from 'node:stream'
 
-import { ApiError, type FeedPosition } from '@althar/contracts'
+import { ApiError, errorWords, type FeedPosition } from '@althar/contracts'
 import { apiClient, inspectSshHost, openLocalConnection, openSshConnection, transportError } from '@althar/transport-node'
 import { Effect, Stream } from 'effect'
 
@@ -21,7 +21,7 @@ export const startCommand = (createCommand: string) =>
   `cmd_${createHash('sha256').update(`althar.attach.start.v1:${createCommand}`).digest('hex').slice(0, 32)}`
 export const attachmentFailure = (error: unknown) =>
   error instanceof ApiError
-    ? `${error.reason}: ${terminalText(error.message)}`
+    ? `${error.reason}: ${terminalText(errorWords(error))}`
     : error instanceof Error
       ? terminalText(error.message)
       : 'The attached client failed.'
@@ -121,7 +121,7 @@ export const attachedSession = (
               yield* api.StopSession({ commandId, threadId })
               break
             case 'Answer':
-              yield* io.write('This socket client cannot answer permissions or questions. Use a trusted person client.\n')
+              yield* io.write('This terminal can’t answer permissions or questions: answer them in the Althar window.\n')
               break
             case 'Help':
               yield* io.write(`${ATTACH_USAGE}\n`)

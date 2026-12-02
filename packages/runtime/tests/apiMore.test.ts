@@ -8,7 +8,7 @@ import { once } from 'node:events'
 import { MessageChannel } from 'node:worker_threads'
 
 import { Api, clientProtocol, emitterPort, type ClientIdentity, type ThreadSnapshot } from '@althar/contracts'
-import { AgentRequestFailed, agents as registry } from '@althar/provider-adapters'
+import { AgentRequestFailed, AgentStartFailed, agents as registry } from '@althar/provider-adapters'
 import { fakeAgentMain, scenarios } from '@althar/provider-adapters/testing'
 import { createDeviceKey } from '@althar/transport-node'
 import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
@@ -17,7 +17,8 @@ import { Context, Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effec
 import { RpcClient } from 'effect/rpc'
 import { until } from '@althar/testing/effect'
 
-import { connection, services, text } from '../src/Api'
+import { connection, services } from '../src/Api'
+import { text } from '../src/api/plans'
 import { type AgentEntry, Agents, type RuntimeOptions } from '../src/Config'
 import { ClientIdentities } from '../src/ClientIdentities'
 import { Instance } from '../src/Instance'
@@ -26,7 +27,8 @@ import { git as gitOf, treeOf, untouched } from '../src/git'
 import { Helpers } from '../src/Helpers'
 import { Secrets } from '../src/Secrets'
 import type { ToolAccess } from '../src/ToolServer'
-import type { WorkerExecution } from '../src/workerExecution'
+import type { WorkerExecution, WorkerOpening } from '../src/workerExecution'
+import { WorkerTaken } from '../src/workerWait'
 
 import { callTool, fakeAgents, fakeConnectors, repository, ROOMY } from './support'
 
@@ -44,6 +46,7 @@ const connected = (
     readonly editors?: RuntimeOptions['editors']
     readonly workers?: RuntimeOptions['workers']
     readonly countdown?: Duration.Duration
+    readonly workerWait?: RuntimeOptions['workerWait']
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -62,6 +65,7 @@ const connected = (
         checksAppear: Duration.zero,
         ...(options.countdown === undefined ? {} : { countdown: options.countdown }),
         ...(options.workers === undefined ? {} : { workers: options.workers }),
+        ...(options.workerWait === undefined ? {} : { workerWait: options.workerWait }),
         ...(options.editors === undefined ? {} : { editors: options.editors }),
       }),
     )
@@ -128,6 +132,113 @@ const openFakeWorker = (cwd: string) =>
     } satisfies WorkerExecution['transport']
   })
 
+/**
+ * A worker that runs one agent at a time, as its slot does (agentRuns.ts): a start while a run holds it is turned away as
+ * taken; `failing` starts fail first, as a worker that can't start the agent. `held` is the workspace its run holds, which
+ * a test lets go of as the run ends there. `away`, once a test sets it: it isn't connected now. `wait` how long a start waits.
+ */
+const oneAtATime = (wait: Duration.Duration = Duration.seconds(5)) =>
+  Effect.gen(function* () {
+    const workerId = 'wrk_' + '6'.repeat(32)
+    const workerPath = repository()
+    const state = {
+      projectId: '',
+      held: undefined as string | undefined,
+      failing: 0,
+      /** Not connected now, as between a lost connection and its reconnect. */
+      away: false,
+      /** How often the worker was asked to stop a run it holds that no lead here holds (`settle`). */
+      settled: 0,
+      opened: [] as Array<string>,
+      workspaceOf: new Map<string, string>(),
+    }
+    const { client, grant } = yield* connected({
+      workerWait: { every: Duration.millis(20), away: wait, sayAfter: Duration.zero },
+      workers: {
+        // Free when the tasks were planned on it, as when the person writes to a task placed there before.
+        list: () => (state.away ? [] : [{ workerId, name: 'hermes-box', providers: ['codex'], busy: false, readiness: READY }]),
+        enrolled: () => [
+          {
+            workerId,
+            name: 'hermes-box',
+            seen: state.away ? { connectedAt: 1, leftAt: 2 } : { connectedAt: 1 },
+            connected: !state.away,
+            busy: state.held !== undefined,
+            providers: ['codex'],
+            projectIds: [state.projectId],
+            ...(state.held === undefined ? {} : { workspaceId: state.held }),
+          },
+        ],
+        open: (request) =>
+          Effect.gen(function* () {
+            state.workspaceOf.set(request.worktree, request.workspaceId)
+            if (state.held !== undefined) return yield* new WorkerTaken({ workerId, reason: 'The worker is already running an agent.' })
+            if (state.failing > 0) {
+              state.failing -= 1
+              return yield* new AgentStartFailed({ command: 'codex', reason: 'The worker could not start the agent.' })
+            }
+            state.held = request.workspaceId
+            state.opened.push(request.workspaceId)
+            return { path: workerPath, toolPort: request.toolPort, transport: yield* openFakeWorker(workerPath), checkpoint: Effect.void }
+          }),
+        settle: () => {
+          state.settled += 1
+          return true
+        },
+      },
+    })
+    const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+    state.projectId = project.id
+    yield* client.SetProjectRules({ commandId: commandId(), projectId: project.id, permissions: 'ask', allowEverything: false })
+    const start = (title: string, description: string) =>
+      client.StartTask({
+        commandId: commandId(),
+        projectId: project.id,
+        workerId,
+        title,
+        description,
+        end: 'ready',
+        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+      })
+    /** A task placed on it that has done its step, its lead stopped since: its run there ended, so the worker is free. */
+    const placed = (title: string) =>
+      Effect.gen(function* () {
+        const task = yield* start(title, '[lead:finish]')
+        yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          thread.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
+        )
+        yield* client.StopSession({ commandId: commandId(), threadId: task.threadId })
+        const stopped = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session === null)
+        state.held = undefined
+        // Its thread's worktree, by which the worker's starts are told apart.
+        state.workspaceOf.set(task.threadId, state.workspaceOf.get(stopped.task.worktree ?? '') ?? '')
+        return { ...task, title }
+      })
+    /** Another task's lead started there, holding it while it asks the person something. */
+    const holding = (title: string) =>
+      Effect.gen(function* () {
+        const task = yield* start(title, '[lead:permission] [lead:finish]')
+        yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          thread.attention.some((one) => one.kind === 'permission'),
+        )
+        return task
+      })
+    /** The thread, once it says that. */
+    const says = (threadId: string, words: string) =>
+      until(client.GetThread({ threadId, fresh: true }), (thread) =>
+        thread.items.some((item) => item.kind === 'notice' && JSON.stringify(item.content).includes(words)),
+      )
+    /** The thread, once its lead has read what the person said and answered. */
+    const read = (threadId: string, said: string) =>
+      until(
+        client.GetThread({ threadId, fresh: true }),
+        (thread) =>
+          idle(thread) &&
+          thread.items.some((item) => item.kind === 'user_message' && item.content.text === said && item.input?.state === 'delivered'),
+      )
+    return { client, state, placed, holding, says, read }
+  })
+
 /** A folder holding a repository for each name, as a project of several opens from. */
 const folderWith = (names: ReadonlyArray<string>) => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'althar-folder-')))
@@ -165,7 +276,11 @@ describe('an agent Althar can download, through the API', () => {
         const { client } = yield* connected({ agents: downloadable })
         const status = yield* client.Status({})
         const opencode = status.agents.find((agent) => agent.id === 'opencode')
-        assert.deepStrictEqual(opencode?.download, { size: registry.opencode.cli?.download?.size ?? '', installing: false, pinned: null })
+        assert.deepStrictEqual(opencode?.download, {
+          size: (registry.opencode.cli?.download as { size?: string } | undefined)?.size ?? '',
+          installing: false,
+          pinned: null,
+        })
         assert.isFalse(opencode?.kept)
         // One without a command of its own to download offers none.
         assert.isNull(status.agents.find((agent) => agent.id === 'codex')?.download)
@@ -444,15 +559,80 @@ describe('a normal task assigned to a worker', () => {
             capacity,
             providers: ['codex'],
             projects: [{ id: project.id, name: project.name }],
+            tasks: [{ taskId: task.id, threadId: task.threadId, title: 'Run it on the worker', project: project.name }],
             task: { taskId: task.id, threadId: task.threadId, title: 'Run it on the worker', project: project.name },
           },
           // A project the home no longer has isn't named.
-          { workerId: away, connected: false, busy: false, providers: [], projects: [{ id: project.id, name: project.name }], task: null },
+          {
+            workerId: away,
+            connected: false,
+            busy: false,
+            tasks: [],
+            providers: [],
+            projects: [{ id: project.id, name: project.name }],
+            task: null,
+          },
         ])
         yield* client.RemoveWorker({ commandId: commandId(), workerId: away })
         assert.deepStrictEqual(revoked, [away])
         const refused = yield* Effect.flip(client.RemoveWorker({ commandId: commandId(), workerId }))
         assert.strictEqual(refused.message, 'It runs a task.')
+      }),
+    ),
+  )
+
+  it.live('runs a worker task’s tools when its work can’t come home, and says why once', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workerId = 'wrk_' + '6'.repeat(32)
+        const workerPath = repository()
+        let syncs = 0
+        const { client, grant } = yield* connected({
+          workers: {
+            list: () => [{ workerId, providers: ['codex'], busy: false, readiness: READY }],
+            open: (request) =>
+              Effect.gen(function* () {
+                return {
+                  path: workerPath,
+                  toolPort: request.toolPort,
+                  transport: yield* openFakeWorker(workerPath),
+                  // Every checkpoint fails, as one did after a canvas and a commit came home together (DEV-309).
+                  checkpoint: Effect.suspend(() => {
+                    syncs += 1
+                    return Effect.fail(
+                      new AgentRequestFailed({
+                        method: 'workspace/checkpoint',
+                        failure: 'transient',
+                        message: 'This task’s checkout changed on the home (README.md). The worker’s changes are still on the worker.',
+                      }),
+                    )
+                  }),
+                }
+              }),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const task = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: project.id,
+          workerId,
+          title: 'Finish though its sync fails',
+          description: '[lead:finish]',
+          end: 'ready',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        })
+        // Its finish_step went through, and the thread says why the home's copy may be behind.
+        const done = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          thread.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
+        )
+        assert.isAbove(syncs, 0)
+        const said = done.items.flatMap((item) =>
+          item.kind === 'notice' && item.content.title.startsWith('The home’s copy of this task may be behind')
+            ? [`${item.content.title} ${item.content.description ?? ''}`]
+            : [],
+        )
+        assert.lengthOf(said, 1)
+        assert.include(said[0], 'changed on the home (README.md)')
       }),
     ),
   )
@@ -512,6 +692,183 @@ describe('a normal task assigned to a worker', () => {
         online = false
         const [gone] = (yield* client.GetWorkers({})).workers
         assert.deepInclude(gone, { connected: false, busy: true, task: named })
+      }),
+    ),
+  )
+
+  it.live('waits for a worker another task’s lead holds, says which, and starts there once it is free', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, holding, says, read } = yield* oneAtATime()
+        const setup = yield* placed('A short setup right after a worker connects')
+        yield* holding('Redesign the Worktree popover')
+        // The person writes to the first task: its lead waits for the worker, says for whom, and the window isn't kept waiting.
+        yield* client.Send({ commandId: commandId(), threadId: setup.threadId, body: 'One more thing.', disposition: 'after_current' })
+        yield* client.StartSession({ commandId: commandId(), threadId: setup.threadId, agentId: 'codex' })
+        const waiting = yield* says(setup.threadId, 'Waiting for hermes-box: “Redesign the Worktree popover” runs there.')
+        assert.notInclude(JSON.stringify(waiting.items), "couldn't start")
+        // Waiting, the message isn't said to be unsent.
+        const message = waiting.items.find((item) => item.kind === 'user_message' && item.content.text === 'One more thing.')
+        assert.isUndefined(message?.kind === 'user_message' ? message.input?.unsent : 'none')
+        assert.lengthOf(state.opened, 2)
+        // The other run ends: the worker is free, and the lead starts there by itself, and reads what the person said.
+        state.held = undefined
+        yield* read(setup.threadId, 'One more thing.')
+        assert.lengthOf(state.opened, 3)
+      }),
+    ),
+  )
+
+  it.live('lets two leads that both find the worker free take it in turn, the second waiting rather than failing', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, says, read } = yield* oneAtATime()
+        const first = yield* placed('First')
+        const second = yield* placed('Second')
+        for (const task of [first, second])
+          yield* client.Send({
+            commandId: commandId(),
+            threadId: task.threadId,
+            body: `Go on, ${task.title}.`,
+            disposition: 'after_current',
+          })
+        // Both start at once: one takes the worker; the other is turned away by it, and waits.
+        yield* Effect.all(
+          [first, second].map((task) => client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })),
+          { concurrency: 'unbounded' },
+        )
+        yield* until(
+          Effect.sync(() => state.opened.length),
+          (count) => count === 3,
+        )
+        const took = state.opened[2]
+        const [ahead, behind] = took === state.workspaceOf.get(first.threadId) ? [first, second] : [second, first]
+        yield* read(ahead.threadId, `Go on, ${ahead.title}.`)
+        const waiting = yield* says(behind.threadId, `Waiting for hermes-box: “${ahead.title}” runs there.`)
+        assert.notInclude(JSON.stringify(waiting.items), "couldn't start")
+        state.held = undefined
+        yield* read(behind.threadId, `Go on, ${behind.title}.`)
+        assert.lengthOf(state.opened, 4)
+      }),
+    ),
+  )
+
+  it.live('waits for a worker that isn’t connected, says so, and starts there once it is back', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, says, read } = yield* oneAtATime()
+        const task = yield* placed('Back after a reconnect')
+        state.away = true
+        yield* client.Send({ commandId: commandId(), threadId: task.threadId, body: 'Carry on.', disposition: 'after_current' })
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        const waiting = yield* says(task.threadId, 'Waiting for hermes-box to connect again.')
+        assert.notInclude(JSON.stringify(waiting.items), "couldn't start")
+        assert.lengthOf(state.opened, 1)
+        // Connected again: the lead starts there, and reads what the person said.
+        state.away = false
+        yield* read(task.threadId, 'Carry on.')
+        assert.lengthOf(state.opened, 2)
+      }),
+    ),
+  )
+
+  it.live('waits for its worker to stop this task’s own last run there, asking it to, and starts once it has', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, says, read } = yield* oneAtATime()
+        const task = yield* placed('Its last run lingers')
+        // The worker still holds the task's own workspace, as after a lost connection, though no lead here holds it.
+        state.held = state.workspaceOf.get(task.threadId)
+        yield* client.Send({ commandId: commandId(), threadId: task.threadId, body: 'Once more.', disposition: 'after_current' })
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        yield* says(task.threadId, 'Waiting for hermes-box to stop this task’s last run there.')
+        assert.isAbove(state.settled, 0, 'the worker is asked to stop the run no lead holds')
+        assert.lengthOf(state.opened, 1)
+        // The run stops: the lead starts there, and reads what the person said.
+        state.held = undefined
+        yield* read(task.threadId, 'Once more.')
+        assert.lengthOf(state.opened, 2)
+      }),
+    ),
+  )
+
+  it.live('calls off every start waiting for its worker when the person stops it, and says what waited is unsent', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, holding, says } = yield* oneAtATime()
+        const setup = yield* placed('Waits')
+        yield* holding('Holds')
+        yield* client.Send({ commandId: commandId(), threadId: setup.threadId, body: 'Then this.', disposition: 'after_current' })
+        // Started twice, as from two windows: both wait.
+        for (const _ of [1, 2]) yield* client.StartSession({ commandId: commandId(), threadId: setup.threadId, agentId: 'codex' })
+        yield* says(setup.threadId, 'Waiting for hermes-box: “Holds” runs there.')
+        // Stopped while it waits, without waiting for the worker to be free.
+        yield* client.StopSession({ commandId: commandId(), threadId: setup.threadId })
+        const stopped = yield* until(client.GetThread({ threadId: setup.threadId, fresh: true }), (thread) =>
+          thread.items.some((item) => item.kind === 'user_message' && item.content.text === 'Then this.' && item.input?.unsent === true),
+        )
+        assert.include(JSON.stringify(stopped.items), 'Stopped while it waited for its worker.')
+        // Free again, neither starts there.
+        state.held = undefined
+        yield* Effect.sleep(Duration.millis(300))
+        assert.lengthOf(state.opened, 2)
+        const after = yield* client.GetThread({ threadId: setup.threadId, fresh: true })
+        assert.isNull(after.session)
+        assert.notInclude(
+          after.items.flatMap((item) => (item.kind === 'user_message' ? [item.input?.state] : [])),
+          'delivered',
+        )
+      }),
+    ),
+  )
+
+  it.live('says a worker gone offline under a task by its name while its lead waits, then why it couldn’t start there', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, says } = yield* oneAtATime(Duration.millis(400))
+        const task = yield* placed('Tidy the release notes')
+        const opened = state.opened.length
+        // Off the home's network since: the home still lists it, by the name the person gave it.
+        state.away = true
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        yield* says(task.threadId, 'Waiting for hermes-box to connect again.')
+        const failed = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          JSON.stringify(thread.items).includes('hermes-box isn’t connected to this home, so the lead can’t start there.'),
+        )
+        assert.include(JSON.stringify(failed.items), 'Settings › Computers says why')
+        // It gave up without asking the worker again.
+        assert.lengthOf(state.opened, opened)
+      }),
+    ),
+  )
+
+  it.live('sends again what wasn’t sent when the person tries again, once, after its lead couldn’t start', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, read } = yield* oneAtATime()
+        const task = yield* placed('Fails to start once')
+        // The worker can't start the agent, twice: the start and the one Althar makes again by itself.
+        state.failing = 2
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: task.threadId,
+          body: 'my message not sending',
+          disposition: 'after_current',
+        })
+        // On a worker, the start answers once its session is recorded; that it failed, the thread says.
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        const failed = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          thread.items.some((item) => item.kind === 'user_message' && item.input?.unsent === true),
+        )
+        assert.isTrue(failed.retryable)
+        assert.include(JSON.stringify(failed.items), "couldn't start")
+        // Send again, as its button does: the same message is read, once.
+        yield* client.TryAgain({ commandId: commandId(), threadId: task.threadId })
+        const after = yield* read(task.threadId, 'my message not sending')
+        assert.lengthOf(
+          after.items.filter((item) => item.kind === 'user_message' && item.content.text === 'my message not sending'),
+          1,
+        )
       }),
     ),
   )
@@ -588,6 +945,14 @@ describe('a normal task assigned to a worker', () => {
           ['Forbidden', 'Forbidden', 'Forbidden', 'Forbidden'],
         )
         assert.strictEqual(added.length, 1)
+        // Nor is it told it may: what its window offers follows from the calls it's told, and updating stays any client's.
+        const said = yield* paired.GetConnectionInfo({})
+        const offered = said.calls ?? []
+        for (const tag of ['AddWorker', 'CreateWorkerCode', 'SetWorkerProjects', 'RemoveWorker', 'IssueDevicePairing'])
+          assert.notInclude(offered, tag)
+        // Though the home has them, and says so: so a window tells a call it keeps from one it hasn't, being older.
+        for (const tag of ['AddWorker', 'IssueDevicePairing']) assert.include(said.has ?? [], tag)
+        assert.include(offered, 'UpdateWorker')
 
         // A home with no authority of its own enrolls by its operator's command only.
         const { client: operators } = yield* connected({
@@ -611,7 +976,7 @@ describe('a normal task assigned to a worker', () => {
     ),
   )
 
-  it.live('projects the held plan’s requirements and rechecks the selected worker at Start', () =>
+  it.live('projects the held plan’s requirements, and at Start on a busy worker waits for it', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const workerId = 'wrk_' + '6'.repeat(32)
@@ -619,6 +984,7 @@ describe('a normal task assigned to a worker', () => {
           countdown: Duration.minutes(5),
           workers: {
             list: () => [{ workerId, providers: ['codex', 'claude-code'], busy: true, readiness: READY }],
+            enrolled: () => [{ workerId, connected: true, busy: true, providers: ['codex', 'claude-code'], projectIds: [] }],
             open: () => Effect.die('A busy worker must not start again'),
           },
         })
@@ -639,10 +1005,197 @@ describe('a normal task assigned to a worker', () => {
         assert.deepStrictEqual(plan?.workerRequirements, { repositoryCount: 1, homeOnly: false, readOnly: false })
         const planId = plan?.id ?? ''
         yield* client.HoldPlan({ commandId: commandId(), planId })
-        const rejected = yield* Effect.flip(client.StartPlan({ commandId: commandId(), planId, workerId }))
-        assert.strictEqual(rejected.message, 'Linux worker 666666 is at work on another task.')
-        const held = (yield* thread).items.find((one) => one.kind === 'task')
-        assert.strictEqual(held?.kind === 'task' ? held.content.phase : null, 'held')
+        // Picked by name, a worker at work on another task takes it: it waits in Up next for that worker, which says so.
+        yield* client.StartPlan({ commandId: commandId(), planId, workerId })
+        const waiting = yield* until(thread, (snapshot) => {
+          const one = snapshot.items.find((each) => each.kind === 'task')
+          return one?.kind === 'task' && one.content.queued?.worker === 'Linux worker 666666'
+        })
+        const card = waiting.items.find((one) => one.kind === 'task')
+        assert.strictEqual(card?.kind === 'task' ? card.content.phase : null, 'running')
+      }),
+    ),
+  )
+
+  it.live('keeps a worker chosen during the countdown, and when due on it busy, waits for it', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workerId = 'wrk_' + '3'.repeat(32)
+        let busy = false
+        const { client, grant } = yield* connected({
+          countdown: Duration.seconds(3),
+          workers: {
+            list: () => [{ workerId, providers: ['codex', 'claude-code'], busy, readiness: READY }],
+            enrolled: () => [{ workerId, connected: true, busy, providers: ['codex', 'claude-code'], projectIds: [] }],
+            open: () => Effect.die('A busy worker must not start'),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const thread = client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: (yield* thread).threadId,
+          body: 'Add a retry. [coordinator:plan]',
+          disposition: 'after_current',
+        })
+        const card = (snapshot: Effect.Success<typeof thread>) => {
+          const item = snapshot.items.find((one) => one.kind === 'task')
+          return item?.kind === 'task' ? item.content : null
+        }
+        const planned = yield* until(thread, (snapshot) => card(snapshot)?.plan != null)
+        const planId = card(planned)?.plan?.id ?? ''
+        // A worker that can take it: chosen, the countdown goes on, and the card says where it runs.
+        assert.isFalse(yield* client.PlacePlan({ commandId: commandId(), planId, workerId }))
+        const placed = card(yield* thread)
+        assert.strictEqual(placed?.phase, 'planned')
+        assert.isNotNull(placed?.plan?.startsAt)
+        assert.strictEqual(placed?.plan?.runsOn, workerId)
+        // Busy by the time it is due: it starts there all the same, and waits for the worker, never started on the home.
+        busy = true
+        const waiting = yield* until(thread, (snapshot) => card(snapshot)?.queued?.worker === 'Linux worker 333333')
+        assert.strictEqual(card(waiting)?.phase, 'running')
+      }),
+    ),
+  )
+
+  it.live('starts a plan on the worker chosen during its countdown when its time runs out', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workerId = 'wrk_' + '1'.repeat(32)
+        const opened: Array<string> = []
+        const { client, grant } = yield* connected({
+          countdown: Duration.seconds(3),
+          workers: {
+            list: () => [{ workerId, providers: ['codex', 'claude-code'], busy: false, readiness: READY }],
+            open: (request) => Effect.sync(() => opened.push(request.workerId)).pipe(Effect.andThen(Effect.die('Seen opening the worker'))),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const thread = client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: (yield* thread).threadId,
+          body: 'Add a retry. [coordinator:plan]',
+          disposition: 'after_current',
+        })
+        const planned = yield* until(thread, (snapshot) =>
+          snapshot.items.some((item) => item.kind === 'task' && item.content.plan !== null),
+        )
+        const item = planned.items.find((one) => one.kind === 'task')
+        const planId = item?.kind === 'task' ? (item.content.plan?.id ?? '') : ''
+        assert.isFalse(yield* client.PlacePlan({ commandId: commandId(), planId, workerId }))
+        // Nobody presses Start: the countdown starts it, on the worker, never on the home.
+        yield* until(thread, () => opened.length > 0)
+        assert.deepStrictEqual([...new Set(opened)], [workerId])
+      }),
+    ),
+  )
+
+  it.live('keeps the latest choice of where a plan runs when an earlier one reaches it after', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workerId = 'wrk_' + '7'.repeat(32)
+        const { client, grant } = yield* connected({
+          countdown: Duration.minutes(5),
+          workers: {
+            list: () => [{ workerId, providers: ['codex', 'claude-code'], busy: false, readiness: READY }],
+            open: () => Effect.die('Nothing starts here'),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const thread = client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: (yield* thread).threadId,
+          body: 'Add a retry. [coordinator:plan]',
+          disposition: 'after_current',
+        })
+        const planned = yield* until(thread, (snapshot) =>
+          snapshot.items.some((item) => item.kind === 'task' && item.content.plan !== null),
+        )
+        const item = planned.items.find((one) => one.kind === 'task')
+        const planId = item?.kind === 'task' ? (item.content.plan?.id ?? '') : ''
+        const plan = Effect.map(thread, (snapshot) => {
+          const one = snapshot.items.find((each) => each.kind === 'task')
+          return one?.kind === 'task' ? one.content.plan : null
+        })
+        // The home chosen second reaches it first; the worker chosen first, after: the home stands.
+        assert.isFalse(yield* client.PlacePlan({ commandId: commandId(), planId, workerId: null, chosenAt: 2000 }))
+        assert.isFalse(yield* client.PlacePlan({ commandId: commandId(), planId, workerId, chosenAt: 1000 }))
+        assert.isUndefined((yield* plan)?.runsOn)
+        assert.strictEqual((yield* plan)?.runsOnChosenAt, 2000)
+        // A later one changes it.
+        assert.isFalse(yield* client.PlacePlan({ commandId: commandId(), planId, workerId, chosenAt: 3000 }))
+        assert.strictEqual((yield* plan)?.runsOn, workerId)
+        assert.strictEqual((yield* plan)?.runsOnChosenAt, 3000)
+      }),
+    ),
+  )
+
+  it.live('holds a countdown as a change makes the worker chosen unable to take it', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workerId = 'wrk_' + '0'.repeat(32)
+        const { client, grant } = yield* connected({
+          countdown: Duration.minutes(5),
+          workers: {
+            list: () => [{ workerId, providers: ['codex', 'claude-code'], busy: false, readiness: READY }],
+            open: () => Effect.die('A plan held must not start'),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const thread = client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: (yield* thread).threadId,
+          body: 'Add a retry. [coordinator:plan]',
+          disposition: 'after_current',
+        })
+        const planned = yield* until(thread, (snapshot) =>
+          snapshot.items.some((item) => item.kind === 'task' && item.content.plan !== null),
+        )
+        const item = planned.items.find((one) => one.kind === 'task')
+        const plan = item?.kind === 'task' ? item.content.plan : null
+        const planId = plan?.id ?? ''
+        assert.isFalse(yield* client.PlacePlan({ commandId: commandId(), planId, workerId }))
+        // Local can't go to a worker: the change itself stops the countdown, with nothing else asked of the window.
+        yield* client.ChangePlan({ commandId: commandId(), planId, steps: plan?.steps ?? [], worksIn: 'checkout' })
+        const after = (yield* thread).items.find((one) => one.kind === 'task')
+        assert.strictEqual(after?.kind === 'task' ? after.content.phase : null, 'held')
+        assert.strictEqual(after?.kind === 'task' ? after.content.plan?.runsOn : null, workerId)
+      }),
+    ),
+  )
+
+  it.live('keeps a countdown going on a worker chosen while it is at work on another task', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workerId = 'wrk_' + '2'.repeat(32)
+        const { client, grant } = yield* connected({
+          countdown: Duration.minutes(5),
+          workers: {
+            list: () => [{ workerId, providers: ['codex', 'claude-code'], busy: true, readiness: READY }],
+            open: () => Effect.die('A busy worker must not start'),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const thread = client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: (yield* thread).threadId,
+          body: 'Add a retry. [coordinator:plan]',
+          disposition: 'after_current',
+        })
+        const planned = yield* until(thread, (snapshot) =>
+          snapshot.items.some((item) => item.kind === 'task' && item.content.plan !== null),
+        )
+        const item = planned.items.find((one) => one.kind === 'task')
+        const planId = item?.kind === 'task' ? (item.content.plan?.id ?? '') : ''
+        // Busy is no reason it can't take it: the task will wait for it in Up next.
+        assert.isFalse(yield* client.PlacePlan({ commandId: commandId(), planId, workerId }))
+        const after = (yield* thread).items.find((one) => one.kind === 'task')
+        assert.strictEqual(after?.kind === 'task' ? after.content.phase : null, 'planned')
+        assert.strictEqual(after?.kind === 'task' ? after.content.plan?.runsOn : null, workerId)
       }),
     ),
   )
@@ -713,7 +1266,9 @@ describe('a normal task assigned to a worker', () => {
         let expectedProject: string | undefined
         const placed: Array<{ workspace: string; site: string }> = []
         const managed: string[] = []
+        const openings: Array<WorkerOpening> = []
         let managedStopped = 0
+        const terminals: Array<{ cols: number; rows: number }> = []
         let homeSandboxProbes = 0
         let workerAvailable = true
         let previewMode: 'live' | 'refuse' | 'closed' = 'live'
@@ -780,12 +1335,34 @@ describe('a normal task assigned to a worker', () => {
                     : [[input.worktree, { head: stageState === 'changed' ? 'a'.repeat(40) : head, tree, index }]],
                 )
               }),
+            openTerminal: (terminal) =>
+              Effect.gen(function* () {
+                assert.strictEqual(terminal.workerId, workerId)
+                assert.strictEqual(terminal.worktree, placed[0]?.site)
+                // Nothing of the task open there: it would open as its lead's start opens it.
+                assert.isDefined(terminal.opening)
+                terminals.push({ cols: terminal.cols, rows: terminal.rows })
+                terminal.front('bash')
+                terminal.output(Buffer.from('worker$ '))
+                let ended!: (result: AgentManagedExit) => void
+                const exit = new Promise<AgentManagedExit>((resolve) => {
+                  ended = resolve
+                })
+                const stop = async () => ended({ $typeName: 'althar.worker.v1.AgentManagedExit', outcome: AgentRunOutcome.STOPPED })
+                yield* Effect.addFinalizer(() => Effect.promise(stop))
+                return {
+                  path: '/worker/task',
+                  process: { exit, stop, write: async () => undefined, resize: () => undefined, hold: () => undefined },
+                }
+              }),
             startCommand: (command) =>
               Effect.gen(function* () {
                 assert.strictEqual(command.workerId, workerId)
                 assert.strictEqual(command.projectId, expectedProject)
                 assert.strictEqual(command.worktree, placed[0]?.site)
                 assert.strictEqual(command.directory, '')
+                // How its folder would open there were nothing of the task open, as with its lead stopped.
+                if (command.opening !== undefined) openings.push(yield* command.opening)
                 managed.push(command.command)
                 command.output(Buffer.from('From the worker only.\n'))
                 if (announcesPort) command.output(Buffer.from('Local: http://127.0.0.1:5173/\n'))
@@ -885,6 +1462,11 @@ describe('a normal task assigned to a worker', () => {
         assert.strictEqual((yield* startRun()).id, launch.id)
         assert.lengthOf(managed, 1)
         assert.include(managed[0], 'touch home-leak')
+        // Its folder opens there as its lead's start opens it: the task's own, beside its lead's agent.
+        assert.deepStrictEqual(
+          [openings[0]?.workspaceId, openings[0]?.worktree, openings[0]?.providerId],
+          [placed[0]?.workspace, placed[0]?.site, 'codex'],
+        )
         assert.include((yield* client.ReadLaunchOutput({ id: launch.id })).text, 'From the worker only.')
         assert.isFalse(existsSync(join(placed[0]!.site, 'home-leak')))
         const runView = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (view) =>
@@ -898,21 +1480,22 @@ describe('a normal task assigned to a worker', () => {
         const { projectId } = readPreview
         const previewRun = { projectId, id: launch.id }
         yield* Effect.flip(client.OpenLaunchPreviewSocket({ ...previewRun, projectId: 'proj_' + '0'.repeat(32) }))
-        const remoteRunShell = yield* Effect.flip(
-          client.OpenTerminal({
-            commandId: commandId(),
-            projectId: project.id,
-            taskId: task.id,
-            launchId: launch.id,
-            id: 'term_worker_run',
-            cols: 80,
-            rows: 24,
-          }),
-        )
-        assert.include(remoteRunShell.message, 'It runs on Linux worker')
+        // A terminal beside its run opens where it runs, in the task's folder on its worker.
+        const remoteRunShell = yield* client.OpenTerminal({
+          commandId: commandId(),
+          projectId: project.id,
+          taskId: task.id,
+          launchId: launch.id,
+          id: 'term_worker_run',
+          cols: 80,
+          rows: 24,
+        })
+        assert.strictEqual(remoteRunShell.id, 'term_worker_run')
+        assert.deepStrictEqual(terminals, [{ cols: 80, rows: 24 }])
         previewMode = 'refuse'
-        assert.include((yield* Effect.flip(client.ReadLaunchPreview(readPreview))).message, 'couldn’t reach the app')
-        yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))
+        assert.include((yield* Effect.flip(client.ReadLaunchPreview(readPreview))).message, 'couldn’t reach the app on port')
+        // The run is going: what the window says is that nothing answered on its port, not that it stopped.
+        assert.include((yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))).message, 'couldn’t reach the app on port')
         previewMode = 'closed'
         yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))
         previewMode = 'live'
@@ -956,17 +1539,17 @@ describe('a normal task assigned to a worker', () => {
         assert.lengthOf(setup, 1)
         assert.include(JSON.stringify(setup[0]?.content), 'Setup completed on the worker.')
         assert.isUndefined(permission(snapshot))
-        const shell = yield* Effect.flip(
-          client.OpenTerminal({
-            commandId: commandId(),
-            projectId: project.id,
-            taskId: task.id,
-            id: 'term_worker_copy',
-            cols: 80,
-            rows: 24,
-          }),
-        )
-        assert.include(shell.message, 'To work in its files here, copy them from its Worktree.')
+        // The task's own terminal opens on its worker too, with what its shell prints there.
+        const shell = yield* client.OpenTerminal({
+          commandId: commandId(),
+          projectId: project.id,
+          taskId: task.id,
+          id: 'term_worker_copy',
+          cols: 100,
+          rows: 30,
+        })
+        assert.strictEqual(shell.id, 'term_worker_copy')
+        assert.deepStrictEqual(terminals.at(-1), { cols: 100, rows: 30 })
         const requested = { projectId: project.id, taskId: task.id, source: 'worker' as const }
         yield* Effect.flip(client.PrepareWorkerSnapshot({ ...requested, projectId: 'proj_' + '0'.repeat(32) }))
         const copy = yield* client.PrepareWorkerSnapshot(requested)
@@ -1142,7 +1725,7 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           assert.strictEqual((yield* Effect.flip(move(runner2))).message, 'runner-2 doesn’t offer large. Pick a model it has.')
           assert.strictEqual(
             yield* runsOn({ runs_on: 'nowhere' }),
-            'No worker of this project is called nowhere. Its workers: runner-1, runner-2, runner-3; or the home.',
+            'No worker is called nowhere. This home’s workers: runner-1, runner-2, runner-3; or the home.',
           )
           // To runner-1, which does: once its turn has ended, with what the home's worktree has.
           const first = yield* move(runner1)
@@ -1186,11 +1769,19 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           checkpointFails = true
           assert.include((yield* Effect.flip(move('home'))).message, 'runner-2 couldn’t bring its work home just now, so it stays there.')
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
+          // Its board card says where it runs too, as its plan places it.
+          const cardWorker = Effect.map(
+            client.GetBoard({ projectId: project.id }),
+            (board) => board.tasks.find((one) => one.taskId === task.id)?.workerId,
+          )
+          assert.strictEqual(yield* cardWorker, runner2)
           assert.isFalse(existsSync(join(worktree, 'made-on-runner-2.txt')))
           // Once it can, home it comes, with what runner-2 changed.
           checkpointFails = false
           assert.match(yield* runsOn({ runs_on: 'This Mac' }), /: Moved to this home: its lead carries on there\.$/u)
           yield* placedOn(null)
+          // On the home, its card names no worker.
+          assert.isUndefined(yield* cardWorker)
           assert.strictEqual(readFileSync(join(worktree, 'made-on-runner-2.txt'), 'utf8'), `written on ${runner2}\n`)
           assert.includeMembers(readdirSync(worktree), ['made-at-home.txt', 'made-on-runner-1.txt', 'made-on-runner-2.txt'])
           assert.deepStrictEqual(yield* move('home'), { kind: 'same' })
@@ -1214,6 +1805,10 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           const release = yield* Deferred.make<void>()
           let opening = 0
           let checkpointFails = false
+          // Its folder there can't close, as where what ran in it isn't confirmed stopped: the move is refused.
+          let closeFails = false
+          const placed: Array<string | null> = []
+          const unbarred: Array<string> = []
           const { client, grant, context } = yield* connected({
             workers: {
               list: () => [
@@ -1242,6 +1837,18 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
                       new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The worker is gone.' }),
                     )
                   : Effect.void,
+              closeFolder: (input) =>
+                closeFails && input.fromLastCheckpoint !== true
+                  ? Effect.fail(
+                      new AgentRequestFailed({
+                        method: 'workspace/checkpoint',
+                        failure: 'transient',
+                        message: 'runner-2 couldn’t confirm that what ran in the task’s folder stopped, so the folder stays there with it.',
+                      }),
+                    )
+                  : Effect.succeed({ stopped: 0 }),
+              unbar: (input) => void unbarred.push(input.workerId),
+              placed: (input) => void placed.push(input.workerId),
               open: (request) =>
                 Effect.gen(function* () {
                   opening += 1
@@ -1305,6 +1912,14 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           )
           // runner-2 can't bring its work home: the person said to move from what its last turn brought home.
           yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session?.turnRunning !== true)
+          // Where each move put it, said before its old folder could open again.
+          assert.include(placed, runner2)
+          // Its folder there won't close: the move is refused, the task stays, and its folder there may open again.
+          closeFails = true
+          const stays = yield* Effect.flip(client.MoveTaskTo({ commandId: commandId(), taskId: task.id, to: 'home' }))
+          assert.include(stays.message, 'couldn’t confirm that what ran in the task’s folder stopped')
+          assert.include(unbarred, runner2)
+          assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
           checkpointFails = true
           const lead: ToolAccess = { role: 'lead', projectId: project.id, threadId: task.threadId, sessionId: 'none', taskId: task.id }
           assert.match(

@@ -1,5 +1,5 @@
 import { type CommandEnvelope, Ids, newId, type ProjectId } from '@althar/domain'
-import { Commands, Ledger } from '@althar/persistence-sqlite'
+import { Commands, type Ledger } from '@althar/persistence-sqlite'
 import {
   type FieldAnswer,
   type Question,
@@ -9,15 +9,18 @@ import {
   questionContent,
   takesWords,
 } from '@althar/provider-adapters'
-import { Cause, Context, Crypto, Deferred, Effect, Layer, Schema } from 'effect'
+import { Cause, Context, Deferred, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { AttentionClosed, NotFound, QuestionUnanswered } from './errors'
 import { Instance } from './Instance'
 import { Live } from './Live'
 import { moveSession, releaseSession } from './Permissions'
 import { change, fact, timestamp } from './records'
 import { addItem, updateItem } from './threads'
+import { contentOf } from './itemContent'
 
 /*
  * Questions an agent asks the person (DEV-13), such as Claude Code's
@@ -168,12 +171,12 @@ export const touchQuestion = (attentionId: string) =>
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{ projectId: ProjectId; itemId: string; content: string }>`
       SELECT a.project_id, i.id AS item_id, i.content FROM attention_requests a
-      JOIN thread_items i ON i.id = json_extract(a.payload, '$.itemId')
+      JOIN thread_items i ON i.subject_id = a.id AND i.kind = 'question'
       WHERE a.id = ${attentionId} AND a.kind = 'question'`
-    if (row !== undefined) yield* updateItem(row.projectId, row.itemId, JSON.parse(row.content))
+    if (row !== undefined) yield* updateItem(row.projectId, row.itemId, 'question', contentOf('question', row.content) ?? {})
   })
 
-type Store = SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto | Instance | Live
+type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom | Instance | Live
 
 export class Questions extends Context.Service<
   Questions,
@@ -214,9 +217,10 @@ export class Questions extends Context.Service<
                 SELECT state, payload FROM attention_requests WHERE id = ${attentionId}`
               if (row?.state !== 'open') return false
               const payload = JSON.parse(row.payload) as QuestionPayload
-              const revision = yield* change('attention_requests', attentionId, {
-                state: 'withdrawn',
-                payload: JSON.stringify({ ...payload, withdrawn: 'turn' } satisfies QuestionPayload),
+              const revision = yield* moveAttention(attentionId, {
+                to: 'withdrawn',
+                set: { payload: JSON.stringify({ ...payload, withdrawn: 'turn' } satisfies QuestionPayload) },
+                by: 'Questions.withdraw',
               })
               yield* fact({
                 projectId: waiter.context.projectId,
@@ -271,6 +275,9 @@ export class Questions extends Context.Service<
                 kind: 'question',
                 addresseeActorId: instance.personId,
                 payload: JSON.stringify(payload),
+                // Its payload keeps them too, for a release (migration 0110).
+                threadId: askContext.threadId,
+                providerSessionId: askContext.sessionId === '' ? null : askContext.sessionId,
                 state: 'open',
                 createdAt: yield* timestamp,
               })}`
@@ -339,14 +346,17 @@ export class Questions extends Context.Service<
               const [now] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${input.attentionId}`
               if (now?.state !== 'open') return yield* new AttentionClosed({ attentionId: input.attentionId })
               const at = yield* timestamp
-              const revision = yield* change('attention_requests', input.attentionId, {
-                state: 'answered',
-                answeredAt: at,
-                payload: JSON.stringify({
-                  ...payload,
-                  answers,
-                  ...(input.keep === true ? { waitsForPlace: at } : {}),
-                } satisfies QuestionPayload),
+              const revision = yield* moveAttention(input.attentionId, {
+                to: 'answered',
+                set: {
+                  answeredAt: at,
+                  payload: JSON.stringify({
+                    ...payload,
+                    answers,
+                    ...(input.keep === true ? { waitsForPlace: at } : {}),
+                  } satisfies QuestionPayload),
+                },
+                by: 'Questions.answer',
               })
               yield* fact({
                 projectId: row.projectId,

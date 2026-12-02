@@ -2,7 +2,7 @@ import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 
-import { API_VERSION, HomeId } from '@althar/contracts'
+import { API_VERSION, HomeId, homeVersionWords } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 
 import { TransportError, transportError } from './errors'
@@ -57,8 +57,7 @@ export const readLocalEndpoint = (profile: string, expectedHome?: string) =>
       }
       const endpoint = Schema.decodeUnknownSync(LocalApiEndpoint)(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
       if (!isAbsolute(endpoint.address) || endpoint.address.includes('\0')) throw unsafe()
-      if (endpoint.apiVersion !== API_VERSION)
-        throw transportError('ApiVersionMismatch', 'This host and client speak different API versions. Update them before reconnecting.')
+      if (endpoint.apiVersion !== API_VERSION) throw transportError('ApiVersionMismatch', homeVersionWords(endpoint.apiVersion))
       if (expectedHome !== undefined && endpoint.homeId !== expectedHome)
         throw transportError('HomeMismatch', 'This profile belongs to a different Althar home. Check its identity before reconnecting.')
       return endpoint

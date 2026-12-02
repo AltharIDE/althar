@@ -2,16 +2,21 @@ import { chmodSync, existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 
-import { Clock, Context, Effect, Layer, Queue, Schedule, Stream } from 'effect'
+import { AgentRunOutcome } from '@althar/worker-protocol'
+import { Clock, Context, Effect, Exit, Layer, Option, Queue, Scope, Stream } from 'effect'
 
+import { Background } from './Background'
+import { RuntimeConfig } from './Config'
 import { NotFound } from './errors'
 import { Launches } from './Launches'
 import { Live } from './Live'
+import type { AssignedTerminal, WorkerTerminal } from './workerExecution'
 
 /*
  * The person's own terminals ([decisions](../../../docs/decisions/workspaces-and-runs.md#terminals)): a shell in a pseudo-terminal, as an
  * editor's terminal is, in the folder a run ran in, a task's worktree or the
- * project's repository. Althar owns the process and nothing reads it: what it
+ * project's repository; for a task that works on a worker, in its folder there,
+ * the shell the worker's own (`workerPty`), the rest as here. Althar owns the process and nothing reads it: what it
  * prints goes to the window that attached, as it comes, in pieces gathered a
  * few milliseconds at a time, and the end of it is kept so a window that
  * attaches again (a reload, another project and back) shows it as it was. A
@@ -44,6 +49,8 @@ export interface Pty {
   readonly pid: number
   /** What runs in front of the shell, by name: the shell's own where nothing else does. */
   readonly process: string
+  /** The shell's own name, where it runs elsewhere and only its pseudo-terminal knows it. */
+  readonly shell?: string
   onData(listener: (data: string) => void): unknown
   onExit(listener: (exit: { readonly exitCode: number; readonly signal?: number | undefined }) => void): unknown
   write(data: string): void
@@ -198,6 +205,81 @@ interface Terminal {
   exited: { readonly code: number } | null
 }
 
+/**
+ * A terminal in a task's folder on its worker, as a pseudo-terminal here is: what its shell prints, what is typed to it,
+ * its size and what runs in front of it go to and from the worker; holding it holds what it prints there; and killing it
+ * closes it there, as its shell ending ends it here.
+ */
+const workerPty = (
+  open: ((input: AssignedTerminal) => Effect.Effect<WorkerTerminal, unknown, Scope.Scope>) | undefined,
+  worker: Omit<AssignedTerminal, 'cols' | 'rows' | 'output' | 'front'>,
+  cols: number,
+  rows: number,
+) =>
+  Effect.gen(function* () {
+    if (open === undefined) return yield* Effect.fail(new Error('This home can’t open terminals on its workers: update Althar here.'))
+    const decoder = new TextDecoder()
+    const data = new Set<(data: string) => void>()
+    const ended = new Set<(exit: { readonly exitCode: number; readonly signal?: number | undefined }) => void>()
+    let early = ''
+    let front = ''
+    let shell: string | undefined
+    const scope = yield* Scope.make()
+    const opened = yield* open({
+      ...worker,
+      cols,
+      rows,
+      output: (bytes) => {
+        const text = decoder.decode(bytes, { stream: true })
+        if (data.size === 0) early += text
+        else for (const listener of data) listener(text)
+      },
+      front: (name) => {
+        // The first it says runs in front is its shell.
+        shell ??= name
+        front = name
+      },
+    }).pipe(
+      Scope.provide(scope),
+      Effect.tapError(() => Scope.close(scope, Exit.void)),
+      Effect.mapError((error) => (error instanceof Error ? error : new Error((error as { reason?: string }).reason ?? String(error)))),
+    )
+    void opened.process.exit.then(
+      (result) => {
+        for (const listener of ended) listener({ exitCode: result.exitCode ?? (result.outcome === AgentRunOutcome.STOPPED ? 0 : 1) })
+        void Effect.runPromise(Scope.close(scope, Exit.void))
+      },
+      () => {
+        for (const listener of ended) listener({ exitCode: 1 })
+        void Effect.runPromise(Scope.close(scope, Exit.void))
+      },
+    )
+    const pty: Pty = {
+      pid: 0,
+      get process() {
+        return front
+      },
+      get shell() {
+        return shell ?? 'shell'
+      },
+      onData: (listener) => {
+        data.add(listener)
+        if (early !== '') {
+          const waiting = early
+          early = ''
+          listener(waiting)
+        }
+      },
+      onExit: (listener) => ended.add(listener),
+      write: (text) => void opened.process.write(Buffer.from(text)).catch(() => undefined),
+      resize: (width, height) => opened.process.resize(width, height),
+      pause: () => opened.process.hold(true),
+      resume: () => opened.process.hold(false),
+      kill: () => void Effect.runPromise(Scope.close(scope, Exit.void)),
+    }
+    return pty
+  })
+
 export class Terminals extends Context.Service<
   Terminals,
   {
@@ -230,6 +312,7 @@ export class Terminals extends Context.Service<
       const launches = yield* Launches
       const live = yield* Live
       const spawner = yield* PtySpawner
+      const workers = Option.getOrUndefined(yield* Effect.serviceOption(RuntimeConfig))?.workers
       const terminals = new Map<string, Terminal>()
       const version = process.env.npm_package_version ?? '1'
 
@@ -240,8 +323,8 @@ export class Terminals extends Context.Service<
         launchId: term.launchId,
         folder: term.folder,
         where: term.where,
-        title: nameOf(term.front === '' ? term.shell : term.front),
-        busy: term.exited === null && !isShell(term.front, term.shell),
+        title: nameOf(term.front === '' ? (term.pty.shell ?? term.shell) : term.front),
+        busy: term.exited === null && !isShell(term.front, term.pty.shell ?? term.shell),
         startedAt: term.startedAt,
         exited: term.exited,
       })
@@ -297,34 +380,38 @@ export class Terminals extends Context.Service<
       )
 
       // What runs in front of each shell, read every second: its name, and whether closing it stops something.
-      yield* Effect.forkScoped(
-        Effect.repeat(
-          Effect.gen(function* () {
-            const changed = new Set<string>()
-            for (const term of terminals.values()) {
-              if (term.exited !== null) continue
-              let front = term.front
-              try {
-                front = term.pty.process
-              } catch {
-                // Ended in between; its exit says so.
-              }
-              if (front !== term.front) {
-                term.front = front
-                changed.add(term.projectId)
-              }
+      yield* (yield* Background).every(
+        'Terminals.front',
+        '1 second',
+        Effect.gen(function* () {
+          const changed = new Set<string>()
+          for (const term of terminals.values()) {
+            if (term.exited !== null) continue
+            let front = term.front
+            try {
+              front = term.pty.process
+            } catch {
+              // Ended in between; its exit says so.
             }
-            for (const projectId of changed) yield* told(projectId)
-          }),
-          Schedule.spaced('1 second'),
-        ),
+            if (front !== term.front) {
+              term.front = front
+              changed.add(term.projectId)
+            }
+          }
+          for (const projectId of changed) yield* told(projectId)
+        }),
+        { first: 'now' },
       )
 
       const open: Terminals['Service']['open'] = (input) =>
         Effect.gen(function* () {
           const there = terminals.get(input.id)
           if (there !== undefined) return shown(there)
-          const { path: folder, where } = yield* launches.terminalFolder({
+          const {
+            path: folder,
+            where,
+            worker,
+          } = yield* launches.terminalFolder({
             projectId: input.projectId,
             taskId: input.taskId,
             ...(input.launchId === undefined ? {} : { launchId: input.launchId }),
@@ -333,17 +420,26 @@ export class Terminals extends Context.Service<
           const raced = terminals.get(input.id)
           if (raced !== undefined) return shown(raced)
           const shell = shellOf(process.platform, process.env)
-          const pty = yield* Effect.try({
-            try: () =>
-              spawner.spawn(shell.file, shell.args, {
-                cwd: folder,
-                cols: input.cols,
-                rows: input.rows,
-                env: envOf(process.env, process.platform, version),
-              }),
-            catch: (cause) =>
-              new Error(`Althar couldn't start ${basename(shell.file)}: ${cause instanceof Error ? cause.message : String(cause)}`),
-          })
+          const pty =
+            worker === undefined
+              ? yield* Effect.try({
+                  try: () =>
+                    spawner.spawn(shell.file, shell.args, {
+                      cwd: folder,
+                      cols: input.cols,
+                      rows: input.rows,
+                      env: envOf(process.env, process.platform, version),
+                    }),
+                  catch: (cause) =>
+                    new Error(`Althar couldn't start ${basename(shell.file)}: ${cause instanceof Error ? cause.message : String(cause)}`),
+                })
+              : yield* workerPty(workers?.openTerminal, worker, input.cols, input.rows)
+          // A shell there opened while this one waited for the worker: the first one stands, and this one closes.
+          const late = terminals.get(input.id)
+          if (late !== undefined) {
+            pty.kill()
+            return shown(late)
+          }
           const term: Terminal = {
             id: input.id,
             projectId: input.projectId,

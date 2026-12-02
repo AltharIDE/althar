@@ -10,6 +10,7 @@ import {
 } from './gen/althar/worker/v1/control_pb.ts'
 import { validWorkerProtocolId } from './handshake.ts'
 import { MAX_AGENT_CHUNK, type AgentWorkerPool } from './agentRuns.ts'
+import { framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
 
 const handshakeMs = 5_000
 const identity = (value: Buffer): Buffer => value
@@ -28,6 +29,8 @@ export const connectAgentTools = (
   call: ServerDuplexStream<Buffer, Buffer>,
   pool: AgentWorkerPool,
   workerId: () => string | undefined,
+  /** Whether a call failed only because another connection held the home's worker ledger for a moment. */
+  busy: (error: unknown) => boolean = () => false,
 ): void => {
   let socket: Socket | undefined
   let release: (() => void) | undefined
@@ -37,6 +40,7 @@ export const connectAgentTools = (
     if (finished) return
     finished = true
     clearTimeout(timer)
+    frames.close()
     socket?.destroy()
     release?.()
   }
@@ -46,19 +50,25 @@ export const connectAgentTools = (
     call.emit('error', Object.assign(new Error(message), { code }))
   }
   const invalidate = (): void => fail(status.PERMISSION_DENIED, 'The agent tool connection has ended.')
+  // Ends the connection for what went wrong at home, such as a busy ledger: never the home, never the worker's fault.
+  const broke = (error: unknown): void => fail(status.UNAVAILABLE, busy(error) ? LEDGER_BUSY : 'The home’s tool connection failed.')
+  /** Whether the run still holds the connection, asked off any frame: as the home's output comes, or the worker ends. */
+  const holds = (): boolean => {
+    try {
+      return active?.() === true
+    } catch (error) {
+      broke(error)
+      return false
+    }
+  }
   const timer = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'The worker did not open the tool connection.'), handshakeMs)
   timer.unref()
   call.once('error', close)
   call.once('cancelled', close)
   call.once('close', close)
-  call.once('end', () => {
-    if (socket === undefined) return fail(status.INVALID_ARGUMENT, 'The worker did not open a tool connection.')
-    if (active?.() !== true) return invalidate()
-    socket.end()
-  })
 
   let id: string | undefined
-  call.on('data', (bytes: Buffer) => {
+  const receive = (bytes: Buffer): void => {
     if (finished) return
     let request: AgentToolsRequest
     try {
@@ -67,14 +77,22 @@ export const connectAgentTools = (
       fail(status.INVALID_ARGUMENT, 'The worker sent an invalid tool frame.')
       return
     }
-    const enrolled = workerId()
+    try {
+      take(request)
+    } catch (error) {
+      if (!frames.again(error)) broke(error)
+    }
+  }
+  const take = (request: AgentToolsRequest): void => {
+    const enrolled = frames.before(workerId)
     if (enrolled === undefined || (id !== undefined && id !== enrolled))
       return fail(status.UNAUTHENTICATED, 'The worker certificate is not enrolled.')
     const frame = request.payload
     if (socket === undefined) {
       if (frame.case !== 'runId' || !validWorkerProtocolId(frame.value, 'war_'))
         return fail(status.INVALID_ARGUMENT, 'The first tool frame needs its agent run ID.')
-      const lease = pool.openTools(enrolled, frame.value, invalidate)
+      const runId = frame.value
+      const lease = frames.before(() => pool.openTools(enrolled, runId, invalidate))
       if (lease === undefined) return fail(status.PERMISSION_DENIED, 'This worker has no tool connection for that run.')
       id = enrolled
       release = lease.release
@@ -85,7 +103,7 @@ export const connectAgentTools = (
       next.on('error', () => fail(status.UNAVAILABLE, 'The home tool server could not be reached.'))
       next.on('data', (output: Buffer) => {
         if (finished) return
-        if (!lease.active()) return invalidate()
+        if (!holds()) return invalidate()
         for (let offset = 0; offset < output.length; offset += MAX_AGENT_CHUNK) {
           const data = output.subarray(offset, offset + MAX_AGENT_CHUNK)
           if (!call.write(Buffer.from(toBinary(AgentToolsResponseSchema, create(AgentToolsResponseSchema, { data }))))) next.pause()
@@ -98,7 +116,7 @@ export const connectAgentTools = (
       })
       return
     }
-    if (active?.() !== true) return invalidate()
+    if (frames.before(() => active?.()) !== true) return invalidate()
     if (frame.case !== 'data' || frame.value.length === 0 || frame.value.length > MAX_AGENT_CHUNK)
       return fail(status.INVALID_ARGUMENT, 'The worker sent invalid tool data.')
     if (!socket.write(frame.value)) {
@@ -107,5 +125,18 @@ export const connectAgentTools = (
         if (!finished) call.resume()
       })
     }
-  })
+  }
+  // Each frame asks the ledger before it changes anything (`frames.before`).
+  const frames = framesInOrder(
+    receive,
+    () => {
+      if (socket === undefined) return fail(status.INVALID_ARGUMENT, 'The worker did not open a tool connection.')
+      if (!holds()) return invalidate()
+      socket.end()
+    },
+    busy,
+    call,
+  )
+  call.on('data', frames.push)
+  call.once('end', frames.end)
 }

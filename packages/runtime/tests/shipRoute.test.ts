@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { MergeRules } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ShipRoute } from '@althar/contracts'
+import type { ProjectId } from '@althar/domain'
 import type { Holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Layer, Option } from 'effect'
@@ -14,7 +15,7 @@ import { SqlClient } from 'effect/sql'
 import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
-import { ShipRefused } from '../src/errors'
+import { NotFound, ShipRefused } from '../src/errors'
 import { Instance } from '../src/Instance'
 import { Policies } from '../src/Policies'
 import { Projects } from '../src/Projects'
@@ -24,6 +25,7 @@ import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { approvalShort, routeOf, routeOfShip, setShipRoute, shipStopOf, shipUnderWayOf, taskShipRoute } from '../src/shipRoute'
 import { callTool, fakeConnectors, HOST, hosted, items, notices, runtime, until } from './support'
+import { identify } from '@althar/testing'
 
 /*
  * A Ship's route (a task is a conversation plus parts, "Ship"): whether its
@@ -69,8 +71,7 @@ const onGitHub = (more: Omit<Parameters<typeof makeFakeService>[0] & object, 'pu
   const { working, bare } = hosted()
   const github = makeFakeService({ pushUrl: () => bare, ...more })
   github.addRepository(['meridian', 'api'])
-  git(working, 'config', 'user.name', 'Fake')
-  git(working, 'config', 'user.email', 'fake@althar.test')
+  identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
 }
 
@@ -207,6 +208,166 @@ const shipReviewed = (taskId: string) =>
   })
 
 describe('how far a Ship goes', () => {
+  it.live('refuses to ship a missing, unstarted or abandoned task before making a run', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const draft = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Pending work',
+        draft: true,
+      })
+      assert.instanceOf(yield* Effect.flip(ship('task_missing')), NotFound)
+      assert.deepInclude(yield* Effect.flip(ship(draft.taskId)), { _tag: 'ShipRefused', why: 'nothing' })
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE tasks SET state = 'abandoned' WHERE id = ${draft.taskId}`
+      assert.deepInclude(yield* Effect.flip(ship(draft.taskId)), { _tag: 'ShipRefused', why: 'nothing' })
+      assert.lengthOf(yield* shipRuns(draft.taskId), 0)
+      assert.lengthOf(github.changes, 0)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('does not ship an accepted boundary from before the pull request’s published head', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      const old = git(task.path, 'rev-parse', 'HEAD^')
+      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      commitIn(task.path, 'This commit has not been accepted for Ship')
+      assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId, undefined, {}), [])
+      assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId, undefined, { [workspace!.id]: old }), [])
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+      const waiting = yield* changes.aheadOfOpen(task.taskId)
+      assert.lengthOf(waiting, 1)
+      assert.deepInclude(waiting[0], { where: 'PR #1', count: 1 })
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('refuses the base-only shortcut for task work and for a base-only Ship that was called off', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      commitIn(task.path, 'An edit of the task’s own')
+      assert.isFalse(yield* changes.onlyBaseWaits(task.taskId))
+      assert.deepInclude(yield* Effect.flip(changes.sendBaseOnly(task.taskId)), { _tag: 'ShipRefused', why: 'working' })
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+
+      git(task.path, 'reset', '--hard', pushed)
+      mainMovesOn(bare, task.path)
+      git(task.path, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'merge', '-q', '--no-edit', 'origin/main')
+      assert.isTrue(yield* changes.onlyBaseWaits(task.taskId))
+      assert.deepInclude(yield* Effect.flip(changes.sendBaseOnly(task.taskId, Effect.succeed(false))), {
+        _tag: 'ShipRefused',
+        why: 'working',
+      })
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+      assert.isNotEmpty(yield* changes.aheadOfOpen(task.taskId))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('skips stored pull requests whose workspace is unavailable or whose pull request is closed', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      commitIn(task.path, 'A follow-up that stays local')
+      yield* sql`UPDATE workspaces SET path = ${join(task.path, 'unavailable-checkout')} WHERE task_id = ${task.taskId}`
+      assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId), [])
+      assert.isFalse(yield* changes.onlyBaseWaits(task.taskId))
+      assert.deepStrictEqual(yield* changes.sendBaseOnly(task.taskId), [])
+      yield* sql`UPDATE workspaces SET path = ${task.path} WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.state', 'closed') WHERE task_id = ${task.taskId}`
+      assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId), [])
+      assert.isFalse(yield* changes.onlyBaseWaits(task.taskId))
+      assert.deepStrictEqual(yield* changes.sendBaseOnly(task.taskId), [])
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('keeps an open draft and its branch as they were when the task goes back to a prototype', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      const [run] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${task.taskId} LIMIT 1`
+      yield* sql`UPDATE task_plans SET parameters = json_set(parameters, '$.keptOpen', 1) WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      commitIn(task.path, 'A direction explored after the draft opened')
+      assert.isTrue(yield* changes.keptOpen(task.taskId))
+      const kept = yield* changes.publish({
+        projectId: task.projectId as ProjectId,
+        taskId: task.taskId,
+        runId: run!.id,
+        end: 'none',
+        ships: true,
+      })
+      assert.lengthOf(kept, 1)
+      assert.deepInclude(kept[0], { kind: 'kept', pullRequest: 'PR #1' })
+      assert.lengthOf(github.changes, 1)
+      assert.isTrue(github.changes[0]?.draft)
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('keeps a published branch and pull request after retargeting would conflict', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const changes = yield* Changes
+      const before = git(task.path, 'rev-parse', 'HEAD')
+      git(working, 'switch', '-q', '-c', 'release')
+      writeFileSync(join(working, 'change.txt'), 'An incompatible release change.\n')
+      git(working, 'add', 'change.txt')
+      git(working, 'commit', '-q', '-m', 'Start release')
+      git(working, 'switch', '-q', 'main')
+      // An existing name from an earlier retarget must also survive the refusal.
+      git(task.path, 'branch', `${BRANCH}-2`, before)
+      const refused = yield* Effect.flip(changes.retarget(task.taskId, 'release'))
+      assert.match(String(refused), /still works toward main: its commits conflict with release in change.txt/)
+      assert.strictEqual(git(task.path, 'branch', '--show-current'), BRANCH)
+      assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), before)
+      assert.strictEqual(git(task.path, 'rev-parse', `${BRANCH}-2`), before)
+      assert.strictEqual(git(task.path, 'branch', '--list', `${BRANCH}-3`), '')
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), before)
+      assert.strictEqual(github.changes[0]?.target, 'main')
+      assert.strictEqual((yield* changes.ofTask(task.taskId))[0]?.state, 'open')
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('ships reviewed code but leaves its merge to the person when the lead set findings aside', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[review:always] [lead:set-aside]')
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE workspaces SET held_at = ${new Date().toISOString()} WHERE task_id = ${task.taskId}`
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      commitIn(task.path, 'Follow-up sent with findings awaiting a person')
+      yield* ship(task.taskId, { review: true, far: 'merge' })
+      yield* shipped(task.taskId)
+      yield* wentUp(bare, task.path, pushed)
+      assert.lengthOf(github.merged, 0)
+      assert.include(
+        yield* titles(task.threadId),
+        'Not merged: the lead set 2 findings of the review aside. Read why, then merge it yourself.',
+      )
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
   it.live('with its review off, sends what waits at once, owes no review after, and as far as a push leaves a draft a draft', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {

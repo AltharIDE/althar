@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 
 import type { AgentStatus, AttentionRequest, HeldForLimit, LimitCall as Limit, StuckStep } from '@althar/contracts'
-import { RateLimit, type RateLimitOption } from '@althar/ui'
+import { RateLimit, type RateLimitOption } from '@althar/ui/thread'
 
 import type { StuckAnswer } from '../../data/client'
 import { keys } from '../../data/reads'

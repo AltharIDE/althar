@@ -4,7 +4,7 @@ import { isIP } from 'node:net'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
 import { bindWorkerHandshake, workerCertificateFingerprint } from '@althar/worker-protocol/grpc'
-import { makeAgentWorkerPool, type AgentWorkerConnection, type AgentWorkerPool } from '@althar/worker-protocol/agent-runs'
+import { makeAgentWorkerPool, type AgentWorkerConnectionChanged, type AgentWorkerPool } from '@althar/worker-protocol/agent-runs'
 import { connectHomeRelay, validateHomeRelay } from '@althar/worker-protocol/relay'
 import { Clock, Effect, Schema } from 'effect'
 
@@ -12,7 +12,7 @@ import { fileErrorCode, PrivateFileError, readPrivate, writePrivate } from '../p
 import { WorkerHomeError } from './errors'
 import { homeAddresses, SERVER_NAME, workerAuthority } from './authority'
 import { keyFingerprint, workerCodes, type WorkerGrant } from './codes'
-import { openWorkerStore, type EnrolledWorker } from './store'
+import { ledgerBusy, openWorkerStore, type EnrolledWorker } from './store'
 
 export interface WorkerHomePaths {
   readonly profile: string
@@ -137,10 +137,17 @@ export interface WorkerListener {
   readonly agentWorkers: AgentWorkerPool
   /** The home's enrolled workers, connected or not, for its own list of them. */
   readonly workers: () => ReadonlyArray<EnrolledWorker>
-  /** Takes a worker out of this home: its certificate is no longer accepted, and it gets no more work. */
+  /** Where a worker may reach the home now, `host:port`, best first: what it gives a worker it adds. */
+  readonly addresses?: () => ReadonlyArray<string>
+  /**
+   * Takes a worker out of this home: its certificate is no longer accepted, and it gets no more work. Connected now, it
+   * hears so and takes itself off its computer; away, it hears so once it connects again.
+   */
   readonly revoke: (workerId: string) => void
-  /** The run a worker's reservation still holds, through a dropped connection, until it says the run ended. */
-  readonly outstanding: (workerId: string) => { readonly workspaceId: string } | undefined
+  /** The runs a worker may still be at, through a dropped connection, until it says each ended. */
+  readonly outstanding: (workerId: string) => ReadonlyArray<{ readonly runId: string; readonly workspaceId: string }>
+  /** What the home keeps of each task folder a worker holds for it, to take it up again after a restart. */
+  readonly folders: Awaited<ReturnType<typeof openWorkerStore>>['folders']
   /** The home keeps its own authority: it enrolls workers itself (`managed`), rather than an operator's certificates. */
   readonly managed?: WorkerEnrollment
   readonly close: () => void
@@ -149,7 +156,9 @@ export interface WorkerListener {
 /** What the home's own authority lets it do: sign a worker's key, make a one-time code, and say which projects it works on. */
 export interface WorkerEnrollment {
   readonly enroll: (input: { readonly publicKey: Uint8Array; readonly name: string; readonly ssh: string | null }) => WorkerGrant
-  readonly code: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number }>
+  readonly code: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
+  /** The ids of the codes a worker joined with, while each is kept: a window tells the worker its code added by them. */
+  readonly joinedWith?: (workerId: string) => ReadonlyArray<string>
   readonly assign: (workerId: string, projectIds: ReadonlyArray<string>) => void
 }
 
@@ -158,7 +167,7 @@ const startListener = async (
   homeId: string,
   config: typeof Configuration.Type,
   now: () => number,
-  connectionChanged: ((outcome: AgentWorkerConnection) => void) | undefined,
+  connectionChanged: AgentWorkerConnectionChanged | undefined,
 ): Promise<WorkerListener> => {
   const relay = config.version === 1 ? await relayFiles(options, config.relay) : undefined
   const authority = config.version === 2 ? await workerAuthority(options.profile, now()) : undefined
@@ -177,11 +186,27 @@ const startListener = async (
     try {
       const address = config.version === 1 ? config.address : '::'
       const ip = address.includes(':') ? `[${address}]` : address
-      const agentWorkers = makeAgentWorkerPool(store.agents, connectionChanged)
+      // Each worker's connections kept as they come: the window tells one that never reached this home from one gone offline.
+      // Its kept runs are taken up by what the home gives once this listener is its own (`keepRuns`): none reconciled before.
+      // Its streams, as its other listener, take a frame again where the ledger was busy (`ledgerBusy`).
+      const agentWorkers = makeAgentWorkerPool(
+        { ...store.agents, busy: ledgerBusy },
+        (outcome, workerId) => {
+          try {
+            store.seen(workerId, outcome)
+          } catch {
+            // What it keeps of when a worker was seen must never cut a worker's connection off.
+          }
+          connectionChanged?.(outcome, workerId)
+        },
+        { takesKeptRuns: true },
+      )
       const bound = await bindWorkerHandshake(`${ip}:${config.port}`, {
         homeId,
         ...tls,
         workerForCertificate: store.workerForCertificate,
+        workerRemoved: store.workerRemoved,
+        busy: ledgerBusy,
         diagnostics: store,
         agentWorkers,
       })
@@ -220,14 +245,20 @@ const startListener = async (
         port: bound.port,
         agentWorkers,
         workers: () => store.workers(),
-        revoke: (workerId: string) => store.revoke(workerId),
+        addresses: () => homeAddresses(bound.port),
+        revoke: (workerId: string) => {
+          store.revoke(workerId)
+          agentWorkers.remove(workerId)
+        },
         outstanding: (workerId: string) => store.agents.outstanding(workerId),
+        folders: store.folders,
         ...(codes === undefined
           ? {}
           : {
               managed: {
                 enroll,
                 code: codes.make,
+                joinedWith: codes.joinedWith,
                 assign: (workerId, projectIds) => store.assign(workerId, projectIds),
               },
             }),
@@ -258,7 +289,7 @@ const startManaged = async (
   homeId: string,
   port: number,
   now: () => number,
-  connectionChanged: ((outcome: AgentWorkerConnection) => void) | undefined,
+  connectionChanged: AgentWorkerConnectionChanged | undefined,
 ) => {
   try {
     return await startListener(options, homeId, { version: 2, port }, now, connectionChanged)
@@ -272,13 +303,13 @@ const startKept = (
   homeId: string,
   config: typeof Configuration.Type,
   now: () => number,
-  connectionChanged: ((outcome: AgentWorkerConnection) => void) | undefined,
+  connectionChanged: AgentWorkerConnectionChanged | undefined,
 ) =>
   config.version === 1
     ? startListener(options, homeId, config, now, connectionChanged)
     : startManaged(options, homeId, config.port, now, connectionChanged)
 
-export const listenWorkers = (options: WorkerHomePaths, homeId: string, connectionChanged?: (outcome: AgentWorkerConnection) => void) =>
+export const listenWorkers = (options: WorkerHomePaths, homeId: string, connectionChanged?: AgentWorkerConnectionChanged) =>
   Clock.clockWith((clock) =>
     Effect.acquireRelease(
       Effect.tryPromise({
@@ -297,7 +328,7 @@ export const listenWorkers = (options: WorkerHomePaths, homeId: string, connecti
  * Lets a home take workers, now, without a restart (the person's Add a worker): it keeps a managed configuration, makes
  * its own authority, and opens its worker port, `WORKER_PORT` where that is free. A home already listening stays as it is.
  */
-export const openWorkers = (options: WorkerHomePaths, homeId: string, connectionChanged?: (outcome: AgentWorkerConnection) => void) =>
+export const openWorkers = (options: WorkerHomePaths, homeId: string, connectionChanged?: AgentWorkerConnectionChanged) =>
   Clock.clockWith((clock) =>
     Effect.acquireRelease(
       Effect.tryPromise({

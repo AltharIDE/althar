@@ -2,10 +2,11 @@ import type { LoadWorker } from '../chrome/LoadMeter/load'
 import { Brand } from '../foundations/brands/brands'
 import type { CloudUse } from '../setup/Computers/Cloud'
 import type { ComputerWorker } from '../setup/Computers/Computers'
+import type { WorkerReachView } from '../setup/Computers/WorkerReachStrip'
 
 /*
- * The home's workers on a Tuesday afternoon: a build box at work on one of
- * Meridian's tasks, a spare one free, one out of disk space, and one that
+ * The home's workers on a Tuesday afternoon: a build box at work on two of
+ * the six tasks it takes at once, a spare one free, one out of disk space, and one that
  * hasn't connected since the weekend. And Althar Cloud's use this month, for
  * when a home has it. Every number is made up, and the same on every run.
  */
@@ -18,7 +19,11 @@ export const WORKER_AT_WORK: ComputerWorker = {
   name: 'Linux worker 3c3f9a',
   kind: 'Linux · arm64 · 16 cores',
   state: 'working',
-  task: { id: 'task_418', title: 'Repair token refresh on privilege change', project: 'Meridian' },
+  tasks: [
+    { id: 'task_418', title: 'Repair token refresh on privilege change', project: 'Meridian' },
+    { id: 'task_421', title: 'Sidebar row shows a worker’s load', project: 'Halyard' },
+  ],
+  atOnce: { count: 6, own: false, machine: { count: 6, memory: 64, cores: 16 } },
   memoryFree: '41.2 GB',
   diskFree: '186 GB',
   agents: [claude, codex],
@@ -30,7 +35,8 @@ export const WORKER_FREE: ComputerWorker = {
   name: 'Linux worker 98b21d',
   kind: 'Linux · x64 · 8 cores',
   state: 'free',
-  task: null,
+  tasks: [],
+  atOnce: { count: 3, own: false, machine: { count: 3, memory: 16, cores: 8 } },
   memoryFree: '12.4 GB',
   diskFree: '74 GB',
   agents: [codex],
@@ -42,7 +48,7 @@ export const WORKER_FULL: ComputerWorker = {
   name: 'Linux worker 3e51c0',
   kind: 'Linux · x64 · 4 cores',
   state: 'full',
-  task: null,
+  tasks: [],
   memoryFree: '6.1 GB',
   diskFree: '0 MB',
   agents: [claude],
@@ -54,18 +60,54 @@ export const WORKER_OFFLINE: ComputerWorker = {
   name: 'Linux worker 0fc47e',
   kind: null,
   state: 'offline',
-  task: null,
+  tasks: [],
   memoryFree: null,
   diskFree: null,
   agents: [],
   projects: ['Halyard'],
 }
 
+/** What a worker on another network, without Tailscale, found of its way back to This Mac, over SSH. */
+export const REACH_OTHER_NETWORK: WorkerReachView = {
+  title: 'hermes-box has never reached This Mac',
+  line: 'It’s on another network, 10.0.4.x, without Tailscale.',
+  ways: [
+    {
+      title: 'Install Tailscale on hermes-box',
+      body: 'Signed in to the same tailnet as This Mac, which is on it already, at 100.88.12.7.',
+      command: 'curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up',
+    },
+    { title: 'Or put it on This Mac’s network', body: '192.168.1.x, where This Mac is at 192.168.1.24.' },
+  ],
+  tried: [
+    { address: '192.168.1.24:6770', via: 'Local network', said: 'No answer', answered: false },
+    { address: '100.88.12.7:6770', via: 'Tailscale', said: 'hermes-box isn’t on Tailscale', answered: false },
+    { address: 'studio-mbp.local:6770', via: 'Its name', said: 'Name not found', answered: false },
+  ],
+  note: 'Checked at 11:32',
+}
+
+/** Added over SSH, and has never connected: it can't reach its home, which its view says why of. */
+export const WORKER_NEVER: ComputerWorker = {
+  id: 'wrk_aa123578b8724b209ffa0f8562e0afc4',
+  name: 'hermes-box',
+  kind: null,
+  state: 'offline',
+  tasks: [],
+  memoryFree: null,
+  diskFree: null,
+  agents: [],
+  projects: [],
+  managed: true,
+  reachable: true,
+  away: { never: true, line: 'Can’t reach This Mac', reach: REACH_OTHER_NETWORK },
+}
+
 export const WORKERS = [WORKER_AT_WORK, WORKER_FREE, WORKER_FULL, WORKER_OFFLINE]
 
 /** The same workers, as the load popover lists them. */
 export const LOAD_WORKERS: LoadWorker[] = [
-  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', detail: 'Repair token refresh on privilege change · Meridian' },
+  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', detail: '2 of 6 at work · 41.2 GB free' },
   { id: WORKER_FREE.id, name: WORKER_FREE.name, state: 'free', detail: '12.4 GB memory free' },
   { id: WORKER_OFFLINE.id, name: WORKER_OFFLINE.name, state: 'offline', detail: 'Not connected' },
 ]

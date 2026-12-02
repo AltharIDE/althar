@@ -130,6 +130,38 @@ export const readIssueDiscussion = (
     return yield* fail(product, 'This connection has no issue discussion API.')
   })
 
+/**
+ * Whether a comment is the issue's, before it is edited or replied to: Linear's and GitHub's are written to by the
+ * comment's id alone, so each is read first, and its issue compared. The others' are taken as named.
+ */
+export const commentOnIssue = (
+  product: Product,
+  api: ServiceApi,
+  issue: { readonly id: string; readonly ref: string },
+  comment: string,
+): Effect.Effect<boolean, ConnectorFailed> =>
+  Effect.gen(function* () {
+    if (product === 'linear') {
+      const target = yield* api.request({
+        query: 'query($id: String!) { comment(id: $id) { id issue { id } parent { id } } }',
+        variables: { id: comment },
+      })
+      const parsed = yield* decode(
+        product,
+        Schema.Struct({ comment: Schema.Struct({ issue: Schema.NullOr(Schema.Struct({ id: Schema.String })) }) }),
+        target.body,
+      )
+      return parsed.comment.issue?.id === issue.id
+    }
+    if (product === 'github') {
+      const [repository = '', number = ''] = issue.ref.split('#')
+      const target = yield* api.request({ path: `/repos/${repository}/issues/comments/${encodeURIComponent(comment)}` })
+      const parsed = yield* decode(product, Schema.Struct({ issue_url: Schema.String }), target.body)
+      return new URL(parsed.issue_url).pathname.toLowerCase().endsWith(`/repos/${repository}/issues/${number}`.toLowerCase())
+    }
+    return true
+  })
+
 /** Editing addresses a stable comment ID; replies use Linear's root comment or GitLab's discussion ID. */
 export const issueCommentRequest = (
   product: Product,

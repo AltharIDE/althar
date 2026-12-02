@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import type { UpdateReadyProps } from '@althar/ui'
+import type { UpdateReadyProps } from '@althar/ui/chrome'
 
 import type { UpdateGlance } from '../../main/updates'
 import { useServices } from '../data/services'

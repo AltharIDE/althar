@@ -1,4 +1,4 @@
-import { kindWords, type Reviewing, isAnswered } from '@althar/contracts'
+import { kindWords, type Reviewing, isAnswered, isUndrafted } from '@althar/contracts'
 
 /*
  * What waits on the person, by kind, in the words every place uses for it:
@@ -7,7 +7,7 @@ import { kindWords, type Reviewing, isAnswered } from '@althar/contracts'
  * runtime's notifications say too), so the same call never reads two ways.
  */
 
-export { isAnswered, isUnshipped, kindWords } from '@althar/contracts'
+export { isAnswered, isUndrafted, isUnshipped, kindWords } from '@althar/contracts'
 
 /** A call's kind, in its word: an agent's question; out of usage or stuck if it is about a step; else a permission. */
 export const callKindOf = (call: { readonly kind: string; readonly stuck: { readonly why: string } | null }): string =>
@@ -27,12 +27,14 @@ export const callKindOf = (call: { readonly kind: string; readonly stuck: { read
 export const whereOf = (call: { readonly taskTitle: string | null }): string => call.taskTitle ?? 'Coordinator'
 
 /**
- * A plain task that finished (DEV-96), or a review answered: it waits in
- * Needs you, as Finished, counted as any work ready, until the person
- * settles it (Done) or keeps it for later. Opening it moves nothing.
+ * A plain task that finished (DEV-96), or a review answered, or one that
+ * finished with no draft to post: it waits in Needs you, as Finished,
+ * counted as any work ready, until the person settles it (Done) or keeps it
+ * for later. Opening it moves nothing.
  */
 export const isFinished = (task: { readonly kind: string; readonly phase: string; readonly reviewing?: Reviewing }): boolean =>
-  (task.kind === 'plain' || (task.kind === 'review' && isAnswered(task.reviewing))) && task.phase === 'ready'
+  (task.kind === 'plain' || (task.kind === 'review' && (isAnswered(task.reviewing) || isUndrafted(task.reviewing)))) &&
+  task.phase === 'ready'
 
 /**
  * Whether a task is the person's to settle with Done or Keep for later: a
@@ -49,15 +51,27 @@ export const isSettleable = (task: {
 
 /**
  * Whether a finished task takes Keep for later: any kind, a prototype or a chat that ends on its branch included, waiting
- * in Needs you and not settled (a merged one's later commits wait for a pull request), with no pull request of its own open
- * and nothing held for Ship. Those wait on the person in their own ways (accepting, Ship), which a kept row doesn't show.
+ * in Needs you and not settled (a merged one's later commits wait for a pull request), with no pull request of its own open:
+ * that waits on the person on its host, which a kept row doesn't show. Commits held for Ship keep too: they stay held, and
+ * Accept or Ship are there when it is opened.
  */
-export const takesKeep = (task: {
-  readonly phase: string
-  readonly state?: string | undefined
-  readonly pullOpen: boolean
-  readonly held?: unknown
-}): boolean => task.phase === 'ready' && task.state !== 'done' && task.state !== 'abandoned' && !task.pullOpen && task.held == null
+export const takesKeep = (task: { readonly phase: string; readonly state?: string | undefined; readonly pullOpen: boolean }): boolean =>
+  task.phase === 'ready' && task.state !== 'done' && task.state !== 'abandoned' && !task.pullOpen
+
+/** What the window says where Done or Keep for later was answered and the task didn't move, by why it didn't. */
+export const unmovedText = {
+  pullOpen: 'Its pull request is open, so it waits there: merge or close it first.',
+  waits: 'Something of it waits on you, so it stays as it was.',
+  other: 'Althar couldn’t move it, so it stays as it was.',
+}
+
+/**
+ * Why a task Done or Keep for later didn't move, as it reads now, where that says so: its pull request open, or a call of it
+ * waiting on the person. Under way reads the same for its lead at work, its turn queued, a pull request opening or checks
+ * running, so it, and anything else, says only that it stays.
+ */
+export const unmovedWhy = (task: { readonly phase: string; readonly pullOpen: boolean }): string =>
+  task.pullOpen ? unmovedText.pullOpen : task.phase === 'waiting' ? unmovedText.waits : unmovedText.other
 
 /**
  * What a finished lead's report leaves to the person, in a line: the last line of it that asks, else its last line. Null where
@@ -71,9 +85,15 @@ export const askOf = (summary: string | null | undefined): string | null => {
   return lines.findLast((line) => line.endsWith('?')) ?? lines.at(-1) ?? null
 }
 
-/** Whether a settleable task takes Done: a plain one, a change that built nothing, or a review answered; a review with a draft settles as it is posted. */
+/**
+ * Whether a settleable task takes Done: a plain one, a change that built nothing, a review answered, or one with no draft to
+ * post (DEV-315); a review with a draft settles as it is posted.
+ */
 export const takesDone = (task: {
   readonly kind: string
   readonly reviewing?: Reviewing
   readonly nothingBuilt?: boolean | undefined
-}): boolean => task.kind === 'plain' || task.nothingBuilt === true || (task.kind === 'review' && isAnswered(task.reviewing))
+}): boolean =>
+  task.kind === 'plain' ||
+  task.nothingBuilt === true ||
+  (task.kind === 'review' && (isAnswered(task.reviewing) || isUndrafted(task.reviewing)))

@@ -1,4 +1,6 @@
-import { AltharLine, Issue, Markdown, Reviewer, Verdict } from '@althar/ui'
+import { Issue } from '@althar/ui/coordinator'
+import { Verdict } from '@althar/ui/foundations'
+import { AltharLine, Markdown, Reviewer } from '@althar/ui/thread'
 import { createContext, useContext } from 'react'
 
 import { productBrand, productName } from '../../shared/products'

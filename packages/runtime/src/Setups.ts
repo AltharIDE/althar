@@ -7,7 +7,8 @@ import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { type LaunchSpec, type Question, type QuestionAnswer, spawnOwned, withoutTrailingSlashes } from '@althar/provider-adapters'
 import { bumpRevision } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope } from 'effect'
+import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from './Config'
@@ -15,12 +16,15 @@ import { coordinatorFolderAt } from './coordinatorFolder'
 import { makeKeyedLock } from './keyedLock'
 import { Instance } from './Instance'
 import { printedMore, uncoloured } from './leftRunning'
+import { type Recorded, recordedOf } from './recordedSetup'
 import { change, fact, timestamp } from './records'
 import { installIn } from './runCommand'
 import { ASIDE_BUILDS, onScratch } from './scratch'
 import { addItem, updateItem } from './threads'
 import { Questions } from './Questions'
-import { POOL, type ToolAccess, ToolRefused, ToolServer } from './ToolServer'
+import { defineTool, POOL } from './toolDefinition'
+import { type ToolAccess, ToolServer } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 import { taskWorker, type WorkerSetupOutcome } from './workerExecution'
 import type { WorkerSetupCommands } from '@althar/worker-protocol/agent-runs'
 
@@ -78,24 +82,6 @@ export interface SetUp {
   /** The files a recorded setup copies that it couldn't; absent for none. */
   readonly missing?: ReadonlyArray<string>
 }
-
-/** A repository's setup as a lead recorded it, or the person changed it: what Althar replays in each new task's worktree. */
-export const Recorded = Schema.Struct({
-  /** Ignored files and folders to copy from the person's checkout, from the repository's root. */
-  copy: Schema.Array(Schema.String),
-  /** The commands that get it ready, run one after another from the repository's folder, until one fails. */
-  commands: Schema.Array(Schema.String),
-  /** When it was recorded. */
-  at: Schema.String,
-  /** The task whose lead recorded it; null for the person's. */
-  taskId: Schema.NullOr(Schema.String),
-})
-export type Recorded = typeof Recorded.Type
-
-const decodeRecorded = Schema.decodeUnknownOption(Schema.fromJsonString(Recorded))
-
-/** A binding's recorded setup, as its column keeps it; null for none, or one that can't be read. */
-export const recordedOf = (json: string | null): Recorded | null => (json === null ? null : Option.getOrNull(decodeRecorded(json)))
 
 /** How a recorded setup's commands run as one line: each on its own, in order, stopping at the first that fails. */
 export const lineOf = (commands: ReadonlyArray<string>, platform: NodeJS.Platform): string =>
@@ -212,6 +198,20 @@ export const setupOf = (given: {
   return { copy: [...new Set(named.map(copyablePath).filter((one) => one !== null))], commands }
 }
 
+/** A tool's input as an object, whatever it was given: its fields are read as leniently as a lead sends them. */
+const recordOf = (input: unknown): Readonly<Record<string, unknown>> =>
+  typeof input === 'object' && input !== null ? (input as Readonly<Record<string, unknown>>) : {}
+
+/** The words in a list a tool was given, whatever else is in it, or none where it isn't a list. */
+const stringsIn = (value: unknown): ReadonlyArray<string> =>
+  Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []
+
+/** The repository a tool's input names, where it names one by a word. */
+const namedIn = (input: unknown): string | undefined => {
+  const { repository } = recordOf(input)
+  return typeof repository === 'string' && repository.trim() !== '' ? repository : undefined
+}
+
 /** How long a setup may run, unless a test says otherwise. */
 const WITHIN = Duration.minutes(10)
 /** How many of the last lines a failed setup printed are kept, and at most how much of them. */
@@ -284,7 +284,7 @@ interface WorkerSetupPlan {
   readonly record: (result: WorkerSetupOutcome | undefined) => Effect.Effect<void>
 }
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | RuntimeConfig
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance | RuntimeConfig
 
 /** A worktree of the task's, set up already or not, to set up again. */
 interface Again extends Unset {
@@ -336,7 +336,7 @@ export class Setups extends Context.Service<
             SELECT id, project_id, content FROM thread_items WHERE kind = 'setup' AND json_extract(content, '$.ended') IS NULL`
           const at = yield* timestamp
           for (const item of open)
-            yield* updateItem(item.projectId, item.id, {
+            yield* updateItem(item.projectId, item.id, 'setup', {
               ...(JSON.parse(item.content) as Record<string, unknown>),
               ended: { at, code: null, timedOut: false, stopped: true, last: null },
             })
@@ -477,7 +477,7 @@ export class Setups extends Context.Service<
           const last = printed === '' ? null : printed
           const done: SetUp = { at: yield* timestamp, command, ...ran, last, ...(missing.length === 0 ? {} : { missing }) }
           if (record) yield* kept(unset, done)
-          yield* updateItem(unset.projectId, item, {
+          yield* updateItem(unset.projectId, item, 'setup', {
             ...shown,
             ended: {
               at: done.at,
@@ -716,16 +716,20 @@ export class Setups extends Context.Service<
         ].join(' ')
       }
 
-      const installTool = {
+      const installTool = defineTool({
         name: 'install_dependencies',
+        // Installing in one's own folder is in the shared set (ADR-097).
+        roles: POOL,
+        inHelper: true,
         description:
           "Runs the project's setup again in your folder, outside your sandbox, as Althar ran it when the folder was made: the setup kept for the repository (set_run_command keeps it), else the install its lockfile names, which never changes the lockfile. A task's lead sets up its worktree; the coordinator its copies of the project's repositories, to build or run tests there (they are made again for each of its turns). Use it where an install fails in your sandbox (a lock in .git, the package manager's cache or its temporary folders), or once what you changed needs installing, such as a dependency added to package.json with its lockfile. It runs only that setup, never a command you give, for ten minutes at most, and returns once it ends, with how it went and the end of what it printed; your thread shows it too. In a project of several repositories, repository names the one; without, each is set up.",
         input: { type: 'object', properties: { repository: { type: 'string' } } },
-        call: (input: unknown, access: ToolAccess) =>
+        // Whatever else it is given: a repository is named only by a word.
+        decode: (input) => Effect.succeed(namedIn(input)),
+        failed: 'Althar could not run the setup',
+        call: (named, access) =>
           Effect.gen(function* () {
             const taskId = access.taskId
-            const asked = (typeof input === 'object' && input !== null ? input : {}) as { readonly repository?: unknown }
-            const named = typeof asked.repository === 'string' && asked.repository.trim() !== '' ? asked.repository : undefined
             // The coordinator's copies, set up as a worktree is, with nothing kept of it: they are made again each turn.
             if (access.role === 'coordinator') {
               const copies = yield* provide(copiesOf(access, named))
@@ -755,19 +759,12 @@ export class Setups extends Context.Service<
             return again
               .map((one, at) => saidOf(one.name, again.length > 1, ran[at], one.local === 1 ? 'checkout' : 'worktree'))
               .join('\n\n')
-          }).pipe(
-            Effect.catch((error) =>
-              error instanceof ToolRefused
-                ? Effect.fail(error)
-                : Effect.andThen(
-                    Effect.logWarning('install_dependencies did not succeed', error),
-                    Effect.fail(new ToolRefused({ message: 'Althar could not run the setup. Try again, or tell the person.' })),
-                  ),
-            ),
-          ),
-      }
-      const recordTool = {
+          }),
+      })
+      const recordTool = defineTool({
         name: 'record_setup',
+        // A repository's setup is recorded by a lead, from its worktree.
+        roles: 'lead',
         description:
           "Records how your repository's folder gets ready to work in, for Althar to do the same in every later task's folder before its lead starts: copy, the ignored files and folders to copy from the person's checkout (such as `.env`, a local config), from the repository's root; and commands, what installs what it needs, one after another from the repository's folder, each a line as you ran it (`bun install --frozen-lockfile`, `bunx playwright install chromium`). Althar runs the commands itself, outside any agent's sandbox, and stops at the first that fails. Record only what worked here, the whole of it: it replaces the setup recorded before, and the person sees it in the project's settings. Where the person edited the setup themselves, it is theirs: Althar asks them whether to replace it, and this call waits for their answer; if they keep theirs, nothing is recorded. Where the folder needs nothing, record that, with no commands and no files. Althar copies the files into your folder now, so you have them. In a task of several repositories, repository names the one.",
         input: {
@@ -779,20 +776,20 @@ export class Setups extends Context.Service<
           },
           required: ['commands'],
         },
-        call: (input: unknown, access: ToolAccess) =>
+        // Whatever else it is given: the words in each list, and a repository named by a word.
+        decode: (input) => {
+          const asked = recordOf(input)
+          return Effect.succeed({ copy: stringsIn(asked.copy), commands: stringsIn(asked.commands), repository: namedIn(input) })
+        },
+        failed: 'Althar could not record the setup',
+        call: (asked, access) =>
           Effect.gen(function* () {
             const taskId = access.taskId
             if (taskId === null) return yield* new ToolRefused({ message: 'This tool is for a task’s lead.' })
-            const asked = (typeof input === 'object' && input !== null ? input : {}) as {
-              readonly copy?: unknown
-              readonly commands?: unknown
-              readonly repository?: unknown
-            }
-            const strings = (value: unknown) => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : [])
-            const tidy = setupOf({ copy: strings(asked.copy), commands: strings(asked.commands) })
+            const tidy = setupOf({ copy: asked.copy, commands: asked.commands })
             if ('refused' in tidy) return yield* new ToolRefused({ message: tidy.refused })
             const { copy, commands } = tidy
-            const repository = typeof asked.repository === 'string' && asked.repository.trim() !== '' ? asked.repository : undefined
+            const { repository } = asked
             const found = yield* provide(againOf(taskId, repository))
             // Local, the person's checkout was ready before the task: what it needed isn't what a new worktree needs.
             const all = found.filter((each) => each.local !== 1)
@@ -848,20 +845,9 @@ export class Setups extends Context.Service<
               `Recorded ${one.name}'s setup: Althar gets every later task's folder ready with it before its lead starts.`,
               ...(copied.length === 0 ? [] : [`In your folder now: ${copied.join('; ')}.`]),
             ].join(' ')
-          }).pipe(
-            Effect.catch((error) =>
-              error instanceof ToolRefused
-                ? Effect.fail(error)
-                : Effect.andThen(
-                    Effect.logWarning('record_setup did not succeed', error),
-                    Effect.fail(new ToolRefused({ message: 'Althar could not record the setup. Try again, or tell the person.' })),
-                  ),
-            ),
-          ),
-      }
-      // Installing in one's own folder is in the shared set (ADR-097); recording a repository's setup is a lead's, from its worktree.
-      yield* (yield* ToolServer).serve(POOL, [installTool])
-      yield* (yield* ToolServer).serve('lead', [recordTool])
+          }),
+      })
+      yield* (yield* ToolServer).serve([installTool, recordTool])
 
       return Setups.of({
         begin: (taskId) => Effect.asVoid(Effect.forkIn(ready(taskId), setupsScope)),

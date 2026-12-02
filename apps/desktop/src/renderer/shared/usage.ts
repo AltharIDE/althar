@@ -1,5 +1,5 @@
 import type { AccountUse } from '@althar/contracts'
-import type { UsageLine } from '@althar/ui'
+import type { UsageLine } from '@althar/ui/outputs'
 import { useSyncExternalStore } from 'react'
 
 import { brandOf } from './agents'

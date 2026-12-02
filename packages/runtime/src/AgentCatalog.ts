@@ -18,7 +18,8 @@ import {
   registryIn,
   usingLocated,
 } from '@althar/provider-adapters'
-import { Cause, Context, Crypto, Deferred, Effect, Exit, Fiber, Layer, Schema, Semaphore } from 'effect'
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Semaphore } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 import { Ids, newId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
@@ -59,7 +60,7 @@ export class AgentCatalog extends Context.Service<
       const config = yield* RuntimeConfig
       const instance = yield* Instance
       const scope = yield* Effect.scope
-      const crypto = yield* Crypto.Crypto
+      const crypto = yield* SecureRandom.SecureRandom
       const ledger = yield* Ledger
       const lock = Semaphore.makeUnsafe(1)
       const saved = new Map<string, typeof AcpSavedConnection.Type>()
@@ -307,7 +308,7 @@ export class AgentCatalog extends Context.Service<
                 )
               })
               const check = liveCheck.pipe(
-                Effect.provideService(Crypto.Crypto, crypto),
+                Effect.provideService(SecureRandom.SecureRandom, crypto),
                 Effect.exit,
                 Effect.flatMap((exit) =>
                   lock.withPermit(

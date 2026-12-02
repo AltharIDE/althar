@@ -1,5 +1,6 @@
 import { DevicePairings } from './DevicePairings'
 import { Commands, Database, Ledger, type Migration, migrations } from '@althar/persistence-sqlite'
+import { usingLocated } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
 
 import { startupLayer } from './startup'
@@ -7,12 +8,13 @@ import { startupLayer } from './startup'
 import { Accounts } from './Accounts'
 import { AgentCatalog } from './AgentCatalog'
 import { Artifacts } from './Artifacts'
+import { backgroundLayer } from './Background'
 import { Automations } from './Automations'
 import { AccountSignIns } from './AccountSignIns'
 import { Copilot } from './Copilot'
 import { Busy } from './Busy'
 import { Changes } from './Changes'
-import { Agents, Connectors, RuntimeConfig, type RuntimeOptions, WebCrypto } from './Config'
+import { type AgentStderr, Agents, Connectors, deviceSignInsOnly, RuntimeConfig, type RuntimeOptions, WebCrypto } from './Config'
 import { Connections } from './Connections'
 import { Connectivity } from './Connectivity'
 import { Installs, type InstallsOptions } from './Installs'
@@ -23,6 +25,7 @@ import { IssueDrafts } from './IssueDrafts'
 import { Issues } from './Issues'
 import { IntegrationTools } from './IntegrationTools'
 import { Fetches } from './Fetches'
+import { FollowUps } from './FollowUps'
 import { Launches } from './Launches'
 import { PtySpawner, Terminals } from './Terminals'
 import { Live } from './Live'
@@ -47,7 +50,7 @@ import { Plans } from './Plans'
 import { Reviews } from './Reviews'
 import { Runs } from './Runs'
 import { PullRequestScreenshots } from './PullRequestScreenshots'
-import { fillIndex } from './Search'
+import { fillIndex } from './searchRows'
 import { finderIndex } from './finderIndex'
 import { FolderCleanup } from './FolderCleanup'
 import { Tasks } from './Tasks'
@@ -70,6 +73,7 @@ import { WorktreeRepair } from './WorktreeRepair'
 import { WorkerSnapshots } from './WorkerSnapshots'
 import { ApiCommands } from './ApiCommands'
 import { ClientIdentities } from './ClientIdentities'
+import { RefuseForbidden } from './records'
 
 export interface RuntimeLayerOptions extends RuntimeOptions {
   /** The profile's database file, or `:memory:` for tests. */
@@ -94,6 +98,28 @@ export interface RuntimeLayerOptions extends RuntimeOptions {
 }
 
 /**
+ * The registry's agents, carrying the person's own code-host sign-ins (ADR-097), each where Installs finds it and
+ * Copilot through Althar's own sign-in. Althar's sealed connection tokens are never put in their environment. An
+ * outside review still loads none of the repository's config or hooks and uses git's untrusted-copy settings
+ * (`readingUntrusted`).
+ */
+const registry = (stderr?: AgentStderr): Layer.Layer<Agents, never, Installs | Copilot> =>
+  Layer.effect(
+    Agents,
+    Effect.gen(function* () {
+      const installs = yield* Installs
+      const copilot = yield* Copilot
+      // In a Flatpak a bundled copy lives inside the app's sandbox: the sign-in
+      // line the person runs names the app that carries it (`usingLocated`).
+      return Agents.fromRegistry(
+        (definition) => usingLocated(definition, () => installs.locate(definition), process.env.FLATPAK_ID),
+        stderr,
+        (accountId) => copilot.provider(accountId),
+      )
+    }),
+  )
+
+/**
  * The runtime, composed: the store, this launch, and the services clients
  * call. Building it opens and migrates the database (copying it first, where
  * a migration is pending) and reconciles what an earlier launch left; closing
@@ -102,6 +128,8 @@ export interface RuntimeLayerOptions extends RuntimeOptions {
  */
 export const layer = (options: RuntimeLayerOptions) => {
   const copilotClientId = options.copilotClientId ?? options.clientIds?.github
+  const clientIds =
+    options.loopbackSignIn === false && options.clientIds !== undefined ? deviceSignInsOnly(options.clientIds) : options.clientIds
   const store = Layer.mergeAll(Ledger.layer, Commands.layer).pipe(
     Layer.provideMerge(
       startupLayer(
@@ -115,6 +143,10 @@ export const layer = (options: RuntimeLayerOptions) => {
       ),
     ),
     Layer.provideMerge(WebCrypto),
+    // What runs in the background, by name: this runtime's own (Background.ts).
+    Layer.provideMerge(backgroundLayer),
+    // A release never refuses a move its lifecycle forbids, whatever the environment says (records.ts).
+    Layer.provideMerge(options.release === true ? Layer.succeed(RefuseForbidden, false) : Layer.empty),
   )
   const base = Layer.mergeAll(
     ToolServer.layer.pipe(
@@ -135,7 +167,7 @@ export const layer = (options: RuntimeLayerOptions) => {
   ).pipe(
     Layer.provideMerge(store),
     Layer.provideMerge(Layer.succeed(RuntimeConfig, options)),
-    Layer.provideMerge(options.agents ?? Agents.registry(options.agentStderr)),
+    Layer.provideMerge(options.agents ?? registry(options.agentStderr)),
     Layer.provideMerge(
       Copilot.layer({
         ...(copilotClientId ? { clientId: copilotClientId } : {}),
@@ -149,7 +181,7 @@ export const layer = (options: RuntimeLayerOptions) => {
       Installs.layer({ root: options.agentsRoot, fetch: options.fetch, onDevice: options.onDevice, search: options.agentSearch }),
     ),
     Layer.provideMerge(options.secrets ?? Secrets.none('Althar keeps sign-ins in the app; it can open them, and this can’t.')),
-    Layer.provideMerge(options.connectors ?? Connectors.live(options.clientIds, options.fetch, options.githubApp)),
+    Layer.provideMerge(options.connectors ?? Connectors.live(clientIds, options.fetch, options.githubApp)),
   )
   // Each project's rules; each agent's accounts, whether each is signed in, and which are out of usage until their reset (ADR-012).
   // The models each agent offers, read from its sessions, or asked of it once: sessions name them to the coordinator.
@@ -174,6 +206,9 @@ export const layer = (options: RuntimeLayerOptions) => {
     ),
   )
   const judging = startupLayer('permissionjudge', PermissionJudge.layer).pipe(Layer.provideMerge(able))
+  // What follows from a turn's or a session's end, or a call set aside that the person answered, owed as it is made and done
+  // by name, after a restart too (FollowUps.ts).
+  const owing = FollowUps.layer.pipe(Layer.provideMerge(judging))
   // A task's worktrees are set up as they are made, and its lead's first turn waits for them.
   // Runs fetch the branch or pull request they run through the person's connections to code hosts, as leads ask Althar to (ADR-066).
   const core = Layer.mergeAll(
@@ -188,7 +223,7 @@ export const layer = (options: RuntimeLayerOptions) => {
         Permissions.layer,
         Setups.layer.pipe(Layer.provideMerge(Questions.layer)),
         startupLayer('connections', Connections.layer),
-      ).pipe(Layer.provideMerge(judging)),
+      ).pipe(Layer.provideMerge(owing)),
     ),
   )
   // How many tasks are at work at once on this machine, and what waits for a place among them; and a task that settles stops all it left running.
@@ -248,9 +283,11 @@ export const layer = (options: RuntimeLayerOptions) => {
     ),
     Layer.tap((services) => {
       const sessions = Context.get(services, Sessions)
-      return Effect.andThen(sessions.recoverQueued, sessions.recoverGoals)
+      // What an earlier launch owed after an end and didn't finish comes first, now every reaction to it listens.
+      return Effect.andThen(Context.get(services, FollowUps).resume, Effect.andThen(sessions.recoverQueued, sessions.recoverGoals))
     }),
   )
 }
 
+// oxlint-disable-next-line althar/exported-where-made -- the CLI and the home make a command's envelope as `Runtime.envelope` (index.ts).
 export { envelope } from './envelope'

@@ -140,7 +140,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
       const next = ids.filter((id) => id !== accountId)
       next.splice(Math.max(0, to === 'up' ? at - 1 : at + 1), 0, accountId)
       // The models follow the accounts' order (the first's own first), so they are read again once it is kept.
-      return changing(() => client.orderAccounts(agentId, next).then(() => readModelsAgain(client)), {
+      return changing(() => client.orderAccounts({ agentId, accountIds: next }).then(() => readModelsAgain(client)), {
         of: `order ${agentId}`,
         show: (agent) =>
           agent.id !== agentId
@@ -156,11 +156,12 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
     projects,
     error,
     recheck: recheckNow,
+    // oxlint-disable-next-line althar/press-at-once -- Long work: the row says it downloads as soon as the runtime starts it, read from the press.
     install: async (agentId) => {
       setInstallFailed((now) => Object.fromEntries(Object.entries(now).filter(([id]) => id !== agentId)))
       // The runtime says it downloads as soon as it starts, so the row changes at once; that read is waited for before the
       // last one, so it can never land after it and say the agent still downloads.
-      const done = client.installAgent(agentId)
+      const done = client.installAgent({ agentId })
       const first = reloadStatus(false)
       try {
         await done
@@ -173,7 +174,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
     installFailed,
     checkedAt: statusRead.dataUpdatedAt,
     renameAccount: (accountId, name) =>
-      changing(() => client.renameAccount(accountId, name), {
+      changing(() => client.renameAccount({ accountId, name }), {
         of: `name ${accountId}`,
         show: (agent) => ({
           ...agent,
@@ -186,7 +187,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
       return changing(
         async () => {
           try {
-            await client.removeAccount(accountId)
+            await client.removeAccount({ accountId })
             readModelsAgain(client)
           } catch (failure) {
             if (failure instanceof ApiError && failure.reason === 'SignOutFailed') setUnremoved(accountId)
@@ -202,7 +203,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
     signOutAccount: (accountId) =>
       changing(
         async () => {
-          await client.signOutAccount(accountId)
+          await client.signOutAccount({ accountId })
           readModelsAgain(client)
         },
         {
@@ -223,10 +224,11 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
         },
       ),
     unremoved,
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the account goes once the runtime has removed it and it is read again.
     removeAnyway: () =>
       changing(async () => {
         if (unremoved !== null) {
-          await client.removeAccount(unremoved, true)
+          await client.removeAccount({ accountId: unremoved, anyway: true })
           readModelsAgain(client)
         }
         setUnremoved(null)

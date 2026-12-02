@@ -1,5 +1,5 @@
 import type { ThreadItem } from '@althar/contracts'
-import { Delivery, PlanState, ToolKind, ToolState } from '@althar/ui'
+import { Delivery, PlanState, ToolKind, ToolState } from '@althar/ui/foundations'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -25,6 +25,7 @@ import {
   sending,
   settled,
 } from '../src/renderer/shared/items'
+import { mergingIn } from '../src/renderer/shared/merging'
 import { card, items, NOW } from './fixtures'
 
 const at = () => 'just now'
@@ -339,6 +340,27 @@ describe('the wait for a reply', () => {
     expect(kinds(blocksOf({ ...source(sent), reading: true, turnEnded: later }, new Map(), at))).toEqual(['you', 'turn', 'you', 'waiting'])
   })
 
+  it('lets go of the wait once the person stopped the turn on what was asked, whatever session starts next', () => {
+    const stop = items.notice({ source: 'runtime', role: 'interrupted', title: 'Interrupted by you.' }, null)
+    const thread = [items.you('Go'), items.says('Done.'), items.you('.'), stop]
+    // A new session starting, which knows of no turn ended: what was stopped isn't waited on, however long ago.
+    expect(kinds(blocksOf({ ...source(thread), reading: true, turnEnded: null }, new Map(), at, after(62_000)))).toEqual([
+      'you',
+      'turn',
+      'you',
+      'interrupted',
+    ])
+    // Asked again since, the new ask is waited on.
+    expect(kinds(blocksOf({ ...source([...thread, items.you('Again')]), reading: true }, new Map(), at))).toEqual([
+      'you',
+      'turn',
+      'you',
+      'interrupted',
+      'you',
+      'waiting',
+    ])
+  })
+
   it('has what waits after the last reply asked as the agent starts to read it, and queued where nothing will', () => {
     const thread = [items.you('Go'), items.says('Done.'), items.you('And the docs?', { state: 'queued', interrupting: false })]
     const shown = (reading: boolean) => blocksOf({ ...source(thread), reading }, new Map(), at)
@@ -349,6 +371,29 @@ describe('the wait for a reply', () => {
     // Interrupting, it says so, read or not.
     const now = [items.you('Go'), items.says('Done.'), items.you('Stop', { state: 'queued', interrupting: true })]
     expect(blocksOf({ ...source(now), reading: true }, new Map(), at)[2]).toMatchObject({ delivery: Delivery.Interrupting })
+  })
+
+  it('says not sent of what no agent is on its way to read in the thread, never waited on, until it is sent again', () => {
+    // Its lead couldn't start: an interrupting message as a queued one shown in the thread, neither with a wait after it.
+    for (const interrupting of [false, true]) {
+      const thread = [
+        items.you('Go'),
+        items.says('Done.'),
+        items.you('my message not sending', { state: 'queued', interrupting, unsent: true }),
+      ]
+      const shown = blocksOf({ ...source(thread), reading: false, queue: false }, new Map(), at)
+      expect(kinds(shown)).toEqual(['you', 'turn', 'you'])
+      expect(shown[2]).toMatchObject({ delivery: Delivery.NotSent })
+      // Sent again, it is on its way at once.
+      const again = blocksOf({ ...source(thread), reading: true, resending: true }, new Map(), at)
+      expect(again[2]).toMatchObject({ delivery: interrupting ? Delivery.Interrupting : Delivery.Delivered })
+    }
+    // One the composer's queue shows stays there, where it can be edited, as before.
+    const queued = [items.you('Go'), items.says('Done.'), items.you('Edit me', { state: 'queued', interrupting: false, unsent: true })]
+    expect(kinds(blocksOf({ ...source(queued), reading: false, queue: true }, new Map(), at))).toEqual(['you', 'turn'])
+    // An interrupting one is in the thread even then, not sent, never with a spinner.
+    const now = [items.you('Go'), items.says('Done.'), items.you('Sent now', { state: 'queued', interrupting: true, unsent: true })]
+    expect(blocksOf({ ...source(now), reading: false, queue: true }, new Map(), at)[2]).toMatchObject({ delivery: Delivery.NotSent })
   })
 
   it('waits on what the coordinator passed on, and on what opens the thread from outside it, but not on what waits behind a turn', () => {
@@ -759,5 +804,116 @@ describe('repeated host news in a thread', () => {
 
   it('never folds what people said', () => {
     expect(kinds(build([items.arrival({ text: 'a' }), items.arrival({ text: 'a' })]))).toEqual(['comment×1', 'comment×1'])
+  })
+})
+
+describe('merges on their way, pinned on the composer’s edge', () => {
+  const PULL = 'https://github.com/meridian/api/pull/'
+  const moving = (state: 'checks' | 'merged' = 'checks') =>
+    items.mergeLine({ rows: [{ number: 1224, title: 'Plan card offers Runs on', url: `${PULL}1224`, state }] })
+  const kept = (id: string, label: string, url: string | null, quiet = true) =>
+    items.notice(
+      {
+        title: `Kept your errand: merge ${label}`,
+        source: 'runtime',
+        errand: { id, quiet, merges: [{ label, url, task: url === null ? `task_${id}` : null, once: 'once its checks pass' }] },
+      },
+      null,
+    )
+  const tool = (title: string) => items.tool({ title, toolKind: 'other', status: 'completed' })
+
+  it('folds a merge errand’s lines, so the turn that kept them reads as one, and keeps a moving card out of the thread for the pill', () => {
+    const thread = [
+      items.you('see everything thru to main'),
+      items.says('Queuing #1224.'),
+      kept('e1', '#1224', `${PULL}1224`),
+      tool('keep_errand'),
+      moving(),
+      kept('e2', 'Keep for later', null),
+    ]
+    // No line across the thread, no second turn of the coordinator's with nothing but a call in it, and nothing at its foot.
+    expect(blocksOf(source(thread), new Map(), at).map((block) => block.kind)).toEqual(['you', 'turn'])
+    const groups = mergingIn(thread)
+    expect(groups).toMatchObject([{ branch: null, done: false }])
+    // The card's pull request once, and the merge kept for one with no pull request yet, by its task, waiting.
+    expect(groups[0]?.rows.map((row) => [row.label, row.state, row.once])).toEqual([
+      ['#1224', 'checks', undefined],
+      ['Keep for later', 'waiting', 'once its checks pass'],
+    ])
+  })
+
+  it('leaves the thread’s end to what was said since, and to a reply on its way', () => {
+    const thread = [items.says('Queuing #1224.'), moving(), items.you('anything else?'), items.says('Nothing else.')]
+    expect(blocksOf(source(thread), new Map(), at).map((block) => block.kind)).toEqual(['turn', 'you', 'turn'])
+    const asking = [...thread, items.you('and now?')]
+    expect(blocksOf(source(asking, true), new Map(), at).at(-1)?.kind).toBe('waiting')
+    expect(mergingIn(asking).map((group) => group.done)).toEqual([false])
+  })
+
+  it('stands folded where it was asked once all are in, its pill’s line done', () => {
+    const thread = [items.says('Queuing #1224.'), moving('merged'), items.says('All in.')]
+    expect(blocksOf(source(thread), new Map(), at).map((block) => block.kind)).toEqual(['turn', 'merge_line', 'turn'])
+    expect(mergingIn(thread)).toMatchObject([{ done: true, rows: [{ label: '#1224', state: 'merged' }] }])
+  })
+
+  it('goes by each errand’s newest line: a merge with nothing left is off the pill, and one that needs the person stays a line', () => {
+    const done = items.notice(
+      { title: 'Merged #1300. Errand done', source: 'runtime', errand: { id: 'e1', quiet: true, merges: [] } },
+      null,
+    )
+    const held = items.notice(
+      {
+        title: 'Errand on hold: merge #1301 — its checks failed. Say go ahead to continue.',
+        source: 'runtime',
+        errand: { id: 'e2', quiet: false, merges: [{ label: '#1301', url: `${PULL}1301`, task: null, once: '' }] },
+      },
+      null,
+    )
+    const thread = [kept('e1', '#1300', `${PULL}1300`), done, held]
+    expect(blocksOf(source(thread), new Map(), at).map((block) => block.kind)).toEqual(['divider'])
+    expect(mergingIn(thread).flatMap((group) => group.rows.map((row) => row.label))).toEqual(['#1301'])
+  })
+
+  it('tells pull requests apart by their address, and merges kept for tasks by their task, not by the name they show', () => {
+    const elsewhere = 'https://github.com/meridian/web/pull/1224'
+    const keptFor = (id: string, label: string, url: string | null, task: string | null) =>
+      items.notice(
+        {
+          title: `Kept your errand: merge ${label}`,
+          source: 'runtime',
+          errand: { id, quiet: true, merges: [{ label, url, task, once: '' }] },
+        },
+        null,
+      )
+    const thread = [
+      // #1224 of one repository is in; #1224 of another is only kept.
+      moving('merged'),
+      keptFor('e1', '#1224', elsewhere, null),
+      // Two tasks that happen to show the same name.
+      keptFor('e2', 'Readiness', null, 'task_a'),
+      keptFor('e3', 'Readiness', null, 'task_b'),
+      // The same task's merge kept twice is one.
+      keptFor('e4', 'Readiness', null, 'task_b'),
+    ]
+    const groups = mergingIn(thread)
+    // The card all in is what happened: what waits goes in a line of its own, not onto it.
+    expect(groups.map((group) => [group.key, group.done])).toEqual([
+      [expect.any(String), true],
+      ['kept', false],
+    ])
+    expect(groups[1]?.rows.map((row) => [row.label, row.url])).toEqual([
+      ['#1224', elsewhere],
+      ['Readiness', null],
+      ['Readiness', null],
+    ])
+  })
+
+  it('has nothing on its way for a card left with nothing on it, as once its last one was called off', () => {
+    expect(mergingIn([items.says('Queuing #1224.'), items.mergeLine({ rows: [] })])).toEqual([])
+  })
+
+  it('leaves a line of Althar’s own that isn’t a merge errand’s as it was', () => {
+    const blocks = blocksOf(source([items.notice({ title: 'Switched to Codex', source: 'runtime' }, null)]), new Map(), at)
+    expect(blocks.map((block) => block.kind)).toEqual(['divider'])
   })
 })

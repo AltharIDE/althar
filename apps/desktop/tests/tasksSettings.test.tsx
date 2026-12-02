@@ -102,8 +102,8 @@ describe('new projects start with', () => {
 
   it('shows where a project has another value, and brings every project in line in one press', async () => {
     const { client } = fakeClient({
-      getProjectRules: vi.fn(async (projectId: string) => ({
-        ...(await fakeClient().client.getProjectRules(projectId)),
+      getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({
+        ...(await fakeClient().client.getProjectRules({ projectId })),
         resolveConflicts: true,
         postScreenshots: true,
       })),
@@ -118,8 +118,8 @@ describe('new projects start with', () => {
 
   it('shows no line for a row where every project agrees', async () => {
     const { client } = fakeClient({
-      getProjectRules: vi.fn(async (projectId: string) => ({
-        ...(await fakeClient().client.getProjectRules(projectId)),
+      getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({
+        ...(await fakeClient().client.getProjectRules({ projectId })),
         resolveConflicts: true,
       })),
     })
@@ -132,8 +132,8 @@ describe('new projects start with', () => {
 
   it('offers a saved account strategy to existing projects in the strategy row', async () => {
     const { client } = fakeClient({
-      getProjectRules: vi.fn(async (projectId: string) => ({
-        ...(await fakeClient().client.getProjectRules(projectId)),
+      getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({
+        ...(await fakeClient().client.getProjectRules({ projectId })),
         resolveConflicts: true,
       })),
     })

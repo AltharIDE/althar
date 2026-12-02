@@ -16,12 +16,14 @@ import { FastLane } from '../src/fastLane'
 import { Instance } from '../src/Instance'
 import { LeftBehind } from '../src/LeftBehind'
 import { MergeReviews } from '../src/MergeReviews'
+import { PlanParameters } from '../src/planParameters'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
-import { PlanParameters, Runs } from '../src/Runs'
+import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { fakeConnectors, HOST, hosted, items, runtime, until } from './support'
+import { identify } from '@althar/testing'
 
 /*
  * The review after a merge, in the same task (a task is a conversation plus
@@ -54,8 +56,7 @@ const onGitHub = () => {
   const { working, bare } = hosted()
   const github = makeFakeService({ pushUrl: () => bare })
   github.addRepository(['meridian', 'api'])
-  git(working, 'config', 'user.name', 'Fake')
-  git(working, 'config', 'user.email', 'fake@althar.test')
+  identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
 }
 

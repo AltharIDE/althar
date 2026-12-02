@@ -10,17 +10,17 @@ import {
   workerUnfitWords,
 } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
-import { Effect, Option } from 'effect'
+import { Cause, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { touchCard } from './cards'
 import { RuntimeConfig } from './Config'
 import { NotFound } from './errors'
+import type { PlanStep } from './planParameters'
 import { change, fact } from './records'
-import type { PlanStep } from './runRecords'
 import type { Sessions } from './Sessions'
 import { addItem } from './threads'
-import { workerRequirementsOf } from './workerRequirements'
+import { homeOnlyOf, workerRequirementsOf } from './workerRequirements'
 
 /*
  * Moving a task between the home and its workers, and between workers (ADR-103), from its ⋯ menu: between its lead's
@@ -136,12 +136,15 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         SELECT id, project_id, parameters FROM task_plans WHERE task_id = ${input.taskId} AND state = 'accepted'
         ORDER BY decided_at DESC, rowid DESC LIMIT 1`
       if (task.state !== 'open' || plan === undefined)
-        return yield* invalid('Only a task under way moves. Choose where one runs on its plan before it starts.')
+        return yield* invalid(
+          'Only a task under way moves. One not started yet runs where its plan places it, and one that ended stays where it ran.',
+        )
       const parameters = JSON.parse(plan.parameters) as {
         readonly workerId?: string
         readonly steps: ReadonlyArray<PlanStep>
         readonly worksIn?: 'worktree' | 'checkout'
         readonly here?: boolean
+        readonly homeOnly?: boolean
         readonly reads?: boolean
         readonly movingTo?: MovingTo
       }
@@ -206,7 +209,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           : parameters.steps.map((step) => (step.key === 'implement' ? { ...step, agentId, model } : step))
       if (input.to !== 'home') {
         const requirements = yield* workerRequirementsOf(input.taskId, {
-          homeOnly: parameters.here === true,
+          homeOnly: homeOnlyOf(parameters),
           readOnly: parameters.reads === true,
         })
         const kept = workerPlanUnfit(requirements, parameters.worksIn, steps)
@@ -223,6 +226,8 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       // anything moves. Where it can't be, the task stays where it runs, unless the person said to move from what its last
       // turn brought home.
       let behind = false
+      let stoppedThere = 0
+      const placeFolders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
       if (from !== 'home') {
         const checkpoint = config.workers?.checkpointWorktree
         const folders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
@@ -237,31 +242,70 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           return yield* refuse(
             `${nameOf(from)} couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.`,
           )
+        // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone; then
+        // its last work comes home. Where it can't, the task stays there with it, unless the person said to move from the last
+        // checkpoint.
+        for (const folder of folders) {
+          const closed = yield* Effect.exit(
+            config.workers?.closeFolder?.({
+              workerId: from,
+              worktree: folder.path,
+              ...(input.fromLastTurn === true ? { fromLastCheckpoint: true } : {}),
+            }) ?? Effect.succeed({ stopped: 0 }),
+          )
+          if (closed._tag === 'Failure') {
+            for (const each of folders) config.workers?.unbar?.({ workerId: from, worktree: each.path })
+            const why = Cause.findErrorOption(closed.cause)
+            return yield* refuse(
+              `${Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t bring its work home.`} Reconnect it and move it again, or move it from what its last turn brought home.`,
+            )
+          }
+          stoppedThere += closed.value.stopped
+        }
       }
-      yield* sql.withTransaction(
-        rewrite(
-          input.taskId,
-          ({ workerId: _was, movingTo: _done, ...rest }) => ({
-            ...rest,
-            steps: (rest.steps as ReadonlyArray<PlanStep> | undefined)?.map((step) =>
-              step.key === 'implement' && input.lead !== undefined
-                ? {
-                    ...step,
-                    ...(input.lead.model === undefined ? {} : { model: input.lead.model }),
-                    ...(input.lead.effort === undefined ? {} : { effort: input.lead.effort }),
-                  }
-                : step,
+      yield* sql
+        .withTransaction(
+          rewrite(
+            input.taskId,
+            ({ workerId: _was, movingTo: _done, ...rest }) => ({
+              ...rest,
+              steps: (rest.steps as ReadonlyArray<PlanStep> | undefined)?.map((step) =>
+                step.key === 'implement' && input.lead !== undefined
+                  ? {
+                      ...step,
+                      ...(input.lead.model === undefined ? {} : { model: input.lead.model }),
+                      ...(input.lead.effort === undefined ? {} : { effort: input.lead.effort }),
+                    }
+                  : step,
+              ),
+              ...(input.to === 'home' ? {} : { workerId: input.to }),
+            }),
+            input.actorId,
+          ),
+        )
+        // Where it works now, said before its old folder may open again: a start that read its old place doesn't open it there.
+        .pipe(
+          Effect.tap(() =>
+            Effect.sync(() =>
+              config.workers?.placed?.({
+                worktrees: placeFolders.map((folder) => folder.path),
+                workerId: input.to === 'home' ? null : input.to,
+              }),
             ),
-            ...(input.to === 'home' ? {} : { workerId: input.to }),
-          }),
-          input.actorId,
-        ),
-      )
+          ),
+          // Placed elsewhere or not, its folder there may open again: on a later move back, or as it stays.
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (from !== 'home') for (const folder of placeFolders) config.workers?.unbar?.({ workerId: from, worktree: folder.path })
+            }),
+          ),
+        )
       // Its lead's next turn starts afresh where it runs now, on the model picked for there.
       yield* sessions.moved(task.threadId, input.lead)
       const said =
         `Moved to ${nameOf(input.to)}: its lead carries on there.` +
-        (behind ? ` Its work came along as its last turn on ${nameOf(from)} brought it home, as asked.` : '')
+        (behind ? ` Its work came along as its last turn on ${nameOf(from)} brought it home, as asked.` : '') +
+        (stoppedThere === 0 ? '' : ` What it ran on ${nameOf(from)} stopped with the move: run it again where it is now.`)
       yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
         source: 'runtime',
         severity: behind ? 'warning' : 'info',

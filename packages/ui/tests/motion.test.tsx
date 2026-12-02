@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pixels } from '../src/coordinator/Issue/Pixels'
 import { useStickToBottom } from '../src/lib/stick'
 import { registerVirtualThread } from '../src/lib/virtual'
-import { Streamed } from '../src/fixtures/stream'
-import { Stream } from '../src/primitives/Stream/Stream'
 
 /* A 2D context that records what it is asked to fill. */
 function fakeContext() {
@@ -41,11 +39,6 @@ function observers() {
     },
   )
   return { resize: () => resize.forEach((f) => f()), see: (on: boolean) => seen.forEach((f) => f([{ isIntersecting: on }])) }
-}
-
-/* Each beat schedules the next after React renders, so time moves in small acts. */
-const run = (ms: number) => {
-  for (let i = 0; i < ms / 50; i++) void act(() => vi.advanceTimersByTime(50))
 }
 
 const motion = (reduce: boolean) => vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: reduce } as MediaQueryList)
@@ -119,47 +112,6 @@ describe('Pixels', () => {
   it('draws nothing without a context', () => {
     render(<Pixels />)
     expect(document.querySelector('canvas')).toHaveAttribute('aria-hidden', 'true')
-  })
-})
-
-describe('Stream', () => {
-  it('paces the words in, breaks paragraphs, and says when it is done once', () => {
-    const onDone = vi.fn()
-    const content = 'One two three.\n\nFour five six seven eight nine ten.'
-    const { container, rerender } = render(<Stream content={content} onDone={onDone} />)
-    expect(container.querySelector('[aria-busy]')).not.toBeNull()
-    run(5000)
-    expect(container.querySelectorAll('p')).toHaveLength(2)
-    expect(container.querySelector('[aria-busy]')).toBeNull()
-    expect(onDone).toHaveBeenCalledTimes(1)
-    rerender(<Stream content={content} onDone={onDone} />)
-    expect(onDone).toHaveBeenCalledTimes(1)
-  })
-
-  it('shows a message whole, at once, when told not to animate', () => {
-    const { container } = render(<Stream content="Seen before, once." animate={false} />)
-    expect(container.textContent).toBe('Seen before, once.')
-    expect(container.querySelector('[aria-busy]')).toBeNull()
-  })
-
-  it('starts over when new content does not continue the old', () => {
-    const { container, rerender } = render(<Stream content="First reply." />)
-    run(5000)
-    rerender(<Stream content="Another reply entirely." />)
-    run(5000)
-    expect(container.textContent).toBe('Another reply entirely.')
-  })
-
-  it('holds a reply until told to start, then streams it after its delay', () => {
-    const { container, rerender } = render(<Streamed content="Held for now." start={false} />)
-    run(1000)
-    expect(container.textContent).toBe('')
-    rerender(<Streamed content="Held for now." delay={200} />)
-    run(5000)
-    expect(container.textContent).toBe('Held for now.')
-    rerender(<Streamed content="A new reply." />)
-    run(5000)
-    expect(container.textContent).toBe('A new reply.')
   })
 })
 

@@ -1,4 +1,5 @@
-import { EdgeSheet, Logo } from '@althar/ui'
+import { Logo } from '@althar/ui/foundations'
+import { EdgeSheet } from '@althar/ui/home'
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 
 // Prototype: the kit's demo world, read from its source.

@@ -1,8 +1,10 @@
 import { lstat, readdir, readFile, readlink, rmdir, unlink } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
+
+import type { SandboxLeaves } from '@althar/provider-adapters'
 
 import { commonDirOf } from './worktreeLinks'
 
@@ -24,71 +26,32 @@ import { commonDirOf } from './worktreeLinks'
  * them. Before an agent's process starts it records which of these paths
  * are missing; once the process has gone, and at the next start after a
  * crash, it takes away what has since appeared there in a placeholder's
- * shape: an empty read-only file, or an empty folder of Codex's where a
- * Codex process recorded it. Nothing else: a path
+ * shape: an empty read-only file, or an empty folder, where the agent's
+ * sandbox makes that shape (its entry's `sandboxLeaves`). Nothing else: a path
  * that was there before it started is never recorded, so the person's own
  * `.codex`, whatever it holds, stays; one that holds something now is
  * theirs; and one still mounted over by any running sandbox, another
  * session's or one of the person's own, is left until that ends.
  */
 
-/**
- * At a worktree's root: what Claude Code's sandbox protects, which it makes
- * as an empty read-only file where it is missing, folders such as `.idea`
- * included.
- */
-export const ROOT_PLACEHOLDERS: ReadonlyArray<string> = [
-  // Claude Code's dangerous files.
-  '.gitconfig',
-  '.gitmodules',
-  '.bashrc',
-  '.bash_profile',
-  '.zshrc',
-  '.zprofile',
-  '.profile',
-  '.ripgreprc',
-  '.mcp.json',
-  // Claude Code's dangerous folders, which it makes as files where they are missing.
-  '.vscode',
-  '.idea',
-  '.claude',
-  '.husky',
-  '.cargo',
-  '.devcontainer',
-  '.yarn',
-  '.mvn',
-]
+/** A place a sandbox may leave a placeholder, and the shape it makes there. */
+export interface Place {
+  readonly path: string
+  readonly shape: 'file' | 'folder'
+}
 
 /**
- * At a worktree's root: the folders Codex's sandbox protects in a writable
- * root, which it makes as ordinary folders (0755, a read-only one mounted
- * on each) where they are missing. The only folders a sandbox leaves, so
- * the only ones ever taken away, and only where a Codex process recorded
- * them: the mode can't tell them from one the person made.
+ * Where an agent's sandbox in `folder` may leave a placeholder, as its entry
+ * says (`SandboxLeaves`): at the folder's root, and in its repository's
+ * shared git directory.
  */
-export const CODEX_FOLDERS: ReadonlyArray<string> = ['.agents', '.aws', '.codex']
-
-/** In the git directory the worktrees share: what Claude Code protects there that git may not have made. */
-export const GIT_PLACEHOLDERS: ReadonlyArray<string> = [
-  'config.lock',
-  'config.worktree',
-  'config.worktree.lock',
-  'commondir',
-  'branches',
-  'remotes',
-]
-
-/**
- * Where an agent's sandbox in `folder` may leave a placeholder: at its root,
- * and in its repository's shared git directory; Codex's folders only for
- * Codex.
- */
-export const placesIn = (folder: string, agent: string): ReadonlyArray<string> => {
+export const placesIn = (folder: string, leaves: SandboxLeaves | undefined): ReadonlyArray<Place> => {
+  if (leaves === undefined) return []
   const common = commonDirOf(folder)
   return [
-    ...ROOT_PLACEHOLDERS.map((name) => join(folder, name)),
-    ...(agent === 'codex' ? CODEX_FOLDERS.map((name) => join(folder, name)) : []),
-    ...(common === null ? [] : GIT_PLACEHOLDERS.map((name) => join(common, name))),
+    ...(leaves.files ?? []).map((name) => ({ path: join(folder, name), shape: 'file' as const })),
+    ...(leaves.folders ?? []).map((name) => ({ path: join(folder, name), shape: 'folder' as const })),
+    ...(common === null ? [] : (leaves.gitFiles ?? []).map((name) => ({ path: join(common, name), shape: 'file' as const }))),
   ]
 }
 
@@ -101,12 +64,12 @@ const missing = (path: string) =>
 /** Of the places a sandbox in these folders may leave a placeholder, those missing now. Only on Linux, where bubblewrap makes them. */
 export const missingPlaces = async (
   folders: ReadonlyArray<string>,
-  agent: string,
+  leaves: SandboxLeaves | undefined,
   platform = process.platform,
-): Promise<ReadonlyArray<string>> => {
+): Promise<ReadonlyArray<Place>> => {
   if (platform !== 'linux') return []
-  const places = [...new Set(folders.flatMap((folder) => placesIn(folder, agent)))]
-  const absent = await Promise.all(places.map(missing))
+  const places = [...new Map(folders.flatMap((folder) => placesIn(folder, leaves)).map((place) => [place.path, place])).values()]
+  const absent = await Promise.all(places.map((place) => missing(place.path)))
   return places.filter((_, index) => absent[index])
 }
 
@@ -140,21 +103,21 @@ export const mountPoints = async (proc = '/proc'): Promise<ReadonlySet<string>> 
 export type Settled = 'gone' | 'removed' | 'theirs' | 'mounted'
 
 /**
- * Takes a placeholder away where it is one, and nothing is mounted on it:
- * an empty read-only file, or an empty folder at one of Codex's names.
- * Claude Code's names go only as files: an empty `.idea` folder is the
- * person's.
+ * Takes a placeholder away where it is one, in the shape its sandbox makes
+ * there, and nothing is mounted on it: an empty read-only file, or an empty
+ * folder. Anything else, an empty `.idea` folder where Claude Code makes a
+ * file, is the person's.
  */
-export const settle = async (path: string, mounted: ReadonlySet<string>): Promise<Settled> => {
+export const settle = async ({ path, shape }: Place, mounted: ReadonlySet<string>): Promise<Settled> => {
   const found = await lstat(path).catch(() => undefined)
   if (found === undefined) return 'gone'
   if (mounted.has(path)) return 'mounted'
   try {
-    if (found.isFile() && found.size === 0 && (found.mode & 0o222) === 0) {
+    if (shape === 'file' && found.isFile() && found.size === 0 && (found.mode & 0o222) === 0) {
       await unlink(path)
       return 'removed'
     }
-    if (found.isDirectory() && CODEX_FOLDERS.includes(basename(path)) && (await readdir(path)).length === 0) {
+    if (shape === 'folder' && found.isDirectory() && (await readdir(path)).length === 0) {
       // Fails, and so stays, where something was written into it in between.
       // oxlint-disable-next-line althar/one-removal -- Only an empty folder may go: one that isn't is the person's, and stays.
       await rmdir(path)
@@ -167,11 +130,11 @@ export const settle = async (path: string, mounted: ReadonlySet<string>): Promis
 }
 
 /** Records, before an agent's process starts, where its sandbox may leave a placeholder that isn't there now. */
-export const recordPlaces = (processId: string, folders: ReadonlyArray<string>, agent: string) =>
+export const recordPlaces = (processId: string, folders: ReadonlyArray<string>, leaves: SandboxLeaves | undefined) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const places = yield* Effect.promise(() => missingPlaces(folders, agent))
-    for (const path of places) yield* sql`INSERT OR IGNORE INTO sandbox_places ${sql.insert({ path, processId })}`
+    const places = yield* Effect.promise(() => missingPlaces(folders, leaves))
+    for (const { path, shape } of places) yield* sql`INSERT OR IGNORE INTO sandbox_places ${sql.insert({ path, processId, shape })}`
   })
 
 /**
@@ -188,20 +151,25 @@ export const recordPlaces = (processId: string, folders: ReadonlyArray<string>, 
 export const sweepPlaces = (look: { readonly mounted?: () => Promise<ReadonlySet<string>>; readonly recovering?: boolean } = {}) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const rows = yield* sql<{ path: string; live: number; spawned: number }>`
-      SELECT sandbox_places.path, processes.state IN ('launching', 'running') AS live, processes.pid IS NOT NULL AS spawned
+    const rows = yield* sql<{ path: string; shape: Place['shape']; live: number; spawned: number }>`
+      SELECT sandbox_places.path, sandbox_places.shape, processes.state IN ('launching', 'running') AS live, processes.pid IS NOT NULL AS spawned
       FROM sandbox_places JOIN processes ON processes.id = sandbox_places.process_id`
     const held = new Set(rows.filter((row) => row.live === 1).map((row) => row.path))
     const spawned = new Set(rows.filter((row) => row.spawned === 1).map((row) => row.path))
-    const due = [...new Set(rows.filter((row) => row.live !== 1 && !held.has(row.path)).map((row) => row.path))]
+    const due = [
+      ...new Map(
+        rows.filter((row) => row.live !== 1 && !held.has(row.path)).map((row) => [row.path, { path: row.path, shape: row.shape }]),
+      ).values(),
+    ]
     if (due.length === 0) return []
     const mounted = yield* Effect.promise(
       look.mounted ?? (() => (process.platform === 'linux' ? mountPoints() : Promise.resolve(new Set<string>()))),
     )
     const removed: Array<string> = []
-    for (const path of due) {
-      const owned = spawned.has(path) && !(look.recovering === true && CODEX_FOLDERS.includes(basename(path)))
-      const settled = owned ? yield* Effect.promise(() => settle(path, mounted)) : 'theirs'
+    for (const place of due) {
+      const { path } = place
+      const owned = spawned.has(path) && !(look.recovering === true && place.shape === 'folder')
+      const settled = owned ? yield* Effect.promise(() => settle(place, mounted)) : 'theirs'
       if (settled === 'mounted') continue
       if (settled === 'removed') removed.push(path)
       yield* sql`DELETE FROM sandbox_places WHERE path = ${path}`

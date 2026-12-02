@@ -7,7 +7,7 @@ import {
   type SessionSummary,
   type ThreadGoal,
 } from '@althar/contracts'
-import type { CommandOption, ComposerCommand } from '@althar/ui'
+import type { CommandOption, ComposerCommand } from '@althar/ui/composer'
 
 import { type Choice, catalogOf, choiceOf, defaultEffortOf, effortName, infoOf, offersEffort } from './models'
 

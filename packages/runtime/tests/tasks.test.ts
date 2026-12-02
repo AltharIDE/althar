@@ -1,4 +1,4 @@
-import { removeTreeSync } from '@althar/testing'
+import { identify, removeTreeSync } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,11 +14,12 @@ import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
 import { Instance } from '../src/Instance'
+import type { PlanStep } from '../src/planParameters'
 import { Plans } from '../src/Plans'
 import { setPlansAndReviews } from '../src/plansAndReviews'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
-import { type PlanStep, Runs } from '../src/Runs'
+import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { actionsOf, Tasks } from '../src/Tasks'
@@ -538,8 +539,7 @@ describe('a task’s course', () => {
       const tasks = yield* Tasks
       const sql = yield* SqlClient.SqlClient
       const root = repository()
-      git(root, 'config', 'user.name', 'T')
-      git(root, 'config', 'user.email', 't@t.test')
+      identify(root, 'T', 't@t.test')
       const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: root })
       const task = yield* projects.createTask({
         envelope: yield* command('task.create'),
@@ -658,8 +658,7 @@ describe('a task’s course', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
     github.addRepository(['meridian', 'api'])
-    git(working, 'config', 'user.name', 'Fake')
-    git(working, 'config', 'user.email', 'fake@althar.test')
+    identify(working, 'Fake', 'fake@althar.test')
     const gate = Deferred.makeUnsafe<void>()
     // Opening the pull request waits until the test lets it go.
     const slow: FakeService = {
@@ -707,8 +706,7 @@ describe('a task’s course', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
     github.addRepository(['meridian', 'api'])
-    git(working, 'config', 'user.name', 'Fake')
-    git(working, 'config', 'user.email', 'fake@althar.test')
+    identify(working, 'Fake', 'fake@althar.test')
     return Effect.gen(function* () {
       const plans = yield* Plans
       const tasks = yield* Tasks

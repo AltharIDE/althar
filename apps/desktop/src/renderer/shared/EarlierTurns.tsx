@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ThreadDivider } from '@althar/ui'
+import { ThreadDivider } from '@althar/ui/thread'
 import { messageOf } from '../data/client'
 import s from './EarlierTurns.module.css'
 
@@ -89,6 +89,7 @@ export function useEarlierTurns(load: (quiet?: boolean) => Promise<void>, versio
     }
   }, [failed, earlier, version])
 
+  // oxlint-disable-next-line althar/press-at-once -- A read, not a press: earlier turns show as they come (request).
   return { sentinel, failed, request }
 }
 

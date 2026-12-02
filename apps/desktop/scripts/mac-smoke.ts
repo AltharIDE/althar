@@ -7,12 +7,14 @@ import { pathToFileURL } from 'node:url'
 import { chromium, type Page } from '@playwright/test'
 
 import { LIPO_ARCH, macBuild, wrongArchs } from './archs.ts'
+import { agentProgramsIn } from './binaries.ts'
 
 /*
  * The Mac smoke test, for a build bun run package made: every program in the
- * app is for the build's processor, the Node, Codex, Claude Code and speech
- * engine it bundles run on it, and Althar opens on a profile of its own and
- * its first screen, past the welcome's tour, finds the agents. For an Intel build on Apple silicon,
+ * app is for the build's processor, the Node and speech engine it bundles run
+ * on it, no agent's own program ships (each comes on first use), a terminal's
+ * shell starts, and Althar opens on a profile of its own and its first screen,
+ * past the welcome's tour, finds the agents. For an Intel build on Apple silicon,
  * where no Intel Mac is at hand, all of it runs under Rosetta: `arch -x86_64`
  * starts each program as an Intel Mac would, and ps says Althar's processes
  * are translated. Run from apps/desktop, after bun run package:
@@ -33,7 +35,8 @@ const lipo = LIPO_ARCH[arch]
 if (process.platform !== 'darwin' || lipo === undefined) throw new Error(`The Mac smoke test is for an arm64 or x64 build on a Mac.`)
 const app = join(desktop, 'out', 'dist', macBuild(productName, version, arch).folder, `${productName}.app`)
 if (!existsSync(app)) throw new Error(`No ${app}: run bun run package --arch=${arch} first.`)
-const modules = join(app, 'Contents', 'Resources', 'app', 'node_modules')
+const packaged = join(app, 'Contents', 'Resources', 'app')
+const modules = join(packaged, 'node_modules')
 const node = join(app, 'Contents', 'Resources', 'node', 'bin', 'node')
 
 let failed = 0
@@ -61,9 +64,10 @@ else for (const { path, archs } of wrong) bad(`${path} is ${archs.join(' ')}, no
 const appleSilicon = execFileSync('sysctl', ['-in', 'hw.optional.arm64'], { encoding: 'utf8' }).trim() === '1'
 process.stdout.write(`This Mac is ${appleSilicon ? 'Apple silicon' : 'Intel'}; the build is ${arch}.\n`)
 tryTo('Node', () => runAs(node, ['--version']))
-const triple = arch === 'x64' ? 'x86_64-apple-darwin' : 'aarch64-apple-darwin'
-tryTo('Codex', () => runAs(join(modules, '@openai', `codex-darwin-${arch}`, 'vendor', triple, 'bin', 'codex'), ['--version']))
-tryTo('Claude Code', () => runAs(join(modules, '@anthropic-ai', `claude-agent-sdk-darwin-${arch}`, 'claude'), ['--version']))
+// The agents' own programs don't ship: each comes on first use (docs/plans/agents-on-first-use.md).
+const shipped = agentProgramsIn(packaged)
+if (shipped.length === 0) ok("no agent's own program shipped")
+else for (const program of shipped) bad(`${program} ships, which comes on first use`)
 
 /*
  * The speech engine's addon is Node-API, so the app's Node loads it as
@@ -105,6 +109,17 @@ tryTo('the computer-use driver loads', () =>
     pathToFileURL(join(modules, '@trycua', 'cua-driver', 'dist', 'index.js')).href,
   ]),
 )
+
+// A terminal needs node-pty's build for this processor, and its helper, which starts the shell.
+tryTo('a terminal opens, its shell saying the processor it runs as', () => {
+  const said = runAs(loader, [
+    '-e',
+    "const pty = require(process.argv[1]).spawn('/bin/sh', ['-c', 'uname -m'], {}); let said = ''; pty.onData((data) => (said += data)); pty.onExit(({ exitCode }) => { process.stdout.write(said); process.exit(exitCode) })",
+    join(modules, 'node-pty'),
+  ])
+  if (said !== lipo) throw new Error(`the shell said ${said || 'nothing'}`)
+  return said
+})
 
 // Althar itself, on a profile of its own, with the window reachable over Chromium's debugging port (the Node inspector's flags are off).
 const profile = mkdtempSync(join(tmpdir(), 'althar-smoke-'))

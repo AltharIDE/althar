@@ -1,38 +1,35 @@
 import { pauseTaskGoal } from './threadGoals'
-import {
-  type CommandEnvelope,
-  Ids,
-  newId,
-  type ProjectId,
-  RunState,
-  runLifecycle,
-  TaskState,
-  taskLifecycle,
-  transition,
-} from '@althar/domain'
+import { type CommandEnvelope, Ids, newId, type ProjectId, RunState, TaskState, taskLifecycle, transition } from '@althar/domain'
 import type { OnePressAction } from '@althar/contracts'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { touchCard } from './cards'
 import { Changes } from './Changes'
 import { NotFound, TaskRefused } from './errors'
 import { bringBack as bringFoldersBack } from './bringBack'
 import { Instance } from './Instance'
 import { makeKeyedLock } from './keyedLock'
-import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn } from './kinds'
+import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn, undraftedIn } from './kinds'
 import { Launches } from './Launches'
+import { moveAttempt } from './nodeAttempts'
 import { Plans } from './Plans'
 import { touchQuestion } from './Questions'
 import { change, fact, timestamp } from './records'
 import { repliedAt } from './replied'
+import { moveTask } from './taskStates'
 import { retitleTask } from './taskTitle'
-import { type Lead, PlanParameters, Runs } from './Runs'
+import { Runs } from './Runs'
+import type { Lead } from './runRecords'
+import { moveRun } from './runStates'
+import { PlanParameters } from './planParameters'
 import { Sessions } from './Sessions'
 import { LeftBehind } from './LeftBehind'
 import { reopenedSpot, spotsOf } from './local'
-import { RuntimeConfig } from './Config'
+import type { RuntimeConfig } from './Config'
 import { Setups } from './Setups'
 
 /*
@@ -165,7 +162,7 @@ type Store =
   | SqlClient.SqlClient
   | Instance
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Sessions
   | Runs
   | Plans
@@ -242,9 +239,10 @@ export class Tasks extends Context.Service<
     }): Effect.Effect<boolean, unknown>
     /**
      * Keeps a finished task for later, as the person said: out of Needs you
-     * as it is, with nothing stopped, not settled. Any kind, open, with no
-     * pull request of its own open. The person writing to it brings it back
-     * (`bringBack`). Whether it was kept now.
+     * as it is, with nothing stopped, not settled. Any kind, open, commits
+     * held for Ship included: they stay held. Refused (`TaskRefused`,
+     * `pull_open`) where a pull request of its own is open. The person
+     * writing to it brings it back (`bringBack`). Whether it was kept now.
      */
     keep(input: { readonly envelope: CommandEnvelope; readonly taskId: string }): Effect.Effect<boolean, unknown>
     /**
@@ -306,7 +304,7 @@ export class Tasks extends Context.Service<
           const calls = yield* sql<{ id: string; projectId: ProjectId }>`
             SELECT id, project_id FROM attention_requests WHERE task_id = ${taskId} AND kind IN ('stuck', 'question') AND state = 'open'`
           for (const call of calls) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Tasks.suspend' })
             yield* fact({
               projectId: call.projectId,
               aggregateType: 'attention_request',
@@ -328,11 +326,10 @@ export class Tasks extends Context.Service<
             JOIN workflow_executions e ON e.id = n.execution_id
             WHERE e.run_id = ${run.id} AND a.state IN ('ready', 'admitted', 'running', 'waiting_attention', 'verifying', 'held', 'reconciling')`
           for (const attempt of attempts) {
-            const revision = yield* change('node_attempts', attempt.id, {
-              state: 'cancelled',
-              holdReason: null,
-              output: stoppedOutput(attempt.output),
-              endedAt: at,
+            const revision = yield* moveAttempt(attempt.id, {
+              to: 'cancelled',
+              set: { holdReason: null, output: stoppedOutput(attempt.output), endedAt: at },
+              by: 'Tasks.suspend',
             })
             yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* fact({
@@ -349,8 +346,7 @@ export class Tasks extends Context.Service<
           const active = yield* sql<{ id: string }>`SELECT id FROM run_attempts WHERE run_id = ${run.id} AND state = 'active'`
           for (const attempt of active) yield* change('run_attempts', attempt.id, { state: 'interrupted', endedAt: at })
           if (run.state !== 'running') return
-          const state = yield* transition(runLifecycle, 'running', 'suspended')
-          const revision = yield* change('runs', run.id, { state })
+          const revision = yield* moveRun(run.id, { to: 'suspended', by: 'Tasks.suspend' })
           yield* fact({
             projectId: run.projectId,
             aggregateType: 'run',
@@ -368,6 +364,8 @@ export class Tasks extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const standing = yield* standingOf(input.taskId)
           yield* pauseTaskGoal(input.taskId)
+          // What its lead asked to ship once its turn ended starts no more; one admitted just before stops with the rest.
+          yield* runs.dropKept(input.taskId)
           if (!actionsOf(standing).includes('stop')) return
           // Suspended first, so no step takes its agents stopping as one going.
           yield* sql.withTransaction(suspend(input.taskId, input.envelope, 'stopped'))
@@ -415,7 +413,7 @@ export class Tasks extends Context.Service<
           // Its calls go: there is nothing left to answer them for.
           const calls = yield* sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${taskId} AND state = 'open'`
           for (const call of calls) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Tasks.letGo' })
             yield* fact({
               projectId,
               aggregateType: 'attention_request',
@@ -445,7 +443,7 @@ export class Tasks extends Context.Service<
               const at = yield* timestamp
               const said = { actorId: input.envelope.actorId, commandId: input.envelope.commandId }
               yield* letGo(input.taskId, standing.projectId, input.envelope, 'abandoned')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at })
+              const revision = yield* moveTask(input.taskId, { to: state, set: { settledAt: at }, by: 'Tasks.abandon' })
               yield* fact({
                 projectId: standing.projectId,
                 aggregateType: 'task',
@@ -499,7 +497,7 @@ export class Tasks extends Context.Service<
               // A review is never a draft: it is open from the start, its lead waiting for its plan (Reviews.ts).
               const reads = declined !== undefined && (JSON.parse(declined.parameters) as { reads?: boolean }).reads === true
               const state = yield* transition(taskLifecycle, now, declined === undefined || reads ? 'open' : 'draft')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: null })
+              const revision = yield* moveTask(input.taskId, { to: state, set: { settledAt: null }, by: 'Tasks.reopen' })
               yield* fact({
                 projectId: standing.projectId,
                 aggregateType: 'task',
@@ -524,6 +522,7 @@ export class Tasks extends Context.Service<
               held: true,
               // A quick task's stays on this Mac, as it was started.
               ...(plan.here === true ? { here: true } : {}),
+              ...(plan.homeOnly === undefined ? {} : { homeOnly: plan.homeOnly }),
               ...(plan.reads === true ? { reads: true } : {}),
             })
           }
@@ -596,7 +595,7 @@ export class Tasks extends Context.Service<
       /**
        * Whether it can be settled as Done now: open, finished or its lead at work on it as the person told it, nothing waiting on
        * the person, and not a change that built something. A quick task, a review whose review was posted and that its lead
-       * answered since, or a change whose lead built nothing.
+       * answered since, a review whose lead finished with nothing drafted to post (DEV-315), or a change whose lead built nothing.
        */
       const doneable = (taskId: string) =>
         Effect.gen(function* () {
@@ -610,23 +609,36 @@ export class Tasks extends Context.Service<
             state: string
             run: string | null
             answered: number
+            undrafted: number
+            working: number
             empty: number
             open: number
           }>`
             SELECT k.project_id, k.state,
               (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run,
               ${sql.unsafe(answeredIn('k'))} AS answered,
+              ${sql.unsafe(undraftedIn('k'))} AS undrafted,
+              -- Its lead at a turn, one waiting to go to it, or none had yet: a review with nothing drafted may yet draft.
+              (EXISTS (SELECT 1 FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+                WHERE t.task_id = k.id AND t.kind = 'task' AND d.state IN ('pending', 'delivered'))
+              OR NOT EXISTS (SELECT 1 FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+                WHERE t.task_id = k.id AND t.kind = 'task')) AS working,
               ${sql.unsafe(empty)} AS empty,
               (SELECT count(*) FROM attention_requests a WHERE a.task_id = k.id AND a.state = 'open')
               + ${sql.unsafe(issueCardsWaiting('k'))}
               + (SELECT count(*) FROM task_plans p WHERE p.task_id = k.id AND p.state = 'proposed')
               + (CASE WHEN ${sql.unsafe(empty)} THEN 0 ELSE (SELECT count(*) FROM external_links l WHERE l.task_id = k.id AND l.kind = 'change') END)
               -- A change, or made one since, or a review with a draft to post: not one to settle as Done.
-              + (CASE WHEN ${sql.unsafe(empty)} OR ${sql.unsafe(quickIn('k'))} OR ${sql.unsafe(answeredIn('k'))} THEN 0 ELSE 1 END) AS open
+              + (CASE WHEN ${sql.unsafe(empty)} OR ${sql.unsafe(quickIn('k'))} OR ${sql.unsafe(answeredIn('k'))} OR ${sql.unsafe(undraftedIn('k'))}
+                THEN 0 ELSE 1 END) AS open
             FROM tasks k WHERE k.id = ${taskId}`
           // Its round under way is its lead's, told by the person: it ends where it settled. A review has no round.
           // A change that built nothing is settled once its lead is done, not while its round runs: it may yet build something.
-          const finished = task?.run === 'succeeded' || (task?.run === 'running' && task.empty === 0) || task?.answered === 1
+          const finished =
+            task?.run === 'succeeded' ||
+            (task?.run === 'running' && task.empty === 0) ||
+            task?.answered === 1 ||
+            (task?.undrafted === 1 && task.working === 0)
           return task !== undefined && task.state === 'open' && finished && task.open === 0 ? task : undefined
         })
 
@@ -647,7 +659,8 @@ export class Tasks extends Context.Service<
             return true
           }
           const ready = yield* doneable(input.taskId)
-          // Only the person's own press clears an aside as it stands: an agent's Done waits for what waits on the person.
+          // Only a press of Done clears an aside as it stands, from the person's window or any client of theirs (MarkTaskDone): an
+          // agent's Done waits for what waits on the person.
           if (ready === undefined) return input.clear === true ? yield* clearing(input) : false
           const at = yield* timestamp
           const settled = yield* sql.withTransaction(
@@ -655,8 +668,7 @@ export class Tasks extends Context.Service<
               // Read again where it is written: a round opened, a call came or a pull request opened meanwhile, and it stays.
               const task = yield* doneable(input.taskId)
               if (task === undefined) return false
-              const state = yield* transition(taskLifecycle, 'open', 'done')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at, keptAt: null })
+              const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.markDone' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -699,9 +711,8 @@ export class Tasks extends Context.Service<
               const [task] = yield* sql<{ projectId: ProjectId; state: string; shelf: string | null }>`
                 SELECT project_id, state, shelf FROM tasks WHERE id = ${input.taskId}`
               if (task === undefined || task.state !== 'open' || task.shelf !== 'scratch') return undefined
-              const state = yield* transition(taskLifecycle, 'open', 'done')
               yield* letGo(input.taskId, task.projectId, input.envelope, 'stopped')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at, keptAt: null })
+              const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.clear' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -733,11 +744,14 @@ export class Tasks extends Context.Service<
             Effect.gen(function* () {
               const [task] = yield* sql<{ projectId: ProjectId; state: string; keptAt: string | null; open: number }>`
                 SELECT k.project_id, k.state, k.kept_at,
-                  -- Any kind keeps, a prototype or a chat ending on its branch included: only a pull request of its own still open,
-                  -- or commits held for Ship, wait on the person in their own ways (accepting, Ship).
+                  -- Any kind keeps, a prototype or a chat ending on its branch included, commits held for Ship too (they stay held,
+                  -- and Ship is there when it is opened): only a pull request of its own still open waits on the person, on its host.
                   ${sql.unsafe(keepWaitsIn('k'))} AS open
                 FROM tasks k WHERE k.id = ${input.taskId}`
-              if (task === undefined || task.state !== 'open' || task.keptAt !== null || task.open === 1) return false
+              // Its pull request open, it waits there, on its host: refused, saying so, rather than nothing said.
+              if (task !== undefined && task.state === 'open' && task.keptAt === null && task.open === 1)
+                return yield* new TaskRefused({ taskId: input.taskId, why: 'pull_open' })
+              if (task === undefined || task.state !== 'open' || task.keptAt !== null) return false
               const revision = yield* change('tasks', input.taskId, { keptAt: at })
               yield* fact({
                 projectId: task.projectId,
@@ -768,8 +782,7 @@ export class Tasks extends Context.Service<
               // A review posted has no round to open again (Runs.openRound does for any other): it opens here, and what its lead
               // drafts or says next waits on the person, in Needs you.
               if (task.state === 'done' && task.review === 1) {
-                const state = yield* transition(taskLifecycle, 'done', 'open')
-                const revision = yield* change('tasks', taskId, { state, settledAt: null, keptAt: null })
+                const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null, keptAt: null }, by: 'Tasks.bringBack' })
                 yield* fact({
                   projectId: task.projectId,
                   aggregateType: 'task',

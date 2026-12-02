@@ -5,19 +5,7 @@ import { agentServers, type AgentServers, type ServerSpec } from '@althar/provid
 import { describe, expect, it } from 'vitest'
 
 import { fakeAgents, homeWith } from './agentHome'
-import {
-  claudeJson,
-  codexArgs,
-  emptyRecord,
-  openCodeEntry,
-  pickWay,
-  planSync,
-  readRecord,
-  reconcile,
-  signIn,
-  turnOn,
-  undoSince,
-} from '../src/mcpSync'
+import { emptyRecord, pickWay, planSync, readRecord, reconcile, signIn, turnOn, undoSince } from '../src/mcpSync'
 
 /*
  * How sync writes each kind of server in each agent's own way, what it can't
@@ -35,67 +23,6 @@ const agents = (claude: ReadonlyArray<ServerSpec>, codex: ReadonlyArray<ServerSp
   { agent: 'codex', file: '~/.codex/config.toml', path: '/nowhere/config.toml', servers: codex },
   { agent: 'opencode', file: '~/.config/opencode/opencode.json', path: '/nowhere/opencode.json', servers: [] },
 ]
-
-describe('each agent’s way of writing a server', () => {
-  const remote: ServerSpec = {
-    name: 'api',
-    transport: 'http',
-    url: 'https://api.example/mcp',
-    headers: { Authorization: 'Bearer {env:API_TOKEN}', 'X-Team': 'web' },
-  }
-  const local: ServerSpec = { name: 'tool', transport: 'stdio', command: 'tool', args: ['--fast'], env: { MODE: '$MODE', LEVEL: 'two' } }
-
-  it('is Claude Code’s add-json, with references written its way', () => {
-    expect(claudeJson(local)).toEqual({ type: 'stdio', command: 'tool', args: ['--fast'], env: { MODE: '${MODE}', LEVEL: 'two' } })
-    expect(claudeJson({ name: 'bare', transport: 'stdio', command: 'bare' })).toEqual({ type: 'stdio', command: 'bare', args: [] })
-    expect(claudeJson(remote)).toEqual({
-      type: 'http',
-      url: 'https://api.example/mcp',
-      headers: { Authorization: 'Bearer ${API_TOKEN}', 'X-Team': 'web' },
-    })
-    expect(claudeJson({ name: 'b', transport: 'http', url: 'https://b.example/mcp', tokenVariable: 'B_TOKEN' })).toEqual({
-      type: 'http',
-      url: 'https://b.example/mcp',
-      headers: { Authorization: 'Bearer ${B_TOKEN}' },
-    })
-    expect(claudeJson({ name: 'c', transport: 'sse', url: 'https://c.example/sse' })).toEqual({ type: 'sse', url: 'https://c.example/sse' })
-  })
-
-  it('is Codex’s mcp add, with a bearer token by its variable', () => {
-    expect(codexArgs(local)).toEqual(['mcp', 'add', 'tool', '--env', 'MODE=$MODE', '--env', 'LEVEL=two', '--', 'tool', '--fast'])
-    expect(codexArgs({ name: 'bare', transport: 'stdio' })).toEqual(['mcp', 'add', 'bare', '--', ''])
-    expect(codexArgs(remote)).toEqual(['mcp', 'add', 'api', '--url', 'https://api.example/mcp', '--bearer-token-env-var', 'API_TOKEN'])
-    expect(codexArgs({ name: 'l', transport: 'http', url: 'https://l.example/mcp', headers: { authorization: 'Bearer ${L}' } })).toEqual([
-      'mcp',
-      'add',
-      'l',
-      '--url',
-      'https://l.example/mcp',
-      '--bearer-token-env-var',
-      'L',
-    ])
-    expect(codexArgs({ name: 'n', transport: 'http' })).toEqual(['mcp', 'add', 'n', '--url', ''])
-  })
-
-  it('is OpenCode’s entry, with references written its way', () => {
-    expect(openCodeEntry(local)).toEqual({ type: 'local', command: ['tool', '--fast'], environment: { MODE: '{env:MODE}', LEVEL: 'two' } })
-    expect(openCodeEntry({ name: 'bare', transport: 'stdio' })).toEqual({ type: 'local', command: [''] })
-    expect(openCodeEntry(remote)).toEqual({
-      type: 'remote',
-      url: 'https://api.example/mcp',
-      headers: { Authorization: 'Bearer {env:API_TOKEN}', 'X-Team': 'web' },
-    })
-    expect(openCodeEntry({ name: 'b', transport: 'http', url: 'https://b.example/mcp', tokenVariable: 'B_TOKEN' })).toEqual({
-      type: 'remote',
-      url: 'https://b.example/mcp',
-      headers: { Authorization: 'Bearer {env:B_TOKEN}' },
-    })
-    expect(openCodeEntry({ name: 'c', transport: 'http', url: 'https://c.example/mcp' })).toEqual({
-      type: 'remote',
-      url: 'https://c.example/mcp',
-    })
-  })
-})
 
 describe('what sync can’t carry, and what it leaves', () => {
   it('can’t give Codex an SSE server, headers other than a bearer token by its variable, or a command’s environment by name', () => {

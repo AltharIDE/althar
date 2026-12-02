@@ -11,16 +11,17 @@ import {
   type WorkerPreviewRun,
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
-import { bumpRevision, Ledger } from '@althar/persistence-sqlite'
+import { bumpRevision, type Ledger } from '@althar/persistence-sqlite'
 import { cleanUp, removeFully, spawnOwned } from '@althar/provider-adapters'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import type { WorkerManagedProcess } from '@althar/worker-protocol/agent-runs'
-import { Clock, Context, Crypto, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Semaphore } from 'effect'
+import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from './Config'
 import { copyAt, freshCopy } from './coordinatorFolder'
-import { startOf } from './Projects'
+import { startOf } from './startsFrom'
 import { bringBackThen } from './bringBack'
 import { thisDevice } from './device'
 import { Fetches, type Wanted } from './Fetches'
@@ -34,14 +35,17 @@ import { RUN, WORK, workOf } from './machine'
 import { addItem, updateItem } from './threads'
 import { Live } from './Live'
 import { change, fact, timestamp } from './records'
-import { shortCommand } from './rules'
+import { shortCommand } from './shellCommands'
 import { lineOf, type RunCommand, runOf, type Script, scriptsIn, setupIn } from './runCommand'
 import { endedHow, installedAsLocked, runSpec } from './runProcess'
-import { shotOf, shotWords, VIEWPORT } from './screenshots'
+import { originsOf, shotOf, shotWords, VIEWPORT } from './screenshots'
 import { ASIDE_BUILDS, onScratch } from './scratch'
 import { Setups } from './Setups'
-import { POOL, type Tool, type ToolAccess, ToolRefused, ToolServer } from './ToolServer'
-import { taskWorker } from './workerExecution'
+import { defineTool, POOL } from './toolDefinition'
+import { type ToolAccess, ToolServer } from './ToolServer'
+import { ToolRefused } from './toolErrors'
+import { taskWorker, type AssignedTerminal } from './workerExecution'
+import { workerCalled, workerRunOpening, workerRunRefusal } from './workerRun'
 import { readWorkerPreview, workerPreviewPort } from './workerPreviewHttp'
 
 /*
@@ -196,7 +200,7 @@ interface Kept {
   readonly taskId: string | null
 }
 
-type Store = SqlClient.SqlClient | Crypto.Crypto | Instance | RuntimeConfig | Live | Ledger
+type Store = SqlClient.SqlClient | SecureRandom.SecureRandom | Instance | RuntimeConfig | Live | Ledger
 
 /** Where a branch's runs keep their copies, in a project's folder: each run's its own, by its id. */
 const BRANCH_COPIES = '.runs'
@@ -248,11 +252,15 @@ export class Launches extends Context.Service<
      * With where that is, in words: the run's, the task's title, or the
      * repository's name.
      */
-    terminalFolder(input: {
-      readonly projectId: string
-      readonly taskId: string | null
-      readonly launchId?: string
-    }): Effect.Effect<{ readonly path: string; readonly where: string }, unknown>
+    terminalFolder(input: { readonly projectId: string; readonly taskId: string | null; readonly launchId?: string }): Effect.Effect<
+      {
+        readonly path: string
+        readonly where: string
+        /** The task works on a worker: its terminal opens in its folder there, opened for it where nothing holds it. */
+        readonly worker?: Omit<AssignedTerminal, 'cols' | 'rows' | 'output' | 'front'>
+      },
+      unknown
+    >
     /** Every run still running, by its process, in every project: for how hard each works (`MachineLoad.ts`). */
     processes(): Effect.Effect<ReadonlyArray<{ readonly pid: number; readonly projectId: string; readonly taskId: string | null }>>
     /**
@@ -344,7 +352,7 @@ export class Launches extends Context.Service<
             SELECT id, project_id, content FROM thread_items WHERE kind = 'run' AND json_extract(content, '$.ended') IS NULL`
           const at = yield* timestamp
           for (const card of open)
-            yield* updateItem(card.projectId as ProjectId, card.id, {
+            yield* updateItem(card.projectId as ProjectId, card.id, 'run', {
               ...(JSON.parse(card.content) as Record<string, unknown>),
               ended: { at, code: null, stopped: true, last: null },
             })
@@ -539,7 +547,7 @@ export class Launches extends Context.Service<
       const toldCard = (launch: Launch) =>
         launch.card === null
           ? Effect.void
-          : provide(updateItem(launch.projectId as ProjectId, launch.card, cardOf(launch))).pipe(
+          : provide(updateItem(launch.projectId as ProjectId, launch.card, 'run', cardOf(launch))).pipe(
               Effect.catchCause((cause) => Effect.logWarning('Could not keep a run’s card', cause)),
             )
 
@@ -755,8 +763,20 @@ export class Launches extends Context.Service<
             if (worker !== undefined && startCommand === undefined)
               return yield* new LaunchRefused({
                 why: 'elsewhere',
-                message: `Update ${workerNameOf(worker.id)} to run this task’s commands on it.`,
+                message: `This home can’t run commands on ${workerNameOf(worker.id)}: update Althar here.`,
               })
+            // On a worker, what really keeps it from running there now: away, or at work on another task.
+            const refusal =
+              worker === undefined || input.taskId === null
+                ? undefined
+                : yield* workerRunRefusal({
+                    platform: config.workers,
+                    projectId: input.projectId,
+                    taskId: input.taskId,
+                    workerId: worker.id,
+                    worktree: worker.worktree,
+                  })
+            if (refusal !== undefined) return yield* new LaunchRefused({ why: 'elsewhere', message: refusal })
             const directory = yield* Effect.tryPromise(() => stat(folder))
             const copy = input.copy
             const copyDirectory = copy === null || copy === folder ? directory : yield* Effect.tryPromise(() => stat(copy))
@@ -812,7 +832,31 @@ export class Launches extends Context.Service<
                       directory: (binding.within ?? '').split(sep).join('/'),
                       command: line,
                       output: (bytes) => print(decoder.decode(bytes, { stream: true })),
-                    }).pipe(Scope.provide(scope))
+                      // Nothing of the task open there, as with its lead stopped: it opens as its lead's start would open it.
+                      ...(input.taskId === null
+                        ? {}
+                        : {
+                            opening: workerRunOpening({
+                              setups,
+                              platform: config.workers,
+                              projectId: input.projectId,
+                              taskId: input.taskId,
+                              workerId: worker.id,
+                              toolPort: toolServer.port,
+                              deviceId: instance.deviceId,
+                            }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+                          }),
+                    }).pipe(
+                      Scope.provide(scope),
+                      Effect.mapError((error) =>
+                        error._tag === 'WorkerTaken'
+                          ? new LaunchRefused({
+                              why: 'elsewhere',
+                              message: `${workerCalled(config.workers, input.projectId, worker.id)} took another task just now, and its release works on one task at a time. Update it to run tasks side by side, or run this once that’s done.`,
+                            })
+                          : new LaunchRefused({ why: 'elsewhere', message: error.reason }),
+                      ),
+                    )
               if (owned !== null)
                 yield* change('processes', id, {
                   pid: owned.pid,
@@ -1096,8 +1140,17 @@ export class Launches extends Context.Service<
             discard: true,
           }),
         )
+        // A task's folders on its worker that nothing runs in now close too, as one taken up after a restart would linger.
+        const settling =
+          taskId === undefined || startedBy !== undefined
+            ? Effect.void
+            : provide(
+                Effect.flatMap(worktreesOf(taskId), (worktrees) =>
+                  Effect.sync(() => config.workers?.settleFolders?.([...worktrees.values()])),
+                ),
+              ).pipe(Effect.ignore)
         // A task's run starting meanwhile is in the list once it has, and goes with the rest.
-        return taskId === undefined ? stopping : startLocks.withLock(placeKey(projectId, taskId), stopping)
+        return taskId === undefined ? stopping : Effect.andThen(startLocks.withLock(placeKey(projectId, taskId), stopping), settling)
       }
 
       /** The project changes with what it runs, so every screen that offers to run it reads it again; and the change is on the record. */
@@ -1437,29 +1490,20 @@ export class Launches extends Context.Service<
         run: Schema.optional(Schema.String),
         repository: Schema.optional(Schema.String),
       })
-      const read = <A>(schema: Schema.Codec<A, unknown>, input: unknown) =>
-        Schema.decodeUnknownEffect(schema)(input).pipe(
-          Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-        )
-      /** A refusal in words for the agent; anything else, said as Althar's own failing. */
-      const said = <A>(effect: Effect.Effect<A, unknown>) =>
+      /** A run refused, in words for the agent, with what it can do about it; anything else as it failed. */
+      const said = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
-          Effect.catch((error) =>
-            error instanceof ToolRefused
-              ? Effect.fail(error)
-              : error instanceof LaunchRefused
-                ? Effect.fail(
-                    new ToolRefused({
-                      message:
-                        error.why === 'unknown'
-                          ? `${error.message.replace(/ Ask the coordinator to keep how it runs\.$/, '')} Read the repository and keep how it runs with set_run_command, then run it again.`
-                          : error.message,
-                    }),
-                  )
-                : Effect.andThen(
-                    Effect.logWarning('A run tool did not succeed', error),
-                    Effect.fail(new ToolRefused({ message: 'Althar could not do that. Try again, or tell the person.' })),
-                  ),
+          Effect.catchIf(
+            (error): error is Extract<E, LaunchRefused> => error instanceof LaunchRefused,
+            (error) =>
+              Effect.fail(
+                new ToolRefused({
+                  message:
+                    error.why === 'unknown'
+                      ? `${error.message.replace(/ Ask the coordinator to keep how it runs\.$/, '')} Read the repository and keep how it runs with set_run_command, then run it again.`
+                      : error.message,
+                }),
+              ),
           ),
         )
 
@@ -1476,8 +1520,12 @@ export class Launches extends Context.Service<
             .join('\n')}`
         })
 
-      const keepTool = (actorOf: (access: ToolAccess) => ActorId): Tool => ({
+      // One set for leads and the coordinator (ADR-097): each reads its role where they differ.
+      const actorOf = (access: ToolAccess) => (access.role === 'coordinator' ? instance.coordinatorId : instance.systemId)
+
+      const keepTool = defineTool({
         name: 'set_run_command',
+        roles: POOL,
         description:
           "Keeps how the project runs, for Althar to run it for the person with no agent: the command that runs it (such as `bun run dev`), and setup, what makes a fresh copy ready (such as `test -d node_modules || bun install --frozen-lockfile`). Althar runs the setup itself, outside any agent's sandbox: before each run, and in each new task's worktree as it is made, before its lead starts, where no setup is recorded with record_setup, so the lead finds its dependencies installed. Without a setup, Althar works it out: installing the packages the lockfile names, never changing the lockfile. Use it when Althar can't work out how it runs, or works it out wrong, or when you change how it runs or what it needs installed first. A null command goes back to working both out from the repository. In a project of several repositories, say which, as repository. For more things to run beside it, such as Storybook or a watcher, use keep_run.",
         input: {
@@ -1489,10 +1537,10 @@ export class Launches extends Context.Service<
           },
           required: ['command'],
         },
-        call: (input, access) =>
+        decode: KeptCommand,
+        call: (asked, access) =>
           said(
             Effect.gen(function* () {
-              const asked = yield* read(KeptCommand, input)
               const command = asked.command?.trim() ?? ''
               const setup = asked.setup?.trim() ?? ''
               const repository = yield* keep({
@@ -1508,8 +1556,9 @@ export class Launches extends Context.Service<
           ),
       })
 
-      const keepRunTool = (actorOf: (access: ToolAccess) => ActorId): Tool => ({
+      const keepRunTool = defineTool({
         name: 'keep_run',
+        roles: POOL,
         description:
           "Keeps something more for the project to run, beside how it runs by default, for the person to run with no agent from the Run button's list: a dev server, Storybook, the app itself, tests in watch mode, a docs site, a one-off script. Give it a short name the person knows it by (Storybook) and the command that runs it from the repository's root (`bun --filter @althar/ui storybook`); Althar runs its repository's setup first. A name kept already changes to the command given; a null command drops it. Keep only what is worth running by hand: not every script. In a project of several repositories, say which, as repository. It says what the project runs after.",
         input: {
@@ -1521,10 +1570,10 @@ export class Launches extends Context.Service<
           },
           required: ['name', 'command'],
         },
-        call: (input, access) =>
+        decode: KeptRun,
+        call: (asked, access) =>
           said(
             Effect.gen(function* () {
-              const asked = yield* read(KeptRun, input)
               const name = asked.name.trim()
               if (name === '') return yield* new ToolRefused({ message: 'Give it a name, such as Storybook.' })
               const all = yield* runnables(access.projectId, null)
@@ -1620,8 +1669,9 @@ export class Launches extends Context.Service<
        * runs its own worktree unless it names something else; the coordinator a fresh copy of the branch the project works
        * toward. Either may name a task's worktree, a branch or a pull request, which run in a copy Althar fetches itself.
        */
-      const runTool: Tool = {
+      const runTool = defineTool({
         name: 'run_project',
+        roles: POOL,
         description:
           "Runs the project as Althar runs it for the person, with no agent and outside your sandbox: its default run command, or with run the one of its runnables by that name (Storybook), after its setup. Use it rather than starting a dev server yourself: the person sees it in Run’s list, in the task’s bar or on the project’s front, with where it answers once it says, and can open or stop it there. It returns once it says where it answers, or ends, with its last lines if it did; a run of it already going is the one returned. Where: a task's lead without task, branch or pull_request runs its own worktree; the coordinator, a fresh copy of the branch the project works toward (its default branch, unless its Work toward says another). With task, in that task's worktree, to see what it built. With branch (its name on the remote) or pull_request (its number or link), in a throwaway copy of it that Althar fetches from the code host itself, with its own sign-in, so it needs nothing pulled or checked out: when the person asks to start, run, try or see a branch or a pull request, even one not pulled yet, use this rather than starting a task. An unknown branch is refused, with the names like it. It stays running until it is stopped (stop_project, or the person); a branch's copy goes when it stops. Stop what you ran once you no longer need it. In a project of several repositories, say which, as repository.",
         input: {
@@ -1637,11 +1687,11 @@ export class Launches extends Context.Service<
             repository: { type: 'string' },
           },
         },
-        call: (input, access) =>
+        decode: Asked,
+        call: (asked, access) =>
           said(
             provide(
               Effect.gen(function* () {
-                const asked = yield* read(Asked, input)
                 // An aside's lead runs nothing, its own copy, a task's worktree or a branch's: each is set up to run (an install).
                 if (access.role === 'lead' && access.taskId !== null && (yield* onScratch(access.taskId)))
                   return yield* new ToolRefused({ message: ASIDE_BUILDS })
@@ -1696,19 +1746,20 @@ export class Launches extends Context.Service<
               }),
             ),
           ),
-      }
+      })
 
       const StopAsked = Schema.Struct({ run: Schema.optional(Schema.String), task: Schema.optional(Schema.String) })
-      const stopTool: Tool = {
+      const stopTool = defineTool({
         name: 'stop_project',
+        roles: POOL,
         description:
           "Stops what runs from run_project, or what the person ran: with run, the one by that name or command; without, each of them. A task's lead without task stops its own worktree's runs; with task, that task's; the coordinator without task, what runs in its copies of a branch. It goes from Run’s list.",
         input: { type: 'object', properties: { run: { type: 'string' }, task: { type: 'string', description: "The task's slug." } } },
-        call: (input, access) =>
+        decode: StopAsked,
+        call: (asked, access) =>
           said(
             provide(
               Effect.gen(function* () {
-                const asked = yield* read(StopAsked, input)
                 const sql = yield* SqlClient.SqlClient
                 const [task] =
                   asked.task === undefined
@@ -1736,15 +1787,17 @@ export class Launches extends Context.Service<
               }),
             ),
           ),
-      }
+      })
 
       /*
        * A screenshot Althar takes itself, headless, outside the agent's
        * sandbox, where Chromium in the agent's would fail: of a page served on
        * this computer, a run's or a dev server's, given back as a picture.
        */
-      const screenshotTool: Tool = {
+      const screenshotTool = defineTool({
         name: 'screenshot',
+        roles: POOL,
+        inHelper: true,
         description: `Takes a screenshot of any HTTP or HTTPS web page, including a dev server or Storybook on localhost, and gives it back to you as a picture, at 1×. Althar draws it itself, headless, outside your sandbox, so use it rather than starting a browser yourself. The viewport is ${VIEWPORT.width}×${VIEWPORT.height} without width and height; full_page takes the whole page, as tall as it is; selector takes only the first element a CSS selector finds. It waits for the page to load, not for what it fetches after: for a page that fills in later, take it again. Each picture stays in your context, so take only what you need to see.`,
         input: {
           type: 'object',
@@ -1757,7 +1810,11 @@ export class Launches extends Context.Service<
           },
           required: ['url'],
         },
-        call: (input, access) =>
+        decode: (input) => {
+          const shot = shotOf(input, [])
+          return typeof shot === 'string' ? Effect.fail(new ToolRefused({ message: shot })) : Effect.succeed(shot)
+        },
+        call: (asked, access) =>
           Effect.gen(function* () {
             const take = config.screenshot
             if (take === undefined)
@@ -1766,16 +1823,13 @@ export class Launches extends Context.Service<
             const running = [...launches.values()].flatMap((launch) =>
               launch.projectId === access.projectId && launch.ended === null && launch.url !== null ? [launch.url] : [],
             )
-            const shot = shotOf(input, running)
-            if (typeof shot === 'string') return yield* new ToolRefused({ message: shot })
+            const shot = { ...asked, origins: originsOf(running) }
             const taken = yield* take(shot).pipe(Effect.mapError((why) => new ToolRefused({ message: `Althar couldn’t take it: ${why}` })))
             return { text: shotWords(shot, taken), image: { data: taken.png, mimeType: 'image/png' } }
           }),
-      }
+      })
 
-      // One set for leads and the coordinator (ADR-097): each reads its role where they differ.
-      const actorOf = (access: ToolAccess) => (access.role === 'coordinator' ? instance.coordinatorId : instance.systemId)
-      yield* toolServer.serve(POOL, [screenshotTool, runTool, stopTool, keepTool(actorOf), keepRunTool(actorOf)])
+      yield* toolServer.serve([screenshotTool, runTool, stopTool, keepTool, keepRunTool])
       // What tasks' leads kept for tasks whose worktrees went while Althar was away, or before it said which task kept each,
       // goes now: away from the start, as it reads each repository's default branch.
       yield* Effect.forkIn(
@@ -1792,6 +1846,12 @@ export class Launches extends Context.Service<
           : { ...current, port }
       }
       const previewUnavailable = () => new LaunchRefused({ why: 'elsewhere', message: 'This preview isn’t running now.' })
+      /** The run is going, but nothing of it answered on its port on the worker: it hasn't started listening, or listens elsewhere. */
+      const previewUnreached = (port: number) => () =>
+        new LaunchRefused({
+          why: 'elsewhere',
+          message: `The worker couldn’t reach the app on port ${port}. Check that the run listens there, on localhost or every address.`,
+        })
 
       return Launches.of({
         start,
@@ -1811,11 +1871,7 @@ export class Launches extends Context.Service<
             return current.requests.withPermits(1)(
               Effect.tryPromise({
                 try: (signal) => readWorkerPreview(current.open, current.port, input, signal),
-                catch: () =>
-                  new LaunchRefused({
-                    why: 'elsewhere',
-                    message: 'The worker couldn’t reach the app. Check that it listens on localhost.',
-                  }),
+                catch: previewUnreached(current.port),
               }),
             )
           }),
@@ -1831,7 +1887,7 @@ export class Launches extends Context.Service<
                   restore(
                     Effect.tryPromise({
                       try: (signal) => current.open(current.port, signal),
-                      catch: previewUnavailable,
+                      catch: previewUnreached(current.port),
                     }),
                   ),
                 )
@@ -1855,18 +1911,56 @@ export class Launches extends Context.Service<
           provide(
             Effect.gen(function* () {
               const launch = launchId === undefined ? undefined : (launches.get(launchId) ?? leftBehind.get(launchId))
-              if (launch?.workerId != null)
+              // A run on a worker: its terminal opens where it runs, in its task's folder there.
+              const ofTask = launch?.workerId != null ? launch.taskId : taskId
+              if (launch?.workerId != null && ofTask === null)
                 return yield* new LaunchRefused({
                   why: 'elsewhere',
-                  message: `It runs on ${workerNameOf(launch.workerId)}, where no terminal opens from here. Its output is in its run.`,
+                  message: `It runs on ${workerNameOf(launch.workerId)} for no task, where no terminal opens from here. Its output is in its run.`,
                 })
-              if (launch !== undefined && existsSync(launch.folder)) return { path: launch.folder, where: launch.where }
-              const onWorker = taskId === null ? null : yield* taskWorker(taskId)
-              if (onWorker !== null)
-                return yield* new LaunchRefused({
-                  why: 'elsewhere',
-                  message: `This task works on ${workerNameOf(onWorker)}. To work in its files here, copy them from its Worktree.`,
-                })
+              if (launch !== undefined && launch.workerId == null && existsSync(launch.folder))
+                return { path: launch.folder, where: launch.where }
+              const onWorker = ofTask === null ? null : yield* taskWorker(ofTask)
+              if (onWorker !== null && ofTask !== null) {
+                const places = yield* placesOf(projectId, ofTask, undefined)
+                // Beside a run, in the repository it runs in; else the task's first.
+                const place =
+                  (launch?.workerId != null
+                    ? places.find(({ root }) => launch.folder === root || launch.folder.startsWith(root + sep))
+                    : undefined) ?? places[0]
+                if (place === undefined)
+                  return yield* new LaunchRefused({
+                    why: 'elsewhere',
+                    message: 'The task has no worktree on this computer to open on its worker.',
+                  })
+                if (config.workers?.openTerminal === undefined)
+                  return yield* new LaunchRefused({
+                    why: 'elsewhere',
+                    message: `This home can’t open terminals on ${workerNameOf(onWorker)}: update Althar here.`,
+                  })
+                const sql = yield* SqlClient.SqlClient
+                const [task] = yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${ofTask}`
+                return {
+                  path: place.root,
+                  where: task?.title ?? place.binding.name,
+                  worker: {
+                    workerId: onWorker,
+                    projectId,
+                    worktree: place.root,
+                    directory: (place.binding.within ?? '').split(sep).join('/'),
+                    // Nothing of the task open there: it opens as its lead's start would open it, as a command run there does.
+                    opening: workerRunOpening({
+                      setups,
+                      platform: config.workers,
+                      projectId,
+                      taskId: ofTask,
+                      workerId: onWorker,
+                      toolPort: toolServer.port,
+                      deviceId: instance.deviceId,
+                    }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+                  },
+                }
+              }
               const [place] = yield* placesOf(projectId, taskId, undefined)
               if (place === undefined)
                 return yield* new LaunchRefused({

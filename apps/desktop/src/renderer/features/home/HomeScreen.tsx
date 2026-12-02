@@ -1,7 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { memo } from 'react'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { useSettingsWays } from '../settings/open'
 import { useStart } from '../start/useStart'

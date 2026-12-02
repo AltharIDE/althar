@@ -4,11 +4,14 @@ import {
   type CheckFailures,
   type ChangeSummary,
   checkFailuresOf,
+  mergesWhenGreen,
   type ThreadItem,
   type ThreadSnapshot,
   workerNameOf,
 } from '@althar/contracts'
-import { Button, device, Field, type PartKind, PartLines, PartShots, Segmented, type TaskPartModel } from '@althar/ui'
+import { type PartKind, PartLines, PartShots, type TaskPartModel, WorktreeBody } from '@althar/ui/chrome'
+import { device } from '@althar/ui/device'
+import { Button, Field, mergeButtonText, Segmented } from '@althar/ui/primitives'
 
 import type { MergeStanding } from '../../data/merges'
 import { outcomeOf } from '../../shared/outcome'
@@ -46,14 +49,25 @@ export const partsText = {
   /** The branch a running task works toward, changed (a task is a conversation plus parts). */
   towardField: 'Another branch to work toward',
   towardIt: 'Work toward it',
-  towardNote: 'Nothing pushed, its branch moves onto it; pushed, its commits go to a new pull request into it.',
+  /**
+   * What working toward another branch does, said for this task as its runtime decides it: an open pull request it
+   * follows can't change its history, so its commits go to a fresh branch and a new pull request; without one, its
+   * branch is rebased onto it. A task with some repositories of each says both.
+   */
+  towardNote: (open: 'all' | 'none' | 'some') =>
+    open === 'all'
+      ? 'Its commits go to a new pull request into it.'
+      : open === 'none'
+        ? 'Its branch moves onto it.'
+        : 'With an open pull request, its commits go to a new one into it; without, its branch moves onto it.',
   files: (n: number) => (n === 0 ? 'No changes' : `${n} ${n === 1 ? 'file' : 'files'} changed`),
   branch: 'Branch',
   where: 'Where',
   from: 'From',
   more: (n: number) => `${n} more`,
   seeChanges: 'See the changes',
-  openIn: (editor: string) => `Open in ${editor}`,
+  /** In the worktree's footer, the editor by its name, with the outside mark: VS Code ↗. */
+  openIn: (editor: string) => editor,
   remove: 'Remove',
   uncommitted: (n: number) => `${n} ${n === 1 ? 'file isn’t' : 'files aren’t'} committed. They’d be lost.`,
   removeAll: 'Its folder goes. Its branch stays.',
@@ -83,6 +97,8 @@ export const partsText = {
             ? 'In the merge queue'
             : `${change.draft ? 'Draft' : 'Open'}${change.checks === null || change.checks.outcome === 'none' ? '' : counted.outcome === 'failed' ? ` · ${counted.failed} ${counted.failed === 1 ? 'check fails' : 'checks fail'}` : counted.outcome === 'running' ? ' · checks running' : ' · checks pass'}`,
   merge: 'Merge',
+  /** Why a press of Merge when checks pass came back unmerged. */
+  notMerged: 'Not merged',
   /** One of several changes, in its own row: where it stands without a pull request yet. */
   noPullRequest: 'No pull request yet',
   waitingForShip: 'Commits waiting for Ship',
@@ -151,6 +167,13 @@ export interface PartsActions {
   readonly mergeStanding?: (url: string) => MergeStanding | null
   /** Whether it merges later in a press under way, once the one before it lands: no Merge of its own meanwhile. */
   readonly mergeAwaits?: (url: string) => boolean
+  /** Merge when checks pass and Don't merge, where its checks still run, in Merge's place. */
+  readonly whenGreen?: {
+    readonly waiting: (change: ChangeSummary) => boolean
+    readonly back: (change: ChangeSummary) => string | null
+    readonly onPress: (url: string, head: string) => void
+    readonly onLeave: (url: string) => void
+  }
   readonly postReview: (draftId: string) => void
   readonly stopLaunch: (id: string) => void
   readonly openUrl: (url: string) => void
@@ -164,8 +187,8 @@ export interface PartsActions {
   readonly dropMove?: () => void
   /** Calls off a move between the home and a worker that waits for its lead's turn. */
   readonly dropPlace?: () => void
-  /** Points the running task at another branch to work toward. */
-  readonly workToward?: (branch: string) => void
+  /** Points the running task at another branch to work toward: why it was refused, or null. */
+  readonly workToward?: (branch: string) => Promise<string | null>
   /** Stops a helper its lead started. */
   readonly stopHelper?: (helper: string) => void
   /** Ships one of its several changes, by name, with what waits beneath it. */
@@ -181,6 +204,23 @@ const draftsIn = (items: ReadonlyArray<ThreadItem>) =>
   items.flatMap((item) => (item.kind === 'review_draft' && item.content.state === 'pending' ? [item.content] : []))
 
 const SHOWN = 5
+
+/**
+ * Whether its first change, the one the header's Work toward moves, has an open pull request it follows: what decides
+ * what working toward another branch does there. Only where every repository of it is known to have one, or none, is it
+ * said for sure; a pull request Althar can't place, a named change's, or a repository without one beside it says both.
+ */
+const openOf = (task: ThreadSnapshot['task']): 'all' | 'none' | 'some' => {
+  const open = task.changes.filter((change) => change.state === 'open')
+  const first = open.filter((change) => change.change?.name === null)
+  const unplaced = open.some((change) => change.change === undefined)
+  if (first.length === 0 && !unplaced) return 'none'
+  const named = task.changes.some((change) => change.change?.name != null)
+  return !unplaced && !named && task.here.length === 0 ? 'all' : 'some'
+}
+
+/** The branch a worktree started from, as the branch it goes into: origin/main is main. */
+const baseOf = (ref: string | null) => (ref === null || ref === '' ? null : ref.replace(/^(refs\/remotes\/)?origin\//, ''))
 
 /** The task's parts, from what the window knows of it. */
 export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyArray<TaskPartModel> => {
@@ -222,37 +262,19 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
       ...(moving?.seen === undefined || move === undefined
         ? {}
         : { tone: 'you' as const, act: { label: t.switchIt, onClick: () => move(moving.to, moving.seen) } }),
-      facts: [
-        ...(task.branch === null ? [] : [[t.branch, <code key="b">{task.branch}</code>] as const]),
-        ...(task.toward === undefined ? [] : [[t.into, <code key="t">{task.toward}</code>] as const]),
-        // On a worker, its folder is there: the home's copy of it is no place to open.
-        [t.where, task.workerId == null ? <code key="w">{task.worktree}</code> : workerNameOf(task.workerId)],
-      ],
-      ...(task.files.length === 0 && act.workToward === undefined
-        ? {}
-        : {
-            body: (
-              <>
-                {task.files.length > 0 && (
-                  <PartLines
-                    lines={[
-                      ...task.files
-                        .slice(0, SHOWN)
-                        .map((file) => [file.path, file.binary ? '' : `+${file.add} −${file.del}`, 'path'] as const),
-                      ...(task.files.length > SHOWN ? [[t.more(task.files.length - SHOWN), ''] as const] : []),
-                    ]}
-                  />
-                )}
-                {act.workToward !== undefined && (
-                  <OneField label={t.towardField} button={t.towardIt} note={t.towardNote} onGo={act.workToward} done={() => undefined} />
-                )}
-              </>
-            ),
-          }),
+      // Direction C: branch → where it goes, its folder, what it changed as one bar.
+      body: (
+        <WorktreeBody
+          branch={task.branch}
+          target={task.toward ?? baseOf(task.baseRef)}
+          // On a worker, its folder is there: the home's copy of it is no place to open.
+          folder={task.workerId == null ? task.worktree : null}
+          {...(task.workerId == null ? {} : { place: workerNameOf(task.workerId) })}
+          files={task.files}
+          {...(act.workToward === undefined ? {} : { onToward: act.workToward, towardNote: t.towardNote(openOf(task)) })}
+        />
+      ),
       actions: [
-        ...(task.files.length === 0
-          ? []
-          : [{ label: t.seeChanges, onClick: act.seeChanges, ...(act.changesKey === undefined ? {} : { kbd: act.changesKey }) }]),
         ...moves,
         ...(act.openInEditor === undefined
           ? []
@@ -284,6 +306,17 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
                 variant: 'quiet' as const,
                 end: true,
                 confirm: { says: uncommitted > 0 ? t.uncommitted(uncommitted) : t.removeAll, keep: t.keep, go: t.remove },
+              },
+            ]),
+        ...(task.files.length === 0
+          ? []
+          : [
+              {
+                label: t.seeChanges,
+                onClick: act.seeChanges,
+                variant: 'signal' as const,
+                end: true,
+                ...(act.changesKey === undefined ? {} : { kbd: act.changesKey }),
               },
             ]),
       ],
@@ -340,6 +373,38 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
       counted.outcome === 'passed' &&
       change.queued !== true
     const line = lines.find((one) => one.url === change.url)
+    // Its checks still running, all that stands in the way: Merge when checks pass in Merge's place, and once pressed, where
+    // it stands with Don't merge beside it; one that came back says why.
+    const green = act.whenGreen
+    const waitsGreen = green?.waiting(change) === true && change.state === 'open'
+    const offersGreen =
+      green !== undefined &&
+      !waitsGreen &&
+      merge === null &&
+      act.mergeAwaits?.(change.url) !== true &&
+      change.unpushed === 0 &&
+      task.held === undefined &&
+      line?.waiting !== true &&
+      mergesWhenGreen(change)
+    const back = change.state === 'open' ? (green?.back(change) ?? null) : null
+    const greenAct =
+      green === undefined
+        ? null
+        : waitsGreen
+          ? {
+              label: mergeButtonText.whenGreen,
+              standing: change.queued === true ? ('queued' as const) : ('waiting' as const),
+              whenGreen: true,
+              onLeave: () => green.onLeave(change.url),
+            }
+          : offersGreen
+            ? {
+                label: mergeButtonText.whenGreen,
+                standing: null,
+                whenGreen: true,
+                onClick: () => green.onPress(change.url, change.head ?? ''),
+              }
+            : null
     const standing =
       change.change?.waitsFor === undefined || merge !== null ? t.stands(change, merge, counted) : t.waitsFor(change.change.waitsFor)
     parts.push({
@@ -350,18 +415,21 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
       detail: line === undefined ? standing : `${change.short} · ${standing}${line.waiting ? ` · ${t.waitingForShip}` : ''}`,
       ...(failing
         ? { tone: 'bad' as const, act: { label: t.seeCheck } }
-        : ready
-          ? { tone: 'you' as const, act: { label: mergeLabel(change), onClick: () => act.merge(change), standing: null } }
-          : merge === 'merging'
-            ? // Pressed: the row stays, Merge answering the press in its place, until its host has it.
-              { tone: 'live' as const, act: { label: mergeLabel(change), standing: merge } }
-            : merge === 'queued'
-              ? { tone: 'live' as const }
-              : {}),
+        : greenAct !== null
+          ? { tone: offersGreen ? ('you' as const) : ('live' as const), act: greenAct }
+          : ready
+            ? { tone: 'you' as const, act: { label: mergeLabel(change), onClick: () => act.merge(change), standing: null } }
+            : merge === 'merging'
+              ? // Pressed: the row stays, Merge answering the press in its place, until its host has it.
+                { tone: 'live' as const, act: { label: mergeLabel(change), standing: merge } }
+              : merge === 'queued'
+                ? { tone: 'live' as const }
+                : {}),
       facts: [
         [t.title, change.title],
         ...(line === undefined ? [] : lineFacts(line)),
         ...(change.checks === null ? [] : [[t.checks, t.checksSaid(change.checks, counted)] as const]),
+        ...(back === null ? [] : [[t.notMerged, back] as const]),
         ...(change.target === undefined ? [] : [[t.into, <code key="i">{change.target}</code>] as const]),
       ],
       ...(failing && change.checks !== null
@@ -391,6 +459,18 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
               },
             ]
           : []),
+        ...(offersGreen && green !== undefined
+          ? [
+              {
+                label: mergeButtonText.whenGreen,
+                onClick: () => green.onPress(change.url, change.head ?? ''),
+                standing: null,
+                variant: 'signal' as const,
+              },
+            ]
+          : waitsGreen && green !== undefined
+            ? [{ label: mergeButtonText.leave, onClick: () => green.onLeave(change.url), variant: 'quiet' as const }]
+            : []),
         ...(line === undefined ? [] : shipOf(line)),
         ...(failing && change.checks !== null
           ? [{ label: t.fixIt, onClick: () => act.askLead(t.fixAsk(counted.failing, change.short)) }]

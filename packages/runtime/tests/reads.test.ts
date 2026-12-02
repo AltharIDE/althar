@@ -150,7 +150,7 @@ describe('what screens read from git', () => {
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'notes.md'])
       // And again as the call goes on.
       writeFileSync(join(worktree, 'more.md'), 'more\n')
-      yield* updateItem(place.projectId, id, { ...call, status: 'completed' })
+      yield* updateItem(place.projectId, id, 'tool_call', { ...call, status: 'completed' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'more.md', 'notes.md'])
     }).pipe(Effect.provide(withQueries())),
   )
@@ -165,13 +165,13 @@ describe('what screens read from git', () => {
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt'])
       // What it writes as it goes on waits for it to end: its progress moves its item with every line, and git isn't asked each time.
       writeFileSync(join(worktree, 'report.md'), 'report\n')
-      yield* updateItem(place.projectId, id, { ...call, title: 'Run the tests, 3 of 9', status: 'in_progress' })
+      yield* updateItem(place.projectId, id, 'tool_call', { ...call, title: 'Run the tests, 3 of 9', status: 'in_progress' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt'])
       // Another call starts: what was written shows. And one that ends after a later one began is read as it ends.
       yield* addItem(place, 'tool_call', { ...call, status: 'in_progress' }, { toolCallId: 'run-more' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'report.md'])
       writeFileSync(join(worktree, 'notes.md'), 'notes\n')
-      yield* updateItem(place.projectId, id, { ...call, status: 'completed' })
+      yield* updateItem(place.projectId, id, 'tool_call', { ...call, status: 'completed' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'notes.md', 'report.md'])
     }).pipe(Effect.provide(withQueries())),
   )
@@ -189,7 +189,7 @@ describe('what screens read from git', () => {
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt'])
       writeFileSync(join(worktree, 'router.ts'), 'export {}\n')
       // The old call ends: what it wrote shows, though no newer call moved.
-      yield* updateItem(place.projectId, id, { ...edit, status: 'completed' })
+      yield* updateItem(place.projectId, id, 'tool_call', { ...edit, status: 'completed' })
       assert.deepStrictEqual(yield* filesIn(threadId), ['change.txt', 'router.ts'])
     }).pipe(Effect.provide(withQueries())),
   )

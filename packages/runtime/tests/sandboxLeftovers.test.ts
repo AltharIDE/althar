@@ -5,13 +5,13 @@ import { join, relative } from 'node:path'
 
 import { Ids, newId, now } from '@althar/domain'
 import { waitFor } from '@althar/testing'
-import { bundledCodex } from '@althar/provider-adapters'
+import { agents, bundledCodex, type SandboxLeaves } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Instance } from '../src/Instance'
-import { missingPlaces, mountPoints, placesIn, recordPlaces, settle, sweepPlaces } from '../src/sandboxLeftovers'
+import { missingPlaces, mountPoints, type Place, placesIn, recordPlaces, settle, sweepPlaces } from '../src/sandboxLeftovers'
 import { runtime } from './support'
 
 /*
@@ -74,10 +74,19 @@ const codexPlaceholder = (path: string) => mkdirSync(path)
 
 const nothingMounted = new Set<string>()
 
+/** What each agent's entry says its sandbox leaves, and both together, as when both run in one worktree. */
+const claude = agents['claude-code'].strategy.sandboxLeaves
+const codexLeaves = agents.codex.strategy.sandboxLeaves
+const both: SandboxLeaves = { ...claude, ...codexLeaves }
+
+const paths = (places: ReadonlyArray<Place>) => places.map((place) => place.path)
+const file = (path: string): Place => ({ path, shape: 'file' })
+const folder = (path: string): Place => ({ path, shape: 'folder' })
+
 describe('placesIn', () => {
   it('names the root of a worktree and the git directory it shares with the checkout', () => {
     const { checkout, worktree } = checkoutAndWorktree()
-    const places = placesIn(worktree, 'codex')
+    const places = paths(placesIn(worktree, both))
     assert.include(places, join(worktree, '.codex'))
     assert.include(places, join(worktree, '.agents'))
     assert.include(places, join(worktree, '.aws'))
@@ -85,17 +94,24 @@ describe('placesIn', () => {
     assert.notInclude(places, join(worktree, '.git'))
   })
 
-  it("names Codex's folders only for Codex, whose sandbox alone makes them", () => {
+  it("names only what the agent's own sandbox makes, in the shape it makes it", () => {
     const { checkout, worktree } = checkoutAndWorktree()
-    const places = placesIn(worktree, 'claude-code')
-    for (const name of ['.agents', '.aws', '.codex']) assert.notInclude(places, join(worktree, name))
-    assert.include(places, join(worktree, '.idea'))
-    assert.include(places, join(checkout, '.git', 'config.lock'))
+    const ofClaude = placesIn(worktree, claude)
+    for (const name of ['.agents', '.aws', '.codex']) assert.notInclude(paths(ofClaude), join(worktree, name))
+    assert.deepInclude(ofClaude, file(join(worktree, '.idea')))
+    assert.deepInclude(ofClaude, file(join(checkout, '.git', 'config.lock')))
+    const ofCodex = placesIn(worktree, codexLeaves)
+    assert.deepStrictEqual(
+      ofCodex,
+      ['.agents', '.aws', '.codex'].map((name) => folder(join(worktree, name))),
+    )
+    // An agent whose sandbox makes nothing, or that has none: nothing to record.
+    assert.deepStrictEqual(placesIn(worktree, undefined), [])
   })
 
   it('is nothing to record off Linux, where no sandbox mounts over a missing path', async () => {
     const { worktree } = checkoutAndWorktree()
-    assert.deepStrictEqual(await missingPlaces([worktree], 'codex', 'darwin'), [])
+    assert.deepStrictEqual(await missingPlaces([worktree], both, 'darwin'), [])
   })
 })
 
@@ -103,7 +119,7 @@ describe.skipIf(!linux)('taking away what a sandbox left', () => {
   it('leaves the checkout and the worktree byte-identical after a killed sandbox', async () => {
     const { checkout, worktree } = checkoutAndWorktree()
     const before = { checkout: snapshot(checkout), worktree: snapshot(worktree) }
-    const recorded = await missingPlaces([worktree], 'codex')
+    const recorded = await missingPlaces([worktree], both)
     // Claude Code's in the shared .git and at the root, Codex's at the root, as each leaves them when it is killed.
     claudePlaceholder(join(checkout, '.git', 'config.lock'))
     claudePlaceholder(join(worktree, '.idea'))
@@ -111,21 +127,21 @@ describe.skipIf(!linux)('taking away what a sandbox left', () => {
     for (const name of ['.agents', '.aws', '.codex']) codexPlaceholder(join(worktree, name))
     assert.notDeepEqual(snapshot(worktree), before.worktree)
 
-    const settled = await Promise.all(recorded.map((path) => settle(path, nothingMounted)))
-    const removed = recorded.filter((_, index) => settled[index] === 'removed').map((path) => path.slice(path.lastIndexOf('/') + 1))
+    const settled = await Promise.all(recorded.map((place) => settle(place, nothingMounted)))
+    const removed = paths(recorded.filter((_, index) => settled[index] === 'removed')).map((path) => path.slice(path.lastIndexOf('/') + 1))
     assert.deepStrictEqual(removed.sort(), ['.agents', '.aws', '.codex', '.idea', 'branches', 'config.lock'])
     assert.deepStrictEqual({ checkout: snapshot(checkout), worktree: snapshot(worktree) }, before)
   })
 
   it("lets the person's git config work again once a left config.lock is taken away", async () => {
     const { checkout, worktree } = checkoutAndWorktree()
-    const recorded = await missingPlaces([worktree], 'codex')
+    const recorded = await missingPlaces([worktree], both)
     claudePlaceholder(join(checkout, '.git', 'config.lock'))
     const locked = spawnSync('git', ['config', 'user.name', 'Person'], { cwd: checkout, encoding: 'utf8' })
     assert.notStrictEqual(locked.status, 0)
     assert.match(locked.stderr, /could not lock config file/)
 
-    await Promise.all(recorded.map((path) => settle(path, nothingMounted)))
+    await Promise.all(recorded.map((place) => settle(place, nothingMounted)))
     git(checkout, 'config', 'user.name', 'Person')
     git(checkout, 'config', '--unset', 'user.name')
   })
@@ -135,17 +151,17 @@ describe.skipIf(!linux)('taking away what a sandbox left', () => {
     const theirs = join(worktree, '.codex')
     // An empty read-only file, as the one in ai-teacher was: there before the sandbox started, so never recorded.
     claudePlaceholder(theirs)
-    const recorded = await missingPlaces([worktree], 'codex')
-    assert.notInclude(recorded, theirs)
-    await Promise.all(recorded.map((path) => settle(path, nothingMounted)))
+    const recorded = await missingPlaces([worktree], both)
+    assert.notInclude(paths(recorded), theirs)
+    await Promise.all(recorded.map((place) => settle(place, nothingMounted)))
     assert.isTrue(lstatSync(theirs).isFile())
 
     const { worktree: other } = checkoutAndWorktree()
     const missing = join(other, '.codex')
-    const places = await missingPlaces([other], 'codex')
-    assert.include(places, missing)
+    const places = await missingPlaces([other], both)
+    assert.include(paths(places), missing)
     codexPlaceholder(missing)
-    await Promise.all(places.map((path) => settle(path, nothingMounted)))
+    await Promise.all(places.map((place) => settle(place, nothingMounted)))
     assert.isFalse(existsSync(missing))
   })
 
@@ -154,30 +170,30 @@ describe.skipIf(!linux)('taking away what a sandbox left', () => {
     const holding = join(worktree, '.codex')
     mkdirSync(holding)
     writeFileSync(join(holding, 'config.toml'), 'model = "x"\n')
-    assert.strictEqual(await settle(holding, nothingMounted), 'theirs')
+    assert.strictEqual(await settle(folder(holding), nothingMounted), 'theirs')
     const writable = join(worktree, '.mcp.json')
     writeFileSync(writable, '')
-    assert.strictEqual(await settle(writable, nothingMounted), 'theirs')
+    assert.strictEqual(await settle(file(writable), nothingMounted), 'theirs')
     const mounted = join(worktree, '.aws')
     codexPlaceholder(mounted)
-    assert.strictEqual(await settle(mounted, new Set([mounted])), 'mounted')
+    assert.strictEqual(await settle(folder(mounted), new Set([mounted])), 'mounted')
     assert.isTrue(existsSync(mounted))
-    assert.strictEqual(await settle(join(worktree, '.agents'), nothingMounted), 'gone')
+    assert.strictEqual(await settle(folder(join(worktree, '.agents')), nothingMounted), 'gone')
   })
 
   it('leaves an empty folder the person makes where a sandbox protects a file or a folder of its own', async () => {
     const { checkout, worktree } = checkoutAndWorktree()
     // Missing when a Claude Code session started; the person makes them, writable and empty, while it runs.
-    const recorded = await missingPlaces([worktree], 'claude-code')
+    const recorded = await missingPlaces([worktree], claude)
     const made = [join(worktree, '.idea'), join(worktree, '.vscode'), join(checkout, '.git', 'branches')]
     for (const path of made) {
-      assert.include(recorded, path)
+      assert.include(paths(recorded), path)
       mkdirSync(path)
     }
     // Their .codex is no place Claude Code's sandbox makes: never recorded, so it stays as well.
     mkdirSync(join(worktree, '.codex'))
-    assert.notInclude(recorded, join(worktree, '.codex'))
-    for (const path of recorded) assert.notStrictEqual(await settle(path, nothingMounted), 'removed')
+    assert.notInclude(paths(recorded), join(worktree, '.codex'))
+    for (const place of recorded) assert.notStrictEqual(await settle(place, nothingMounted), 'removed')
     for (const path of [...made, join(worktree, '.codex')]) assert.isTrue(lstatSync(path).isDirectory())
   })
 
@@ -232,8 +248,8 @@ describe.skipIf(!linux)('the record of where sandboxes may leave placeholders', 
       const before = snapshot(checkout)
       const first = yield* agentProcess('running')
       const second = yield* agentProcess('running')
-      yield* recordPlaces(first, [worktree], 'claude-code')
-      yield* recordPlaces(second, [worktree], 'codex')
+      yield* recordPlaces(first, [worktree], claude)
+      yield* recordPlaces(second, [worktree], claude)
       claudePlaceholder(join(checkout, '.git', 'config.lock'))
       yield* ended(first)
       // The second still runs, its sandbox perhaps mounted on it: nothing is taken away yet.
@@ -251,7 +267,7 @@ describe.skipIf(!linux)('the record of where sandboxes may leave placeholders', 
     Effect.gen(function* () {
       const { worktree } = checkoutAndWorktree()
       const agent = yield* agentProcess('running')
-      yield* recordPlaces(agent, [worktree], 'codex')
+      yield* recordPlaces(agent, [worktree], codexLeaves)
       const mounted = join(worktree, '.aws')
       codexPlaceholder(mounted)
       writeFileSync(join(worktree, '.mcp.json'), '{}')
@@ -278,7 +294,7 @@ describe.skipIf(!linux)('the record of where sandboxes may leave placeholders', 
         const crashed = yield* newId(Ids.runtimeInstance)
         yield* sql`INSERT INTO runtime_instances ${sql.insert({ id: crashed, deviceId: instance.deviceId, pid: 4242, appVersion: '0.0.0', startedAt: yield* now })}`
         // Recorded before it was spawned; Althar crashed before it spawned it.
-        yield* recordPlaces(yield* agentProcess('launching', crashed), [worktree], 'codex')
+        yield* recordPlaces(yield* agentProcess('launching', crashed), [worktree], codexLeaves)
       }).pipe(Effect.provide(runtime(file)))
       // Before Althar starts again, the person makes their own: no sandbox ran to make them.
       mkdirSync(join(worktree, '.codex'))
@@ -303,7 +319,7 @@ describe.skipIf(!linux)('the record of where sandboxes may leave placeholders', 
         const crashed = yield* newId(Ids.runtimeInstance)
         yield* sql`INSERT INTO runtime_instances ${sql.insert({ id: crashed, deviceId: instance.deviceId, pid: 4242, appVersion: '0.0.0', startedAt: yield* now })}`
         // Spawned and running when Althar crashed.
-        yield* recordPlaces(yield* agentProcess('running', crashed), [worktree], 'codex')
+        yield* recordPlaces(yield* agentProcess('running', crashed), [worktree], both)
       }).pipe(Effect.provide(runtime(file)))
       claudePlaceholder(join(checkout, '.git', 'config.lock'))
       // Codex's shape, or the person's own made after the crash: the same, so it stays.
@@ -321,7 +337,7 @@ describe.skipIf(!linux)('the record of where sandboxes may leave placeholders', 
     Effect.gen(function* () {
       const { worktree } = checkoutAndWorktree()
       const never = yield* agentProcess('launching')
-      yield* recordPlaces(never, [worktree], 'codex')
+      yield* recordPlaces(never, [worktree], codexLeaves)
       mkdirSync(join(worktree, '.codex'))
       // Its launch failed before it was spawned, as a failed start records it.
       const sql = yield* SqlClient.SqlClient
@@ -356,19 +372,19 @@ describe.skipIf(!bubblewrapStarts() || codex === null)("Codex's sandbox, killed"
     const { checkout, worktree } = checkoutAndWorktree()
     const home = mkdtempSync(join(tmpdir(), 'althar-codex-home-'))
     const before = { checkout: snapshot(checkout), worktree: snapshot(worktree) }
-    const recorded = await missingPlaces([worktree], 'codex')
+    const recorded = await missingPlaces([worktree], both)
 
     // Killed as a whole, as a lead that won't stop in its grace period is: no sandbox of it is left to take its folders away.
     const running = sandboxed(worktree, home, ['sleep', '30'])
     await waitFor(() => existsSync(join(worktree, '.codex')), Boolean, "Codex's sandbox mounted its protected folders")
     // Mounted on while it runs: none of them is taken away.
-    for (const path of recorded) assert.notStrictEqual(await settle(path, await mountPoints()), 'removed')
+    for (const place of recorded) assert.notStrictEqual(await settle(place, await mountPoints()), 'removed')
     process.kill(-(running.pid ?? 0), 'SIGKILL')
     await new Promise((done) => running.once('exit', done))
     await new Promise((done) => setTimeout(done, 300))
     for (const name of ['.agents', '.aws', '.codex']) assert.isTrue(existsSync(join(worktree, name)), `Codex left ${name}`)
 
-    for (const path of recorded) await settle(path, await mountPoints())
+    for (const place of recorded) await settle(place, await mountPoints())
     assert.deepStrictEqual({ checkout: snapshot(checkout), worktree: snapshot(worktree) }, before)
 
     const started = sandboxed(worktree, home, ['true'])

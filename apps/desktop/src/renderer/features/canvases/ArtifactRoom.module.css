@@ -31,7 +31,8 @@
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--line-2);
-  background: var(--paper);
+  /* the thread's own ground, so the handle's room reads as the column up to its one border */
+  background: var(--n-2);
 }
 /* its edge's handle lies in the chat's own right, clear of the thread's scrollbar and of the artifact beside it, which may
    be drawn in a view of its own over the window */
@@ -76,28 +77,16 @@
   flex: 1;
 }
 .drawing {
+  position: relative;
   flex: 1;
+  min-height: 0;
+}
+.undrawn {
   display: grid;
   place-items: center;
   font-size: 13px;
   color: var(--t-3);
   background: var(--sunk);
-}
-.drawing span {
-  animation: breathe 1.8s ease-in-out infinite alternate;
-}
-@keyframes breathe {
-  from {
-    opacity: 0.45;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .drawing span {
-    animation: none;
-  }
 }
 @media (max-width: 760px) {
   .body {

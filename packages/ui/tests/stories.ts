@@ -50,6 +50,9 @@ const BROWSER_ONLY = new Set<string>([
   'board/BoardCard/BoardCard.stories.tsx#StartedByALongTitleNoLink',
   'board/BoardCard/BoardCard.stories.tsx#LongFooters',
   'board/BoardCard/BoardCard.stories.tsx#CrowdedMarks',
+  'board/ArtifactTile/ArtifactTile.stories.tsx#PressReaches',
+  'thread/Canvas/ArtifactDrawing.stories.tsx#Room',
+  'thread/Canvas/ArtifactDrawing.stories.tsx#Short',
 ])
 
 /**

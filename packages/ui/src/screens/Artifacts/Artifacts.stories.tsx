@@ -109,7 +109,8 @@ export const Narrowed: Story = {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('radio', { name: 'Document' }))
     await expect(names(canvasElement)).toEqual(['Sign-in, three directions'])
-    await expect(c.getByText('1 of 5')).toBeInTheDocument()
+    // No bare count beside the search: the rows say how many there are.
+    await expect(c.queryByText('1 of 5')).toBeNull()
     await userEvent.click(c.getByRole('radio', { name: 'All' }))
     await userEvent.type(c.getByRole('searchbox', { name: 'Find an artifact' }), 'sign')
     await userEvent.click(c.getByRole('button', { name: 'Name' }))
@@ -265,5 +266,38 @@ export const CardsDrawing: Story = {
   play: async ({ canvasElement }) => {
     const card = within(canvasElement).getByRole('button', { name: /^Mood board for the spring classes/ })
     await expect(within(card).getByText('Drawing the first version')).toBeVisible()
+  },
+}
+
+/** As cards, two new to you: what is new says so in violet, where the versions are, until each is opened. */
+export const CardsNew: Story = {
+  args: {
+    ...Cards.args,
+    canvases: (Cards.args?.canvases ?? []).map((one, i) => (i < 2 ? { ...one, fresh: true } : one)),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('v4 new')).toBeVisible()
+  },
+}
+
+/** ⋯ on a card: open it, save it to a repository, download it, mark one new to you as seen, or delete it. */
+export const CardMenu: Story = {
+  args: { ...CardsNew.args, onSaveTo: fn(), onDownload: fn(), onSeen: fn(), onDelete: fn() },
+  play: async ({ canvasElement }) => {
+    const [first] = within(canvasElement).getAllByRole('listitem')
+    if (first === undefined) throw new Error('No card')
+    await userEvent.click(within(first).getByRole('button', { name: 'More' }))
+  },
+}
+
+/** ⋯'s Delete asks first, saying what goes, that it can't be undone, and that what is in git stays. */
+export const CardDelete: Story = {
+  args: { ...CardsNew.args, onDelete: fn() },
+  play: async ({ canvasElement }) => {
+    const [first] = within(canvasElement).getAllByRole('listitem')
+    if (first === undefined) throw new Error('No card')
+    await userEvent.click(within(first).getByRole('button', { name: 'More' }))
+    await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Delete…' }))
   },
 }

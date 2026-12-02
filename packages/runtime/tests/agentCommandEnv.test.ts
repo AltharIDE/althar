@@ -2,10 +2,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { agentServers } from '@althar/provider-adapters'
+import { agents, agentServers } from '@althar/provider-adapters'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { commandEnv, runIn } from '../src/agentTools'
+import { commandEnv, commandsAt, runIn } from '../src/agentTools'
 import { readRecord, type SyncIo, turnOff, turnOn } from '../src/mcpSync'
 import { homeWith } from './agentHome'
 
@@ -118,6 +118,49 @@ describe('an agent’s command, as sync runs it', () => {
       expect(existsSync(join(elsewhere, 'claude'))).toBe(false)
     },
   )
+  it.skipIf(process.platform === 'win32')(
+    'writes through the agents’ commands where Althar keeps them, off the PATH, as on a home with Althar’s own copies',
+    async () => {
+      const home = homeWith({ claude: { mcpServers: { fromclaude: { type: 'stdio', command: 'one', args: [] } } } })
+      // Nothing on the PATH: the commands are only where Althar keeps them, as a home's service finds them.
+      const kept = fakeBin()
+      const env = { PATH: mkdtempSync(join(tmpdir(), 'althar-empty-bin-')) }
+      const io: SyncIo = {
+        home: { homeDir: home, env },
+        folder: join(home, 'profile'),
+        run: runIn(home, env, (command) => (command === 'claude' || command === 'codex' ? join(kept, command) : null)),
+        now: () => '2026-11-07T18:00:00.000Z',
+      }
+      const { errors } = await turnOn(io)
+      expect(errors).toEqual([])
+      expect(agentServers('codex', { homeDir: home, env }).servers.map((one) => one.name)).toEqual(['fromclaude'])
+      // Without where they are, each says it isn't on this computer, in words, not as an error of the system's.
+      const lost = await runIn(home, env)('claude', ['mcp', 'list'])
+      expect(lost).toEqual({ code: 127, output: expect.stringContaining('isn’t on this computer') })
+    },
+  )
+
+  it('finds each agent’s own command as its sessions do, and runs one found on the PATH or nowhere by its name', () => {
+    const asked: Array<string> = []
+    const at = commandsAt({
+      locate: (definition) => {
+        asked.push(definition.id)
+        if (definition.id === 'claude-code') return { command: '/profile/agents/claude-code/2.1.0/claude', whose: 'althar' }
+        if (definition.id === 'codex') return { command: 'codex', whose: 'theirs' }
+        return null
+      },
+    })
+    expect(at('claude')).toBe('/profile/agents/claude-code/2.1.0/claude')
+    expect(at('codex')).toBe('codex')
+    expect(at('opencode')).toBeNull()
+    expect(at('gh')).toBeNull()
+    expect(asked).toEqual([agents['claude-code'].id, agents.codex.id, agents.opencode.id])
+    // One out on a Flatpak's device runs its own way: by its name here.
+    expect(
+      commandsAt({ locate: () => ({ command: '/usr/bin/claude', whose: 'theirs', out: () => () => undefined as never }) })('claude'),
+    ).toBeNull()
+  })
+
   it.skipIf(process.platform === 'win32')(
     'reads, backs up and takes back Claude Code’s servers where a configured CLAUDE_CONFIG_DIR keeps them, as its command writes',
     async () => {

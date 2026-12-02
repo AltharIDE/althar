@@ -1,5 +1,5 @@
 import { ProjectInk as Inks } from '@althar/contracts'
-import { ProjectInk } from '@althar/ui'
+import { ProjectInk } from '@althar/ui/foundations'
 
 /*
  * A project's ink as the contract has it, a word, and as the kit draws it,

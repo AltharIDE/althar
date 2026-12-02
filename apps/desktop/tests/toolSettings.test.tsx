@@ -6,9 +6,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError, type AgentTools, type ToolRow } from '@althar/contracts'
 
 import type { Section } from '../src/renderer/features/settings/sections'
+import { addedTo, missingOn } from '../src/renderer/features/settings/FromThisComputer'
+import type { HomesHost } from '../src/homes'
 import { SettingsPage } from '../src/renderer/features/settings/SettingsPage'
 import { useStart } from '../src/renderer/features/start/useStart'
-import { agentTools, fakeClient, installedSkill, skillCard } from './fixtures'
+import { agentTools, fakeClient, fakeHost, installedSkill, onLinuxHome, remoteConnection, skillCard } from './fixtures'
 import { withServices } from './render'
 
 /*
@@ -82,13 +84,13 @@ describe('Settings › MCP servers', () => {
     expect(main().getByText('Codex isn’t signed in')).toBeTruthy()
     // The round switch gives it to every role or none.
     await userEvent.click(main().getByRole('switch', { name: 'context7' }))
-    expect(client.setToolRoles).toHaveBeenCalledWith('server', 'context7', [], null, null)
+    expect(client.setToolRoles).toHaveBeenCalledWith({ kind: 'server', name: 'context7', roles: [], projectId: null, repository: null })
   })
 
   it('opens a server in place, with each agent’s own file and its tools counted, and back returns to its tile', async () => {
     const { client } = fakeClient({
       getAgentTools: vi.fn(async () => tools({ servers: [row('linear', { about: 'https://mcp.linear.app/mcp', way: 'address' })] })),
-      getServerDetail: vi.fn(async (name: string) => ({
+      getServerDetail: vi.fn(async ({ name }: { name: string }) => ({
         name,
         runs: 'https://mcp.linear.app/mcp',
         files: [
@@ -109,10 +111,122 @@ describe('Settings › MCP servers', () => {
     withServices(<Settings at="mcp-servers" />, client)
     await userEvent.click(await main().findByRole('button', { name: /^linear/ }))
     expect(await main().findByText('23 tools')).toBeTruthy()
-    expect(client.getServerDetail).toHaveBeenCalledWith('linear', null)
+    expect(client.getServerDetail).toHaveBeenCalledWith({ name: 'linear', repository: null })
     expect(main().getByText('~/.claude.json')).toBeTruthy()
     await userEvent.click(main().getByRole('button', { name: 'Back' }))
     await waitFor(() => expect(document.activeElement).toBe(main().getByRole('button', { name: /^linear/ })))
+  })
+
+  it('offers a server’s sign-in on this computer, and none on another computer’s home, where it would open a browser there', async () => {
+    const signedOut = (connection: ReturnType<typeof remoteConnection> | undefined) =>
+      fakeClient({
+        ...(connection === undefined ? {} : { connection }),
+        getAgentTools: vi.fn(async () => tools({ servers: [row('linear', { about: 'https://mcp.linear.app/mcp', way: 'address' })] })),
+        getServerDetail: vi.fn(async ({ name }: { name: string }) => ({
+          name,
+          runs: 'https://mcp.linear.app/mcp',
+          files: [
+            {
+              agent: 'claude' as const,
+              where: '~/.claude.json',
+              state: 'yours' as const,
+              lines: ['"linear": {', '}'],
+              runs: 'https://mcp.linear.app/mcp',
+              why: null,
+              signIn: 'no' as const,
+            },
+          ],
+          tools: null,
+          toolsWhy: null,
+        })),
+      })
+    const here = signedOut(undefined)
+    const { unmount } = withServices(<Settings at="mcp-servers" />, here.client)
+    await userEvent.click(await main().findByRole('button', { name: /^linear/ }))
+    await userEvent.click(await main().findByRole('button', { name: /^Sign in/ }))
+    expect(here.client.signInToolServer).toHaveBeenCalledWith({ agent: 'claude', name: 'linear' })
+    unmount()
+    const away = signedOut(remoteConnection())
+    withServices(<Settings at="mcp-servers" />, away.client)
+    await userEvent.click(await main().findByRole('button', { name: /^linear/ }))
+    expect(await main().findByText('~/.claude.json')).toBeTruthy()
+    expect(main().queryByRole('button', { name: /^Sign in/ })).toBeNull()
+  })
+
+  it('on a home, names this computer’s servers its agents don’t have, and has main add them there once the person says so', async () => {
+    const studio = onLinuxHome()
+    let there = [row('linear', { about: 'https://mcp.linear.app/mcp', way: 'address' })]
+    const { client } = fakeClient({ connection: studio.connection, getAgentTools: vi.fn(async () => tools({ servers: there })) })
+    // What main says of this computer's servers: names and the variables they read, never what their settings write out.
+    const servers = [
+      { name: 'linear', reads: [] },
+      { name: 'github', reads: ['GITHUB_TOKEN'] },
+      { name: 'sentry', reads: [] },
+    ]
+    // Main asks the person, then adds: the first time they say no; the second, the home takes them while the test looks.
+    let taken = () => {}
+    const held = new Promise<void>((resolve) => (taken = resolve))
+    const addThisComputerServers = vi
+      .fn<NonNullable<HomesHost['addThisComputerServers']>>()
+      .mockResolvedValueOnce({ cancelled: true, failed: [] })
+      .mockImplementationOnce(async (names) => {
+        await held
+        there = [...there, ...names.map((name) => row(name))]
+        return { failed: [] }
+      })
+    const homes = { ...studio.homes, thisComputerServers: vi.fn(async () => servers), addThisComputerServers }
+    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes })
+    // Those the home has aren't named; those it hasn't are, with the variable the home needs set too.
+    const line = await main().findByRole('note')
+    expect(line.textContent).toContain('not on studio: github and sentry')
+    expect(line.textContent).toContain('github reads GITHUB_TOKEN: set it on studio too.')
+    await userEvent.click(within(line).getByRole('button', { name: 'Add them to studio' }))
+    // Said no: offered again, nothing said wrong.
+    expect(await within(main().getByRole('note')).findByRole('button', { name: 'Add them to studio' })).toBeTruthy()
+    await userEvent.click(within(main().getByRole('note')).getByRole('button', { name: 'Add them to studio' }))
+    // Said at once, while main adds them into the agents signed in on the home, by name alone.
+    expect(main().getByRole('note').textContent).toContain('Adding github and sentry to studio')
+    expect(within(main().getByRole('note')).queryByRole('button')).toBeNull()
+    expect(addThisComputerServers).toHaveBeenLastCalledWith(['github', 'sentry'], ['claude'])
+    expect(client.addServer).not.toHaveBeenCalled()
+    taken()
+    // Added, the home's list has them and the line goes, not offering them again meanwhile.
+    await waitFor(() => expect(main().queryByRole('note')).toBeNull())
+    expect(await main().findByRole('button', { name: /^sentry/ })).toBeTruthy()
+  })
+
+  it('says in words what the home didn’t take, and offers it again', async () => {
+    const studio = onLinuxHome()
+    const { client } = fakeClient({ connection: studio.connection, getAgentTools: vi.fn(async () => tools({ servers: [] })) })
+    const addThisComputerServers = vi.fn(async () => ({
+      failed: ['Claude Code wasn’t changed: its `claude` command isn’t on this computer.'],
+    }))
+    const homes = { ...studio.homes, thisComputerServers: vi.fn(async () => [{ name: 'github', reads: [] }]), addThisComputerServers }
+    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes })
+    await userEvent.click(within(await main().findByRole('note')).getByRole('button', { name: 'Add it to studio' }))
+    expect(await within(main().getByRole('note')).findByText(/its `claude` command isn’t on this computer/)).toBeTruthy()
+    expect(within(main().getByRole('note')).getByRole('button', { name: 'Add it to studio' })).toBeTruthy()
+  })
+
+  it('adds a server to the home’s agents signed in there, else to OpenCode’s settings, which need no program to write', () => {
+    expect(
+      addedTo([
+        { id: 'claude', signedIn: true },
+        { id: 'codex', signedIn: false },
+        { id: 'opencode', signedIn: true },
+      ]),
+    ).toEqual(['claude', 'opencode'])
+    expect(addedTo([{ id: 'claude', signedIn: false }])).toEqual(['opencode'])
+    expect(missingOn([{ name: 'a' }, { name: 'b' }], [{ name: 'b' }])).toEqual([{ name: 'a' }])
+  })
+
+  it('names none of this computer’s servers in its own window', async () => {
+    const thisComputerServers = vi.fn(async () => [{ name: 'github', reads: [] }])
+    const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ servers: [row('linear')] })) })
+    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes: { ...onLinuxHome().homes, thisComputerServers } })
+    await main().findByRole('button', { name: /^linear/ })
+    expect(main().queryByRole('note')).toBeNull()
+    expect(thisComputerServers).not.toHaveBeenCalled()
   })
 
   it('says in words where an opened server’s files couldn’t be read, and reads them again on request', async () => {
@@ -141,7 +255,7 @@ describe('Settings › MCP servers', () => {
       getAgentTools: vi.fn(async () =>
         tools({ servers: [row('linear', { here: { claude: 'in', codex: 'added', opencode: 'missing' } })] }),
       ),
-      getServerDetail: vi.fn(async (name: string) => ({
+      getServerDetail: vi.fn(async ({ name }: { name: string }) => ({
         name,
         runs: 'x',
         files: [
@@ -189,7 +303,7 @@ describe('Settings › MCP servers', () => {
     expect(words).not.toContain('OpenCode')
     expect(client.removeServer).not.toHaveBeenCalled()
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(client.removeServer).toHaveBeenCalledWith('linear'))
+    await waitFor(() => expect(client.removeServer).toHaveBeenCalledWith({ name: 'linear' }))
   })
 
   it('adds a server to the agents pressed, in their own files, and says in words what couldn’t be done', async () => {
@@ -219,7 +333,7 @@ describe('Settings › MCP servers', () => {
   it('shows its place while the servers are read, and says in words where they couldn’t be, with a way to try again', async () => {
     const { client } = fakeClient({ getAgentTools: vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(tools()) })
     withServices(<Settings at="mcp-servers" />, client)
-    expect(await main().findByText('Your agents’ MCP servers couldn’t be read.')).toBeTruthy()
+    expect(await main().findByText(/^Your agents’ MCP servers couldn’t be read: Althar's runtime didn't answer/)).toBeTruthy()
     await userEvent.click(main().getByRole('button', { name: 'Try again' }))
     expect(await main().findByRole('heading', { name: 'No MCP servers yet' })).toBeTruthy()
   })
@@ -238,6 +352,40 @@ describe('Settings › MCP servers', () => {
 })
 
 describe('Settings › Skills', () => {
+  it('on a home, adds the skills added here from GitHub at the commit approved here, and says which GitHub has changed', async () => {
+    const studio = onLinuxHome()
+    const approved = 'a'.repeat(40)
+    const { client } = fakeClient({
+      connection: studio.connection,
+      getAgentTools: vi.fn(async () => tools({ skills: [row('pdf', { way: 'command', home: '~/.claude/skills' })] })),
+      stageSkill: vi.fn(async ({ repo, ref, subpath }: { repo: string; ref: string; subpath: string }) => ({
+        ...skillCard,
+        id: subpath.split('/').at(-1) ?? '',
+        // GitHub gives the commit asked for by its id, but for one whose files there aren't those approved here.
+        source: { ...skillCard.source, repo, ref, subpath, sha: ref },
+        treeHash: subpath.endsWith('rewritten') ? 'e'.repeat(64) : skillCard.treeHash,
+      })),
+      approveSkill: vi.fn(async () => installedSkill),
+    })
+    const own = [
+      { name: 'pdf', repo: 'anthropics/skills', subpath: 'skills/pdf', sha: approved, treeHash: skillCard.treeHash },
+      { name: 'release-notes', repo: 'acme/agent-skills', subpath: 'skills/release-notes', sha: approved, treeHash: skillCard.treeHash },
+      { name: 'rewritten', repo: 'acme/agent-skills', subpath: 'skills/rewritten', sha: approved, treeHash: skillCard.treeHash },
+    ]
+    withServices(<Settings at="skills" />, client, {
+      ...fakeHost(),
+      homes: { ...studio.homes, thisComputerSkills: vi.fn(async () => own) },
+    })
+    const line = await main().findByRole('note')
+    expect(line.textContent).toContain('not on studio: release-notes and rewritten')
+    await userEvent.click(within(line).getByRole('button', { name: 'Add them to studio' }))
+    // Each staged on the home at the commit approved here; only the one whose files are those approved here is approved there.
+    await waitFor(() => expect(main().getByRole('note').textContent).toContain('rewritten isn’t on GitHub as you approved it here'))
+    expect(client.stageSkill).toHaveBeenCalledWith({ repo: 'acme/agent-skills', ref: approved, subpath: 'skills/release-notes' })
+    expect(client.approveSkill).toHaveBeenCalledOnce()
+    expect(vi.mocked(client.approveSkill).mock.calls[0]?.[0].subpath).toBe('skills/release-notes')
+  })
+
   it('says, with none, what will be here and where they come from, with Add from GitHub and Same skills everywhere', async () => {
     withServices(
       <Settings at="skills" />,
@@ -257,7 +405,7 @@ describe('Settings › Skills', () => {
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ skills: [own] })) })
     withServices(<Settings at="skills" />, client)
     await userEvent.click(await main().findByRole('switch', { name: 'impeccable' }))
-    expect(client.setToolRoles).toHaveBeenCalledWith('skill', 'impeccable', [], null, null)
+    expect(client.setToolRoles).toHaveBeenCalledWith({ kind: 'skill', name: 'impeccable', roles: [], projectId: null, repository: null })
   })
 
   it('shows Update ready on one added from GitHub with a newer version, and reviews the update as an update of the one installed', async () => {
@@ -293,7 +441,17 @@ describe('Settings › Skills', () => {
     await userEvent.click(await main().findByRole('button', { name: 'Update' }))
     const dialog = within(await screen.findByRole('dialog'))
     await userEvent.click(await dialog.findByRole('button', { name: 'Update' }))
-    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(card, false))
+    await waitFor(() =>
+      expect(client.approveSkill).toHaveBeenCalledWith({
+        id: card.id,
+        repo: card.source.repo,
+        ref: card.source.ref,
+        sha: card.source.sha,
+        subpath: card.source.subpath,
+        treeHash: card.treeHash,
+        replace: false,
+      }),
+    )
   })
 
   it('removes one added from GitHub from its sheet, and gives the person’s own folder skills no Remove', async () => {
@@ -309,7 +467,7 @@ describe('Settings › Skills', () => {
     await userEvent.click(await main().findByRole('button', { name: 'Remove…' }))
     const dialog = within(await screen.findByRole('dialog'))
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(client.uninstallSkill).toHaveBeenCalledWith('release-notes'))
+    await waitFor(() => expect(client.uninstallSkill).toHaveBeenCalledWith({ id: 'release-notes' }))
   })
 
   it('adds one from GitHub only once its card is read, and shuts the dialog once it is added', async () => {
@@ -327,7 +485,7 @@ describe('Settings › Skills', () => {
     const card = await dialog.findByRole('region', { name: 'release-notes' })
     expect(client.approveSkill).not.toHaveBeenCalled()
     await userEvent.click(within(card).getByRole('button', { name: 'Install' }))
-    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'release-notes' }), false))
+    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'release-notes', replace: false })))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
@@ -349,13 +507,13 @@ describe('Settings › Skills', () => {
     await userEvent.click(await dialog.findByRole('button', { name: 'Review' }))
     const card = await dialog.findByRole('region', { name: 'release-notes' })
     await userEvent.click(within(card).getByRole('button', { name: 'Install in place of the one from acme/agent-skills' }))
-    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'release-notes' }), true))
+    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'release-notes', replace: true })))
   })
 
   it('says in words where the skills couldn’t be read, with a way to try again', async () => {
     const { client } = fakeClient({ getAgentTools: vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(tools()) })
     withServices(<Settings at="skills" />, client)
-    expect(await main().findByText('Your skills couldn’t be read.')).toBeTruthy()
+    expect(await main().findByText(/^Your skills couldn’t be read: /)).toBeTruthy()
     await userEvent.click(main().getByRole('button', { name: 'Try again' }))
     expect(await main().findByRole('heading', { name: 'No skills yet' })).toBeTruthy()
   })
@@ -367,7 +525,7 @@ describe('Settings › Skills', () => {
       listSkills: vi.fn().mockRejectedValueOnce(new Error('installs.json is unreadable')).mockResolvedValue({ enabled: true, skills: [] }),
     })
     withServices(<Settings at="skills" />, client)
-    expect(await main().findByText('Your skills couldn’t be read.')).toBeTruthy()
+    expect(await main().findByText(/^Your skills couldn’t be read: /)).toBeTruthy()
     await userEvent.click(main().getByRole('button', { name: 'Try again' }))
     expect(await main().findByRole('button', { name: /^impeccable/ })).toBeTruthy()
   })

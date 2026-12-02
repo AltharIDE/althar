@@ -419,7 +419,9 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await panel.getByRole('button', { name: 'Its own session' }).click()
     await page.getByRole('button', { name: 'Change' }).click()
     await expect(page.getByRole('heading', { name: 'Pages beside conversations' })).toBeVisible()
-    await expect(page.getByRole('radio', { name: 'Beside the conversation' })).toBeChecked()
+    await expect(page.getByRole('radio', { name: 'Local only' })).toBeChecked()
+    await expect(page.getByRole('radio', { name: 'All beside' })).not.toBeChecked()
+    await expect(page.getByRole('radio', { name: 'All in your browser' })).not.toBeChecked()
     await still(page)
     await page.screenshot({ path: 'test-results/browser-settings.png', animations: 'disabled', scale: 'css' })
   } finally {
@@ -447,7 +449,7 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
     // The board is beside the conversation as the project opens, on its Home view.
-    await expect(page.getByRole('radio', { name: 'Home', checked: true })).toBeVisible()
+    await expect(page.getByRole('radio', { name: 'Tasks', checked: true })).toBeVisible()
     await page.getByRole('button', { name: 'Run', exact: true }).click()
     await page.getByRole('dialog', { name: 'What it runs' }).getByRole('button', { name: 'Run npm run dev' }).click()
     await page.keyboard.press('Escape')

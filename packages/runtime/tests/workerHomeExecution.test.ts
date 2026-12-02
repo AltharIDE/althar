@@ -8,6 +8,7 @@ import type { AgentWorkerPool, WorkerAgentProcess } from '@althar/worker-protoco
 import { assert, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber } from 'effect'
 
+import type { WorkerGrant } from '../src/workerHome/codes'
 import { workerExecution } from '../src/workerHome/execution'
 import { workerTestDirectory as temporary } from './workerTestFiles'
 import { repository } from './support'
@@ -52,6 +53,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       let fenceChecks = 0
       const stopped: AgentRunExit = {
         $typeName: 'althar.worker.v1.AgentRunExit',
+        problem: '',
         workerBusy: false,
         runId: 'war_' + '5'.repeat(32),
         outcome: AgentRunOutcome.STOPPED,
@@ -61,6 +63,14 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         connectPreview: () => assert.fail('No transport fixture needed'),
         connected: () => [],
         openTools: () => undefined,
+        history: () => undefined,
+        remove: () => false,
+        update: () => false,
+        cancelUpdate: () => false,
+        updateOf: () => undefined,
+        retryUpdate: () => undefined,
+        stopRun: () => false,
+        keepRuns: () => undefined,
         list: () => [
           {
             workerId: input.workerId,
@@ -78,6 +88,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
             ],
           )
           return {
+            runId: 'war_' + '7'.repeat(32),
             workspacePath: '/worker/task',
             toolPort: 4517,
             skillsPath: '/private/lead-skills',
@@ -176,6 +187,26 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       })
       yield* running.checkpoint
       assert.deepStrictEqual(checkpoints, [input.workspaceId, webId])
+      const readFile = service.readFile ?? assert.fail('The home can read worker files')
+      const putFiles = service.putFiles ?? assert.fail('The home can mirror canvas files')
+      const openTerminal = service.openTerminal ?? assert.fail('The home can open worker terminals')
+      // An older worker can only checkpoint a folder, which still lets the home read a file in the chosen repository.
+      const onWeb = { ...input, worktree: web }
+      const readme = yield* readFile({ ...onWeb, path: 'README.md' })
+      assert.strictEqual(Buffer.from(readme.bytes).toString(), '# Meridian\n')
+      assert.include((yield* Effect.flip(readFile({ ...onWeb, path: 'lost.md' }))).message, 'no file at lost.md')
+      assert.include(
+        (yield* Effect.flip(readFile({ ...onWeb, projectId: 'another project', path: 'README.md' }))).message,
+        'nothing open on its worker',
+      )
+      assert.include(
+        (yield* Effect.flip(putFiles({ ...onWeb, files: [{ path: '.althar/canvas.json', bytes: Buffer.from('{}') }] }))).message,
+        'Update',
+      )
+      assert.include(
+        (yield* Effect.flip(openTerminal({ ...onWeb, directory: '', cols: 80, rows: 24, output: () => {}, front: () => {} }))).reason,
+        'to open terminals',
+      )
       const start = service.startCommand
       if (start === undefined) return assert.fail('The assigned worker supports managed commands')
       const command = {
@@ -189,7 +220,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       yield* start(command)
       assert.strictEqual(launchedIn, 'web/client')
       for (const changed of [{ worktree: join(web, 'wrong') }, { projectId: 'another project' }, { workerId: 'another worker' }])
-        assert.include((yield* Effect.flip(start({ ...command, ...changed }))).reason, 'assigned worker')
+        assert.include((yield* Effect.flip(start({ ...command, ...changed }))).reason, 'nothing of this task open')
       managedAvailable = false
       assert.strictEqual((yield* Effect.flip(start(command))).reason, 'The worker connection was lost.')
       const openHelper = service.openHelper
@@ -227,7 +258,8 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       )
       const checkpoint = service.checkpointWorktree
       if (checkpoint === undefined) return assert.fail('The worker service can checkpoint before making a helper copy')
-      yield* Effect.flip(checkpoint({ ...input, projectId: 'different' }))
+      // Nothing of the task open for another project there: nothing to bring home.
+      yield* checkpoint({ ...input, projectId: 'different' })
       yield* checkpoint({ ...input, worktree: web })
       const copy = yield* openHelper({
         ...input,
@@ -278,6 +310,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     const input = request(worktree)
     const exit: AgentRunExit = {
       $typeName: 'althar.worker.v1.AgentRunExit',
+      problem: '',
       workerBusy: false,
       runId: 'war_' + '4'.repeat(32),
       outcome: AgentRunOutcome.STOPPED,
@@ -294,6 +327,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     const finishCopy = yield* Deferred.make<void>()
     const written: Uint8Array[] = []
     const worker: WorkerAgentProcess = {
+      runId: 'war_' + '7'.repeat(32),
       workspacePath: '/worker/project',
       toolPort: 4517,
       output: new PassThrough(),
@@ -329,11 +363,24 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         }
       },
     }
+    const orphans: Array<string> = []
     const pool: AgentWorkerPool = {
       connect: () => assert.fail('No transport fixture needed'),
       connectPreview: () => assert.fail('No transport fixture needed'),
+      keepRuns: () => undefined,
       connected: () => [],
       openTools: () => undefined,
+      history: () => undefined,
+      remove: () => false,
+      update: () => false,
+      cancelUpdate: () => false,
+      updateOf: () => undefined,
+      retryUpdate: () => undefined,
+      // What the worker is asked to stop that no lead here holds any more.
+      stopRun: (id) => {
+        orphans.push(id)
+        return true
+      },
       list: () => [{ workerId: input.workerId, busy: false, capabilities: [{ projectId: input.projectId, providerId: input.providerId }] }],
       start: async (id, placement, options) => {
         assert.strictEqual(id, input.workerId)
@@ -352,6 +399,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
           return worker
         }
         return {
+          runId: worker.runId,
           workspacePath: worker.workspacePath,
           output: worker.output,
           exit: worker.exit,
@@ -371,9 +419,15 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         yield* Deferred.await(copying)
         assert.isTrue(service.list(input.projectId)[0]?.busy)
         const concurrent = yield* Effect.flip(service.open(input))
+        // Taken by a start under way: one to wait for, not a failure; and no other start may reserve it meanwhile.
+        assert.strictEqual(concurrent._tag, 'WorkerTaken')
         assert.include(concurrent.reason, 'preparing another task')
+        assert.isUndefined(service.reserve?.(input.workerId, 'ws_' + 'e'.repeat(32)))
         yield* Deferred.succeed(finishCopy, undefined)
         const running = yield* Fiber.join(opening)
+        // Its run is a lead's here: nothing asks the worker to stop it.
+        assert.isFalse(service.settle?.(input.workerId))
+        assert.deepStrictEqual(orphans, [])
         assert.strictEqual(running.path, '/worker/project')
         assert.strictEqual(running.toolPort, 4517)
         const openHelper = service.openHelper
@@ -385,13 +439,14 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         const checkpoint = service.checkpointWorktree
         const command = service.startCommand
         if (checkpoint === undefined || command === undefined) return assert.fail('The worker should support commands and checkpoints')
-        assert.include((yield* Effect.flip(checkpoint({ ...input, workerId: 'another worker' }))).message, 'assigned worker')
-        assert.include((yield* Effect.flip(checkpoint({ ...input, worktree: 'missing' }))).message, 'assigned worker')
+        // Nothing of the task open there: the home's copy is all of its work, and there is nothing to bring home.
+        yield* checkpoint({ ...input, workerId: 'another worker' })
+        yield* checkpoint({ ...input, worktree: 'missing' })
         yield* Effect.scoped(command({ ...input, command: 'build', directory: '', id: 'proc_' + 'a'.repeat(32), output: () => undefined }))
         const capture = service.captureCheckouts
         if (capture === undefined) return assert.fail('No worker checkout capture service')
         for (const change of [{ workerId: 'another worker' }, { projectId: 'another project' }, { worktree: 'missing' }])
-          assert.include((yield* Effect.flip(capture({ ...input, ...change }))).message, 'assigned worker')
+          assert.include((yield* Effect.flip(capture({ ...input, ...change }))).message, 'the home’s copy is all of its work')
         assert.deepStrictEqual(yield* capture(input), new Map([[worktree, { head, tree, index: tree }]]))
         canCapture = false
         assert.include((yield* Effect.flip(capture(input))).message, 'did not return its staged files')
@@ -402,6 +457,14 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
       }),
     )
     assert.strictEqual(stopping, 1)
+    // No lead here holds a run there now: whatever the worker still holds, it is asked to stop.
+    assert.isTrue(service.settle?.(input.workerId))
+    assert.deepStrictEqual(orphans, [input.workerId])
+    // Free, it is reserved for one workspace's start, which the next start for it opens with, and let go.
+    const release = service.reserve?.(input.workerId, input.workspaceId)
+    assert.isDefined(release)
+    assert.isUndefined(service.reserve?.(input.workerId, 'ws_' + 'e'.repeat(32)))
+    release?.()
     toolsAvailable = false
     const missingTools = yield* Effect.scoped(Effect.flip(service.open(input)))
     assert.include(missingTools.reason, 'worker did not open the Althar tools connection')
@@ -455,6 +518,8 @@ it.live('lists the home’s enrolled workers, connected or not, and takes one ou
           ],
         },
       ],
+      updateOf: () => undefined,
+      retryUpdate: () => undefined,
     } as unknown as AgentWorkerPool
     let enrolled = [
       { workerId: online, projectIds: ['proj_a', 'proj_b'] },
@@ -493,5 +558,72 @@ it.live('lists the home’s enrolled workers, connected or not, and takes one ou
     )
     assert.isNull(off.enrolled?.())
     assert.strictEqual(yield* Effect.flip(off.revoke!(online)), 'This home takes no workers.')
+    // A ledger that fails with nothing to say says so in Althar's words.
+    const silent = workerExecution(
+      () => undefined,
+      () => ({
+        workers: () => [],
+        revoke: () => {
+          // oxlint-disable-next-line no-throw-literal -- what a ledger might throw that isn't an Error.
+          throw 'gone'
+        },
+      }),
+    )
+    assert.strictEqual(yield* Effect.flip(silent.revoke!(offline)), 'Could not remove the worker.')
+  }),
+)
+
+it.effect('adds a worker only where the home is its authority, and says what its enrollment couldn’t do', () =>
+  Effect.gen(function* () {
+    const grant = { homeId: 'home_a', workerId: 'wrk_a' } as unknown as WorkerGrant
+    const byCertificates = workerExecution(
+      () => undefined,
+      () => ({ workers: () => [], revoke: () => {} }),
+      () => Effect.fail('closed'),
+    )
+    // Listening by its operator's certificates: it adds none itself.
+    assert.isFalse(byCertificates.adds?.())
+    assert.strictEqual(
+      yield* Effect.flip(byCertificates.admin!.add({ publicKey: new Uint8Array(), name: 'box', ssh: null })),
+      'This home takes workers by its operator’s certificates.',
+    )
+    const failing = (thrown: unknown) =>
+      workerExecution(
+        () => undefined,
+        () => ({
+          workers: () => [],
+          revoke: () => {},
+          managed: {
+            enroll: () => {
+              throw thrown
+            },
+            code: () => Promise.reject(thrown),
+            assign: () => {
+              throw thrown
+            },
+          },
+        }),
+        () => Effect.fail('closed'),
+      )
+    assert.isTrue(failing(new Error('No room')).adds?.())
+    assert.strictEqual(
+      yield* Effect.flip(failing(new Error('No room')).admin!.add({ publicKey: new Uint8Array(), name: 'box', ssh: null })),
+      'No room',
+    )
+    assert.strictEqual(yield* Effect.flip(failing('gone').admin!.code('box')), 'The home couldn’t do that.')
+    assert.strictEqual(yield* Effect.flip(failing('gone').admin!.assign('wrk_a', [])), 'The home couldn’t do that.')
+    // Not listening yet: it opens its port for the first worker, and adds through it.
+    const opening = workerExecution(
+      () => undefined,
+      () => undefined,
+      () =>
+        Effect.succeed({
+          workers: () => [],
+          revoke: () => {},
+          managed: { enroll: () => grant, code: async () => ({ code: 'c', expiresAt: 1 }), assign: () => {} },
+        }),
+    )
+    assert.isTrue(opening.adds?.())
+    assert.strictEqual(yield* opening.admin!.add({ publicKey: new Uint8Array(), name: 'box', ssh: null }), grant)
   }),
 )

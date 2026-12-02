@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { ApiError } from '@althar/contracts'
-import { RunCard, type RunOutput } from '@althar/ui'
+import { RunCard, type RunOutput } from '@althar/ui/thread'
 
 import { messageOf, type RunRef } from '../data/client'
 import { useServices } from '../data/services'
@@ -61,7 +61,7 @@ export function RunOf({
         ? { onStop: () => onStop(run.launchId) }
         : { onRunAgain: () => onRunAgain(run.taskId, run.runnableId ?? null, ...(run.ref == null ? [] : [refOf(run.ref)])) })}
       {...(onHelp !== undefined && runFailed(run)
-        ? { onHelp: () => onHelp(run, () => client.readLaunchOutput(run.launchId).then((read) => read.text)) }
+        ? { onHelp: () => onHelp(run, () => client.readLaunchOutput({ id: run.launchId }).then((read) => read.text)) }
         : {})}
       output={output}
       outputOpen={open}
@@ -76,7 +76,7 @@ export function useRunOutput(launchId: string, open: boolean, running: boolean):
   const read = useQuery({
     // Ending needs its own snapshot even if a running read is still in flight.
     queryKey: ['launch-output', launchId, running],
-    queryFn: () => client.readLaunchOutput(launchId),
+    queryFn: () => client.readLaunchOutput({ id: launchId }),
     enabled: open,
     placeholderData: (previous, query) => (query?.queryKey[1] === launchId ? previous : undefined),
     staleTime: 0,

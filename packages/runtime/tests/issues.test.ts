@@ -116,6 +116,8 @@ describe('an issue', () => {
       yield* issues.unfurlInput(envelope.commandId)
 
       const [said] = (yield* items(threadId)).filter((item) => item.kind === 'user_message')
+      // Beside who sent it, which the message keeps.
+      assert.deepStrictEqual(said?.content.sender, { kind: 'internal' })
       const links = (said?.content.links ?? []) as ReadonlyArray<Record<string, unknown>>
       assert.deepInclude(links[0], {
         kind: 'issue',

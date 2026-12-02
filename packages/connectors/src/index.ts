@@ -1,4 +1,5 @@
 export * from './access'
+export { pushAnswer } from './probe'
 export { makeServiceApi, prepareApi, type ApiRequest, type ApiResponse, type ServiceApi } from './api'
 export { type CopyMerge, type CopyMerged, type MergeInCopy, mergeInCopy } from './branchCopy'
 export { makeBitbucketCloud } from './bitbucketCloud'
@@ -24,13 +25,13 @@ export {
 } from './links'
 export * from './model'
 export * from './releases'
-export { addressOf, available, classicTokenPage, hostedOf, type ProductInfo, products, type TokenMade } from './products'
+export { addressOf, available, classicTokenPage, hostedOf, productInfo, type ProductInfo, products, type TokenMade } from './products'
 export { identify, type Identified } from './servers'
 export * from './signIn'
 export { makeTrello } from './trello'
 export { makeClickUp } from './clickup'
 export { changeTable, findTable, trackerCapabilities, TRACKERS } from './trackers'
-export { readIssueDiscussion, issueCommentRequest } from './issueDiscussion'
+export { commentOnIssue, readIssueDiscussion, issueCommentRequest } from './issueDiscussion'
 export {
   LINEAR_RESOURCES,
   linearResourceRequest,

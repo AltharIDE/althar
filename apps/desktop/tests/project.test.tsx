@@ -2,8 +2,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type CoordinatorSnapshot, type ThreadItem } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { ApiError, type CoordinatorSnapshot, type ProjectWorker, type ThreadItem } from '@althar/contracts'
+import { Room } from '@althar/ui/foundations'
 
 import { ProjectView } from '../src/renderer/features/project/ProjectView'
 import type { SettingsWays } from '../src/renderer/features/settings/open'
@@ -126,6 +126,32 @@ const layout = async () => {
 }
 
 describe('running the project, with no agent', () => {
+  it('offers a task’s worktree to run in, never an artifact chat’s', async () => {
+    const { client } = fakeClient({
+      listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
+      getCoordinator: vi.fn(async () =>
+        coordinatorSnapshot({
+          runnables: [{ id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'meridian', own: true, from: 'repository' }],
+        }),
+      ),
+      getBoard: vi.fn(async () => ({
+        cursor: 1,
+        // A board's tasks, neither settled.
+        tasks: [
+          { ...card({ taskId: 't1', title: 'Fix the login timeout', branch: 'althar/login' }), settledAt: null },
+          { ...card({ taskId: 't2', title: 'Store screenshots', branch: 'althar/store', artifact: { canvasId: null } }), settledAt: null },
+        ] as never,
+        calls: [],
+        settledTotal: 0,
+      })),
+    })
+    withServices(<WithSettings />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'main' }))
+    const places = within(await screen.findByRole('dialog', { name: 'Where Run runs' }))
+    expect(await places.findByRole('option', { name: /^Fix the login timeout/ })).toBeTruthy()
+    expect(places.queryByRole('option', { name: /^Store screenshots/ })).toBeNull()
+  })
+
   it('runs on its default branch from the project’s front, picks a task’s worktree beside Run, and stops and clears each there', async () => {
     const { client, emit } = fakeClient({
       listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
@@ -143,7 +169,7 @@ describe('running the project, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Run npm run dev' }),
     )
-    expect(client.runProject).toHaveBeenCalledWith('p1', null, 'thc', 'rnbl_dev')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: null, threadId: 'thc', runnableId: 'rnbl_dev' })
     await userEvent.keyboard('{Escape}')
     const launch = {
       id: 'proc_1',
@@ -167,7 +193,7 @@ describe('running the project, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Stop npm run dev' }),
     )
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_1')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_1' })
     await userEvent.keyboard('{Escape}')
     // Stopped, it is gone; the task's runs on.
     act(() =>
@@ -185,7 +211,7 @@ describe('running the project, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Stop npm run dev' }),
     )
-    expect(client.stopLaunch).toHaveBeenLastCalledWith('proc_2')
+    expect(client.stopLaunch).toHaveBeenLastCalledWith({ id: 'proc_2' })
     await userEvent.keyboard('{Escape}')
     // One that ended by itself, there, says how, and clears.
     act(() =>
@@ -201,7 +227,7 @@ describe('running the project, with no agent', () => {
     const list = within(await screen.findByRole('dialog', { name: 'What it runs' }))
     expect(list.getByText('Exited 1')).toBeTruthy()
     await userEvent.click(list.getByRole('button', { name: 'Clear npm run dev' }))
-    expect(client.clearLaunch).toHaveBeenCalledWith('proc_2')
+    expect(client.clearLaunch).toHaveBeenCalledWith({ id: 'proc_2' })
   })
 
   it('leaves each run’s card in the coordinator’s thread: open the one that is up, stop it, run again a task’s that ended', async () => {
@@ -220,12 +246,12 @@ describe('running the project, with no agent', () => {
     await userEvent.click(main.getByRole('button', { name: 'Open localhost:5199' }))
     expect(opened).toHaveBeenCalledWith('http://localhost:5199/', '_blank')
     await userEvent.click(main.getByRole('button', { name: 'Stop npm run dev' }))
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_1')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_1' })
     // A task's run, stopped: it runs again in the task's worktree, its card here.
     const task = within(screen.getByRole('article', { name: 'Run of Fix the login timeout' }))
     expect(task.queryByRole('button', { name: 'Stop bun run dev' })).toBeNull()
     await userEvent.click(task.getByRole('button', { name: 'Run bun run dev again' }))
-    expect(client.runProject).toHaveBeenCalledWith('p1', 't1', 'thc')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: 't1', threadId: 'thc' })
     opened.mockRestore()
   })
 })
@@ -254,7 +280,7 @@ describe('the project’s bar', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Keep as a preset' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Don’t offer again' }))
-    await waitFor(() => expect(client.declinePresetOffer).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.declinePresetOffer).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
   it('says what a task’s card kept as a preset, and Undo removes it', async () => {
@@ -272,7 +298,7 @@ describe('the project’s bar', () => {
     withServices(<WithSettings />, client)
     expect(await screen.findByText('Kept as Codex alone')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await waitFor(() => expect(client.removePreset).toHaveBeenCalledWith('pst_1'))
+    await waitFor(() => expect(client.removePreset).toHaveBeenCalledWith({ id: 'pst_1' }))
   })
 
   it('draws a review the coordinator offered as its line, naming the task, and Add puts its reviewer on', async () => {
@@ -304,7 +330,10 @@ describe('the project’s bar', () => {
     await screen.findByText('Add a review of “Harden the prototype”?')
     await userEvent.click(await screen.findByRole('button', { name: 'Add gpt-5.2-codex' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [{ key: 'review', agentId: 'codex', model: null, skipped: false }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'review', agentId: 'codex', model: null, skipped: false }],
+      }),
     )
   })
 
@@ -322,7 +351,7 @@ describe('the project’s bar', () => {
     await userEvent.keyboard('c')
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
     // Home stays on whichever panes show.
-    expect(screen.getByRole('radio', { name: 'Home' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Tasks' }).getAttribute('aria-checked')).toBe('true')
     // Hidden, the conversation leaves its composer under the board, where a c is only a letter.
     await userEvent.type(screen.getByRole('textbox', { name: /Tell the coordinator/ }), 'c')
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
@@ -415,18 +444,81 @@ describe('the project’s bar', () => {
     const views = await screen.findByRole('radiogroup', { name: 'View' })
     await userEvent.click(within(views).getByRole('radio', { name: 'Settings' }))
     expect(await layout()).toEqual(['off', 'off', 'off, fixed'])
-    await userEvent.click(within(views).getByRole('radio', { name: 'Home' }))
+    await userEvent.click(within(views).getByRole('radio', { name: 'Tasks' }))
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
     await userEvent.click(within(views).getByRole('radio', { name: 'Settings' }))
     await pickLayout('Conversation')
     expect(await layout()).toEqual(['on', 'on', 'off'])
   })
 
-  it('opens on Home where no view was named or kept', async () => {
+  it('opens on Tasks where no view was named or kept', async () => {
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()) })
     withServices(<Project />, client)
     const views = await screen.findByRole('radiogroup', { name: 'View' })
-    expect(within(views).getByRole('radio', { checked: true }).textContent).toMatch(/^Home/)
+    expect(within(views).getByRole('radio', { checked: true }).textContent).toMatch(/^Tasks/)
+  })
+
+  it('dots Artifacts violet where one is new to you and cobalt while one is drawn, gone on Artifacts itself, the bar kept', async () => {
+    const canvas = {
+      id: 'cnv1',
+      projectId: 'p1',
+      name: 'flow',
+      group: null,
+      latest: {
+        number: 2,
+        base: 1,
+        title: 'Flow',
+        kind: 'mermaid' as const,
+        entry: 'flow.mmd',
+        manifest: 'm',
+        entrySha256: 'e',
+        note: null,
+        files: 1,
+        bytes: 9,
+        by: { role: 'coordinator' as const, taskId: null, taskTitle: null },
+        at: '2026-10-05T09:00:00.000Z',
+      },
+      versions: 2,
+      openComments: 0,
+      archived: false,
+    }
+    let seen = 1
+    let drawing = false
+    let working = true
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot()),
+      listCanvases: vi.fn(async () => [{ ...canvas, seen }]),
+      listArtifactsDrawing: vi.fn(async () =>
+        drawing
+          ? [{ taskId: 't9', threadId: 'th9', projectId: 'p1', title: 'Widgets', startedAt: '2026-10-05T09:00:00.000Z', working }]
+          : [],
+      ),
+    })
+    const first = withServices(<Project room={Room.Both} />, client)
+    const views = await screen.findByRole('radiogroup', { name: 'View' })
+    expect(await within(views).findByRole('radio', { name: 'Artifacts, new to you' })).toBeTruthy()
+    const bar = views.closest('header') ?? views
+
+    // On Artifacts, its cards say it; the bar is the same one, not drawn again.
+    await userEvent.click(within(views).getByRole('radio', { name: /^Artifacts/ }))
+    await waitFor(() => expect(within(views).getByRole('radio', { name: 'Artifacts' }).getAttribute('aria-checked')).toBe('true'))
+    expect(bar.isConnected).toBe(true)
+
+    // Seen, with another being drawn: cobalt.
+    first.unmount()
+    seen = 2
+    drawing = true
+    withServices(<Project room={Room.Both} />, client)
+    expect(await screen.findByRole('radio', { name: 'Artifacts, being drawn' })).toBeTruthy()
+
+    // Its chat stopped before publishing: still among the artifacts, and no dot for it.
+    document.body.replaceChildren()
+    working = false
+    const reads = vi.mocked(client.listArtifactsDrawing).mock.calls.length
+    withServices(<Project room={Room.Both} />, client)
+    expect(await screen.findByRole('radio', { name: 'Artifacts' })).toBeTruthy()
+    await waitFor(() => expect(vi.mocked(client.listArtifactsDrawing).mock.calls.length).toBeGreaterThan(reads))
+    expect(screen.queryByRole('radio', { name: /being drawn/ })).toBeNull()
   })
 
   it('says which view it is on, to open on it again, and has only its views, its automations, its artifacts and its settings to choose from', async () => {
@@ -439,7 +531,7 @@ describe('the project’s bar', () => {
       within(views)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Home', 'Automations', 'Artifacts', 'Settings'])
+    ).toEqual(['Tasks', 'Artifacts', 'Automations', 'Settings'])
     // The conversation hidden, the board alone is the home's layout, kept too.
     await pickLayout('Conversation')
     expect(onRoomChange).toHaveBeenLastCalledWith(Room.Board)
@@ -539,7 +631,7 @@ describe('the Talk room', () => {
     // Held for the reset, it is paused, as on the board, not running.
     expect(screen.getByText('Paused')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(client.startPlan).toHaveBeenCalledWith('pln5')
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln5' })
   })
 
   it('files, changes and discards an issue the coordinator drafted, and shows it filed or why it wasn’t', async () => {
@@ -569,7 +661,7 @@ describe('the Talk room', () => {
     expect(card.getByText('refunds').tagName).toBe('STRONG')
     expect(card.getByText('Labels: payments')).toBeTruthy()
     await userEvent.click(card.getByRole('button', { name: 'File issue' }))
-    expect(client.fileIssueDraft).toHaveBeenCalledWith('idr_1')
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1' })
     await userEvent.click(card.getByRole('button', { name: 'Edit' }))
     const title = card.getByRole('textbox', { name: 'Title' })
     await userEvent.clear(title)
@@ -577,19 +669,20 @@ describe('the Talk room', () => {
     await userEvent.type(card.getByRole('textbox', { name: /Labels/ }), ', billing')
     await userEvent.click(card.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeIssueDraft).toHaveBeenCalledWith('idr_1', {
+      expect(client.changeIssueDraft).toHaveBeenCalledWith({
+        draftId: 'idr_1',
         title: 'Refunds bypass the limiter',
         body: 'Charges go through it; **refunds** don’t.',
         labels: ['payments', 'billing'],
       }),
     )
     await userEvent.click(card.getByRole('button', { name: 'Discard' }))
-    expect(client.discardIssueDraft).toHaveBeenCalledWith('idr_1')
+    expect(client.discardIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1' })
 
     // Not filed: why, and filing it again.
     expect(screen.getByText(/Couldn’t file it on Linear\. Linear didn’t answer\./)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'File again' }))
-    expect(client.fileIssueDraft).toHaveBeenCalledWith('idr_2')
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_2' })
     // Filed: its key, as a link to it; discarded: said so.
     expect(screen.getByRole('link', { name: /MER-240/ }).getAttribute('href')).toBe('https://linear.app/m/issue/MER-240')
     expect(screen.getByText('Issue draft discarded')).toBeTruthy()
@@ -610,9 +703,9 @@ describe('the Talk room', () => {
       card.getByText((_, node) => node?.tagName === 'SPAN' && node.textContent === 'Priority Low' && node.childElementCount > 0),
     ).toBeTruthy()
     await userEvent.click(card.getByRole('button', { name: 'Apply' }))
-    expect(client.applyIssueChanges).toHaveBeenCalledWith('ich_1')
+    expect(client.applyIssueChanges).toHaveBeenCalledWith({ changesId: 'ich_1' })
     await userEvent.click(card.getByRole('button', { name: 'Discard' }))
-    expect(client.discardIssueChanges).toHaveBeenCalledWith('ich_1')
+    expect(client.discardIssueChanges).toHaveBeenCalledWith({ changesId: 'ich_1' })
     expect(screen.getByText('Changed')).toBeTruthy()
   })
 
@@ -629,7 +722,7 @@ describe('the Talk room', () => {
       listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness: CHECKED }]),
       startPlan: vi
         .fn(async () => undefined)
-        .mockRejectedValueOnce(new ApiError({ reason: 'Invalid', message: 'Linux worker aaaaaa is at work on another task.' })),
+        .mockRejectedValueOnce(new ApiError({ reason: 'Invalid', message: 'Linux worker aaaaaa has no room for another task now.' })),
     })
     withServices(<Project room={Room.Talk} />, client)
     // Where it runs is a menu beside where it works: the home, then each worker with how it stands, and what that means at its foot.
@@ -638,11 +731,280 @@ describe('the Talk room', () => {
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker aaaaaa' }))
     expect(screen.getByRole('button', { name: 'Runs on: Linux worker aaaaaa' })).toBeTruthy()
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    expect(client.startPlan).toHaveBeenCalledWith('pln1', workerId)
-    await screen.findByText('Linux worker aaaaaa is at work on another task.')
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId })
+    await screen.findByText('Linux worker aaaaaa has no room for another task now.')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(false))
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
     expect(client.startPlan).toHaveBeenCalledTimes(2)
+  })
+
+  /** The held plan the person asked about: Opus 5.5 leads in a worktree, GPT-6.2 Sol reviews, one repository. */
+  const heldOnOpus = () => {
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    return card({
+      phase: 'held',
+      plan: {
+        ...plan,
+        startsAt: null,
+        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        steps: [
+          { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'medium', skipped: false },
+          { key: 'review', agentId: 'codex', model: 'gpt-6.2-sol', skipped: false },
+        ],
+      },
+    })
+  }
+  /** hermes-box as its own check found it: Claude Code signed in and starting, offering Opus 5.5, 6 GB free. */
+  const hermes = {
+    workerId: 'wrk_67912f4efb3c4687837ecf2c384476f5',
+    name: 'hermes-box',
+    providers: ['claude-code', 'codex'],
+    signedIn: ['claude-code', 'codex'],
+    busy: false,
+    capacity: { platform: 'linux', architecture: 'x64', cpuCores: 4, freeMemoryMib: 6_036, freeDiskMib: 65_366 },
+    readiness: { ...CHECKED, models: [{ providerId: 'claude-code', models: [{ id: 'opus', name: 'Opus 5.5' }] }] },
+  } as const
+  const pending = () => {
+    let answer: (workers: ReadonlyArray<ProjectWorker>) => void = () => undefined
+    let refuse: (error: Error) => void = () => undefined
+    const listProjectWorkers = vi.fn(
+      () =>
+        new Promise<ReadonlyArray<ProjectWorker>>((resolve, reject) => {
+          answer = resolve
+          refuse = reject
+        }),
+    )
+    return {
+      listProjectWorkers,
+      answer: (workers: ReadonlyArray<ProjectWorker>) => answer(workers),
+      refuse: (error: Error) => refuse(error),
+    }
+  }
+  const hermesRow = () => screen.getByRole('menuitemradio', { name: /hermes-box/ })
+
+  it('shows a held plan’s Runs on with the card on a first read, before the home has said which workers it has', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const read = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: read.listProjectWorkers }).client)
+    // Nothing kept from before: the picker is there all the same, saying it reads them.
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(screen.getByText('Reading this home’s workers…')).toBeTruthy()
+    // The home answers: hermes-box is offered, to pick.
+    await act(async () => read.answer([hermes]))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    expect(hermesRow().textContent).toContain('6 GB free')
+    expect(screen.getByText('The setup and lead run on the worker, the review on This Mac.')).toBeTruthy()
+  })
+
+  it('says a first read of the workers failed, and keeps the picker', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const read = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: read.listProjectWorkers }).client)
+    await act(async () => read.refuse(new Error('The runtime did not answer.')))
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(await screen.findByText('Couldn’t read this home’s workers. Trying again.')).toBeTruthy()
+  })
+
+  it('lists the workers last read at once, none to pick until the home confirms them, and none where its read fails', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    // Read once, as an earlier launch did.
+    const first = withServices(
+      <Project room={Room.Talk} />,
+      fakeClient({ getCoordinator, listProjectWorkers: vi.fn(async () => [hermes]) }).client,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    first.unmount()
+    // Launched again, the home slow to answer: hermes-box is listed with the card, checking.
+    const slow = pending()
+    const again = withServices(
+      <Project room={Room.Talk} />,
+      fakeClient({ getCoordinator, listProjectWorkers: slow.listProjectWorkers }).client,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
+    expect(hermesRow().textContent).toContain('Checking…')
+    await act(async () => slow.answer([hermes]))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    again.unmount()
+    // And where the home can't be read, it stays listed and can't be picked, saying so.
+    const failing = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: failing.listProjectWorkers }).client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await act(async () => failing.refuse(new Error('The runtime did not answer.')))
+    await waitFor(() => expect(hermesRow().textContent).toContain('Can’t check it now'))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('lists a worker allowed on the project that isn’t connected, greyed, as Not connected', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const away = { workerId: hermes.workerId, name: 'hermes-box', providers: [], busy: false, offline: true as const }
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: vi.fn(async () => [away]) }).client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await waitFor(() => expect(hermesRow().textContent).toContain('Not connected'))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('names no default effort for a lead on a worker, which says its models and never their efforts', async () => {
+    const workerId = 'wrk_' + 'b'.repeat(32)
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    const held = card({
+      phase: 'held',
+      plan: {
+        ...plan,
+        startsAt: null,
+        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        steps: [
+          { key: 'implement', agentId: 'claude-code', model: 'opus', skipped: false },
+          { key: 'review', agentId: 'codex', model: 'gpt-5.2-codex', skipped: false },
+        ],
+      },
+    })
+    // The worker lists the very model: that says nothing of how hard it starts there.
+    const readiness = { ...CHECKED, models: [{ providerId: 'claude-code', models: [{ id: 'opus', name: 'Opus' }] }] }
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(held)] })),
+      listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness }]),
+    })
+    withServices(<Project room={Room.Talk} />, client)
+    // The home: both steps run at a default it knows.
+    await waitFor(() => expect(screen.getAllByText('by default')).toHaveLength(2))
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker bbbbbb' }))
+    // Only the review's, which runs on the home.
+    expect(screen.getAllByText('by default')).toHaveLength(1)
+  })
+
+  it('offers where it runs as it counts down, keeping the countdown for a worker that can take it', async () => {
+    const free = 'wrk_' + 'f'.repeat(32)
+    const busy = 'wrk_' + '9'.repeat(32)
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    const counting = card({
+      plan: {
+        ...plan,
+        startsAt: new Date(Date.now() + 60_000).toISOString(),
+        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+      },
+    })
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(counting)] })),
+      listProjectWorkers: vi.fn(async () => [
+        { workerId: free, providers: ['claude-code'], busy: false, readiness: CHECKED },
+        { workerId: busy, providers: ['claude-code'], busy: true, readiness: CHECKED },
+      ]),
+    })
+    withServices(<Project room={Room.Talk} />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker ffffff' }))
+    // Kept, so the countdown starts it there; it still counts down.
+    expect(client.placePlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: free, chosenAt: expect.any(Number) })
+    expect(screen.getByRole('button', { name: 'Runs on: Linux worker ffffff' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Start now' })).toBeTruthy()
+    expect(client.holdPlan).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Start now' }))
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: free })
+  })
+
+  it('holds a countdown at once where the worker chosen can’t take it', async () => {
+    const workerId = 'wrk_' + '9'.repeat(32)
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    const counting = card({
+      plan: {
+        ...plan,
+        startsAt: new Date(Date.now() + 60_000).toISOString(),
+        worksIn: 'worktree',
+        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+      },
+    })
+    let changed: () => void = () => {}
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(counting)] })),
+      listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness: CHECKED }]),
+      changePlan: vi.fn(() => new Promise<void>((resolve) => (changed = resolve))),
+    })
+    withServices(<Project room={Room.Talk} />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker 999999' }))
+    expect(screen.getByRole('button', { name: 'Start now' })).toBeTruthy()
+    // Local can't go to a worker: the runtime holds it as it changes it, in the one request; shown held before it answers,
+    // saying why, with the way back to the home.
+    await userEvent.click(screen.getByRole('radio', { name: 'Local' }))
+    const [sent] = vi.mocked(client.changePlan).mock.calls.at(-1) ?? []
+    expect([sent?.planId, sent?.worksIn]).toEqual(['pln1', 'checkout'])
+    expect(client.holdPlan).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Start now' })).toBeNull()
+    expect((await screen.findByRole('alert')).textContent).toContain('Choose Worktree to run it on a worker.')
+    // Once the request is done, the runtime's copy says where it stands: here, still counting down.
+    await act(async () => changed())
+    expect(await screen.findByRole('button', { name: 'Start now' })).toBeTruthy()
+  })
+
+  it('goes back to where it ran when the runtime turns a choice down', async () => {
+    const workerId = 'wrk_' + 'f'.repeat(32)
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    const counting = card({
+      plan: {
+        ...plan,
+        startsAt: new Date(Date.now() + 60_000).toISOString(),
+        runsOn: workerId,
+        runsOnChosenAt: 1,
+        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+      },
+    })
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(counting)] })),
+      listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness: CHECKED }]),
+      placePlan: vi.fn(async () => {
+        throw new ApiError({ reason: 'Invalid', message: 'Linux worker ffffff has no room for another task now.' })
+      }),
+    })
+    withServices(<Project room={Room.Talk} />, client)
+    // Placed on the worker before; the person moves it home, which the runtime turns down.
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: Linux worker ffffff' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'This Mac' }))
+    expect(client.placePlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: null, chosenAt: expect.any(Number) })
+    await screen.findByText('Linux worker ffffff has no room for another task now.')
+    expect(screen.getByRole('button', { name: 'Runs on: Linux worker ffffff' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Start now' })).toBeTruthy()
+  })
+
+  it('keeps the latest choice of where it runs while earlier ones are still on their way, and starts on the home by name', async () => {
+    const first = 'wrk_' + 'f'.repeat(32)
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    const counting = card({
+      plan: {
+        ...plan,
+        startsAt: new Date(Date.now() + 60_000).toISOString(),
+        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+      },
+    })
+    const answers: Array<{ readonly placed: (placed: boolean) => void; readonly fail: (failure: unknown) => void }> = []
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(counting)] })),
+      listProjectWorkers: vi.fn(async () => [{ workerId: first, providers: ['claude-code'], busy: false, readiness: CHECKED }]),
+      placePlan: vi.fn(() => new Promise<boolean>((placed, fail) => answers.push({ placed, fail }))),
+    })
+    withServices(<Project room={Room.Talk} />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker ffffff' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Runs on: Linux worker ffffff' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'This Mac' }))
+    expect(client.placePlan).toHaveBeenLastCalledWith({ planId: 'pln1', workerId: null, chosenAt: expect.any(Number) })
+    // The first choice turned down after the second was made: the second stands.
+    await act(async () =>
+      answers[0]?.fail(new ApiError({ reason: 'Invalid', message: 'Linux worker ffffff has no room for another task now.' })),
+    )
+    await screen.findByText('Linux worker ffffff has no room for another task now.')
+    expect(screen.getByRole('button', { name: 'Runs on: This Mac' })).toBeTruthy()
+    // Started while the second is still on its way: on the home, by name, not wherever the plan was placed before.
+    await userEvent.click(screen.getByRole('button', { name: 'Start now' }))
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: null })
   })
 
   it('offers the best available worker while keeping This home selected by default', async () => {
@@ -669,7 +1031,7 @@ describe('the Talk room', () => {
     expect(screen.getByText('4 GB free')).toBeTruthy()
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Any free worker' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith('pln1', 'auto'))
+    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: 'auto' }))
   })
 
   it('offers a task with two repositories on a worker that supports both', async () => {
@@ -694,7 +1056,7 @@ describe('the Talk room', () => {
     expect(screen.getByText('One repository')).toBeTruthy()
     await userEvent.click(screen.getByRole('menuitemradio', { name: 'Linux worker cccccc' }))
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(client.startPlan).toHaveBeenCalledWith('pln1', available)
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: available })
   })
 
   it('says under the head what keeps it from starting on a worker, and goes back to the home from there', async () => {
@@ -719,7 +1081,7 @@ describe('the Talk room', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Use This Mac' }))
     expect(screen.queryByRole('alert')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(client.startPlan).toHaveBeenCalledWith('pln1')
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1', workerId: null })
   })
 
   it('names the home neutrally in a remote window until the window has read which home it is', async () => {
@@ -756,7 +1118,7 @@ describe('the Talk room', () => {
     expect(await screen.findByRole('button', { name: 'Runs on: studio' })).toBeTruthy()
     // Start still sends it to the home the window is on.
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
-    expect(client.startPlan).toHaveBeenCalledWith('pln1')
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1' })
   })
 
   it('holds, changes and starts a plan before it starts on its own', async () => {
@@ -766,42 +1128,42 @@ describe('the Talk room', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Review: gpt-5.2-codex Medium' }))
     await userEvent.click(await screen.findByRole('radio', { name: 'High' }))
     await waitFor(() =>
-      expect(client.changePlan).toHaveBeenCalledWith(
-        'pln1',
-        [
+      expect(client.changePlan).toHaveBeenCalledWith({
+        planId: 'pln1',
+        steps: [
           { key: 'implement', agentId: 'claude-code', model: null, skipped: false },
           { key: 'review', agentId: 'codex', model: null, effort: 'high', skipped: false },
         ],
-        null,
-      ),
+        end: null,
+      }),
     )
     await userEvent.click(await screen.findByRole('radio', { name: /Claude Code default/ }))
     await waitFor(() =>
-      expect(client.changePlan).toHaveBeenLastCalledWith(
-        'pln1',
-        [
+      expect(client.changePlan).toHaveBeenLastCalledWith({
+        planId: 'pln1',
+        steps: [
           { key: 'implement', agentId: 'claude-code', model: null, skipped: false },
           { key: 'review', agentId: 'claude-code', model: 'default', effort: null, skipped: false },
         ],
-        null,
-      ),
+        end: null,
+      }),
     )
     // Skipping the review is in its dropdown, the whole row, still open.
     await userEvent.click(await screen.findByRole('button', { name: 'Skip the review' }))
     await waitFor(() =>
-      expect(client.changePlan).toHaveBeenLastCalledWith(
-        'pln1',
-        [
+      expect(client.changePlan).toHaveBeenLastCalledWith({
+        planId: 'pln1',
+        steps: [
           { key: 'implement', agentId: 'claude-code', model: null, skipped: false },
           { key: 'review', agentId: 'claude-code', model: 'default', effort: null, skipped: true },
         ],
-        null,
-      ),
+        end: null,
+      }),
     )
     await userEvent.click(screen.getByRole('button', { name: 'Hold' }))
-    expect(client.holdPlan).toHaveBeenCalledWith('pln1')
+    expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' })
     await userEvent.click(screen.getByRole('button', { name: 'Start now' }))
-    expect(client.startPlan).toHaveBeenCalledWith('pln1')
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1' })
   })
 
   it('plans a review of someone else’s pull request with its one lead, offering every agent', async () => {
@@ -844,17 +1206,17 @@ describe('the Talk room', () => {
     expect(screen.getByRole('radio', { name: /gpt-5\.2-codex/ })).toBeTruthy()
     await userEvent.click(screen.getByRole('radio', { name: 'High' }))
     await waitFor(() =>
-      expect(client.changePlan).toHaveBeenLastCalledWith(
-        'pln1',
-        [{ key: 'implement', agentId: 'claude-code', model: null, effort: 'high', skipped: false }],
-        null,
-      ),
+      expect(client.changePlan).toHaveBeenLastCalledWith({
+        planId: 'pln1',
+        steps: [{ key: 'implement', agentId: 'claude-code', model: null, effort: 'high', skipped: false }],
+        end: null,
+      }),
     )
     await userEvent.keyboard('{Escape}')
     await userEvent.click(screen.getByRole('button', { name: 'Hold' }))
-    expect(client.holdPlan).toHaveBeenCalledWith('pln1')
+    expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' })
     await userEvent.click(screen.getByRole('button', { name: 'Start now' }))
-    expect(client.startPlan).toHaveBeenCalledWith('pln1')
+    expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1' })
   })
 
   it('points a plan at another branch from its last row, or at one it makes from the default branch (ADR-093)', async () => {
@@ -866,15 +1228,29 @@ describe('the Talk room', () => {
     // After how the work ends: Open a draft PR into main.
     await userEvent.click(await screen.findByRole('button', { name: 'Works toward: main' }))
     await userEvent.click(await screen.findByRole('option', { name: 'release/0.8.0' }))
-    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith('pln1', expect.anything(), 'draft', undefined, 'release/0.8.0'))
+    await waitFor(() =>
+      expect(client.changePlan).toHaveBeenLastCalledWith({
+        planId: 'pln1',
+        steps: expect.anything(),
+        end: 'draft',
+        toward: 'release/0.8.0',
+      }),
+    )
     // One it doesn't have is made first, then the plan goes toward it.
     await userEvent.click(await screen.findByRole('button', { name: 'Works toward: release/0.8.0' }))
     await userEvent.type(screen.getByRole('combobox', { name: 'Find or name a branch' }), 'hotfix/0.8.1{Enter}')
     expect(await screen.findByRole('button', { name: 'Works toward: hotfix/0.8.1' })).toBeTruthy()
-    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith('pln1', expect.anything(), 'draft', undefined, 'hotfix/0.8.1'))
+    await waitFor(() =>
+      expect(client.changePlan).toHaveBeenLastCalledWith({
+        planId: 'pln1',
+        steps: expect.anything(),
+        end: 'draft',
+        toward: 'hotfix/0.8.1',
+      }),
+    )
     expect(client.createBranch).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'repo_api', branch: 'hotfix/0.8.1' })
     // Held before the host is asked, so its countdown can't start it toward the old branch meanwhile.
-    expect(client.holdPlan).toHaveBeenCalledWith('pln1')
+    expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' })
     expect(vi.mocked(client.holdPlan).mock.invocationCallOrder[0]!).toBeLessThan(
       vi.mocked(client.createBranch).mock.invocationCallOrder[0]!,
     )
@@ -894,7 +1270,7 @@ describe('the Talk room', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Works toward: main' }))
     await userEvent.type(screen.getByRole('combobox', { name: 'Find or name a branch' }), 'release/0.9.0{Enter}')
     expect(await screen.findByText(/didn’t take the new branch: protected/)).toBeTruthy()
-    expect(client.holdPlan).toHaveBeenCalledWith('pln1')
+    expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' })
     expect(client.changePlan).not.toHaveBeenCalled()
   })
 
@@ -912,7 +1288,7 @@ describe('the Talk room', () => {
     expect(await screen.findByText(/Dark mode/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Start now' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Hold' }))
-    expect(client.holdPlan).toHaveBeenCalledWith('pln1')
+    expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' })
   })
 
   it('lets the person change a started plan while its first step waits for a free agent, saying what it waits for', async () => {
@@ -923,19 +1299,19 @@ describe('the Talk room', () => {
     // Nothing to start: it starts on its own once an agent is free. It can still be held, which takes it out of the line.
     expect(screen.queryByRole('button', { name: 'Start now' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Hold' }))
-    expect(client.holdPlan).toHaveBeenCalledWith('pln1')
+    expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' })
     // Skipping the review is in its dropdown, the whole row.
     await userEvent.click(screen.getByRole('button', { name: /^Review: / }))
     await userEvent.click(await screen.findByRole('button', { name: 'Skip the review' }))
     await waitFor(() =>
-      expect(client.changePlan).toHaveBeenLastCalledWith(
-        'pln1',
-        [
+      expect(client.changePlan).toHaveBeenLastCalledWith({
+        planId: 'pln1',
+        steps: [
           { key: 'implement', agentId: 'claude-code', model: null, skipped: false },
           { key: 'review', agentId: 'codex', model: null, skipped: true },
         ],
-        null,
-      ),
+        end: null,
+      }),
     )
   })
 
@@ -963,32 +1339,34 @@ describe('the Talk room', () => {
     // The lead at the coordinator's effort; the review, which it left out, at the model's own.
     expect(await screen.findByRole('button', { name: 'Lead for this task: Claude Opus High' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Review: gpt-5.2-codex Medium' })).toBeTruthy()
+    // Each row names it, and only the one no one set says so, as it shows dimmer.
+    expect(screen.getByText('by default').parentElement?.textContent).toBe(' Medium by default')
     // Skipping the review keeps it.
     // Skipping the review is in its dropdown, the whole row.
     await userEvent.click(screen.getByRole('button', { name: /^Review: / }))
     await userEvent.click(await screen.findByRole('button', { name: 'Skip the review' }))
     await waitFor(() =>
-      expect(client.changePlan).toHaveBeenLastCalledWith(
-        'pln1',
-        [
+      expect(client.changePlan).toHaveBeenLastCalledWith({
+        planId: 'pln1',
+        steps: [
           { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'high', skipped: false },
           { key: 'review', agentId: 'codex', model: null, skipped: true },
         ],
-        null,
-      ),
+        end: null,
+      }),
     )
     // The person changes it as they would their own.
     await userEvent.click(screen.getByRole('button', { name: 'Lead for this task: Claude Opus High' }))
     await userEvent.click(await screen.findByRole('radio', { name: 'Low' }))
     await waitFor(() =>
-      expect(client.changePlan).toHaveBeenLastCalledWith(
-        'pln1',
-        [
+      expect(client.changePlan).toHaveBeenLastCalledWith({
+        planId: 'pln1',
+        steps: [
           { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'low', skipped: false },
           { key: 'review', agentId: 'codex', model: null, skipped: true },
         ],
-        null,
-      ),
+        end: null,
+      }),
     )
   })
 
@@ -1224,7 +1602,7 @@ describe('the Talk room', () => {
     expect(screen.getByRole('button', { name: /^Working for / })).toBeTruthy()
     expect(screen.getByText('Reading checkout.ts')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /Interrupt/ }))
-    expect(client.interrupt).toHaveBeenCalledWith('thc')
+    expect(client.interrupt).toHaveBeenCalledWith({ threadId: 'thc' })
     await userEvent.type(busy, 'Stop{Meta>}{Enter}{/Meta}')
     await waitFor(() => expect(client.send).toHaveBeenCalledWith({ threadId: 'thc', body: 'Stop', disposition: 'interrupt_and_continue' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Coordinator: Claude Code default Medium' }))
@@ -1248,7 +1626,7 @@ describe('the Talk room', () => {
       getCoordinator: vi.fn(async () =>
         coordinatorSnapshot({ session: { ...session, turnRunning: true }, items: [first, second, items.tool({ status: 'in_progress' })] }),
       ),
-      takeBack: vi.fn(async (itemId: string) =>
+      takeBack: vi.fn(async ({ itemId }: { itemId: string }) =>
         itemId === second.id
           ? Promise.reject(
               new ApiError({ reason: 'AlreadyDelivered', message: "The agent already has that message, so it can't be taken back." }),
@@ -1265,7 +1643,7 @@ describe('the Talk room', () => {
     expect(within(queue).getByText('Rename the flag')).toBeTruthy()
     await userEvent.type(composer, 'Also the docs')
     await userEvent.click(within(queue).getAllByRole('button', { name: 'Edit' })[0] as HTMLElement)
-    expect(client.takeBack).toHaveBeenCalledWith(first.id)
+    expect(client.takeBack).toHaveBeenCalledWith({ itemId: first.id })
     // What was written stays, with the message after it to change.
     await waitFor(() => expect((composer as HTMLTextAreaElement).value).toBe('Also the docs\n\nRename the flag'))
     expect(screen.queryByRole('button', { name: 'Take “Rename the flag” out of the queue' })).toBeNull()
@@ -1282,7 +1660,7 @@ describe('the Talk room', () => {
         getCoordinator: vi.fn(async () =>
           coordinatorSnapshot({ session: { ...session, held: false }, items: [queued, items.card(card(), 'c1')] }),
         ),
-        getThreadItem: vi.fn(async (_threadId: string, itemId: string) =>
+        getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) =>
           itemId === queued.id ? { ...queued, input: { state: 'delivered' as const, interrupting: false } } : items.says('Read again'),
         ),
       })
@@ -1308,11 +1686,11 @@ describe('the Talk room', () => {
         expect(
           vi
             .mocked(client.getThreadItem)
-            .mock.calls.map(([, itemId]) => itemId)
+            .mock.calls.map(([{ itemId }]) => itemId)
             .toSorted(),
         ).toEqual(['c1', 'changed-item', queued.id].toSorted()),
       )
-      expect(client.getCoordinator).toHaveBeenLastCalledWith('p1', { limit: 0 })
+      expect(client.getCoordinator).toHaveBeenLastCalledWith({ projectId: 'p1', limit: 0 })
       await waitFor(() => expect(screen.queryByText('Queued')).toBeNull())
     } finally {
       vi.useRealTimers()
@@ -1442,7 +1820,7 @@ describe('the Talk room', () => {
       expect(screen.queryByText('Queued')).toBeNull()
       act(() => emit(changed('provider_session', 's1', 'thc')))
       await vi.advanceTimersByTimeAsync(50)
-      await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith('thc', sent.id))
+      await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: sent.id }))
       // The head that says so waits for the message read again: it doesn't jump into the composer's queue meanwhile.
       expect(screen.queryByRole('region', { name: 'Queued' })).toBeNull()
       expect(screen.getByText('Why is checkout slow?')).toBeTruthy()
@@ -1487,8 +1865,8 @@ describe('the Talk room', () => {
 
   it('shows earlier items when asked', async () => {
     const { client } = fakeClient({
-      getCoordinator: vi.fn(async (_projectId: string, page?: { before?: number }) =>
-        page?.before === undefined
+      getCoordinator: vi.fn(async ({ before }: { before?: number }) =>
+        before === undefined
           ? coordinatorSnapshot({ items: [items.says('The newest.')], earlier: true })
           : coordinatorSnapshot({ items: [items.says('The oldest.')], earlier: false }),
       ),
@@ -1560,8 +1938,8 @@ describe('what can go wrong', () => {
 
   it('says when a plan could not be held, or earlier items could not be read', async () => {
     const { client } = fakeClient({
-      getCoordinator: vi.fn(async (_projectId: string, page?: { before?: number }) =>
-        page?.before === undefined
+      getCoordinator: vi.fn(async ({ before }: { before?: number }) =>
+        before === undefined
           ? coordinatorSnapshot({ items: [items.card(card())], earlier: true })
           : Promise.reject(new ApiError({ reason: 'NotFound', message: 'Gone.' })),
       ),

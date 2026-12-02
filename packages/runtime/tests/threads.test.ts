@@ -425,7 +425,7 @@ describe('the thread recorder', () => {
       )
       // A push the lead asked for says how it stands, so the next lead doesn't ask again for what went.
       const push = (count: number, state: string) =>
-        addItem({ projectId, threadId: where.threadId }, 'push_request', { where: 'PR #12', count, state })
+        addItem({ projectId, threadId: where.threadId }, 'push_request', { where: 'PR #12', count, state } as never)
       yield* push(1, 'pushed')
       yield* push(2, 'replaced')
       yield* push(3, 'closed')
@@ -688,12 +688,12 @@ describe('the runtime helpers', () => {
     ).pipe(Effect.provide(Live.layer)),
   )
 
-  it.effect('digests with the platform crypto', () =>
+  it.effect('draws random bytes from the platform crypto', () =>
     Effect.gen(function* () {
-      const { Crypto } = yield* Effect.promise(() => import('effect'))
-      const crypto = yield* Crypto.Crypto
-      const digest = yield* crypto.digest('SHA-256', new Uint8Array([1]))
-      assert.strictEqual(digest.length, 32)
+      const { SecureRandom } = yield* Effect.promise(() => import('effect/crypto'))
+      const random = yield* SecureRandom.SecureRandom
+      const bytes = yield* random.randomBytes(32)
+      assert.strictEqual(bytes.length, 32)
     }).pipe(Effect.provide(WebCrypto)),
   )
 })

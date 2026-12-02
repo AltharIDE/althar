@@ -31,6 +31,33 @@ export interface WorkerCheck {
   readonly allowed?: 'NeedsAdministrator' | 'SandboxStillFails' | 'SandboxUnfixable'
 }
 
+/**
+ * What one of the home's addresses gave the worker: its home took it; nothing answered; refused; no way there; an unknown
+ * name; something other than its home there; its home, refusing this worker.
+ */
+export type WorkerReachResult = 'answered' | 'no-answer' | 'refused' | 'no-route' | 'no-name' | 'not-home' | 'rejected' | 'failed'
+
+/**
+ * Whether a worker reaches its home, as the worker found it (apps/host/src/workerReach.ts): a worker calls its home, on
+ * the addresses the home gave it, so only it can say. Each address with what came back, and its own network.
+ */
+export interface WorkerReach {
+  readonly tried: ReadonlyArray<{ readonly address: string; readonly result: WorkerReachResult; readonly detail?: string }>
+  readonly own: { readonly addresses: ReadonlyArray<string>; readonly tailscale: boolean }
+}
+
+/**
+ * What asking a worker over SSH whether it reaches its home came to: what it found; `unknown`, its release can't say
+ * (one from before it could); `off`, SSH can't reach it from here either, so it may be off or off this network;
+ * `elsewhere`, the computer there is enrolled as another worker now, so nothing it finds is this worker's.
+ */
+export type WorkerReachFound =
+  | { readonly kind: 'reach'; readonly reach: WorkerReach }
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'off' }
+  /** The computer there is enrolled as another worker now, as with another home: nothing there is this worker's. */
+  | { readonly kind: 'elsewhere' }
+
 export interface WorkerSetup {
   /** Where it is reached: as the person gave it, then as the worker's own user where Althar made one. */
   readonly target: SshHomeTarget
@@ -62,6 +89,10 @@ export interface WorkerSetup {
   readonly check?: WorkerCheck
   /** Its check runs now, again or after allowing the sandbox. */
   readonly checking?: boolean
+  /** Once it should have connected and hasn't: whether it reaches its home, as it found over SSH. */
+  readonly reach?: WorkerReachFound
+  /** That is being found out now. */
+  readonly reaching?: boolean
   /** What ran, a line each, for What it ran. */
   readonly log: ReadonlyArray<string>
 }
@@ -79,10 +110,16 @@ export type WorkerSetupAction =
   | { readonly kind: 'check' }
   /** What only root may do to let its sandbox start, with sudo over SSH, where its login may without a password. */
   | { readonly kind: 'sandbox' }
+  /** Added and checked, but not connected: whether it reaches its home, found out over SSH, given the home's addresses now. */
+  | { readonly kind: 'reach'; readonly addresses?: ReadonlyArray<string> }
 
 /** An agent's sign-in on a worker, as its steps come: the sign-in flow's own, and a page to open in the browser here. */
 export type WorkerSignInEvent =
   | { readonly kind: 'browser'; readonly link: string | null; readonly paste: boolean }
+  /** The agent's own program, downloading to the worker before its sign-in starts; its whole where it is known. */
+  | { readonly kind: 'getting'; readonly bytes: number; readonly totalBytes?: number }
+  /** Its sign-in is its own command, run in a terminal here: this line reaches the worker over SSH and runs it there. */
+  | { readonly kind: 'terminal'; readonly command: string }
   | { readonly kind: 'device'; readonly code: string; readonly page: string; readonly minutes: number }
   | { readonly kind: 'open'; readonly url: string }
   | { readonly kind: 'refused'; readonly message: string }
@@ -113,8 +150,18 @@ export interface WorkersHost {
   readonly signIn: (ssh: string, agent: string, way: 'browser' | 'device') => Promise<void>
   readonly signInAct: (action: { readonly paste: string } | { readonly cancel: true }) => Promise<void>
   readonly onSignIn: (listener: (event: WorkerSignInEvent) => void) => () => void
-  /** The worker's agents and their sign-ins, checked now over SSH. */
+  /** The worker's agents and their sign-ins, by its whole check now over SSH: each signed in started once, as a task would. */
   readonly agents: (ssh: string) => Promise<ReadonlyArray<WorkerAgent>>
+  /**
+   * Whether the worker's sandbox starts, by its check run now over SSH, as Check again runs it: said as soon as the check
+   * sees it, as an administrator's fix left it. Null from a release that doesn't say it; it fails where the check couldn't run.
+   */
+  readonly check: (ssh: string) => Promise<WorkerCheck['sandbox'] | null>
+  /**
+   * Whether the worker at `ssh` reaches its home, as it finds now: each address its home gave it, and its own network.
+   * `addresses`: where the home asks workers to reach it now, given it first, as a home that moved since needs.
+   */
+  readonly reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => Promise<WorkerReachFound>
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null

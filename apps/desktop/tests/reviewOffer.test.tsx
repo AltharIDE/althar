@@ -60,7 +60,10 @@ describe('a review offered in the thread', () => {
     shown(offered(), client)
     await userEvent.click(await screen.findByRole('button', { name: /^Add / }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [{ key: 'review', agentId: 'codex', model: null, skipped: false }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'review', agentId: 'codex', model: null, skipped: false }],
+      }),
     )
   })
 
@@ -69,7 +72,7 @@ describe('a review offered in the thread', () => {
     vi.mocked(client.declineReview).mockRejectedValueOnce(new Error('The runtime is busy.'))
     shown(offered(), client)
     await userEvent.click(await screen.findByRole('button', { name: 'No thanks' }))
-    await waitFor(() => expect(client.declineReview).toHaveBeenCalledWith('r'))
+    await waitFor(() => expect(client.declineReview).toHaveBeenCalledWith({ taskId: 'r' }))
     expect(await screen.findByRole('alert')).toBeTruthy()
   })
 
@@ -103,7 +106,7 @@ describe('a review offer answered', () => {
       </ServicesProvider>,
     )
     await userEvent.click(await screen.findByRole('button', { name: 'No thanks' }))
-    expect(client.declineReview).toHaveBeenCalledWith('r')
+    expect(client.declineReview).toHaveBeenCalledWith({ taskId: 'r' })
     expect(screen.getByText('No review.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'No thanks' })).toBeNull()
     // Read again before the answer, the card still offers it: the line stays as answered.
