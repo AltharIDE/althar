@@ -147,6 +147,14 @@ describe('a description in the repository’s template', () => {
       '## Checklist\n\n- [ ] Tests pass\n\n### Summary\n\nDid it.\n\nOpened by [Althar](https://github.com/AltharIDE/althar).',
     )
   })
+
+  it('puts the summary after a comment over lines, however it ends, as HTML ends one', () => {
+    for (const end of ['-->', '--!>'])
+      assert.strictEqual(
+        bodyOf({ lead: 'Did it.', ...nothingElse, template: `## Summary\n<!--\nWhat and why.\n${end}\n## Checklist\n`, written: null }),
+        `## Summary\n<!--\nWhat and why.\n${end}\n\nDid it.\n\n## Checklist\n\nOpened by [Althar](https://github.com/AltharIDE/althar).`,
+      )
+  })
 })
 
 describe('the descriptions a lead gives', () => {
