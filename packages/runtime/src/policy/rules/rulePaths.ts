@@ -265,6 +265,19 @@ export interface Places {
   readonly temp: string | undefined
 }
 
+/**
+ * The task's canvases' folder as one of its own, where it is where it says: a link at `.althar` or `.althar/canvases`
+ * that leads elsewhere would make wherever it leads the task's own, so the folder is then read as outside, as any is.
+ * Read at each request, as a link may come after the session starts; and it is the very path read that it takes, real
+ * already, not one read again, which a link made in between could send elsewhere.
+ */
+const canvasesIn = (canvases: string | undefined, real: (path: string) => string, paths: typeof posix): ReadonlyArray<string> => {
+  if (canvases === undefined) return []
+  const holder = paths.dirname(paths.dirname(canvases))
+  const found = real(canvases)
+  return found === paths.join(real(holder), paths.relative(holder, canvases)) ? [found] : []
+}
+
 export const places = (context: RuleContext): Places => {
   const system = systemOf(context)
   const follow = context.realPath ?? realpathSync
@@ -302,7 +315,7 @@ export const places = (context: RuleContext): Places => {
     folder,
     names,
     real,
-    worktrees: (context.worktrees ?? [context.worktree]).map(real),
+    worktrees: [...(context.worktrees ?? [context.worktree]).map(real), ...canvasesIn(context.canvases, real, system.paths)],
     shared: (context.shared ?? []).map(real),
     scratch: temp === undefined ? scratch : [...scratch, temp],
     temp,

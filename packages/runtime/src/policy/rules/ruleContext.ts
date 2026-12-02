@@ -164,6 +164,11 @@ export interface RuleContext {
   /** The task's worktrees, one per repository, where it may write; just `worktree` unless the task has several. */
   readonly worktrees?: ReadonlyArray<string>
   /**
+   * The task's canvases' folder, `.althar/canvases` in its worktree or, with several, in the folder that holds them: its own,
+   * as its worktrees are, but only while it is really there, not linked elsewhere (`places`).
+   */
+  readonly canvases?: string
+  /**
    * Those of `worktrees` that are the person's own checkouts, as a Local
    * task's are (ADR-091): git there that would throw away what isn't
    * committed always asks, as in another checkout, since some of it may be

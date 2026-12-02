@@ -5,7 +5,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { drawnOf, fileAt, LOOK_FIT, pathAsked, serving, shotFor } from '../../../src/store/artifacts/canvasLook'
-import { canvasesFolderOf } from '../../../src/sessions/briefs/briefs'
+import { canvasesFolderOf } from '../../../src/sessions/state'
 
 /*
  * What canvas_look draws of a canvas (store/artifacts/canvasLook.ts): which file, at

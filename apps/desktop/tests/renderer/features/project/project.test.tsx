@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type CoordinatorSnapshot, type ProjectWorker, type ThreadItem } from '@althar/contracts'
+import { ApiError, type CoordinatorSnapshot, type ProjectWorker, type Queued, type ThreadItem } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
 import { ProjectView } from '../../../../src/renderer/features/project/ProjectView'
@@ -736,6 +736,46 @@ describe('the Talk room', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(false))
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
     expect(client.startPlan).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers a task held back for this Mac’s memory the worker, where a pick starts it, and none for one waiting on a worker', async () => {
+    const workerId = 'wrk_' + 'a'.repeat(32)
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    const waiting = (queued: Queued) =>
+      card({
+        phase: 'running',
+        planWaits: true,
+        queued,
+        plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false } },
+      })
+    const getCoordinator = vi.fn(async () =>
+      coordinatorSnapshot({ items: [items.card(waiting({ busy: 1, atOnce: 1, configured: 4, held: 'memory' }))] }),
+    )
+    const { client } = fakeClient({
+      getCoordinator,
+      listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness: CHECKED }]),
+      placePlan: vi.fn(async () => false),
+    })
+    const { unmount } = withServices(<Project room={Room.Talk} />, client)
+    expect(await screen.findByText('Held back until memory frees up')).toBeTruthy()
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    // This Mac, where it waits, changes nothing.
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^This Mac/ }))
+    expect(client.placePlan).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Linux worker aaaaaa' }))
+    // Shown on the worker at once; the runtime starts it there.
+    expect(screen.getByRole('button', { name: 'Runs on: Linux worker aaaaaa' })).toBeTruthy()
+    expect(client.placePlan).toHaveBeenCalledWith({ planId: 'pln1', workerId, chosenAt: expect.any(Number) })
+    unmount()
+    // Waiting for the worker it was started on: where it runs is that worker's, as its card says.
+    getCoordinator.mockImplementation(async () =>
+      coordinatorSnapshot({ items: [items.card(waiting({ busy: 1, atOnce: 1, worker: 'Linux worker aaaaaa' }))] }),
+    )
+    withServices(<Project room={Room.Talk} />, client)
+    expect(await screen.findByText(/Waits for Linux worker aaaaaa/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Runs on/ })).toBeNull()
   })
 
   /** The held plan the person asked about: Opus 5.5 leads in a worktree, GPT-6.2 Sol reviews, one repository. */

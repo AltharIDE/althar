@@ -133,30 +133,34 @@ export const placingOf = (taskId: string) =>
     }
   })
 
-export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Service'] }) => {
-  /** Rewrites the task's running run's and accepted plan's parameters, each said as a fact. */
-  const rewrite = (taskId: string, update: (parameters: Record<string, unknown>) => Record<string, unknown>, actorId: ActorId) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const rows = yield* sql<{ table: 'runs' | 'task_plans'; id: string; projectId: ProjectId; parameters: string }>`
-        SELECT 'runs' AS "table", id, project_id, parameters FROM runs WHERE task_id = ${taskId} AND state = 'running'
-        UNION ALL
-        SELECT 'task_plans' AS "table", id, project_id, parameters FROM task_plans WHERE task_id = ${taskId} AND state = 'accepted'`
-      for (const row of rows) {
-        const parameters = update(JSON.parse(row.parameters) as Record<string, unknown>)
-        const revision = yield* change(row.table, row.id, { parameters: JSON.stringify(parameters) })
-        yield* fact({
-          projectId: row.projectId,
-          aggregateType: row.table === 'runs' ? 'run' : 'task_plan',
-          aggregateId: row.id,
-          revision,
-          type: row.table === 'runs' ? 'run.plan_changed' : 'task_plan.changed',
-          payload: { workerId: parameters.workerId ?? null },
-          actorId,
-        })
-      }
-    })
+/** Rewrites the task's running run's and accepted plan's parameters, each said as a fact, in the caller's transaction. */
+export const rewritePlacement = (
+  taskId: string,
+  update: (parameters: Record<string, unknown>) => Record<string, unknown>,
+  actorId: ActorId,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const rows = yield* sql<{ table: 'runs' | 'task_plans'; id: string; projectId: ProjectId; parameters: string }>`
+      SELECT 'runs' AS "table", id, project_id, parameters FROM runs WHERE task_id = ${taskId} AND state = 'running'
+      UNION ALL
+      SELECT 'task_plans' AS "table", id, project_id, parameters FROM task_plans WHERE task_id = ${taskId} AND state = 'accepted'`
+    for (const row of rows) {
+      const parameters = update(JSON.parse(row.parameters) as Record<string, unknown>)
+      const revision = yield* change(row.table, row.id, { parameters: JSON.stringify(parameters) })
+      yield* fact({
+        projectId: row.projectId,
+        aggregateType: row.table === 'runs' ? 'run' : 'task_plan',
+        aggregateId: row.id,
+        revision,
+        type: row.table === 'runs' ? 'run.plan_changed' : 'task_plan.changed',
+        payload: { workerId: parameters.workerId ?? null },
+        actorId,
+      })
+    }
+  })
 
+export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Service'] }) => {
   /**
    * Moves a task where the person asked: at once between its lead's turns, else once the one under way ends. Refused,
    * with words, where it can't go: a worker that isn't ready for it, or a lead whose model isn't offered there.
@@ -203,7 +207,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       // Back where it is: a move that waited is called off.
       if (from === input.to) {
         if (parameters.movingTo !== undefined)
-          yield* sql.withTransaction(rewrite(input.taskId, ({ movingTo: _gone, ...rest }) => rest, input.actorId))
+          yield* sql.withTransaction(rewritePlacement(input.taskId, ({ movingTo: _gone, ...rest }) => rest, input.actorId))
         return { kind: 'same' } as TaskPlaced
       }
       // Refused: asked now, the caller hears why; tried again as a turn ended, the thread says so, and the move goes.
@@ -211,7 +215,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         Effect.gen(function* () {
           const message = saidOf({ _tag: 'PlacementRefused', ...refusal }, said)
           if (input.retry === true) {
-            yield* sql.withTransaction(rewrite(input.taskId, ({ movingTo: _dropped, ...rest }) => rest, input.actorId))
+            yield* sql.withTransaction(rewritePlacement(input.taskId, ({ movingTo: _dropped, ...rest }) => rest, input.actorId))
             yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
               source: 'runtime',
               severity: 'warning',
@@ -230,7 +234,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           ...(input.lead === undefined ? {} : { lead: input.lead }),
           ...(input.fromLastTurn === true ? { fromLastTurn: true } : {}),
         }
-        yield* sql.withTransaction(rewrite(input.taskId, (now) => ({ ...now, movingTo }), input.actorId))
+        yield* sql.withTransaction(rewritePlacement(input.taskId, (now) => ({ ...now, movingTo }), input.actorId))
         yield* touchCard(input.taskId)
         return { kind: 'waits', why } as TaskPlaced
       })
@@ -307,7 +311,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       }
       yield* sql
         .withTransaction(
-          rewrite(
+          rewritePlacement(
             input.taskId,
             ({ workerId: _was, movingTo: _done, ...rest }) => ({
               ...rest,
