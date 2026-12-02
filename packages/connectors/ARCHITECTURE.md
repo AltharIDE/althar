@@ -8,31 +8,33 @@ The code host and tracker connectors of [docs/architecture/06](../../docs/archit
 
 ## What it holds
 
+`src/` holds the package's entry, `index.ts`, and its code in folders by what it is ([structure.js](structure.js) names them), from the bottom: calls over HTTP (`http/`), what signs Althar in (`credentials/`), the two models (`model/`) and how a connection is checked (`checks/`); each code host in `codeHosts/` and each tracker in `trackers/`, with what they share at the top of each; over them, every product (`products/`) and what a lead reaches of a service beyond the model (`serviceApi/`); and the fake service (`testing/`, the `./testing` entry). GitLab's and Bitbucket's adapters import GitHub's, and `trackers/trackers.ts` the trackers and the code hosts that are trackers too; nothing imports back up.
+
 | Module | What it does |
 | --- | --- |
-| `model.ts` | The two models: code host and tracker, their data and their capabilities, and what a code host does its own way (`Hosting`) |
-| `products.ts` | Every product: its name, hosted service, whether it runs self-hosted, how a person signs in, where its tokens are made, its adapter and its check |
-| `access.ts` | What a connection can do, as its service says: the check's lines, each ok, no or unknown, with why and where it is put right |
-| `probe.ts` | How a check asks: reads with the connection's credential, bounded in time, an answer kept whatever its status, never failing |
-| `servers.ts` | Which product answers at a company's own address, asked without signing in |
-| `github.ts` | GitHub and GitHub Enterprise Server: a code host over REST (GraphQL where REST can't), and a tracker of its issues. Each adapter's file holds its product's check too |
-| `gitlab.ts` | GitLab, on gitlab.com or a company's own server: a code host of merge requests over REST, and a tracker of its issues |
-| `bitbucketCloud.ts` | Bitbucket Cloud: a code host of pull requests over REST, with Pipelines' step logs |
-| `bitbucketDataCenter.ts` | Bitbucket Data Center, on a company's own server: a code host of pull requests over REST |
-| `linear.ts` | Linear, a tracker, over GraphQL |
-| `jira.ts` | Jira Cloud and Jira Data Center, a tracker each, over REST: version 3 on Cloud, version 2 on Data Center |
-| `jiraText.ts` | Jira's text to Markdown and back: Cloud's Atlassian Document Format, Data Center's wiki markup |
-| `trello.ts` | Trello, a tracker, over REST: a card by its short link, its list as its status |
-| `clickup.ts` | ClickUp, a tracker, over REST (v2): a task by its id or custom id, a list's statuses read by type, a pull request linked by a comment |
-| `releases.ts`, `*Releases.ts` | Releases on each code host: tags, a release published as the host does, the runs on a tag with what each waits on, approving them, running failed jobs again. [RELEASES.md](RELEASES.md) says what each host can and can't do, and the docs relied on |
-| `http.ts` | Calls to a service's API: signed in per call, bounded in time, answers checked, failures classified, GETs cached by ETag |
-| `api.ts` | Authenticated API fallbacks: relative paths, Jira core/Agile/service-desk namespaces, GraphQL operation parsing, protected families, bounded responses and explicit continuation; no credential-bearing redirects |
-| `issueDiscussion.ts` | Unabridged discussion pages and comment edits on every tracker, with Linear and GitLab native replies |
-| `issueAttachments.ts` | Multipart Jira/Trello issue uploads and linked GitHub/GitLab uploads, bounded to 5 MiB; Linear delegates to its signed upload |
-| `hostReviews.ts` | GitLab and Bitbucket review summaries, inline comments and native verdicts, commit checks and explicit uncertain outcomes after partial writes |
-| `linearResources.ts`, `linearUpload.ts` | Linear workspace resources and relationships; signed attachment uploads without sending the account credential to storage |
-| `signIn.ts` | The device flow and OAuth with PKCE, and refreshing a token |
-| `links.ts` | Which host a git remote is on, and what a pasted link points at |
+| `http/http.ts` | Calls to a service's API: signed in per call, bounded in time, answers checked, failures classified, GETs cached by ETag |
+| `credentials/signIn.ts` | The device flow and OAuth with PKCE, and refreshing a token |
+| `model/model.ts` | The two models: code host and tracker, their data and their capabilities, and what a code host does its own way (`Hosting`) |
+| `checks/access.ts` | What a connection can do, as its service says: the check's lines, each ok, no or unknown, with why and where it is put right |
+| `checks/probe.ts` | How a check asks: reads with the connection's credential, bounded in time, an answer kept whatever its status, never failing |
+| `codeHosts/releases.ts`, `codeHosts/*/*Releases.ts` | Releases on each code host: tags, a release published as the host does, the runs on a tag with what each waits on, approving them, running failed jobs again. [RELEASES.md](RELEASES.md) says what each host can and can't do, and the docs relied on |
+| `codeHosts/hostReviews.ts` | GitLab and Bitbucket review summaries, inline comments and native verdicts, commit checks and explicit uncertain outcomes after partial writes |
+| `codeHosts/github/github.ts` | GitHub and GitHub Enterprise Server: a code host over REST (GraphQL where REST can't), and a tracker of its issues. Each adapter's file holds its product's check too |
+| `codeHosts/gitlab/gitlab.ts` | GitLab, on gitlab.com or a company's own server: a code host of merge requests over REST, and a tracker of its issues |
+| `codeHosts/bitbucket/bitbucketCloud.ts` | Bitbucket Cloud: a code host of pull requests over REST, with Pipelines' step logs |
+| `codeHosts/bitbucket/bitbucketDataCenter.ts` | Bitbucket Data Center, on a company's own server: a code host of pull requests over REST |
+| `trackers/linear/linear.ts` | Linear, a tracker, over GraphQL |
+| `trackers/linear/linearResources.ts`, `linearUpload.ts` | Linear workspace resources and relationships; signed attachment uploads without sending the account credential to storage |
+| `trackers/jira/jira.ts` | Jira Cloud and Jira Data Center, a tracker each, over REST: version 3 on Cloud, version 2 on Data Center |
+| `trackers/jira/jiraText.ts` | Jira's text to Markdown and back: Cloud's Atlassian Document Format, Data Center's wiki markup |
+| `trackers/trello/trello.ts` | Trello, a tracker, over REST: a card by its short link, its list as its status |
+| `trackers/clickup/clickup.ts` | ClickUp, a tracker, over REST (v2): a task by its id or custom id, a list's statuses read by type, a pull request linked by a comment |
+| `products/products.ts` | Every product: its name, hosted service, whether it runs self-hosted, how a person signs in, where its tokens are made, its adapter and its check |
+| `products/servers.ts` | Which product answers at a company's own address, asked without signing in |
+| `products/links.ts` | Which host a git remote is on, and what a pasted link points at |
+| `serviceApi/api.ts` | Authenticated API fallbacks: relative paths, Jira core/Agile/service-desk namespaces, GraphQL operation parsing, protected families, bounded responses and explicit continuation; no credential-bearing redirects |
+| `serviceApi/issueDiscussion.ts` | Unabridged discussion pages and comment edits on every tracker, with Linear and GitLab native replies |
+| `serviceApi/issueAttachments.ts` | Multipart Jira/Trello issue uploads and linked GitHub/GitLab uploads, bounded to 5 MiB; Linear delegates to its signed upload |
 | `testing/` | The fake service: a code host and tracker in memory that a test acts on as other people |
 
 ## Principles

@@ -11,7 +11,7 @@ import { Projects } from '../src/Projects'
 import * as Runtime from '../src/Runtime'
 import { callTool, hosted, repository, runtime, turnsFor } from './support'
 
-// What each host's calls build is tested with its adapter (packages/connectors/tests/hosting.test.ts); here, the tools that send them.
+// What each host's calls build is tested with its adapter (packages/connectors/tests/model/hosting.test.ts); here, the tools that send them.
 
 const path = ['meridian', 'api']
 
