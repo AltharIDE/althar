@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { treeHash } from '../src/hash'
-import { projectRun, releaseRun } from '../src/projection'
-import { EMPTY_INSTALLS, putObject, readInstalls, readObject, withInstall, writeInstalls } from '../src/store'
-import { clean, failure, good, tree, run } from './support'
+import { treeHash } from '../../src/skill/hash'
+import { projectRun, releaseRun } from '../../src/runs/projection'
+import { EMPTY_INSTALLS, putObject, readInstalls, readObject, withInstall, writeInstalls } from '../../src/store/store'
+import { clean, failure, good, tree, run } from '../support'
 
 let root: string
 beforeEach(async () => {

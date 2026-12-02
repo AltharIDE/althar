@@ -8,15 +8,17 @@ The shared skills of [docs/plans/skills-across-harnesses.md](../../docs/plans/sk
 
 ## What it holds
 
+Five folders under `src/`, beside its entry, `index.ts`, each building on the one before: a skill itself (`skill/`), the store that keeps skills (`store/`), adding one from GitHub (`github/`), what a run is given (`runs/`), and the repository's boundary (`guard/`), which stands alone. [structure.js](structure.js) names them, and lint holds the folders to it. The store's other modules are the file system as it uses it (`store/files.ts`) and the two ways an operation fails (`store/errors.ts`); `skill/executable.ts` says what counts as executable.
+
 | Module | What it does |
 | --- | --- |
-| `frontmatter.ts` | The YAML block of a `SKILL.md` and the Markdown after it |
-| `validate.ts` | Agent Skills rules and Althar's: rejects authorizing fields, unsafe paths and oversized trees; flags scripts and unknown fields |
-| `lint.ts` | Text that tells an agent to push or open a pull request |
-| `hash.ts` | Per-file and whole-tree SHA-256, independent of order |
-| `store.ts` | The content-addressed object store and `installs.json`, and the first-start removal of the skills an older Althar shipped |
-| `legacy.ts` | Reads a store written by an older Althar as if it held none of those |
-| `github.ts`, `review.ts` | Adding a skill from GitHub: resolving a ref, fetching the skill's folder, the review card, approving, updating, rolling back and removing |
-| `selection.ts` | The skills a run is given: the active installs |
-| `projection.ts` | A run's read-only copy of the chosen skills, kept outside every project |
-| `guard.ts` | The repository boundary: protected paths and the per-project settings, all off by default |
+| `skill/frontmatter.ts` | The YAML block of a `SKILL.md` and the Markdown after it |
+| `skill/validate.ts` | Agent Skills rules and Althar's: rejects authorizing fields, unsafe paths and oversized trees; flags scripts and unknown fields |
+| `skill/lint.ts` | Text that tells an agent to push or open a pull request |
+| `skill/hash.ts` | Per-file and whole-tree SHA-256, independent of order |
+| `store/store.ts` | The content-addressed object store and `installs.json`, and the first-start removal of the skills an older Althar shipped |
+| `store/legacy.ts` | Reads a store written by an older Althar as if it held none of those |
+| `github/github.ts`, `github/review.ts` | Adding a skill from GitHub: resolving a ref, fetching the skill's folder, the review card, approving, updating, rolling back and removing |
+| `runs/selection.ts` | The skills a run is given: the active installs |
+| `runs/projection.ts` | A run's read-only copy of the chosen skills, kept outside every project |
+| `guard/guard.ts` | The repository boundary: protected paths and the per-project settings, all off by default |

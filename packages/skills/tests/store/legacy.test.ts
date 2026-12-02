@@ -3,9 +3,9 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { withoutBundled } from '../src/legacy'
-import { listInstalls, putObject, readInstalls, removeBundledSkills } from '../src/store'
-import { clean, good, install, run, tree } from './support'
+import { withoutBundled } from '../../src/store/legacy'
+import { listInstalls, putObject, readInstalls, removeBundledSkills } from '../../src/store/store'
+import { clean, good, install, run, tree } from '../support'
 
 let root: string
 beforeEach(async () => {

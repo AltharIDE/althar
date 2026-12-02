@@ -1,8 +1,8 @@
 import { basename } from 'node:path'
 import { Cause, Effect } from 'effect'
-import { SkillRefused, type SkillError, type SkillStoreFailed } from './errors'
-import { looksExecutable } from './executable'
-import { byPath, fileHashes, type Files, sha256 } from './hash'
+import { SkillRefused, type SkillError, type SkillStoreFailed } from '../store/errors'
+import { looksExecutable } from '../skill/executable'
+import { byPath, fileHashes, type Files, sha256 } from '../skill/hash'
 import { fetchSkill, type GitHubAccess, type GitHubSkillSource, repositoryLicense, resolveRef } from './github'
 import {
   hasObject,
@@ -14,8 +14,8 @@ import {
   serialized,
   withInstall,
   writeInstalls,
-} from './store'
-import { type Finding, validateSkill } from './validate'
+} from '../store/store'
+import { type Finding, validateSkill } from '../skill/validate'
 
 /*
  * Installing and updating a skill from GitHub as a person reviews it (docs/plans/skills-across-harnesses.md,

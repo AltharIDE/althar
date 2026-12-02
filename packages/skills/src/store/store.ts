@@ -4,15 +4,15 @@ import { dirname, join } from 'node:path'
 import { Effect, Predicate, Result, Schema, Semaphore } from 'effect'
 import { SkillStoreFailed } from './errors'
 import { exists, io, lockTree, parseJson, readTree, unlockTree } from './files'
-import { type Files, treeHash } from './hash'
+import { type Files, treeHash } from '../skill/hash'
 import { withoutBundled } from './legacy'
-import { isSafePath } from './validate'
+import { isSafePath } from '../skill/validate'
 
 /*
  * The shared store, in Althar's per-user data and never in a project checkout:
  *   objects/<tree-hash>/   immutable skill trees, read-only, files and folders
  *   installs.json          what is installed: source, pin, hashes, review state
- *   runs/<run-id>/<agent>/ one run's projection (projection.ts)
+ *   runs/<run-id>/<agent>/ one run's projection (runs/projection.ts)
  */
 
 const SHA = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/))

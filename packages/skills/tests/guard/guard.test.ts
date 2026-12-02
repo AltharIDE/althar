@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockedBeforeCommit, blockedBeforePush, DEFAULT_REPOSITORY_FILES, parseNulPaths, protectedKind } from '../src/guard'
+import { blockedBeforeCommit, blockedBeforePush, DEFAULT_REPOSITORY_FILES, parseNulPaths, protectedKind } from '../../src/guard/guard'
 
 describe('protectedKind', () => {
   it.each([

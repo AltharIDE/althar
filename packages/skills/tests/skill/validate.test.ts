@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { parseFrontmatter } from '../src/frontmatter'
-import { fileHashes, sha256, treeHash } from '../src/hash'
-import { lintPushes } from '../src/lint'
-import { isSafePath, validateSkill } from '../src/validate'
-import { good, skillMd, tree } from './support'
+import { parseFrontmatter } from '../../src/skill/frontmatter'
+import { fileHashes, sha256, treeHash } from '../../src/skill/hash'
+import { lintPushes } from '../../src/skill/lint'
+import { isSafePath, validateSkill } from '../../src/skill/validate'
+import { good, skillMd, tree } from '../support'
 
 const codes = (files: Record<string, string>, directory = 'my-skill') =>
   validateSkill(directory, tree(files)).findings.map((finding) => `${finding.level}:${finding.code}`)

@@ -2,10 +2,10 @@ import { chmod, mkdir, mkdtemp, stat, unlink, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { projectRun, releaseRun } from '../src/projection'
-import { approve, checkUpdates, setActive, stageFromGitHub, uninstall } from '../src/review'
-import { listInstalls, putObject, readObject, withInstall, writeInstalls, EMPTY_INSTALLS } from '../src/store'
-import { clean, failure, fakeGitHub, good, run, skillMd, tree } from './support'
+import { projectRun, releaseRun } from '../../src/runs/projection'
+import { approve, checkUpdates, setActive, stageFromGitHub, uninstall } from '../../src/github/review'
+import { listInstalls, putObject, readObject, withInstall, writeInstalls, EMPTY_INSTALLS } from '../../src/store/store'
+import { clean, failure, fakeGitHub, good, run, skillMd, tree } from '../support'
 
 /*
  * What the person can put right is a `SkillRefused`; what Althar didn't expect of its own side is a `SkillStoreFailed`

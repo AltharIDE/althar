@@ -3,10 +3,10 @@ import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { projectRun } from '../src/projection'
-import { setActive } from '../src/review'
-import { activeSelection } from '../src/selection'
-import { clean, good, install, run } from './support'
+import { projectRun } from '../../src/runs/projection'
+import { setActive } from '../../src/github/review'
+import { activeSelection } from '../../src/runs/selection'
+import { clean, good, install, run } from '../support'
 
 let root: string
 beforeEach(async () => {

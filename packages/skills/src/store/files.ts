@@ -2,7 +2,7 @@ import { chmod, lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
 import { messageOf, SkillStoreFailed } from './errors'
-import { type Files } from './hash'
+import { type Files } from '../skill/hash'
 
 /* The file system as the store uses it: each call an effect, its failure Althar's own (`SkillStoreFailed`). */
 

@@ -1,10 +1,10 @@
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Effect } from 'effect'
-import { SkillStoreFailed } from './errors'
-import { looksExecutable } from './executable'
-import { io, lockTree, unlockTree } from './files'
-import { isTreeHash, readObject } from './store'
+import { SkillStoreFailed } from '../store/errors'
+import { looksExecutable } from '../skill/executable'
+import { io, lockTree, unlockTree } from '../store/files'
+import { isTreeHash, readObject } from '../store/store'
 
 /** A skill chosen for a run: its id and the stored version to use. */
 export interface Selected {

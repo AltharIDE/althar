@@ -196,7 +196,7 @@ push or merge. The irreversible list and git's guard are what hold.
 - The skills the person turns on already load in every ordinary role, the
   coordinator included; an outside author's review loads no skill plugin that
   runs code.
-- `allowed-tools` frontmatter is refused at install (`skills/src/validate.ts`).
+- `allowed-tools` frontmatter is refused at install (`skills/src/skill/validate.ts`).
   It should be accepted, since nothing it would allow asks now.
 - Too many skills on is more than Codex may list in its fallback budget, and
   nothing checks or reports that.

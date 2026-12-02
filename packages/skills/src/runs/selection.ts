@@ -1,6 +1,6 @@
 import { Effect } from 'effect'
-import { type SkillStoreFailed } from './errors'
-import { listInstalls } from './store'
+import { type SkillStoreFailed } from '../store/errors'
+import { listInstalls } from '../store/store'
 
 /** A skill a run is given: its id, the stored version, and what it needs of the agent. */
 export interface Chosen {

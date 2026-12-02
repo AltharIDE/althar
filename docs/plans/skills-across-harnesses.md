@@ -304,7 +304,7 @@ and the repository guard.
 older Althar made (`althar-default`) out of the person's store, so no run is
 given them again, with the stored versions nothing else points at.
 What the person added from GitHub is left as it was. Until that has run, a
-read of the store leaves those installs out (`packages/skills/src/legacy.ts`).
+read of the store leaves those installs out (`packages/skills/src/store/legacy.ts`).
 
 The licence and provenance notes that came with it are in this file's history,
 and the catalog itself in the repository's, before this change.

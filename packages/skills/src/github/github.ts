@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { Effect, Option, Schema } from 'effect'
-import { messageOf, SkillRefused } from './errors'
-import { type Files } from './hash'
-import { DEFAULT_LIMITS, isSafePath, type Limits } from './validate'
+import { messageOf, SkillRefused } from '../store/errors'
+import { type Files } from '../skill/hash'
+import { DEFAULT_LIMITS, isSafePath, type Limits } from '../skill/validate'
 
 /*
  * Fetching a skill from GitHub (docs/plans/skills-across-harnesses.md, section 3): a branch or tag is resolved once

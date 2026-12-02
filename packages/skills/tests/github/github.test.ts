@@ -3,10 +3,10 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { fetchSkill, findSkills, parseGitHubSource, resolveRef, resolveTree } from '../src/github'
-import { approve, changesBetween, checkUpdates, diffLines, rollBack, setActive, stageFromGitHub, uninstall } from '../src/review'
-import { readInstalls } from '../src/store'
-import { failure, fakeGitHub, skillMd, run } from './support'
+import { fetchSkill, findSkills, parseGitHubSource, resolveRef, resolveTree } from '../../src/github/github'
+import { approve, changesBetween, checkUpdates, diffLines, rollBack, setActive, stageFromGitHub, uninstall } from '../../src/github/review'
+import { readInstalls } from '../../src/store/store'
+import { failure, fakeGitHub, skillMd, run } from '../support'
 
 const A = 'a'.repeat(40)
 const B = 'b'.repeat(40)
