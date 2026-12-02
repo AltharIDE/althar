@@ -1,6 +1,7 @@
 export * from './protocol/api'
 export * from './api/shared'
 export * from './versions/errorCodes'
+export * from './versions/refusals'
 export * from './words/errorWords'
 export { SocketAllowed, AdminOnly, Lane, IsCommand, ClientAuthority, type Rules } from './api/rpc'
 export * from './api/home'

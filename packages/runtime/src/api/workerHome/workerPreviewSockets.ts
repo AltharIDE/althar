@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import type { Duplex } from 'node:stream'
-import { ApiError, MAX_PREVIEW_SOCKET_CHUNK } from '@althar/contracts'
+import { MAX_PREVIEW_SOCKET_CHUNK, codedError } from '@althar/contracts'
 import { Effect, type Scope, Stream } from 'effect'
 
 const MAX_SOCKETS = 8
 const CLAIM_WITHIN = 5_000
-const unavailable = () => new ApiError({ reason: 'NotFound', message: 'This worker preview connection is unavailable.' })
+const unavailable = () => codedError({ _tag: 'NotFound', what: 'preview' })
 
 interface OpenSocket {
   readonly socket: Duplex

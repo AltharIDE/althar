@@ -20,7 +20,7 @@ import {
   type RestorePlan,
 } from './snapshots'
 
-const fail = (message: string) => new UndoRefused({ message, files: [] })
+const fail = (why: Parameters<typeof UndoRefused.of>[0]) => UndoRefused.of(why)
 const content = UserMessageItem.fields.content.fields
 const SavedPrompts = Schema.Array(
   Schema.Struct({
@@ -95,7 +95,7 @@ export const undoTarget = (itemId: string) =>
       SELECT t.id AS thread_id, t.task_id, t.project_id, i.sequence, i.user_input_id AS input_id
       FROM thread_items i JOIN threads t ON t.id = i.thread_id JOIN tasks k ON k.id = t.task_id
       WHERE i.id = ${itemId} AND i.kind = 'user_message' AND i.undone_at IS NULL AND t.kind = 'task' AND k.state = 'open'`
-    if (target === undefined) return yield* fail('This message cannot be undone. Open a task’s delivered message with a saved checkpoint.')
+    if (target === undefined) return yield* fail('not_undoable')
     return target
   })
 
@@ -111,7 +111,7 @@ export const canUndoTask = (taskId: string, threadId: string) =>
       OR EXISTS (SELECT 1 FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
         WHERE t.task_id = ${taskId} AND t.id <> ${threadId} AND s.state IN ('starting', 'active', 'waiting_approval', 'cancelling'))
     ) AS n`
-    if (busy?.n === 1) return yield* fail('Stop the task’s work and helpers before undoing. File restore needs the task’s own worktrees.')
+    if (busy?.n === 1) return yield* fail('busy')
     const instance = yield* Instance
     const folders = yield* sql<{ taskId: string; path: string }>`
       SELECT task_id, path FROM workspaces WHERE device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready'`
@@ -124,7 +124,7 @@ export const canUndoTask = (taskId: string, threadId: string) =>
           return other.taskId !== taskId && (shared === path || shared.startsWith(path + sep) || path.startsWith(shared + sep))
         })
       )
-        return yield* fail('Another task shares this folder. Undo needs a worktree used only by this task.')
+        return yield* fail('shared_folder')
     }
   })
 
@@ -149,7 +149,7 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
       JOIN turn_delivery_inputs di ON di.delivery_id = d.id JOIN thread_items i ON i.user_input_id = di.user_input_id
       WHERE d.thread_id = ${target.threadId} AND d.undone_at IS NULL AND i.undone_at IS NULL
       GROUP BY d.id ORDER BY d.requested_at, d.rowid LIMIT 1`
-    if (first === undefined) return yield* fail('The agent has not read this message. Take it back from the queue instead.')
+    if (first === undefined) return yield* fail('unread')
     const deliveries = yield* sql<{ id: string; checkpoints: string | null }>`
       SELECT d.id, d.checkpoints FROM turn_deliveries d
       WHERE d.thread_id = ${target.threadId} AND d.rowid >= (SELECT rowid FROM turn_deliveries WHERE id = ${first.deliveryId})
@@ -164,25 +164,18 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
       }
     >()
     for (const delivery of deliveries) {
-      if (delivery.checkpoints === null)
-        return yield* fail('This part of the conversation has no saved file checkpoint. Nothing was undone.')
+      if (delivery.checkpoints === null) return yield* fail('no_checkpoint')
       const points = yield* Schema.decodeUnknownEffect(TurnCheckpoints)(JSON.parse(delivery.checkpoints))
-      if (points.length === 0 || points.some((point) => point.after === undefined))
-        return yield* fail('This turn has no complete file checkpoint. Nothing was undone.')
+      if (points.length === 0 || points.some((point) => point.after === undefined)) return yield* fail('incomplete_checkpoint')
       for (const point of points) {
         if (point.after === undefined) continue
         const previous = byWorkspace.get(point.id)
-        if (previous !== undefined && previous.path !== point.path)
-          return yield* fail('The task’s folders moved after this turn. Nothing was undone.')
+        if (previous !== undefined && previous.path !== point.path) return yield* fail('folders_moved')
         const files = previous?.files ?? new Map<string, { before: typeof TurnSnapshot.Type; after: typeof TurnSnapshot.Type }>()
         for (const path of yield* changedPaths(point.path, point.before.ref, point.after.ref)) {
           const prior = files.get(path)
           if (prior !== undefined && (yield* changedPaths(point.path, prior.after.ref, point.before.ref, [path])).length > 0)
-            return yield* new UndoRefused({
-              message: 'This file was edited between the turns being undone. Keep or move those edits first.',
-              files: [path],
-              why: 'edited',
-            })
+            return yield* UndoRefused.of('edited_between', [path])
           files.set(path, { before: prior?.before ?? point.before, after: point.after })
         }
         byWorkspace.set(point.id, { path: point.path, after: point.after, files })
@@ -192,7 +185,7 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
     const current = yield* sql<{ id: string; path: string }>`
       SELECT id, path FROM workspaces WHERE task_id = ${target.taskId} AND device_id = ${instance.deviceId} AND access = 'write' AND state = 'ready'`
     if (current.length !== byWorkspace.size || current.some((workspace) => byWorkspace.get(workspace.id)?.path !== workspace.path))
-      return yield* fail('The task’s changes or folders have changed since this turn. Nothing was undone.')
+      return yield* fail('changed')
     const plans: RestorePlan[] = []
     for (const [id, point] of byWorkspace) {
       const groups = new Map<string, { before: typeof TurnSnapshot.Type; after: typeof TurnSnapshot.Type; paths: string[] }>()

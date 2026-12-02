@@ -20,6 +20,7 @@ import { Plans } from '../plans/plans'
 import { touchQuestion } from '../../policy/permissions/questions'
 import { change, fact, timestamp } from '../../store/records/records'
 import { repliedAt } from './replied'
+import { movePlanFrom } from '../../store/records/planStates'
 import { moveTask } from '../../store/records/taskStates'
 import { retitleTask } from '../../store/threads/taskTitle'
 import { Runs } from '../runs/runs'
@@ -403,13 +404,15 @@ export class Tasks extends Context.Service<
           const at = yield* timestamp
           const said = { actorId: envelope.actorId, commandId: envelope.commandId }
           // Its plan doesn't start: declined, its countdown with it; and one its start had accepted, but made no run of yet.
-          const proposed = yield* sql<{ id: string }>`
-            SELECT id FROM task_plans p WHERE p.task_id = ${taskId}
+          const proposed = yield* sql<{ id: string; state: 'proposed' | 'accepted' }>`
+            SELECT id, state FROM task_plans p WHERE p.task_id = ${taskId}
               AND (p.state = 'proposed' OR (p.state = 'accepted' AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.plan_id = p.id)))`
-          for (const plan of proposed) {
-            const revision = yield* change('task_plans', plan.id, { state: 'declined', startsAt: null, decidedAt: at })
-            yield* fact({ projectId, aggregateType: 'task_plan', aggregateId: plan.id, revision, type: 'task_plan.declined', ...said })
-          }
+          for (const plan of proposed)
+            yield* movePlanFrom(
+              plan.id,
+              { from: plan.state, to: 'declined', set: { startsAt: null, decidedAt: at }, by: 'Tasks.letGo' },
+              { projectId, type: 'task_plan.declined', ...said },
+            )
           // Its calls go: there is nothing left to answer them for.
           const calls = yield* sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${taskId} AND state = 'open'`
           for (const call of calls) {

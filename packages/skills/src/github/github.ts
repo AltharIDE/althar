@@ -33,14 +33,24 @@ const REPO = /^[\w.-]+\/[\w.-]+$/
 const SHA = /^[0-9a-f]{40}$/
 
 /**
+ * Text without the slashes at its end, and at its start too where `both`.
+ * Counted, not matched: a pattern for slashes at the end goes over a long
+ * run of them again from each one.
+ */
+const withoutSlashes = (text: string, both = false) => {
+  let start = 0
+  let end = text.length
+  while (both && start < end && text[start] === '/') start += 1
+  while (end > start && text[end - 1] === '/') end -= 1
+  return text.slice(start, end)
+}
+
+/**
  * A GitHub URL or `owner/name`, as a person would paste it, with what follows `/tree/` in a URL: a ref and then a
  * path, which only GitHub can split, as a branch's name may hold a slash (`resolveTree`).
  */
 export const parseGitHubSource = (text: string): { readonly repo: string; readonly tree?: string } | null => {
-  const trimmed = text
-    .trim()
-    .replace(/\.git$/, '')
-    .replace(/\/+$/, '')
+  const trimmed = withoutSlashes(text.trim().replace(/\.git$/, ''))
   const url = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)(?:\/tree\/(.+))?$/.exec(trimmed)
   if (url !== null) {
     const [, repo = '', tree] = url
@@ -207,7 +217,7 @@ export const fetchSkill = (
 ): Effect.Effect<Files, SkillRefused> =>
   Effect.gen(function* () {
     if (!SHA.test(sha)) return yield* refused('a skill is fetched at a full commit SHA')
-    const directory = subpath.replace(/^\/+|\/+$/g, '')
+    const directory = withoutSlashes(subpath, true)
     if (directory !== '' && !isSafePath(directory)) return yield* refused(`not a path in the repository: ${subpath}`)
     const prefix = directory === '' ? '' : `${directory}/`
     const inside = (yield* treeOf(access, repo, sha)).filter((entry) => entry.path.startsWith(prefix))

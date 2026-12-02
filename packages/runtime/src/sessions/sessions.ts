@@ -3554,7 +3554,7 @@ export class Sessions extends Context.Service<
                   yield* canUndoTask(target.taskId, target.threadId)
                   const running = threads.get(item.threadId)
                   if (running !== undefined && (running.turnRunning || running.background.size > 0 || running.callsOpen.size > 0))
-                    return yield* new UndoRefused({ message: 'Stop the agent and its background commands before undoing.', files: [] })
+                    return yield* UndoRefused.of('stop_first')
                   const gate = yield* Deferred.make<void>()
                   undoing.set(item.threadId, gate)
                   return yield* Effect.gen(function* () {

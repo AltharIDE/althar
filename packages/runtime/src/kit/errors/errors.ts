@@ -1,5 +1,6 @@
 import { Schema } from 'effect'
 
+import { type Carried, carried, saidOf } from './errorCodes'
 import { gitSummary } from '../git/gitSaid'
 
 /**
@@ -96,10 +97,17 @@ export class BranchNotFound extends Schema.TaggedError<BranchNotFound>()('Branch
   repository: Schema.String,
 }) {}
 
-/** A branch the person asked Althar to make that it couldn't (ADR-093): why, in words for them. */
+/** A branch the person asked Althar to make that it couldn't (ADR-093): its code, and its words for them. */
 export class BranchRefused extends Schema.TaggedError<BranchRefused>()('BranchRefused', {
+  code: carried<'BranchRefused'>(),
   message: Schema.String,
-}) {}
+}) {
+  /** Refused by its code, in its words. */
+  static readonly of = (code: Omit<Carried<'BranchRefused'>, '_tag'>) => {
+    const full: Carried<'BranchRefused'> = { _tag: 'BranchRefused', ...code }
+    return new BranchRefused({ code: full, message: saidOf(full) })
+  }
+}
 
 /**
  * A change to a project that can't be made: a name that is empty, the
@@ -138,12 +146,23 @@ export class NothingToClear extends Schema.TaggedError<NothingToClear>()('Nothin
 
 export class RetryRefused extends Schema.TaggedError<RetryRefused>()('RetryRefused', {}) {}
 
-/** Undo could lose newer work, or has no complete checkpoint to restore. */
+/**
+ * Undo could lose newer work, or has no complete checkpoint to restore: its code, its words with the files it names,
+ * and, for files changed since or staged, why, for the window to offer to keep or unstage them.
+ */
 export class UndoRefused extends Schema.TaggedError<UndoRefused>()('UndoRefused', {
+  code: carried<'UndoRefused'>(),
   message: Schema.String,
   files: Schema.Array(Schema.String),
   why: Schema.optional(Schema.Literals(['edited', 'staged'])),
-}) {}
+}) {
+  /** Refused by why, with the files it concerns. */
+  static readonly of = (why: Exclude<Carried<'UndoRefused'>['why'], 'unknown'>, files: ReadonlyArray<string> = []) => {
+    const code: Carried<'UndoRefused'> = { _tag: 'UndoRefused', why, files: [...files] }
+    const kind = why === 'edited' || why === 'edited_between' ? 'edited' : why === 'staged' ? 'staged' : undefined
+    return new UndoRefused({ code, message: saidOf(code), files: [...files], ...(kind === undefined ? {} : { why: kind }) })
+  }
+}
 
 /** The agent could not be started, or its session could not be set up. */
 export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionFailed', {
@@ -235,6 +254,8 @@ export class NoChangeToOpen extends Schema.TaggedError<NoChangeToOpen>()('NoChan
   taskId: Schema.String,
   why: Schema.Literals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts']),
   detail: Schema.optional(Schema.String),
+  /** The files `detail` names, by their paths. */
+  files: Schema.optional(Schema.Array(Schema.String)),
 }) {}
 
 /**
@@ -243,8 +264,18 @@ export class NoChangeToOpen extends Schema.TaggedError<NoChangeToOpen>()('NoChan
  * Ship, and only Ship pushes it (`held`); the task is at work, and ships once
  * that's done (`working`); or nothing waits to go up (`nothing`).
  */
-/** A change the task can't start or change as asked (a task is a conversation plus parts), in words for whoever asked. */
-export class ChangeRefused extends Schema.TaggedError<ChangeRefused>()('ChangeRefused', { message: Schema.String }) {}
+/**
+ * A change the task can't start or change as asked (a task is a conversation plus parts), or a preset it can't keep: its
+ * code, and its words for whoever asked; the merge line's refusal in its own.
+ */
+export class ChangeRefused extends Schema.TaggedError<ChangeRefused>()('ChangeRefused', {
+  code: carried<'ChangeRefused' | 'PresetRefused'>(),
+  message: Schema.String,
+}) {
+  /** Refused by its code, in its words, or in what the merge line said (`said`). */
+  static readonly of = (code: Carried<'ChangeRefused' | 'PresetRefused'>, said?: string) =>
+    new ChangeRefused({ code, message: saidOf(code, said) })
+}
 
 export class ShipRefused extends Schema.TaggedError<ShipRefused>()('ShipRefused', {
   taskId: Schema.String,
@@ -357,6 +388,7 @@ export class PushRefused extends Schema.TaggedError<PushRefused>()('PushRefused'
  */
 export class AttachRefused extends Schema.TaggedError<AttachRefused>()('AttachRefused', {
   taskId: Schema.String,
+  code: carried<'AttachRefused'>(),
   message: Schema.String,
 }) {}
 
@@ -476,5 +508,13 @@ export class CliUnanswered extends Schema.TaggedError<CliUnanswered>()('CliUnans
  */
 export class ScreenshotsRefused extends Schema.TaggedError<ScreenshotsRefused>()('ScreenshotsRefused', {
   why: Schema.Literals(['no_pictures', 'none', 'unkept']),
+  code: carried<'ScreenshotsRefused'>(),
   message: Schema.String,
-}) {}
+}) {
+  /** Refused by its code, in its words: none to post, every one left out among them. */
+  static readonly of = (code: Omit<Carried<'ScreenshotsRefused'>, '_tag'>) => {
+    const full: Carried<'ScreenshotsRefused'> = { _tag: 'ScreenshotsRefused', ...code }
+    const why = code.why === 'all_left_out' ? 'none' : (code.why as 'no_pictures' | 'none' | 'unkept')
+    return new ScreenshotsRefused({ why, code: full, message: saidOf(full) })
+  }
+}

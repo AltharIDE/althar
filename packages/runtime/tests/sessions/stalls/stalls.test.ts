@@ -10,7 +10,8 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { carryingOn } from '../../../src/sessions/stalls/stalls'
-import { notices, repository, runtime, task as newTask, turns, until } from '../../support/support'
+import { Live } from '../../../src/store/instance/live'
+import { late, notices, repository, roundsOf, runtime, settle, task as newTask, turns, until } from '../../support/support'
 
 /*
  * What Althar does about a turn that stalls, goes round in circles or runs
@@ -181,6 +182,46 @@ describe('outside a step', () => {
         ],
       )
     }).pipe(Effect.provide(withQueries(undefined, undefined, { stalls: FAST }))),
+  )
+})
+
+describe('what the stall watch hears, settled for', () => {
+  it.live('has heard each event and done what it said by the time the runtime settles, however late its rounds begin', () =>
+    Effect.gen(function* () {
+      const { task } = yield* newTask('Circles')
+      const sessions = yield* Sessions
+      const live = yield* Live
+      yield* sessions.start({ threadId: task.threadId, agentId: 'codex' })
+      yield* tell(task.threadId, 'Run the tests. [lead:wait]')
+      yield* until(turns(task.threadId), (rows) => rows.some((row) => row.state === 'delivered'))
+      yield* settle()
+      const before = yield* roundsOf('Stalls.observe')
+      yield* late()
+      // The same command fails three times in its turn, as its agent says on Live: it is told to try another way.
+      for (const at of [1, 2, 3])
+        yield* live.publish({
+          _tag: 'Agent',
+          threadId: task.threadId,
+          event: {
+            _tag: 'ToolCall',
+            toolCallId: `call-${at}`,
+            title: 'npm test',
+            kind: 'execute',
+            status: 'failed',
+            rawInput: { command: 'npm test' },
+          },
+        })
+      yield* settle()
+      // Each heard in a round of its own, and what its stop of the turn said after.
+      assert.isAtLeast((yield* roundsOf('Stalls.observe')) - before, 3)
+      assert.include(
+        (yield* notices(task.threadId)).map((notice) => notice.title),
+        'Fake codex ran the same command 3 times. Told it to try another way.',
+      )
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(withQueries(undefined, undefined, { stalls: { ...FAST, quiet: Duration.infinity, quietInTool: Duration.infinity } })),
+    ),
   )
 })
 

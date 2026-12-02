@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Readable } from 'node:stream'
 
-import { ApiError, errorWords, type FeedPosition } from '@althar/contracts'
+import { ApiError, errorWords, type FeedPosition, refusedAs } from '@althar/contracts'
 import { apiClient, inspectSshHost, openLocalConnection, openSshConnection, transportError } from '@althar/transport-node'
 import { Effect, Stream } from 'effect'
 
@@ -78,7 +78,7 @@ export const attachedSession = (
           ),
           Effect.match({ onFailure: (error) => error, onSuccess: () => undefined }),
         )
-        if (failure instanceof ApiError && failure.reason === 'SnapshotRequired' && !refreshed) {
+        if (refusedAs(failure, 'SnapshotRequired') && !refreshed) {
           refreshed = true
           yield* io.write('\n[Feed changed; reading a fresh snapshot]\n')
           position = yield* refresh
@@ -132,7 +132,7 @@ export const attachedSession = (
           }
         }).pipe(
           Effect.catch((error) =>
-            error instanceof ApiError && error.reason !== 'ConnectionClosed'
+            error instanceof ApiError && !refusedAs(error, 'ConnectionClosed')
               ? io.write(`! ${attachmentFailure(error)}\n`)
               : Effect.fail(error),
           ),

@@ -208,11 +208,7 @@ export class PullRequestScreenshots extends Context.Service<
               continue
             }
             const bytes = yield* artifacts.read(shot.digest)
-            if (bytes === null)
-              return yield* new ScreenshotsRefused({
-                why: 'unkept',
-                message: `Althar no longer keeps the picture for “${shot.caption}”. Ask the lead to take it again, or leave it out.`,
-              })
+            if (bytes === null) return yield* ScreenshotsRefused.of({ why: 'unkept', caption: shot.caption })
             const original = { bytes, name: shot.name, mediaType: shot.mediaType }
             const limit = on.host.capabilities.pictureLimit ?? 10_000_000
             let preparationFailed = false
@@ -287,13 +283,7 @@ export class PullRequestScreenshots extends Context.Service<
             // Nothing to show: refused where the person left every view out, or nothing is posted yet; else the
             // comment is written anew without them, never left showing what Outputs dropped.
             if (posting.length === 0 && (input.leftOut !== undefined || kept?.commentId == null || kept.shown.length === 0))
-              return yield* new ScreenshotsRefused({
-                why: 'none',
-                message:
-                  leftOut.length > 0
-                    ? 'Every screenshot is left out. Choose at least one to post.'
-                    : 'There are no screenshots to post yet.',
-              })
+              return yield* ScreenshotsRefused.of({ why: leftOut.length > 0 ? 'all_left_out' : 'none' })
             // What is left out is kept first: it holds whatever happens to the rest.
             if (input.leftOut !== undefined) yield* keep(on.linkId, on.projectId, { leftOut })
             const { uploads, notes } = yield* uploaded(on, posting, kept)
@@ -449,10 +439,7 @@ const retryPictureBelow = (error: ConnectorFailed, bytes: number, knownLimit: nu
 }
 
 const refuse = (why: 'no_pictures', change: ChangeSummary) =>
-  new ScreenshotsRefused({
-    why,
-    message: `${hostName(change.product)} doesn’t take pictures in a ${change.words.noun}’s conversation, so Althar can’t post screenshots there.`,
-  })
+  ScreenshotsRefused.of({ why, service: hostName(change.product), noun: change.words.noun })
 
 /** The service a pull request is on, as its adapter names it: Bitbucket, Cloud's and Data Center's alike. */
 const hostName = (product: string) => productInfo(product)?.hosting?.service ?? 'This host'

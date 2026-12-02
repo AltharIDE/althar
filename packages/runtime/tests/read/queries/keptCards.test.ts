@@ -23,7 +23,7 @@ import { retitleTask } from '../../../src/store/threads/taskTitle'
 import { addItem } from '../../../src/store/threads/threads'
 import { boardProjections } from '../../../src/read/queries/boardProjections'
 import { ask, cards, connect, tipOf } from '../../support/changesSupport'
-import { fakeConnectors, HOST, hosted, repository, runtime, settle, until } from '../../support/support'
+import { fakeConnectors, HOST, hosted, late, repository, runtime, settle, until } from '../../support/support'
 
 /*
  * A board's cards are kept between reads until their task moves (read/queries/queries.ts):
@@ -257,6 +257,27 @@ describe('a board read after one task moved', () => {
       assert.deepStrictEqual(traced.since(), [])
     }).pipe(Effect.provide(keeping), Effect.provide(traced.layer))
   })
+})
+
+describe('the card watcher, settled for', () => {
+  it.live('has said a task’s card changed by the time the runtime settles after it moved, however late its round begins', () =>
+    Effect.gen(function* () {
+      const queries = yield* Queries
+      const from = yield* queries.cursor
+      const { made } = yield* tasks('First task')
+      const first = made[0]!.taskId
+      yield* watched(from, [first])
+      yield* settle()
+      yield* late()
+      const before = yield* queries.cursor
+      yield* retitleTask({ envelope: yield* Runtime.envelope('task.retitle', {}), taskId: first, title: 'Renamed' })
+      yield* settle()
+      assert.isTrue(
+        (yield* queries.changesSince(before, 1000)).some((change) => change.aggregateType === 'card' && change.aggregateId === first),
+        'the watcher said its card changed',
+      )
+    }).pipe(Effect.scoped, Effect.provide(keeping)),
+  )
 })
 
 describe('a board read while the same one is under way', () => {

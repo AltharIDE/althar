@@ -67,12 +67,14 @@ import { Instance } from '../../store/instance/instance'
 import { seedRules } from '../../policy/policies'
 import { linkTask } from '../tasks/automated'
 import { moveAttempt } from '../../store/records/nodeAttempts'
+import { movePlanFrom } from '../../store/records/planStates'
 import { change, fact, timestamp } from '../../store/records/records'
 import { moveRun } from '../../store/records/runStates'
 import { indexTask } from '../../store/threads/searchRows'
 import { setupOf, Setups } from '../launches/setups'
 import { recordedOf } from '../launches/recordedSetup'
 import { forkAt, startOf } from './startsFrom'
+import { newTask } from '../../store/records/taskStates'
 
 /*
  * Projects and tasks (docs/architecture/01). Opening a folder makes it a
@@ -785,7 +787,7 @@ export class Projects extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const name = input.name.trim()
-          if (name === '') return yield* new ChangeRefused({ message: 'A change needs a name: a few words for what it does.' })
+          if (name === '') return yield* ChangeRefused.of({ _tag: 'ChangeRefused', why: 'unnamed' })
           // The task's own worktrees here, each the change it works on there, the first first.
           const own = yield* sql<{
             id: string
@@ -813,20 +815,22 @@ export class Projects extends Context.Service<
             ORDER BY w.created_at, w.rowid`
           const [first] = own
           // A review reads a copy, and a plain task has its worktree once its lead writes: neither has one to start a change beside.
-          if (first === undefined)
-            return yield* new ChangeRefused({ message: 'The task has no worktree of its own here to start a change beside.' })
+          if (first === undefined) return yield* ChangeRefused.of({ _tag: 'ChangeRefused', why: 'no_worktree' })
           const asked = input.repository?.trim().toLowerCase()
           const where =
             asked === undefined || asked === ''
               ? first
               : own.find((one) => one.slug === asked || one.repositoryName.toLowerCase() === asked)
           if (where === undefined)
-            return yield* new ChangeRefused({
-              message: `The task has no repository called ${input.repository ?? ''}: ${[...new Set(own.map((one) => one.repositoryName))].join(', ')}.`,
+            return yield* ChangeRefused.of({
+              _tag: 'ChangeRefused',
+              why: 'no_repository',
+              repository: input.repository ?? '',
+              repositories: [...new Set(own.map((one) => one.repositoryName))],
             })
           const named = (one: (typeof own)[number]) => one.name ?? (one === first ? null : one.branch)
           if (own.some((one) => one.name?.toLowerCase() === name.toLowerCase()))
-            return yield* new ChangeRefused({ message: `The task has a change called “${name}” already.` })
+            return yield* ChangeRefused.of({ _tag: 'ChangeRefused', why: 'name_taken', name })
           // Stacked on another change of the task's: it branches from that one's branch, and its pull request goes into it.
           const below =
             input.on === undefined || input.on.trim() === ''
@@ -837,7 +841,12 @@ export class Projects extends Context.Service<
                     (one.branch === input.on?.trim() || (named(one) ?? '').toLowerCase() === input.on?.trim().toLowerCase()),
                 )
           if (input.on !== undefined && input.on.trim() !== '' && below === undefined)
-            return yield* new ChangeRefused({ message: `The task has no change “${input.on}” in ${where.repositoryName} to stack on.` })
+            return yield* ChangeRefused.of({
+              _tag: 'ChangeRefused',
+              why: 'nothing_below',
+              name: input.on,
+              repository: where.repositoryName,
+            })
           // Waiting for another to merge, without its code: both go into the same branch, the one it waits for's.
           const waited =
             input.waitsFor === undefined || input.waitsFor.trim() === ''
@@ -848,11 +857,14 @@ export class Projects extends Context.Service<
                     (one.branch === input.waitsFor?.trim() || (named(one) ?? '').toLowerCase() === input.waitsFor?.trim().toLowerCase()),
                 )
           if (input.waitsFor !== undefined && input.waitsFor.trim() !== '' && waited === undefined)
-            return yield* new ChangeRefused({
-              message: `The task has no change “${input.waitsFor}” in ${where.repositoryName} to wait for.`,
+            return yield* ChangeRefused.of({
+              _tag: 'ChangeRefused',
+              why: 'nothing_waited',
+              name: input.waitsFor,
+              repository: where.repositoryName,
             })
           if (below !== undefined && waited !== undefined)
-            return yield* new ChangeRefused({ message: 'A change either stacks on another or waits for it: not both.' })
+            return yield* ChangeRefused.of({ _tag: 'ChangeRefused', why: 'stacks_and_waits' })
           const toward = below?.branch ?? (input.toward?.trim() || null) ?? waited?.toward ?? where.toward
           const { remote, base } =
             below === undefined
@@ -867,7 +879,7 @@ export class Projects extends Context.Service<
           const planned =
             input.branch?.trim() || branchFor(ruleOf('branch', rules?.pattern ?? undefined), { key: null, slug: slugify(name, 'change') })
           if (own.some((one) => one.branch === planned))
-            return yield* new ChangeRefused({ message: `A change of the task is on ${planned} already.` })
+            return yield* ChangeRefused.of({ _tag: 'ChangeRefused', why: 'branch_taken', branch: planned })
           // Beside the task's others, in its folder, named for the change.
           const folder = join(dirname(first.path), `${where.slug}-${slugify(name, 'change')}`)
           const made = yield* prepareWorktree(where.repository, base, { worktree: folder, branch: planned }, remote)
@@ -985,7 +997,13 @@ export class Projects extends Context.Service<
           if (chosen.length === 0) return yield* new RepositoriesNeeded({ unknown: [], choices })
           const placementProblem =
             input.workerRepositoryLimit === undefined ? undefined : workerRepositoryProblem(chosen.length, input.workerRepositoryLimit)
-          if (placementProblem !== undefined) return yield* new ChangeRefused({ message: placementProblem })
+          if (placementProblem !== undefined && input.workerRepositoryLimit !== undefined)
+            return yield* ChangeRefused.of({
+              _tag: 'ChangeRefused',
+              why: 'worker_repositories',
+              count: chosen.length,
+              most: input.workerRepositoryLimit,
+            })
           // The branch each works toward (ADR-093): one asked for is on the remote it starts from, else the task isn't made.
           const towards = new Map(
             yield* Effect.forEach(chosen, (binding) =>
@@ -1022,22 +1040,25 @@ export class Projects extends Context.Service<
                 slugify(input.title, 'task'),
                 taken.map((row) => row.slug),
               )
-              yield* sql`INSERT INTO tasks ${sql.insert({
-                id: taskId,
-                projectId: first.projectId,
-                title: input.title,
-                description: input.description ?? '',
-                // What the person asked for, in their words: its thread opens with it.
-                ...(input.request === undefined || input.request.trim() === '' ? {} : { request: input.request.trim() }),
-                slug,
-                state: input.draft === true ? 'draft' : 'open',
-                ...(input.shelf === undefined ? {} : { shelf: input.shelf }),
-                ...(input.shelf === 'scratch' && input.artifact !== undefined
-                  ? { artifactChat: 1, artifactCanvasId: input.artifact.canvasId }
-                  : {}),
-                createdByActorId: envelope.actorId,
-                createdAt,
-              })}`
+              yield* newTask(
+                input.draft === true ? 'draft' : 'open',
+                {
+                  id: taskId,
+                  projectId: first.projectId,
+                  title: input.title,
+                  description: input.description ?? '',
+                  // What the person asked for, in their words: its thread opens with it.
+                  ...(input.request === undefined || input.request.trim() === '' ? {} : { request: input.request.trim() }),
+                  slug,
+                  ...(input.shelf === undefined ? {} : { shelf: input.shelf }),
+                  ...(input.shelf === 'scratch' && input.artifact !== undefined
+                    ? { artifactChat: 1, artifactCanvasId: input.artifact.canvasId }
+                    : {}),
+                  createdByActorId: envelope.actorId,
+                  createdAt,
+                },
+                'Projects.createTask',
+              )
               // The messages it was asked in, whose images and files it opens with, referred to where they are kept, whether or not they said anything.
               for (const [index, userInputId] of (input.requestInputs ?? []).entries())
                 yield* sql`INSERT INTO task_request_inputs ${sql.insert({ projectId: first.projectId, taskId, position: index + 1, userInputId })}`
@@ -1592,17 +1613,12 @@ export class Projects extends Context.Service<
               // Nothing it planned starts: each plan still proposed is declined, its countdown with it.
               const proposed = yield* sql<{ id: string }>`
                 SELECT id FROM task_plans WHERE project_id = ${project.id} AND state = 'proposed'`
-              for (const plan of proposed) {
-                const revision = yield* change('task_plans', plan.id, { state: 'declined', startsAt: null, decidedAt: at })
-                yield* fact({
-                  projectId: project.id,
-                  aggregateType: 'task_plan',
-                  aggregateId: plan.id,
-                  revision,
-                  type: 'task_plan.declined',
-                  actorId: instance.personId,
-                })
-              }
+              for (const plan of proposed)
+                yield* movePlanFrom(
+                  plan.id,
+                  { from: 'proposed', to: 'declined', set: { startsAt: null, decidedAt: at }, by: 'Projects.remove' },
+                  { projectId: project.id, type: 'task_plan.declined', actorId: instance.personId },
+                )
               // Its calls go: there is no one left to answer them.
               const calls = yield* sql<{ id: string }>`
                 SELECT id FROM attention_requests WHERE project_id = ${project.id} AND state = 'open'`

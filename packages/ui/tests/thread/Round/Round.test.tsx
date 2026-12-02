@@ -175,6 +175,13 @@ describe('Gallery', () => {
     expect(shotName('Z · The comparison page')).toBe('Z')
     expect(shotName('Before: the button')).toBeNull()
     expect(shotName('A merged task back at work')).toBeNull()
+    // The spaces after a name are the name's alone, however many and whatever follows them.
+    const spaces = ' '.repeat(50_000)
+    expect(shotName(`A1 ·${spaces}the panel\n`)).toBe('A1')
+    expect(shotName(`T1${spaces}\nToday`)).toBe('T1')
+    // A name with nothing after it, spaces or none, names nothing.
+    expect(shotName('A1:')).toBeNull()
+    expect(shotName(`A1:${spaces}\n`)).toBeNull()
   })
 
   it('groups pictures by their names, under what the first of a group says it is', async () => {

@@ -16,7 +16,8 @@ import { applyRules } from '../../../src/workflow/changes/rulesChange'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { usableModels } from '../../../src/agents/models/usableModels'
-import { repository, runtime, until } from '../../support/support'
+import { SignIns } from '../../../src/agents/accounts/signIns'
+import { late, repository, runtime, settle, until } from '../../support/support'
 
 /*
  * Each of an agent's accounts offers models of its own, as each plan its maker sells does: Codex's usual folder, signed in
@@ -198,6 +199,30 @@ describe('the models of an agent with several accounts', () => {
       assert.deepStrictEqual(ids(yield* codexOf), [SOL.id, LUNA.id])
     }).pipe(Effect.provide(runtime(':memory:', {}, { each })))
   })
+
+  it.live(
+    'are asked afresh by the time the runtime settles after a check finds the account signed in again, however late it is heard',
+    () => {
+      const each = accountsOffering()
+      const away: Array<string> = []
+      return Effect.gen(function* () {
+        const accounts = yield* Accounts
+        const signIns = yield* SignIns
+        const [main] = yield* accounts.of('codex')
+        assert.deepStrictEqual(ids(yield* codexOf), [LUNA.id, TERRA.id])
+        // Signed out, then in again as someone on another plan, as checks find it: the sign-in is heard, not asked for.
+        each['codex@usual'] = { models: [SOL, LUNA] }
+        away.push('codex')
+        yield* signIns.account(main!, true)
+        away.splice(0)
+        yield* settle()
+        yield* late()
+        yield* signIns.account(main!, true)
+        yield* settle()
+        assert.deepStrictEqual(ids(yield* codexOf), [SOL.id, LUNA.id])
+      }).pipe(Effect.scoped, Effect.provide(runtime(':memory:', {}, { each, signedOut: away })))
+    },
+  )
 
   it.live('are asked afresh as the sign-in is checked again, after it was opened in Terminal, where Althar can’t see it end', () => {
     const each = accountsOffering()

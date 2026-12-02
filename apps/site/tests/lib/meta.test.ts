@@ -28,8 +28,10 @@ describe('page meta', () => {
       '/docs',
       '/docs/agents',
       '/docs/coordinator',
+      '/docs/homes',
       '/docs/projects',
       '/docs/tasks',
+      '/docs/workers',
       '/enterprise',
       '/office-hours',
       '/pair',
@@ -134,10 +136,14 @@ describe('withMeta', () => {
 
   it('writes structured data as scripts that no string in it can close', () => {
     const out = withMeta(HTML, page, '', [{ '@type': 'Thing', name: '</script><b>' }])
-    const scripts = out.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g) ?? []
-    expect(scripts).toHaveLength(1)
+    const open = '<script type="application/ld+json">'
+    expect(out.split(open)).toHaveLength(2)
     expect(out).not.toContain('</script><b>')
-    expect(JSON.parse(scripts[0]!.replace(/^<script[^>]*>|<\/script>$/g, ''))).toEqual({ '@type': 'Thing', name: '</script><b>' })
+    // A browser ends the script at the first `</script` in any case, whatever follows it: that is where the data must end.
+    const start = out.indexOf(open) + open.length
+    const end = out.toLowerCase().indexOf('</script', start)
+    expect(out.slice(end, end + '</script>'.length)).toBe('</script>')
+    expect(JSON.parse(out.slice(start, end))).toEqual({ '@type': 'Thing', name: '</script><b>' })
   })
 
   it('escapes what goes into attributes and the title', () => {

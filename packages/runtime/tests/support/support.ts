@@ -656,6 +656,20 @@ export const tick = (name: string) => {
 }
 
 /**
+ * Until the test's scope closes, each round of the runtime's background work begins only some turns of the scheduler
+ * after it is asked for, as on a machine busy with other work. A loop that takes its wake through the registry
+ * (`loop.take`, `loop.listen`, `loop.stream`) holds it meanwhile, and `settle` waits for the round; one woken past it
+ * looks idle until then, so a test that settles reads before the round has run, every time rather than now and again.
+ */
+export const late = (turns = 12) => Effect.flatMap(Background, (background) => background.late(turns))
+
+/** How many rounds the runtime's background work of that name has been through, all of it alike. */
+export const roundsOf = (name: string) =>
+  Effect.flatMap(Background, (background) =>
+    Effect.map(background.running, (running) => running.reduce((sum, work) => (work.name === name ? sum + work.rounds : sum), 0)),
+  )
+
+/**
  * A turn's end no agent ran, as a session says one (sessions/turns/turns.ts): what follows from it owed in a transaction of its
  * own, then given as Live says the turn ended, in one step. A test settles for what follows.
  */

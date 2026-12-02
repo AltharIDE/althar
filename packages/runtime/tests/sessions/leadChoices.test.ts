@@ -1,7 +1,7 @@
 import { Ledger } from '@althar/persistence-sqlite'
 import { holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Option } from 'effect'
+import { Effect, Fiber, Option, Queue } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Sessions } from '../../src/sessions/sessions'
@@ -273,7 +273,7 @@ describe('pending lead choices on the client feed', () => {
       yield* until(sessions.running(lead.threadId), (running) => Option.exists(running, (one) => one.turnRunning))
       const before = yield* actual(lead.sessionId)
       const since = yield* cursor
-      const changed = yield* ledger.listen
+      const changed = Queue.take(yield* ledger.listen)
       const watching = yield* Effect.forkChild(changed)
       assert.strictEqual(yield* sessions.chooseLead({ threadId: lead.threadId, model: 'small' }), 'later')
       yield* Fiber.join(watching)

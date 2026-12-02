@@ -34,6 +34,7 @@ import { conventionsAt, ruleOf, titleFor } from '../../policy/conventions'
 import { type Committer, committerIdentity } from '../../kit/git/commitIdentity'
 import { withoutAgentCredit } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
+import { type Carried, saidOf } from '../../kit/errors/errorCodes'
 import {
   AttachRefused,
   BranchNotFound,
@@ -481,7 +482,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const changed = (yield* git(task.path, '-c', 'core.quotePath=false', 'diff', '--name-only', 'HEAD'))
         .split('\n')
         .filter((file) => file !== '')
-      if (changed.length > 0) return yield* new NoChangeToOpen({ taskId, why: 'uncommitted', detail: filesWord(changed) })
+      if (changed.length > 0) return yield* new NoChangeToOpen({ taskId, why: 'uncommitted', detail: filesWord(changed), files: changed })
       const fresh = yield* nextBranch(task, pushTarget)
       let base = task.baseCommit
       // Where the new branch starts, the commits after `head` cherry-picked onto it; null where it is the task's branch as it is.
@@ -521,7 +522,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           // A bounded Ship retains its recovery branch, including anything committed there while it switched.
           if (task.acceptedHead === undefined) yield* Effect.ignore(git(task.path, 'branch', '-D', fresh))
           return yield* new NoChangeToOpen(
-            conflicted === null ? { taskId, why: 'working' } : { taskId, why: 'conflicts', detail: filesWord(conflicted) },
+            conflicted === null
+              ? { taskId, why: 'working' }
+              : { taskId, why: 'conflicts', detail: filesWord(conflicted), files: conflicted },
           )
         }
       }
@@ -531,7 +534,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           : yield* pickOnto(task.path, carry, (as ??= yield* committerIn(task.path, { projectId, threadId: task.threadId })))
       if (carriedConflict !== null) {
         yield* restore
-        return yield* new NoChangeToOpen({ taskId, why: 'conflicts', detail: filesWord(carriedConflict) })
+        return yield* new NoChangeToOpen({ taskId, why: 'conflicts', detail: filesWord(carriedConflict), files: carriedConflict })
       }
       if (start === null && (yield* commitOf(task.path, `refs/heads/${task.branch}`)) !== source) {
         yield* restore
@@ -1145,13 +1148,15 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
   const attach = (input: AttachInput) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const refuse = (message: string) => new AttachRefused({ taskId: input.taskId, message })
+      const refuse = (refusal: Omit<Carried<'AttachRefused'>, '_tag'>) => {
+        const code: Carried<'AttachRefused'> = { _tag: 'AttachRefused', ...refusal }
+        return new AttachRefused({ taskId: input.taskId, code, message: saidOf(code) })
+      }
       const [task] = yield* sql<{ projectId: ProjectId; state: string; slug: string; threadId: string }>`
             SELECT k.project_id, k.state, k.slug, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             WHERE k.id = ${input.taskId}`
       if (task === undefined) return yield* new NotFound({ kind: 'task', id: input.taskId })
-      if (task.state !== 'open' && task.state !== 'draft')
-        return yield* refuse(`The task is ${task.state === 'done' ? 'done' : task.state}: only an open one follows a pull request.`)
+      if (task.state !== 'open' && task.state !== 'draft') return yield* refuse({ why: 'task_closed', state: task.state })
       const rows = yield* sql<{
         workspaceId: string
         path: string
@@ -1190,9 +1195,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const chosen = yield* Effect.gen(function* () {
         if (/^https?:\/\//i.test(asked)) {
           const resolved = yield* connections.resolve(asked)
-          if (resolved === null)
-            return yield* refuse('Althar isn’t connected to where that link points. Connect its host in Settings, then attach it.')
-          if (resolved.ref.kind !== 'change') return yield* refuse('That link isn’t to a pull request.')
+          if (resolved === null) return yield* refuse({ why: 'link_unconnected' })
+          if (resolved.ref.kind !== 'change') return yield* refuse({ why: 'not_a_pull_request' })
           const ref = resolved.ref
           // On the host the repository is on, not one of the same path on another host Althar is connected to.
           const place = repositories.find(
@@ -1200,19 +1204,14 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               one.found.connectionId === resolved.connectionId &&
               (same(one.found.path, ref.path) || (one.fork !== null && same(one.fork.upstream.path, ref.path))),
           )
-          if (place === undefined)
-            return yield* refuse(`That pull request is on ${ref.path.join('/')}, which isn’t one of the task’s repositories.`)
+          if (place === undefined) return yield* refuse({ why: 'other_repository', path: ref.path.join('/') })
           return { ...place, path: ref.path, number: ref.number }
         }
         const number = /^#?(\d+)$/.exec(asked)?.[1]
-        if (number === undefined) return yield* refuse('Give the pull request’s link, or its number: #123.')
+        if (number === undefined) return yield* refuse({ why: 'no_number' })
         const [only] = repositories
-        if (only === undefined)
-          return yield* refuse('The task’s repository isn’t on a code host Althar is connected to. Connect it in Settings.')
-        if (repositories.length > 1)
-          return yield* refuse(
-            `The task changes several repositories (${repositories.map((one) => one.row.name).join(', ')}): give the pull request’s link.`,
-          )
+        if (only === undefined) return yield* refuse({ why: 'repository_unconnected' })
+        if (repositories.length > 1) return yield* refuse({ why: 'several', repositories: repositories.map((one) => one.row.name) })
         // By its number, where the repository's pull requests open: the one a fork came from, where the project sends them there.
         const path =
           only.fork !== null && (only.row.changeTarget === 'upstream' || only.row.changeTarget === 'upstream_branch')
@@ -1224,17 +1223,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       let row = chosen.row
       const { host } = found
       const said = (error: ConnectorFailed) =>
-        refuse(
-          error.reason === 'not_found'
-            ? 'That pull request isn’t there, or Althar’s sign-in can’t see it.'
-            : `The host said: ${error.message}`,
-        )
+        refuse(error.reason === 'not_found' ? { why: 'not_there' } : { why: 'host_said', said: error.message })
       const fromHost = <A>(effect: Effect.Effect<A, ConnectorFailed>) => Effect.mapError(effect, said)
       const repository = yield* fromHost(host.repository(chosen.path))
       const pull = yield* fromHost(host.change(repository, chosen.number))
       const path = repository.path
       const name = `${host.words.short} ${host.words.prefix}${pull.number}`
-      if (pull.state !== 'open') return yield* refuse(`${name} is ${pull.state}: only an open one can be attached.`)
+      if (pull.state !== 'open') return yield* refuse({ why: 'closed', name, state: pull.state })
       // One whose branch is a change's own is that change's: recorded on it, in place of any open one it had, and the task
       // follows the rest as before (a task is a conversation plus parts).
       row = rows.find((one) => one.bindingId === row.bindingId && one.branch === pull.source && existsSync(one.path)) ?? row
@@ -1243,31 +1238,24 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       // Where the host doesn't say which repository it is on, a branch of the same name here may be another's: none is pushed to.
       const pushes = fork?.fork.path ?? found.path
       const headOn = pull.headRepository
-      if (headOn === undefined)
-        return yield* refuse(`The host doesn’t say where ${name}’s branch is, so Althar can’t tell it’s one this task pushes to.`)
-      if (headOn !== null && headOn.length === 0) return yield* refuse(`${name}’s branch was on a fork that is gone.`)
+      if (headOn === undefined) return yield* refuse({ why: 'unplaced', name })
+      if (headOn !== null && headOn.length === 0) return yield* refuse({ why: 'fork_gone', name })
       const headPath = headOn ?? path
       const upstreamBranches = fork !== null && row.changeTarget === 'upstream_branch' && same(headPath, fork.upstream.path)
       const outside = !same(headPath, pushes) && !(upstreamBranches && repository.canPush)
       const maintainerEdit = outside && !same(headPath, path)
       if (maintainerEdit) {
-        if (pull.maintainerEdits !== true)
-          return yield* refuse(
-            `${name} is from ${headPath.join('/')} and maintainer edits are disabled. Ask the author to allow maintainer edits, then attach it.`,
-          )
-        if (!repository.canPush)
-          return yield* refuse(`Your account can’t push to ${path.join('/')}. Sign in with an account that can edit ${name}’s branch.`)
+        if (pull.maintainerEdits !== true) return yield* refuse({ why: 'edits_disabled', name, path: headPath.join('/') })
+        if (!repository.canPush) return yield* refuse({ why: 'cant_push', name, path: path.join('/') })
       } else if (outside) {
-        return yield* refuse(
-          `${name}’s branch, ${pull.source}, is on ${headPath.join('/')}, which this task doesn’t push to: it pushes to ${pushes.join('/')}.`,
-        )
+        return yield* refuse({ why: 'elsewhere', name, branch: pull.source, path: headPath.join('/'), pushes: pushes.join('/') })
       }
       const own = same(headPath, pushes) ? pushes : headPath
       const [other] = yield* sql<{ slug: string }>`
             SELECT k.slug FROM external_links x JOIN tasks k ON k.id = x.task_id
             WHERE x.project_id = ${task.projectId} AND x.kind = 'change' AND x.url = ${pull.url} AND x.listening = 1
               AND x.task_id <> ${input.taskId} AND k.state IN ('open', 'draft') LIMIT 1`
-      if (other !== undefined) return yield* refuse(`Task ${other.slug} follows ${name} already. Abandon it first, or leave ${name} to it.`)
+      if (other !== undefined) return yield* refuse({ why: 'followed', name, task: other.slug })
       // One another open task's work still goes to, listened to or not: its pushes would land on the same branch. One it
       // was attached to goes there only while it last saw it open; closed since, it publishes elsewhere, reopened or not.
       const [sending] = yield* sql<{ slug: string }>`
@@ -1278,8 +1266,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               AND NOT EXISTS (SELECT 1 FROM external_links x WHERE x.task_id = w.task_id AND x.kind = 'change' AND x.url = c.pull_request_url
                 AND json_extract(x.snapshot, '$.attached') = 1 AND x.state <> 'open')
             LIMIT 1`
-      if (sending !== undefined)
-        return yield* refuse(`Task ${sending.slug}’s work goes to ${name}. Abandon it first, or leave ${name} to it.`)
+      if (sending !== undefined) return yield* refuse({ why: 'sent_to', name, task: sending.slug })
       const pushTarget = yield* fromHost(host.pushTarget(same(own, path) ? repository : yield* fromHost(host.repository(own))))
       // Its head as its branch has it now, fetched here: what the task's branch must be on for its pushes to add to it.
       const ref = `refs/althar/pull-request/${pull.source}`
@@ -1288,14 +1275,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             Effect.orElseSucceed(() => null),
           )
         : fetchInto(row.path, pushTarget, pull.source, ref)
-      if (tip === null) return yield* refuse(`Althar couldn’t fetch ${name}’s branch, ${pull.source}, from ${own.join('/')}.`)
+      if (tip === null) return yield* refuse({ why: 'unfetched', name, branch: pull.source, path: own.join('/') })
       let base = row.baseCommit
       let started = false
       // A worktree with no branch yet gets the task's; one of that name left from before isn't taken over, nor moved.
       const leftover =
         row.branched === 0 && (yield* gitOutcome(row.path, 'rev-parse', '--verify', '--quiet', `refs/heads/${row.branch}`)).code === 0
-      const refuseLeftover = () =>
-        refuse(`A branch called ${row.branch} is in its repository already, from before. Delete or rename it, then attach ${name}.`)
+      const refuseLeftover = () => refuse({ why: 'branch_taken', name, branch: row.branch })
       if (!(yield* onHead(row.path, tip))) {
         // The task's own commits, not in the head: after where it started, merges left out.
         const mine = (yield* git(
@@ -1311,13 +1297,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           .filter((line) => line !== '')
         if (input.start !== true) return { kind: 'start', name, source: pull.source, head: tip, own: mine.length } satisfies Attached
         if (leftover) return yield* refuseLeftover()
-        if (Option.isSome(yield* sessions.running(task.threadId)))
-          return yield* refuse(`Its lead is at work in its worktree. Stop it, or wait for its turn to end, then attach ${name}.`)
+        if (Option.isSome(yield* sessions.running(task.threadId))) return yield* refuse({ why: 'lead_working', name })
         const left = yield* uncommittedFiles(row.path)
-        if (left.length > 0)
-          return yield* refuse(
-            `What isn’t committed in its worktree would be lost: ${filesWord(left)}. Commit it or drop it, then attach ${name}.`,
-          )
+        if (left.length > 0) return yield* refuse({ why: 'uncommitted', name, files: left })
         const before = yield* commitOf(row.path, 'HEAD')
         // Kept, so what it was on is never lost.
         yield* git(row.path, 'update-ref', `refs/althar/before-attach/${row.branch}`, before)
@@ -1329,9 +1311,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             yield* git(row.path, 'checkout', '-q', '--detach', before)
             yield* git(row.path, 'branch', '-q', '-D', row.branch)
           }
-          return yield* refuse(
-            `The task’s own commits conflict with ${name}’s head in ${filesWord(conflicted)}, so its branch stays as it was.`,
-          )
+          return yield* refuse({ why: 'conflicts', name, files: conflicted })
         }
         // Where its change starts: where what it started from meets the head.
         const met = yield* gitOutcome(row.path, 'merge-base', base ?? tip, tip)

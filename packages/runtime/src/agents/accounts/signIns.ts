@@ -1,12 +1,13 @@
 import { afterOpen } from '../../kit/background/startup'
 import { adapterNode, planPairOf, type SignInCheck, signInCheck, type SignInStatus } from '@althar/provider-adapters'
-import { Clock, Context, Duration, Effect, Layer, PubSub, Semaphore, Stream } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, type Queue, type Scope, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type Account, Accounts } from './accounts'
 import { type AgentEntry, Agents } from '../../store/instance/config'
 import { Copilot } from './copilot'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
+import { listeners } from '../../kit/background/listeners'
 
 /*
  * Whether each account is signed in, and how that is paid for, from its
@@ -83,8 +84,11 @@ export class SignIns extends Context.Service<
       | ReadonlyArray<{ readonly id: string; readonly name: string; readonly refusedAt: string | null; readonly pays?: 'plan' | 'key' }>
       | undefined
     >
-    /** Each agent as it is found signed in, or signed in, from now on. */
-    readonly signedIn: Stream.Stream<SignedIn>
+    /**
+     * Each agent as it is found signed in, or signed in, from the moment this returns until the scope closes, in a queue of
+     * the listener's own, offered as it is said: a loop takes it through the registry (`loop.stream`).
+     */
+    readonly signedIn: Effect.Effect<Queue.Dequeue<SignedIn>, never, Scope.Scope>
   }
 >()('@althar/runtime/SignIns') {
   static readonly layer: Layer.Layer<SignIns, never, Agents | Accounts | SqlClient.SqlClient | Copilot> = Layer.effect(
@@ -99,7 +103,7 @@ export class SignIns extends Context.Service<
       const probes = Semaphore.makeUnsafe(2)
       /* Agents found signed in this launch, and what is said as they are. */
       const found = new Set<string>()
-      const arrived = yield* PubSub.unbounded<SignedIn>()
+      const arrived = listeners<SignedIn>()
       /** Paid by a plan where its status can't say, its plan is told by its sign-in, and a usage read found it and read the plan. */
       const paid = (of: Account, check: SignInCheck) =>
         Effect.gen(function* () {
@@ -129,7 +133,7 @@ export class SignIns extends Context.Service<
           if (checked.status === 'signed_in') {
             const how: SignedIn['how'] | null = before === 'signed_out' ? 'signed_in' : found.has(of.agentId) ? null : 'found'
             found.add(of.agentId)
-            if (how !== null) yield* PubSub.publish(arrived, { agentId: of.agentId, accountId: of.id, how })
+            if (how !== null) yield* arrived.tell({ agentId: of.agentId, accountId: of.id, how })
           }
           return yield* paid(of, checked)
         })
@@ -225,7 +229,7 @@ export class SignIns extends Context.Service<
           }),
         forget: (agentId) => Effect.sync(() => void checking.delete(agentId)),
         providers,
-        signedIn: Stream.fromPubSub(arrived),
+        signedIn: arrived.listen,
       })
     }),
   )

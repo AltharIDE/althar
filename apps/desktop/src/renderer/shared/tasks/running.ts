@@ -11,11 +11,16 @@ import { ago, running } from '../words/time'
  * itself (ADR-022, ADR-023).
  */
 
-/** A run on a worker answers through the home, at an address of Althar's own that says nothing: its link says this. */
+/** A run on a worker from an older home, which doesn't say where it answers there: its link says this. */
 export const PREVIEW = 'preview'
 
-/** Where one answers, as the pill says it: the address without its scheme or a bare trailing slash; or its preview, on a worker. */
-export const addressOf = (url: string) => (workerPreviewTarget(url) === null ? url.replace(/^https?:\/\//, '').replace(/\/$/, '') : PREVIEW)
+/**
+ * Where one answers, as the pill says it: the address without its scheme or a bare trailing slash. A run on a worker
+ * answers at an address of Althar's own that says nothing, so it says where it answers there: its port by the worker's
+ * name, `hermes-box:5173`.
+ */
+export const addressOf = (url: string, shown?: string) =>
+  workerPreviewTarget(url) === null ? url.replace(/^https?:\/\//, '').replace(/\/$/, '') : (shown ?? PREVIEW)
 
 /** Where a run on one of the home's workers runs, by the worker's name. */
 export const onOf = (workerId: string | undefined) => (workerId === undefined ? {} : { on: workerNameOf(workerId) })
@@ -23,7 +28,12 @@ export const onOf = (workerId: string | undefined) => (workerId === undefined ? 
 /** What runs, each with how long it has run, or when it ended by itself and how; with `where`, where each runs. */
 export const runningOf = (
   background: ReadonlyArray<
-    BackgroundCommand & { readonly where?: string; readonly branch?: string | null | undefined; readonly workerId?: string | undefined }
+    BackgroundCommand & {
+      readonly where?: string
+      readonly branch?: string | null | undefined
+      readonly workerId?: string | undefined
+      readonly shown?: string | undefined
+    }
   >,
   now: string,
   { where = false }: { readonly where?: boolean } = {},
@@ -36,7 +46,7 @@ export const runningOf = (
     ...(where && command.where !== undefined ? { where: command.where } : {}),
     // A branch's run names it on the pill, alone or among others.
     ...(command.branch == null ? {} : { branch: command.branch }),
-    ...(command.url === null ? {} : { url: addressOf(command.url) }),
+    ...(command.url === null ? {} : { url: addressOf(command.url, command.shown) }),
     ...onOf(command.workerId),
     ...(command.ended === null
       ? { since: running(command.startedAt, now) }
@@ -55,7 +65,7 @@ export const runCardOf = (
   ...(run.taskId !== null && run.taskId === threadTask ? { ownThread: true } : {}),
   ...(run.name == null || run.name === run.command ? {} : { name: run.name }),
   command: run.command,
-  ...(run.url === null ? {} : { url: addressOf(run.url) }),
+  ...(run.url === null ? {} : { url: addressOf(run.url, run.shown) }),
   ...(run.ended === null
     ? {}
     : { ended: { code: run.ended.code, stopped: run.ended.stopped, ...(run.ended.last === null ? {} : { last: run.ended.last }) } }),

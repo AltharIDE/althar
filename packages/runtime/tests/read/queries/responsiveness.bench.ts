@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 
 import { Ledger } from '@althar/persistence-sqlite'
 import { measure } from '@althar/testing/performance'
-import { Effect, Layer, ManagedRuntime } from 'effect'
+import { Effect, Layer, ManagedRuntime, Queue } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { afterAll, beforeAll, test } from 'vitest'
 
@@ -134,7 +134,7 @@ const cardAgain = () =>
     Effect.scoped(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const grown = yield* (yield* Ledger).listen
+        const grown = Queue.take(yield* (yield* Ledger).listen)
         const [{ cursor } = { cursor: 0 }] = yield* sql<{ cursor: number }>`SELECT coalesce(max(cursor), 0) AS cursor FROM change_log`
         const taskId = open?.taskId ?? ''
         const title = `Retry the payment call, ${(renames += 1)}`

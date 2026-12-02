@@ -1,14 +1,5 @@
-import {
-  ApiError,
-  automaticWorker,
-  automaticWorkerUnavailable,
-  workerModelUnfit,
-  workerModelWords,
-  workerName,
-  workerPlanProblem,
-  workerProblem,
-} from '@althar/contracts'
-import { type ActorId, Ids, newId, type ProjectId, type WorksIn } from '@althar/domain'
+import { ApiError, automaticWorker, workerModelUnfit, workerName, workerPlanUnfit } from '@althar/contracts'
+import { type ActorId, Ids, newId, type PlanState, type ProjectId, type WorksIn } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, Duration, Effect, Layer, Queue } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -21,6 +12,7 @@ import type { Accounts } from '../../agents/accounts/accounts'
 import { Busy } from '../busy/busy'
 import { type Agents, RuntimeConfig } from '../../store/instance/config'
 import { withLoads } from '../../workspace/workers/homeWorkers'
+import { placementRefused, planRefusal, workerRefusalOf, type Placement } from '../../workspace/workers/taskPlaces'
 import type { Installs } from '../../agents/installs/installs'
 import type { Limits } from '../../agents/accounts/limits'
 import type { ModelFacts } from '../../agents/models/modelFacts'
@@ -35,6 +27,7 @@ import { Instance } from '../../store/instance/instance'
 import { offerPreset, planFromPreset, presetsIn, reviewerOfPreset } from '../../agents/models/presets'
 import { shelve } from '../../workspace/tasks/scratch'
 import { change, fact, timestamp } from '../../store/records/records'
+import { movePlanFrom, proposePlan } from '../../store/records/planStates'
 import { setToward } from '../../workspace/projects/towards'
 import { Runs } from '../runs/runs'
 import type { PlanStep, TaskEnd, TaskEnding } from '../../store/plans/parameters'
@@ -195,7 +188,7 @@ export class Plans extends Context.Service<
           const [plan] = yield* sql<{
             projectId: ProjectId
             taskId: string
-            state: string
+            state: PlanState
             parameters: string
             startsAt: string | null
             revision: number
@@ -210,12 +203,14 @@ export class Plans extends Context.Service<
       /**
        * Changes a plan if it still stands as `when` needs, checked and changed
        * in one transaction, so a start and a hold, or two starts, can't both
-       * happen. Then tells its card and wakes the countdown. Whether it changed.
+       * happen: its state, where `set` moves it, from where it was read
+       * (`movePlanFrom`). Then tells its card and wakes the countdown. Whether
+       * it changed.
        */
       const transition = (
         planId: string,
         when: (plan: PlanRow) => boolean,
-        set: (plan: PlanRow) => Readonly<Record<string, unknown>>,
+        set: (plan: PlanRow) => Readonly<Record<string, unknown>> & { readonly state?: PlanState },
         type: string,
         actorId: ActorId,
         before?: (plan: PlanRow) => Effect.Effect<Readonly<Record<string, unknown>>, unknown, SqlClient.SqlClient>,
@@ -227,8 +222,13 @@ export class Plans extends Context.Service<
               const plan = yield* load(planId)
               if (!when(plan)) return undefined
               const placement = before === undefined ? {} : yield* before(plan)
-              const revision = yield* change('task_plans', planId, { ...set(plan), ...placement })
-              yield* fact({ projectId: plan.projectId, aggregateType: 'task_plan', aggregateId: planId, revision, type, actorId })
+              const { state, ...rest } = { ...set(plan), ...placement }
+              const said = { projectId: plan.projectId, type, actorId }
+              if (state === undefined) {
+                const revision = yield* change('task_plans', planId, rest)
+                yield* fact({ ...said, aggregateType: 'task_plan', aggregateId: planId, revision })
+              } else if ((yield* movePlanFrom(planId, { from: plan.state, to: state, set: rest, by: `Plans.${type}` }, said)) === undefined)
+                return undefined
               return plan
             }),
           )
@@ -278,7 +278,11 @@ export class Plans extends Context.Service<
             yield* sql.withTransaction(
               Effect.gen(function* () {
                 // A task has one plan waiting: a new proposal replaces the one before.
-                const earlier = yield* sql<{ id: string; startsAt: string | null; runsOn: string | null }>`
+                const earlier = yield* sql<{
+                  id: string
+                  startsAt: string | null
+                  runsOn: string | null
+                }>`
                   SELECT id, starts_at, json_extract(parameters, '$.runsOn') AS runs_on FROM task_plans
                   WHERE task_id = ${input.taskId} AND state = 'proposed'`
                 // Where it runs: as asked now, else where the plan it replaces was placed.
@@ -287,60 +291,67 @@ export class Plans extends Context.Service<
                 // A plan the person held stays held when it is re-planned, unless this one is to start at once or says how soon.
                 const keepsHold = input.held === undefined && input.startsIn === undefined && earlier.some((plan) => plan.startsAt === null)
                 startsAt = input.held === true || keepsHold ? null : countdownEnds
-                for (const plan of earlier) {
-                  const revision = yield* change('task_plans', plan.id, { state: 'replaced', decidedAt: at })
-                  yield* fact({
+                for (const plan of earlier)
+                  yield* movePlanFrom(
+                    plan.id,
+                    {
+                      from: 'proposed',
+                      to: 'replaced',
+                      set: { decidedAt: at },
+                      by: 'Plans.propose',
+                    },
+                    {
+                      projectId: input.projectId,
+                      type: 'task_plan.replaced',
+                      actorId: input.actorId,
+                    },
+                  )
+                yield* proposePlan(
+                  {
+                    id: planId,
                     projectId: input.projectId,
-                    aggregateType: 'task_plan',
-                    aggregateId: plan.id,
-                    revision,
-                    type: 'task_plan.replaced',
+                    taskId: input.taskId,
+                    workflowVersionId,
+                    parameters: JSON.stringify({
+                      steps:
+                        input.reviewAfterMerge === true
+                          ? input.steps.map((step) => (step.key === 'review' ? { ...step, skipped: true } : step))
+                          : input.steps,
+                      reason: input.reason,
+                      // Kept on this Mac is `here`, as a quick task's is: nothing goes up until the person ships it.
+                      end: input.end === 'here' ? null : (input.end ?? null),
+                      ...(input.endChosen === true ? { endChosen: true } : {}),
+                      ...(input.here === true || input.end === 'here' ? { here: true } : {}),
+                      ...(input.homeOnly === undefined ? {} : { homeOnly: input.homeOnly }),
+                      ...(input.aside === true ? { aside: true } : {}),
+                      ...(input.reads === true ? { reads: true } : {}),
+                      ...(input.reviewAfterMerge === true ? { reviewAfterMerge: true } : {}),
+                      ...(input.smallChange !== undefined
+                        ? { smallChange: input.smallChange }
+                        : input.reviewAfterMerge === true
+                          ? { smallChange: false }
+                          : {}),
+                      ...(input.worksIn === undefined ? {} : { worksIn: input.worksIn }),
+                      ...(input.worksInWhy == null || input.worksInWhy.trim() === '' ? {} : { worksInWhy: input.worksInWhy.trim() }),
+                      ...(input.proposal === undefined ? {} : { proposal: input.proposal }),
+                      ...(runsOn === null ? {} : { runsOn }),
+                    }),
+                    proposedByActorId: input.actorId,
+                    proposedAt: at,
+                    startsAt,
+                  },
+                  {
+                    projectId: input.projectId,
+                    type: 'task_plan.proposed',
+                    payload: {
+                      steps: input.steps,
+                      reason: input.reason,
+                      end: input.end === 'here' ? null : (input.end ?? null),
+                      startsAt,
+                    },
                     actorId: input.actorId,
-                  })
-                }
-                yield* sql`INSERT INTO task_plans ${sql.insert({
-                  id: planId,
-                  projectId: input.projectId,
-                  taskId: input.taskId,
-                  workflowVersionId,
-                  parameters: JSON.stringify({
-                    steps:
-                      input.reviewAfterMerge === true
-                        ? input.steps.map((step) => (step.key === 'review' ? { ...step, skipped: true } : step))
-                        : input.steps,
-                    reason: input.reason,
-                    // Kept on this Mac is `here`, as a quick task's is: nothing goes up until the person ships it.
-                    end: input.end === 'here' ? null : (input.end ?? null),
-                    ...(input.endChosen === true ? { endChosen: true } : {}),
-                    ...(input.here === true || input.end === 'here' ? { here: true } : {}),
-                    ...(input.homeOnly === undefined ? {} : { homeOnly: input.homeOnly }),
-                    ...(input.aside === true ? { aside: true } : {}),
-                    ...(input.reads === true ? { reads: true } : {}),
-                    ...(input.reviewAfterMerge === true ? { reviewAfterMerge: true } : {}),
-                    ...(input.smallChange !== undefined
-                      ? { smallChange: input.smallChange }
-                      : input.reviewAfterMerge === true
-                        ? { smallChange: false }
-                        : {}),
-                    ...(input.worksIn === undefined ? {} : { worksIn: input.worksIn }),
-                    ...(input.worksInWhy == null || input.worksInWhy.trim() === '' ? {} : { worksInWhy: input.worksInWhy.trim() }),
-                    ...(input.proposal === undefined ? {} : { proposal: input.proposal }),
-                    ...(runsOn === null ? {} : { runsOn }),
-                  }),
-                  proposedByActorId: input.actorId,
-                  state: 'proposed',
-                  proposedAt: at,
-                  startsAt,
-                })}`
-                yield* fact({
-                  projectId: input.projectId,
-                  aggregateType: 'task_plan',
-                  aggregateId: planId,
-                  revision: 1,
-                  type: 'task_plan.proposed',
-                  payload: { steps: input.steps, reason: input.reason, end: input.end === 'here' ? null : (input.end ?? null), startsAt },
-                  actorId: input.actorId,
-                })
+                  },
+                )
               }),
             )
             if (input.aside !== true) yield* postCard(input.projectId, input.taskId)
@@ -364,17 +375,17 @@ export class Plans extends Context.Service<
                 WHERE p.state = 'accepted' AND (${planId} IS NULL OR p.id = ${planId})
                   AND coalesce(json_extract(p.parameters, '$.reads'), 0) = 0
                   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.plan_id = p.id)`
-              for (const plan of plans) {
-                const revision = yield* change('task_plans', plan.id, { state: 'proposed', startsAt: null, decidedAt: null })
-                yield* fact({
-                  projectId: plan.projectId,
-                  aggregateType: 'task_plan',
-                  aggregateId: plan.id,
-                  revision,
-                  type: 'task_plan.held',
-                  actorId: instance.systemId,
-                })
-              }
+              for (const plan of plans)
+                yield* movePlanFrom(
+                  plan.id,
+                  {
+                    from: 'accepted',
+                    to: 'proposed',
+                    set: { startsAt: null, decidedAt: null },
+                    by: 'Plans.holdUnstarted',
+                  },
+                  { projectId: plan.projectId, type: 'task_plan.held', actorId: instance.systemId },
+                )
               return plans
             }),
           )
@@ -407,18 +418,23 @@ export class Plans extends Context.Service<
             workerId === 'auto'
               ? automaticWorker(available, parameters.steps, requirements.repositoryCount)
               : available.find((one) => one.workerId === workerId)
-          const message =
-            workerPlanProblem(requirements, parameters.worksIn, parameters.steps) ??
-            (workerId === 'auto' && worker === undefined
-              ? automaticWorkerUnavailable
-              : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
-                workerProblem(worker, parameters.steps, requirements.repositoryCount, workerId !== 'auto'))
-          if (worker === undefined || message !== undefined)
-            return yield* new ApiError({ reason: 'Invalid', message: message ?? automaticWorkerUnavailable })
+          const unfit = workerPlanUnfit(requirements, parameters.worksIn, parameters.steps)
+          const refusal: Placement | undefined =
+            unfit !== undefined
+              ? planRefusal(unfit)
+              : workerId === 'auto' && worker === undefined
+                ? { why: 'none_free' }
+                : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
+                  workerRefusalOf(worker, parameters.steps, requirements.repositoryCount, workerId !== 'auto')
+          if (worker === undefined || refusal !== undefined) return yield* placementRefused(refusal ?? { why: 'none_free' })
           // Its agent there doesn't offer the lead's model: the person picks one it does.
           const model = workerModelUnfit(worker, parameters.steps)
           if (model !== undefined)
-            return yield* new ApiError({ reason: 'Invalid', message: workerModelWords(workerName(worker), model.model) })
+            return yield* placementRefused({
+              why: 'model',
+              name: workerName(worker),
+              model: model.model,
+            })
           return { parameters: JSON.stringify({ ...parameters, workerId: worker.workerId }) }
         })
 
@@ -485,8 +501,7 @@ export class Plans extends Context.Service<
                 ),
               )
             : accepting
-          if (!accepted && workerId != null)
-            return yield* new ApiError({ reason: 'Invalid', message: 'This task has started already, so where it runs can’t change now.' })
+          if (!accepted && workerId != null) return yield* placementRefused({ why: 'started' })
           const plan = yield* load(planId)
           const parameters = parametersOf(plan)
           // Parts the person set up themselves, alike a few times: its card offers them as a preset, once (a task is a conversation plus parts).
@@ -532,15 +547,16 @@ export class Plans extends Context.Service<
             Effect.gen(function* () {
               const plan = yield* load(planId)
               if (plan.state !== 'accepted' || !(yield* runs.unstart(plan.taskId, actorId))) return undefined
-              const revision = yield* change('task_plans', planId, { state: 'proposed', startsAt: null, decidedAt: null })
-              yield* fact({
-                projectId: plan.projectId,
-                aggregateType: 'task_plan',
-                aggregateId: planId,
-                revision,
-                type: 'task_plan.held',
-                actorId,
-              })
+              yield* movePlanFrom(
+                planId,
+                {
+                  from: 'accepted',
+                  to: 'proposed',
+                  set: { startsAt: null, decidedAt: null },
+                  by: 'Plans.hold',
+                },
+                { projectId: plan.projectId, type: 'task_plan.held', actorId },
+              )
               return plan
             }),
           )
@@ -575,8 +591,7 @@ export class Plans extends Context.Service<
           // A choice made before the one it has, reaching it after: the later one stands.
           if (!placed && (yield* load(planId)).state === 'proposed') return false
           if (!placed && runsOn !== null && (yield* moveOut(planId, runsOn, actorId, chosenAt, lead)) !== 'begun') return false
-          if (!placed)
-            return yield* new ApiError({ reason: 'Invalid', message: 'This task has started already, so where it runs can’t change now.' })
+          if (!placed) return yield* placementRefused({ why: 'started' })
           return yield* holdIfUnfit(planId, actorId)
         })
 
@@ -648,7 +663,7 @@ export class Plans extends Context.Service<
       // is due again once it has waited, and the others start in their time meanwhile. One that waits for a task still open
       // is looked at again when its time comes, and once its time came, whenever the record changes (a merge, a wait taken
       // off), as nothing else says so.
-      const grown = yield* ledger.listen
+      const grown = Queue.take(yield* ledger.listen)
       const countdown = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         for (;;) {
@@ -660,7 +675,10 @@ export class Plans extends Context.Service<
           const waiting = blocked.some((at) => at <= now)
           const [next] = counting
             .filter((plan) => plan.blocked !== 1)
-            .map((plan) => ({ id: plan.id, at: Math.max(Date.parse(plan.startsAt), tries.until(plan.id)) }))
+            .map((plan) => ({
+              id: plan.id,
+              at: Math.max(Date.parse(plan.startsAt), tries.until(plan.id)),
+            }))
             .toSorted((a, b) => a.at - b.at)
           if (next !== undefined && next.at <= now) {
             yield* tries.attempt(next.id, 'Plans.start', start(next.id, instance.systemId, true))
@@ -758,15 +776,18 @@ export class Plans extends Context.Service<
               const before = parametersOf(plan)
               // A review of someone's pull request is its own: a plan of work doesn't become one, nor one of those work.
               if ((preset.parts.reviews === true) !== (before.reads === true))
-                return yield* new ChangeRefused({
-                  message: before.reads === true ? 'A review stays a review.' : 'Review a PR starts from a pull request.',
+                return yield* ChangeRefused.of({
+                  _tag: 'ChangeRefused',
+                  why: before.reads === true ? 'review_stays' : 'review_from_pull_request',
                 })
               // The models as the agents list them, for a lead and a reviewer the preset names, and a reviewer it lacks.
               const models = presetModels(yield* usableModels(plan.projectId).pipe(Effect.orElseSucceed(() => [])))
               // Its review is what the preset promises: with no model but the lead's own to give it, nothing changes.
               if (preset.parts.checked !== 'none' && reviewerOfPreset(before, preset.parts, models) === null)
-                return yield* new ChangeRefused({
-                  message: `${preset.name} is reviewed, and no model apart from its lead's can be used to review it right now.`,
+                return yield* ChangeRefused.of({
+                  _tag: 'ChangeRefused',
+                  why: 'no_reviewer_model',
+                  name: preset.name,
                 })
               const steps = planFromPreset(before, preset.parts, models).steps
               if (before.reads === true) for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
@@ -787,7 +808,9 @@ export class Plans extends Context.Service<
               yield* shelve(plan.taskId, preset.parts.shelf === 'scratch' ? 'scratch' : null, actorId)
               const brief = preset.parts.brief.trim()
               if (brief !== '') {
-                const [task] = yield* sql<{ description: string }>`SELECT description FROM tasks WHERE id = ${plan.taskId}`
+                const [task] = yield* sql<{
+                  description: string
+                }>`SELECT description FROM tasks WHERE id = ${plan.taskId}`
                 if (task !== undefined && !task.description.includes(brief))
                   yield* sql.withTransaction(
                     Effect.gen(function* () {

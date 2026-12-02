@@ -185,9 +185,19 @@ export const looksLikeJira = (link: string): boolean => {
   return key !== undefined && /^[A-Z][A-Z0-9_]*-\d+$/i.test(key)
 }
 
+/** What ends a sentence around a link rather than the link. */
+const TRAILING = new Set(['.', ',', ';', ':', '!', '?', ')', ']'])
+
+/** A link without the punctuation after it, counted back from its end: a pattern for it would go over a long run again from each mark. */
+const withoutTrailing = (link: string) => {
+  let end = link.length
+  while (end > 0 && TRAILING.has(link.charAt(end - 1))) end -= 1
+  return link.slice(0, end)
+}
+
 /** Every http(s) link in a piece of text, in order, once each, without trailing punctuation. */
 export const linksIn = (text: string): ReadonlyArray<string> => [
-  ...new Set([...text.matchAll(/https?:\/\/[^\s<>()"'`]+/g)].map((match) => match[0].replace(/[.,;:!?)\]]+$/, ''))),
+  ...new Set([...text.matchAll(/https?:\/\/[^\s<>()"'`]+/g)].map((match) => withoutTrailing(match[0]))),
 ]
 
 /**

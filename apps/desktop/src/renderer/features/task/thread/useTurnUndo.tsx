@@ -1,4 +1,4 @@
-import { ApiError } from '@althar/contracts'
+import { ApiError, refusedAs } from '@althar/contracts'
 import { UndoTurnDialog } from '@althar/ui/thread'
 import { Option, Schema } from 'effect'
 import { useState, type ReactNode } from 'react'
@@ -63,11 +63,18 @@ export function useTurnUndo(
       select(null)
       setRestored(true)
     } catch (failure) {
-      const refused = failure instanceof ApiError && failure.reason === 'UndoRefused' ? failure : null
+      const refused = failure instanceof ApiError && refusedAs(failure, 'UndoRefused') ? failure : null
+      // Files changed since, or staged, which the window offers to keep or unstage: by its code's why, or, from a home
+      // before codes, the why it sent.
+      const kind = refusedAs(refused, 'UndoRefused', 'edited', 'edited_between')
+        ? 'edited'
+        : refusedAs(refused, 'UndoRefused', 'staged')
+          ? 'staged'
+          : undefined
       setError({
         message: messageOf(failure),
         files: Option.getOrElse(fileNames(refused?.detail), () => []),
-        ...(refused?.why === 'edited' || refused?.why === 'staged' ? { kind: refused.why } : {}),
+        ...(kind === undefined ? {} : { kind }),
       })
     } finally {
       setBusy(false)
