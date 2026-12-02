@@ -1,8 +1,8 @@
-import { accessSync, constants, existsSync, mkdirSync, symlinkSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
 import { budget } from '@althar/testing/budget'
-import { _electron as electron, type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
+import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
 
 /* What the end-to-end tests share: the app launched on a profile of its own, with the fake agents, and the person's ways in. */
 
@@ -118,6 +118,35 @@ const DESKTOP_NAMES = [
   'NIRI_SOCKET',
 ]
 
+/**
+ * The moves the app's runtime refused as its lifecycles don't draw them (the runtime's records.ts, `move`), each a line
+ * of the file its launch names, taken so each is said once, however often the app is launched on `home`.
+ */
+const refusedIn = (file: string): ReadonlyArray<string> => {
+  if (!existsSync(file)) return []
+  const said = readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '')
+  rmSync(file, { force: true })
+  return said
+}
+
+/**
+ * Fails the spec that made a move its lifecycle doesn't draw, as the unit tests' setup does: once the app has closed,
+ * however it closed, softly, so what else failed is said too. Outside a spec, as Playwright closes an app it left
+ * open, there is none to fail.
+ */
+const failRefused = (file: string) => {
+  const refused = refusedIn(file)
+  if (refused.length === 0) return
+  try {
+    test.info()
+  } catch {
+    return
+  }
+  expect.soft(refused, 'Moves the app’s runtime refused, which their lifecycles don’t draw').toEqual([])
+}
+
 export const launch = async (
   home: string,
   env: Record<string, string> = {},
@@ -139,6 +168,7 @@ export const launch = async (
         !DESKTOP_NAMES.includes(name),
     ),
   )
+  const refused = join(home, 'refused-moves.log')
   const electronApp = await electron.launch({
     timeout: budget.medium,
     // Chromium refuses to run as root with its sandbox, as in a container: there, without it.
@@ -155,10 +185,21 @@ export const launch = async (
       ALTHAR_CODE_HOME: home,
       // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
       ALTHAR_QUIT_WITHOUT_ASKING: '1',
+      // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
+      // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
+      ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
+      ALTHAR_REFUSED_MOVES: refused,
       ...(quiet ? { ALTHAR_QUIET: '1' } : {}),
       ...env,
     },
   })
+  electronApp.once('close', () => failRefused(refused))
+  // And once a spec's own close has ended, should the app's end come after it.
+  const close = electronApp.close.bind(electronApp)
+  electronApp.close = async () => {
+    await close()
+    failRefused(refused)
+  }
   // Playwright gives the config's times to the browsers it starts, not to an app it launches, whose actions would each have
   // 30 s on any machine: a click, or a wait for the window, takes the medium budget, as an assertion does (playwright.config.ts).
   electronApp.context().setDefaultTimeout(budget.medium)

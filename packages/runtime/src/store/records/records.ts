@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs'
+
 import { type ActorId, type AggregateType, canTransition, type CommandId, type Lifecycle, now, type ProjectId } from '@althar/domain'
 import { Ledger, type RevisionConflict, type RevisionedTable, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, Context, Effect } from 'effect'
@@ -46,8 +48,9 @@ export interface Move<S extends string> {
 
 /**
  * Whether `move` refuses an edge its lifecycle forbids: under the tests, as
- * their setup says (`ALTHAR_REFUSE_FORBIDDEN_MOVES`), so a move nobody drew
- * fails the test that makes it rather than drifting from the lifecycle;
+ * their setup says (`ALTHAR_REFUSE_FORBIDDEN_MOVES`), and the desktop app's
+ * end-to-end runs, as their launch says, so a move nobody drew fails the test
+ * that makes it rather than drifting from the lifecycle;
  * never in a release, which a packaged app starts its runtime as (`release`,
  * whatever the environment says), where it is said in the log and made all
  * the same, so an edge nobody foresaw never breaks the person's work.
@@ -65,10 +68,16 @@ export class ForbiddenMove extends Error {}
  */
 const HEARD = Symbol.for('althar.refusedMoves')
 
-/** Tells the tests' setup of a move refused, where it listens. */
+/**
+ * Tells the tests' setup of a move refused, where it listens; and an app's end-to-end run, which starts its runtime
+ * refusing as the tests' setup does, in the file it names (`ALTHAR_REFUSED_MOVES`), read as the app closes to fail the
+ * spec that made one (apps/desktop/e2e/support.ts). A release refuses none, so writes none.
+ */
 const heard = (refused: ForbiddenMove) => {
   const listening = (globalThis as { [HEARD]?: Array<string> })[HEARD]
   listening?.push(refused.message)
+  const file = process.env.ALTHAR_REFUSED_MOVES
+  if (file !== undefined && file !== '') appendFileSync(file, `${refused.message.replaceAll('\n', ' ')}\n`)
 }
 
 /** Dies again with a move refused under the tests the cause holds, so a catch lets it through; else nothing. */
