@@ -57,7 +57,8 @@ export type SectionGroup =
   | { readonly title: string; readonly note?: string; readonly sections: ReadonlyArray<Section> }
 
 /**
- * The groups down the side. In a window on another computer's home, that home's sections under its name, then this computer's under This Mac, About among them; in this computer's own window, as GROUPS has them.
+ * The groups down the side. In a window on another computer's home, that home's sections under its name, then this
+ * computer's under This Mac, About among them; in this computer's own window, as GROUPS has them.
  */
 export const groupsFor = (home: { readonly remote: boolean; readonly name: string }): ReadonlyArray<SectionGroup> =>
   home.remote
