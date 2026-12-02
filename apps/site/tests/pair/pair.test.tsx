@@ -25,7 +25,12 @@ const code = `althar-pairing1.${Buffer.from(
   }),
 ).toString('base64url')}`
 const hash = new URL(pairingLinkOf(code)).hash
-const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&#x27;|&#39;/g, "'")
+/** The words of rendered HTML, each tag a space, so no two pieces join into a tag of their own. */
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/\s+/g, ' ')
 
 describe('the pairing page', () => {
   it('is built without the code: the server never has it', () => {
