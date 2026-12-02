@@ -1,4 +1,12 @@
-import { API_VERSION, ApiError, ClientChallenge, ClientIdentity, clientChallengeMessage, type PortLike } from '@althar/contracts'
+import {
+  API_VERSION,
+  ApiError,
+  ClientChallenge,
+  ClientIdentity,
+  clientChallengeMessage,
+  type PortLike,
+  codedError,
+} from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 
 export const AUTH_FRAME_LIMIT = 16 * 1024
@@ -7,7 +15,7 @@ const failed = () =>
     reason: 'AuthenticationFailed',
     message: 'This connection could not authenticate. Check the home and pair the device again.',
   })
-const closed = () => new ApiError({ reason: 'ConnectionClosed', message: 'The Althar connection closed.' })
+const closed = () => codedError({ _tag: 'ConnectionClosed' })
 export const Authenticated = Schema.Struct({ type: Schema.Literal('Authenticated'), identity: ClientIdentity, apiVersion: Schema.Int })
 const Ready = Authenticated
 

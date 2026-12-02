@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { ApiError } from '@althar/contracts'
+import { refusedAs } from '@althar/contracts'
 import { RunCard, type RunOutput } from '@althar/ui/thread'
 
 import { messageOf, type RunRef } from '../../data/client'
@@ -83,7 +83,6 @@ export function useRunOutput(launchId: string, open: boolean, running: boolean):
     refetchInterval: open && running ? EVERY : false,
   })
   if (read.data !== undefined) return { text: read.data.text }
-  if (read.isError)
-    return { error: read.error instanceof ApiError && read.error.reason === 'NotFound' ? text.notKept : messageOf(read.error) }
+  if (read.isError) return { error: refusedAs(read.error, 'NotFound') ? text.notKept : messageOf(read.error) }
   return {}
 }

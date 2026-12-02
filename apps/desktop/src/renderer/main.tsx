@@ -7,7 +7,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, startTransition, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { API_VERSION_MISMATCH, ApiError, errorWords } from '@althar/contracts'
+import { ApiError, errorWords, refusedAs } from '@althar/contracts'
 import { Launch, OpenFailed } from '@althar/ui/screens'
 
 import { hostForHome, receiveHomeConnection } from './data/homeConnection'
@@ -95,7 +95,7 @@ function WindowContent() {
       void opening.then(
         (given) => startTransition(() => setOpened(given)),
         (failure: unknown) =>
-          failure instanceof ApiError && failure.reason === API_VERSION_MISMATCH
+          failure instanceof ApiError && refusedAs(failure, 'ApiVersionMismatch')
             ? setMismatch(failure)
             : setFailed(failedOpenWords(failure)),
       ),

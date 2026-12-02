@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { FileArtifact, Shots } from '@althar/ui/thread'
 
-import { ApiError } from '@althar/contracts'
+import { refusedAs } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
@@ -61,7 +61,7 @@ function DocumentCard({
   // Read by which file it is, so one gone is gone, not another of the same name.
   const read = useQuery(reads(client).document(threadId, file.whole, version))
   // One that can't be read (gone, or not in a worktree) is a plain file line, never a card with an error; only a too large one says so.
-  if (read.isError && !(read.error instanceof ApiError && /too large/.test(read.error.message)))
+  if (read.isError && !refusedAs(read.error, 'DocumentRefused', 'too_large'))
     return (
       <FileArtifact
         path={file.shown}
