@@ -603,7 +603,13 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             Effect.gen(function* () {
               const [still] = yield* sql<{ state: string; holdReason: string | null }>`
                   SELECT state, hold_reason FROM node_attempts WHERE id = ${held.attemptId}`
-              if (still?.state !== 'held' || still.holdReason !== 'usage_limit' || !(yield* going(current))) return false
+              if (
+                still?.state !== 'held' ||
+                still.holdReason !== 'usage_limit' ||
+                resumingOnWorker.has(held.attemptId) ||
+                !(yield* going(current))
+              )
+                return false
               const revision = yield* moveAttempt(held.attemptId, {
                 to: 'admitted',
                 set: { holdReason: null, output: null },
@@ -818,6 +824,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           about,
           attemptId,
         )
+        if (sessionId === '') {
+          const message = 'The agent is waiting for its worker.'
+          return yield* new SessionFailed({ agentId: answer.kind === 'retry' ? answer.agentId : '', reason: message, summary: message })
+        }
         if (!(yield* resume(sessionId))) return
         if (answer.kind === 'tell')
           yield* sessions.send({
@@ -1282,6 +1292,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
      * way, its turn sent again in the session it was in, told quietly to
      * carry on; started again as after a reset where that session went.
      */
+    const resumingOnWorker = new Set<string>()
     const resumeHeld = (
       held: {
         readonly taskId: string
@@ -1301,97 +1312,124 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const current = yield* currentRun(held.taskId)
         if (current === undefined) return
         const reason = connection === undefined ? 'usage_limit' : 'agent_unavailable'
-        if (!placed && connection === undefined && held.nodeKey !== 'review') {
-          const worker = yield* workerChoiceFor(dependencies.workers, current.projectId, current.taskId)
-          const message = worker?.refuses(held)
-          // The reset does not release the hold until its worker can start it. The holds loop retries.
-          if (message !== undefined) return yield* new SessionFailed({ agentId: held.agentId, reason: message, summary: message })
-        }
-        const resumed = yield* busy.enter(
-          held.taskId,
-          (room) =>
-            sql.withTransaction(
-              Effect.gen(function* () {
-                // Stopped meanwhile, it waits for the person to resume it, not for the reset.
-                // Handed to another agent by the person meanwhile, it isn't held for the reset any more, though it may wait for a place.
-                const [still] = yield* sql<{ state: string; holdReason: string | null }>`
-                    SELECT state, hold_reason FROM node_attempts WHERE id = ${held.attemptId}`
-                if (placed ? still?.state !== 'admitted' : still?.state !== 'held' || still.holdReason !== reason) return false
-                if (!room) {
-                  yield* waitForPlace(current, held.attemptId, {
-                    how: 'reset',
-                    agentId: held.agentId,
-                    accountId: held.accountId,
-                    model: held.model,
-                    ...(connection === undefined ? {} : { connection }),
+        const worker =
+          !placed && connection === undefined && held.nodeKey !== 'review'
+            ? yield* workerChoiceFor(dependencies.workers, current.projectId, current.taskId)
+            : undefined
+        // The held row is still visible to the reset loop while the worker starts. Only one start owns it.
+        if (worker !== undefined && resumingOnWorker.has(held.attemptId)) return
+        if (worker !== undefined) resumingOnWorker.add(held.attemptId)
+        yield* Effect.gen(function* () {
+          const resumed = yield* busy.enter(
+            held.taskId,
+            (room) =>
+              sql.withTransaction(
+                Effect.gen(function* () {
+                  // Stopped meanwhile, it waits for the person to resume it, not for the reset.
+                  // Handed to another agent by the person meanwhile, it isn't held for the reset any more, though it may wait for a place.
+                  const [still] = yield* sql<{ state: string; holdReason: string | null; output: string | null }>`
+                    SELECT state, hold_reason, output FROM node_attempts WHERE id = ${held.attemptId}`
+                  if (!(yield* going(current))) return false
+                  if (still === undefined || (placed ? still.state !== 'admitted' : still.state !== 'held' || still.holdReason !== reason))
+                    return false
+                  const usageHold =
+                    worker === undefined || still.output === null
+                      ? undefined
+                      : yield* decodeHold(still.output).pipe(Effect.orElseSucceed(() => undefined))
+                  if (!room) {
+                    yield* waitForPlace(current, held.attemptId, {
+                      how: 'reset',
+                      agentId: held.agentId,
+                      accountId: held.accountId,
+                      model: held.model,
+                      ...(connection === undefined ? {} : { connection }),
+                      ...(usageHold === undefined ? {} : { usageHold }),
+                    })
+                    return false
+                  }
+                  if (worker !== undefined) return true
+                  // Back from the connection, it keeps how often its service failed, so one that keeps failing comes to the person.
+                  const revision = yield* moveAttempt(held.attemptId, {
+                    to: 'running',
+                    set: {
+                      holdReason: null,
+                      output: connection === undefined || connection.tries === 0 ? null : JSON.stringify({ tries: connection.tries }),
+                    },
+                    by: 'runRecovery.resumeHeld',
                   })
-                  return false
-                }
-                // Back from the connection, it keeps how often its service failed, so one that keeps failing comes to the person.
-                const revision = yield* moveAttempt(held.attemptId, {
-                  to: 'running',
-                  set: {
-                    holdReason: null,
-                    output: connection === undefined || connection.tries === 0 ? null : JSON.stringify({ tries: connection.tries }),
-                  },
-                  by: 'runRecovery.resumeHeld',
-                })
-                yield* fact({
-                  projectId: current.projectId,
-                  aggregateType: 'node_attempt',
-                  aggregateId: held.attemptId,
-                  revision,
-                  type: 'node_attempt.resumed',
-                  actorId: instance.systemId,
-                })
-                return true
-              }),
-            ),
-          // Back from a usage limit, or the connection: the work of a task under way.
-          { review: held.nodeKey === 'review', order: 'underway' },
-        )
-        if (!resumed) return yield* touchCard(held.taskId)
-        const resuming = yield* envelope('thread.send', { threadId: current.threadId, resumed: held.attemptId })
-        if (connection !== undefined) {
-          // Its turn again, in the session it was in, where that is still there on the agent it was on.
-          const [review] =
-            held.nodeKey === 'review'
-              ? yield* sql<{
-                  id: string
-                }>`SELECT id FROM threads WHERE task_id = ${held.taskId} AND kind = 'step' AND node_key = 'review'`
-              : []
-          const threadId = review?.id ?? current.threadId
-          const live = Option.filter(yield* sessions.running(threadId), (session) => !session.stopping)
-          if (Option.isSome(live) && live.value.agentId === held.agentId) {
-            yield* addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
-              source: 'runtime',
-              severity: 'info',
-              title: connection.local === true ? 'What stopped it is gone: carrying on.' : 'The connection is back.',
-            })
-            yield* sessions.send({ envelope: resuming, threadId, body: connection.local === true ? CAUSE_GONE : RECONNECTED, quiet: true })
-            yield* sessions.wake(threadId)
-            return yield* touchCard(held.taskId)
+                  yield* fact({
+                    projectId: current.projectId,
+                    aggregateType: 'node_attempt',
+                    aggregateId: held.attemptId,
+                    revision,
+                    type: 'node_attempt.resumed',
+                    actorId: instance.systemId,
+                  })
+                  return true
+                }),
+              ),
+            // Back from a usage limit, or the connection: the work of a task under way.
+            { review: held.nodeKey === 'review', order: 'underway' },
+          )
+          if (!resumed) return yield* touchCard(held.taskId)
+          const unavailable = worker?.refuses(held)
+          if (unavailable !== undefined)
+            return yield* new SessionFailed({ agentId: held.agentId, reason: unavailable, summary: unavailable })
+          const resuming = yield* envelope('thread.send', { threadId: current.threadId, resumed: held.attemptId })
+          if (connection !== undefined) {
+            // Its turn again, in the session it was in, where that is still there on the agent it was on.
+            const [review] =
+              held.nodeKey === 'review'
+                ? yield* sql<{
+                    id: string
+                  }>`SELECT id FROM threads WHERE task_id = ${held.taskId} AND kind = 'step' AND node_key = 'review'`
+                : []
+            const threadId = review?.id ?? current.threadId
+            const live = Option.filter(yield* sessions.running(threadId), (session) => !session.stopping)
+            if (Option.isSome(live) && live.value.agentId === held.agentId) {
+              yield* addItem({ projectId: current.projectId, threadId: current.threadId }, 'notice', {
+                source: 'runtime',
+                severity: 'info',
+                title: connection.local === true ? 'What stopped it is gone: carrying on.' : 'The connection is back.',
+              })
+              yield* sessions.send({
+                envelope: resuming,
+                threadId,
+                body: connection.local === true ? CAUSE_GONE : RECONNECTED,
+                quiet: true,
+              })
+              yield* sessions.wake(threadId)
+              return yield* touchCard(held.taskId)
+            }
           }
-        }
-        const info: StuckInfo = {
-          step: stepOf(held.nodeKey),
-          why: connection === undefined ? 'usage_limit' : 'transient',
-          detail: null,
-          agentId: held.agentId,
-          round: held.iteration,
-          open: 0,
-        }
-        yield* carryOn(
-          current,
-          held.attemptId,
-          info,
-          {
-            kind: 'retry',
+          const info: StuckInfo = {
+            step: stepOf(held.nodeKey),
+            why: connection === undefined ? 'usage_limit' : 'transient',
+            detail: null,
             agentId: held.agentId,
-            ...(held.accountId === null ? {} : { accountId: held.accountId }),
-            ...(held.model === null ? {} : { model: held.model }),
-          },
-          resuming,
+            round: held.iteration,
+            open: 0,
+          }
+          yield* carryOn(
+            current,
+            held.attemptId,
+            info,
+            {
+              kind: 'retry',
+              agentId: held.agentId,
+              ...(held.accountId === null ? {} : { accountId: held.accountId }),
+              ...(held.model === null ? {} : { model: held.model }),
+            },
+            resuming,
+          )
+        }).pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              if (worker === undefined) return
+              resumingOnWorker.delete(held.attemptId)
+              if (placed) yield* Queue.offer(holdsChanged, undefined)
+            }),
+          ),
         )
       })
 

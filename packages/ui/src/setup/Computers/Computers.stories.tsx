@@ -341,18 +341,28 @@ export const WorkerJustAdded: Story = {
   },
 }
 
-/** Its agent signing in, with a one-time code to enter on the provider's page. */
+/** A worker's failed check, provider sign-in and unavailable home agent. */
 export const WorkerAgentStatus: Story = {
   args: {
     opened: ADDED.id,
     workers: {
       enabled: true,
-      list: [{ ...ADDED, agents: ADDED.agents.map((agent) => (agent.signedIn ? { ...agent, started: false } : agent)) }],
+      list: [
+        {
+          ...ADDED,
+          agents: [
+            { ...ADDED.agents[0]!, started: false },
+            { id: 'opencode', name: 'OpenCode', signedIn: false, providerNames: ['OpenCode Go'] },
+            { id: 'copilot-direct', name: 'Copilot', unsupported: true },
+          ],
+        },
+      ],
     },
     onSignIn: fn(),
   },
 }
 
+/** Its agent signing in, with a one-time code to enter on the provider's page. */
 export const WorkerSigningIn: Story = {
   args: {
     opened: ADDED.id,

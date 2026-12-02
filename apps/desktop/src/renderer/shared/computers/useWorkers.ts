@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
+import { type AgentStatus, type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
 import type { BoardRunsOn } from '@althar/ui/board'
 import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
 import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
@@ -129,8 +129,17 @@ export const workerKindOf = (capacity: WorkerCapacity): string =>
   `${text.platform[capacity.platform]} · ${capacity.architecture} · ${text.cores(capacity.cpuCores)}`
 
 /** A worker as Settings › Computers has it; `agentName` names an agent by its id, as this home has it. */
-export const computerWorkerOf = (worker: HomeWorker, agentName: (id: string) => string, reachable = false): ComputerWorker => {
+export const computerWorkerOf = (
+  worker: HomeWorker,
+  agentName: (id: string) => string,
+  reachable = false,
+  homeAgents: ReadonlyArray<Pick<AgentStatus, 'id' | 'installed' | 'accounts'>> = [],
+): ComputerWorker => {
   const { capacity, signedIn, atOnce } = worker
+  const installed = homeAgents.filter((agent) => agent.installed)
+  const unsupported =
+    worker.connected && worker.anyProject === true ? installed.filter((agent) => !worker.providers.includes(agent.id)) : []
+  const agents = [...worker.providers, ...unsupported.map((agent) => agent.id)]
   return {
     id: worker.workerId,
     name: workerName(worker),
@@ -141,15 +150,27 @@ export const computerWorkerOf = (worker: HomeWorker, agentName: (id: string) => 
     ...(worker.connected && worker.inUse === true ? { inUse: true } : {}),
     memoryFree: capacity === undefined ? null : mibOf(capacity.freeMemoryMib),
     diskFree: capacity === undefined ? null : mibOf(capacity.freeDiskMib),
-    agents: worker.providers.map((id) => {
+    agents: agents.map((id) => {
       const mark = brandOf(id)
       const checked = worker.readiness?.agents?.find((agent) => agent.providerId === id)
+      const providerNames =
+        signedIn?.includes(id) === false
+          ? [
+              ...new Set(
+                installed
+                  .find((agent) => agent.id === id)
+                  ?.accounts.flatMap((account) => account.providers?.map((provider) => provider.name) ?? []),
+              ),
+            ]
+          : []
       return {
         id,
         name: agentName(id),
         ...(mark === undefined ? {} : { mark }),
         ...(signedIn === undefined ? {} : { signedIn: signedIn.includes(id) }),
         ...(checked === undefined ? {} : { started: checked.starts }),
+        ...(unsupported.some((agent) => agent.id === id) ? { unsupported: true } : {}),
+        ...(providerNames.length === 0 ? {} : { providerNames }),
       }
     }),
     projects: worker.projects.map(({ name }) => name),

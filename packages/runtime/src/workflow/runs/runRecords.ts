@@ -499,6 +499,7 @@ export type Place =
       readonly accountId: string | null
       readonly model: string | null
       readonly connection?: { readonly tries: number }
+      readonly usageHold?: typeof Hold.Encoded
     }
 
 /** What a step waiting for a place keeps in its output: how it starts, and since when it waits. */

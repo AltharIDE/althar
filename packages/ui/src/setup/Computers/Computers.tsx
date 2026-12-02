@@ -79,6 +79,8 @@ export interface ComputerWorker {
     mark?: Brand | undefined
     signedIn?: boolean | undefined
     started?: boolean | undefined
+    unsupported?: boolean | undefined
+    providerNames?: readonly string[] | undefined
   }[]
   /** The projects it may work on, by name. */
   projects: readonly string[]
@@ -172,6 +174,8 @@ export interface ComputersText {
   signedIn: string
   notSignedIn: string
   agentCouldNotStart: string
+  agentUnavailable: string
+  providerSignIn: (names: readonly string[]) => string
   signInOnWorker: string
   signIn: string
   signInHere: string
@@ -286,6 +290,8 @@ export const computersText: ComputersText = {
   signedIn: 'Signed in',
   notSignedIn: 'Not signed in on this worker',
   agentCouldNotStart: 'Couldn’t start',
+  agentUnavailable: 'Unavailable on this worker',
+  providerSignIn: (names) => 'Connect ' + new Intl.ListFormat(undefined).format(names) + ' on this worker to use those models here.',
   signInOnWorker: 'Sign in on this worker',
   signIn: 'Sign in',
   signInHere: 'Sign in on the worker itself: this window can’t reach it over SSH.',
@@ -960,7 +966,9 @@ function Agents({
                 {agent.mark !== undefined && <BrandMark brand={agent.mark} size={13} />}
                 {agent.name}
               </span>
-              {agent.signedIn === true ? (
+              {agent.unsupported === true ? (
+                <span className={s.agentState}>{t.agentUnavailable}</span>
+              ) : agent.signedIn === true ? (
                 <span className={s.agentState}>{agent.started === false ? t.agentCouldNotStart : t.signedIn}</span>
               ) : canSignIn && agent.id !== undefined && signing === null ? (
                 <LinkButton onClick={() => onSignIn(agent.id ?? '')}>{t.signInOnWorker}</LinkButton>
@@ -968,6 +976,9 @@ function Agents({
                 <span className={s.agentState}>{t.notSignedIn}</span>
               )}
             </span>
+            {agent.unsupported !== true && agent.providerNames !== undefined && signing === null && (
+              <span className={s.addressHint}>{t.providerSignIn(agent.providerNames)}</span>
+            )}
             {signing !== null && (
               <div className={s.signInStep}>
                 {signing.step.kind === 'starting' && (
