@@ -39,6 +39,7 @@ import { asKept, contentOf, type ItemContent, storedOf, subjectOf } from './item
 import { indexThread } from './searchRows'
 import { mcpActOf } from './mcpActs'
 import { toolCallMoved } from './toolMoves'
+import { missingMcpKey, missingMcpWords } from './words'
 
 /** How long the words an MCP call posted are kept on its item: what it said, at a glance. */
 const WORDS_KEPT = 600
@@ -1324,4 +1325,19 @@ export const transcript = (
     const read = pieces.slice(0, Math.max(0, Math.min(options.before ?? pieces.length, pieces.length)))
     const { kept, omitted } = lastWithin(read, budget, options.last)
     return { text: kept.map((line) => line.text).join('\n'), omitted }
+  })
+
+/**
+ * Says the MCP servers a worker lacks, once: a quiet line when the set (with the worker) differs from what the thread's
+ * last start lacked, and nothing where it is the same. A start that lacks none keeps that too, so a server missing
+ * again after it is said again. `workerName` is the worker as Settings › Computers shows it.
+ */
+export const sayMissingMcp = (place: ItemPlace, workerId: string | null, workerName: string, names: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const key = workerId === null ? null : missingMcpKey(workerId, names)
+    const [row] = yield* sql<{ last: string | null }>`SELECT worker_mcp_missing AS last FROM threads WHERE id = ${place.threadId}`
+    if (row === undefined || row.last === key) return
+    yield* sql`UPDATE threads SET worker_mcp_missing = ${key} WHERE id = ${place.threadId}`
+    if (key !== null) yield* addItem(place, 'notice', { source: 'runtime', severity: 'info', ...missingMcpWords(workerName, names) })
   })

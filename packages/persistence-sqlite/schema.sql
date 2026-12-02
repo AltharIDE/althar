@@ -1800,6 +1800,7 @@ CREATE TABLE threads (
   view_from INTEGER CHECK (view_from >= 1),
   earlier_shown INTEGER NOT NULL DEFAULT 0 CHECK (earlier_shown IN (0, 1)),
   conversation_version INTEGER NOT NULL DEFAULT 1 CHECK (conversation_version >= 1),
+  worker_mcp_missing TEXT,
   CHECK ( (kind = 'coordinator' AND owner_actor_id IS NOT NULL AND task_id IS NULL AND execution_id IS NULL AND node_key IS NULL) OR (kind = 'task' AND owner_actor_id IS NULL AND task_id IS NOT NULL AND execution_id IS NULL AND node_key IS NULL) OR (kind = 'step' AND owner_actor_id IS NULL AND task_id IS NOT NULL AND execution_id IS NOT NULL AND node_key IS NOT NULL) ),
   FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id),
   FOREIGN KEY (execution_id, project_id) REFERENCES workflow_executions (id, project_id),
