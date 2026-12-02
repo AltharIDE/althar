@@ -13,7 +13,7 @@ import { promisify } from 'node:util'
 
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Client, credentials } from '@grpc/grpc-js'
-import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc.ts'
+import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc/grpc.ts'
 import {
   DiagnosticClaimSchema,
   DiagnosticLogSchema,
@@ -26,8 +26,8 @@ import {
   type HomeFrame,
   type WorkerFrame,
 } from '../src/index.ts'
-import { workerCertificates } from './worker-certificates.ts'
-import { bindWorkerRelay } from '../src/relayServer.ts'
+import { workerCertificates } from './workerCertificates.ts'
+import { bindWorkerRelay } from '../src/relay/relayServer.ts'
 
 const exec = promisify(execFile)
 const bundle = fileURLToPath(new URL('../../../apps/host/dist/althar-host.js', import.meta.url))

@@ -9,8 +9,8 @@ import { Effect } from 'effect'
 import { vi } from 'vitest'
 
 import { AgentRunOutcome, type AgentWorkerHello } from '../../../packages/worker-protocol/src/index.ts'
-import { testAgentWorker } from '../../../packages/worker-protocol/integration/worker-agent-client'
-import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
+import { testAgentWorker } from '../../../packages/worker-protocol/integration/workerAgentClient'
+import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import { workersForProfile } from '../src/runtime/workers'
 
 /** A worker's hello: one agent, Codex, for one project, and the runs it kept going named. */

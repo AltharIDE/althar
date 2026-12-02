@@ -4,8 +4,8 @@ import { dirname } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { readBytes, receiveParts, sizeOfBytes, type ReceivedFile } from '../src/agentReceived.ts'
-import { sendSizeWords } from '../src/agentCheckout.ts'
+import { readBytes, receiveParts, sizeOfBytes, type ReceivedFile } from '../../src/agentRuns/agentReceived.ts'
+import { sendSizeWords } from '../../src/agentRuns/agentCheckout.ts'
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest()
 

@@ -11,9 +11,9 @@ import { fileURLToPath } from 'node:url'
 
 import { WebSocket } from 'ws'
 
-import { RELAY_CHUNK_LIMIT, RELAY_READY } from '../src/relayProtocol.ts'
-import { bindWorkerRelay } from '../src/relayServer.ts'
-import { workerCertificates } from './worker-certificates.ts'
+import { RELAY_CHUNK_LIMIT, RELAY_READY } from '../src/relay/relayProtocol.ts'
+import { bindWorkerRelay } from '../src/relay/relayServer.ts'
+import { workerCertificates } from './workerCertificates.ts'
 
 const route = (digit: string, expiresAt = Date.now() + 60000) => {
   const home = randomBytes(32).toString('base64url')

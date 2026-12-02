@@ -15,8 +15,8 @@ import {
 } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 
-import { testAgentWorker } from '../../worker-protocol/integration/worker-agent-client'
-import { workerCertificates } from '../../worker-protocol/integration/worker-certificates'
+import { testAgentWorker } from '../../worker-protocol/integration/workerAgentClient'
+import { workerCertificates } from '../../worker-protocol/integration/workerCertificates'
 import { workerExecution } from '../src/workerHome/execution'
 import { configureWorkers, listenWorkers, workerCertificate } from '../src/workerHome/network'
 import { openWorkerStore } from '../src/workerHome/store'

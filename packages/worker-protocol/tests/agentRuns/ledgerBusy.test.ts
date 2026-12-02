@@ -4,11 +4,11 @@ import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/p
 import { status } from '@grpc/grpc-js'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { makeManagedCommands } from '../src/agentManaged.ts'
-import { makeAgentWorkerPool, type AgentRunLedger, type AgentWorkerPool, type WorkerAgentProcess } from '../src/agentRuns.ts'
-import { connectAgentTools } from '../src/agentTools.ts'
-import { AgentHomeFrameSchema, AgentToolsRequestSchema, AgentWorkerFrameSchema, type AgentHomeFrame } from '../src/index.ts'
-import { askWhenFree, framesInOrder, LEDGER_BUSY } from '../src/ledgerFrames.ts'
+import { makeManagedCommands } from '../../src/agentRuns/agentManaged.ts'
+import { makeAgentWorkerPool, type AgentRunLedger, type AgentWorkerPool, type WorkerAgentProcess } from '../../src/agentRuns/agentRuns.ts'
+import { connectAgentTools } from '../../src/agentRuns/agentTools.ts'
+import { AgentHomeFrameSchema, AgentToolsRequestSchema, AgentWorkerFrameSchema, type AgentHomeFrame } from '../../src/index.ts'
+import { askWhenFree, framesInOrder, LEDGER_BUSY } from '../../src/agentRuns/ledgerFrames.ts'
 
 /*
  * A worker's streams while another connection holds the home's worker ledger, as an operator's command does from its own

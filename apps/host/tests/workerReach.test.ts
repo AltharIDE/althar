@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { removeTreeSync } from '@althar/testing'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
-import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
+import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import {
   addressParts,
   homeDial,

@@ -5,7 +5,7 @@ import { connect } from 'node:tls'
 import { assert, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { workerCertificates } from '../../worker-protocol/integration/worker-certificates'
+import { workerCertificates } from '../../worker-protocol/integration/workerCertificates'
 import { configureWorkers, listenWorkers, workerCertificate } from '../src/workerHome/network'
 import { workerTestDirectory } from './workerTestFiles'
 

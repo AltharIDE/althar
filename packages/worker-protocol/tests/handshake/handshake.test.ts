@@ -2,7 +2,7 @@ import { deepEqual, throws } from 'node:assert/strict'
 import { it as test } from 'vitest'
 import { create, toBinary } from '@bufbuild/protobuf'
 
-import { MAX_HELLO_BYTES, WorkerFrameSchema, negotiateWorkerHello } from '../src/index.ts'
+import { MAX_HELLO_BYTES, WorkerFrameSchema, negotiateWorkerHello } from '../../src/index.ts'
 
 const binding = {
   homeId: 'home_0123456789abcdef0123456789abcdef',

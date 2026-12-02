@@ -11,7 +11,7 @@ import type { AgentWorkerHello } from '@althar/worker-protocol'
 import { ANY_PROJECT } from '@althar/worker-protocol/agent-runs'
 import { Effect, Scope } from 'effect'
 
-import { testAgentWorker } from '../../worker-protocol/integration/worker-agent-client'
+import { testAgentWorker } from '../../worker-protocol/integration/workerAgentClient'
 import { SERVER_NAME } from '../src/workerHome/authority'
 import { workerCodeOf, type WorkerGrant } from '../src/workerHome/codes'
 import { workerExecution } from '../src/workerHome/execution'

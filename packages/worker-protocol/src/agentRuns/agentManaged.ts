@@ -13,8 +13,8 @@ import {
   type AgentHomeFrame,
   type AgentManagedExit,
   type AgentWorkerFrame,
-} from './gen/althar/worker/v1/control_pb.ts'
-import { validWorkerProtocolId } from './handshake.ts'
+} from '../gen/althar/worker/v1/control_pb.ts'
+import { validWorkerProtocolId } from '../handshake/handshake.ts'
 import { deferred, type Deferred } from './deferred.ts'
 import { MAX_WORKER_BUNDLE_BYTES, sourceOf, transferMsOf, validCheckout, type WorkerCheckout } from './agentCheckout.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'

@@ -3,9 +3,9 @@ import { Duplex, PassThrough } from 'node:stream'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { status, type MethodDefinition, type ServerDuplexStream } from '@grpc/grpc-js'
 
-import { AgentPreviewRequestSchema, AgentPreviewResponseSchema, WorkerControlService } from './gen/althar/worker/v1/control_pb.ts'
+import { AgentPreviewRequestSchema, AgentPreviewResponseSchema, WorkerControlService } from '../gen/althar/worker/v1/control_pb.ts'
 import { deferred } from './deferred.ts'
-import { validWorkerProtocolId } from './handshake.ts'
+import { validWorkerProtocolId } from '../handshake/handshake.ts'
 import { framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
 
 const CHUNK = 2_048

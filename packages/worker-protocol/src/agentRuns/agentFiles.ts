@@ -8,7 +8,7 @@ import {
   type AgentHomeFrame,
   AgentRefsPutSchema,
   type AgentWorkerFrame,
-} from './gen/althar/worker/v1/control_pb.ts'
+} from '../gen/althar/worker/v1/control_pb.ts'
 import { transferMsOf } from './agentCheckout.ts'
 import { deferred, type Deferred } from './deferred.ts'
 

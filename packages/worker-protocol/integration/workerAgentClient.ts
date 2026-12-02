@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Client, credentials } from '@grpc/grpc-js'
 
-import { runAgentMethod } from '../src/agentRuns.ts'
+import { runAgentMethod } from '../src/agentRuns/agentRuns.ts'
 import { AgentHomeFrameSchema, AgentWorkerFrameSchema, type AgentWorkerFrame, type AgentWorkerHello } from '../src/index.ts'
 
 /** A worker speaking the agent-run protocol to a home's listener, with the stream open for `open` milliseconds. */

@@ -11,7 +11,7 @@ import { until } from '@althar/testing/effect'
 import { DiagnosticOutcome } from '@althar/worker-protocol'
 import { Effect, Fiber, Layer } from 'effect'
 
-import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
+import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import { runCommand } from '../src/commands'
 import { parseOptions } from '../src/options'
 import { openWorkerStore } from '../src/workerStore'

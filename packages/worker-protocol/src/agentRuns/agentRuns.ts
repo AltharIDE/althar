@@ -28,8 +28,8 @@ import {
   type AgentWorkerCapability,
   type AgentWorkerReadiness,
   type AgentWorkspaceSetupResult,
-} from './gen/althar/worker/v1/control_pb.ts'
-import { validWorkerProtocolId, WORKER_PROTOCOL_VERSION } from './handshake.ts'
+} from '../gen/althar/worker/v1/control_pb.ts'
+import { validWorkerProtocolId, WORKER_PROTOCOL_VERSION } from '../handshake/handshake.ts'
 import {
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_HISTORIES,

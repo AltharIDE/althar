@@ -1,5 +1,5 @@
 import { create, toBinary } from '@bufbuild/protobuf'
-import { AgentSkillFilesSchema } from './gen/althar/worker/v1/control_pb.ts'
+import { AgentSkillFilesSchema } from '../gen/althar/worker/v1/control_pb.ts'
 
 export const MAX_WORKER_SKILL_BYTES = 8 * 1024 * 1024
 export const MAX_WORKER_SKILL_FILES = 512

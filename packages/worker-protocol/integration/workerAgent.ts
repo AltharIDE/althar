@@ -21,10 +21,10 @@ import {
   sizeOfBytes,
   type AgentRunAssignment,
   type WorkerAgentProcess,
-} from '../src/agentRuns.ts'
-import { agentToolsMethod } from '../src/agentTools.ts'
-import { agentPreviewMethod } from '../src/agentPreviews.ts'
-import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc.ts'
+} from '../src/agentRuns/agentRuns.ts'
+import { agentToolsMethod } from '../src/agentRuns/agentTools.ts'
+import { agentPreviewMethod } from '../src/agentRuns/agentPreviews.ts'
+import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc/grpc.ts'
 import {
   AgentHomeFrameSchema,
   AgentFileResultSchema,
@@ -45,7 +45,7 @@ import {
   type AgentWorkerFrame,
 } from '../src/index.ts'
 import { AgentToolsRequestSchema, AgentToolsResponseSchema, type AgentToolsRequest } from '../src/gen/althar/worker/v1/control_pb.ts'
-import { workerCertificates } from './worker-certificates.ts'
+import { workerCertificates } from './workerCertificates.ts'
 
 const homeId = 'home_' + '1'.repeat(32)
 const workerId = 'wrk_' + '2'.repeat(32)

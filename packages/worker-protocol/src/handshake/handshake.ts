@@ -1,5 +1,5 @@
 import { create, fromBinary } from '@bufbuild/protobuf'
-import { HomeFrameSchema, WorkerFrameSchema, type HomeFrame } from './gen/althar/worker/v1/control_pb.ts'
+import { HomeFrameSchema, WorkerFrameSchema, type HomeFrame } from '../gen/althar/worker/v1/control_pb.ts'
 
 export const WORKER_PROTOCOL_VERSION = 1
 export const MAX_HELLO_BYTES = 4096

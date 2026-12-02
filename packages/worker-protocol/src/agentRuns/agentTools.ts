@@ -7,8 +7,8 @@ import {
   AgentToolsResponseSchema,
   WorkerControlService,
   type AgentToolsRequest,
-} from './gen/althar/worker/v1/control_pb.ts'
-import { validWorkerProtocolId } from './handshake.ts'
+} from '../gen/althar/worker/v1/control_pb.ts'
+import { validWorkerProtocolId } from '../handshake/handshake.ts'
 import { MAX_AGENT_CHUNK, type AgentWorkerPool } from './agentRuns.ts'
 import { framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
 

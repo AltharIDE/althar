@@ -8,8 +8,8 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { Client, credentials, status } from '@grpc/grpc-js'
-import { workerCertificates } from './worker-certificates.ts'
-import { bindWorkerHandshake } from '../src/grpc.ts'
+import { workerCertificates } from './workerCertificates.ts'
+import { bindWorkerHandshake } from '../src/grpc/grpc.ts'
 import { MAX_HELLO_BYTES, WorkerControlService } from '../src/index.ts'
 
 const run = promisify(execFile)

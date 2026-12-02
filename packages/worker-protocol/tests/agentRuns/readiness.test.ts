@@ -1,8 +1,8 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 
-import { readinessOf } from '../src/agentRuns.ts'
-import { AgentWorkerReadinessSchema } from '../src/gen/althar/worker/v1/control_pb.ts'
+import { readinessOf } from '../../src/agentRuns/agentRuns.ts'
+import { AgentWorkerReadinessSchema } from '../../src/gen/althar/worker/v1/control_pb.ts'
 
 /* What a worker says its check found, kept by the home to what it can show and trust. */
 
@@ -78,7 +78,7 @@ describe('the slot that receives a run, by its own check', () => {
   const ready = { sandbox: { starts: true as const }, tools: [], models: [], agents: [{ providerId: 'codex', starts: true }] }
 
   it('takes it only where its sandbox starts and the provider started there', async () => {
-    const { unreadyOf } = await import('../src/agentRuns.ts')
+    const { unreadyOf } = await import('../../src/agentRuns/agentRuns.ts')
     expect(unreadyOf(ready, 'codex')).toBeUndefined()
     expect(unreadyOf(undefined, 'codex')).toBe('The worker hasn’t checked it can run a task yet.')
     expect(unreadyOf({ ...ready, sandbox: { starts: false, problem: 'NoUserNamespaces' } }, 'codex')).toBe(

@@ -1,10 +1,10 @@
 import { createHash, randomUUID, X509Certificate } from 'node:crypto'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Server, ServerCredentials, status, type MethodDefinition, type ServerDuplexStream } from '@grpc/grpc-js'
-import { removedFrame, runAgentMethod, type AgentWorkerPool } from './agentRuns.ts'
-import { agentToolsMethod, connectAgentTools } from './agentTools.ts'
-import { agentPreviewMethod } from './agentPreviews.ts'
-import { askWhenFree, framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
+import { removedFrame, runAgentMethod, type AgentWorkerPool } from '../agentRuns/agentRuns.ts'
+import { agentToolsMethod, connectAgentTools } from '../agentRuns/agentTools.ts'
+import { agentPreviewMethod } from '../agentRuns/agentPreviews.ts'
+import { askWhenFree, framesInOrder, LEDGER_BUSY } from '../agentRuns/ledgerFrames.ts'
 import {
   DiagnosticOutcome,
   DiagnosticLeaseSchema,
@@ -21,7 +21,7 @@ import {
   type DiagnosticOffer,
   type DiagnosticResult,
   type HomeFrame,
-} from './index.ts'
+} from '../index.ts'
 
 const identity = (value: Buffer): Buffer => value
 const connect: MethodDefinition<Buffer, Buffer> = {
