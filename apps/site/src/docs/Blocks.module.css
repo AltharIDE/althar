@@ -63,6 +63,24 @@
   .terms > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 
+/* A table, as the list of words is: rows between hairlines, the row's name on the left. On a phone each row stacks, each cell under its column's name. */
+.tableWrap { margin: 6px 0 20px; }
+.table { width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.5; }
+.table th, .table td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line-2); text-align: left; vertical-align: top; }
+.table thead th { padding-top: 0; font-size: 13px; font-weight: 600; color: var(--t-3); }
+.table tbody th { width: 26%; font-weight: 600; color: var(--t-1); }
+.table td { color: var(--t-2); text-wrap: pretty; }
+.table tr > :last-child { padding-right: 0; }
+
+@media (max-width: 640px) {
+  .table thead { display: none; }
+  .table, .table tbody, .table tr, .table th, .table td { display: block; width: auto; }
+  .table tr { padding: 12px 0; border-bottom: 1px solid var(--line-2); }
+  .table tbody th, .table td { padding: 0; border: 0; }
+  .table td { margin-top: 6px; }
+  .table td::before { content: attr(data-head); display: block; font-size: 12.5px; font-weight: 600; color: var(--t-3); }
+}
+
 /* The agents: a card each, its mark on a quiet tile, then where it comes from and how it signs in. */
 .agents { list-style: none; margin: 8px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .agent { display: grid; gap: 12px; align-content: start; padding: 14px 16px 12px; border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), var(--lift-card); }

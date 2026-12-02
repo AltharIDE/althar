@@ -15,6 +15,7 @@ import projectHome from './pictures/project-home.webp'
 import review from './pictures/review.webp'
 import s from './Blocks.module.css'
 import { HowItFits } from './Drawing'
+import { Setups, Trip } from './Scenes'
 
 /*
  * A docs page's blocks, and its running text: what's on screen in bold, a
@@ -182,9 +183,42 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
         if ('drawing' in block)
           return (
             <figure key={i} className={s.figure}>
-              <HowItFits />
+              {block.drawing === 'how-it-fits' ? <HowItFits /> : block.drawing === 'setups' ? <Setups /> : <Trip />}
               <figcaption>{block.caption}</figcaption>
             </figure>
+          )
+        if ('table' in block)
+          return (
+            <div key={i} className={s.tableWrap}>
+              <table className={s.table}>
+                <thead>
+                  <tr>
+                    {block.table.head.map((cell, c) => (
+                      <th key={c} scope="col">
+                        {cell}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.table.rows.map((row) => (
+                    <tr key={row[0]}>
+                      {row.map((cell, c) =>
+                        c === 0 ? (
+                          <th key={c} scope="row">
+                            <Inline text={cell} />
+                          </th>
+                        ) : (
+                          <td key={c} data-head={block.table.head[c]}>
+                            <Inline text={cell} />
+                          </td>
+                        ),
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )
         if ('terms' in block)
           return (
