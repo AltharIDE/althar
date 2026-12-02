@@ -4,7 +4,7 @@ import { canCall, type Client } from '../data/client'
 import type { Host } from '../data/services'
 
 import type { ConnectionList, ConnectionSummary, Product, Service } from '@althar/contracts'
-import type { HostedRepository, SetupHost, SetupLimited } from '@althar/ui'
+import type { HostedRepository, SetupHost, SetupLimited } from '@althar/ui/setup'
 
 import { reads } from '../data/reads'
 import { useServices } from '../data/services'
@@ -300,7 +300,7 @@ export const checkoutOf = async (choice: CloneChoice, host: Host, client: Client
   if (choice.here === null) return null
   const grant = await host.grantFound(choice.here.found).catch(() => null)
   if (grant === null) return null
-  const reading = await client.readFolder(grant).catch(() => null)
+  const reading = await client.readFolder({ grant }).catch(() => null)
   const [found] = reading?.kind === 'repository' ? reading.repositories : []
   const ref = found?.remote == null ? null : remoteOf(found.remote)
   return ref !== null && sameRepository({ host: ref.host, remote: ref.path }, choice) ? grant : null

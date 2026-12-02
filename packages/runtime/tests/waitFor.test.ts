@@ -114,7 +114,7 @@ describe('a lead waiting for an external condition', () => {
           }),
           'Althar is watching',
         )
-        const { goal } = yield* controlGoal(task.threadId, { action: 'set', objective: 'Confirm the deployment is healthy' })
+        const { goal } = yield* controlGoal(task.threadId, { action: 'set', objective: 'Confirm the deployment is healthy' }, 'window')
         assert.include(goal, { status: 'active', waiting: true, rounds: 0 })
         yield* (yield* Sessions).kickGoal(task.threadId, goal?.revision ?? 0)
         gate.open('[lead:slowly]')
@@ -122,7 +122,7 @@ describe('a lead waiting for an external condition', () => {
         yield* TestClock.adjust(Duration.seconds(10))
         assert.lengthOf(yield* turns(task.threadId), 1)
         assert.include(yield* readGoal(task.threadId), { status: 'active', waiting: true, rounds: 0 })
-        yield* controlGoal(task.threadId, { action: 'pause' })
+        yield* controlGoal(task.threadId, { action: 'pause' }, 'window')
         yield* TestClock.adjust(Duration.seconds(30))
         yield* ready(task.projectId, task.taskId)
         assert.lengthOf(yield* turns(task.threadId), 2)

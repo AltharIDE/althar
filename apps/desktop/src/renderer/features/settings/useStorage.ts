@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { type StorageFigure } from '@althar/ui'
+import { type StorageFigure } from '@althar/ui/setup'
 
 import { type StoragePlace, useServices } from '../../data/services'
 

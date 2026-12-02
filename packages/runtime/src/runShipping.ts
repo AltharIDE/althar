@@ -1,22 +1,16 @@
 import { namedByFindings } from './findingPaths'
 import type { ShipRoute } from '@althar/contracts'
-import {
-  type ActorId,
-  type CommandEnvelope,
-  Ids,
-  type NodeAttemptId,
-  type ProjectId,
-  newId,
-  taskLifecycle,
-  transition,
-} from '@althar/domain'
+import { type ActorId, type CommandEnvelope, Ids, type NodeAttemptId, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, type Crypto, Deferred, Duration, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
+import { moveAttention } from './attentionRequests'
 import type { Order } from './Busy'
 import { touchCard } from './cards'
-import type { ChangeSummary, Changes, Published } from './Changes'
+import type { Changes } from './Changes'
+import type { ChangeSummary, Published } from './changeRecords'
 import { NotConnected } from './Connections'
 import { NoChangeToOpen, NotFound, ShipRefused } from './errors'
 import { evidencePaths } from './evidence'
@@ -27,6 +21,7 @@ import { makeKeyedLock } from './keyedLock'
 import { quickIn } from './kinds'
 import type { LeftBehind } from './LeftBehind'
 import type { MergeReviews } from './MergeReviews'
+import { moveAttempt } from './nodeAttempts'
 import { roundsNow } from './plansAndReviews'
 import { reviewedCommit } from './pullRequestReview'
 import { nameOf } from './pullRequestWords'
@@ -36,8 +31,6 @@ import {
   NEXT_SHIP_EVERY,
   NEXT_SHIP_TRIES,
   NotMergingNow,
-  PlanParameters,
-  type PlanStep,
   type RoundBack,
   type RoundInput,
   type RoundStart,
@@ -49,17 +42,19 @@ import {
   type Store,
   type StuckInfo,
   TINY_LINES,
-  TaskEnd,
   digestOf,
-  farOf,
   roundOf,
   unlessStopped,
 } from './runRecords'
+import { PlanParameters, type PlanStep, type TaskEnd, farOf } from './planParameters'
+import { moveRun } from './runStates'
 import type { Sessions } from './Sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
+import { moveTask } from './taskStates'
 import { addItem } from './threads'
-import { ToolRefused } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 import { summarize, words } from './words'
+import { findBasesAgain } from './baseAgain'
 
 interface RunShippingDependencies {
   readonly admit: (
@@ -71,7 +66,7 @@ interface RunShippingDependencies {
   ) => Effect.Effect<
     { nodeId: string; attemptId: NodeAttemptId },
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict | RunStopped,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly asking: (threadId: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly atWork: (taskId: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
@@ -83,7 +78,7 @@ interface RunShippingDependencies {
     fresh?: boolean,
   ) => Effect.Effect<boolean, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly changes: Changes['Service']
-  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly ended: (
     run: RunRow,
@@ -122,7 +117,7 @@ interface RunShippingDependencies {
     run: Pick<RunRow, 'projectId' | 'threadId'>,
     content: Readonly<Record<string, unknown>>,
     id?: string,
-  ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Crypto.Crypto | Ledger>
+  ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger>
   readonly review: (
     run: RunRow,
     round: number,
@@ -136,7 +131,7 @@ interface RunShippingDependencies {
   ) => Effect.Effect<
     void | { nodeId: string; attemptId: NodeAttemptId },
     unknown,
-    SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger | Artifacts
+    SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts
   >
   readonly scope: Scope.Scope
   readonly sessions: Sessions['Service']
@@ -158,7 +153,7 @@ interface RunShippingDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly unstuck: (
     run: RunRow,
@@ -651,8 +646,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             if (still?.id !== last.id || now?.state !== was) return false
             const at = yield* timestamp
             if (was === 'done') {
-              const state = yield* transition(taskLifecycle, 'done', 'open')
-              const revision = yield* change('tasks', taskId, { state, settledAt: null })
+              const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null }, by: 'runShipping.openRound' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -796,6 +790,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (((last.state === 'running' || last.state === 'suspended') && !replacing) || busyNow || (yield* atWork(taskId)))
           return yield* new ShipRefused({ taskId, why: 'working' })
         if (yield* unbranched(taskId)) return yield* new ShipRefused({ taskId, why: 'nothing' })
+        // A base a history rewrite pruned is found again first: what waits, its review and its push are all read from it.
+        yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
         const held = yield* changes.holds(taskId)
         const unpushed = (yield* changes.aheadOfOpen(taskId)).length > 0
         const after = yield* changes.unshipped(taskId)
@@ -818,7 +814,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           !(yield* changes.keptOpen(taskId)) &&
           (yield* changes.onlyBaseWaits(taskId))
         ) {
-          yield* changes.sendBaseOnly(taskId)
+          yield* changes.sendBaseOnly(taskId, options.wanted)
           if (route !== undefined && route.far !== 'push')
             for (const one of yield* changes.ofTask(taskId)) {
               if (one.state !== 'open') continue
@@ -888,6 +884,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           Effect.gen(function* () {
             const at = yield* timestamp
             const executionId = yield* newId(Ids.workflowExecution)
+            // A Ship kept for after its lead's turn, let go meanwhile (the person's Stop): admitted in this write or not at all.
+            if (options.wanted !== undefined && !(yield* options.wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
             if (replacing) {
               // Recheck after reading git and pinning the boundary. Retiring the predecessor and admitting this Ship are
               // one durable write: restart can resume neither an old implementation nor a half-admitted replacement.
@@ -898,11 +896,14 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ${last.id}
                       AND a.state NOT IN ('succeeded', 'failed', 'cancelled', 'superseded')`
               for (const attempt of attempts) {
-                const revision = yield* change('node_attempts', attempt.id, {
-                  state: 'cancelled',
-                  holdReason: null,
-                  output: JSON.stringify({ ...(JSON.parse(attempt.output ?? '{}') as object), stopped: true, replacedByShip: runId }),
-                  endedAt: at,
+                const revision = yield* moveAttempt(attempt.id, {
+                  to: 'cancelled',
+                  set: {
+                    holdReason: null,
+                    output: JSON.stringify({ ...(JSON.parse(attempt.output ?? '{}') as object), stopped: true, replacedByShip: runId }),
+                    endedAt: at,
+                  },
+                  by: 'runShipping.ship',
                 })
                 yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
                 yield* fact({
@@ -919,7 +920,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     AND state = 'open' AND node_attempt_id IN (SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
                       JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ${last.id})`
               for (const call of calls) {
-                const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'runShipping.ship' })
                 yield* fact({
                   projectId: task.projectId,
                   aggregateType: 'attention_request',
@@ -934,7 +935,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               for (const attempt of active) yield* change('run_attempts', attempt.id, { state: 'interrupted', endedAt: at })
               const executions = yield* sql<{ id: string }>`SELECT id FROM workflow_executions WHERE run_id = ${last.id}`
               for (const execution of executions) yield* change('workflow_executions', execution.id, { state: 'cancelled', endedAt: at })
-              const revision = yield* change('runs', last.id, { state: 'cancelled', endedAt: at })
+              const revision = yield* moveRun(last.id, { to: 'cancelled', set: { endedAt: at }, by: 'runShipping.ship' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'run',
@@ -1060,7 +1061,11 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         sql.withTransaction(
           Effect.gen(function* () {
             const admission = yield* admit(run, 'publish', 0, { end, ships: true })
-            const revision = yield* change('node_attempts', admission.attemptId, { state: 'running', startedAt: yield* timestamp })
+            const revision = yield* moveAttempt(admission.attemptId, {
+              to: 'running',
+              set: { startedAt: yield* timestamp },
+              by: 'runShipping.shipEnding',
+            })
             yield* fact({
               projectId: run.projectId,
               aggregateType: 'node_attempt',
@@ -1486,7 +1491,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         Effect.gen(function* () {
           const [now] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${taskId}`
           if (now?.state !== 'done') return
-          const revision = yield* change('tasks', taskId, { state: yield* transition(taskLifecycle, 'done', 'open'), settledAt: null })
+          const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null }, by: 'runShipping.reopened' })
           yield* fact({
             projectId,
             aggregateType: 'task',
@@ -1526,8 +1531,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       if (back.state !== 'done' || task?.state !== 'open' || committed) return
       // Only the person settles a task that isn't a change: written to after it settled, its round ends in Needs you.
       if (task.change === 0) return
-      const state = yield* transition(taskLifecycle, 'open', 'done')
-      const revision = yield* change('tasks', run.taskId, { state, settledAt: back.settledAt })
+      const revision = yield* moveTask(run.taskId, { to: 'done', set: { settledAt: back.settledAt }, by: 'runShipping.backWhereItWas' })
       yield* fact({
         projectId: run.projectId,
         aggregateType: 'task',

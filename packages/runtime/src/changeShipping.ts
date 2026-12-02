@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import type { Account, CodeHost, ConnectorFailed, Product, PushTarget, Repository } from '@althar/connectors'
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
-import { Cause, Clock, type Crypto, Deferred, type Duration, Effect, Option, Schema, type Scope } from 'effect'
+import { Cause, Clock, Deferred, type Duration, Effect, Option, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { onlyBase, ownCommits } from './baseOnly'
 import { leftByAlthar } from './branchUpdates'
@@ -14,17 +15,17 @@ import {
   type Held,
   type Host,
   type LinkRow,
-  Snapshot,
+  type Snapshot,
   type Store,
   type Unshipped,
   countOf,
   gitSaidOf,
-  latestOf,
   sourceOf,
 } from './changeRecords'
 import type { Connections } from './Connections'
 import { ChangedSinceSeen, type GitFailed, NotFound, PushRefused, ShipRefused } from './errors'
 import { evidencePaths } from './evidence'
+import type { FollowUps } from './FollowUps'
 import { forkOf, workRemotes } from './forks'
 import { commitOf, commitsAhead, commitsOf, countBetween, git, gitOutcome, isUnder, namedRemotes, remoteTip, uncommittedFiles } from './git'
 import type { InstanceInfo } from './Instance'
@@ -33,12 +34,14 @@ import type { LeftBehind } from './LeftBehind'
 import type { LiveEvent } from './Live'
 import { betweenAgents } from './needsYou'
 import { Policies, pushesCommits } from './Policies'
+import { latestOf } from './pullRequestStanding'
 import { commitsWord, nameOf } from './pullRequestWords'
 import { change, fact, timestamp } from './records'
 import type { Sessions } from './Sessions'
 import { noteUnsure, nowFor, there, unnoted } from './standsOn'
+import { moveTaskFrom } from './taskStates'
 import { addItem } from './threads'
-import { ToolRefused } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 import { words } from './words'
 
 export interface ChangeShippingDependencies {
@@ -81,6 +84,8 @@ export interface ChangeShippingDependencies {
     SqlClient.SqlClient
   >
   readonly decodeSnapshot: (input: unknown) => Effect.Effect<Snapshot, Schema.SchemaError>
+  /** What waits out a lead's turn before its commits go up or its branches are followed counts toward what follows from it. */
+  readonly followUps: FollowUps['Service']
   readonly goingFor: number
   readonly heard: (
     link: LinkRow,
@@ -90,7 +95,7 @@ export interface ChangeShippingDependencies {
   ) => Effect.Effect<
     boolean,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
   readonly instance: InstanceInfo
@@ -119,7 +124,7 @@ export interface ChangeShippingDependencies {
     link: LinkRow,
     title: string,
     description?: string,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly scope: Scope.Scope
   readonly sentTo: (projectId: string, url: string) => Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>
   readonly sessions: Sessions['Service']
@@ -144,6 +149,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     connections,
     current,
     decodeSnapshot,
+    followUps,
     goingFor,
     heard,
     hostOfRemotes,
@@ -560,8 +566,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // An abandoned task whose change merged on its host after all is done too: what it made is in, so it isn't reopened.
       if (task?.state !== 'open' && task?.state !== 'abandoned') return
       // A round of work under way settles it when it ends, by what it left (ADR-034).
-      const [working] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${taskId} AND state = 'running' LIMIT 1`
-      if (working !== undefined) return yield* touchCard(taskId)
+      const working = Effect.map(
+        sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${taskId} AND state = 'running' LIMIT 1`,
+        ([run]) => run !== undefined,
+      )
+      if (yield* working) return yield* touchCard(taskId)
       const { open, unmerged, someMerged } = yield* mergeOf(taskId)
       // Commits after a merged pull request are in none yet: a new one takes them.
       const after =
@@ -588,11 +597,22 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // Counted as stopping from before it is done, so a checkout it holds stays its own until they have (ADR-091).
       yield* leftBehind.stoppingWhile(
         taskId,
-        Effect.andThen(
+        Effect.flatMap(
           sql.withTransaction(
             Effect.gen(function* () {
+              // A round that opened while git looked settles it when it ends, as one under way before.
+              if (yield* working) return false
               const at = yield* timestamp
-              const revision = yield* change('tasks', taskId, { state: 'done', settledAt: at })
+              // Done only from where this read it may be, before git's work: one reopened as a draft meanwhile is left a draft,
+              // and the next settle, as its run ends, reads it again; one abandoned meanwhile is done all the same, as what it
+              // made is in; one settled meanwhile is settled once.
+              const revision = yield* moveTaskFrom(taskId, {
+                from: ['open', 'abandoned'],
+                to: 'done',
+                set: { settledAt: at },
+                by: 'changeShipping.settleIfDone',
+              })
+              if (revision === undefined) return false
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -602,9 +622,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
                 payload: { merged: true, ...(by.here === undefined ? {} : { here: by.here }) },
                 actorId: by.actorId,
               })
+              return true
             }),
           ),
-          leftBehind.settled(taskId),
+          (done) => (done ? leftBehind.settled(taskId) : Effect.void),
         ),
       )
       yield* touchCard(taskId)
@@ -729,6 +750,16 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       yield* touchCard(link.taskId)
     })
 
+  /** Whether the task's lead is in a turn now; nothing where the task has no thread of its own. */
+  const leadInTurn = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
+      if (thread === undefined) return undefined
+      const lead = yield* sessions.running(thread.id)
+      return Option.isSome(lead) && lead.value.turnRunning
+    })
+
   /**
    * Pushes what the lead committed to one of its task's open pull
    * requests, as the project's rules have it (ADR-072), saying so in the
@@ -793,6 +824,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const why = yield* heldOf(taskId, link, snapshot, workspace.path, workspace.branch, ahead)
       if (why !== null) return yield* holdPush(link, ahead.head, why)
       if (ahead.kind !== 'ahead') return
+      // A turn of its lead's begun since its last ended is that turn's to push, with push_to_pull_request or as it ends: what
+      // the branch holds may be what the lead is committing in it. Asked once its head was read, so one that begins after
+      // has nothing in the head that goes up.
+      if (yield* leadInTurn(taskId)) return
       const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url, 'althar'))
       if (pushed._tag === 'Success')
         return yield* sayOn(link, `Pushed ${commitsWord(ahead.count)} to ${nameOf(snapshot)} as the lead's turn ended.`)
@@ -1030,7 +1065,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       return waits
     })
 
-  const sendBaseOnly = (taskId: string) =>
+  const sendBaseOnly = (taskId: string, wanted?: Effect.Effect<boolean>) =>
     Effect.gen(function* () {
       const heads: Record<string, string> = {}
       const links = yield* linksOf(taskId)
@@ -1045,6 +1080,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           return yield* new ShipRefused({ taskId, why: 'working' })
         heads[workspace.id] = here.head
       }
+      // In the task's lock, with what goes read: a Ship let go meanwhile pushes nothing, one claimed here goes on.
+      if (wanted !== undefined && !(yield* wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
       const went = yield* shipToOpen(taskId, true, undefined, heads)
       yield* releaseHolds(taskId, 'shipped', undefined, heads)
       for (const one of went) {
@@ -1140,11 +1177,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // Stepped back into prototyping: its pull request stays as it is, whatever its lead commits.
       if (yield* keptOpenOf(taskId)) return
       if ((yield* publishing(taskId)) || (yield* roundUnderWay(taskId))) return
-      const sql = yield* SqlClient.SqlClient
-      const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
-      if (thread === undefined) return
-      const lead = yield* sessions.running(thread.id)
-      if (Option.isSome(lead) && lead.value.turnRunning) return
+      if ((yield* leadInTurn(taskId)) !== false) return
       // What the person committed by hand meanwhile is held first: Althar's own push would carry it up.
       yield* holdHands(taskId)
       for (const link of yield* linksOf(taskId)) {
@@ -1180,7 +1213,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const talked = (yield* turnHeadsOf(thread.taskId, event.threadId)) !== undefined
       if (!pushes && !talked) return
       holdingCommits.add(event.threadId)
-      yield* Effect.forkIn(
+      yield* followUps.later(
+        'Changes.commitsAfterTurn',
         Effect.sleep(dependencies.reportsWithin).pipe(
           Effect.andThen(sessions.untilIdle(event.threadId, dependencies.busyUpTo)),
           Effect.ensuring(Effect.sync(() => holdingCommits.delete(event.threadId))),
@@ -1264,12 +1298,38 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * its lead ends, once it is done, each of the task's folders is read for its branch. A folder now on another branch makes
    * that branch a change of the task's, working toward what the change it left did; the change it left keeps its branch and
    * pull request, with no folder (`away`) until it is worked on again. One left detached, or on the branch its change works
-   * toward, gets a line, once, and the lead puts it right. Then a change with no open pull request recorded takes one its
-   * host has from its own branch into what it works toward, opened by `gh pr create`, an MCP server or on the website.
+   * toward, gets a line, once in its thread, and the lead puts it right. Then a change with no open pull request recorded
+   * takes one its host has from its own branch into what it works toward, opened by `gh pr create`, an MCP server or on the
+   * website.
    */
   const followed = new Set<string>()
 
   const saidOf = new Set<string>()
+
+  /**
+   * A line about a change's folder or a pull request from its branch, said once: once a launch (`saidOf`), and not where the
+   * last line its thread has of the same kind (`kind`, how its title begins), of what isn't undone, says it already, as
+   * what follows a turn's end an earlier launch said may be given again after a restart. A line of the kind said between
+   * the two lets it be said again: a folder off its branch again, after it was somewhere else, is told again.
+   */
+  const sayOnce = (
+    key: string,
+    kind: string,
+    place: { readonly projectId: ProjectId; readonly threadId: string },
+    notice: { readonly source: 'runtime'; readonly severity: 'warning' | 'info'; readonly title: string; readonly description: null },
+  ) =>
+    Effect.gen(function* () {
+      if (saidOf.has(key)) return
+      saidOf.add(key)
+      const sql = yield* SqlClient.SqlClient
+      // The kind as its title begins in a notice as it is written, read whole rather than into.
+      const begins = `"title":${JSON.stringify(kind).slice(0, -1)}`
+      const [last] = yield* sql<{ content: string }>`
+            SELECT content FROM thread_items WHERE thread_id = ${place.threadId} AND kind = 'notice' AND undone_at IS NULL
+              AND instr(content, ${begins}) > 0
+            ORDER BY sequence DESC LIMIT 1`
+      if (last?.content !== JSON.stringify(notice)) yield* addItem(place, 'notice', notice)
+    })
 
   const followTurns = (event: LiveEvent): Effect.Effect<void, unknown, Store> =>
     Effect.gen(function* () {
@@ -1280,7 +1340,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             WHERE t.id = ${event.threadId} AND t.kind = 'task' AND k.state IN ('open', 'done')`
       if (thread === undefined) return
       followed.add(event.threadId)
-      yield* Effect.forkIn(
+      yield* followUps.later(
+        'Changes.branchesAfterTurn',
         Effect.sleep(dependencies.reportsWithin).pipe(
           Effect.andThen(sessions.untilIdle(event.threadId, dependencies.busyUpTo)),
           Effect.ensuring(Effect.sync(() => followed.delete(event.threadId))),
@@ -1323,18 +1384,20 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (now === row.branch) continue
         const changeName = row.name ?? row.branch
         if (now === '' || now === row.target) {
-          const key = `${row.id}:${now}`
-          if (saidOf.has(key)) continue
-          saidOf.add(key)
-          yield* addItem({ projectId: row.projectId, threadId: row.threadId }, 'notice', {
-            source: 'runtime',
-            severity: 'warning',
-            title:
-              now === ''
-                ? `The folder of ${changeName} is on no branch: its lead puts it back on ${row.branch}.`
-                : `The folder of ${changeName} is on ${now}, the branch its change works toward: its lead puts it back on ${row.branch}.`,
-            description: null,
-          })
+          yield* sayOnce(
+            `${row.id}:${now}`,
+            `The folder of ${changeName} is on `,
+            { projectId: row.projectId, threadId: row.threadId },
+            {
+              source: 'runtime',
+              severity: 'warning',
+              title:
+                now === ''
+                  ? `The folder of ${changeName} is on no branch: its lead puts it back on ${row.branch}.`
+                  : `The folder of ${changeName} is on ${now}, the branch its change works toward: its lead puts it back on ${row.branch}.`,
+              description: null,
+            },
+          )
           continue
         }
         // Another change of the task's on that branch takes the folder back; else the branch is a new change.
@@ -1449,15 +1512,17 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         const pull = open.value
         // One from the change's branch into another base, such as a backport, isn't the change's: named in a line, not taken.
         if ((pull.target ?? row.target) !== row.target) {
-          const key = `${pull.url}:other`
-          if (saidOf.has(key)) continue
-          saidOf.add(key)
-          yield* addItem({ projectId: row.projectId, threadId: row.threadId }, 'notice', {
-            source: 'runtime',
-            severity: 'info',
-            title: `${found.host.words.short} ${found.host.words.prefix}${pull.number}, from ${row.branch} into ${pull.target ?? ''}, isn't taken as its change's: attach it if it is.`,
-            description: null,
-          })
+          yield* sayOnce(
+            `${pull.url}:other`,
+            `${found.host.words.short} ${found.host.words.prefix}${pull.number}, from `,
+            { projectId: row.projectId, threadId: row.threadId },
+            {
+              source: 'runtime',
+              severity: 'info',
+              title: `${found.host.words.short} ${found.host.words.prefix}${pull.number}, from ${row.branch} into ${pull.target ?? ''}, isn't taken as its change's: attach it if it is.`,
+              description: null,
+            },
+          )
           continue
         }
         // By its number where the task has one repository, as it is that repository's; else by its link.

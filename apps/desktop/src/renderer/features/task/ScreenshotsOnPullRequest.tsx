@@ -1,5 +1,6 @@
 import type { ChangeSummary } from '@althar/contracts'
-import { type GalleryShot, PostScreenshots } from '@althar/ui'
+import { PostScreenshots } from '@althar/ui/outputs'
+import { type GalleryShot } from '@althar/ui/thread'
 import { useState } from 'react'
 
 import { productName } from '../../shared/products'

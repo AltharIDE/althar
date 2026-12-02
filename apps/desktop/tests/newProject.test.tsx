@@ -131,7 +131,7 @@ function NewProject({
 /** The tab, opened on a draft of its own, with a client and host that read the folders above. */
 const opened = (overrides: Parameters<typeof fakeClient>[0] = {}, host: Parameters<typeof fakeHost>[0] = {}) => {
   const fake = fakeClient({
-    readFolder: vi.fn(async (grant: string) => readings[grant] ?? readings.grant_ops!),
+    readFolder: vi.fn(async ({ grant }: { grant: string }) => readings[grant] ?? readings.grant_ops!),
     listHostRepositories: vi.fn(async () => HOSTED),
     ...overrides,
   })
@@ -198,7 +198,7 @@ describe('a new project from a folder', () => {
     const order: string[] = []
     const { client, draft, onCreated } = opened(
       {
-        prepareFolder: vi.fn(async (_grant: string, path?: string) => {
+        prepareFolder: vi.fn(async ({ path }: { path?: string }) => {
           order.push('prepare')
           return { did: 'started' as const, path: path ?? '', branch: 'main', files: 3 }
         }),
@@ -217,8 +217,9 @@ describe('a new project from a folder', () => {
     expect(screen.getByText('Create starts git in it. Its code stays on this Mac.')).toBeTruthy()
     await create('Tidepool')
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(draft.id))
-    expect(client.prepareFolder).toHaveBeenCalledWith('grant_files', '/Users/me/code/tidepool')
-    expect(client.openProject).toHaveBeenCalledWith('grant_files', {
+    expect(client.prepareFolder).toHaveBeenCalledWith({ grant: 'grant_files', path: '/Users/me/code/tidepool' })
+    expect(client.openProject).toHaveBeenCalledWith({
+      grant: 'grant_files',
       name: 'Tidepool',
       projectId: draft.id,
       ink: inkFor(draft.id, ['teal']),
@@ -245,8 +246,8 @@ describe('a new project from a folder', () => {
     await named('Two')
     await create('Two')
     await waitFor(() => expect(client.openProject).toHaveBeenCalled())
-    expect(client.prepareFolder).toHaveBeenCalledWith('grant_empty', '/Users/me/code/empty')
-    expect(client.prepareFolder).toHaveBeenCalledWith('grant_unborn', UNBORN.path)
+    expect(client.prepareFolder).toHaveBeenCalledWith({ grant: 'grant_empty', path: '/Users/me/code/empty' })
+    expect(client.prepareFolder).toHaveBeenCalledWith({ grant: 'grant_unborn', path: UNBORN.path })
   })
 
   it('shows what other tools left in its folders, nothing taken, and brings in what was taken once it is made', async () => {
@@ -324,7 +325,7 @@ describe('a new project from a folder', () => {
       .fn<() => Promise<ReadonlyArray<string>>>()
       .mockResolvedValueOnce(['grant_documents'])
       .mockResolvedValue(['grant_inside'])
-    const readFolder = vi.fn(async (grant: string) => {
+    const readFolder = vi.fn(async ({ grant }: { grant: string }) => {
       if (grant === 'grant_documents')
         throw new ApiError({
           reason: 'FolderRefused',
@@ -652,7 +653,7 @@ describe('a new project cloned from its host', () => {
         return { grant: 'grant_tidepool', path: '/Users/me/code/tidepool' }
       }),
       // An empty repository clones too: made ready, it gets a first commit to branch from.
-      prepareFolder: vi.fn(async (_grant: string, path?: string) => {
+      prepareFolder: vi.fn(async ({ path }: { path?: string }) => {
         order.push('prepare')
         return { did: 'committed' as const, path: path ?? '', branch: 'main', files: 0 }
       }),
@@ -687,16 +688,18 @@ describe('a new project cloned from its host', () => {
     await create('Tidepool')
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
     expect(host.clonePlace).toHaveBeenCalled()
-    expect(client.cloneRepository).toHaveBeenCalledWith('grant_code', { connectionId: 'conn1', path: ['you', 'tidepool'] })
+    expect(client.cloneRepository).toHaveBeenCalledWith({ grant: 'grant_code', from: { connectionId: 'conn1', path: ['you', 'tidepool'] } })
     expect(client.openProject).toHaveBeenCalledWith(
-      'grant_tidepool',
-      expect.objectContaining({ repositories: [{ grant: 'grant_tidepool', path: '/Users/me/code/tidepool' }] }),
+      expect.objectContaining({ grant: 'grant_tidepool', repositories: [{ grant: 'grant_tidepool', path: '/Users/me/code/tidepool' }] }),
     )
-    expect(client.setProjectTracker).toHaveBeenCalledWith(draft.id, {
-      connectionId: 'conn1',
-      container: { id: 'you/tidepool', name: 'you/tidepool' },
+    expect(client.setProjectTracker).toHaveBeenCalledWith({
+      projectId: draft.id,
+      tracker: {
+        connectionId: 'conn1',
+        container: { id: 'you/tidepool', name: 'you/tidepool' },
+      },
     })
-    expect(client.prepareFolder).toHaveBeenCalledWith('grant_tidepool', '/Users/me/code/tidepool')
+    expect(client.prepareFolder).toHaveBeenCalledWith({ grant: 'grant_tidepool', path: '/Users/me/code/tidepool' })
     expect(order).toEqual(['clone', 'prepare', 'open'])
   })
 
@@ -706,7 +709,7 @@ describe('a new project cloned from its host', () => {
       ['git@gitlab.com:you/tidepool.git', false],
       ['git@github.com:You/Tidepool.git', true],
     ] as const) {
-      const readFolder = vi.fn(async (grant: string) =>
+      const readFolder = vi.fn(async ({ grant }: { grant: string }) =>
         grant === 'grant_f-tidepool'
           ? { kind: 'repository' as const, name: 'tidepool', repositories: [repo('/Users/me/code/tidepool', remote)], project: null }
           : (readings[grant] ?? readings.grant_ops!),
@@ -782,7 +785,10 @@ describe('a new project cloned from its host', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Clone someone/elsewhere' }))
     await create('Elsewhere')
     await waitFor(() =>
-      expect(client.cloneRepository).toHaveBeenCalledWith('grant_code', { url: 'https://gitlab.com/someone/elsewhere.git' }),
+      expect(client.cloneRepository).toHaveBeenCalledWith({
+        grant: 'grant_code',
+        from: { url: 'https://gitlab.com/someone/elsewhere.git' },
+      }),
     )
   })
 
@@ -803,12 +809,12 @@ describe('a new project cloned from its host', () => {
     await create('Tidepool')
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
     expect(vi.mocked(client.cloneRepository).mock.calls).toEqual([
-      ['grant_code', { connectionId: 'conn1', path: ['you', 'tidepool'] }],
-      ['grant_code', { connectionId: 'conn1', path: ['charrette', 'althar'] }],
+      [{ grant: 'grant_code', from: { connectionId: 'conn1', path: ['you', 'tidepool'] } }],
+      [{ grant: 'grant_code', from: { connectionId: 'conn1', path: ['charrette', 'althar'] } }],
     ])
     expect(client.openProject).toHaveBeenCalledWith(
-      'grant_tidepool',
       expect.objectContaining({
+        grant: 'grant_tidepool',
         repositories: [
           { grant: 'grant_tidepool', path: '/Users/ada/code/tidepool' },
           { grant: 'grant_althar', path: '/Users/ada/code/althar' },
@@ -826,7 +832,10 @@ describe('a new project cloned from its host', () => {
     await userEvent.click(row)
     await create('Old')
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
-    expect(client.cloneRepository).toHaveBeenCalledWith('grant_code', { connectionId: 'conn1', path: ['charrette', 'old'] })
+    expect(client.cloneRepository).toHaveBeenCalledWith({
+      grant: 'grant_code',
+      from: { connectionId: 'conn1', path: ['charrette', 'old'] },
+    })
   })
 
   it('says a token lists only the repositories it was given, opens where it is given more, and reads them again once back', async () => {
@@ -998,7 +1007,7 @@ describe('a new project on a home on another computer', () => {
   ) => {
     const fake = fakeClient({
       connection: remoteConnection(calls),
-      readFolder: vi.fn(async (grant: string) =>
+      readFolder: vi.fn(async ({ grant }: { grant: string }) =>
         grant === 'grant_site' ? { kind: 'repository' as const, name: 'site', repositories: [SITE], project: null } : readings.grant_ops!,
       ),
       publishRepository: refused(),
@@ -1044,7 +1053,9 @@ describe('a new project on a home on another computer', () => {
     await userEvent.keyboard('{Escape}')
     await userEvent.click(row)
     await create('Site')
-    await waitFor(() => expect(at.client.cloneRepository).toHaveBeenCalledWith('grant_code', { url: 'https://github.com/acme/site' }))
+    await waitFor(() =>
+      expect(at.client.cloneRepository).toHaveBeenCalledWith({ grant: 'grant_code', from: { url: 'https://github.com/acme/site' } }),
+    )
   })
 
   it('lists every repository the home’s connection reaches, several cloned there at once, and says where its token reaches only some', async () => {
@@ -1057,7 +1068,10 @@ describe('a new project on a home on another computer', () => {
     expect(screen.getByText('Your GitHub token reaches only what it was given of ada’s repositories.')).toBeTruthy()
     await create('Tidepool')
     await waitFor(() => expect(at.client.cloneRepository).toHaveBeenCalledTimes(2))
-    expect(at.client.cloneRepository).toHaveBeenLastCalledWith('grant_code', { connectionId: 'conn1', path: ['charrette', 'althar'] })
+    expect(at.client.cloneRepository).toHaveBeenLastCalledWith({
+      grant: 'grant_code',
+      from: { connectionId: 'conn1', path: ['charrette', 'althar'] },
+    })
   })
 
   it('asks an older home, which can’t say what its connection leaves out, only for its repositories', async () => {
@@ -1106,7 +1120,10 @@ describe('a new project on a home on another computer', () => {
     await userEvent.click(row)
     await create('Site')
     await waitFor(() =>
-      expect(at.client.cloneRepository).toHaveBeenCalledWith('grant_code', { connectionId: 'conn_dc', path: ['PLAT', 'site'] }),
+      expect(at.client.cloneRepository).toHaveBeenCalledWith({
+        grant: 'grant_code',
+        from: { connectionId: 'conn_dc', path: ['PLAT', 'site'] },
+      }),
     )
   })
 
@@ -1167,7 +1184,10 @@ describe('a new project on a home on another computer', () => {
     await userEvent.click(row)
     await create('Harbor')
     await waitFor(() =>
-      expect(at.client.cloneRepository).toHaveBeenCalledWith('grant_code', { connectionId: 'conn1', path: ['acme', 'harbor'] }),
+      expect(at.client.cloneRepository).toHaveBeenCalledWith({
+        grant: 'grant_code',
+        from: { connectionId: 'conn1', path: ['acme', 'harbor'] },
+      }),
     )
   })
 
@@ -1218,7 +1238,10 @@ describe('a new project on a home on another computer', () => {
     await userEvent.click(mine[0]!)
     await create('Tide')
     await waitFor(() =>
-      expect(at.client.cloneRepository).toHaveBeenCalledWith('grant_code', { connectionId: 'conn_dc', path: ['PLAT', 'tide'] }),
+      expect(at.client.cloneRepository).toHaveBeenCalledWith({
+        grant: 'grant_code',
+        from: { connectionId: 'conn_dc', path: ['PLAT', 'tide'] },
+      }),
     )
   })
 
@@ -1228,7 +1251,10 @@ describe('a new project on a home on another computer', () => {
     await userEvent.click(screen.getAllByRole('button', { name: 'Clone PLAT/tide' })[0]!)
     await create('Tide')
     await waitFor(() =>
-      expect(at.client.cloneRepository).toHaveBeenCalledWith('grant_code', { connectionId: 'conn_dc', path: ['PLAT', 'tide'] }),
+      expect(at.client.cloneRepository).toHaveBeenCalledWith({
+        grant: 'grant_code',
+        from: { connectionId: 'conn_dc', path: ['PLAT', 'tide'] },
+      }),
     )
   })
 
@@ -1247,7 +1273,7 @@ describe('a new project on a home on another computer', () => {
     await userEvent.click(way(/^A folder/))
     const list = await screen.findByRole('list', { name: 'Repositories on this home' })
     await userEvent.click(within(list).getByRole('checkbox', { name: /^site/ }))
-    await waitFor(() => expect(at.client.readFolder).toHaveBeenCalledWith('grant_site'))
+    await waitFor(() => expect(at.client.readFolder).toHaveBeenCalledWith({ grant: 'grant_site' }))
     expect(screen.queryByRole('button', { name: /Choose a folder/ })).toBeNull()
     expect(at.host.pickFolders).not.toHaveBeenCalled()
     expect(at.host.findRepositories).not.toHaveBeenCalled()
@@ -1258,7 +1284,7 @@ describe('a new project on a home on another computer', () => {
     await userEvent.click(way(/^Start empty/))
     await named('Tide Tables')
     await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))
-    await waitFor(() => expect(at.client.placeRepository).toHaveBeenCalledWith('grant_code', 'Tide Tables'))
+    await waitFor(() => expect(at.client.placeRepository).toHaveBeenCalledWith({ grant: 'grant_code', name: 'Tide Tables' }))
     expect(screen.queryByRole('button', { name: /^Change/ })).toBeNull()
     expect(at.host.pickPlace).not.toHaveBeenCalled()
   })

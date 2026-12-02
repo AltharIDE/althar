@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 
 import type { AgentSettingsFile, RepositoryAgentSettings } from '@althar/contracts'
-import type { TrustDecided, TrustFile } from '@althar/ui'
+import type { TrustDecided, TrustFile } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'

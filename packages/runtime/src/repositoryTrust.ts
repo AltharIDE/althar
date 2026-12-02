@@ -1,4 +1,4 @@
-import type { AgentSettingsFile, RepositoryAgentSettings, RepositoryRun, SettingsAgent } from '@althar/contracts'
+import { type AgentSettingsFile, type RepositoryAgentSettings, type RepositoryRun, SettingsAgent } from '@althar/contracts'
 import { type CommandEnvelope, Ids, newId, type ProjectId } from '@althar/domain'
 import {
   type AgentDefinition,
@@ -38,7 +38,8 @@ interface Decision {
   readonly runs: ReadonlyArray<RepositoryRun>
 }
 
-const AGENTS: ReadonlyArray<string> = ['claude-code', 'codex', 'opencode']
+/** An agent whose repository settings Althar reads, as the contract lists them. */
+const readsSettings = Schema.is(SettingsAgent)
 
 const runsOf = (text: string): ReadonlyArray<RepositoryRun> => {
   try {
@@ -55,8 +56,8 @@ const decisionsOf = (bindingId: string) =>
     const rows = yield* sql<{ agent: string; file: string; hash: string; trusted: number; runs: string }>`
       SELECT agent, file, hash, trusted, runs FROM repository_trust WHERE binding_id = ${bindingId} ORDER BY file`
     return rows.flatMap((row): ReadonlyArray<Decision> =>
-      AGENTS.includes(row.agent)
-        ? [{ agent: row.agent as SettingsAgent, file: row.file, hash: row.hash, trusted: row.trusted === 1, runs: runsOf(row.runs) }]
+      readsSettings(row.agent)
+        ? [{ agent: row.agent, file: row.file, hash: row.hash, trusted: row.trusted === 1, runs: runsOf(row.runs) }]
         : [],
     )
   })
@@ -262,9 +263,9 @@ export const withoutSettings = (
  */
 export const settingsHoldFor = (definition: AgentDefinition, projectId: string, starting: StartingIn, onWorker = false) =>
   Effect.gen(function* () {
-    const agent = definition.id as SettingsAgent
+    const agent = definition.id
     const none: SettingsHold = { options: {}, offer: undefined }
-    if (!AGENTS.includes(agent)) return none
+    if (!readsSettings(agent)) return none
     const files = (yield* Effect.promise(() => readRepositorySettings(starting.root, starting.within))).filter(
       (file) => file.agent === agent,
     )

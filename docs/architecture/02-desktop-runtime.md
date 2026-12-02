@@ -304,7 +304,7 @@ keep working there (DEV-122).
 Quitting (`main.ts`, `before-quit`):
 
 1. every quit, from the menu, ⌘Q, the edge or a window closing, is held while
-   main asks the runtime what it would stop (`work`, `runtime/atWork.ts`):
+   main asks the runtime what it would stop (`work`, `Host.work` in `@althar/runtime/host`):
    the leads and reviews at work as Busy counts them, the project runs still
    going, and what agents left running. With nothing at work it goes on at
    once; a runtime that doesn't answer in time is not nothing: the question

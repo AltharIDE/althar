@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 
 import type { RepositoryAgentSettings } from '@althar/contracts'
-import { RepositoryTrustStep } from '@althar/ui'
+import { RepositoryTrustStep } from '@althar/ui/setup'
 
 import { trustFileOf, useAgentSettings } from './useAgentSettings'
 

@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, tmpdir } from 'node:os'
@@ -114,8 +115,13 @@ const KEEP = setting('ALTHAR_KEEP_CARDS', '1') === '1'
 /**
  * How long Althar keeps a card between reads (`KEPT_FOR`), given the runtime as Althar runs it: none where
  * `ALTHAR_KEEP_CARDS=0`, and nothing to give on a commit from before cards were kept, so the same run times both.
+ * Looked for where the cards are kept (queries/cards.ts), else in Queries.ts, as a commit from before it was split by
+ * screen has it.
  */
-const keptFor = (QueriesModule as { readonly KEPT_FOR?: Duration.Duration }).KEPT_FOR
+const keptFor = [
+  ...Object.values(import.meta.glob<{ readonly KEPT_FOR?: Duration.Duration }>('../../src/queries/cards.ts', { eager: true })),
+  QueriesModule as { readonly KEPT_FOR?: Duration.Duration },
+].find((module) => module.KEPT_FOR !== undefined)?.KEPT_FOR
 const keeping = keptFor === undefined ? {} : { keptFor: KEEP ? keptFor : Duration.zero }
 /** How far away the host is: each of its API's calls waits this long, as GitHub's took on average in the person's log. */
 const HOST_MS = Number(setting('ALTHAR_HOST_MS', '400'))

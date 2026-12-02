@@ -8,7 +8,7 @@ import {
   type WindowKind,
 } from '@althar/provider-adapters'
 import type { ProjectId } from '@althar/domain'
-import { Clock, Context, Duration, Effect, Layer, Option, Random, Schema } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Random, type Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type Account, Accounts } from './Accounts'
@@ -225,12 +225,15 @@ export const noReportWords = (input: {
   readonly from: { readonly agent: string; readonly model: string | null }
   readonly to: { readonly agent: string; readonly model: string | null }
   readonly step?: keyof typeof outStep
+  /** What it last did, as `lastDone` says it, where its thread says anything. */
+  readonly did?: string | null
 }): string => {
   const same = input.from.model !== null && input.from.model === input.to.model
   const name = (who: { readonly agent: string; readonly model: string | null }) =>
     who.model === null ? who.agent : same ? `${who.model} on ${who.agent}` : who.model
   const work = input.step === undefined ? 'the step' : outStep[input.step].work
-  return `${name(input.from)} ended twice without a report. ${name(input.to)} takes ${work} over.`
+  const did = input.did === undefined || input.did === null ? '' : ` ${input.did}`
+  return `${name(input.from)} ended twice without a report.${did} ${name(input.to)} takes ${work} over.`
 }
 
 /**
@@ -247,6 +250,15 @@ export const routeWords = (input: {
   if (input.to.otherModel !== true) return `${off}: it carries on through ${input.to.agent}.`
   return `${off}, and no other agent with room offers it, so ${whoWords(input.to)}, a different model, takes the work over.`
 }
+
+/**
+ * What a thread says where the agent the work was given stopped listing its model, and still didn't when asked again a
+ * while: it carries on with the same model through another agent.
+ */
+export const goneWords = (input: {
+  readonly from: { readonly agent: string; readonly model: string | null }
+  readonly to: { readonly agent: string }
+}): string => `${input.from.agent} stopped listing ${input.from.model ?? 'its model'}: it carries on through ${input.to.agent}.`
 
 /** Words that open a sentence. */
 export const capitalized = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`
@@ -378,6 +390,10 @@ export class Limits extends Context.Service<
       readonly projectId: string
       /** The other step's, where the work is a review of it: the review never goes to it (`standing`'s `reviewing`). */
       readonly reviewing?: ModelChoice
+      /** The agent stopped listing the model: it goes elsewhere as one turned off there does. */
+      readonly gone?: boolean
+      /** Other agents it doesn't go to, as ones that stopped listing it too. */
+      readonly besides?: ReadonlyArray<string>
     }): Effect.Effect<
       { readonly kind: 'here' } | { readonly kind: 'elsewhere'; readonly to: Takeover } | { readonly kind: 'none' },
       Failure
@@ -659,7 +675,7 @@ export class Limits extends Context.Service<
             const agent = agents.list.find((entry) => entry.definition.id === choice.agentId)
             const offered = catalog.find((one) => one.agentId === choice.agentId)
             const model = offered?.models.find((one) => one.id === (choice.model ?? offered.model))
-            return makerOf(agent === undefined || model === undefined ? null : facts.of(agent.definition, model), choice.agentId, model)
+            return makerOf(agent === undefined || model === undefined ? null : facts.of(agent.definition, model), agent?.definition, model)
           }
           const otherMaker = makerFor(input.other)
           const fromMaker = makerFor(input.from ?? input.planned)
@@ -701,7 +717,7 @@ export class Limits extends Context.Service<
                     : [{ id: preferred, name: preferred ?? entry.definition.name }]
             for (const model of candidates) {
               const fact = model.id === null ? null : facts.of(entry.definition, { id: model.id, name: model.name })
-              const maker = makerOf(fact, agentId, model.id === null ? undefined : { id: model.id, name: model.name })
+              const maker = makerOf(fact, entry.definition, model.id === null ? undefined : { id: model.id, name: model.name })
               const ownWork =
                 input.other !== undefined &&
                 (otherMaker !== null && maker !== null ? maker === otherMaker : agentId === input.other.agentId)
@@ -1036,15 +1052,19 @@ export class Limits extends Context.Service<
           Effect.gen(function* () {
             if (input.model === null) return { kind: 'here' as const }
             // Read as it is kept, not from the agent's models: asking the agent isn't started for it, and a list a moment
-            // stale (as Codex's can be) never moves a lead that is fine where it is.
-            const [off] = yield* sql<{ model: string }>`
-              SELECT model FROM model_blocks WHERE agent_id = ${input.agentId} AND model = ${input.model}`
+            // stale (as Codex's can be) never moves a lead that is fine where it is. One its agent stopped listing, asked
+            // again a while, goes as one turned off does.
+            const [off] =
+              input.gone === true
+                ? [{ model: input.model }]
+                : yield* sql<{ model: string }>`
+                    SELECT model FROM model_blocks WHERE agent_id = ${input.agentId} AND model = ${input.model}`
             if (off === undefined) return { kind: 'here' as const }
             // Turned off there: the same model through another agent with room, never another model unasked.
             const same = (yield* ranked({
               projectId: input.projectId,
               from: { agentId: input.agentId, model: input.model },
-              besides: [input.agentId],
+              besides: [input.agentId, ...(input.besides ?? [])],
               ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
             })).find((one) => one.sameModel)
             if (same === undefined) return { kind: 'none' as const }

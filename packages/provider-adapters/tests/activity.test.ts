@@ -66,6 +66,8 @@ describe('webCallOf', () => {
       action: 'fetch',
       url: 'https://opencode.ai/docs',
     })
+    // A fetch whose input names no address, as a streaming call's first frame leaves it.
+    assert.isUndefined(webCallOf('fetch', {}))
   })
 
   it('is nothing for the repository’s own searches, a fetch of no web address, or no input', () => {
@@ -100,6 +102,8 @@ describe('pagesIn', () => {
     const started = performance.now()
     assert.strictEqual(pagesIn(many), 'https://[')
     assert.isBelow(performance.now() - started, 200)
+    // One that won't parse and has no query to cut at stays as it was.
+    assert.strictEqual(pagesIn('Read http://[ now'), 'Read http://[ now')
   })
 })
 
@@ -110,6 +114,12 @@ describe('subAgentOf', () => {
     assert.isUndefined(subAgentOf('', undefined, claude('Agent')))
     // Its first call, before its input streamed in: a label that stands in, which what it was asked replaces once said.
     assert.deepStrictEqual(subAgentOf('Task', {}, claude('Task')), { label: 'Task', guessed: true })
+    assert.deepStrictEqual(subAgentOf('', {}, claude('Task')), { label: 'Sub-agent', guessed: true })
+    assert.deepStrictEqual(subAgentOf('Task', { model: 'opus' }, claude('Task')), {
+      label: 'Task',
+      guessed: true,
+      model: 'opus',
+    })
     assert.deepStrictEqual(
       subAgentOf('Find the readers', { description: 'Find the readers', prompt: 'Look for…', subagent_type: 'Explore' }, claude('Agent')),
       { label: 'Find the readers', type: 'Explore' },
@@ -141,6 +151,8 @@ describe('subAgentOf', () => {
     assert.strictEqual(subAgentOf('Read file', { path: 'a.ts' }), undefined)
     assert.strictEqual(subAgentOf('wait', { receiverThreadIds: ['t'] }), undefined)
     assert.strictEqual(subAgentOf('Plan', { description: 'no kind' }), undefined)
+    // It names a kind, but neither what it was asked nor a description to stand in for it.
+    assert.strictEqual(subAgentOf('Plan', { subagent_type: 'Explore' }), undefined)
   })
 })
 

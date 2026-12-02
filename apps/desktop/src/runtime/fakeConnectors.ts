@@ -11,6 +11,7 @@ import {
   type Product,
   type ProductInfo,
   products,
+  pushAnswer,
 } from '@althar/connectors'
 import { type FakeCheck, makeFakeService, routed } from '@althar/connectors/testing'
 import { Connectors } from '@althar/runtime'
@@ -83,6 +84,30 @@ github.addIssue({ ref: 'meridian/api#12', title: 'Checkout gives up after one tr
 for (const pull of JSON.parse(process.env.ALTHAR_FAKE_PULLS ?? '[]') as ReadonlyArray<{ title: string; author: string; headSha: string }>)
   github.addPullRequest({ path: ['meridian', 'api'], ...pull })
 
+/**
+ * Where a test pushes over HTTP to a server of its own on loopback (ALTHAR_FAKE_REMOTE), GitHub's check asks it git's first
+ * question of a push, as the real check does, and says the repository it refuses: the only address these tests reach.
+ */
+const checkedPush: Access = (input) =>
+  Effect.flatMap(github.access(input), (report): Effect.Effect<AccessReport> => {
+    const remote = process.env.ALTHAR_FAKE_REMOTE ?? ''
+    if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(remote)) return Effect.succeed(report)
+    return Effect.map(pushAnswer(globalThis.fetch, remote, 'Basic e2e'), (answer) =>
+      answer !== 'no'
+        ? report
+        : {
+            ...report,
+            lines: report.lines.map((said) =>
+              said.need === 'push'
+                ? line('push', 'no', {
+                    reason: { kind: 'no_push', names: ['meridian/api'], url: 'https://github.com/settings/personal-access-tokens' },
+                  })
+                : said,
+            ),
+          },
+    )
+  })
+
 export const fakeConnectors = Layer.succeed(
   Connectors,
   Connectors.of({
@@ -91,7 +116,7 @@ export const fakeConnectors = Layer.succeed(
         ...products.github,
         hosted: { webUrl: HOST, apiUrl: `${HOST}/api/v3` },
         make: () => ({ host: github, tracker: github }),
-        access: github.access,
+        access: checkedPush,
       },
     ],
     fetch: () => Promise.reject(new Error('The end-to-end tests reach no network')),
@@ -111,7 +136,9 @@ export const fakeConnectors = Layer.succeed(
  * northwind.atlassian.net. Linear has two workspaces, Northwind and, for
  * a key with `halyard` in it, Halyard, side by side (ADR-059). A GitHub
  * token with `readonly` in it can't open pull requests the first time it is
- * checked; an Atlassian token with `old` in it ran out.
+ * checked; an Atlassian token with `old` in it ran out. Given
+ * ALTHAR_TRELLO_CLIENT_ID, Trello signs in through Althar's app in the
+ * browser, whose page comes back to the loopback address as Atlassian's would.
  */
 
 const fake = (
@@ -212,6 +239,17 @@ const demoMake =
 
 /** What the demo's servers answer, asked without signing in. */
 const demoFetch: Fetch = async (url) => {
+  // Atlassian's token endpoint, for Trello's sign-in through Althar's app: a token for every scope it asks, renewed for an hour.
+  if (url === 'https://auth.atlassian.com/oauth/token')
+    return new Response(
+      JSON.stringify({
+        access_token: 'trello-oauth-demo',
+        refresh_token: 'trello-refresh-demo',
+        expires_in: 3_600,
+        scope: 'read:board:trello write:board:trello read:member:trello offline_access',
+      }),
+      { status: 200 },
+    )
   if (url === 'https://git.halyard.dev/api/v4/version')
     return new Response(JSON.stringify({ message: '401 Unauthorized' }), { status: 401, headers: { 'x-gitlab-meta': '{}' } })
   if (url === 'https://northwind.atlassian.net/rest/api/2/serverInfo')
@@ -232,7 +270,8 @@ export const demoConnectors = Layer.succeed(
   Connectors.of({
     products: Object.values(products).map((info) => ({ ...info, make: demoMake(info.product), access: demoAccess(info.product) })),
     fetch: demoFetch,
-    clientIds: {},
+    // Trello's sign-in through Althar's app where the run gives its id, as a build given one does; every other service's by a token.
+    clientIds: process.env.ALTHAR_TRELLO_CLIENT_ID ? { trello: process.env.ALTHAR_TRELLO_CLIENT_ID } : {},
     callbackPort: 0,
     cliToken: (tool, host) =>
       Effect.succeed(tool === 'gh' && host === 'github.com' ? 'gho_demo' : tool === 'glab' && host === 'gitlab.com' ? 'glpat-demo' : null),

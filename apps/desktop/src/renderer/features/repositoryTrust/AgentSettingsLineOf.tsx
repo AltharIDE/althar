@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
-import { RepositoryTrustLine } from '@althar/ui'
+import { RepositoryTrustLine } from '@althar/ui/setup'
+import { AltharLine } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
@@ -32,6 +33,7 @@ export function AgentSettingsLineOf({ offer, title }: { offer: Extract<Offer, { 
   }
   return (
     <RepositoryTrustLine
+      line={AltharLine}
       title={title}
       repository={offer.repository}
       files={offer.files.map(trustFileOf)}

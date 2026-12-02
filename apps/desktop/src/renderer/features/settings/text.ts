@@ -1,4 +1,6 @@
-import { chord, type CoAuthorCommit, keys, modKey, type ReviewSealSample } from '@althar/ui'
+import { codeWords } from '@althar/contracts'
+import { chord, keys, modKey } from '@althar/ui/foundations'
+import { type CoAuthorCommit, type ReviewSealSample } from '@althar/ui/setup'
 
 import { device, platform } from '../../shared/device'
 
@@ -9,6 +11,12 @@ const capital = (words: string) => `${words.slice(0, 1).toUpperCase()}${words.sl
 export const text = {
   /** Under Remove, on a home over SSH that runs an older Althar, which lets no window but its own manage workers. */
   olderHome: (home: string) => `${home} runs an older Althar: update it to remove its workers from here.`,
+  /** Add a worker… asked before the home's workers could be read: what was read decides how one is added. */
+  workersUnread: (home: string) => `Althar couldn’t read ${home}’s workers, so it can’t add one yet.`,
+  workersAgain: 'Try again',
+  workersCancel: 'Cancel',
+  /** Under Phones, in a window that may not pair one with its home (one paired over the network): where it's done, as the home says. */
+  phonesElsewhere: codeWords({ _tag: 'Forbidden', why: 'admin' }),
   /** The gear at the end of the window's bar, which every screen has: Althar's, not a project's. */
   gear: 'Althar settings',
   /** The quick settings, as a screen reader names them. */

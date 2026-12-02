@@ -1,8 +1,10 @@
 import { arch, release } from 'node:os'
 
-import { app, ipcMain, type UtilityProcess } from 'electron'
+import { app, type UtilityProcess } from 'electron'
 
-import { type Fields, type LogFile, openLogFile } from '../logs/logFile'
+import { type Fields, type LogFile, openLogFile } from '@althar/runtime/logFile'
+
+import { hear } from './ipc'
 import { framesIn } from './lag'
 
 /*
@@ -74,7 +76,7 @@ export const startLogs = ({ dir, passOn }: { readonly dir: string; readonly pass
   app.on('before-quit', () => info('Althar quitting'))
 
   // What made a window's page slow: its long frames and slow presses, a few at a time (renderer/shared/frames.ts).
-  ipcMain.on('althar:window-frames', (event, said: unknown) => {
+  hear('althar:window-frames', (event, said: unknown) => {
     const batch = framesIn(said)
     if (batch === null) return
     for (const { kind, ms, blockingMs, event: pressed, on, script } of batch.frames)
@@ -91,7 +93,7 @@ export const startLogs = ({ dir, passOn }: { readonly dir: string; readonly pass
   })
 
   // What the window couldn't handle: its uncaught errors and rejections, as it sends them.
-  ipcMain.on('althar:window-error', (_event, report: unknown) => {
+  hear('althar:window-error', (_event, report: unknown) => {
     const { kind, message, stack, source } = (typeof report === 'object' && report !== null ? report : {}) as Record<string, unknown>
     error(kind === 'rejection' ? 'Unhandled rejection in the window' : 'Uncaught in the window', {
       error: said(message, 2_000),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { BoardTask, ThreadSnapshot } from '@althar/contracts'
-import { TaskStatus } from '@althar/ui'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import { readyCardOf, runningCardOf, stoppedCardOf } from '../src/renderer/features/board/BoardView'
 import { elapsedOf, statusOf, tookOf } from '../src/renderer/features/task/TaskView'

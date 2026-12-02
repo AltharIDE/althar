@@ -121,18 +121,22 @@ export const useAgentTools = (options: { readonly check?: boolean } = {}): Agent
     busy,
     setRoles: (kind, name, roles, repository = null) => {
       shown(kind, name, repository, (row) => ({ ...row, roles: [...roles] }))
-      after(client.setToolRoles(kind, name, roles, null, repository))
+      after(client.setToolRoles({ kind, name, roles, projectId: null, repository }))
     },
     setInProject: (kind, name, projectId, on) => {
       shown(kind, name, null, (row) => ({ ...row, offIn: on ? row.offIn.filter((id) => id !== projectId) : [...row.offIn, projectId] }))
-      after(client.setToolInProject(kind, name, projectId, on))
+      after(client.setToolInProject({ kind, name, projectId, on }))
     },
-    setSync: (kind, on, takeBack) => after(client.setToolSync(kind, on, takeBack)),
-    keep: (kind, agent, name, out) => after(client.setToolKeptOut(kind, agent, name, out)),
-    pick: (kind, name, way) => after(client.pickToolWay(kind, name, way)),
-    undo: (id) => after(client.undoToolSync(id)),
-    signIn: (agent, name) => after(client.signInToolServer(agent, name)),
-    add: (server, agents) => changing(() => client.addServer(server, agents)),
-    remove: (name) => changing(() => client.removeServer(name)),
+    /* oxlint-disable althar/press-at-once -- Not instant yet: what each changes shows once the runtime has it and the tools are read again. */
+    setSync: (kind, on, takeBack) => after(client.setToolSync({ kind, on, takeBack })),
+    keep: (kind, agent, name, out) => after(client.setToolKeptOut({ kind, agent, name, out })),
+    pick: (kind, name, way) => after(client.pickToolWay({ kind, name, way })),
+    undo: (id) => after(client.undoToolSync({ id })),
+    signIn: (agent, name) => after(client.signInToolServer({ agent, name })),
+    /* oxlint-enable althar/press-at-once */
+    // oxlint-disable-next-line althar/press-at-once -- A dialog the runtime checks (a server's name, what it starts): it stays open, busy, so a refusal lands at its field.
+    add: (server, agents) => changing(() => client.addServer({ server, agents })),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the server goes once the runtime has removed it and the tools are read again.
+    remove: (name) => changing(() => client.removeServer({ name })),
   }
 }

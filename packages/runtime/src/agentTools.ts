@@ -4,8 +4,11 @@ import { delimiter, join } from 'node:path'
 
 import type { AgentTools, SyncSettle, SyncView, ToolFailure, ToolHere, ToolRole, ToolRow, ToolSignIn, ToolSource } from '@althar/contracts'
 import {
+  agents as registry,
   agentServers,
+  eachSynced,
   type HeldSkill,
+  keeperOf,
   type McpServer,
   referenceOf,
   repositoryServers,
@@ -15,11 +18,13 @@ import {
   type SyncedAgent,
 } from '@althar/provider-adapters'
 import { listInstalls, parseFrontmatter, setActive } from '@althar/skills'
-import { Effect, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig, type RuntimeOptions } from './Config'
+import { Installs } from './Installs'
 import { type HealthRecord, readHealth } from './mcpHealth'
+import { mask } from './mcpLines'
 import * as mcp from './mcpSync'
 import * as skills from './skillSync'
 import { describe as describeInstall } from './Skills'
@@ -184,18 +189,7 @@ const failedOf = (health: HealthRecord, name: string, agents: ReadonlyArray<Sync
     })
     .reduce<ToolFailure | null>((latest, each) => (latest === null || each.at > latest.at ? each : latest), null)
 
-const NO_SIGN_IN: ToolRow['signIn'] = { claude: 'unknown', codex: 'unknown', opencode: 'unknown' }
-
-export const FILES: Readonly<Record<SyncedAgent, string>> = {
-  claude: '~/.claude.json',
-  codex: '~/.codex/config.toml',
-  opencode: '~/.config/opencode/opencode.json',
-}
-const FOLDERS: Readonly<Record<SyncedAgent, string>> = {
-  claude: '~/.claude/skills',
-  codex: '~/.agents/skills',
-  opencode: '~/.config/opencode/skills',
-}
+const NO_SIGN_IN: ToolRow['signIn'] = eachSynced(() => 'unknown')
 
 /** Where the person's agents' commands are, beside the PATH Althar was started with, which an app opened from the Dock lacks. */
 const agentPath = (homeDir: string, path: string | undefined) =>
@@ -239,37 +233,64 @@ export const commandEnv = (
   }
 }
 
-const NAMES: Readonly<Record<string, string>> = { claude: 'Claude Code', codex: 'Codex' }
+/** The agent a command writes through, by its program: one that keeps its servers through its own command. */
+const writtenBy = (command: string) =>
+  SYNCED_AGENTS.map(keeperOf).find((keeper) => keeper.program === command && keeper.keeps.kind === 'command')
 
-/** Runs one of the person's agents' own commands, as sync writes through them; one that isn't on this computer says so. */
+/** Where one of the agents' own commands is, as Althar runs that agent; null to run it by its name. */
+export type CommandAt = (command: string) => string | null
+
+/**
+ * Runs one of the person's agents' own commands, as sync writes through them; one that isn't on this computer says so.
+ * `at` says where the agent's program is, as its sessions run it (`commandsAt`): a home has Althar's copy of Claude
+ * Code or Codex, which is on no PATH, and its own command must still be the one that writes its settings.
+ */
 export const runIn =
-  (homeDir: string, env: Readonly<Record<string, string | undefined>> = process.env): mcp.Run =>
+  (homeDir: string, env: Readonly<Record<string, string | undefined>> = process.env, at: CommandAt = () => null): mcp.Run =>
   (command, args) =>
     new Promise((resolve) => {
-      execFile(command, [...args], { timeout: 60_000, env: commandEnv(homeDir, env) }, (error, stdout, stderr) => {
+      execFile(at(command) ?? command, [...args], { timeout: 60_000, env: commandEnv(homeDir, env) }, (error, stdout, stderr) => {
         if (error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT')
           return resolve({
             code: 127,
-            output: `Its \`${command}\` command isn’t on this computer, so ${NAMES[command] ?? command} wasn’t changed.`,
+            output: `Its \`${command}\` command isn’t on this computer, so ${writtenBy(command)?.name ?? command} wasn’t changed.`,
           })
         resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : 1, output: `${stdout}${stderr}` })
       })
     })
 
-const ioOf = (configs: NonNullable<RuntimeOptions['agentConfigs']>, now: string): mcp.SyncIo & skills.SkillIo => ({
+/**
+ * Where each agent's own command is, as its sessions find it (`Installs`): the person's install, else the copy Althar
+ * downloaded or ships. One found on the PATH is run by its name, as before; one out on a Flatpak's device, or nowhere,
+ * by its name too, which says it isn't here.
+ */
+export const commandsAt =
+  (installs: Pick<Installs['Service'], 'locate'>): CommandAt =>
+  (command) => {
+    const keeper = SYNCED_AGENTS.map(keeperOf).find((one) => one.program === command)
+    const found = keeper === undefined ? null : installs.locate(registry[keeper.agent])
+    return found === null || found.out !== undefined ? null : found.command
+  }
+
+const ioOf = (configs: NonNullable<RuntimeOptions['agentConfigs']>, now: string, at: CommandAt): mcp.SyncIo & skills.SkillIo => ({
   home: { homeDir: configs.homeDir, env: configs.env ?? process.env },
   homeDir: configs.homeDir,
   env: configs.env ?? process.env,
   folder: configs.folder,
-  run: configs.run ?? runIn(configs.homeDir, configs.env ?? process.env),
+  run: configs.run ?? runIn(configs.homeDir, configs.env ?? process.env, at),
   now: () => now,
 })
+
+/** Where the agents' own commands are, as this runtime finds the agents; by their names where it finds none. */
+const commandsHere = Effect.map(Effect.serviceOption(Installs), (installs): CommandAt =>
+  Option.isSome(installs) ? commandsAt(installs.value) : () => null,
+)
 
 /** The runtime's sync io, where it has one; the time it keeps is the runtime's clock's. */
 export const syncIo = Effect.gen(function* () {
   const config = yield* RuntimeConfig
   if (config.agentConfigs === undefined) return undefined
-  return ioOf(config.agentConfigs, yield* timestamp)
+  return ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)
 })
 
 const settleOf = (settle: mcp.Settle): SyncSettle =>
@@ -349,7 +370,7 @@ interface SkillFound {
 const STORE = 'Althar’s store'
 
 /** The same in each of the person's agents. */
-const everyAgent = (here: ToolHere): ToolRow['here'] => ({ claude: here, codex: here, opencode: here })
+const everyAgent = (here: ToolHere): ToolRow['here'] => eachSynced(() => here)
 
 /**
  * The person's skills, as one list (ADR-097, "Skills"): those in their agents' own folders, each as sync sees it;
@@ -397,8 +418,8 @@ export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, proje
         person(
           name,
           Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, hereOf(plan.here[name]![agent])])) as ToolRow['here'],
-          where.map((agent): ToolSource => ({ from: agent, where: FOLDERS[agent] })),
-          first === undefined ? '' : `${FOLDERS[first]}/${name}`,
+          where.map((agent): ToolSource => ({ from: agent, where: keeperOf(agent).skills.named })),
+          first === undefined ? '' : `${keeperOf(first).skills.named}/${name}`,
           first === undefined ? undefined : realpathSync(join(folders[first], name)),
         ),
       )
@@ -406,11 +427,11 @@ export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, proje
     for (const one of pluginSkills(io.homeDir)) {
       const name = `${one.plugin}:${one.name}`
       if (found.has(name)) continue
-      // Sync leaves a plugin's skills to the plugin: Codex and OpenCode can't be given them. Claude Code calls it by its
-      // plugin's name, whatever its SKILL.md says.
+      // Sync leaves a plugin's skills to the plugin: an agent that takes no plugin's skills can't be given them. Claude Code
+      // calls it by its plugin's name, whatever its SKILL.md says.
       const row = person(
         name,
-        { claude: 'in', codex: 'cant', opencode: 'cant' },
+        eachSynced((agent) => (keeperOf(agent).skills.plugins ? 'in' : 'cant')),
         [{ from: 'plugin', where: one.plugin }],
         `the ${one.plugin} plugin`,
         one.real,
@@ -443,6 +464,8 @@ export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, proje
             failed: null,
             home: STORE,
             from:
+              // A skill's source in the store, where it was added from, and no connection's host.
+              // oxlint-disable-next-line althar/no-host-names
               install.source === 'github' && install.repo !== undefined && install.sha !== undefined
                 ? { repo: install.repo, subpath: install.subpath ?? '', ref: install.ref ?? install.sha, sha: install.sha }
                 : null,
@@ -468,7 +491,7 @@ export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, proje
               sources: [{ from: 'repository', where: '.claude/skills' }],
               // Every role unless the person changed it: the agent loads it from the checkout whatever Althar says.
               roles: [...rolesOf(roles, 'skill', toolKey(one.name, project), projectId)],
-              here: { claude: 'in', codex: 'cant', opencode: 'in' },
+              here: eachSynced((agent) => (keeperOf(agent).skills.repository ? 'in' : 'cant')),
               offIn: [],
               repository: project,
               way: 'command',
@@ -512,7 +535,7 @@ export const heldSkillsFor = (role: ToolRole, projectId: string) =>
   Effect.gen(function* () {
     const config = yield* RuntimeConfig
     if (config.agentConfigs === undefined) return NONE_HELD
-    const io = ioOf(config.agentConfigs, yield* timestamp)
+    const io = ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)
     const held = (yield* skillsFound(io, yield* readRoles, projectId, config.skills?.root)).filter((one) => !one.row.roles.includes(role))
     return {
       names: new Set(held.map((one) => one.row.name)),
@@ -600,8 +623,8 @@ export const agentTools = (projectId: string | null) =>
       const specIn = (agent: SyncedAgent) => found.find((one) => one.agent === agent)?.spec
       return {
         name,
-        about: found[0] === undefined ? '' : runsOf(found[0].spec),
-        sources: found.map(({ agent }): ToolSource => ({ from: agent, where: FILES[agent] })),
+        about: found[0] === undefined ? '' : runsOf(mask(found[0].spec)),
+        sources: found.map(({ agent }): ToolSource => ({ from: agent, where: keeperOf(agent).file })),
         roles: [...rolesOf(roles, 'server', name, projectId)],
         here: Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, hereOf(plan.here[name]![agent])])) as ToolRow['here'],
         offIn: offInOf(roles, 'server', name),
@@ -628,11 +651,11 @@ export const agentTools = (projectId: string | null) =>
       for (const spec of yield* repositoryServersOf(project))
         servers.push({
           name: spec.name,
-          about: runsOf(spec),
+          about: runsOf(mask(spec)),
           sources: [{ from: 'repository', where: '.mcp.json' }],
           roles: [...rolesOf(roles, 'server', toolKey(spec.name, project), projectId, [])],
           // Sync never carries a repository's own: it is in none of the person's agents' files.
-          here: { claude: 'missing', codex: 'missing', opencode: 'missing' },
+          here: eachSynced(() => 'missing'),
           offIn: [],
           repository: project,
           way: spec.url === undefined ? 'command' : 'address',
@@ -655,7 +678,7 @@ export const agentTools = (projectId: string | null) =>
       })),
       targets: SYNCED_AGENTS.map((agent) => ({
         agent,
-        where: agents.find((each) => each.agent === agent)?.file ?? FILES[agent],
+        where: agents.find((each) => each.agent === agent)?.file ?? keeperOf(agent).file,
         adds: record.on
           ? record.added.filter((each) => each.agent === agent).map((each) => each.spec.name)
           : plan.adds.filter((each) => each.agent === agent).map((each) => each.spec.name),
@@ -674,9 +697,10 @@ export const agentTools = (projectId: string | null) =>
         ways: each.versions.map((version) => ({ agent: version.agent, runs: version.real.replace(io.homeDir, '~') })),
       })),
       since: [],
-      targets: SYNCED_AGENTS.filter((agent) => agent !== 'opencode').map((agent) => ({
+      // An agent that reads the others' folders too is never linked into: its skills come through theirs.
+      targets: SYNCED_AGENTS.filter((agent) => keeperOf(agent).skills.alsoReads.length === 0).map((agent) => ({
         agent,
-        where: FOLDERS[agent],
+        where: keeperOf(agent).skills.named,
         adds: skillRecord.on
           ? skillRecord.linked.filter((each) => each.agent === agent).map((each) => each.name)
           : skillPlan.links.filter((each) => each.agent === agent).map((each) => each.name),
@@ -686,8 +710,8 @@ export const agentTools = (projectId: string | null) =>
     }
     const places = SYNCED_AGENTS.map((agent) => ({
       agent,
-      file: agents.find((each) => each.agent === agent)?.file ?? FILES[agent],
-      folder: FOLDERS[agent],
+      file: agents.find((each) => each.agent === agent)?.file ?? keeperOf(agent).file,
+      folder: keeperOf(agent).skills.named,
     }))
     return {
       enabled: true,
@@ -762,7 +786,7 @@ export const serversFor = (role: ToolRole, projectId: string, http: boolean, own
     const config = yield* RuntimeConfig
     if (config.agentConfigs === undefined) return []
     // A session starting is when its agent reads its settings: the person's agents are brought in step meanwhile, not waited on.
-    yield* Effect.forkDetach(refresh(ioOf(config.agentConfigs, yield* timestamp)))
+    yield* Effect.forkDetach(refresh(ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)))
     const roles = yield* readRoles
     const home = { homeDir: config.agentConfigs.homeDir, env: config.agentConfigs.env ?? process.env }
     const seen = new Set<string>()

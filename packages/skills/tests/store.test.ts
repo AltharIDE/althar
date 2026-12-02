@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +27,14 @@ describe('the object store', () => {
     expect(await run(putObject(root, files))).toBe(hash)
     const back = await run(readObject(root, hash))
     expect([...back.keys()].toSorted()).toEqual(['SKILL.md', 'references/a.md'])
+  })
+
+  it('publishes one complete object when a pair of writers stores the same new skill', async () => {
+    const files = tree({ ...good(), 'references/workflow.md': 'Guide' })
+    const hash = treeHash(files)
+    expect(await Promise.all([run(putObject(root, files)), run(putObject(root, files))])).toEqual([hash, hash])
+    expect(await run(readObject(root, hash))).toEqual(files)
+    expect(await readdir(join(root, 'objects'))).toEqual([hash])
   })
 
   it('refuses an unsafe path and writes nothing for it', async () => {

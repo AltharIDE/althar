@@ -36,13 +36,13 @@ export const FRESH_SESSION = 'Fresh session'
  * the person to press something.
  */
 const OPEN_ITEM = `(
-  (i.kind = 'task' AND EXISTS (SELECT 1 FROM tasks k WHERE k.id = json_extract(i.content, '$.taskId') AND k.state IN ('draft', 'open')))
-  OR (i.kind = 'issue_draft' AND EXISTS (SELECT 1 FROM issue_drafts d WHERE d.id = json_extract(i.content, '$.draftId') AND d.state = 'pending'))
-  OR (i.kind = 'issue_changes' AND EXISTS (SELECT 1 FROM issue_changes c WHERE c.id = json_extract(i.content, '$.changesId') AND c.state = 'pending'))
-  OR (i.kind = 'question' AND EXISTS (SELECT 1 FROM attention_requests a WHERE a.id = json_extract(i.content, '$.attentionId') AND a.state = 'open'))
+  (i.kind = 'task' AND EXISTS (SELECT 1 FROM tasks k WHERE k.id = i.subject_id AND k.state IN ('draft', 'open')))
+  OR (i.kind = 'issue_draft' AND EXISTS (SELECT 1 FROM issue_drafts d WHERE d.id = i.subject_id AND d.state = 'pending'))
+  OR (i.kind = 'issue_changes' AND EXISTS (SELECT 1 FROM issue_changes c WHERE c.id = i.subject_id AND c.state = 'pending'))
+  OR (i.kind = 'question' AND EXISTS (SELECT 1 FROM attention_requests a WHERE a.id = i.subject_id AND a.state = 'open'))
   OR (i.kind = 'task_ask' AND json_extract(i.content, '$.state') = 'open')
   OR (i.kind = 'setting' AND EXISTS (SELECT 1 FROM setting_changes s WHERE s.item_id = i.id AND s.state = 'asked'))
-  OR (i.kind = 'automation' AND (EXISTS (SELECT 1 FROM automations m WHERE m.id = json_extract(i.content, '$.automationId') AND m.state = 'proposed')
+  OR (i.kind = 'automation' AND (EXISTS (SELECT 1 FROM automations m WHERE m.id = i.subject_id AND m.state = 'proposed')
     OR json_extract(i.content, '$.ask.done') = 0))
 )`
 

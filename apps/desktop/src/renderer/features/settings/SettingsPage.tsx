@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 
 import { type AgentStatus, MOST_AT_ONCE } from '@althar/contracts'
+import { fewerOf, UpdateReady } from '@althar/ui/chrome'
+import { EdgeSpot, Icon } from '@althar/ui/foundations'
+import { Choices, LinkButton, Segmented, Problem } from '@althar/ui/primitives'
 import {
   AboutHeader,
   AgentInstall,
@@ -10,7 +13,6 @@ import {
   AgentTabList,
   AgentTabPanel,
   AgentTabs,
-  Choices,
   CoAuthor,
   CoAuthorFace,
   DictationSettings,
@@ -18,11 +20,7 @@ import {
   EdgeHere,
   EdgeMini,
   EdgePlaces,
-  EdgeSpot,
-  fewerOf,
-  Icon,
   KeepAwake,
-  LinkButton,
   SettingGroup,
   NotificationSettings,
   NotificationSound,
@@ -30,7 +28,6 @@ import {
   OpenFilesIn,
   ReviewSeal,
   ReviewSealGlyph,
-  Segmented,
   SettingList,
   SettingRow,
   SettingsLayout,
@@ -38,11 +35,10 @@ import {
   SettingSwitch,
   HelpImprove,
   Storage,
+  TaskFolderPlace,
   TaskFolders,
   taskFoldersText,
-  UpdateReady,
-  Problem,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
 import altharFace from '../../../../resources/faces/althar-ai.svg'
 import type { AccentSource, Appearance } from '../../../main/appPreferences'
@@ -51,7 +47,6 @@ import { canCall } from '../../data/client'
 import { type StoragePlace, useServices } from '../../data/services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/agents'
 import { systemAccentState } from '../../shared/accent'
-import { appIcons } from '../../shared/appIcons'
 import { useAppVersion } from '../../shared/appVersion'
 import { LAST_WITHOUT_HOME_SETTINGS } from '../../../homes'
 import { behindText, HomeBehind } from '../homes/HomeBehind'
@@ -94,6 +89,7 @@ import { PresetsSection, presetsText } from './PresetsSection'
 import { usePostTeamReviews } from './usePostTeamReviews'
 import { PLACES, useStorage } from './useStorage'
 import { type RunOutside, useRunOutside } from './useRunOutside'
+import { useTaskFolderPlace } from './useTaskFolderPlace'
 import { useTaskFolders } from './useTaskFolders'
 import { ServersSection, SkillsSection } from './ToolSections'
 import { AgentCatalogSection } from './AgentCatalogSection'
@@ -453,6 +449,7 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
               {...(chosen.guide === null ? {} : { onHelp: () => openGuide(start, chosen.id) })}
               onCheck={checkAgain}
               checking={checking}
+              {...(chosen.noBuild === true ? { noBuild: true } : {})}
             />
           )}
         </AgentTabPanel>
@@ -477,6 +474,7 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
   const places = usePlaces(!home.remote)
   const paused = useAutomationsPaused()
   const folders = useTaskFolders(onTask)
+  const place = useTaskFolderPlace()
   const own = !home.remote
   const words = text.atOnce(home.name)
   return (
@@ -523,6 +521,23 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
             glyph={<Icon name="hold" size={15} />}
             checked={paused.on}
             onChange={paused.set}
+          />
+        )}
+        {/* Where new tasks' folders go on this computer (DEV-145): a home's are on its disk, chosen there. */}
+        {own && place?.state != null && (
+          <TaskFolderPlace
+            crumbs={place.state.crumbs}
+            path={place.state.shown}
+            defaultPath={place.state.defaultFolder}
+            inUse={place.state.inUse}
+            from={place.state.from}
+            problem={place.state.problem}
+            free={place.state.disk?.free ?? null}
+            earlier={place.state.earlier}
+            onChoose={place.choose}
+            onDefault={place.useDefault}
+            onShow={place.show}
+            error={place.error}
           />
         )}
         {/* When finished tasks' folders go, and what of this computer's disk they take (ADR-056). */}
@@ -713,7 +728,8 @@ function NotificationsSection() {
 /** Where Althar shows while the person is in another app, as the screen would look; and the app's icon, in a Dock, where there is one. */
 function AppearanceSection({ appIcon, edge }: Looks) {
   const glance = shownGlance(useEdgeGlance())
-  const icon = appIcons.find((one) => one.value === appIcon.icon)
+  const offered = appIcon.offered
+  const icon = offered.find((one) => one.value === appIcon.icon)
   const { spot } = edge
   const words = spot === null ? null : edgeWords(spot)
   const { preferences, set, failed } = usePreferences()
@@ -806,7 +822,7 @@ function AppearanceSection({ appIcon, edge }: Looks) {
                 <Choices
                   label={text.icon}
                   layout="tiles"
-                  options={appIcons.map((one) => ({ value: one.value, title: one.title, picture: <img src={one.picture} alt="" /> }))}
+                  options={offered.map((one) => ({ value: one.value, title: one.title, picture: <img src={one.picture} alt="" /> }))}
                   value={appIcon.icon}
                   onChange={appIcon.choose}
                 />

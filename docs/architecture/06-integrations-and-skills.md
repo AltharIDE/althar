@@ -319,11 +319,14 @@ request that names the issue links it.
   nothing with them (Resolving a conflict, below).
 - **A tag the lead makes, Althar pushes** (`push_tag`): to the remote that
   repository's work goes to, with the person's own git, never forced, so a
-  tag the remote has already stays as it is. A tag often starts a release, so
-  it waits for the person as the lead's own `git push` of it would
-  (ADR-013), short of a project that allows everything or never allows it.
-  Answered within half a minute, the call says what happened; else the lead
-  is told once it is.
+  tag the remote has already stays as it is. On the person's word in its
+  thread (their message in the turn, or an errand's step) it goes at once,
+  through `Errands.execute`, which reads the remote's tags first; where the
+  lead made none of that name, Althar makes it on the host, as the
+  coordinator's `push_tag` does. Without their word it waits for the person
+  as the lead's own `git push` of it would (ADR-013), short of a project that
+  allows everything or never allows it. Answered within half a minute, the
+  call says what happened; else the lead is told once it is.
 - **Without a connection, the person pushes the task's branch with their own
   git** (ADR-016): to the remote that repository's work goes to (the one its
   default branch follows, else `origin`, else its only remote), under the
@@ -680,6 +683,22 @@ now. Nothing reaches the tracker on its word:
   or a GraphQL error of its own internals), leaves it uncertain too; only
   what it refuses is not filed. A draft discarded after it was uncertain is
   told to the coordinator as perhaps on the tracker, not as never filed.
+- **Filings are paced by account** (`issuePace.ts`), since trackers count
+  calls per account and some ask for writes to be spaced (GitHub a second
+  apart). A filed draft first waits (`waiting`): one filing at a time on an
+  account, the next a second after the last, while other accounts file
+  apart. It is marked as being filed only as the tracker is asked, so a
+  draft left waiting was never sent: Althar closed then leaves it not
+  filed, to file again, and it can be discarded while it waits, which sends
+  nothing. A refusal for too many calls is a refusal, nothing filed (each
+  adapter files with its last call, and what it reads after can't fail
+  it), so Althar waits for the reset the tracker said, or 5 then 10 seconds
+  where it said none, and asks again, three times at most; the card says
+  until when. A reset more than a minute off is said instead, on the card,
+  and the account isn't asked again until it. Any other end, an answer lost
+  among them, is never asked again. Linear's usage limit (`usage limit
+  exceeded`, its plan's cap on issues) is a refusal of its own, not too many
+  calls: the card says it, and waiting wouldn't help.
 - **The same title for the same place** in the same thread is the same
   draft, for a coordinator unsure its first call worked; for another place,
   it is another draft.
@@ -690,7 +709,8 @@ now. Nothing reaches the tracker on its word:
   any task's issue is linked.
 
 Creating an issue needs a sign-in that may write: Linear's sign-in asks to
-read and write, GitLab's for `api`, Trello's token for `read,write`; a Jira
+read and write, GitLab's for `api`, Trello's for `write:board:trello` (a
+token made for a Power-Up key, for `read,write`); a Jira
 token files where the account has Create Issues, and Althar's GitHub App
 needs Issues: Read and write, which is set on the app itself.
 
@@ -1116,11 +1136,25 @@ whether it gives a token without one:
 | Bitbucket | A pasted scoped API token | A pasted HTTP access token |
 | Linear | OAuth with PKCE, back to a loopback address | n/a |
 | Jira | A pasted scoped API token (Atlassian's OAuth needs a secret) | A pasted personal access token |
-| Trello | Althar's Power-Up key, and a user token from Trello's authorize page | n/a |
+| Trello | Althar's app by OAuth 2.0 with PKCE, back to a loopback address, refresh included; else the person's own Power-Up key, and a user token from Trello's authorize page | n/a |
 | ClickUp | A pasted personal token (`pk_`), sent as it is (ClickUp's OAuth needs a secret) | n/a |
 
 A pasted token is the fallback everywhere, including for an organisation
 that won't install the GitHub App.
+
+The apps' public ids are build configuration: the desktop builds and the
+home's take them from the repository's variables, and a runtime's own
+environment overrides each. A home offers only the device flows, GitHub's
+and GitLab's: the code shows in the window attached to it and the person
+approves in any browser. Linear's PKCE comes back to a loopback address,
+which on a home is no browser's, so Linear takes a pasted token there.
+
+Where the GitHub App reaches a repository is asked of GitHub's
+installations for the person, never read from the repository's own
+answer: any token reads a public repository. A browser sign-in for an
+account whose connection works by a token or gh replaces that sign-in only
+where it reaches the projects' repositories the old one reaches; otherwise
+the old one stays, and the sign-in ends with the App's install page.
 
 Connecting is a walk, one step at a time (ADR-026). It offers only the ways
 that work on this device: the service's own browser sign-in where Althar's

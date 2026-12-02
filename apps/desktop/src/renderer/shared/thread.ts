@@ -11,11 +11,12 @@ import type {
   TurnTime,
   Unfurl,
 } from '@althar/contracts'
-import { Delivery, headingOf, oneLine, PlanState, ToolKind, ToolState } from '@althar/ui'
+import { Delivery, PlanState, ToolKind, ToolState } from '@althar/ui/foundations'
+import { headingOf, oneLine } from '@althar/ui/thread'
 
 import { type Handed, handedBy, type OutputSoFar, type PartHanded, type Ran, ranOf } from './handed'
 import { isSending, locallyReading, messageMove } from './items'
-import { allIn, type ErrandMerges, type MergingBlock, mergingOf, newestCards } from './merging'
+import { allIn, newestCards } from './merging'
 import { took } from './time'
 import { type Spent, spentOf, turnOfItems } from './turnTime'
 
@@ -124,6 +125,8 @@ export type Part =
   | { readonly kind: 'pictures'; readonly id: string; readonly pictures: ReadonlyArray<ShownPicture> }
   /** A version of one of the project's canvases the agent published or opened (ADR-104): open under its work, a line that opens it. */
   | { readonly kind: 'canvas'; readonly id: string; readonly canvas: CanvasContent }
+  /** An artifact the agent started (ADR-104): open under what it said, a picture of it. */
+  | { readonly kind: 'artifact'; readonly id: string; readonly artifact: ArtifactContent }
 
 /** What a notice offers: parts set up twice, as a preset; or a review a lead or the coordinator offered a task (`offer_review`). */
 export type Offer = NonNullable<Extract<ThreadItem, { kind: 'notice' }>['content']['offer']>
@@ -143,6 +146,7 @@ export type TaskAskContent = Extract<ThreadItem, { kind: 'task_ask' }>['content'
 export type SettingChangeContent = Extract<ThreadItem, { kind: 'setting' }>['content']
 export type SmallChangeContent = Extract<ThreadItem, { kind: 'small_change' }>['content']
 export type ModelMoveContent = Extract<ThreadItem, { kind: 'model_move' }>['content']
+export type ArtifactContent = Extract<ThreadItem, { kind: 'artifact' }>['content']
 export type MergeLineContent = Extract<ThreadItem, { kind: 'merge_line' }>['content']
 
 /**
@@ -272,8 +276,8 @@ export type Block =
   | { readonly kind: 'model_move'; readonly id: string; readonly move: ModelMoveContent }
   /** The merge line for a branch: one card, kept current in place. */
   | { readonly kind: 'merge_line'; readonly id: string; readonly line: MergeLineContent }
-  /** What is on its way into a branch, as one line at the thread's foot, under whatever was said since (merging.ts). */
-  | MergingBlock
+  /** A later version of an artifact this thread started, arrived as a picture of its own (ADR-104). */
+  | { readonly kind: 'artifact'; readonly id: string; readonly artifact: ArtifactContent }
   /**
    * The agent's turn runs on what it was last asked, and it hasn't said
    * anything yet: where its reply will start, held for it, with how long it
@@ -465,7 +469,10 @@ export interface Streamed {
 const noticeText = (content: NoticeContent) => (content.description === null ? content.title : `${content.title} ${content.description}`)
 
 const partOf = (
-  item: Extract<ThreadItem, { kind: 'agent_message' | 'agent_thought' | 'tool_call' | 'plan' | 'notice' | 'pictures' | 'canvas' }>,
+  item: Extract<
+    ThreadItem,
+    { kind: 'agent_message' | 'agent_thought' | 'tool_call' | 'plan' | 'notice' | 'pictures' | 'canvas' | 'artifact' }
+  >,
   streaming: ReadonlyMap<string, Streamed>,
   turnRunning: boolean,
   worktree: string | null,
@@ -619,6 +626,8 @@ const partOf = (
       return { kind: 'pictures', id: item.id, pictures: item.content.pictures }
     case 'canvas':
       return { kind: 'canvas', id: item.id, canvas: item.content }
+    case 'artifact':
+      return { kind: 'artifact', id: item.id, artifact: item.content }
   }
 }
 
@@ -641,6 +650,8 @@ export interface ThreadSource {
    * not a queue, though the agent may still be starting to read it.
    */
   readonly reading?: boolean
+  /** The person just sent again what wasn't sent: it shows as on its way, not as not sent. */
+  readonly resending?: boolean
   /** A locally sent first message is starting an absent session. */
   readonly readingLocally?: boolean
   /** When the agent's last turn ended, by the runtime's clock: a message delivered before it was answered, if with nothing. */
@@ -678,10 +689,13 @@ const splitOf = (parts: ReadonlyArray<Part>, beforeStep: boolean, running: boole
     : beforeStep
       ? -1
       : parts.findLastIndex((part) => part.kind === 'message')
-  const open = (part: Part, index: number) => index === last || index === failed || part.kind === 'pictures' || part.kind === 'canvas'
+  const open = (part: Part, index: number) =>
+    index === last || index === failed || part.kind === 'pictures' || part.kind === 'canvas' || part.kind === 'artifact'
+  const said = parts.filter(open)
   return {
     work: parts.filter((part, index) => !open(part, index)),
-    said: parts.filter(open),
+    // An artifact it started shows under what it said of it, however the turn went.
+    said: [...said.filter((part) => part.kind !== 'artifact'), ...said.filter((part) => part.kind === 'artifact')],
   }
 }
 
@@ -841,11 +855,8 @@ export const blocksOf = (
   const deliveryOf = new Map<string, string | undefined>()
   /** When each part was first heard, by its id: how long a thought took is read from them. */
   const atOf = new Map<string, string>()
-  /** Each branch's newest merge card, which the foot holds while it moves; the cards moving; what merges kept for later wait for. */
+  /** Each branch's newest merge card, which the pill on the composer's edge holds while it moves (merging.ts). */
   const newestCard = newestCards(source.items)
-  const moving: Array<MergeLineContent> = []
-  const onCards = new Set<string>()
-  const errands = new Map<string, ErrandMerges>()
   const add = (agentId: string | null, at: string, part: Part, model: string | null = null, delivery?: string) => {
     atOf.set(part.id, at)
     const last = blocks.at(-1)
@@ -900,13 +911,16 @@ export const blocksOf = (
             !(source.readingLocally === true && locallyReading(item)))
         )
           continue
-        // Being read now, it is the agent's already, in the store's word a moment later.
+        // Being read now, it is the agent's already, in the store's word a moment later. One no agent is on its way to read
+        // says so, with Send again, unless the person just sent it again: one in the composer's queue stays there, to edit.
         const delivery =
-          item.input?.state === 'queued' && item.input.claimed !== true && (item.input.interrupting || source.reading !== true)
-            ? item.input.interrupting
-              ? Delivery.Interrupting
-              : Delivery.Queued
-            : Delivery.Delivered
+          item.input?.state === 'queued' && item.input.unsent === true && source.resending !== true
+            ? Delivery.NotSent
+            : item.input?.state === 'queued' && item.input.claimed !== true && (item.input.interrupting || source.reading !== true)
+              ? item.input.interrupting
+                ? Delivery.Interrupting
+                : Delivery.Queued
+              : Delivery.Delivered
         blocks.push({
           kind: 'you',
           id: item.id,
@@ -984,18 +998,18 @@ export const blocksOf = (
       case 'model_move':
         blocks.push({ kind: 'model_move', id: item.id, move: item.content })
         continue
+      case 'artifact':
+        // Started here, it is part of the turn that started it; a later version arrives as a picture of its own.
+        if (item.content.version === null) break
+        blocks.push({ kind: 'artifact', id: item.id, artifact: item.content })
+        continue
       case 'merge_line':
-        for (const row of item.content.rows) onCards.add(row.url)
-        // A card still moving is the foot's, kept current under whatever was said since; one all in stands where it was asked.
-        if (newestCard.has(item.id) && !allIn(item.content)) moving.push(item.content)
-        else blocks.push({ kind: 'merge_line', id: item.id, line: item.content })
+        // A card still moving is the pill's, on the composer's edge; one all in stands where it was asked.
+        if (!newestCard.has(item.id) || allIn(item.content)) blocks.push({ kind: 'merge_line', id: item.id, line: item.content })
         continue
       case 'notice':
-        // An errand that merges, moving on: what it waits for joins the foot, and its line folds there.
-        if (item.content.errand !== undefined) {
-          errands.set(item.content.errand.id, item.content.errand)
-          if (item.content.errand.quiet) continue
-        }
+        // An errand that merges, moving on: what it waits for joins the pill, and its line folds there.
+        if (item.content.errand?.quiet === true) continue
         // A restart is Althar's business, not the person's; earlier versions said so in the thread.
         if (item.content.source === 'runtime' && item.content.title === RESTARTED) continue
         // The agent's context compacted: a line of its own, with what it kept behind it.
@@ -1074,7 +1088,11 @@ export const blocksOf = (
   // Between turns it is waited on only on its way to the agent, or given to it with no turn ended since: a turn that ended on it,
   // interrupted or with nothing said, has answered it as far as it will.
   const over = !onItsWay && source.turnEnded != null && askedWhen != null && Date.parse(source.turnEnded) >= Date.parse(askedWhen)
-  const waiting = startingTurn || (askedAt !== null && askedAt > lastTurn && (turnRunning || (source.reading === true && !over)))
+  // The person stopped the turn on it: answered as far as it will be, even where the session starting next knows of no turn ended.
+  const stoppedAt = blocks.findLastIndex((block) => block.kind === 'interrupted')
+  const stopped = askedAt !== null && stoppedAt > askedAt && stoppedAt > lastTurn
+  const waiting =
+    startingTurn || (askedAt !== null && askedAt > lastTurn && !stopped && (turnRunning || (source.reading === true && !over)))
   // Nor where Althar carried the step on after it, after a restart: the turn running is a later one that has said nothing yet.
   const runningTurn = turnRunning && !waiting && restartedAt < lastTurn ? lastTurn : -1
   // What an agent says after its step's result, closing its turn, folds with the work that led to it. A run it starts on its own after, with tool calls or a plan, is work of its own: it folds under its own time, and its last message shows.
@@ -1142,9 +1160,7 @@ export const blocksOf = (
             ),
     }
   })
-  const merging = mergingOf(moving, errands, onCards)
-  const footed = merging === null ? drawn : [...drawn, merging]
-  if (!waiting || askedWhen == null) return footed
+  if (!waiting || askedWhen == null) return drawn
   // Counted from when it was asked, through the agent's start where it starts for it. Where it waited behind something first,
   // as what the person sent while the agent was at work, or a task's request behind its setup, from when the turn on it started,
   // or from when it was asked where that is later, as when the turn heard of is the one before; uncounted until then.
@@ -1165,7 +1181,5 @@ export const blocksOf = (
       took: since !== null && waited >= WAIT.counted ? took(new Date(since).toISOString(), now) : null,
       slow: waited >= WAIT.slow,
     },
-    // The foot stays the foot, under the reply on its way too.
-    ...(merging === null ? [] : [merging]),
   ]
 }

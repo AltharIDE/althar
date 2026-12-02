@@ -7,10 +7,11 @@ import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from './Config'
+import { TOOLCHAINS } from './locations'
 import { GitFailed, NotFound } from './errors'
 import { commitOf, git, gitWithin } from './git'
 import { Instance } from './Instance'
-import { startOf } from './Projects'
+import { startOf } from './startsFrom'
 import { makeKeyedLock } from './keyedLock'
 
 /*
@@ -52,28 +53,6 @@ export interface CoordinatorFolder {
    */
   readonly reads: { readonly allowed: ReadonlyArray<string>; readonly denied: ReadonlyArray<string> }
 }
-
-/**
- * Where programs a command runs on are kept in the home folder, which a
- * sandboxed command may read: bun, Node's version managers, Deno, Rust's,
- * Python's, and git's config file. Never a folder that holds a key: only
- * `~/.cargo/bin` of `~/.cargo`, whose credentials are beside it.
- */
-export const TOOLCHAINS = [
-  '.bun',
-  '.nvm',
-  '.volta',
-  '.fnm',
-  '.local/share/fnm',
-  '.local/share/mise',
-  '.asdf',
-  '.deno',
-  '.cargo/bin',
-  '.rustup',
-  '.pyenv',
-  '.local/bin',
-  '.gitconfig',
-]
 
 /**
  * Git's files in its config folder a command may read, named one by one:

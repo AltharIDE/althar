@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@althar/contracts'
 import type { HomeCall, HomeEvent, HomeTask, ProjectSummary } from '@althar/contracts'
-import { ProjectInk } from '@althar/ui'
+import { ProjectInk } from '@althar/ui/foundations'
 
 import { HomeView, lineOf, refOf } from '../src/renderer/features/home/HomeView'
 import { clock } from '../src/renderer/shared/time'
@@ -306,9 +306,9 @@ describe('the home', () => {
 
     // The person's own to do, done at once, at the heads they saw.
     await userEvent.click(line('Good to merge').getByRole('button', { name: 'Accept and merge #21' }))
-    expect(client.merge).toHaveBeenCalledWith('r21', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(client.merge).toHaveBeenCalledWith({ taskId: 'r21', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     await userEvent.click(line('Commits to push').getByRole('button', { name: 'Push 3 commits to #22' }))
-    expect(client.push).toHaveBeenCalledWith('r22', 'def456', 'https://github.com/meridian/api/pull/12')
+    expect(client.push).toHaveBeenCalledWith({ taskId: 'r22', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
     // The lead's, a link into the task, where it is told: nothing is sent from here.
     await userEvent.click(line('In conflict').getByRole('button', { name: 'Ask the lead to resolve it' }))
     expect(onTask).toHaveBeenLastCalledWith('thr23')
@@ -524,6 +524,60 @@ describe('the home', () => {
     expect(screen.getByText('1 task moving in 1 project.')).toBeTruthy()
   })
 
+  it('says under each project what its own waiting tasks wait for: a worker, this computer, or only how many', async () => {
+    const here = { busy: 4, atOnce: 4 }
+    const worker = { busy: 1, atOnce: 1, worker: 'build-box' }
+    const { client } = fakeClient({
+      getHome: vi.fn(async () =>
+        home({
+          tasks: [
+            task({ taskId: 't1', threadId: 'th1', title: 'On the worker', phase: 'running', step: 'implement', queued: worker }),
+            task({ taskId: 't2', threadId: 'th2', title: 'Here', phase: 'running', step: 'implement', projectId: 'p2', queued: here }),
+          ],
+          projects: [project, halyard],
+        }),
+      ),
+    })
+    withServices(<Home />, client)
+    const projects = await screen.findByRole('complementary', { name: 'Projects' })
+    expect(within(projects).getByText('Waiting · for build-box')).toBeTruthy()
+    expect(within(projects).getByText('Waiting · 4 agents busy')).toBeTruthy()
+  })
+
+  it('says only how many wait where a project’s waiting tasks wait for different things', async () => {
+    const { client } = fakeClient({
+      getHome: vi.fn(async () =>
+        home({
+          tasks: [
+            task({ taskId: 't1', threadId: 'th1', title: 'At work', phase: 'running', step: 'implement', projectId: 'p2' }),
+            task({
+              taskId: 't2',
+              threadId: 'th2',
+              title: 'Worker',
+              phase: 'running',
+              step: 'implement',
+              projectId: 'p2',
+              queued: { busy: 1, atOnce: 1, worker: 'build-box' },
+            }),
+            task({
+              taskId: 't3',
+              threadId: 'th3',
+              title: 'Here',
+              phase: 'running',
+              step: 'implement',
+              projectId: 'p2',
+              queued: { busy: 4, atOnce: 4 },
+            }),
+          ],
+          projects: [project, halyard],
+        }),
+      ),
+    })
+    withServices(<Home />, client)
+    const projects = await screen.findByRole('complementary', { name: 'Projects' })
+    expect(within(projects).getByText('2 waiting')).toBeTruthy()
+  })
+
   it('gathers what needs you under its project, says what is off in each, and opens what the loop did', async () => {
     const onTask = vi.fn()
     const onProject = vi.fn()
@@ -570,7 +624,7 @@ describe('the home', () => {
     emit(changed('card', 't1', 'th1', 'p2'))
     emit(changed('thread_item', 'i1'))
     await waitFor(() => expect(getHome).toHaveBeenCalledTimes(2))
-    expect(getHome).toHaveBeenLastCalledWith('2026-10-06T18:00:00.000Z')
+    expect(getHome).toHaveBeenLastCalledWith({ since: '2026-10-06T18:00:00.000Z', cached: true })
 
     // Leaving, the runtime hears it.
     view.unmount()
@@ -694,7 +748,7 @@ describe('the home', () => {
 
     // Removed, it goes at once; it didn't go, so it comes back, and the home says why.
     await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove project' }))
-    expect(removeProject).toHaveBeenCalledWith('p2')
+    expect(removeProject).toHaveBeenCalledWith({ projectId: 'p2' })
     expect(await screen.findByText('The project is busy')).toBeTruthy()
     expect(within(list).getByText('halyard')).toBeTruthy()
 

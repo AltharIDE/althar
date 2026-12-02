@@ -121,7 +121,7 @@ export interface SpawnOptions {
   /** Called with every chunk of the raw protocol, for the raw capture of docs/architecture/07. */
   readonly capture?: (frame: CapturedFrame) => void
   /** Called with everything the process writes to stderr, as it comes and with its pid, for the app's log of agents. */
-  readonly stderr?: (chunk: string, pid: number) => void
+  readonly stderr?: (chunk: string, pid: number, ended?: boolean) => void
   /** How its tree is reached: the platform's, unless a test says otherwise. */
   readonly trees?: ProcessTrees
   /** On Unix, ties the process group to an OS pipe that closes if its launcher dies. */
@@ -255,6 +255,8 @@ export const spawnOwned = (
           stderr = (stderr + text).slice(-STDERR_KEPT)
           options.stderr?.(text, child.pid ?? 0)
         })
+        // Its stderr over: what it said last, with no newline after it, can go now.
+        child.stderr.once('end', () => options.stderr?.('', child.pid ?? 0, true))
         // Taken hold of at once: a process that exits while its start is still being read would otherwise have what it
         // printed thrown away, as Node discards the output of a child that exited with no one reading it.
         let sequence = 0

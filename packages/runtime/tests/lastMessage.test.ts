@@ -1,4 +1,4 @@
-import { POINTED_PROPOSAL, POINTED_QUESTIONS } from '@althar/provider-adapters/testing'
+import { BUILT, played, POINTED_PROPOSAL, POINTED_QUESTIONS, script } from '@althar/provider-adapters/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
@@ -135,9 +135,33 @@ describe('each role’s brief', () => {
   )
 })
 
+/**
+ * A lead shaped like the one that compacted the ADRs: progress lines, its whole proposal on the way, finish_step, then a
+ * short last message that only points at the proposal above; told to say it again, it does, in full.
+ */
+const compacting = () =>
+  script({
+    lead: [
+      [
+        { say: 'Reading the ADRs first.' },
+        { uses: 'Read docs/decisions' },
+        { say: 'Grouping them by what each decides now.' },
+        { uses: 'Read docs/architecture' },
+        { say: `${POINTED_PROPOSAL}\n\n${POINTED_QUESTIONS}` },
+        { uses: 'Write the proposal' },
+        // It built something, so its step has a review: nothing built runs none.
+        { commit: 'compact.md', message: 'Compact the ADRs' },
+        { call: 'finish_step', input: { summary: 'Proposed a dozen current-state decisions; waiting on the answers.', built: BUILT } },
+        { say: 'The proposal is above: answer the questions and I’ll compact the ADRs.' },
+      ],
+      [{ say: `${POINTED_PROPOSAL}\n\n${POINTED_QUESTIONS}` }],
+    ],
+  })
+
 describe('a lead whose last message points back at its proposal', () => {
-  it.live('is told once to say it again, and its last message then holds the whole proposal', () =>
-    Effect.gen(function* () {
+  it.live('is told once to say it again, and its last message then holds the whole proposal', () => {
+    const agent = compacting()
+    return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const projects = yield* Projects
       const plans = yield* Plans
@@ -147,7 +171,7 @@ describe('a lead whose last message points back at its proposal', () => {
         envelope: yield* Runtime.envelope('task.create', {}),
         projectId: opened.projectId,
         title: 'Compact the ADRs into a dozen current-state decisions',
-        description: 'Propose it first. [lead:points-back] [review:pass]',
+        description: 'Propose it first. [review:pass]',
         draft: true,
       })
       const planId = yield* plans.propose({
@@ -195,6 +219,9 @@ describe('a lead whose last message points back at its proposal', () => {
         (rows) => rows.length === 1,
       )
       assert.include(reviewer?.prompt, LAST_MESSAGE_REVIEWER)
-    }).pipe(Effect.provide(runtime())),
-  )
+      // Its second turn was the one told to say it again.
+      played(agent)
+      assert.isTrue(agent.given[1]?.prompt.startsWith(RESTATE_START))
+    }).pipe(Effect.provide(runtime(':memory:', { script: agent })))
+  })
 })

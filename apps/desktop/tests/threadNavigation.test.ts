@@ -1,4 +1,4 @@
-import { Delivery } from '@althar/ui'
+import { Delivery } from '@althar/ui/foundations'
 import { expect, it } from 'vitest'
 
 import { holdsItem, stopOf } from '../src/renderer/shared/virtual'

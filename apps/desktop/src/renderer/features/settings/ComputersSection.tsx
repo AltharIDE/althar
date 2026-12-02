@@ -2,25 +2,30 @@ import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
 import { MOST_AT_ONCE } from '@althar/contracts'
-import {
-  AddWorkerByHandDialog,
-  AddWorkerDialog,
-  AgentsAtOnce,
-  Button,
-  Computers,
-  fewerOf,
-  PhoneList,
-  Problem,
-  SettingGroup,
-  SettingList,
-} from '@althar/ui'
+import { fewerOf } from '@althar/ui/chrome'
+import { Button, Problem } from '@althar/ui/primitives'
+import { AddWorkerByHandDialog, AddWorkerDialog, AgentsAtOnce, Computers, PhoneList, SettingGroup, SettingList } from '@althar/ui/setup'
 
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/services'
 import { useNow } from '../../shared/time'
 import { usePlaces } from '../../shared/usePlaces'
-import { computerWorkerOf, useRemoveWorker, useWorkerProjects, useWorkers, useWorkerSignIn } from '../../shared/useWorkers'
+import {
+  checkedUnready,
+  checkedWorker,
+  computerWorkerOf,
+  useRemoveWorker,
+  useWorkerCheck,
+  useWorkerProjects,
+  useWorkerAtOnce,
+  useWorkerReach,
+  useWorkersRead,
+  useWorkerSignIn,
+} from '../../shared/useWorkers'
+import { awayFactsOf, awayLineOf, awayViewOf } from '../../shared/workerReach'
+import { useNewestWorkerRelease, usePressed, useWorkerUpdates, withIntents, workerUpdateOf } from '../../shared/workerUpdates'
 import { useAddWorker } from './useAddWorker'
+import { homesUi, useHomesUi } from '../homes/useHomes'
 import { useWindowHome } from '../homes/windowHome'
 import { PhonesDialog } from '../phones/PhonesDialog'
 import { phoneOf, usePairedPhones } from '../phones/usePairing'
@@ -48,7 +53,9 @@ import { device } from '../../shared/device'
  * set up at. A home that takes workers only by its operator's certificates
  * gets the commands that add one by hand.
  * Under them, the phones paired with the home, each with Remove, and Pair a
- * phone…, the homes menu's own dialog.
+ * phone…, the Computers menu's own dialog; in a window that may not pair one,
+ * where that's done instead. Add a worker…, from that menu, opens its dialog
+ * here.
  */
 
 export function ComputersSection({
@@ -76,16 +83,33 @@ export function ComputersSection({
     retry: false,
   })
   const places = usePlaces(true)
-  const workers = useWorkers(true)
+  const workersRead = useWorkersRead(true)
+  // What was pressed, held over the reads until one confirms it.
+  const pressed = usePressed()
+  const workerAtOnce = useWorkerAtOnce(withIntents(workersRead.data ?? null, pressed.intents))
+  // Each worker's Agents at once as chosen, over reads until one says it.
+  const workers = workerAtOnce.shown
   const removing = useRemoveWorker()
   const picking = useWorkerProjects()
   const signing = useWorkerSignIn()
+  const checking = useWorkerCheck()
+  const reaching = useWorkerReach()
+  // Each worker's update, against the newest worker release: asked from here, or from the bar's Updates.
+  const newest = useNewestWorkerRelease()
+  const updates = useWorkerUpdates()
   const atOnce = useAgentsAtOnce()
   const [adding, setAdding] = useState(false)
+  // Add a worker…, from the Computers menu: open here as the section shows.
+  const { addWorker } = useHomesUi()
+  useEffect(() => {
+    if (!addWorker) return
+    homesUi.set({ addWorker: false })
+    setAdding(true)
+  }, [addWorker])
   const [pairing, setPairing] = useState(false)
-  const phones = usePairedPhones()
-  const now = useNow(false)
   const here = useWindowHome()
+  const phones = usePairedPhones(here.canPair)
+  const now = useNow(false)
   const projects = useQuery({ ...reads(client).projects(), enabled: here.canManageWorkers })
   const allProjects = (projects.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }))
   const added = useCallback(
@@ -95,15 +119,31 @@ export function ComputersSection({
     },
     [onOpen],
   )
-  const adder = useAddWorker({ open: adding, here: !here.standalone, workers, onClose: () => setAdding(false), added })
+  const adder = useAddWorker({ open: adding, here: !here.standalone, home: here.name, workers, onClose: () => setAdding(false), added })
   const names = new Map((start.status?.agents ?? []).map((agent) => [agent.id, agent.name]))
   // Its agents sign in over the SSH address the home gives, with the person's own SSH: only from a window that may manage
   // the home's workers, as this computer's own home or one reached over SSH is, never one paired over the network.
   const signsIn = host.workers !== undefined && here.canManageWorkers
   const confirmed = signing.confirmed
+  const checked = checking.confirmed
+  const reconnected = reaching.confirmed
   useEffect(() => {
-    if (workers !== null) confirmed(workers.workers)
-  }, [confirmed, workers])
+    if (workers === null) return
+    confirmed(workers.workers)
+    checked(workers.workers)
+    reconnected(workers.workers)
+  }, [checked, confirmed, reconnected, workers])
+  // A worker opened out that isn't connected is asked at once whether it reaches its home, where this window can reach it
+  // over SSH: its view opens on why, rather than on a press.
+  const openedWorker = workers?.workers.find((one) => one.workerId === opened)
+  const askable = signsIn && openedWorker !== undefined && !openedWorker.connected && openedWorker.ssh !== undefined
+  const ask = reaching.ask
+  const askedAlready = openedWorker !== undefined && reaching.asked.has(openedWorker.workerId)
+  const homeAddresses = workers?.addresses
+  useEffect(() => {
+    if (askable && !askedAlready && openedWorker !== undefined) ask(openedWorker, homeAddresses)
+  }, [ask, askable, askedAlready, homeAddresses, openedWorker])
+  const reachWords = { home: here.name, addresses: workers?.addresses }
   return (
     <>
       <Computers
@@ -113,17 +153,45 @@ export function ComputersSection({
             ? null
             : {
                 enabled: workers.enabled,
-                list: workers.workers.map((one) =>
-                  computerWorkerOf(
-                    signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one,
+                list: workers.workers.map((one) => {
+                  const update = workerUpdateOf(one, newest, pressed.refused.get(one.workerId), pressed.cancelRefused.get(one.workerId))
+                  const check = checking.checks.get(one.workerId)
+                  const shown = computerWorkerOf(
+                    checkedWorker(signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one, check),
                     (id) => names.get(id) ?? id,
                     signsIn,
-                  ),
-                ),
+                  )
+                  const unready = checkedUnready(shown.unready, check, shown.name)
+                  // Not connected: never, or since when, and why where it was asked.
+                  const asked = reaching.asked.get(one.workerId)
+                  const facts = {
+                    ...awayFactsOf(one),
+                    found: asked?.found,
+                    checking: asked?.checking,
+                    checkedAt: asked?.at,
+                  }
+                  const line = one.connected ? undefined : awayLineOf(here.name, facts)
+                  return {
+                    ...shown,
+                    ...(one.connected
+                      ? {}
+                      : {
+                          away: {
+                            never: facts.never,
+                            ...(line === undefined ? {} : { line }),
+                            reach: awayViewOf({ ...reachWords, name: shown.name }, facts),
+                          },
+                        }),
+                    ...(unready === undefined ? {} : { unready }),
+                    ...(one.release === undefined ? {} : { release: one.release }),
+                    ...(update === undefined ? {} : { update }),
+                  }
+                }),
               }
         }
         opened={opened}
         onOpen={onOpen}
+        {...(askable ? { onReach: () => openedWorker !== undefined && reaching.ask(openedWorker, homeAddresses) } : {})}
         onAdd={() => setAdding(true)}
         onRemove={(id) => {
           onOpen(null)
@@ -132,6 +200,10 @@ export function ComputersSection({
         canRemove={here.canManageWorkers}
         {...(here.olderHome ? { text: { removeElsewhere: text.olderHome } } : {})}
         onTask={onTask}
+        {...(here.canManageWorkers ? { onAtOnce: workerAtOnce.set } : {})}
+        onUpdate={updates.update}
+        onCancelUpdate={updates.cancel}
+        {...(newest === null ? {} : { newest })}
         allProjects={allProjects}
         {...(here.canManageWorkers
           ? {
@@ -151,7 +223,12 @@ export function ComputersSection({
               },
               signingIn: signing.signingIn,
               onPaste: signing.paste,
+              onCheckSignIn: signing.check,
               onCancelSignIn: signing.cancel,
+              onCheckWorker: (workerId: string) => {
+                const worker = workers?.workers.find((one) => one.workerId === workerId)
+                if (worker !== undefined) checking.check(worker)
+              },
               onOpenLink: (url: string) => window.open(url, '_blank', 'noopener'),
             })}
         homeSettings={
@@ -181,13 +258,19 @@ export function ComputersSection({
       <SettingGroup
         title="Phones"
         headingLevel={2}
-        action={
-          <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
-            Pair a phone…
-          </Button>
-        }
+        {...(here.canPair
+          ? {
+              action: (
+                <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
+                  Pair a phone…
+                </Button>
+              ),
+            }
+          : {})}
       >
-        {phones.devices === null ? null : phones.devices.length === 0 ? (
+        {!here.canPair ? (
+          <p className={s.quiet}>{text.phonesElsewhere}</p>
+        ) : phones.devices === null ? null : phones.devices.length === 0 ? (
           <p className={s.quiet}>No phones paired with {here.name} yet.</p>
         ) : (
           <PhoneList
@@ -201,7 +284,30 @@ export function ComputersSection({
       {pairing && <PhonesDialog home={here.name} onClose={() => setPairing(false)} />}
       {removing.failed !== null && <Problem className={s.failed}>{removing.failed}</Problem>}
       {picking.failed !== null && <Problem className={s.failed}>{picking.failed}</Problem>}
+      {[...workerAtOnce.failed].map(([workerId, why]) => (
+        <Problem key={workerId} className={s.failed}>
+          {why}
+        </Problem>
+      ))}
       {atOnce?.failed === true && <Problem className={s.failed}>{text.failed}</Problem>}
+      {/* Asked before the home's workers are read, as from the Computers menu: held until they are, to pick the right way to add one. */}
+      {adding && workers === null && workersRead.isError && (
+        <Problem
+          className={s.failed}
+          action={
+            <>
+              <Button size="small" onClick={() => void workersRead.refetch()} disabled={workersRead.isFetching}>
+                {text.workersAgain}
+              </Button>
+              <Button size="small" variant="quiet" onClick={() => setAdding(false)}>
+                {text.workersCancel}
+              </Button>
+            </>
+          }
+        >
+          {text.workersUnread(here.name)}
+        </Problem>
+      )}
       {adding && workers?.adds === true && here.canManageWorkers && (
         <AddWorkerDialog
           home={here.name}
@@ -218,6 +324,7 @@ export function ComputersSection({
           onStop={adder.stop}
           onCheckWorker={adder.checkWorker}
           onAllow={adder.allow}
+          onReach={adder.reach}
           code={adder.code}
           unavailable={adder.unavailable}
           onCheck={adder.check}
@@ -225,13 +332,8 @@ export function ComputersSection({
           onClose={adder.close}
         />
       )}
-      {adding && (workers?.adds !== true || !here.canManageWorkers) && (
-        <AddWorkerByHandDialog
-          home={here.name}
-          enabled={workers?.enabled ?? false}
-          standalone={here.standalone}
-          onClose={() => setAdding(false)}
-        />
+      {adding && workers !== null && (workers.adds !== true || !here.canManageWorkers) && (
+        <AddWorkerByHandDialog home={here.name} enabled={workers.enabled} standalone={here.standalone} onClose={() => setAdding(false)} />
       )}
     </>
   )

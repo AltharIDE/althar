@@ -7,16 +7,21 @@ import { Night, night as n, Readout, Window } from '../shared/night/Night'
 import s from './Privacy.module.css'
 
 /*
- * What Althar and this site send, and to whom: the night window the other
- * pages open on, the date and the two answers people look for first along
+ * The privacy policy for Althar on a computer, the phone app and this site
+ * (the App Store's and Google Play's policy address): the night window the
+ * other pages open on, the date and the two answers people look for first along
  * its top, and the page itself on the thesis's cream paper under it, one
- * reading column. Every claim here is what the app's code does
- * (apps/desktop/src/main/usageData.ts, crashReports.ts, report/); change
- * this page when that changes.
+ * reading column. Every claim here is what the code does
+ * (apps/desktop/src/main/usageData.ts, crashReports.ts, report/, and
+ * althar-mobile's src/ and modules/); change this page when that changes, and
+ * when the phone app gains a library that talks to anyone.
  */
 
 /** When this page last changed. */
-const UPDATED = '22 Nov 2026'
+const UPDATED = '29 Nov 2026'
+
+/** Where privacy questions and deletion requests go. */
+const MAIL = 'mailto:hello@althar.ai'
 
 interface Part {
   id: string
@@ -35,9 +40,13 @@ const PARTS: Part[] = [
           under your own accounts. Althar has no account of its own and no server that sees your work.
         </p>
         <p>
-          The app sends two small things, both anonymous and both on until you turn them off: <strong>usage data</strong>, the steps people
-          take, and <strong>crash reports</strong>, what failed in Althar’s own code. A <strong>problem report</strong> goes only when you
-          write one and press send. This site sets no cookies and runs no analytics.
+          The app on your computer sends us two small things, both anonymous and both on until you turn them off:{' '}
+          <strong>usage data</strong>, the steps people take, and <strong>crash reports</strong>, what failed in Althar’s own code. A{' '}
+          <strong>problem report</strong> goes only when you write one and press send. This site sets no cookies and runs no analytics.
+        </p>
+        <p>
+          <a href="#phone">Althar for iPhone and Android</a> sends us nothing. It connects to your own home, the computer or server that
+          runs Althar for you. On Android, Google’s code reader sends Google some figures about itself.
         </p>
       </>
     ),
@@ -122,7 +131,7 @@ const PARTS: Part[] = [
   },
   {
     id: 'others',
-    title: 'What else the app talks to',
+    title: 'What else the desktop app talks to',
     body: (
       <>
         <ul className={s.ul}>
@@ -149,6 +158,97 @@ const PARTS: Part[] = [
     ),
   },
   {
+    id: 'phone',
+    title: 'The phone app',
+    body: (
+      <>
+        <p>
+          The phone app, Althar for iPhone and Android, has no account and no analytics, crash reporting, advertising or tracking of ours.
+          We receive nothing from it, and run no server between it and your home.
+        </p>
+        <p>
+          It connects to the home you pair it with, at the address in that home’s pairing code: on your local network, or a private network
+          you set up such as <a href="https://tailscale.com">Tailscale</a>. The connection is encrypted, and the phone accepts only that
+          home’s key. This is what goes over it, so that you can work on your home from your phone:
+        </p>
+        <ul className={s.ul}>
+          <li>To pair: the code’s one-time token, a public key made for that home, and the name “iPhone” or “Android phone”</li>
+          <li>After that: what you write and choose, such as messages to agents, new tasks, and stopping or resuming them</li>
+          <li>Back to the phone: your projects, tasks, conversations, file changes, what agents made and your plan usage</li>
+        </ul>
+        <p>
+          Your home treats what you send like anything done on it: it keeps it there, your agents’ providers get what is meant for them, and
+          the home’s own usage data and crash reports follow the switches above.
+        </p>
+        <p>It asks your phone for little, and uses it only for this:</p>
+        <ul className={s.ul}>
+          <li>
+            <strong>Camera</strong>, only to scan a pairing code. The code is read on the phone; no picture is kept or sent. You can paste
+            the code instead.
+          </li>
+          <li>
+            <strong>Local network</strong> (iPhone), to reach your home.
+          </li>
+          <li>
+            <strong>Clipboard</strong>, only when you press Paste.
+          </li>
+        </ul>
+        <p>
+          It never asks for your microphone, photos, contacts or location. A web link you tap in a conversation opens in your browser, under
+          that site’s own terms.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'google',
+    title: 'Apple, Google and other companies',
+    body: (
+      <>
+        <p>
+          On Android, the camera’s code reader is Google’s <a href="https://developers.google.com/ml-kit">ML Kit</a>. It reads on your
+          phone, and neither the pictures nor what they say go to Google. ML Kit does{' '}
+          <a href="https://developers.google.com/ml-kit/android-data-disclosure">send Google figures about itself</a>: device and app
+          information, identifiers, performance, settings and error codes, encrypted, for diagnostics and usage analytics, under{' '}
+          <a href="https://policies.google.com/privacy">Google’s privacy policy</a>. They don’t come to us, and the app has no switch for
+          them. The iPhone app has no ML Kit.
+        </p>
+        <p>
+          Apple and Google run the stores, and may show us download counts and crash reports for the app, as your phone’s own settings
+          allow. If you reach your home over Tailscale or another network service, it carries the connection under its own terms.
+        </p>
+        <p>We sell no one’s data, and share none for advertising.</p>
+      </>
+    ),
+  },
+  {
+    id: 'kept',
+    title: 'What the phone keeps',
+    body: (
+      <>
+        <ul className={s.ul}>
+          <li>
+            <strong>A key for each home</strong>, in the iPhone’s keychain or Android’s keystore. The private half never leaves the phone,
+            and isn’t synced or backed up.
+          </li>
+          <li>
+            <strong>Your homes</strong>: their names, addresses and certificates, in the phone’s secure storage, and which projects you
+            pinned.
+          </li>
+          <li>
+            <strong>A copy of what you read</strong>, so it shows when you open the app: projects, tasks, conversations and plan usage, not
+            file changes. It’s encrypted. A copy older than 14 days isn’t shown, and is deleted the next time the app saves.
+          </li>
+          <li>
+            <strong>Drafts and anything not yet sent</strong>, encrypted too. A draft stays until you send or erase it, or forget the home.
+            Set aside, on something that may not have arrived, stops retrying it and keeps its text as a draft.
+          </li>
+        </ul>
+        <p>On Android none of it is backed up. A backup of an iPhone can’t open the encrypted copy on another phone.</p>
+      </>
+    ),
+  },
+  {
     id: 'site',
     title: 'This website',
     body: (
@@ -156,6 +256,57 @@ const PARTS: Part[] = [
         <p>
           althar.ai sets no cookies and runs no analytics or tracking scripts. It’s served by Cloudflare, which keeps the usual short-lived
           request logs to run and protect the site. The download button asks GitHub, from your browser, for the latest release.
+        </p>
+        <p>
+          A phone’s pairing link opens <code>althar.ai/pair</code>. The code in it comes after the <code>#</code>, which your browser never
+          sends to us.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'delete',
+    title: 'How long, and deleting it',
+    body: (
+      <>
+        <ul className={s.ul}>
+          <li>
+            <strong>One home on your phone:</strong> open the home’s page and press Forget. The phone deletes its key for that home, its
+            saved address, the copy and your drafts. The ids of projects you pinned stay.
+          </li>
+          <li>
+            <strong>The whole phone app:</strong> on Android, deleting it removes all it kept. On iPhone, forget each home first: iOS can
+            keep keychain entries, such as keys and home addresses, after an app is deleted.
+          </li>
+          <li>
+            <strong>A first pairing that didn’t finish</strong> can leave its key on the phone, with no home to forget and no button to
+            remove it. On iPhone it can stay after the app is deleted. Pairing that home and then forgetting it removes it.
+          </li>
+          <li>
+            <strong>Your phone, as your home knows it:</strong> remove it on the home. On a computer, use Pair a phone…; on a server, find
+            its id with <code>althar-host devices --profile &lt;path&gt;</code>, then run{' '}
+            <code>althar-host revoke-device --profile &lt;path&gt; --device-id &lt;id&gt;</code>. It can no longer connect. Once the phone
+            reaches the home and is refused, it tries to clear its copy of what you read; press Forget on the phone to remove what remains.
+            The home keeps a record of the removed device, on your own machine.
+          </li>
+          <li>
+            <strong>Permissions:</strong> turn the camera or local network off in your phone’s settings at any time.
+          </li>
+          <li>
+            <strong>Usage data and crash reports:</strong> their switches in Settings stop any more being sent. We haven’t set a time limit
+            of our own on what PostHog already holds.
+          </li>
+          <li>
+            <strong>Problem reports:</strong> kept until we delete them. Ask, and we will.
+          </li>
+          <li>
+            <strong>What ML Kit sent from Android:</strong> Google holds it. We can’t delete it and don’t set how long it’s kept. See{' '}
+            <a href="https://policies.google.com/technologies/retention">how long Google keeps data</a>, and{' '}
+            <a href="https://policies.google.com/privacy">Google’s privacy policy</a> for how to ask Google about it.
+          </li>
+        </ul>
+        <p>
+          To ask us to delete anything we hold, or to stop using it, email <a href={MAIL}>hello@althar.ai</a>.
         </p>
       </>
     ),
@@ -166,12 +317,12 @@ const PARTS: Part[] = [
     body: (
       <>
         <p>
-          Althar is an open-source project, not a company yet. There is no legal entity behind it and nothing is sold. When that changes,
-          this page will say who is responsible for your data, and how.
+          Althar is an open-source project, not a company yet, and nothing is sold. Until there is a company, Balazs Otakomaiya publishes
+          the Althar apps and althar.ai, and is responsible for the data this page describes.
         </p>
         <p>
-          For a question, or to have a problem report deleted, <a href={LINKS.issues}>open an issue on GitHub</a>. The code that sends all
-          of the above is in the <a href={LINKS.repo}>repository</a>, to read for yourself.
+          This is the privacy policy for all of them. For a question or a request about your data, email <a href={MAIL}>hello@althar.ai</a>.
+          The code of the app on your computer is in the <a href={LINKS.repo}>repository</a>, to read for yourself.
         </p>
       </>
     ),
@@ -203,10 +354,10 @@ export function Privacy() {
           >
             <div className={n.head}>
               <p className={n.over}>
-                <span className={n.overLit}>Privacy</span>
+                <span className={n.overLit}>Privacy policy</span>
                 <span>What Althar sends, and to whom</span>
               </p>
-              <h1 className={n.headline}>Your work stays on your computer.</h1>
+              <h1 className={n.headline}>Your work stays on your own machines.</h1>
             </div>
           </Window>
         </Night>

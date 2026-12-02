@@ -19,6 +19,7 @@ import type {
   CheckState,
   CodeHost,
   Comment,
+  Hosting,
   ListedChange,
   ListedRepository,
   MergeHow,
@@ -28,7 +29,7 @@ import type {
   Review,
   Verdict,
 } from './model'
-import { branchPath, lacking, noReopen, stillOpen } from './model'
+import { answerOf, branchPath, lacking, noReopen, plainPage, stillOpen } from './model'
 import {
   type Answer,
   answered,
@@ -356,6 +357,56 @@ const pipelineOf = (repository: Repository, url: string | null | undefined) => {
   return /^\/(?:pipelines\/results|addon\/pipelines\/home#!\/results)\/(\d+)/.exec(url.slice(home.length))?.[1]
 }
 
+/**
+ * What Bitbucket Cloud does its own way as a code host: no ref kept for a
+ * pull request's head, which is its branch's, no head to hold a merge to, and
+ * a pipeline run again whole; and its calls past the model, by REST. Its
+ * reviewers are people by their UUIDs, which it replaces as a list.
+ */
+export const BITBUCKET_CLOUD_HOSTING: Hosting = {
+  service: 'Bitbucket',
+  cli: null,
+  // At least 1,000 an hour.
+  allowance: { hourly: 1_000, perMinute: false },
+  changeRef: () => null,
+  refsKept: false,
+  scm: false,
+  page: plainPage,
+  teams: false,
+  branchChecks: true,
+  ownVerdicts: true,
+  themedPictures: false,
+  mergesAtHead: false,
+  autoMergesAtHead: false,
+  rerunsWhole: true,
+  says: {
+    queueButton: 'Add to merge queue',
+    notRerun: 'only a Bitbucket pipeline runs again from Althar, and it isn’t one',
+    tokenWrites: null,
+  },
+  calls: {
+    change: (repository, number) => `/repositories/${repository.path.map(encodeURIComponent).join('/')}/pullrequests/${number}`,
+    reviewers: (api, at, reviewers) =>
+      Effect.gen(function* () {
+        const now = yield* api.request({ path: at })
+        const current = yield* answerOf(
+          'bitbucket_cloud',
+          Schema.Struct({ reviewers: Schema.Array(Schema.Struct({ uuid: Schema.String })) }),
+          now.body,
+        )
+        return {
+          method: 'PUT',
+          path: at,
+          body: { reviewers: [...new Set([...current.reviewers.map((one) => one.uuid), ...reviewers])].map((uuid) => ({ uuid })) },
+        }
+      }),
+    // A comment, resolved by its own endpoint, and opened again by deleting what resolved it.
+    resolve: (_api, at, _url, thread, resolved) =>
+      Effect.succeed({ method: resolved ? 'POST' : 'DELETE', path: `${at}/comments/${encodeURIComponent(thread)}/resolve`, body: {} }),
+    draft: (_api, at) => Effect.succeed({ method: 'PUT', path: at, body: { draft: true } }),
+  },
+}
+
 export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
   const product = 'bitbucket_cloud' as const
   const api = withoutTrailingSlashes(options.apiUrl)
@@ -585,6 +636,7 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
     product,
     words: { noun: 'pull request', short: 'PR', prefix: '#' },
     capabilities: { drafts: true, checkLogs: true, threads: true, reviews: true, pictures: false, reopen: false, rerun: true },
+    hosting: BITBUCKET_CLOUD_HOSTING,
     ...makeBitbucketCloudReleases({ http, repo }),
     account,
     repository: (path) =>

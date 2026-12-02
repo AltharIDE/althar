@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { type ComponentType, type ReactNode, useId, useState } from 'react'
 
 import { cx } from '../../lib/cx'
 import type { RootProps } from '../../lib/props'
@@ -8,7 +8,6 @@ import { AskCard, AskFoot } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
-import { AltharLine } from '../../thread/AltharLine/AltharLine'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Problem } from '../../primitives/Problem/Problem'
 import s from './RepositoryTrust.module.css'
@@ -243,6 +242,8 @@ export function RepositoryTrustKept({
 }
 
 export type RepositoryTrustLineProps = {
+  /** The thread's line it is said in, which the consumer fills: Althar's own (`AltharLine`, @althar/ui/thread). */
+  line: ComponentType<{ children: ReactNode }>
   /** What the lead started without, or loads untrusted, as the runtime says it. */
   title: string
   repository: string
@@ -260,7 +261,17 @@ export type RepositoryTrustLineProps = {
  * trusted or its branch changed since (DEV-280): Review opens what they run, to trust them or go on without them. It
  * doesn't wait on anyone, so it never goes to Needs you.
  */
-export function RepositoryTrustLine({ title, repository, files, answered, onTrust, onWithout, error, text }: RepositoryTrustLineProps) {
+export function RepositoryTrustLine({
+  line: Line,
+  title,
+  repository,
+  files,
+  answered,
+  onTrust,
+  onWithout,
+  error,
+  text,
+}: RepositoryTrustLineProps) {
   const t = { ...repositoryTrustText, ...text }
   const [open, setOpen] = useState(false)
   const loads = anyway(files)
@@ -270,7 +281,7 @@ export function RepositoryTrustLine({ title, repository, files, answered, onTrus
   }
   return (
     <>
-      <AltharLine>
+      <Line>
         {title}{' '}
         {answered === undefined ? (
           <LinkButton onClick={() => setOpen(true)}>{t.review}</LinkButton>
@@ -285,7 +296,7 @@ export function RepositoryTrustLine({ title, repository, files, answered, onTrus
             </Problem>
           </>
         )}
-      </AltharLine>
+      </Line>
       {open && (
         <Dialog
           title={t.reviewTitle(repository)}

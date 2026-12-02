@@ -1,8 +1,8 @@
 /** The agent's own command, sent bare as a turn of its own. */
 export const COMPACT = '/compact'
 
-/** Only ask agents whose ACP adapters run the command. Others can compact on their own. */
-export const canCompact = (agentId: string) => agentId === 'claude-code' || agentId === 'codex' || agentId === 'opencode'
+/** Only ask agents whose ACP adapters run the command (the registry's `strategy.compacts`). Others can compact on their own. */
+export const canCompact = (definition: { readonly strategy: { readonly compacts: boolean } }) => definition.strategy.compacts
 
 /** The lead's token limit also covers large windows. */
 export const contextFull = (context: { readonly used: number; readonly size: number } | null, lead: boolean) =>

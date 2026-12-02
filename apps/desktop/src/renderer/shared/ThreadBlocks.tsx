@@ -1,22 +1,21 @@
 import { createContext, Fragment, useContext, useState, type ReactNode } from 'react'
 
 import type { FieldAnswer, SentLineComment, Unfurl } from '@althar/contracts'
+import { Issue, IssueRef } from '@althar/ui/coordinator'
+import { Delivery, ToolKind, ToolState } from '@althar/ui/foundations'
+import { CommentExcerpt } from '@althar/ui/outputs'
+import { LinkButton } from '@althar/ui/primitives'
 import {
   AltharLine,
   Arrived,
   CodeBlock,
-  CommentExcerpt,
   FailedLogs,
   logLines,
   CanvasLine,
   Gallery,
   glyphOf,
-  Issue,
-  IssueRef,
-  LinkButton,
   Markdown,
   MergeLine,
-  MergingLine,
   Plan,
   Question,
   type QuestionAnswer,
@@ -25,8 +24,6 @@ import {
   Thinking,
   ThreadDivider,
   Tool,
-  ToolKind,
-  ToolState,
   Turn,
   WorkedFor,
   WorkNow,
@@ -39,9 +36,10 @@ import {
   WebFetch,
   WebSearch,
   VirtualBlocks,
-} from '@althar/ui'
+} from '@althar/ui/thread'
 
 import { messageOf } from '../data/client'
+import { ArtifactInThread, NewestArtifacts, newestArtifacts } from '../features/canvases/ArtifactInThread'
 import { CommandOutput } from './CommandOutput'
 import { holdsItem, stopOf } from './virtual'
 import { SettingChangeOf } from './SettingChangeOf'
@@ -224,7 +222,8 @@ function SetupView({ setup }: { setup: SetupContent }) {
  * read, which stays folded in the work.
  */
 /** A canvas an agent drew or opened (ADR-104): its line, which opens it beside the conversation. */
-export function CanvasOf({ part }: { part: Extract<Part, { kind: 'canvas' }> }) {
+export function CanvasOf({ part }: { part: Extract<Part, { kind: 'canvas' | 'artifact' }> }) {
+  if (part.kind === 'artifact') return <ArtifactInThread id={part.id} artifact={part.artifact} />
   const { canvas } = part
   return (
     <CanvasLine
@@ -237,7 +236,7 @@ export function CanvasOf({ part }: { part: Extract<Part, { kind: 'canvas' }> }) 
 }
 
 /** The canvases a round drew or opened, each its line, in order. */
-export function CanvasLines({ drawn }: { drawn: ReadonlyArray<Extract<Part, { kind: 'canvas' }>> }) {
+export function CanvasLines({ drawn }: { drawn: ReadonlyArray<Extract<Part, { kind: 'canvas' | 'artifact' }>> }) {
   return drawn.map((part) => <CanvasOf key={part.id} part={part} />)
 }
 
@@ -434,6 +433,7 @@ export function PartView({ part, threadId }: { part: Part; threadId: string }) {
     case 'pictures':
       return <Gallery shots={shotsOf(part.id, part.pictures)} />
     case 'canvas':
+    case 'artifact':
       return <CanvasOf part={part} />
   }
 }
@@ -777,6 +777,8 @@ export function ThreadBlocks({
             at={block.at}
             delivery={block.delivery}
             {...(onUndoFrom === undefined || !undoable?.includes(block.id) ? {} : { onUndo: () => onUndoFrom(block.id) })}
+            // Not sent: trying the thread again starts its agent to read it.
+            {...(block.delivery !== Delivery.NotSent || onTryAgain === undefined ? {} : { onSendAgain: onTryAgain })}
             {...(queued === undefined ? {} : { text: { queued } })}
             // The images sent with it, each opening full size with the others; then its files and folders, a chip each.
             {...(block.pictures.length + block.files.length === 0
@@ -860,14 +862,8 @@ export function ThreadBlocks({
         return <Fragment key={block.id}>{modelMove?.(block.move, block.id)}</Fragment>
       case 'merge_line':
         return <MergeLine key={block.id} rows={block.line.rows} branch={block.line.branch} />
-      case 'merging':
-        return (
-          <Fragment key={block.id}>
-            {block.groups.map((group) => (
-              <MergingLine key={group.key} rows={group.rows} branch={group.branch} />
-            ))}
-          </Fragment>
-        )
+      case 'artifact':
+        return <ArtifactInThread key={block.id} id={block.id} artifact={block.artifact} />
       case 'setting':
         return <SettingChangeOf key={block.id} change={block.change} itemId={block.id} />
       case 'waiting':
@@ -940,17 +936,33 @@ export function ThreadBlocks({
       }
     }
   }
+  // Each artifact this thread started shows in its newest item; the earlier fold.
+  // A thread that draws its blocks a few at a time says it for all of them.
+  const outer = useContext(NewestArtifacts)
+  const newest = outer.size > 0 ? outer : newestArtifacts(artifactsIn(blocks))
   // A whole conversation draws only the blocks near the view, however long it is (VirtualBlocks).
   if (virtual !== undefined)
     return (
-      <VirtualBlocks
-        count={blocks.length}
-        keyOf={(i) => blocks[i]!.id}
-        render={(i) => draw(blocks[i]!)}
-        holds={(i, itemId) => holdsItem(blocks[i], itemId)}
-        stopOf={(i) => stopOf(blocks, i)}
-        memory={virtual}
-      />
+      <NewestArtifacts.Provider value={newest}>
+        <VirtualBlocks
+          count={blocks.length}
+          keyOf={(i) => blocks[i]!.id}
+          render={(i) => draw(blocks[i]!)}
+          holds={(i, itemId) => holdsItem(blocks[i], itemId)}
+          stopOf={(i) => stopOf(blocks, i)}
+          memory={virtual}
+        />
+      </NewestArtifacts.Provider>
     )
-  return blocks.map(draw)
+  return <NewestArtifacts.Provider value={newest}>{blocks.map(draw)}</NewestArtifacts.Provider>
 }
+
+/** The artifacts a thread's blocks show, in order: started in a turn, or arrived later. */
+export const artifactsIn = (blocks: ReadonlyArray<Block>) =>
+  blocks.flatMap((block) =>
+    block.kind === 'artifact'
+      ? [{ id: block.id, artifact: block.artifact }]
+      : block.kind === 'turn'
+        ? block.parts.flatMap((part) => (part.kind === 'artifact' ? [{ id: part.id, artifact: part.artifact }] : []))
+        : [],
+  )

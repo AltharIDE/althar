@@ -40,6 +40,9 @@ describe('the person’s agents’ settings, read', () => {
     expect(mcpCallOf('Draft', { claudeCode: { toolName: 'mcp__althar__draft_task' } })).toBeUndefined()
     expect(altharToolOf('mcp.althar.propose_plan')).toBe('propose_plan')
     expect(altharToolOf('althar.propose_plan')).toBe('propose_plan')
+    // Claude Code's bridge titles a call by server and tool (claude-agent-acp 0.113.0).
+    expect(altharToolOf('althar: report_review')).toBe('report_review')
+    expect(altharToolOf('althar: rm -rf src')).toBeUndefined()
     expect(altharToolOf('mcp__linear__update_issue')).toBeUndefined()
     expect(altharToolOf('Read file.ts')).toBeUndefined()
   })

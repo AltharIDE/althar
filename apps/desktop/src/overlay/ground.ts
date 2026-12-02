@@ -1,4 +1,5 @@
 import type { Box, Picked } from '../main/browser/picked'
+import { BOARD_SCALES, type BoardFormat, boardFormats, drawsAt, pixelsOf } from './boardDownload'
 import { controlsIn } from './controls'
 import { describe } from './describe'
 
@@ -16,10 +17,15 @@ import { describe } from './describe'
  * board at a time, fitted. Its tools: pointing at a part of a board (the
  * part is outlined and named; a press takes it, for the person to say what
  * they think in Althar's window, over a picture of it), moving around by
- * dragging (or with the space bar held), and using the boards as the pages
- * they are. Comments already made on parts show as numbered pins. What
- * changes, and what the person took or pressed, the main process hears by
- * asking `next`, which answers once there is news.
+ * dragging, and using the boards as the pages they are. With any of them, a
+ * drag with the middle button (which the main process hears first), or with
+ * the left one and the space bar held, moves around from wherever it starts,
+ * and presses nothing. Comments already made on parts show as numbered pins. The
+ * board under the pointer has a small download button at the end of its name,
+ * over it, for that board alone (src/overlay/boardDownload.ts); the main
+ * process draws it and says how that went (`downloaded`). What changes, and
+ * what the person took or pressed, the main process hears by asking `next`,
+ * which answers once there is news.
  */
 
 export interface GroundBoard {
@@ -83,6 +89,8 @@ export type GroundEvent =
   /** A key the window acts on, pressed while the canvas has the keyboard. */
   /** Open, close and comment are its chip's, beside a conversation: the artifact itself, closing it, a comment on all of it. */
   | { readonly kind: 'key'; readonly key: 'escape' | 'older' | 'newer' | 'open' | 'close' | 'comment' }
+  /** One board to download, as a format at a scale: the place to save it is asked for at once. */
+  | { readonly kind: 'download'; readonly page: number; readonly board: number; readonly format: BoardFormat; readonly scale: number }
 
 /** What has happened since the news last asked for: the state now, and what the person did. */
 export interface GroundNews {
@@ -118,6 +126,10 @@ export interface Ground {
   readonly find: (page: string, board: string, selector: string) => GroundPart | null
   /** Takes away the outline of what was taken: its comment is written, or set aside. */
   readonly clear: () => void
+  /** The middle button's drag: how far it has gone from where it was pressed, in the view's pixels; null as it is let go. */
+  readonly hold: (by: { readonly x: number; readonly y: number } | null) => void
+  /** How a board's download went: saved or called off (null), or why it failed. */
+  readonly downloaded: (at: GroundAt, why: string | null) => void
 }
 
 /** Room between boards, in the boards' own pixels; and round what is fitted, in the view's. */
@@ -130,12 +142,19 @@ const MIN_ZOOM = 0.02
 const MAX_ZOOM = 4
 /** Below this, the boards' names would be smaller than the boards: they go, and the pages' names stay. */
 const NAMES_FROM = 0.06
+/** The download button's side, and its room from the board, in the view's pixels. */
+const BUTTON = 26
+const BUTTON_GAP = 4
 /** How long `next` waits with nothing new before it answers all the same, so a reload never leaves it waiting. */
 const QUIET_MS = 20_000
 
 const VIOLET = '#7a3ff0'
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i
+
+/** Where a press is the board's own even with the space bar held: a field it types in, or a control it presses. */
+const SPACE_IS_THEIRS =
+  'input, textarea, select, button, summary, video, audio, [contenteditable]:not([contenteditable="false"]), [role="button"]'
 
 /** A board's file as an address beside the ground's own page, which is under `.althar/`. */
 const addressOf = (file: string) => `../${file.split('/').map(encodeURIComponent).join('/')}`
@@ -149,7 +168,7 @@ const STYLE = `
   .althar-board > iframe, .althar-board > img { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
   .althar-board > img { object-fit: contain; }
   .althar-name { position: absolute; left: 0; bottom: 100%; box-sizing: border-box; transform-origin: 0 100%;
-    width: calc(var(--w) * var(--z) * 1px); transform: scale(calc(1 / var(--z))); padding-bottom: 7px;
+    width: calc(var(--w) * var(--z) * 1px); transform: scale(calc(1 / var(--z))); padding-bottom: 7px; padding-right: 32px;
     display: flex; gap: 8px; align-items: baseline; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--t-2, #555); }
   .althar-name b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .althar-name span { color: var(--t-4, #999); font-variant-numeric: tabular-nums; flex: none; }
@@ -163,7 +182,8 @@ const STYLE = `
   .althar-catch[data-tool='point'] { cursor: crosshair; }
   .althar-catch[data-tool='hand'], .althar-catch[data-moving] { cursor: grab; }
   .althar-catch[data-dragging] { cursor: grabbing; }
-  .althar-catch[data-tool='use']:not([data-moving]) { pointer-events: none; }
+  html[data-panning], html[data-panning] * { cursor: grabbing !important; }
+  .althar-catch[data-tool='use']:not([data-moving]):not([data-dragging]) { pointer-events: none; }
   .althar-controls { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
   [hidden] { display: none !important; }
 `
@@ -182,6 +202,7 @@ const OVERLAY = `
     pointer-events: auto; cursor: pointer; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); font-variant-numeric: tabular-nums; }
   .pin.answered { background: #8b8478; }
   .pin.draft { background: #fff; color: ${VIOLET}; border-color: ${VIOLET}; }
+  :host([data-panning]) .pin { cursor: grabbing; }
   [hidden] { display: none !important; }
 `
 
@@ -262,6 +283,17 @@ const install = (): Ground => {
   let taken: { readonly placed: Placed; readonly element: Element } | null = null
   let frame = 0
   let spaceHeld = false
+  /*
+   * One board's download: the board under the pointer (its name over it included), the one whose menu is open, the
+   * format last chosen, and a download under way or failed, which keeps its button on its board until it is done.
+   */
+  let hovered: GroundAt | null = null
+  /* Where the download button last showed, in the view's pixels; null where none does. */
+  let button: { readonly x: number; readonly y: number } | null = null
+  let menuOn: GroundAt | null = null
+  let format: BoardFormat = 'png'
+  let fetching: { readonly at: GroundAt; readonly format: BoardFormat; readonly scale: number } | null = null
+  let failure: { readonly at: GroundAt; readonly why: string; readonly format: BoardFormat; readonly scale: number } | null = null
 
   const news = (): GroundNews => ({ seq, state, events: [] })
   /* Drawn again as the ground changes; made once `set` is. */
@@ -382,6 +414,8 @@ const install = (): Ground => {
       size.textContent = `${def.width} × ${def.height}`
       label.append(title, size)
       const content = PICTURE.test(def.file) ? document.createElement('img') : document.createElement('iframe')
+      // Each page a board loads hears the space bar pressed in it.
+      if (content instanceof HTMLIFrameElement) content.addEventListener('load', () => listenIn(content))
       content.src = addressOf(def.file)
       if (content instanceof HTMLIFrameElement) content.title = def.name
       else content.alt = def.name
@@ -503,7 +537,7 @@ const install = (): Ground => {
   const draw = () => {
     frame = 0
     mounted()
-    const shown = taken ?? (state.tool === 'point' && !spaceHeld ? outlined : null)
+    const shown = taken ?? (state.tool === 'point' && !spaceHeld && drag === null ? outlined : null)
     if (shown !== null && shown.element.isConnected) {
       const box = boxOf(shown)
       Object.assign(outline.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` })
@@ -560,15 +594,184 @@ const install = (): Ground => {
 
   /* ——— The pointer ——— */
 
-  let drag: { readonly x: number; readonly y: number; readonly pan: { x: number; y: number } } | null = null
+  /*
+   * A drag that moves the canvas, from wherever it starts. The middle button's is the main process's to hear, which
+   * keeps its press from every page in the view, a board's, one inside it or one it went to on the web, and says here
+   * how far it has gone (`hold`). The left one's, with the hand or the space bar held, lands on the catcher, which is
+   * over the boards then; it is heard before a pin or a control under it, which never hears the press.
+   */
+  let drag: {
+    /* The pointer dragging here; null for the middle button, which the main process follows. */
+    readonly pointer: number | null
+    readonly x: number
+    readonly y: number
+    readonly pan: { x: number; y: number }
+  } | null = null
+  /* A press that moved the canvas clicks nothing as it is let go. */
+  let swallow = false
+  /* Whether the space bar now held has moved the canvas: its release then presses nothing either. */
+  let spaceMoved = false
+
+  const stop = (event: Event) => {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
+  /** The hand shown wherever the pointer goes while it drags. */
+  const grabbing = (on: boolean) => {
+    document.documentElement.toggleAttribute('data-panning', on)
+    host.toggleAttribute('data-panning', on)
+    catcher.toggleAttribute('data-dragging', on)
+  }
+
+  const grab = (pointer: number | null, x: number, y: number) => {
+    drag = { pointer, x, y, pan }
+    grabbing(true)
+    redraw()
+    showControls()
+  }
+
+  const dragTo = (x: number, y: number) => {
+    if (drag === null) return
+    pan = { x: drag.pan.x + x - drag.x, y: drag.pan.y + y - drag.y }
+    fitted = false
+    apply()
+  }
+
+  const release = () => {
+    if (drag === null) return
+    drag = null
+    grabbing(false)
+    redraw()
+    changed()
+  }
+
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      swallow = false
+      const pressed = event.target as Element
+      const theirs = layer.contains(pressed) || pressed.closest?.('[role="menu"]') != null
+      // The space bar held moves from anywhere. The hand alone leaves the controls and a pin to be pressed.
+      if (event.button !== 0 || !(spaceHeld || (state.tool === 'hand' && !theirs && pressed !== host))) return
+      stop(event)
+      swallow = true
+      spaceMoved = spaceHeld
+      try {
+        document.documentElement.setPointerCapture(event.pointerId)
+      } catch {
+        // Let go already: the drag ends with the news of it.
+      }
+      grab(event.pointerId, event.clientX, event.clientY)
+    },
+    true,
+  )
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (drag === null || event.pointerId !== drag.pointer) return
+      // Let go where it wasn't heard.
+      if (event.buttons === 0) return release()
+      stop(event)
+      dragTo(event.clientX, event.clientY)
+    },
+    true,
+  )
+  for (const kind of ['pointerup', 'pointercancel'] as const)
+    window.addEventListener(
+      kind,
+      (event) => {
+        if (drag === null || event.pointerId !== drag.pointer) return
+        stop(event)
+        release()
+        // The clicks a release makes come before this; a later one, from the keyboard, is the person's.
+        setTimeout(() => (swallow = false))
+      },
+      true,
+    )
+  // Nothing of the press that moved the canvas reaches what it was on.
+  for (const kind of ['mousedown', 'mouseup', 'click', 'dblclick', 'dragstart'] as const)
+    window.addEventListener(
+      kind,
+      (event) => {
+        if (swallow) stop(event)
+      },
+      true,
+    )
+
+  /** The board under a point of the view, its name over it included, and its button's place, where it shows. */
+  const boardUnder = (x: number, y: number): GroundAt | null => {
+    const near = BUTTON_GAP + 2
+    if (button !== null && x >= button.x - near && x < button.x + BUTTON + near && y >= button.y - near && y < button.y + BUTTON + near)
+      return hovered
+    const wx = (x - pan.x) / state.zoom
+    const wy = (y - pan.y) / state.zoom
+    const above = (NAME_ROOM + BUTTON_GAP) / state.zoom
+    const one = placed.find((p) => wx >= p.x && wx < p.x + p.def.width && wy >= p.y - above && wy < p.y + p.def.height)
+    return one === undefined ? null : { page: one.page, board: one.board }
+  }
+  const same = (a: GroundAt | null, b: GroundAt | null) => a === b || (a !== null && b !== null && a.page === b.page && a.board === b.board)
+  const hover = (next: GroundAt | null) => {
+    if (same(next, hovered)) return
+    hovered = next
+    showControls()
+  }
+  // Heard wherever the pointer is over the ground; over the controls or a menu of theirs, the board stays as it was, so the
+  // button stays as the pointer goes to it.
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (event.buttons !== 0 || drag !== null) return
+      const over = event.target as Element
+      if (layer.contains(over) || over.closest?.('[role="menu"]') != null) return
+      hover(boardUnder(event.clientX, event.clientY))
+    },
+    true,
+  )
+  document.documentElement.addEventListener('pointerleave', () => hover(null))
+
+  /** A board's own page hears the space bar where the keyboard is in it and not in a field of it. */
+  const listenIn = (frame: HTMLIFrameElement) => {
+    let inside: Window | null = null
+    try {
+      inside = frame.contentDocument === null ? null : frame.contentWindow
+    } catch {
+      // A board that went to another origin keeps its keys to itself.
+    }
+    if (inside === null) return
+    inside.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
+        if ((event.target as Element).closest?.(SPACE_IS_THEIRS) != null) return
+        event.preventDefault()
+        holdSpace(true)
+      },
+      true,
+    )
+    inside.addEventListener('keyup', (event) => event.key === ' ' && holdSpace(false), true)
+    inside.addEventListener('blur', () => holdSpace(false))
+    // Using the boards, the pointer over one is its page's to hear, not the ground's: the board it moves in is the one
+    // under it. Only heard, never kept from the board.
+    inside.addEventListener(
+      'pointermove',
+      (event) => {
+        if (event.buttons !== 0 || drag !== null) return
+        const one = placed.find((p) => p.frame === frame)
+        hover(one === undefined ? null : { page: one.page, board: one.board })
+      },
+      { capture: true, passive: true },
+    )
+  }
+
+  const holdSpace = (held: boolean) => {
+    if (spaceHeld === held) return
+    spaceHeld = held
+    showTool()
+    redraw()
+  }
 
   catcher.addEventListener('pointermove', (event) => {
-    if (drag !== null) {
-      pan = { x: drag.pan.x + event.clientX - drag.x, y: drag.pan.y + event.clientY - drag.y }
-      fitted = false
-      apply()
-      return
-    }
     if (state.tool !== 'point' || moving()) return
     under = at(event.clientX, event.clientY)
     outlined = under
@@ -583,12 +786,6 @@ const install = (): Ground => {
   catcher.addEventListener('pointerdown', (event) => {
     event.preventDefault()
     event.stopPropagation()
-    if (event.button === 1 || moving()) {
-      catcher.setPointerCapture(event.pointerId)
-      catcher.toggleAttribute('data-dragging', true)
-      drag = { x: event.clientX, y: event.clientY, pan }
-      return
-    }
     if (event.button !== 0) return
     // A page's name opens that page; a board's name, that board on its own.
     const label = document
@@ -613,15 +810,6 @@ const install = (): Ground => {
     redraw()
     tell({ kind: 'pointed', ...partOf(part) })
   })
-  const release = (event: PointerEvent) => {
-    if (drag === null) return
-    drag = null
-    catcher.toggleAttribute('data-dragging', false)
-    if (catcher.hasPointerCapture(event.pointerId)) catcher.releasePointerCapture(event.pointerId)
-    changed()
-  }
-  catcher.addEventListener('pointerup', release)
-  catcher.addEventListener('pointercancel', release)
   for (const kind of ['click', 'mousedown', 'mouseup', 'dblclick', 'auxclick', 'contextmenu'])
     catcher.addEventListener(kind, (event) => {
       event.preventDefault()
@@ -654,12 +842,7 @@ const install = (): Ground => {
     const key = event.key
     if (key === ' ') {
       event.preventDefault()
-      if (!spaceHeld) {
-        spaceHeld = true
-        showTool()
-        redraw()
-      }
-      return
+      return holdSpace(true)
     }
     if (key === 'Escape') {
       if (taken !== null) taken = null
@@ -685,17 +868,30 @@ const install = (): Ground => {
       return void set({ step: -1 })
     }
   })
-  document.addEventListener('keyup', (event) => {
-    if (event.key !== ' ') return
-    spaceHeld = false
-    showTool()
-    redraw()
-  })
-  window.addEventListener('blur', () => {
-    if (!spaceHeld) return
-    spaceHeld = false
-    showTool()
-  })
+  // The space bar on a control or in a menu stays theirs to be pressed with, and is held all the same, so a drag that
+  // starts while it is down moves around. Heard before them: once it has moved the canvas, they hear no more of it.
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!event.repeat) spaceMoved = false
+      else if (spaceMoved) return stop(event)
+      if (controls.owns(event)) holdSpace(true)
+    },
+    true,
+  )
+  window.addEventListener(
+    'keyup',
+    (event) => {
+      if (event.key !== ' ') return
+      holdSpace(false)
+      if (spaceMoved) stop(event)
+      spaceMoved = false
+    },
+    true,
+  )
+  // The keyboard gone elsewhere takes the space bar's release with it.
+  window.addEventListener('blur', () => holdSpace(false))
   // A view that grows or shrinks lays its boards out again for its new shape, where they were fitted to it.
   window.addEventListener('resize', () => {
     if (!fitted) return redraw()
@@ -773,6 +969,85 @@ const install = (): Ground => {
     return news()
   }
   const controls = controlsIn(layer, (change) => void set(change))
+
+  const download = (at: GroundAt, chosen: BoardFormat, scale: number) => {
+    failure = null
+    menuOn = null
+    fetching = { at, format: chosen, scale }
+    tell({ kind: 'download', page: at.page, board: at.board, format: chosen, scale })
+  }
+
+  /** A board's box in the view's pixels. */
+  const shownBox = (one: Placed) => ({
+    x: pan.x + one.x * state.zoom,
+    y: pan.y + one.y * state.zoom,
+    width: one.def.width * state.zoom,
+    height: one.def.height * state.zoom,
+  })
+
+  /**
+   * Where a board's download button goes: over its top right, at the end of its name; where there's no room there, as
+   * at the top of the view, beside its top right, or its top left. Never on a board, so a press on a board is always the
+   * board's; with nowhere clear in view, it waits for the board to be moved into room.
+   */
+  const buttonSpot = (one: Placed): { readonly x: number; readonly y: number } | null => {
+    const box = shownBox(one)
+    const boards = placed.map(shownBox)
+    const clear = (x: number, y: number) =>
+      x >= 4 &&
+      y >= 4 &&
+      x + BUTTON <= window.innerWidth - 4 &&
+      y + BUTTON <= window.innerHeight - 4 &&
+      boards.every((b) => x + BUTTON <= b.x || x >= b.x + b.width || y + BUTTON <= b.y || y >= b.y + b.height)
+    const top = Math.max(4, box.y)
+    const spots = [
+      { x: clamp(box.x + box.width - BUTTON, 4, window.innerWidth - BUTTON - 4), y: box.y - BUTTON - BUTTON_GAP },
+      { x: box.x + box.width + BUTTON_GAP, y: top },
+      { x: box.x - BUTTON - BUTTON_GAP, y: top },
+    ]
+    return spots.find((spot) => clear(spot.x, spot.y)) ?? null
+  }
+
+  /** The download button on its board, where one shows: over the board's top right, at the end of its name. */
+  const downloadButton = () => {
+    button = null
+    const at = fetching?.at ?? failure?.at ?? menuOn ?? (drag === null && !spaceHeld ? hovered : null)
+    const one = at === null ? undefined : placed.find((p) => p.page === at.page && p.board === at.board)
+    if (at === null || one === undefined) return null
+    const spot = buttonSpot(one)
+    if (spot === null) return null
+    button = spot
+    const formats = boardFormats(one.def.file)
+    return {
+      board: one.def.name,
+      formats,
+      format: formats.includes(format) ? format : 'png',
+      onFormat: (chosen: BoardFormat) => {
+        format = chosen
+        showControls()
+      },
+      sizes: BOARD_SCALES.map((scale) => ({ scale, ...pixelsOf(one.def, scale), disabled: !drawsAt(one.def, scale) })),
+      width: one.def.width,
+      height: one.def.height,
+      onDownload: (chosen: BoardFormat, scale: number) => download(at, chosen, scale),
+      busy: fetching !== null && same(fetching.at, at),
+      failed: failure !== null && same(failure.at, at) ? failure.why : null,
+      onRetry: () => {
+        if (failure !== null) download(failure.at, failure.format, failure.scale)
+      },
+      onDismiss: () => {
+        failure = null
+        showControls()
+      },
+      open: same(menuOn, at),
+      onOpenChange: (open: boolean) => {
+        menuOn = open ? at : null
+        showControls()
+      },
+      style: { left: `${spot.x}px`, top: `${spot.y}px` },
+    }
+  }
+
   showControls = () =>
     controls.show(
       pages,
@@ -785,6 +1060,7 @@ const install = (): Ground => {
             onClose: () => tell({ kind: 'key', key: 'close' }),
             ...(chip.comment ? { onComment: () => tell({ kind: 'key', key: 'comment' }) } : {}),
           },
+      downloadButton(),
     )
 
   return {
@@ -866,6 +1142,18 @@ const install = (): Ground => {
       outlined = null
       under = null
       redraw()
+    },
+    hold: (by) => {
+      if (by === null) return release()
+      mounted()
+      if (drag === null) grab(null, 0, 0)
+      dragTo(by.x, by.y)
+    },
+    downloaded: (at, why) => {
+      if (fetching === null || !same(fetching.at, at)) return
+      failure = why === null ? null : { ...fetching, why }
+      fetching = null
+      showControls()
     },
   }
 }

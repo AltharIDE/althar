@@ -1,5 +1,13 @@
+import { isAbsolute, relative, sep } from 'node:path'
+
 import * as privateFiles from '@althar/runtime/privateFiles'
 import { HostError } from './errors'
+
+/** Whether `path` is `root` or anywhere under it. */
+export const insidePath = (root: string, path: string) => {
+  const name = relative(root, path)
+  return name === '' || (!isAbsolute(name) && name !== '..' && !name.startsWith(`..${sep}`))
+}
 
 const hostFile = async <A>(operation: Promise<A>): Promise<A> => {
   try {

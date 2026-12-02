@@ -225,8 +225,19 @@ function BusyUpNext() {
   )
 }
 
-/* The same board, every card one button with nothing to press, by its task's kind: an afternoon's mix. */
-function Kinds() {
+/*
+ * The same board, every card one button with nothing to press, by its task's kind: an afternoon's mix. On workers, two
+ * of what runs are on the home's workers (ADR-103), one of them gone offline: each names it on hover.
+ */
+function Kinds({ onWorkers = false }: { onWorkers?: boolean }) {
+  const runsOn = (title: string) =>
+    !onWorkers
+      ? {}
+      : title === REVIEW_RUNNING.title
+        ? { runsOn: { name: 'hermes-box' } }
+        : title === CHANGE_RUNNING_PR.title
+          ? { runsOn: { name: 'atlas', offline: true } }
+          : {}
   return (
     <Board label="Meridian’s work">
       <BoardColumn lane={BoardLane.Next} count={2}>
@@ -254,7 +265,7 @@ function Kinds() {
       </BoardColumn>
       <BoardColumn lane={BoardLane.Running} count={4}>
         {[CHANGE_RUNNING, PLAIN_WORKING, REVIEW_RUNNING, CHANGE_RUNNING_PR].map((card) => (
-          <BoardCard key={card.title} {...card} onOpen={() => undefined} />
+          <BoardCard key={card.title} {...card} {...runsOn(card.title)} onOpen={() => undefined} />
         ))}
       </BoardColumn>
       <BoardColumn lane={BoardLane.Yours} count={4}>
@@ -495,6 +506,19 @@ export const Empty: Story = { args: { empty: true } }
 
 /** A busy board with nothing in Up next: the same words and the way to the coordinator, not a bare box. */
 export const UpNextEmpty: Story = { args: { upNextEmpty: true } }
+/**
+ * Two of what runs on the home's workers, one gone offline: at rest the board looks as one all on the home does; a card
+ * hovered or focused names its worker in a tag on its top edge.
+ */
+export const RunningOnWorkers: Story = {
+  render: () => <Kinds onWorkers />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Runs on hermes-box')).toBeInTheDocument()
+    await expect(c.getByText('Runs on atlas, offline')).toBeInTheDocument()
+    await expect(c.getAllByText(/^Runs on/)).toHaveLength(2)
+  },
+}
 /** Cards with nothing to press, by kind: a change, a review and plain tasks, in the lanes each reaches. */
 export const ByKind: Story = {
   render: () => <Kinds />,

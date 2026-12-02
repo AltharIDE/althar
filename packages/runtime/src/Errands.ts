@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 
 import { ConnectorFailed } from '@althar/connectors'
-import { type ProjectId } from '@althar/domain'
-import { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, Crypto, Effect, Layer, Option } from 'effect'
+import type { ProjectId } from '@althar/domain'
+import type { Ledger } from '@althar/persistence-sqlite'
+import { Cause, Context, Effect, Layer, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { touchTask } from './cards'
@@ -14,12 +15,14 @@ import {
   afterStep,
   calledOffNote,
   failedNote,
+  type Happened,
   heldNote,
   keptNote,
   type MergeLeft,
   mergesLeft,
   resumedNote,
   type SaidStep,
+  settledNote,
   stepNote,
   type StepNote,
   stillNote,
@@ -27,12 +30,14 @@ import {
   unwatched,
 } from './errandNotes'
 import { Instance } from './Instance'
+import type { ItemContent } from './itemContent'
 import { makeKeyedLock } from './keyedLock'
 import { outward } from './outward'
 import type { ErrandRecord } from './errandWords'
 import { change, fact, timestamp } from './records'
 import { addItem } from './threads'
 import { ActionNotPerformed, ToolRefused } from './toolErrors'
+import { toolRefusalOf } from './toolRefusal'
 import type { ToolAccess } from './ToolServer'
 
 /** Inputs the host recorded for the live turn, never claims from a tool's arguments. */
@@ -41,6 +46,8 @@ export interface TurnWord {
   readonly origin: 'person' | 'news' | 'system'
   readonly byPerson: boolean
   readonly messages: ReadonlyArray<string>
+  /** Its messages from a client on the local socket: none of the person's word, though one may ask for a goal (set_goal). */
+  readonly socketMessages: ReadonlyArray<string>
 }
 
 export interface ErrandStep {
@@ -144,9 +151,15 @@ const said = (step: StepRow): SaidStep => ({
 })
 
 /** The reason kept when the person calls an errand off, which the agents read: their line says only that it is. */
-const CALLED_OFF = 'The person called it off.'
+export const CALLED_OFF = 'The person called it off.'
 
-type Store = SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto
+/** What a press's errand's message id starts with: kept from a press in the window, not a message (`keepPressed`). */
+export const PRESSED = 'press:'
+/** Where the merge line notes a pull request's presses, by its address, which its card reads. */
+export const pressSubject = (url: string) => `press ${url.toLowerCase()}`
+const isPressed = (row: Pick<ErrandRow, 'messageId'>) => row.messageId.startsWith(PRESSED)
+
+type Store = SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom
 const refused = (message: string) => new ToolRefused({ message })
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, inner: unknown) =>
@@ -215,6 +228,23 @@ export class Errands extends Context.Service<
     list(access: ToolAccess): Effect.Effect<string, ToolRefused>
     turn(access: ToolAccess): Effect.Effect<TurnWord, ToolRefused>
     keep(access: ToolAccess, messageId: string, steps: ReadonlyArray<ErrandStep>): Effect.Effect<string, ToolRefused>
+    /**
+     * Keeps an errand from a press of the person's in the window (Merge when checks pass), in `threadId`: the press is their
+     * word, so its steps are taken by Althar itself as they come due, with no agent's turn. `pressId` is the press's own id,
+     * so a press sent again adopts the errand it kept.
+     */
+    keepPressed(
+      projectId: string,
+      threadId: string,
+      pressId: string,
+      words: string,
+      steps: ReadonlyArray<ErrandStep>,
+    ): Effect.Effect<string, ToolRefused>
+    /**
+     * Calls an errand off from the runtime, with why, where it can't go on as asked: a press's merge whose checks failed, say.
+     * `byPerson` where the person's own press called it off (Don't merge), which its line says plainly.
+     */
+    callOff(errandId: string, reason: string, byPerson?: boolean): Effect.Effect<void, ToolRefused>
     pause(access: ToolAccess, id: string, reason: string): Effect.Effect<string, ToolRefused>
     resume(access: ToolAccess, id: string, messageId: string): Effect.Effect<string, ToolRefused>
     cancel(access: ToolAccess, id: string, messageId: string): Effect.Effect<string, ToolRefused>
@@ -223,6 +253,21 @@ export class Errands extends Context.Service<
      * finds its pull request, so the thread's merging line follows it from the task's name to its number.
      */
     retell(errandId: string, note: StepNote): Effect.Effect<void>
+    /**
+     * Closes a held errand whose wait has happened, with its line (`settleHeldErrands` reads that): its `done` steps done
+     * already, and the errand done with them; or, with the steps `left` from the one whose wait came while Althar couldn't
+     * watch for it, closed, for the person to ask for again. Nothing where it has moved since its read (`revision`): resumed,
+     * held anew, or closed.
+     */
+    settle(
+      errandId: string,
+      closing: {
+        readonly revision: number
+        readonly done: ReadonlyArray<string>
+        readonly happened: ReadonlyArray<Happened>
+        readonly left: { readonly steps: ReadonlyArray<SaidStep>; readonly happened: Happened } | undefined
+      },
+    ): Effect.Effect<void, ToolRefused>
     execute(tool: string, access: ToolAccess, action: AskedAction): Effect.Effect<string, ToolRefused>
     /**
      * Whether the person's word for an action still stands, as execute checks
@@ -266,7 +311,9 @@ export class Errands extends Context.Service<
                 ? refused(error.message)
                 : error instanceof ConnectorFailed
                   ? refused(`The action’s answer is uncertain: ${error.message} It will be read back before another attempt.`)
-                  : refused('Althar could not keep or read the errand. Try again, or tell the person.'),
+                  : error === undefined
+                    ? refused('Althar could not keep or read the errand. Try again, or tell the person.')
+                    : toolRefusalOf(error, 'Althar could not keep or read the errand'),
             )
           }),
         )
@@ -276,15 +323,20 @@ export class Errands extends Context.Service<
         SELECT id, origin FROM turn_deliveries WHERE provider_session_id = ${access.sessionId}
           AND project_id = ${access.projectId} AND thread_id = ${access.threadId} AND state = 'delivered'
         ORDER BY requested_at DESC, rowid DESC LIMIT 1`
-          if (row === undefined) return { turnId: null, origin: 'system' as const, byPerson: false, messages: [] as string[] }
+          if (row === undefined)
+            return { turnId: null, origin: 'system' as const, byPerson: false, messages: [] as string[], socketMessages: [] as string[] }
           const messages = yield* sql<{ id: string }>`SELECT i.id FROM turn_delivery_inputs di JOIN user_inputs i ON i.id = di.user_input_id
         JOIN actors a ON a.id = i.author_actor_id WHERE di.delivery_id = ${row.id}
           AND i.sender_kind IN ('window', 'paired_device') AND a.kind = 'person'`
+          const socketMessages = yield* sql<{ id: string }>`SELECT i.id FROM turn_delivery_inputs di
+        JOIN user_inputs i ON i.id = di.user_input_id JOIN actors a ON a.id = i.author_actor_id
+        WHERE di.delivery_id = ${row.id} AND i.sender_kind = 'socket' AND a.kind = 'person'`
           return {
             turnId: row.id,
             origin: row.origin,
             byPerson: row.origin === 'person' && messages.length > 0,
             messages: messages.map((i) => i.id),
+            socketMessages: socketMessages.map((i) => i.id),
           }
         })
       const word = (access: ToolAccess, messageId: string) =>
@@ -304,7 +356,10 @@ export class Errands extends Context.Service<
           if (row === undefined || access.role === 'reviewer') return yield* refused('This errand does not belong to this thread.')
           return row
         })
-      const noteContent = (note: StepNote, errand?: { id: string; quiet: boolean; merges: ReadonlyArray<MergeLeft> }) => ({
+      const noteContent = (
+        note: StepNote,
+        errand?: { id: string; quiet: boolean; merges: ReadonlyArray<MergeLeft> },
+      ): ItemContent<'notice'> => ({
         source: 'runtime',
         severity: 'info',
         title: note.title,
@@ -349,6 +404,8 @@ export class Errands extends Context.Service<
         reason: string | null,
         // Only where the errand is held for a wait Althar cannot watch: its line says that in words, not the reason's.
         plain?: (left: ReadonlyArray<SaidStep>) => ReturnType<typeof unwatched>,
+        // Its own line, said in place of the one its state says.
+        line?: StepNote,
       ) =>
         sql.withTransaction(
           Effect.gen(function* () {
@@ -358,7 +415,8 @@ export class Errands extends Context.Service<
             const revision = yield* change('errands', row.id, {
               state,
               reason,
-              ...(state === 'paused' ? { pausedAfterSequence: last?.sequence ?? 0 } : {}),
+              // Held anew, it reminds the person once more (`remind`).
+              ...(state === 'paused' ? { pausedAfterSequence: last?.sequence ?? 0, remindedAt: null } : {}),
             })
             yield* fact({
               projectId: row.projectId,
@@ -372,15 +430,22 @@ export class Errands extends Context.Service<
             // The last step's note says the errand is done.
             // The person's line says what is left, and why in words they know; the reason itself stays on the errand, for the agents.
             const left = (yield* stepsOf(row.id)).filter((step) => step.state !== 'done').map(said)
-            if (state === 'paused') yield* say(row, heldNote(left, reason, plain?.(left)))
+            if (line !== undefined) yield* say(row, line)
+            else if (state === 'paused') yield* say(row, heldNote(left, reason, plain?.(left)))
             else if (state === 'cancelled') yield* say(row, calledOffNote(left, reason, reason === CALLED_OFF))
           }),
         )
       const stepsOf = (id: string) => sql<StepRow>`SELECT * FROM errand_steps WHERE errand_id = ${id} ORDER BY position`
-      const keep = (access: ToolAccess, messageId: string, askedSteps: ReadonlyArray<ErrandStep>) =>
+      const keep = (
+        access: ToolAccess,
+        messageId: string,
+        askedSteps: ReadonlyArray<ErrandStep>,
+        // A press's words, which are its own: the window's press is the person's word, with no message to read it from.
+        pressed?: string,
+      ) =>
         sql.withTransaction(
           Effect.gen(function* () {
-            const words = yield* word(access, messageId)
+            const words = pressed ?? (yield* word(access, messageId))
             const steps: ErrandStep[] = []
             for (const step of askedSteps) {
               if (step.taskId === undefined) {
@@ -469,7 +534,9 @@ export class Errands extends Context.Service<
               actorId: instance.systemId,
               payload: { messageId, steps },
             })
-            yield* say(row, keptNote(words, steps), true)
+            const kept = keptNote(words, steps)
+            // A press says what it keeps, not what the person said: they pressed it.
+            yield* say(row, pressed === undefined ? kept : { title: kept.title, links: kept.links }, true)
             return id
           }),
         )
@@ -513,9 +580,12 @@ export class Errands extends Context.Service<
             const authorize = Effect.gen(function* () {
               if (action.errandId === undefined)
                 return yield* stands(tool, access, { messageId: action.messageId, target: action.target, request: action.request })
-              const current = yield* turn(access)
-              if (current.turnId === null) return yield* refused('An asked-for tool runs only during a live turn.')
               errand = yield* owned(access, action.errandId)
+              // A press's errand is the person's word as it stands: Althar takes its steps itself, in no turn.
+              if (!isPressed(errand)) {
+                const current = yield* turn(access)
+                if (current.turnId === null) return yield* refused('An asked-for tool runs only during a live turn.')
+              }
               const steps = yield* stepsOf(errand.id)
               step = steps.find((s) => s.stepKey === action.step)
               if (
@@ -739,6 +809,16 @@ export class Errands extends Context.Service<
           ),
         turn: (access) => provide(turn(access)),
         keep: (access, message, steps) => provide(keep(access, message, steps)),
+        keepPressed: (projectId, threadId, pressId, words, steps) =>
+          provide(keep({ role: 'coordinator', projectId, threadId, sessionId: '', taskId: null }, `${PRESSED}${pressId}`, steps, words)),
+        callOff: (errandId, reason, byPerson = false) =>
+          provide(
+            Effect.gen(function* () {
+              const [row] = yield* sql<ErrandRow>`SELECT * FROM errands WHERE id = ${errandId}`
+              if (row === undefined || row.state === 'done' || row.state === 'cancelled') return
+              yield* set(row, 'cancelled', byPerson ? CALLED_OFF : reason)
+            }),
+          ),
         retell: (errandId, note) =>
           provide(
             Effect.gen(function* () {
@@ -746,6 +826,22 @@ export class Errands extends Context.Service<
               if (row !== undefined) yield* say(row, note, true, false)
             }),
           ).pipe(Effect.orDie),
+        settle: (errandId, closing) =>
+          provide(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                const [row] = yield* sql<ErrandRow & { revision: number }>`SELECT * FROM errands WHERE id = ${errandId}`
+                // What was read was read of this hold: one the person made since, or a resume, is theirs.
+                if (row?.state !== 'paused' || row.revision !== closing.revision) return
+                for (const key of closing.done)
+                  yield* sql`UPDATE errand_steps SET state = 'done' WHERE errand_id = ${row.id} AND step_key = ${key}`
+                const note = settledNote(closing.happened, closing.left)
+                yield* closing.left === undefined
+                  ? set(row, 'done', null, undefined, note)
+                  : set(row, 'cancelled', `What it waited for happened while Althar couldn’t watch for it: ${note.title}`, undefined, note)
+              }),
+            ),
+          ),
         pause: (access, id, reason) =>
           provide(
             Effect.gen(function* () {
@@ -856,6 +952,8 @@ export class Errands extends Context.Service<
                 >`SELECT * FROM errands WHERE project_id = ${projectId} AND state IN ('open', 'paused')`
                 for (const row of rows) {
                   if (row.state === 'paused' && row.reason?.startsWith(unreachableTaskWait) === true) continue
+                  // Held, it says so once: its hold's own line, then one reminder, and no more until it is held again.
+                  if (row.state === 'paused' && row.remindedAt !== null) continue
                   const steps = (yield* stepsOf(row.id)).filter((s) => s.state !== 'done')
                   const unsupported = steps.flatMap((s) =>
                     (JSON.parse(s.waits) as Array<{ kind: string }>)

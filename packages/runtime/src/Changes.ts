@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs'
 import { type CodeHost, ConnectorFailed, type Repository } from '@althar/connectors'
 import { knownModelName, standsFor } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
-import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, Schema, Scope, Semaphore, Stream } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, Schema, Scope, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { Background } from './Background'
 import { Busy } from './Busy'
 import { touchCard } from './cards'
 import { type ChangeConflictsDependencies, makeChangeConflicts } from './changeConflicts'
@@ -44,13 +45,14 @@ import { ChangedSinceSeen, NotFound, ShipRefused } from './errors'
 import { taskShown } from './evidence'
 import { contained } from './Failures'
 import { FastLane } from './fastLane'
+import { FollowUps } from './FollowUps'
 import { makeFollowing } from './Follow'
 import { commitOf, onHead } from './git'
 import { Instance } from './Instance'
 import { IssueChanges } from './IssueChanges'
 import { makeKeyedLock } from './keyedLock'
 import { LeftBehind } from './LeftBehind'
-import { Live, type LiveEvent } from './Live'
+import type { LiveEvent } from './Live'
 import { conflictsOf } from './localMerge'
 import { Models } from './Models'
 import { BETWEEN_AGENTS_MS } from './needsYou'
@@ -71,26 +73,8 @@ import { RECENT, refreshRemotes } from './recordedRemotes'
 import { change, fact, timestamp } from './records'
 import { Sessions } from './Sessions'
 import { afterOpen, startup } from './startup'
-import { ToolRefused, ToolServer } from './ToolServer'
-
-export {
-  type AttachInput,
-  type Attached,
-  type ChangeSummary,
-  type ConflictStanding,
-  FIX_ROUNDS,
-  type Fixing,
-  type Hands,
-  type Held,
-  type Host,
-  OFF_FOR_PROJECT,
-  OFF_FOR_TASK,
-  type OnHost,
-  type Published,
-  STUCK_AFTER,
-  type Unshipped,
-  listenDue,
-} from './changeRecords'
+import { ToolRefused } from './toolErrors'
+import { ToolServer } from './ToolServer'
 
 /*
  * A task's change on its code host (docs/architecture/06; docs/plans/
@@ -229,7 +213,11 @@ export class Changes extends Context.Service<
      * requests, with no review, past the hold, and says so in the task's
      * thread: the task stays where it was. What went where.
      */
-    sendBaseOnly(taskId: string): Effect.Effect<ReadonlyArray<{ readonly where: string; readonly count: number }>, unknown>
+    sendBaseOnly(
+      taskId: string,
+      /** Asked once it has read what goes, just before it pushes: a Ship let go meanwhile pushes nothing (`ShipOptions.wanted`). */
+      wanted?: Effect.Effect<boolean>,
+    ): Effect.Effect<ReadonlyArray<{ readonly where: string; readonly count: number }>, unknown>
     /** Lets go of the task's holds for Ship: what waited went up (`shipped`), or the person left it on the branch (`left`). */
     releaseHolds(
       taskId: string,
@@ -490,7 +478,7 @@ export class Changes extends Context.Service<
      * the repositories' remotes from git first, and waits for them: where a
      * run's ending is decided, never where a screen reads it.
      */
-    endFor(projectId: string, taskId?: string, fresh?: boolean): Effect.Effect<'draft' | 'ready' | 'none' | null, unknown>
+    endFor(projectId: string, taskId?: string, fresh?: boolean): Effect.Effect<'draft' | 'ready' | 'none' | 'here' | null, unknown>
     /**
      * The code host the project's repositories are on, and whether Althar is
      * connected to it: the first connected, else the first Althar knows; null
@@ -513,7 +501,7 @@ export class Changes extends Context.Service<
       const toolServer = yield* ToolServer
       const agents = yield* Agents
       const models = yield* Models
-      const live = yield* Live
+      const followUps = yield* FollowUps
       const scope = yield* Scope.Scope
       const issueChanges = yield* IssueChanges
       const fastLane = yield* FastLane
@@ -735,7 +723,7 @@ export class Changes extends Context.Service<
         readonly workspaceId: string
         readonly cwd: string
         readonly end: string
-        readonly github: boolean
+        readonly seal: boolean
       }) =>
         Effect.gen(function* () {
           const setting = yield* reviewSeal
@@ -749,7 +737,7 @@ export class Changes extends Context.Service<
               )
           const note = unreviewed ? unreviewedNote(record?.passes ?? null) : null
           if (record === null) return note === null ? null : { seal: null, details: null, note }
-          return { seal: input.github ? sealOf(setting.style, record) : null, details: detailsOf(record), note }
+          return { seal: input.seal ? sealOf(setting.style, record) : null, details: detailsOf(record), note }
         }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('The pull request opens without its review', cause), null)))
 
       /** The hosts of a project's repositories, or of those a task changes, the first first: null for each on none Althar knows. */
@@ -893,6 +881,7 @@ export class Changes extends Context.Service<
         pushBranch,
         pushHere,
         pushTag,
+        pushTagOnWord,
         pushTargetOf,
         redescribe,
         refusal,
@@ -1074,6 +1063,7 @@ export class Changes extends Context.Service<
         connections,
         current,
         decodeSnapshot,
+        followUps,
         goingFor,
         heard,
         hostOfRemotes,
@@ -1121,6 +1111,7 @@ export class Changes extends Context.Service<
         decodeSnapshot,
         fetchedAt,
         fixingOn,
+        followUps,
         heard,
         instance,
         locked,
@@ -1269,7 +1260,8 @@ export class Changes extends Context.Service<
           if (!waited && !gone) {
             if (holdingChecks.has(event.threadId)) return
             holdingChecks.add(event.threadId)
-            return yield* Effect.forkIn(
+            return yield* followUps.later(
+              'Changes.checksAfterTurn',
               Effect.sleep(reportsWithin).pipe(
                 Effect.andThen(sessions.untilIdle(event.threadId, busyUpTo)),
                 Effect.ensuring(Effect.sync(() => holdingChecks.delete(event.threadId))),
@@ -1309,23 +1301,35 @@ export class Changes extends Context.Service<
           )
         })
 
-      const onLive = (event: LiveEvent) =>
+      /**
+       * What a lead's turn ending, or its session going, is looked at for, each once the lead is done: its conflict round, the
+       * checks it was to fix, what it committed and what it did with git. After a restart, a round an earlier launch left is
+       * settled as Althar starts (`resumeRound`) and a lead gone isn't asked about its checks; what it committed still goes up,
+       * and its branches are still followed, each from what git and the store say then, so done twice it does nothing more.
+       */
+      const lookAfter = (event: LiveEvent, afterRestart = false) =>
         Effect.andThen(
-          Effect.andThen(
-            look(event, false).pipe(
-              Effect.catchCause((cause) => Effect.logWarning('Could not look at a conflict the lead was resolving', cause)),
-            ),
-            lookAtChecks(event, false).pipe(
-              Effect.catchCause((cause) => Effect.logWarning('Could not look at the checks the lead was to fix', cause)),
-            ),
-          ),
+          afterRestart
+            ? Effect.void
+            : Effect.andThen(
+                look(event, false).pipe(
+                  Effect.catchCause((cause) => Effect.logWarning('Could not look at a conflict the lead was resolving', cause)),
+                ),
+                lookAtChecks(event, false).pipe(
+                  Effect.catchCause((cause) => Effect.logWarning('Could not look at the checks the lead was to fix', cause)),
+                ),
+              ),
           Effect.andThen(
             lookAtCommits(event).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at what the lead committed', cause))),
             followTurns(event).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not follow what the lead did with git', cause))),
           ),
         )
 
-      yield* Effect.forkScoped(provide(Stream.runForEach(yield* live.subscribe, onLive)))
+      const background = yield* Background
+      // A turn's end, and a session's, are looked at as what follows from them (FollowUps.ts), in the order they came.
+      yield* followUps.after('Changes.afterEnd', ['TurnEnded', 'SessionEnded'], (ended, { afterRestart }) =>
+        provide(lookAfter(ended, afterRestart)),
+      )
       // As a lead's turn begins, before it reads anything, what the person committed by hand since its last is held first.
       yield* sessions.onLeadTurn((lead) => provide(holdHands(lead.taskId)).pipe(Effect.ignore))
 
@@ -1561,18 +1565,22 @@ export class Changes extends Context.Service<
         const sql = yield* SqlClient.SqlClient
         for (const project of yield* sql<{ id: string }>`SELECT id FROM projects WHERE archived_at IS NULL`)
           yield* errands.remind(project.id).pipe(contained('Errands.remind', () => undefined))
-        const links = yield* sql<LinkRow>`
-          SELECT id, project_id, task_id, connection_id, product, snapshot, cursor, listening FROM external_links
+        const links = yield* sql<{ id: string; taskId: string }>`
+          SELECT id, task_id FROM external_links
           WHERE kind = 'change' AND listening = 1 AND json_extract(snapshot, '$.state') = 'open'
             AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
           ORDER BY created_at`
-        for (const link of links)
-          yield* locked(link.taskId)(
+        for (const listed of links)
+          yield* locked(listed.taskId)(
             Effect.gen(function* () {
+              // Read again once it has the task's lock: a look that held it meanwhile may have heard more of it, such as its
+              // host saying now that it conflicts, and what the sweep read before it waited would undo that.
+              const link = (yield* linksOf(listed.taskId)).find((one) => one.id === listed.id)
+              if (link === undefined || link.listening !== 1) return
               const adapters = yield* connections.adapters(link.connectionId ?? '')
               if (adapters.host === undefined) return
               const before = yield* decodeSnapshot(link.snapshot)
-              if (before.target === undefined) return
+              if (before.state !== 'open' || before.target === undefined) return
               const repository = yield* adapters.host.repository(before.repository)
               yield* lookAt(
                 link,
@@ -1621,26 +1629,30 @@ export class Changes extends Context.Service<
             yield* Effect.forkIn(provide(resolveNow({ taskId: input.taskId })), scope)
         })
 
-      yield* Effect.forkScoped(
+      yield* background.run('Changes.listen', (loop) =>
         provide(
           Effect.forever(
             Effect.gen(function* () {
-              const only = yield* Effect.raceFirst(Queue.take(wake), Effect.as(Effect.sleep(every), null))
-              // A review after a merge that didn't start goes again, before the news of the turn.
-              yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
-              // A round that failed is kept to that round: the next one listens again.
-              yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
+              const only = yield* Effect.raceFirst(Queue.take(wake), Effect.as(loop.sleep(every), null))
+              yield* loop.round(
+                Effect.gen(function* () {
+                  // A review after a merge that didn't start goes again, before the news of the turn.
+                  yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
+                  // A round that failed is kept to that round: the next one listens again.
+                  yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
+                }),
+              )
             }),
           ),
         ),
       )
 
-      yield* Effect.forkScoped(
+      yield* background.run('Changes.sweep', (loop) =>
         provide(
           Effect.forever(
             Effect.andThen(
-              Effect.raceFirst(Queue.take(sweepWake), Effect.as(Effect.sleep(Duration.millis(baseEvery)), false)),
-              sweep.pipe(contained('Changes.sweep', () => undefined)),
+              Effect.raceFirst(Queue.take(sweepWake), Effect.as(loop.sleep(Duration.millis(baseEvery)), false)),
+              loop.round(sweep.pipe(contained('Changes.sweep', () => undefined))),
             ),
           ),
         ),
@@ -1668,6 +1680,7 @@ export class Changes extends Context.Service<
         pushesFor,
         pushFailed,
         pushTag,
+        pushTagOnWord,
         pushTargetOf,
         read,
         reply,
@@ -1748,7 +1761,7 @@ export class Changes extends Context.Service<
         aheadOfOpen: (taskId) => provide(shipToOpen(taskId, false)),
         onlyBaseWaits: (taskId) => provide(onlyBaseWaitsOf(taskId)),
         keptOpen: (taskId) => provide(keptOpenOf(taskId)),
-        sendBaseOnly: (taskId) => provide(locked(taskId)(sendBaseOnly(taskId))),
+        sendBaseOnly: (taskId, wanted) => provide(locked(taskId)(sendBaseOnly(taskId, wanted))),
         releaseHolds: (taskId, why, only, heads) => provide(locked(taskId)(releaseHolds(taskId, why, only, heads))),
         replace: (taskId, head, replaces, url) =>
           provide(locked(taskId)(Effect.andThen(taken(taskId, 'pushed'), replace(taskId, head, replaces, url)))),
@@ -1884,7 +1897,8 @@ export class Changes extends Context.Service<
               if (fresh === true) yield* refreshRemotes(instance.deviceId, taskId === undefined ? { projectId } : { taskId })
               const hosts = yield* hostsFor(projectId, taskId)
               const wanted = (yield* (yield* Policies).current(project.id)).rules.end
-              if (wanted === 'none') return wanted
+              // Its branch pushed, or kept on this Mac: neither needs a host.
+              if (wanted === 'none' || wanted === 'here') return wanted
               if (wanted !== undefined) return hosts.some((host) => host !== null) ? wanted : null
               return hosts.some((host) => host?.connected === true) ? ('draft' as const) : null
             }),

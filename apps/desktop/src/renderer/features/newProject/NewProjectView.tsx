@@ -2,7 +2,9 @@ import { useState } from 'react'
 
 import type { RepositoryAgentSettings } from '@althar/contracts'
 
-import { keys, LinkButton, modKey, OtherTools, RepositoryPick } from '@althar/ui'
+import { keys, modKey } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
+import { OtherTools, RepositoryPick } from '@althar/ui/setup'
 import { homeWelcomeText, NewProject, olderLine, UpdateHome } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'
@@ -125,7 +127,7 @@ export function NewProjectView({
   const askTrust = async (projectId: string) => {
     let settings: ReadonlyArray<RepositoryAgentSettings>
     try {
-      settings = await client.getAgentSettings(projectId)
+      settings = await client.getAgentSettings({ projectId })
     } catch (failure) {
       setTrusting({ projectId, repositories: [], unreadable: messageOf(failure) })
       return

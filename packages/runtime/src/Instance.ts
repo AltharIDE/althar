@@ -1,8 +1,9 @@
 import { type ActorId, type DeviceId, type HomeId, Ids, newId, now, type RuntimeInstanceId } from '@althar/domain'
-import { Cause, Context, Crypto, Effect, Exit, Layer, type Schema } from 'effect'
+import { Cause, Context, Effect, Exit, Layer, type Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
-import { Ledger, type RevisionConflict, type RowNotFound } from '@althar/persistence-sqlite'
+import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 
 import { RuntimeConfig } from './Config'
 import { reconcile } from './reconcile'
@@ -54,7 +55,7 @@ export class Instance extends Context.Service<Instance, InstanceInfo>()('@althar
   static readonly layer: Layer.Layer<
     Instance,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto | RuntimeConfig
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | RuntimeConfig
   > = Layer.effect(
     Instance,
     Effect.gen(function* () {

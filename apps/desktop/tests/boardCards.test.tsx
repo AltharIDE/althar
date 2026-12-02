@@ -4,7 +4,8 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask, type ChangeSummary, type ReviewBrief } from '@althar/contracts'
-import { BoardCard, TaskStatus } from '@althar/ui'
+import { BoardCard } from '@althar/ui/board'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
 import { ServicesProvider } from '../src/renderer/data/services'
@@ -625,7 +626,9 @@ describe('the dock, for each', () => {
     const { client, docked } = dock(board([ready]), { kind: 'task', id: 'r' })
     const shown = await docked()
     await userEvent.click(await shown.findByRole('button', { name: /^Accept/ }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith('r', '', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 'r', head: '', url: 'https://github.com/meridian/api/pull/12' }),
+    )
   })
 
   it('offers Ship, never Accept or Push, for a pull request whose commits wait for Ship', async () => {
@@ -643,7 +646,7 @@ describe('the dock, for each', () => {
     expect(shown.queryByRole('button', { name: /^Accept/ })).toBeNull()
     expect(shown.queryByRole('button', { name: 'Push' })).toBeNull()
     await userEvent.click(shown.getByRole('button', { name: 'Ship' }))
-    await waitFor(() => expect(client.ship).toHaveBeenCalledWith('h'))
+    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ taskId: 'h' }))
     expect(client.merge).not.toHaveBeenCalled()
   })
 
@@ -686,7 +689,7 @@ describe('the dock, for each', () => {
     })
     const { client, docked } = dock(board([ready]), { kind: 'task', id: 'u' })
     await userEvent.click((await docked()).getByRole('button', { name: 'Open a new pull request' }))
-    expect(client.openChange).toHaveBeenCalledWith('u')
+    expect(client.openChange).toHaveBeenCalledWith({ taskId: 'u' })
   })
 })
 
@@ -702,7 +705,7 @@ describe('the board’s model', () => {
 
   it('keeps one project’s settled work to itself, and pages nothing older than work settled at no known time', async () => {
     const { client } = fakeClient({
-      getBoard: vi.fn(async (projectId: string) =>
+      getBoard: vi.fn(async ({ projectId }: { projectId: string }) =>
         projectId === 'p1'
           ? board([settled('s1', '2026-10-01T08:00:00.000Z'), settled('s0', null), settled('s00', null)], [], 5)
           : board([], [], 0),
@@ -722,7 +725,7 @@ describe('the board’s model', () => {
   it('drops a page of older work that arrives once another project shows', async () => {
     let page: (tasks: ReadonlyArray<BoardTask>) => void = () => undefined
     const { client } = fakeClient({
-      getBoard: vi.fn(async (projectId: string) =>
+      getBoard: vi.fn(async ({ projectId }: { projectId: string }) =>
         projectId === 'p1' ? board([settled('s1', '2026-10-01T08:00:00.000Z')], [], 5) : board([], [], 0),
       ),
       getOlderSettled: vi.fn(() => new Promise<ReadonlyArray<BoardTask>>((resolve) => (page = resolve))),
@@ -785,5 +788,115 @@ describe('a card of a task that handed back pictures', () => {
     )
     expect(view.getByText(/notes\.md/)).toBeTruthy()
     expect(view.getByText('althar/notes')).toBeTruthy()
+  })
+})
+
+describe('a card whose task runs on a worker', () => {
+  const worker = (workerId: string, name: string, connected: boolean, taskId: string | null) => ({
+    workerId,
+    name,
+    connected,
+    busy: taskId !== null,
+    providers: [],
+    projects: [],
+    task: taskId === null ? null : { taskId, threadId: `th-${taskId}`, title: taskId, project: 'meridian' },
+  })
+
+  it('names the worker its plan places it on, says where that worker is offline, and says nothing of one on the home', async () => {
+    const running = (taskId: string, title: string, workerId?: string) =>
+      task({
+        taskId,
+        threadId: `th-${taskId}`,
+        title,
+        phase: 'running',
+        step: 'implement',
+        change: change({ checks: null }),
+        ...(workerId === undefined ? {} : { workerId }),
+      })
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({
+        enabled: true,
+        workers: [
+          worker('w1', 'hermes-box', true, 'c1'),
+          worker('w2', 'atlas', false, 'c2'),
+          // Gone offline during c3, which has moved home since: it holds c3 until it says it stopped.
+          worker('w3', 'orion', false, 'c3'),
+        ],
+      })),
+    })
+    withServices(
+      <BoardView
+        lanes={lanesOf(
+          board([
+            running('c1', 'On hermes', 'w1'),
+            running('c2', 'On atlas', 'w2'),
+            running('c3', 'Moved home'),
+            running('c4', 'On the home'),
+          ]),
+        )}
+        agents={agents}
+        now={NOW}
+        onOpen={vi.fn()}
+      />,
+      client,
+    )
+    expect(await screen.findByText('Runs on hermes-box')).toBeTruthy()
+    expect(cardOf('On hermes').getByText('Runs on hermes-box')).toBeTruthy()
+    expect(cardOf('On atlas').getByText('Runs on atlas, offline')).toBeTruthy()
+    // Its plan says it runs on the home, whatever orion still holds.
+    expect(cardOf('Moved home').queryByText(/^Runs on/)).toBeNull()
+    expect(cardOf('On the home').queryByText(/^Runs on/)).toBeNull()
+    expect(screen.queryByText(/orion/)).toBeNull()
+    // The workers are read once for the whole board, not once a card.
+    expect(client.getWorkers).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows its worker going offline, and back, as the workers are read again', async () => {
+    let connected = true
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, workers: [worker('w1', 'hermes-box', connected, 'c1')] })),
+    })
+    const services = servicesFor(client)
+    render(
+      <ServicesProvider value={services}>
+        <BoardView
+          lanes={lanesOf(
+            board([task({ taskId: 'c1', threadId: 'th-c1', title: 'On hermes', phase: 'running', step: 'implement', workerId: 'w1' })]),
+          )}
+          agents={agents}
+          now={NOW}
+          onOpen={vi.fn()}
+        />
+      </ServicesProvider>,
+    )
+    expect(await screen.findByText('Runs on hermes-box')).toBeTruthy()
+    connected = false
+    await act(() => services.cache.refetchQueries({ queryKey: ['workers'] }))
+    expect(await screen.findByText('Runs on hermes-box, offline')).toBeTruthy()
+    connected = true
+    await act(() => services.cache.refetchQueries({ queryKey: ['workers'] }))
+    expect(await screen.findByText('Runs on hermes-box')).toBeTruthy()
+  })
+
+  it('opens the task from a press on the tag, which says its worker whole on hover', async () => {
+    const onOpen = vi.fn()
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, workers: [worker('w1', 'gpu-runner-frankfurt-02', true, 'c1')] })),
+    })
+    withServices(
+      <BoardView
+        lanes={lanesOf(
+          board([task({ taskId: 'c1', threadId: 'th-c1', title: 'On a GPU', phase: 'running', step: 'implement', workerId: 'w1' })]),
+        )}
+        agents={agents}
+        now={NOW}
+        onOpen={onOpen}
+      />,
+      client,
+    )
+    const tag = (await screen.findByText('Runs on gpu-runner-frankfurt-02')).closest('p') as HTMLElement
+    expect(tag.title).toBe('Runs on gpu-runner-frankfurt-02')
+    await userEvent.click(tag)
+    expect(onOpen).toHaveBeenCalledWith('th-c1')
   })
 })

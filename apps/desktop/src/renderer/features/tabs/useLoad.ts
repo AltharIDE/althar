@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 
 import type { Load, LoadShare } from '@althar/contracts'
-import { type LoadAgents, type LoadGlance, type LoadMeterText, type LoadRow, type LoadWorker, MemoryPressure, Room } from '@althar/ui'
+import { type LoadAgents, type LoadGlance, type LoadMeterText, type LoadRow, type LoadWorker } from '@althar/ui/chrome'
+import { MemoryPressure, Room } from '@althar/ui/foundations'
 
 import { useServices } from '../../data/services'
 import { brandOf } from '../../shared/agents'

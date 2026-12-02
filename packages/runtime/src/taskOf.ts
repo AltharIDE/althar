@@ -28,7 +28,7 @@ export const TASK_OF: Readonly<Record<AggregateType, string | null>> = {
   thread: OF_THREAD('c.aggregate_id'),
   // An item of a task's thread; or a task's card in its coordinator's thread, which `touchCard` moves on as the card is
   // to be read again (its moment between agents over, its task renamed).
-  thread_item: `(SELECT coalesce(h.task_id, CASE WHEN i.kind = 'task' THEN json_extract(i.content, '$.taskId') END)
+  thread_item: `(SELECT coalesce(h.task_id, CASE WHEN i.kind = 'task' THEN i.subject_id END)
     FROM thread_items i JOIN threads h ON h.id = i.thread_id WHERE i.id = c.aggregate_id)`,
   user_input: OF_THREAD('(SELECT thread_id FROM user_inputs WHERE id = c.aggregate_id)'),
   turn_delivery: OF_THREAD('(SELECT thread_id FROM turn_deliveries WHERE id = c.aggregate_id)'),

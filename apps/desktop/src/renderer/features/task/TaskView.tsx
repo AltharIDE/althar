@@ -18,9 +18,11 @@ import { useNavigate } from '@tanstack/react-router'
 import { type CSSProperties, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
+  codeWords,
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
+  type ProjectWorker,
   type Service,
   type TaskAction,
   type ThreadItem,
@@ -31,82 +33,69 @@ import {
   workerUnfit,
 } from '@althar/contracts'
 import { useQuery } from '@tanstack/react-query'
+import { SettleWays } from '@althar/ui/board'
 import {
-  CheckoutAsk,
   AbandonTask,
   AttachPullRequest,
-  ChangeView,
   BackCrumb,
-  Button,
-  Delivery,
-  DiffLineKind,
-  type FileView,
-  commandDown,
-  Behind,
-  Goal,
-  keys,
-  modKey,
-  DictationTray,
-  Issue,
-  IssuePart,
-  LinkButton,
-  type ModelInfo,
   TaskHeader,
   type TaskHeaderStep,
   ReachLine,
   type TaskConflicts,
   TaskMenu,
-  TaskStatus,
-  Thread,
-  ThreadShellProvider,
-  ThreadMeasure,
-  ThreadSkeleton,
   TitleBar,
-  SettleWays,
   TaskParts,
-  Problem,
   TaskWaitedBy,
-} from '@althar/ui'
+} from '@althar/ui/chrome'
+import { Behind, Goal, DictationTray } from '@althar/ui/composer'
+import { Issue, IssuePart } from '@althar/ui/coordinator'
+import { Delivery, DiffLineKind, commandDown, keys, modKey, TaskStatus, taskStatusText } from '@althar/ui/foundations'
+import { ChangeView, type FileView } from '@althar/ui/outputs'
+import { Button, LinkButton, type ModelInfo, Problem } from '@althar/ui/primitives'
+import { CheckoutAsk, Thread, ThreadShellProvider, ThreadMeasure, ThreadSkeleton } from '@althar/ui/thread'
 
 import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls'
 import { text as boardText } from '../board/BoardView'
 import { doing } from './actions'
+import { useHomeName } from '../../shared/homeName'
 import { externalWaitWords, heldWhyWords, queuedWords, reconnectsWords, upNextWords, waitsWords } from '../../shared/agents'
 import { useModels } from '../../data/models'
 import { contextMeter } from '../../shared/ContextMeter'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, draftOf as draftNow, setDraftDictated, useSetDraft } from '../../shared/drafts'
+import { draftKey, useSetDraft } from '../../shared/drafts'
 import { DraftComposer } from '../../shared/DraftComposer'
 import { isGenerated } from '../../shared/generated'
 import { OpenIn, text as openInText, useEditors } from '../../shared/OpenIn'
 import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items'
 import { ModelChoice } from '../../shared/ModelChoice'
 import { pendingText } from '../../shared/Pending'
-import { useProjectWorkers } from '../../shared/useProjectWorkers'
+import { useProjectWorkersRead } from '../../shared/useProjectWorkers'
 import { device } from '../../shared/device'
 import { useHomeState } from '../homes/useHomes'
 import { runsOnText } from '../project/runsOn'
 import { MovePick } from './MovePick'
 import { useModelNames } from '../../shared/modelNames'
-import { type Choice, runningOn, upcomingOn } from '../../shared/models'
+import { type Choice, upcomingOn } from '../../shared/models'
 import { issuePriority, issueStatus, productBrand, productName } from '../../shared/products'
 import { afterMergeText, readyWordOf, shipText } from '../../shared/standing'
 import { taskStatusOf } from '../../shared/taskStatus'
 import { stepNow, stepText, stoppedWords, trackFor } from '../../shared/steps'
 import { MERGE_QUEUE_STEP, queuedToMerge, shownChangeOf } from '../../data/merges'
+import { useWhenGreen } from '../../data/whenGreen'
 import { ago, clock, MINUTE, running, SECOND, useNow } from '../../shared/time'
 import { shortFolder } from '../../shared/folders'
 import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../../shared/handed'
 import type { Heard } from '../../shared/heard'
 import { Now } from '../../shared/Now'
+import { useEdge, usePinnedMerges } from '../../shared/PinnedMerges'
 import type { Streamed } from '../../shared/thread'
 import { usePrinted } from '../../shared/useOutputs'
 import { useStreaming } from '../../shared/useStreamed'
 import { type RoundBlock, roundsOf } from '../../shared/rounds'
 import { kindsOf, type PartsActions, partsOf } from './parts'
 import { ConversationFace, DocumentPanel, useThreadHost } from '../../shared/ThreadHost'
-import { type Outgoing, outgoingOf, takesImages, useAttachments } from '../../shared/useAttachments'
+import { type Outgoing, takesImages, useAttachments } from '../../shared/useAttachments'
 import { pillOf, runIdOf } from '../../shared/running'
 import { RunOf } from '../../shared/RunOf'
 import { useHelpMeFix } from '../../shared/helpMeFix'
@@ -137,6 +126,7 @@ import { ConnectPanel } from '../connections/ConnectPanel'
 import { serviceOfProduct } from '../connections/ways'
 import { reads } from '../../data/reads'
 import { hostChoices, PutOnHost, thingOn } from '../../shared/PutOnHost'
+import { setsGoals as goalsSet } from '../../data/client'
 import { useServices } from '../../data/services'
 import { text as reportText } from '../report/reportWords'
 import { BackgroundOutput } from './BackgroundOutput'
@@ -154,19 +144,9 @@ import { Foot } from '../foot/Foot'
 import { pages } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
-import {
-  composerComment,
-  cropsOf,
-  drop,
-  giveBackLines,
-  isDiffDraft,
-  takeComments,
-  readingCommentCrops,
-  toLineComment,
-  useComments,
-  withComments,
-  canvasCommentsOf,
-} from '../../shared/comments'
+import { composerComment, drop, isDiffDraft, takeComments, toLineComment, useComments } from '../../shared/comments'
+import { useComposer } from '../../shared/conversation/useComposer'
+import { useLead } from '../../shared/conversation/useLead'
 import { REQUEST, taskGraphOf } from './graph'
 import { GraphFace } from './GraphFace'
 import { reveal } from './reveal'
@@ -175,6 +155,8 @@ import { useTaskTitle } from '../../shared/taskTitle'
 import { turnsById } from '../../shared/turnTime'
 import { ReadFailed } from '../../shared/ReadFailed'
 import { pictureOf } from '../../shared/code/FilePicture'
+
+const NO_WORKERS: ReadonlyArray<ProjectWorker> = []
 
 /*
  * A task, with its faces under its header, as in the prototype: the
@@ -212,6 +194,8 @@ export const text = {
   needsAgent: 'No agent is signed in. Sign one in from Settings.',
   /** Another agent's model, picked: nothing happens until the person says something. */
   handingOver: (to: string, from: string) => `${to} takes over from ${from} when you send.`,
+  /** A goal command where this window's home takes no goal from it, as an older one on another computer: where they're set. */
+  goalsElsewhere: codeWords({ _tag: 'Forbidden', why: 'goals' }) ?? '',
   /** A conflict with its default branch Althar didn't ask its lead to resolve, and why; the button asks it anyway (ADR-030). */
   conflictUnsent: (why: string) => `Conflicts with its default branch. ${why}`,
   resolveNow: 'Resolve now',
@@ -228,7 +212,7 @@ export const text = {
     return `The default branches have moved on, and merging this task's branches into them conflicts: ${where}. Bring each branch up to date: merge its default branch into it, settle each conflict so both sides' changes hold, run the checks, and commit the merge. Merge, don't rebase: a branch that was pushed can't be rewritten. Then say it's ready to merge again.`
   },
   working: 'Working',
-  needsYou: 'Needs you',
+  needsYou: taskStatusText[TaskStatus.Yours],
   waiting: 'Waiting',
   /** A review of someone else's pull request, drafted: the person's to post. */
   drafted: 'Review drafted',
@@ -247,7 +231,7 @@ export const text = {
   /** Changes its lead proposed to its issue wait for the person to apply. */
   issueChanges: kindWords.issueChanges,
   fileAll: (count: number) => `File all ${count}`,
-  done: 'Done',
+  done: taskStatusText[TaskStatus.Done],
   abandoned: 'Abandoned',
   idle: 'Idle',
   faces: { talk: 'Conversation', out: 'Outputs', graph: 'Graph' } satisfies Record<Face, string>,
@@ -269,6 +253,8 @@ export const text = {
 export const statusOf = (
   snapshot: ThreadSnapshot,
   agentName: (id: string) => string = (id) => id,
+  /** The computer whose agents it waits for, by the window's name for it: This Mac, or the home's. */
+  where: string = device.This,
 ): { readonly status: TaskStatus; readonly state: string; readonly why?: string } => {
   const { waits, queued, phase, step } = snapshot.task
   // Its plan waits for other tasks: when it starts, as its row in Up next says it (tasks wait for their blockers).
@@ -322,7 +308,7 @@ export const statusOf = (
     case TaskStatus.Queued:
       // Held back for now, it says so and until when; why at length on hover.
       if (queued !== null) {
-        const why = heldWhyWords(queued)
+        const why = heldWhyWords(queued, where)
         return { status, state: queuedWords(queued), ...(why === undefined ? {} : { why }) }
       }
       // Started Local, it waits for its checkout: another task's there, or the person's changes aren't committed (ADR-096).
@@ -434,6 +420,8 @@ const conflictsChoice = (own: boolean | null): TaskConflicts => (own === null ? 
 
 /** How long a title may be, as the runtime keeps it. */
 const TITLE_LENGTH = 60
+/** A thread with nothing in it yet, the same each time, so what is read from it is read once. */
+const NO_ITEMS: ReadonlyArray<ThreadItem> = []
 
 /** The line of a file's first change, where its diff is read: for an editor to open at. */
 const firstChange = (view: FileView): number | undefined => {
@@ -511,7 +499,11 @@ function LiveRounds({
           items: snapshot.items,
           turnRunning: session?.turnRunning ?? false,
           turnStarted: session?.turnStartedAt ?? null,
-          reading: readingNow(session, pending, snapshot.task.queued !== null || snapshot.task.waits !== null, snapshot.accepting),
+          // What no agent is on its way to read isn't being read, unless the person just sent it again.
+          reading:
+            (pending || !snapshot.items.some((item) => item.kind === 'user_message' && item.input?.unsent === true)) &&
+            readingNow(session, pending, snapshot.task.queued !== null || snapshot.task.waits !== null, snapshot.accepting),
+          resending: pending,
           readingLocally: readingLocallyOf(session, snapshot.accepting, snapshot.task.queued !== null || snapshot.task.waits !== null),
           turnEnded: session?.turnEndedAt ?? null,
           // What the person asked for, which opens the thread above, is what the lead's first turn answers.
@@ -542,6 +534,7 @@ function LiveRounds({
 export function TaskView({
   model,
   onBack,
+  backTo,
   onRules,
   onSignIn,
   onInstall,
@@ -550,8 +543,10 @@ export function TaskView({
   aside,
 }: {
   model: TaskModel
-  /** Back to the project, on Escape. */
+  /** Back where it was opened from, on Escape. */
   onBack: () => void
+  /** Where back goes, by name: its project's, unless it was opened from elsewhere. */
+  backTo?: string
   /** Opens its project's rules, from a card the project always asks about. */
   onRules?: () => void
   /** Opens Settings at an agent's sign-in, started, for a lead that is signed out. */
@@ -581,6 +576,8 @@ export function TaskView({
     }
   }
 }) {
+  // The computer its agents run on, by the window's name for it: This Mac, or the home's.
+  const { title: home } = useHomeName()
   const artifact = aside?.artifact
   // What the person writes to the lead, kept by the task while they are elsewhere, as are its images and what they dictate.
   const kept = artifact?.draft ?? draftKey.task(model.snapshot?.threadId ?? '')
@@ -610,21 +607,22 @@ export function TaskView({
   // Whether the person has their team's reviews posted once drafted: what a review's reach says it posts.
   const postsTeamReviews = usePostTeamReviews()?.on === true
   const steers = useSendMidTurn()?.to === 'steer'
-  const [goalExpanded, setGoalExpanded] = useState(false)
+  // What is open on the composer's edge, one at a time: the goal, the run chip's list, or a merging pill.
+  const { edge, opens } = useEdge()
+  const goalExpanded = edge === 'goal'
+  const setGoalExpanded = opens('goal')
+  // What is on its way into a branch, pinned on the composer's edge while the thread scrolls on.
+  const pinned = usePinnedMerges(model.snapshot?.items ?? NO_ITEMS, edge, opens)
   // The composer's command picked and open: /goal shows the goal itself there, and its line over the composer steps aside.
   const [commanding, setCommanding] = useState<string | null>(null)
   const [savingWorkerCopy, setSavingWorkerCopy] = useState(false)
   const [goalNote, setGoalNote] = useState<string | null>(null)
-  const [pick, setPick] = useState<Choice | null>(null)
-  // A model or effort of the lead's own agent, picked and not yet taken by the runtime.
-  const [moving, setMoving] = useState<Choice | null>(null)
-  // Another agent's model, picked while a lead is on the task: it takes over with what the person says next.
-  const [handover, setHandover] = useState<Choice | null>(null)
-  // The agent picked to take over, from the moment what the person said to it is sent until the runtime has the switch: the picker keeps saying it
-  // rather than going back to the lead going out, and no second switch is asked for by what is said meanwhile.
-  const [switching, setSwitching] = useState<Choice | null>(null)
-  // What was picked on that agent meanwhile, the last of it: moved to as the switch lands. A pick made once it has landed supersedes it.
-  const pickedMeanwhile = useRef<Choice | null>(null)
+  // Goals are set from any window of the person's, one on another computer too, where its home says it takes them: one of
+  // an older release took none from it.
+  const setsGoals = goalsSet(client)
+  // Who leads it, as the picker says it (shared/conversation), and what the composer sends it.
+  const who = useLead(model.snapshot?.session ?? null, model.choose)
+  const composing = useComposer(kept, images, who, model)
   // Where its code host is connected, opened beside its outputs once its branch is pushed.
   const [connecting, setConnecting] = useState(false)
   // Tasks the person just stopped this one waiting for: gone from its list at once, until its head is read again.
@@ -719,6 +717,18 @@ export function TaskView({
   // chat's, beside it in its room.
   const openCanvas = artifact?.onCanvas ?? host.openCanvas
   useCanvasArrivals(model.snapshot?.items, openCanvas)
+  // Merge when checks pass, on its Change card: waiting from the press, wherever it was pressed.
+  const green = useWhenGreen()
+  const greenTask = model.snapshot?.task.id ?? ''
+  const whenGreen = useMemo(
+    () => ({
+      waiting: green.waiting,
+      back: green.back,
+      onPress: (url: string, head: string) => green.press(greenTask, url, head),
+      onLeave: (url: string) => green.leave(greenTask, url),
+    }),
+    [green, greenTask],
+  )
   const shell = useMemo(
     () =>
       artifact === undefined
@@ -884,7 +894,8 @@ export function TaskView({
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
   // The project's workers: where it may move to, and, on one, what its lead may run there.
-  const workers = useProjectWorkers(snapshot?.project.id)
+  const workersRead = useProjectWorkersRead(snapshot?.project.id)
+  const workers = workersRead.workers ?? NO_WORKERS
   // Assigned a worker, it runs there whether or not the worker is listed now: one not listed yet, or gone, has said nothing,
   // so its picker offers only the lead agent's own default, which a run there starts on, never this home's models.
   const leadAgent = snapshot?.session?.agentId ?? snapshot?.task.lead?.agentId ?? null
@@ -916,13 +927,8 @@ export function TaskView({
   }
 
   const session = snapshot.session
-  // A pick holds only while the task stands as it was made for: one made with no lead on it is spent once a lead is, and one
-  // of another agent to take over from the lead once that lead stops. The picker then reads the task as the runtime has it.
-  const leadOn = session?.held === true
   // Another session takes it over after the one going out let it go: the picker and header say who leads as that one will.
-  const taking = session !== null && !session.held && session.handover === true ? upcomingOn(session) : null
-  if (pick !== null && leadOn) setPick(null)
-  if (handover !== null && !leadOn) setHandover(null)
+  const { taking, moving, waiting } = who
   const agentName = (id: string | null) =>
     model.agents.find((agent) => agent.id === id)?.name ?? (id === session?.agentId ? session.agentName : (id ?? ''))
   // Running or not, the task has its lead: the one on it now, else the last, else the one its plan names.
@@ -938,7 +944,7 @@ export function TaskView({
         : snapshot.task.lead === null
           ? noLead
           : named(snapshot.task.lead.agentId, snapshot.task.lead.model, snapshot.task.lead.account)
-  const { status, state, why } = statusOf(snapshot, agentName)
+  const { status, state, why } = statusOf(snapshot, agentName, home)
   // Its steps as a graph, where the runtime keeps rounds of work for it; without, its face isn't offered.
   const shown: Face = face === null || (face === 'graph' && !hasGraph) ? 'talk' : face
   const busy = session?.turnRunning ?? false
@@ -969,24 +975,18 @@ export function TaskView({
   const resume = model.agents.find((agent) => agent.id === last) ?? model.agents[0]
   const canLead = (agentId: string) => !model.agentsKnown || model.agents.some((agent) => agent.id === agentId)
   const chosen: Choice | null =
-    pick ??
+    who.picked ??
     (lastLead !== null && canLead(lastLead.agentId)
       ? { agentId: lastLead.agentId, model: lastLead.model, effort: null }
       : resume === undefined
         ? null
         : { agentId: resume.id, model: null, effort: null })
-  const waiting = session === null || !session.held || handover?.agentId === session.agentId ? null : handover
   // Its lead changed from its next turn, by the picker, the team dialog or a tool: the picker shows who leads it then, and so does the header.
   const pending: Choice | null = session === null || !session.held ? null : upcomingOn(session)
   // What the person just picked, shown until the runtime has it (or has refused it): at once, before anything is asked of the agent.
   // Handed the task by a usage limit, the lead stands in for the one the task was given, which takes it back at its reset.
   const standIn = session?.held === true && waiting === null && moving === null && pending === null ? (session.standsIn ?? null) : null
-  const choice =
-    session === null || !session.held
-      ? taking === null
-        ? chosen
-        : ((moving !== null ? { ...moving, agentId: taking.agentId } : null) ?? taking)
-      : (waiting ?? switching ?? (moving !== null ? { ...moving, agentId: session.agentId } : null) ?? pending ?? runningOn(session))
+  const choice = who.leading ?? chosen
 
   // The agent what the person says goes to: one picked to take over, else the lead on it, else the one it would start; and whether it takes images.
   const receiving = waiting?.agentId ?? (session?.held ? session.agentId : undefined) ?? chosen?.agentId ?? null
@@ -999,14 +999,9 @@ export function TaskView({
   }
   const send = (body: string, now: boolean) => {
     setDraft('')
-    if (waiting !== null) setHandover(null)
+    if (waiting !== null) who.keep()
     return deliver(body, now)
   }
-  /**
-   * What the composer sends: with its images, unless they can't go yet, when
-   * the composer says why and keeps it all. One Althar doesn't take goes
-   * back in the composer, words, images and the agent picked to take over.
-   */
   /**
    * A goal command, typed whole or done from the composer's /goal: set, changed, paused, resumed or cleared at once, never
    * sent to the lead. With attachments it isn't done, and the words stay to send them with a message. False where the words
@@ -1015,6 +1010,12 @@ export function TaskView({
   const runGoal = (body: string) => {
     const goal = goalCommand(body)
     if (goal === undefined) return false
+    // Where this window can't set one, it says where they're set, the words kept; a goal there is only shown.
+    if (!setsGoals && !(goal.action === 'show' && snapshot.task.goal != null)) {
+      setGoalNote(text.goalsElsewhere)
+      setDraft((current) => (current === '' ? body : current))
+      return true
+    }
     const attached = images.props(receiver)
     if (attached.images.length > 0 || attached.files.length > 0 || comments.length > 0) {
       setGoalNote('Send attachments in a message alongside the goal.')
@@ -1032,88 +1033,27 @@ export function TaskView({
     setDraft('')
     const starts = goal.action === 'set' || goal.action === 'resume'
     const lead = starts ? (waiting ?? (session?.held === true ? undefined : (chosen ?? undefined))) : undefined
-    if (starts && waiting !== null) setHandover(null)
+    if (starts && waiting !== null) who.keep()
     void model.setGoal(goal, lead, () => {
       setDraft((current) => withQueued(current, body))
-      if (starts && waiting !== null) setHandover((current) => current ?? waiting)
+      if (starts && waiting !== null) who.giveBack(waiting)
     })
     return true
   }
+  /**
+   * What the composer sends: a goal command is done at once; anything else goes with its images and comments, unless they
+   * can't go yet, when the composer says why and keeps it all (useComposer). One Althar doesn't take goes back in the
+   * composer, words, images, comments and the agent picked to take over.
+   */
   const submit = (body: string, now: boolean) => {
     if (runGoal(body)) return
     setGoalNote(null)
-    const pictures = receiver.takes !== false
-    const own = images.take(receiver, pictures && readingCommentCrops(kept))
-    if (own === null) return
-    turnUndo.dismiss()
-    const batch = takeComments(kept)
-    setDraft('')
-    images.clear()
-    const picked = waiting
-    if (picked !== null) {
-      setHandover(null)
-      setSwitching(picked)
-      pickedMeanwhile.current = null
-    }
-    const gathered = batch.taken
-    const crops = pictures ? cropsOf(gathered) : { sent: [], pictures: [] }
-    const lines = gathered.filter(isDiffDraft).map(toLineComment)
-    const outgoing: Outgoing = {
-      ...own,
-      sent: [...own.sent, ...crops.sent],
-      pictures: [...own.pictures, ...crops.pictures],
-      canvasComments: canvasCommentsOf(gathered),
-      onAccepted: () => batch.finish(true),
-      ...(lines.length === 0 ? {} : { comments: lines }),
-    }
-    const restore = () => {
-      batch.finish(false)
-      setDraft((current) => withQueued(current, body))
-      images.giveBack(own)
-      if (picked !== null) {
-        // The switch didn't go: what was picked on the agent since is the pick given back, not the one sent.
-        setHandover(pickedMeanwhile.current ?? picked)
-        pickedMeanwhile.current = null
-        setSwitching(null)
-      }
-    }
-    void deliver(withComments(body, gathered, own.sent.length, pictures), now, outgoing).then((accepted) => {
-      if (!accepted) return restore()
-      if (picked !== null) {
-        // What was picked on the agent taking over since is moved to as the switch lands, not lost with it.
-        const later = pickedMeanwhile.current
-        pickedMeanwhile.current = null
-        setSwitching(null)
-        if (later !== null) move(later)
-      }
-      batch.finish(true)
-      if (lines.length > 0) lineComments.reread()
-    }, restore)
-  }
-  // Picking changes nothing that runs: the same agent's model or effort is set for its next turn, another agent waits for what the person says.
-  const move = (next: Choice) => {
-    // The last pick stands: one made on the agent before the switch landed is not moved to after this.
-    pickedMeanwhile.current = null
-    setHandover(null)
-    setMoving(next)
-    // Taken or not, the thread says what the lead is on from here: the choice shown until then goes, and a refusal is said by the line above the composer.
-    // Only the last pick's end takes it away: one made after is still on its way.
-    void model.choose(next).then(() => setMoving((now) => (now === next ? null : now)))
-  }
-  const choose = (next: Choice) => {
-    // Another session taking over after the one going out let go is the lead as far as the runtime goes: a pick is moved to there too.
-    if (taking !== null) {
-      setSwitching(null)
-      return move(next)
-    }
-    // The switch to the agent is still on its way: a pick of its own waits for it, and is moved to as it lands.
-    if (switching !== null && next.agentId === switching.agentId) {
-      pickedMeanwhile.current = next
-      return setSwitching(next)
-    }
-    if (session === null || !session.held) return setPick(next)
-    if (next.agentId !== session.agentId) return setHandover(next)
-    move(next)
+    composing.submit(body, now, {
+      receiver,
+      deliver,
+      taken: () => turnUndo.dismiss(),
+      linesKept: () => lineComments.reread(),
+    })
   }
   // The comments gathered on the diff go to the lead in one message of their own, the composer left as it is; given back where Althar doesn't take them.
   const sendComments = () => {
@@ -1141,52 +1081,10 @@ export function TaskView({
       },
     )
   }
-  // A queued message goes back in the composer to be changed, and out of the queue, at once. One the lead had already read
-  // comes back where it was, the line saying why, and the composer goes back to what it held, unless written in since.
-  const edit = (id: string) => {
-    const said = queuedOf(snapshot.items, queue, readingLocally).find((message) => message.id === id)
-    // One whose images or files wouldn't fit beside those waiting stays in the queue, and the composer says why.
-    if (said === undefined || !images.fits(said)) return
-    let was: string | null = null
-    let put: string | null = null
-    // Taken back where the lead had it already: the words, images, files and whether it was dictated, as the composer held them.
-    let unrestore: () => void = () => undefined
-    const dictatedBefore = draftNow(kept).dictated
-    const refused = () => {
-      setDraft((current) => (current === put && was !== null ? was : current))
-      unrestore()
-      setDraftDictated(kept, dictatedBefore)
-    }
-    if (!model.takeBack(id, refused)) return
-    setDraft((current) => {
-      was = current
-      put = withQueued(current, said.text)
-      return put
-    })
-    if (said.dictated === true) setDraftDictated(kept, true)
-    const unimage = images.restore(said)
-    // Its comments on the diff wait there again, to be sent with the next; taken off with the rest where it was refused.
-    const uncomment = said.comments === undefined ? () => undefined : giveBackLines(kept, said.comments)
-    unrestore = () => {
-      unimage()
-      uncomment()
-    }
-  }
-
-  // A queued message goes to the lead now, interrupting it, rather than when the lead is done: out of the queue, and said
-  // again, at once. One the lead has already read stays as it was; one Althar didn't take goes back in the composer, as one
-  // taken back to edit does.
-  const sendQueuedNow = (id: string) => {
-    const said = queuedOf(snapshot.items, queue, readingLocally).find((message) => message.id === id)
-    if (said === undefined) return
-    model.sendQueuedNow(id, said.text, outgoingOf(said), () => {
-      setDraft((current) => withQueued(current, said.text))
-      if (said.dictated === true) setDraftDictated(kept, true)
-      images.restore(said)
-      // Its comments on the diff wait there again, to be sent with the next.
-      if (said.comments !== undefined) giveBackLines(kept, said.comments)
-    })
-  }
+  // What waits its turn, in the composer's queue: taken back to change, or sent now.
+  const queued = queuedOf(snapshot.items, queue, readingLocally)
+  const edit = (id: string) => composing.edit(id, queued)
+  const sendQueuedNow = (id: string) => composing.sendQueuedNow(id, queued)
 
   const issue = snapshot.task.issue
   // Each issue it came from, on any trackers: from a runtime before, its one issue.
@@ -1338,7 +1236,7 @@ export function TaskView({
           },
         }),
     ...(snapshot.task.phase === 'settled' && snapshot.task.worktree !== null
-      ? { removeFolder: () => void client.removeTaskFolder(snapshot.task.id, null) }
+      ? { removeFolder: () => void client.removeTaskFolder({ taskId: snapshot.task.id, seen: null }) }
       : {}),
     // A running task moves between a worktree and Local, between its lead's turns.
     ...(snapshot.task.phase !== 'settled' && snapshot.task.worktree !== null && snapshot.task.branch !== null
@@ -1347,7 +1245,7 @@ export function TaskView({
           dropMove: () => void model.dropMove(),
           // Back where it runs: the move that waited is called off.
           dropPlace: () => void model.moveTo(snapshot.task.workerId ?? 'home'),
-          workToward: (branch) => void model.workToward(branch),
+          workToward: (branch) => model.workToward(branch),
         }
       : {}),
     ...(snapshot.task.helpers === undefined ? {} : { stopHelper: (helper: string) => void model.stopHelper(helper) }),
@@ -1358,6 +1256,7 @@ export function TaskView({
         : void model.accept([{ head: change.head, url: change.url, ...(bypassQueue ? { bypassQueue: true } : {}) }]),
     mergeStanding: model.mergeStanding,
     mergeAwaits: model.mergeAwaits,
+    whenGreen,
     postReview: (draftId) => void model.postReview(draftId),
     stopLaunch: (id) => void model.stopLaunch(id),
     openUrl: (url) => void window.open(url, '_blank'),
@@ -1404,15 +1303,20 @@ export function TaskView({
             const current = worker.workerId === placedOn
             // The worker it runs on is at work on it: that's where it is, not a reason it can't be.
             const unfit = current ? undefined : workerUnfit(worker, leadSteps)
-            const hint =
-              unfit === undefined
-                ? [runsOnText.free(worker.capacity?.freeMemoryMib), runsOnText.needs(worker)].filter(Boolean).join(' · ')
+            // As last read, not yet confirmed by the home since this view showed: none to move to until it is.
+            const unsure = !current && unfit === undefined && !workersRead.confirmed
+            const hint = unsure
+              ? workersRead.failed
+                ? runsOnText.unconfirmed
+                : runsOnText.checking
+              : unfit === undefined
+                ? [runsOnText.free(worker), runsOnText.needs(worker)].filter(Boolean).join(' · ')
                 : runsOnText.unfit(unfit, agentName)
             return {
               value: worker.workerId,
               label: workerName(worker),
               ...(hint === undefined || hint === '' ? {} : { hint }),
-              ...(unfit === undefined ? {} : { disabled: true }),
+              ...(unfit === undefined && !unsure ? {} : { disabled: true }),
             }
           }),
         ],
@@ -1521,7 +1425,7 @@ export function TaskView({
     waiting !== null ? (
       <>
         {text.handingOver(named(waiting.agentId, waiting.model).name, lead.name)}{' '}
-        <LinkButton onClick={() => setHandover(null)}>{text.keep(lead.name)}</LinkButton>
+        <LinkButton onClick={who.keep}>{text.keep(lead.name)}</LinkButton>
       </>
     ) : (session === null || !session.held) && model.agentsKnown && model.agents.length === 0 ? (
       text.needsAgent
@@ -1533,8 +1437,8 @@ export function TaskView({
     (snapshot.task.scratch === true || (snapshot.task.kind === 'plain' && snapshot.task.changes.length === 0))
   const reviewed = snapshot.task.steps.some((step) => step.key === 'review' && !step.skipped)
   const commands = commandsOf(
-    goalCommandOf(snapshot.task.goal ?? null, (body) => void runGoal(body)),
-    model.agents.length > 0 && choice !== null && modelCommandOf(models, text.lead.toLowerCase(), model.agents, choice, choose),
+    setsGoals && goalCommandOf(snapshot.task.goal ?? null, (body) => void runGoal(body)),
+    model.agents.length > 0 && choice !== null && modelCommandOf(models, text.lead.toLowerCase(), model.agents, choice, who.choose),
     compactCommandOf(session, () => void model.compact()),
     interruptCommandOf(busy, text.lead.toLowerCase(), () => void model.interrupt()),
     held !== undefined &&
@@ -1576,7 +1480,8 @@ export function TaskView({
           conflict !== null ||
           line !== null ||
           aside?.notice != null ||
-          turnUndo.notice !== null ? (
+          turnUndo.notice !== null ||
+          pinned.back !== null ? (
             <>
               {aside?.notice}
               {turnUndo.notice}
@@ -1603,6 +1508,7 @@ export function TaskView({
                 </div>
               )}
               {line !== null && <div>{line}</div>}
+              {pinned.back}
             </>
           ) : null
         }
@@ -1617,10 +1523,14 @@ export function TaskView({
                 expanded={goalExpanded}
                 onExpand={setGoalExpanded}
                 objectiveLimit={GOAL_LENGTH}
-                onPause={() => void model.setGoal({ action: 'pause' })}
-                onResume={() => void model.setGoal({ action: 'resume' }, session?.held === true ? undefined : (chosen ?? undefined))}
-                onEdit={(objective) => void model.setGoal({ action: 'edit', objective })}
-                onClear={() => void model.setGoal({ action: 'clear' })}
+                {...(setsGoals
+                  ? {
+                      onPause: () => void model.setGoal({ action: 'pause' }),
+                      onResume: () => void model.setGoal({ action: 'resume' }, session?.held === true ? undefined : (chosen ?? undefined)),
+                      onEdit: (objective: string) => void model.setGoal({ action: 'edit', objective }),
+                      onClear: () => void model.setGoal({ action: 'clear' }),
+                    }
+                  : {})}
               />
             )}
             <Now ticking={clockRuns}>
@@ -1657,9 +1567,12 @@ export function TaskView({
                   heard={heard}
                   onStopListening={(url) => void model.stopListening(url)}
                   text={listeningText}
+                  open={edge === 'runs'}
+                  onOpenChange={opens('runs')}
                 />
               )}
             </Now>
+            {pinned.pills}
           </>
         }
         onSubmit={(body) => submit(body, false)}
@@ -1685,7 +1598,7 @@ export function TaskView({
         onRemoveComment={(id) => drop(kept, id)}
         {...(busy ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy}
-        queued={queuedOf(snapshot.items, queue, readingLocally)}
+        queued={queued}
         onEditQueued={edit}
         onSendQueuedNow={sendQueuedNow}
         onUnqueue={(id) => void model.takeBack(id)}
@@ -1703,7 +1616,7 @@ export function TaskView({
                 agents={model.agents}
                 projectId={snapshot.project.id}
                 value={choice}
-                onChange={choose}
+                onChange={who.choose}
                 {...(onWorker === undefined ? {} : { worker: onWorker })}
                 {...(teamed === null ? {} : { onTeam: () => setChangingTeam(true) })}
               />
@@ -1713,7 +1626,7 @@ export function TaskView({
                 given={named(standIn.agentId, standIn.model).name}
                 until={standIn.until}
                 why={standIn.why}
-                onPutBack={() => choose({ agentId: standIn.agentId, model: standIn.model, effort: standIn.effort })}
+                onPutBack={() => who.choose({ agentId: standIn.agentId, model: standIn.model, effort: standIn.effort })}
               />
             )}
             {/* Where it works, as Codex says it under its composer: Local, in the person's own checkout (ADR-096). */}
@@ -1734,6 +1647,7 @@ export function TaskView({
         agents={model.agents}
         agentName={agentName}
         onAnswer={model.answerStuck}
+        onFixWithCoordinator={model.fixWithCoordinator}
         {...(onSignIn === undefined ? {} : { onSignIn })}
         {...(onInstall === undefined ? {} : { onInstall })}
         {...(onConnections === undefined ? {} : { onConnect: onConnections })}
@@ -1785,7 +1699,7 @@ export function TaskView({
             // The task's tie to it names it alone: two trackers may share its key.
             const tie = issue.link ?? `${issue.product}:${issue.ref}`
             return (
-              <div key={tie} className={s.issue}>
+              <div key={tie}>
                 {/* A task with a merge says at its issue's foot whether that closes it or leaves it open. */}
                 {merges ? (
                   <IssuePart
@@ -1935,7 +1849,7 @@ export function TaskView({
               }
             >
               <BackCrumb
-                to={snapshot.project.name}
+                to={backTo ?? snapshot.project.name}
                 kbd="esc"
                 title={snapshot.task.title}
                 shown={typedTitle}
@@ -2035,6 +1949,7 @@ export function TaskView({
                   mergeRefused={model.mergeRefused}
                   mergeStanding={model.mergeStanding}
                   mergeAwaits={model.mergeAwaits}
+                  whenGreen={whenGreen}
                   onPostScreenshots={model.postScreenshots}
                   onOpenFile={changes.show}
                   conflict={model.conflict}
@@ -2127,7 +2042,7 @@ export function TaskView({
                               : { onTryAgain: () => void model.tryAgain(), onCompact: () => void model.compact() })}
                             {...(onSignIn === undefined || stuckOpen ? {} : { onSignIn })}
                             onPassOn={(words) => void model.send(words)}
-                            onTrustBot={(login) => client.trustBot(snapshot.task.id, login)}
+                            onTrustBot={(login) => client.trustBot({ taskId: snapshot.task.id, login })}
                             {...(onOpenTask === undefined ? {} : { onOpenTask })}
                             {...(reading === null
                               ? {}

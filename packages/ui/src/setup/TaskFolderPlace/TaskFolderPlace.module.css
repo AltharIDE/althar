@@ -1,0 +1,84 @@
+/* Where task folders go: the place, quiet at the row's end, its box only under the pointer; one line of facts under the name. */
+.place {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-right: -8px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.place:hover,
+.place[data-state='open'] {
+  background: var(--tile);
+  color: var(--t-1);
+}
+.place:disabled {
+  cursor: default;
+  background: transparent;
+}
+.crumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.above {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sep,
+.caret {
+  flex: none;
+  color: var(--t-3);
+}
+.name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--t-1);
+}
+.path {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.facts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.facts > span + span::before {
+  content: '·';
+  margin: 0 6px;
+  color: var(--t-3);
+}
+.trouble {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t-1);
+}
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warm);
+}
+.problem {
+  margin: 0;
+}

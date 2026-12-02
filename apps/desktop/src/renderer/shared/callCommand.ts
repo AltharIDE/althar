@@ -1,5 +1,5 @@
 import type { AttentionRequest } from '@althar/contracts'
-import { commandGlance } from '@althar/ui'
+import { commandGlance } from '@althar/ui/lib'
 
 /*
  * A permission's command on the board, the home and the glance: said once,

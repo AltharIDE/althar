@@ -152,6 +152,10 @@ export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionF
   reason: Schema.String,
   /** What went wrong, in a sentence a person reads. */
   summary: Schema.String,
+  /** The model it was asked for, where the agent stopped listing it and still didn't after being asked again a while. */
+  modelGone: Schema.optional(Schema.String),
+  /** The model it was asked for, where the agent refused it: listed lately or not, the agent doesn't offer it now. */
+  modelRefused: Schema.optional(Schema.String),
 }) {}
 
 /** The agent didn't take the effort it was asked for, or offers none; it carries on as it was. */
@@ -326,6 +330,23 @@ export class PushRefused extends Schema.TaggedError<PushRefused>()('PushRefused'
   detail: Schema.optional(Schema.String),
   /** For `protected`, the project's Repository files switches that are off and would let them go. */
   needs: Schema.optional(Schema.Array(Schema.Literals(['writeSkills', 'writeOpenSpec', 'pushProtected']))),
+  /**
+   * For one Althar pushed with a connection's sign-in, as opening a pull request does: whose it is, how it signs in (a token
+   * pasted or taken from gh or glab, or Althar's app), and the repository it was refused for, as its host names it.
+   */
+  signIn: Schema.optional(
+    Schema.Struct({
+      account: Schema.String,
+      kind: Schema.Literals(['token', 'app']),
+      product: Schema.String,
+      repository: Schema.String,
+      /**
+       * Why, where the host established it when asked again: the account's role there, or the sign-in while the account may
+       * push. Absent where it didn't say, as when GitHub gives no permissions for the repository.
+       */
+      cause: Schema.optional(Schema.Literals(['role', 'token'])),
+    }),
+  ),
 }) {}
 
 /**
@@ -428,8 +449,6 @@ export class CliUnanswered extends Schema.TaggedError<CliUnanswered>()('CliUnans
   message: Schema.String,
 }) {}
 
-/** A skills store operation that couldn't be done, in words for the person, is `@althar/skills`' own `SkillRefused`. */
-export { SkillRefused } from '@althar/skills'
 /**
  * A task's screenshots can't go in a comment on its pull request as asked
  * (ADR-077): its host takes no pictures, there are none to post, or a

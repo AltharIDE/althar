@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { SettingGroup } from '../Preferences/Preferences'
+import { AltharLine } from '../../thread/AltharLine/AltharLine'
 import { RepositoryTrustAsk, RepositoryTrustKept, RepositoryTrustLine, RepositoryTrustStep, type TrustFile } from './RepositoryTrust'
 
 /* A repository's own settings, as a team checks them in: a Claude Code hook and helper, and a Codex hook. */
@@ -152,6 +153,7 @@ export const TaskLine: Story = {
   render: (args) => (
     <Side>
       <RepositoryTrustLine
+        line={AltharLine}
         title="Claude Code started without refunds’s agent settings, which aren’t trusted."
         repository={args.repository}
         files={args.files}
@@ -175,6 +177,7 @@ export const TaskLineAnswered: Story = {
   render: (args) => (
     <Side>
       <RepositoryTrustLine
+        line={AltharLine}
         title="Claude Code started without refunds’s agent settings, which aren’t trusted."
         repository={args.repository}
         files={args.files}

@@ -43,6 +43,7 @@ Options:
   --tls-certificate <file>   Private RSA/ECDSA PEM certificate file
   --tls-key <file>           Matching PEM key outside profile/worktrees
   --approval-keys <file>     Administrator-installed public security keys for this home
+  --relay <file>             Private JSON letting paired phones in through Althar's relay
   --after <dev_id>           Read the next page of devices
   --device-id <dev_id>       Connection device to revoke
   --worker-ca <file>        Trusted worker certificate authority for configure-workers
@@ -176,6 +177,7 @@ export const parseOptions = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv
     '--tls-certificate',
     '--tls-key',
     '--approval-keys',
+    '--relay',
     '--device-id',
     '--worker-ca',
     '--worker-relay',
@@ -362,6 +364,8 @@ export const parseOptions = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv
   if (flags.has('--origin') && command !== 'configure-network') return invalid('--origin requires configure-network.')
   const approvalKeys = flags.get('--approval-keys')
   if (approvalKeys !== undefined && command !== 'configure-network') return invalid('--approval-keys requires configure-network.')
+  const relay = flags.get('--relay')
+  if (relay !== undefined && command !== 'configure-network') return invalid('--relay requires configure-network.')
   if (flags.has('--worker-ca') !== (command === 'configure-workers'))
     return invalid('configure-workers requires --worker-ca, --tls-certificate and --tls-key.')
   const workerRelay = flags.get('--worker-relay')
@@ -453,6 +457,7 @@ export const parseOptions = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv
             certificate: resolve(flags.get('--tls-certificate') ?? ''),
             key: resolve(flags.get('--tls-key') ?? ''),
             ...(approvalKeys === undefined ? {} : { approvalKeys: resolve(approvalKeys) }),
+            ...(relay === undefined ? {} : { relay: resolve(relay) }),
           },
         }),
     ...(flags.has('--after') ? { deviceAfter: flags.get('--after') ?? '' } : {}),

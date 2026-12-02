@@ -1,4 +1,4 @@
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 
 import type { AGENTS } from './facts'
 import { NOTES } from './tally'

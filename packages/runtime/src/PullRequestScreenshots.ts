@@ -1,20 +1,23 @@
-import { ConnectorFailed } from '@althar/connectors'
-import { type ScreenshotNow, type ScreenshotsOnChange } from '@althar/contracts'
+import { ConnectorFailed, productInfo } from '@althar/connectors'
+import type { ScreenshotNow, ScreenshotsOnChange } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Scope } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, Schema, Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Artifacts } from './Artifacts'
+import { Background } from './Background'
 import { touchTask } from './cards'
-import { type ChangeSummary, Changes, type OnHost } from './Changes'
+import type { ChangeSummary, OnHost } from './changeRecords'
+import { Changes } from './Changes'
 import { RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { ScreenshotsRefused } from './errors'
 import { evidenceGallery } from './evidenceGallery'
 import { contained } from './Failures'
 import { fitPicture } from './fitPicture'
-import { Instance } from './Instance'
+import type { Instance } from './Instance'
 import { Policies, postsScreenshots } from './Policies'
 import { timestamp } from './records'
 import {
@@ -47,7 +50,16 @@ import {
 /** How long after posting on its own failed it is tried again, the screenshots unchanged. */
 export const RETRY_AFTER = Duration.minutes(10)
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Changes | Connections | Artifacts | Policies | RuntimeConfig
+type Store =
+  | SqlClient.SqlClient
+  | Instance
+  | Ledger
+  | SecureRandom.SecureRandom
+  | Changes
+  | Connections
+  | Artifacts
+  | Policies
+  | RuntimeConfig
 
 export class PullRequestScreenshots extends Context.Service<
   PullRequestScreenshots,
@@ -406,10 +418,10 @@ export class PullRequestScreenshots extends Context.Service<
         })
 
       // As listening goes round: what changed goes up where the rules say, and a try that failed again once its wait is over.
-      yield* Effect.forkScoped(
-        provide(
-          Effect.forever(Effect.andThen(Effect.sleep(every), syncAll(null, false).pipe(contained('Screenshots.round', () => undefined)))),
-        ),
+      yield* (yield* Background).every(
+        'Screenshots.round',
+        every,
+        provide(syncAll(null, false).pipe(contained('Screenshots.round', () => undefined))),
       )
 
       return PullRequestScreenshots.of({
@@ -442,8 +454,8 @@ const refuse = (why: 'no_pictures', change: ChangeSummary) =>
     message: `${hostName(change.product)} doesn’t take pictures in a ${change.words.noun}’s conversation, so Althar can’t post screenshots there.`,
   })
 
-const hostName = (product: string) =>
-  product === 'github' ? 'GitHub' : product === 'gitlab' ? 'GitLab' : product.startsWith('bitbucket') ? 'Bitbucket' : 'This host'
+/** The service a pull request is on, as its adapter names it: Bitbucket, Cloud's and Data Center's alike. */
+const hostName = (product: string) => productInfo(product)?.hosting?.service ?? 'This host'
 
 /** A failure in a few words for the card: a refusal's own, else the host's, else that it failed. */
 const failureWords = (error: unknown): string => {

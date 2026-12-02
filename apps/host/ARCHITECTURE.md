@@ -4,7 +4,7 @@
 
 ## Ownership and flow
 
-`options.ts` validates command input. `commands.ts` executes commands through an injectable output/service interface. `main.ts` captures delivered credential paths, strips supervisor-only environment capabilities, routes structured runtime logs to stderr and owns signal interruption. `home.ts` builds `services` with durable per-profile paths and the host's `Secrets` layer. The default runtime startup has no desktop first-screen gate, GUI callbacks or desktop telemetry dependencies.
+`options.ts` validates command input. `commands.ts` executes commands through an injectable output/service interface. `main.ts` captures delivered credential paths, strips supervisor-only environment capabilities, routes structured runtime logs to stderr and owns signal interruption. Serving, it first takes its account's login shell's environment (`loginEnvironment.ts`: asked once, asynchronously and bounded to ten seconds, keeping the service's identity, systemd's handles, Althar's own controls and Node's options), so agents and the MCP servers they start find what a terminal there finds; agents' stderr goes to the journal (`agentLog.ts`). `home.ts` starts the runtime through its Host port (`startHost` in `@althar/runtime/host`) with durable per-profile paths and the host's `Secrets` layer, and opens projects and listens through the `Host` it gets, never a service inside. The default runtime startup has no desktop first-screen gate, GUI callbacks or desktop telemetry dependencies.
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ The home keeps task and approval authority. An operator grants an enrolled worke
 
 A separate mutual TLS stream carries the workspace, agent session and execution lease. The home reserves the worker and workspace in its private ledger before sending a start. The worker records the systemd control group before letting the provider run. After a disconnect, the same worker journal must confirm that group has stopped before the home releases the reservation.
 
-The home sends a Git bundle of an isolated task worktree. Before a turn finishes or an Althar tool acts, the home checks its current Git tree and receives the worker’s new commits and working files. The tool bridge reaches the session’s loopback MCP endpoint using its existing role token. A checkout that needs recovery stays on the worker.
+The home sends a Git bundle of an isolated task worktree, leaving out the history the worker’s copy of the project already holds (`apps/worker/src/agent_history.rs`). Before a turn finishes or an Althar tool acts, the home checks its current Git tree and receives the worker’s new commits and working files. The tool bridge reaches the session’s loopback MCP endpoint using its existing role token. A checkout that needs recovery stays on the worker.
 
 The standalone service and the Desktop utility process use the same worker
 listener, enrollment ledger and execution adapter in the runtime. Each
@@ -45,7 +45,7 @@ The master key is outside the profile/backups/worktree roots, including canonica
 
 ## Trust and lifecycle
 
-A fresh private socket launch secret grants `socket` authority. SSH access is not person authority. The host does not create a window connection, protected paired-client key or an approval bypass. Signed owner keys, version negotiation, revocation, durable admission and feed positions use the shared API's existing contracts. A public/private-network TLS listener is optional and separate from the private socket; no relay or remote filesystem is added. API health authenticates and reads connection information rather than probing agents; it is bounded to 10 seconds, or 30 seconds with readiness retry. Disk/crypto work uses asynchronous filesystem operations; no blocking subprocess runs on the host thread. Parsing is bounded by private-file size limits.
+A fresh private socket launch secret grants `socket` authority. SSH access is not person authority. The host does not create a window connection, protected paired-client key or an approval bypass. Signed owner keys, version negotiation, revocation, durable admission and feed positions use the shared API's existing contracts. A public/private-network TLS listener is optional and separate from the private socket, as is a link to Althar's relay; no remote filesystem is added. API health authenticates and reads connection information rather than probing agents; it is bounded to 10 seconds, or 30 seconds with readiness retry. Disk/crypto work uses asynchronous filesystem operations; no blocking subprocess runs on the host thread. Parsing is bounded by private-file size limits.
 
 The systemd unit delivers a private or OS-sealed credential, announces actual API readiness, rate-limits restart loops and terminates the full cgroup on shutdown. Helper arguments are passed without shell interpolation; unit paths escape systemd quoting/specifiers and suppress environment expansion in ExecStart. A small generated shell launcher uses fixed, quoted arguments and selects one immutable release for both Node and JavaScript. Installer writes only marked managed user units, reloads, and starts the home only when asked. It never changes lingering policy.
 
@@ -115,3 +115,20 @@ WebSocket upgrade, disables compression, owns keepalive/teardown and reuses
 the shared RPC's admission, receipts, history and authorization. Device
 revocation closes live connections and every call rechecks credentials.
 Desktop/host updates remain independent; existing updater recovery rules hold.
+
+## Phones through Althar's relay
+
+`relay.ts` reads the private file `configure-network --relay` names, strictly:
+a version, the pass and relay key paths, and optionally the relay's domain
+and a certificate authority, nothing else. Each file is the host user's own,
+mode 0600, one link, outside project storage, and the 32-byte relay key
+outside the profile too, as the worker relay's files are. Configuring refuses
+a pass that isn't one, is for another relay key, or has ended; the starting
+home refuses one for another home, and waits for a renewal of one that has
+ended since. The home serves the runtime's relayed door and link
+(`serveRelay`) with the network listener's certificate and key, so a phone
+pins the same key either way, and reads the pass file again for each
+renewal. `pair` puts the running home's relay names, from its connection
+information, in each code. The link and the door are bounded and described
+in [transport-node](../../packages/transport-node/ARCHITECTURE.md#the-relay-link);
+the relay's own contract is [PROTOCOL.md](../relay/PROTOCOL.md).

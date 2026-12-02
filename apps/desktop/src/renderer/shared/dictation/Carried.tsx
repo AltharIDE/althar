@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-import { DictationPill, type DictationPillPhase } from '@althar/ui'
+import { DictationPill, type DictationPillPhase } from '@althar/ui/composer'
 
 import { useServices } from '../../data/services'
 import { draftOf, setDraftDictated, setDraftText, useDraftOf } from '../drafts'

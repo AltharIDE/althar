@@ -45,12 +45,19 @@ describe('where a held plan runs', () => {
       ['This Mac', null, false],
       ['Any free worker', runsOnText.noneFree, true],
       ['Linux worker aaaaaa', 'One repository', true],
-      ['Linux worker bbbbbb', 'At work', true],
+      ['Linux worker bbbbbb', 'One repository', true],
       ['Linux worker cccccc', 'Full', true],
       ['Linux worker dddddd', 'No Claude Code', true],
       ['Linux worker eeeeee', 'One repository', true],
     ])
     expect(hints(placementOf(base))[2]).toEqual(['Linux worker aaaaaa', '12 GB free', false])
+    // At work on another task, it can still be picked by name: the task waits for it in Up next. Any free worker passes it over.
+    const atWork = placementOf({ ...base, workers: [{ ...free, busy: true }], selected: free.workerId })
+    expect(hints(atWork).slice(1)).toEqual([
+      ['Any free worker', runsOnText.noneFree, true],
+      ['Linux worker aaaaaa', 'At work · this waits for it', false],
+    ])
+    expect(atWork.problem).toBeUndefined()
     const small = { ...free, capacity: { ...capacity, freeMemoryMib: 512 } }
     expect(hints(placementOf({ ...base, workers: [small] }))[2]?.[1]).toBe('512 MB free')
     // A worker that hasn't said how much it has: free, and no Any free worker, which picks by what each has.
@@ -58,6 +65,27 @@ describe('where a held plan runs', () => {
       ['This Mac', null, false],
       ['Linux worker aaaaaa', 'Free', false],
     ])
+  })
+
+  it('shows a side-by-side worker by its load, free with room, waited for once full, and free again as one ends', () => {
+    // As the home lists it after Busy reads its load: busy only at its number.
+    const at = (running: number): ProjectWorker => ({ ...free, sideBySide: true, busy: running >= 2, load: { running, atOnce: 2 } })
+    const asWorker = (running: number) =>
+      hints(placementOf({ ...base, workers: [at(running)], selected: running >= 2 ? free.workerId : HOME })).slice(1)
+    expect(asWorker(1)).toEqual([
+      ['Any free worker', null, false],
+      ['Linux worker aaaaaa', '1 of 2 at work · 12 GB free', false],
+    ])
+    expect(asWorker(2)).toEqual([
+      ['Any free worker', runsOnText.noneFree, true],
+      ['Linux worker aaaaaa', '2 of 2 at work · this waits for it', false],
+    ])
+    expect(asWorker(1)).toEqual([
+      ['Any free worker', null, false],
+      ['Linux worker aaaaaa', '1 of 2 at work · 12 GB free', false],
+    ])
+    // Nothing at work there: what it has free, as any free worker says.
+    expect(asWorker(0)[1]).toEqual(['Linux worker aaaaaa', '12 GB free', false])
   })
 
   it('says once, at the menu’s foot, why no worker can take a plan, and has nothing to offer where none ever can', () => {
@@ -81,9 +109,8 @@ describe('where a held plan runs', () => {
     expect(placementOf({ ...base, selected: free.workerId }).problem).toBeUndefined()
     expect(placementOf({ ...base, selected: ANY }).problem).toBeUndefined()
     expect(placementOf({ ...base, selected: ANY, workers: [{ ...free, busy: true }] }).problem).toBe('No worker is free for this task now.')
-    expect(placementOf({ ...base, selected: free.workerId, workers: [{ ...free, busy: true }] }).problem).toBe(
-      'Linux worker aaaaaa is at work on another task.',
-    )
+    // Picked by name, a worker at work on another task is no problem: the task waits for it in Up next.
+    expect(placementOf({ ...base, selected: free.workerId, workers: [{ ...free, busy: true }] }).problem).toBeUndefined()
     expect(placementOf({ ...base, selected: free.workerId, worksIn: 'checkout' }).problem).toBe('Choose Worktree to run it on a worker.')
     expect(placementOf({ ...base, selected: free.workerId, requirements: { ...requirements, readOnly: true } }).problem).toBe(
       'Reviews of pull requests run on This Mac.',
@@ -139,16 +166,17 @@ describe('a worker’s own check, in Runs on (ADR-103)', () => {
     ])
   })
 
-  it('says what a ready worker installs first for the project, or leaves to its lead', () => {
+  it('says what a ready worker leaves to its lead, and nothing of what it installs itself', () => {
     const needs = [
       { name: 'bun', version: '1.3.5', why: 'bun.lock', installs: true },
       { name: 'cargo', why: 'Cargo.toml', installs: false },
     ]
     expect(hints(placementOf({ ...base, workers: [checked({ needs })] }))[2]).toEqual([
       'Linux worker aaaaaa',
-      '12 GB free · Installs Bun first',
+      '12 GB free · Needs cargo',
       false,
     ])
+    expect(hints(placementOf({ ...base, workers: [checked({ needs: [needs[0]!] })] }))[2]?.[1]).toBe('12 GB free')
     expect(hints(placementOf({ ...base, workers: [checked({ needs: [needs[1]!] })] }))[2]?.[1]).toBe('12 GB free · Needs cargo')
   })
 
@@ -168,5 +196,41 @@ describe('a worker’s own check, in Runs on (ADR-103)', () => {
     expect(
       placementOf({ ...base, workers: [worker], selected: worker.workerId, steps: [{ ...lead, model: 'sonnet' }] }).problem,
     ).toBeUndefined()
+  })
+})
+
+describe('Runs on before the home has said how its workers stand', () => {
+  it('shows with the card while never read, saying so, and nothing to pick', () => {
+    const unread = placementOf({ ...base, workers: null })
+    expect(unread.shown).toBe(true)
+    expect(unread.note).toBe(runsOnText.reading)
+    expect(hints(unread)).toEqual([['This Mac', null, false]])
+    expect(placementOf({ ...base, workers: null, failed: true }).note).toBe(runsOnText.unread)
+    // A worker chosen before, not known yet: named, waiting, and no line against it, as the home checks it as it starts.
+    const chosen = placementOf({ ...base, workers: null, selected: free.workerId })
+    expect(chosen.problem).toBeUndefined()
+    expect(hints(chosen).at(-1)).toEqual(['Linux worker aaaaaa', runsOnText.checking, true])
+    // One no worker can ever take has nothing to choose, read or not.
+    expect(placementOf({ ...base, workers: null, requirements: { ...requirements, homeOnly: true } }).shown).toBe(false)
+  })
+
+  it('lists the workers last read, none to pick until confirmed, and says so where the read fails', () => {
+    expect(hints(placementOf({ ...base, confirmed: false })).slice(1)).toEqual([
+      ['Any free worker', runsOnText.checking, true],
+      ['Linux worker aaaaaa', runsOnText.checking, true],
+    ])
+    expect(hints(placementOf({ ...base, confirmed: false, failed: true }))[2]).toEqual([
+      'Linux worker aaaaaa',
+      runsOnText.unconfirmed,
+      true,
+    ])
+  })
+
+  it('greys a worker the home lists as not connected', () => {
+    expect(hints(placementOf({ ...base, workers: [{ ...free, offline: true }] }))[2]).toEqual([
+      'Linux worker aaaaaa',
+      'Not connected',
+      true,
+    ])
   })
 })

@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import { PARAKEET, presence, remove, sizeOf } from '../speech/model'
+import { answer, tell } from './ipc'
 
 import {
   BrowserWindow,
-  ipcMain,
   type IpcMainInvokeEvent,
   session,
   shell,
@@ -62,7 +62,7 @@ const SETTINGS: Partial<Record<NodeJS.Platform, Record<SettingsPane, string>>> =
 }
 
 /* What the speech process says: an answer by id, or how a download goes. */
-interface SpeechMessage {
+export interface SpeechMessage {
   readonly type?: string
   readonly id?: string
   readonly value?: unknown
@@ -92,7 +92,7 @@ export function startDictation(options: DictationOptions) {
 
   const broadcast = (event: SpeechMessage) => {
     for (const window of BrowserWindow.getAllWindows())
-      if (options.mine(window.webContents)) window.webContents.send('althar:dictation', event)
+      if (options.mine(window.webContents)) tell(window.webContents, 'althar:dictation', event)
   }
 
   /* Rests once nothing is waiting and nothing is coming down. */
@@ -194,7 +194,7 @@ export function startDictation(options: DictationOptions) {
     if (!options.mine(event.sender)) throw new Error('Only Althar’s window dictates.')
   }
 
-  ipcMain.handle('althar:dictation-state', async (event) => {
+  answer('althar:dictation-state', async (event) => {
     from(event)
     await removing
     const here = await presence(join(options.models(), PARAKEET.id), PARAKEET)
@@ -206,26 +206,26 @@ export function startDictation(options: DictationOptions) {
     }
   })
   // Asks the system where it asks (macOS, once); elsewhere says what it allows.
-  ipcMain.handle('althar:dictation-allow', async (event) => {
+  answer('althar:dictation-allow', async (event) => {
     from(event)
     if (process.platform === 'darwin' && microphone() === 'ask') return systemPreferences.askForMediaAccess('microphone')
     return microphone() === 'granted'
   })
-  ipcMain.handle('althar:dictation-download', async (event) => {
+  answer('althar:dictation-download', async (event) => {
     from(event)
     await removing
     downloading = true
     got = 0
     await ask('download')
   })
-  ipcMain.handle('althar:dictation-cancel', async (event) => {
+  answer('althar:dictation-cancel', async (event) => {
     from(event)
     downloading = false
     await ask('cancel')
     broadcast({ type: 'cancelled' })
   })
   // Frees the model's space. The speech process goes first, since it holds the model open; the next dictation brings it down again.
-  ipcMain.handle('althar:dictation-remove', async (event) => {
+  answer('althar:dictation-remove', async (event) => {
     from(event)
     if (removing !== undefined) return removing
     // Another window is writing down speech or getting ready to: its words would be lost.
@@ -261,17 +261,18 @@ export function startDictation(options: DictationOptions) {
       removing = undefined
     }
   })
-  ipcMain.handle('althar:dictation-prepare', async (event) => {
+  answer('althar:dictation-prepare', async (event) => {
     from(event)
     await ask('prepare')
   })
-  ipcMain.handle('althar:dictation-transcribe', async (event, samples: unknown, sampleRate: unknown) => {
+  answer('althar:dictation-transcribe', async (event, samples: unknown, sampleRate: unknown) => {
     from(event)
     if (!(samples instanceof Float32Array) || typeof sampleRate !== 'number' || !Number.isFinite(sampleRate))
       throw new Error('Nothing to write down.')
-    return ask('transcribe', { samples, sampleRate })
+    // What the speech process wrote down: its text.
+    return ask('transcribe', { samples, sampleRate }) as Promise<string>
   })
-  ipcMain.handle('althar:dictation-settings', async (event, pane: unknown) => {
+  answer('althar:dictation-settings', async (event, pane: unknown) => {
     from(event)
     const url = pane === 'privacy' || pane === 'sound' ? SETTINGS[process.platform]?.[pane] : undefined
     if (url === undefined) return false

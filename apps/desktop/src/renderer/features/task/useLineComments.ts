@@ -2,7 +2,7 @@ import { useQueries, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ApiError, LINE_COMMENTS, type FileDiff, type LineComment, type LineCommentNow } from '@althar/contracts'
-import type { NewComment, ViewedComment } from '@althar/ui'
+import type { NewComment, ViewedComment } from '@althar/ui/outputs'
 
 import { useServices } from '../../data/services'
 import { drop, gather, type GatheredComment, isDiffDraft, markEarlier, rewrite } from '../../shared/comments'
@@ -78,7 +78,7 @@ export const useLineComments = (
   const diffs = useQueries({
     queries: paths.map((path) => ({
       queryKey: ['draft-diff', taskId, path, moved],
-      queryFn: () => client.behind(() => client.getFileDiff(taskId ?? '', path)),
+      queryFn: () => client.behind(() => client.getFileDiff({ taskId: taskId ?? '', path })),
       enabled: taskId !== null,
       gcTime: 0,
     })),
@@ -102,7 +102,7 @@ export const useLineComments = (
   useEffect(() => {
     if (!open || taskId === null) return
     let current = true
-    client.getLineComments(taskId).then(
+    client.getLineComments({ taskId }).then(
       (answer) => {
         if (current) setSent({ taskId, comments: answer.comments })
       },

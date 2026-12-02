@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardTask, type Launch } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { useBoard } from '../src/renderer/features/board/useBoard'
 import { useConnections } from '../src/renderer/features/connections/useConnections'
@@ -237,7 +237,7 @@ describe('changing one', () => {
     )
     const edit = within(await screen.findByRole('dialog', { name: 'Edit Storybook' }))
     await userEvent.click(edit.getByRole('button', { name: 'Remove' }))
-    expect(client.dropRunnable).toHaveBeenCalledWith('p1', 'rnbl_storybook')
+    expect(client.dropRunnable).toHaveBeenCalledWith({ projectId: 'p1', id: 'rnbl_storybook' })
     // Gone from the list it goes back to, before the runtime answers.
     const list = within(screen.getByRole('dialog', { name: 'What meridian runs' }))
     expect(list.queryByRole('button', { name: 'Edit Storybook' })).toBeNull()

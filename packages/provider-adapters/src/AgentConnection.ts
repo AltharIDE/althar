@@ -23,7 +23,7 @@ import {
   takingBackground,
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from './process'
-import { type McpCall, mcpCallOf } from './mcpCalls'
+import { altharToolOf, type McpCall, mcpCallOf } from './mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from './registry'
 
@@ -54,7 +54,7 @@ export type Transport =
       /** External connections are checked again when their reported version changes. */
       readonly expectedVersion?: string
       readonly capture?: (frame: CapturedFrame) => void
-      readonly stderr?: (chunk: string, pid: number) => void
+      readonly stderr?: (chunk: string, pid: number, ended?: boolean) => void
     }
   | { readonly _tag: 'InProcess'; readonly agent: InProcessAgent }
   | {
@@ -85,6 +85,12 @@ export interface PermissionRequest {
   readonly options: ReadonlyArray<PermissionOption>
   /** The person's MCP server and tool it calls, where it is a call to one (`mcpCalls.ts`). */
   readonly mcp?: McpCall
+  /**
+   * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one: from the name the agent
+   * gives the tool, never from a title a command could have. Claude Code's bridge titles such a call `althar: draft_review`
+   * and names it only in `_meta` (claude-agent-acp 0.113.0), so a title alone doesn't say.
+   */
+  readonly althar?: string
 }
 
 /**
@@ -369,6 +375,11 @@ const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'sea
 
 const permissionRequest = (params: acp.RequestPermissionRequest): PermissionRequest => {
   const mcp = mcpCallOf(params.toolCall.title ?? '', params.toolCall._meta)
+  // A command's title is its text, which could read as a tool's name: only a call that isn't one is named by its title.
+  const althar =
+    params.toolCall.kind === 'execute' && !hasToolName(params.toolCall._meta)
+      ? undefined
+      : altharToolOf(params.toolCall.title ?? '', params.toolCall._meta)
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
@@ -381,7 +392,14 @@ const permissionRequest = (params: acp.RequestPermissionRequest): PermissionRequ
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
     ...(mcp === undefined ? {} : { mcp }),
+    ...(althar === undefined ? {} : { althar }),
   }
+}
+
+/** Whether a tool call's `_meta` names its tool, as Claude Code's bridge does for an MCP tool (`claudeCode.toolName`). */
+const hasToolName = (meta: unknown): boolean => {
+  const claude = typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>)['claudeCode'] : undefined
+  return typeof claude === 'object' && claude !== null && typeof (claude as Record<string, unknown>)['toolName'] === 'string'
 }
 
 const mcpServer = (server: McpServer): acp.McpServer =>

@@ -2,23 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 
 import type { AgentStatus, ProjectSummary, Service } from '@althar/contracts'
-import {
-  BrandMark,
-  Button,
-  CrashReportsLine,
-  Dialog,
-  Icon,
-  keys,
-  Menu,
-  MenuItem,
-  modKey,
-  OtherTools,
-  primaryDown,
-  RepositoryPick,
-  type RuntimeEntry,
-  RuntimeState,
-  Problem,
-} from '@althar/ui'
+import { BrandMark, Icon, keys, modKey, primaryDown, RuntimeState } from '@althar/ui/foundations'
+import { Button, Dialog, Menu, MenuItem, Problem } from '@althar/ui/primitives'
+import { CrashReportsLine, OtherTools, RepositoryPick, type RuntimeEntry } from '@althar/ui/setup'
 import { HomeWelcome, Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
 
 import { brandOf, pinnedOf } from '../../shared/agents'
@@ -120,6 +106,7 @@ export const runtimeEntry = (agent: AgentStatus, detail?: RuntimeEntry['detail']
       ...(agent.download === null ? {} : { download: agent.download.size }),
       ...(pinnedOf(agent) === undefined ? {} : { pinned: pinnedOf(agent) }),
       ...(failed === undefined ? {} : { failed }),
+      ...(agent.noBuild === true ? { noBuild: true } : {}),
     }
   switch (agent.signIn) {
     case 'signed_in':

@@ -249,7 +249,9 @@ export const lookAt = (repositories: ReadonlyArray<Repository>, given: Places, o
     const places: Places = {
       ...given,
       home: real(given.home),
+      // oxlint-disable-next-line althar/no-agent-ids -- other tools' work: where Claude Code and Codex, as tools Althar reads, keep their stores, not an agent of Althar's.
       claude: real(given.claude),
+      // oxlint-disable-next-line althar/no-agent-ids -- other tools' work: where Claude Code and Codex, as tools Althar reads, keep their stores, not an agent of Althar's.
       codex: real(given.codex),
       t3: real(given.t3),
       paradev: given.paradev.map(real),
@@ -325,6 +327,7 @@ export const lookAt = (repositories: ReadonlyArray<Repository>, given: Places, o
           branch: one.branch,
           head: one.head,
           // Codex names its worktree folders after the repository, in a folder of its own named by an id: its parent says which.
+          // oxlint-disable-next-line althar/no-agent-ids -- Codex as another tool that made the worktree (`OtherTool`).
           name: record?.name ?? (tool === 'codex' ? basename(dirname(one.path)) : basename(one.path)),
           asked: record?.asked ?? null,
           ...state,

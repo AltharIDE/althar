@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { ConnectionList, ConnectPlace, Service } from '@althar/contracts'
-import { Connections, Heading, LinkButton, type ServiceConnection, type ServiceOption, Problem } from '@althar/ui'
+import { Heading, LinkButton, Problem } from '@althar/ui/primitives'
+import { Connections, type ServiceConnection, type ServiceOption } from '@althar/ui/setup'
 
 import { PartPending } from '../../shared/Pending'
 import { ReadFailed } from '../../shared/ReadFailed'

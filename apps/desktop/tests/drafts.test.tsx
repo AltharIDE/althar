@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import type { DictationHost, DictationState } from '../src/renderer/data/services'
 import { useBoard } from '../src/renderer/features/board/useBoard'
@@ -48,7 +48,7 @@ function Task({ threadId = 'th1' }: { threadId?: string }) {
 /** Two tasks of the project, each its own thread. */
 const tasks = () =>
   fakeClient({
-    getThread: vi.fn(async (threadId: string) =>
+    getThread: vi.fn(async ({ threadId }: { threadId: string }) =>
       threadId === 'th2' ? snapshot({ threadId: 'th2', task: { ...snapshot().task, id: 't2', title: 'Second' } }) : snapshot(),
     ),
   })
@@ -165,7 +165,7 @@ describe('a draft', () => {
     })
     const view = withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
-    expect(client.takeBack).toHaveBeenCalledWith(queued.id)
+    expect(client.takeBack).toHaveBeenCalledWith({ itemId: queued.id })
     // Behind a running turn, the field adds to the queue.
     const queueBox = () => screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Add to the queue, or interrupt the lead' })
     await waitFor(async () => expect((await queueBox()).value).toBe('Use the helper'))
@@ -336,7 +336,7 @@ describe('dictation, once its composer goes from the screen while the view stays
     await userEvent.click(within(views).getByRole('radio', { name: 'Settings' }))
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Tell the coordinator something' })).toBeNull())
     expect(speech.dictation.transcribe).not.toHaveBeenCalled()
-    await userEvent.click(within(views).getByRole('radio', { name: 'Home' }))
+    await userEvent.click(within(views).getByRole('radio', { name: 'Tasks' }))
     await userEvent.click(await screen.findByRole('button', { name: /^Stop dictating/ }))
     await speech.heard('Why is checkout slow?')
     expect((await coordinatorBox()).value).toBe('Why is checkout slow?')

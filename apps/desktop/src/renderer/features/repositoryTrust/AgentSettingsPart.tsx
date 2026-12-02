@@ -1,4 +1,4 @@
-import { RepositoryTrustKept, repositoryTrustText, SettingGroup } from '@althar/ui'
+import { RepositoryTrustKept, repositoryTrustText, SettingGroup } from '@althar/ui/setup'
 
 import { HEADING } from '../projectSettings/sections'
 import s from './RepositoryTrust.module.css'

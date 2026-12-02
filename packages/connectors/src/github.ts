@@ -1,6 +1,6 @@
 import { Clock, Effect, Schema } from 'effect'
 
-import { type Access, type AccessInput, type AccessLine, type AccessNeed, type AccessReason, line } from './access'
+import { type Access, type AccessInput, type AccessLine, type AccessNeed, type AccessReason, line, type RepositoryAccess } from './access'
 import { type AdapterOptions, authorizationOf } from './credential'
 import { mergeInCopy } from './branchCopy'
 import { ConnectorFailed } from './errors'
@@ -21,6 +21,7 @@ import type {
   CodeHost,
   Comment,
   Container,
+  Hosting,
   Issue,
   IssueComment,
   IssueField,
@@ -41,9 +42,11 @@ import type {
   Verdict,
 } from './model'
 import {
+  answerOf,
   branchPath,
   cantChange,
   cantFind,
+  cantTake,
   filtersOf,
   inIssueState,
   issueMatches,
@@ -53,6 +56,7 @@ import {
   noPictures,
   notOpen,
   pageAt,
+  plainPage,
   stillOpen,
   unchangeable,
   unfindable,
@@ -63,6 +67,7 @@ import {
   failedOf,
   limited,
   probe,
+  pushAnswer,
   type Reached,
   reachLine,
   readAs,
@@ -601,8 +606,103 @@ export const GITHUB_TRACKING: TrackerCapabilities = {
     updatedSince: 'search',
     keys: 'after',
   },
+  repositories: true,
+  gaps: { due: 'GitHub’s issues have no due date' },
 }
 const TRACKING = GITHUB_TRACKING
+
+/** How many of a search's matches GitHub gives, however it is paged. */
+const SEARCHED = 1000
+
+/**
+ * What GitHub does its own way as a code host: its CLI's sign-in, its
+ * 5,000 requests an hour, a pull request's head kept at `refs/pull/<n>/head`,
+ * teams among reviewers, no verdict from a pull request's own author, and
+ * `<picture>` drawn in a description; and its calls past the model, by REST,
+ * and GraphQL for a review thread and a draft, which REST can't do.
+ */
+export const GITHUB_HOSTING: Hosting = {
+  service: 'GitHub',
+  // A token gh signed in with is its OAuth app's, which no other way in gives.
+  cli: { tool: 'gh', tokens: 'gho_' },
+  allowance: { hourly: 5_000, perMinute: false },
+  changeRef: (number) => `refs/pull/${number}/head`,
+  refsKept: true,
+  scm: false,
+  page: plainPage,
+  teams: true,
+  branchChecks: true,
+  ownVerdicts: false,
+  themedPictures: true,
+  mergesAtHead: true,
+  autoMergesAtHead: true,
+  rerunsWhole: false,
+  says: {
+    queueButton: 'Merge when ready',
+    notRerun: 'only a GitHub Actions job runs again from Althar, and it comes from another service',
+    tokenWrites: (owner) => `a fine-grained token’s Contents: Read and write, made for ${owner}`,
+  },
+  calls: {
+    change: (repository, number) => `/repos/${repository.path.map(encodeURIComponent).join('/')}/pulls/${number}`,
+    reviewers: (_api, at, reviewers, teams) =>
+      Effect.succeed({ method: 'POST', path: `${at}/requested_reviewers`, body: { reviewers, team_reviewers: teams } }),
+    resolve: (api, _at, url, thread, resolved) =>
+      Effect.gen(function* () {
+        const target = yield* api.request({
+          query: 'query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread { pullRequest { url } } } }',
+          variables: { id: thread },
+        })
+        const parsed = yield* answerOf(
+          'github',
+          Schema.Struct({ node: Schema.NullOr(Schema.Struct({ pullRequest: Schema.Struct({ url: Schema.String }) })) }),
+          target.body,
+        )
+        if (parsed.node?.pullRequest.url.toLowerCase() !== url.toLowerCase())
+          return yield* cantTake('github', 'That review thread belongs to another pull request.')
+        return {
+          query: `mutation($id: ID!) { result: ${resolved ? 'resolve' : 'unresolve'}ReviewThread(input: { threadId: $id }) { thread { id isResolved } } }`,
+          variables: { id: thread },
+        }
+      }),
+    draft: (api, at) =>
+      Effect.gen(function* () {
+        const raw = yield* api.request({ path: at })
+        const { node_id } = yield* answerOf('github', Schema.Struct({ node_id: Schema.String }), raw.body)
+        return {
+          query: 'mutation($id: ID!) { result: convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { id isDraft } } }',
+          variables: { id: node_id },
+        }
+      }),
+    // Its issue search, narrowed to pull requests; it gives a thousand matches at most, so a larger search is split by dates.
+    search: (api, query, page, limit) =>
+      Effect.gen(function* () {
+        if ((page - 1) * limit >= SEARCHED)
+          return yield* cantTake(
+            'github',
+            'GitHub Search returns at most 1000 matches per query. Split by created or updated dates and search each range.',
+          )
+        const result = yield* api.request({
+          path: `/search/issues?q=${encodeURIComponent(`is:pr ${query}`)}&sort=updated&order=desc&per_page=${limit}&page=${page}`,
+        })
+        const body = yield* answerOf(
+          'github',
+          Schema.Struct({
+            total_count: Schema.Number,
+            incomplete_results: Schema.Boolean,
+            items: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+          }),
+          result.body,
+        )
+        const more = page * limit < body.total_count
+        return {
+          ...body,
+          next_page: more && page * limit < SEARCHED ? page + 1 : null,
+          window_exhausted: more && page * limit >= SEARCHED,
+          partition_required: body.total_count > SEARCHED || body.incomplete_results,
+        }
+      }),
+  },
+}
 
 /** Why GitHub refuses a field its issues haven't, in words an agent can pass on: a project board's fields are the board's own. */
 const NO_FIELD: Partial<Record<IssueField, string>> = {
@@ -981,29 +1081,50 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
     enqueuedAt?: string,
   ) =>
     Effect.gen(function* () {
-      const runs = yield* http.json(
-        Schema.Struct({
-          workflow_runs: Schema.Array(
-            Schema.Struct({
-              head_sha: Schema.String,
-              head_branch: Schema.NullOr(Schema.String),
-              event: Schema.String,
-              created_at: Schema.String,
-            }),
+      const listed = (query: string) =>
+        http.json(
+          Schema.Struct({
+            workflow_runs: Schema.Array(
+              Schema.Struct({
+                head_sha: Schema.String,
+                head_branch: Schema.NullOr(Schema.String),
+                event: Schema.String,
+                created_at: Schema.String,
+              }),
+            ),
+          }),
+          'GET',
+          `${repo(repository)}/actions/runs?event=merge_group&${query}exclude_pull_requests=true`,
+        )
+      const ours = (run: { readonly head_branch: string | null; readonly event: string }) =>
+        run.event === 'merge_group' &&
+        run.head_branch?.replace(/^refs\/heads\//, '').startsWith(`gh-readonly-queue/${target}/pr-${number}-`) === true
+      // The candidate first, by its own commit: a handful of runs. A busy repository's latest 100, each run's whole record, can
+      // take GitHub longer than it is given to answer (#1327's did), and the candidate is the build as a rule. GitHub out of
+      // reach or busy for that question alone, the candidate stands, provisionally: it is never kept as confirmed, so the next
+      // read asks again. Answered without it, it is no build of this pull request's, and only the wider search can name one.
+      if (candidate !== null && candidate !== headSha) {
+        const own = yield* listed(`head_sha=${encodeURIComponent(candidate)}&per_page=20&`).pipe(
+          Effect.map((runs) => (runs.workflow_runs.some(ours) ? ('confirmed' as const) : ('not ours' as const))),
+          Effect.catchIf(
+            (error) => error.reason === 'unreachable' || error.reason === 'rate_limited',
+            () => Effect.succeed('unanswered' as const),
           ),
-        }),
-        'GET',
-        `${repo(repository)}/actions/runs?event=merge_group&per_page=100`,
+        )
+        if (own !== 'not ours') return { sha: candidate, provisional: own === 'unanswered' }
+      }
+      const within = removedAt ?? enqueuedAt
+      const runs = yield* listed(
+        `per_page=100&${within === undefined ? '' : `created=${encodeURIComponent(`${removedAt === undefined ? '>=' : '<='}${within}`)}&`}`,
       )
       const matching = runs.workflow_runs.filter(
         (run) =>
-          run.event === 'merge_group' &&
-          run.head_branch?.replace(/^refs\/heads\//, '').startsWith(`gh-readonly-queue/${target}/pr-${number}-`) &&
+          ours(run) &&
           (removedAt === undefined || run.created_at <= removedAt) &&
           (enqueuedAt === undefined || run.created_at >= enqueuedAt) &&
           run.head_sha !== headSha,
       )
-      if (candidate !== null && matching.some((run) => run.head_sha === candidate)) return candidate
+      if (candidate !== null && matching.some((run) => run.head_sha === candidate)) return { sha: candidate, provisional: false }
       const seen = new Set<string>()
       for (const run of matching.toSorted((a, b) => b.created_at.localeCompare(a.created_at))) {
         if (seen.has(run.head_sha)) continue
@@ -1013,9 +1134,10 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
           'GET',
           `${repo(repository)}/commits/${encodeURIComponent(run.head_sha)}`,
         )
-        if (parents.parents.some((parent) => parent.sha === headSha || parent.sha === candidate)) return run.head_sha
+        if (parents.parents.some((parent) => parent.sha === headSha || parent.sha === candidate))
+          return { sha: run.head_sha, provisional: false }
       }
-      return null as string | null
+      return { sha: null as string | null, provisional: false }
     })
 
   /** Whether a commit is the merge GitHub's update-branch made from `from`: two parents, the first of them `from`, the second `base` where given. */
@@ -1502,6 +1624,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
       rerun: true,
       ...TRACKING,
     },
+    hosting: GITHUB_HOSTING,
     account,
     repository: (path) => Effect.map(http.json(RepositoryAnswer, 'GET', repo(path)), repositoryOf),
     findChange,
@@ -1559,9 +1682,9 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
         const knownBuild = queue.isInMergeQueue ? undefined : removedBuilds.get(key)
         const build =
           knownBuild !== undefined
-            ? { queueSha: knownBuild, queueError: null }
+            ? { queueSha: knownBuild, provisional: false, queueError: null }
             : (queue.isInMergeQueue && candidate !== change.headSha) || (!queue.isInMergeQueue && leftQueueOf(removed?.reason) !== 'checks')
-              ? { queueSha: queue.isInMergeQueue ? candidate : null, queueError: null }
+              ? { queueSha: queue.isInMergeQueue ? candidate : null, provisional: false, queueError: null }
               : yield* mergeGroupShaOf(
                   repository,
                   number,
@@ -1571,23 +1694,33 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
                   queue.isInMergeQueue ? undefined : removed?.createdAt,
                   queue.isInMergeQueue ? queue.mergeQueueEntry?.enqueuedAt : undefined,
                 ).pipe(
-                  Effect.map((queueSha) => ({
-                    queueSha,
+                  Effect.map((found) => ({
+                    queueSha: found.sha,
+                    provisional: found.provisional,
                     queueError:
-                      queueSha === null ? 'No matching merge-group build was found among the latest 100 merge-group workflow runs.' : null,
+                      found.sha === null ? 'No matching merge-group build was found among the latest 100 merge-group workflow runs.' : null,
                   })),
                   Effect.catch((error) =>
                     Effect.succeed({
                       queueSha: null,
+                      provisional: false,
                       queueError: `GitHub couldn't identify the merge-group build (${error.reason}${error.status === undefined ? '' : `, ${error.status}`}): ${error.message}`,
                     }),
                   ),
                 )
-        if (!queue.isInMergeQueue && build.queueSha !== null) {
+        // Only a build GitHub confirmed is kept: one taken while it couldn't answer is asked about again on the next read.
+        if (!queue.isInMergeQueue && build.queueSha !== null && !build.provisional) {
           removedBuilds.set(key, build.queueSha)
           if (removedBuilds.size > 100) removedBuilds.delete(removedBuilds.keys().next().value!)
         }
-        return { ...change, queued: queue.isInMergeQueue, leftQueue: leftQueueOf(removed?.reason), ...build }
+        return {
+          ...change,
+          queued: queue.isInMergeQueue,
+          leftQueue: leftQueueOf(removed?.reason),
+          queueSha: build.queueSha,
+          queueError: build.queueError,
+          ...(build.provisional ? { queueUnconfirmed: true } : {}),
+        }
       }),
     listChanges: (repository, query) =>
       Effect.gen(function* () {
@@ -1954,12 +2087,69 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
       if (match === null) return Effect.succeed([])
       return http
         .json(
-          Schema.Array(Schema.Struct({ path: Schema.String, start_line: Schema.Number, message: Schema.String })),
+          Schema.Array(
+            Schema.Struct({
+              path: Schema.String,
+              start_line: Schema.Number,
+              message: Schema.String,
+              title: Schema.optional(Schema.NullOr(Schema.String)),
+              annotation_level: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
           'GET',
           `${repo(repository)}/check-runs/${match[1]}/annotations?per_page=100`,
         )
-        .pipe(Effect.map((rows) => rows.map((row) => ({ path: row.path, line: row.start_line, message: row.message }))))
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              path: row.path,
+              line: row.start_line,
+              message: row.message,
+              ...(row.title == null || row.title === '' ? {} : { title: row.title }),
+              ...(row.annotation_level == null ? {} : { level: row.annotation_level }),
+            })),
+          ),
+        )
     },
+    checkSteps: (repository, check) => {
+      // Only a GitHub Actions job has steps to read; a check run's id is its job's.
+      const match = /^run:(\d+):github-actions$/.exec(check.id)
+      if (match === null) return Effect.succeed(null)
+      return http
+        .json(
+          Schema.Struct({
+            steps: Schema.optional(
+              Schema.NullOr(
+                Schema.Array(Schema.Struct({ name: Schema.String, conclusion: Schema.optional(Schema.NullOr(Schema.String)) })),
+              ),
+            ),
+          }),
+          'GET',
+          `${repo(repository)}/actions/jobs/${match[1]}`,
+        )
+        .pipe(Effect.map((job) => (job.steps ?? []).map((step) => ({ name: step.name, conclusion: step.conclusion ?? null }))))
+    },
+    checkWorkflow: (repository, check) =>
+      Effect.gen(function* () {
+        // A job's workflow file, as it was at the commit the job ran on: its run's own path, read at that commit.
+        const match = /^run:(\d+):github-actions$/.exec(check.id)
+        if (match === null) return null
+        const job = yield* http.json(
+          Schema.Struct({ run_id: Schema.Number, head_sha: Schema.String }),
+          'GET',
+          `${repo(repository)}/actions/jobs/${match[1]}`,
+        )
+        const run = yield* http.json(Schema.Struct({ path: Schema.String }), 'GET', `${repo(repository)}/actions/runs/${job.run_id}`)
+        // A called workflow's run names its caller's file with the ref after it: the file is before the "@".
+        const path = run.path.split('@')[0] ?? run.path
+        const file = yield* http.json(
+          Schema.Struct({ content: Schema.optional(Schema.String), encoding: Schema.optional(Schema.String) }),
+          'GET',
+          `${repo(repository)}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(job.head_sha)}`,
+        )
+        if (file.content === undefined || file.encoding !== 'base64') return null
+        return { path, text: Buffer.from(file.content, 'base64').toString('utf8') }
+      }),
     checkArtifacts: (repository, check) =>
       Effect.gen(function* () {
         const match = /^run:(\d+):github-actions$/.exec(check.id)
@@ -2326,6 +2516,29 @@ export const expiryOf = (said: string | null): string | null => {
   return Number.isNaN(at) ? null : new Date(at).toISOString()
 }
 
+/** Where Althar's GitHub App is installed for the person signed in: on which owner, and on all its repositories or some. */
+const Installations = Schema.Struct({
+  installations: Schema.Array(
+    Schema.Struct({
+      id: Schema.Number,
+      account: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+      repository_selection: Schema.String,
+    }),
+  ),
+})
+
+/** How many pages of a hundred an App's installations, or an installation's repositories, are asked for at most. */
+const PAGES_ASKED = 20
+
+/** Why the App's reach there isn't known: its installations, or the repositories of one, run past what is asked for. */
+const TOO_MANY: AccessReason = {
+  kind: 'failed',
+  message: 'GitHub lists more of where Althar is installed than Althar reads, so whether it reaches this isn’t known',
+}
+
+/** The repositories an installation of some is let into. */
+const InstallationRepositories = Schema.Struct({ repositories: Schema.Array(Schema.Struct({ full_name: Schema.String })) })
+
 /** A repository it sees: its owner as GitHub spells it, whether the account may push there (GitHub says so only to some), and its default branch. */
 interface Found {
   readonly path: ReadonlyArray<string>
@@ -2357,9 +2570,76 @@ export const accessGitHub: Access = (input: AccessInput) =>
     // Where a token is put right: a classic one in the list of classic tokens.
     const settings = kind === 'classic' ? `${web}/settings/tokens` : tokensPage(web)
 
+    /** Every page of a list GitHub gives a hundred at a time, or why it couldn't be read. */
+    const everyPage = <A, B>(url: (page: number) => string, schema: Schema.Codec<A, unknown>, items: (read: A) => ReadonlyArray<B>) =>
+      Effect.gen(function* () {
+        const all: Array<B> = []
+        for (let page = 1; page <= PAGES_ASKED; page++) {
+          const answer = yield* ask(url(page))
+          if (!answered(answer)) return { reason: failedOf(answer) } as const
+          const read = readAs(schema, answer)
+          if (read === undefined) return { reason: UNREADABLE } as const
+          all.push(...items(read))
+          // A page short of a hundred is the last.
+          if (items(read).length < 100) return { items: all, complete: true } as const
+        }
+        // More than it asks for: what isn't among them may be on a page it didn't ask.
+        return { items: all, complete: false } as const
+      })
+
+    /*
+     * Where the App is installed, asked of GitHub itself: a repository's own answer can't say, since GitHub shows a public
+     * one to any token, and hides a private one for more reasons than the App's absence. An installation on some of an
+     * owner's repositories names them.
+     */
+    const askedOwners = new Set(input.repositories.map((path) => (path[0] ?? '').toLowerCase()))
+    const installs =
+      kind !== 'app' || input.repositories.length === 0
+        ? undefined
+        : yield* everyPage(
+            (page) => `${api}/user/installations?per_page=100&page=${page}`,
+            Installations,
+            (read) => read.installations,
+          )
+    const chosen = new Map<
+      number,
+      { readonly items: ReadonlyArray<string>; readonly complete: boolean } | { readonly reason: AccessReason }
+    >()
+    if (installs !== undefined && 'items' in installs)
+      for (const install of installs.items)
+        if (install.repository_selection !== 'all' && askedOwners.has((install.account?.login ?? '').toLowerCase()))
+          chosen.set(
+            install.id,
+            yield* everyPage(
+              (page) => `${api}/user/installations/${install.id}/repositories?per_page=100&page=${page}`,
+              InstallationRepositories,
+              (read) => read.repositories.map((repository) => repository.full_name.toLowerCase()),
+            ),
+          )
+    /** Whether the App reaches a repository: yes, no, or why GitHub didn't say; yes for any token not the App's. */
+    const coverageOf = (path: ReadonlyArray<string>): 'yes' | 'no' | AccessReason => {
+      if (installs === undefined) return 'yes'
+      if ('reason' in installs) return installs.reason
+      const install = installs.items.find((one) => (one.account?.login ?? '').toLowerCase() === (path[0] ?? '').toLowerCase())
+      if (install === undefined) return installs.complete ? 'no' : TOO_MANY
+      if (install.repository_selection === 'all') return 'yes'
+      const repositories = chosen.get(install.id)
+      if (repositories === undefined || 'reason' in repositories) return repositories?.reason ?? UNREADABLE
+      if (repositories.items.includes(path.join('/').toLowerCase())) return 'yes'
+      return repositories.complete ? 'no' : TOO_MANY
+    }
+    const notInstalled = (owner: string): AccessReason => ({
+      kind: 'not_installed',
+      owner,
+      url: input.appSlug === undefined ? null : `${web}/apps/${input.appSlug}/installations/new`,
+    })
+
     const reachOf = (path: ReadonlyArray<string>) =>
       Effect.map(ask(repo(path)), (answer): Reached<Found> => {
         const owner = path[0] ?? ''
+        const coverage = coverageOf(path)
+        if (coverage === 'no') return { path, missed: notInstalled(owner) }
+        if (coverage !== 'yes') return { path, missed: coverage }
         if (answered(answer)) {
           const found = readAs(RepositoryAnswer, answer)
           return found === undefined
@@ -2369,18 +2649,9 @@ export const accessGitHub: Access = (input: AccessInput) =>
                 seen: { path, owner: found.full_name.split('/')[0] ?? owner, push: found.permissions?.push, branch: found.default_branch },
               }
         }
+        // The App is installed there, so a repository it doesn't see is one that isn't there for this account.
         if (answer.status === 404)
-          return {
-            path,
-            missed:
-              kind === 'app'
-                ? {
-                    kind: 'not_installed',
-                    owner,
-                    url: input.appSlug === undefined ? null : `${web}/apps/${input.appSlug}/installations/new`,
-                  }
-                : { kind: 'unseen', names: [path.join('/')], url: settings },
-          }
+          return { path, missed: { kind: 'unseen', names: [path.join('/')], url: kind === 'app' ? null : settings } }
         if (answer.status === 403 && !limited(answer)) {
           const sso = /^required; url=(\S+)/.exec(answer.headers.get('x-github-sso') ?? '')?.[1]
           if (sso !== undefined) return { path, missed: { kind: 'sso', owner, url: sso } }
@@ -2423,15 +2694,66 @@ export const accessGitHub: Access = (input: AccessInput) =>
     const owners = [...new Set(seen.map((found) => found.owner))].join(', ')
     if (reached.length > 0) lines.push(reachLine(reached, owners === '' ? null : owners))
     const [first] = seen
+    // The App's permissions are its registration's, so they hold wherever it is installed; where it reaches none of the
+    // repositories, nothing is known of them yet.
+    const appLine = (need: AccessNeed) =>
+      seen.length > 0 || input.repositories.length === 0 ? line(need, 'ok') : line(need, 'unknown', { reason: UNSAID })
 
+    // Each repository it sees, asked as git asks before a push, signed in as a push is: a public one reads with any token,
+    // and GitHub's own answers say what the account may do, not what this token may, so only this shows a token kept to
+    // reading, or made for another owner.
+    const authorization =
+      input.credential.kind === 'bearer'
+        ? `Basic ${Buffer.from(`x-access-token:${input.credential.token}`).toString('base64')}`
+        : authorizationOf(input.credential)
+    // Only where a task's work is pushed: a fork's own, never the repository it came from, which it only reads.
+    const pushedTo = input.pushes?.map((path) => path.join('/').toLowerCase())
+    const destinations = pushedTo === undefined ? seen : seen.filter((found) => pushedTo.includes(found.path.join('/').toLowerCase()))
+    const scopeless = kind === 'classic' && scopes?.includes('repo') !== true
+    // Each one's own outcome: the account's role there, a classic token's scope, then what git's question was answered.
+    const outcomes = yield* Effect.forEach(
+      destinations,
+      (found): Effect.Effect<RepositoryAccess> => {
+        const path = found.path.join('/')
+        // What GitHub said of the account there, kept apart from what it didn't say.
+        const accountPush = found.push ?? null
+        if (found.push === false)
+          return Effect.succeed({ path, state: 'no', reason: { kind: 'role', role: null, names: [path] }, accountPush })
+        if (scopeless) return Effect.succeed({ path, state: 'no', reason: { kind: 'scope', scope: 'repo', url: settings }, accountPush })
+        return Effect.map(pushAnswer(input.fetch, `${web}/${path}.git`, authorization), (answer): RepositoryAccess => {
+          if (answer === 'no')
+            return { path, state: 'no', reason: { kind: 'no_push', names: [path], url: kind === 'app' ? null : settings }, accountPush }
+          return answer === 'yes' || kind !== 'fine' ? { path, state: 'ok', reason: null } : { path, state: 'unknown', reason: UNSAID }
+        })
+      },
+      { concurrency: 4 },
+    )
+    const repositories = outcomes.length === 0 ? {} : { repositories: outcomes }
+    const refusedBy = (kinds: ReadonlyArray<AccessReason['kind']>) =>
+      outcomes.filter((one) => one.state === 'no' && one.reason !== null && kinds.includes(one.reason.kind))
+    const byRole = refusedBy(['role'])
+    const byToken = refusedBy(['no_push'])
     // Where GitHub says the account itself may not push, no token of it may: which repositories, by their owner and name.
-    const readOnly = seen.filter((found) => found.push === false).map((found) => found.path.join('/'))
-    if (readOnly.length > 0) lines.push(line('push', 'no', { reason: { kind: 'role', role: null, names: readOnly } }))
-    else if (kind === 'classic') lines.push(byScope('push'))
-    else lines.push(kind === 'app' ? line('push', 'ok') : line('push', 'unknown', { reason: UNSAID }))
+    if (byRole.length > 0)
+      lines.push(line('push', 'no', { reason: { kind: 'role', role: null, names: byRole.map((one) => one.path) }, ...repositories }))
+    // A classic token without repo says so by its scope, which is what puts it right.
+    else if (scopeless) lines.push({ ...byScope('push'), ...repositories })
+    else if (byToken.length > 0)
+      lines.push(
+        line('push', 'no', {
+          reason: { kind: 'no_push', names: byToken.map((one) => one.path), url: kind === 'app' ? null : settings },
+          ...repositories,
+        }),
+      )
+    // The App's push is its registration's, but where it reaches none of the repositories, nothing is known of them yet.
+    else if (kind === 'app' && seen.length === 0 && input.repositories.length > 0)
+      lines.push(line('push', 'unknown', { reason: UNSAID, ...repositories }))
+    else if (kind !== 'fine' || (outcomes.length > 0 && outcomes.every((one) => one.state === 'ok')))
+      lines.push(line('push', 'ok', repositories))
+    else lines.push(line('push', 'unknown', { reason: UNSAID, ...repositories }))
 
     if (kind === 'classic') lines.push(byScope('changes'), byScope('checks'), byScope('issues'))
-    else if (kind === 'app') lines.push(line('changes', 'ok'), line('checks', 'ok'), line('issues', 'ok'))
+    else if (kind === 'app') lines.push(appLine('changes'), appLine('checks'), appLine('issues'))
     else if (first === undefined)
       lines.push(...(['changes', 'checks', 'issues'] as const).map((need) => line(need, 'unknown', { reason: UNSAID })))
     else
@@ -2446,5 +2768,6 @@ export const accessGitHub: Access = (input: AccessInput) =>
       lines,
       expiresAt: expiryOf(me.headers.get('github-authentication-token-expiration')),
       scopes,
+      reached: reached.flatMap((one) => ('seen' in one ? [one.path.join('/')] : [])),
     }
   })

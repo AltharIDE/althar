@@ -6,6 +6,7 @@ import type { ToolKind } from '@althar/domain'
 import type { BackgroundEvent } from './background'
 import type { Classified } from './failures'
 import { type SeenSkill, skillLoadedBy, skillsAmong } from './skills'
+import type { SyncedAgent } from './agentServers'
 import { serverOfCall, serverStatusOf, type ServerStatus } from './serverStatus'
 import { claudeRateLimitWindows, record, type UsageWindow } from './usage'
 import { altharToolOf, anyMcpCallOf, type McpCall, mcpCallOf } from './mcpCalls'
@@ -194,8 +195,11 @@ export type SessionEvent =
       readonly severity: string
       readonly title: string
       readonly description?: string
-      /** Where the notice is a server's status: which of the person's MCP servers, and how it stands (`serverStatus.ts`). */
-      readonly server?: { readonly name: string; readonly status: ServerStatus }
+      /**
+       * Where the notice is a server's status: which of the person's MCP servers, how it stands (`serverStatus.ts`), and
+       * which of the person's agents keeps it, as the notice's own format says.
+       */
+      readonly server?: { readonly name: string; readonly status: ServerStatus; readonly keeper: SyncedAgent }
     }
   /**
    * Althar answered a permission request. `optionId` is what was sent to
@@ -398,9 +402,10 @@ export const answerOf = (meta: unknown): boolean | undefined => {
   return phase === 'final_answer' ? true : phase === 'commentary' ? false : undefined
 }
 
+/** A server's status in a notice: in Claude Code's own `_meta.claudeCode`, so a server Claude Code keeps. */
 const serverNoticeOf = (meta: unknown) => {
   const status = serverStatusOf(meta)
-  return status === undefined ? undefined : { name: status.server, status: status.status }
+  return status === undefined ? undefined : { name: status.server, status: status.status, keeper: 'claude' as const }
 }
 
 export const normalize = (update: acp.SessionUpdate): SessionEvent => {

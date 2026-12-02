@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { HomeCall, HomeSnapshot, HomeTask, ProjectSummary } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { draftsOf } from '../src/renderer/features/newProject/draft'
 import { TabsFrame, useLastRoom, useNewTab, useVisit } from '../src/renderer/features/tabs/TabsFrame'
@@ -21,6 +21,8 @@ import { brandOf } from '../src/renderer/shared/agents'
 import { moved } from '../src/renderer/features/tabs/store'
 import { afterClosing, beside, byNumber, firstOpen, keptFrom, whereOf } from '../src/renderer/features/tabs/tabs'
 import type { Host } from '../src/renderer/data/services'
+import { forgetHiddenUpdates } from '../src/renderer/features/updates/hidden'
+import { forgetPressed } from '../src/renderer/shared/workerUpdates'
 import { card, changed, fakeClient, fakeHost, home, load, onLinuxHome, project, remoteConnection } from './fixtures'
 import { withServices } from './render'
 
@@ -393,7 +395,7 @@ describe('the window’s tabs', () => {
     expect(tab('Northwind').getAttribute('aria-current')).toBe('page')
   })
 
-  it('say in the bar that a newer Althar is ready, with Restart only while no work runs', async () => {
+  it('gather Althar’s update under one glyph left of CPU and MEM, with Restart only while no work runs', async () => {
     let tell: (glance: unknown) => void = () => undefined
     const restart = vi.fn(async () => true)
     const host = fakeHost({
@@ -407,19 +409,82 @@ describe('the window’s tabs', () => {
       },
     })
     windowAt('/', [project], host)
-    const line = (await screen.findByText('Althar 0.1.1 is ready')).parentElement
-    if (line === null) throw new Error('The line has no parent')
-    expect(within(line).getByText('Installs when you quit')).toBeTruthy()
-    expect(within(line).queryByRole('button')).toBeNull()
+    const glyph = await screen.findByRole('button', { name: 'Updates: Althar 0.1.1' })
+    await userEvent.click(glyph)
+    const row = () => within(screen.getByRole('dialog', { name: 'Updates' })).getByRole('listitem')
+    expect(row().textContent).toContain('Althar 0.1.1 is ready')
+    expect(row().textContent).toContain('Installs when you quit, as tasks are running here.')
+    expect(within(row()).queryByRole('button', { name: 'Restart' })).toBeNull()
 
     act(() => tell({ ready: '0.1.1', working: false, restarting: false, failed: null }))
-    await userEvent.click(within(line).getByRole('button', { name: 'Restart' }))
+    await userEvent.click(within(row()).getByRole('button', { name: 'Restart' }))
     expect(restart).toHaveBeenCalledOnce()
     act(() => tell({ ready: '0.1.1', working: false, restarting: true, failed: null }))
-    expect(within(line).getByText('Restarting…')).toBeTruthy()
-    // Nothing ready, nothing said.
+    expect(row().textContent).toContain('Restarting into Althar 0.1.1')
+    // Nothing ready, nothing there at all.
     act(() => tell({ ready: null, working: false, restarting: false, failed: null }))
-    expect(screen.queryByText(/is ready/)).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Updates:/ })).toBeNull())
+  })
+
+  const hermes = {
+    workerId: 'wrk_hermes',
+    name: 'hermes-box',
+    connected: true,
+    busy: false,
+    providers: ['codex'],
+    projects: [],
+    task: null,
+    release: '0.2.2',
+    updatesOnRequest: true,
+  }
+  /** A window whose home has hermes-box on 0.2.2, with 0.3.0 out for workers: nothing put aside or pressed before it. */
+  const withWorkers = () => {
+    act(() => {
+      forgetHiddenUpdates()
+      forgetPressed()
+    })
+    const host = fakeHost({
+      workers: {
+        release: vi.fn(async () => ({ kind: 'ready' as const, version: '0.3.0', base: 'https://x' })),
+      } as unknown as Host['workers'],
+    })
+    // The home records an update asked, and its reads say so after.
+    let asked = false
+    return windowAt('/', [project], host, homeOf, {
+      getWorkers: vi.fn(async () => ({ enabled: true, workers: [asked ? { ...hermes, update: { state: 'started' as const } } : hermes] })),
+      updateWorker: vi.fn(async () => {
+        asked = true
+      }),
+    })
+  }
+
+  it('offer the workers’ update beside it, and ask it from there at once', async () => {
+    const { client } = withWorkers()
+    await userEvent.click(await screen.findByRole('button', { name: 'Updates: hermes-box' }))
+    const row = () => {
+      const found = within(screen.getByRole('dialog', { name: 'Updates' }))
+        .getAllByRole('listitem')
+        .find((item) => item.textContent?.includes('hermes-box'))
+      if (found === undefined) throw new Error('No row for hermes-box')
+      return found
+    }
+    expect(row().textContent).toContain('hermes-box can update to 0.3.0')
+    await userEvent.click(within(row()).getByRole('button', { name: 'Update' }))
+    expect(client.updateWorker).toHaveBeenCalledWith({ workerId: 'wrk_hermes' })
+    // Asked, it shows at once, before the home says.
+    expect(row().textContent).toContain('Updating hermes-box')
+  })
+
+  it('put an update aside until its next release, saying where it still is', async () => {
+    withWorkers()
+    await userEvent.click(await screen.findByRole('button', { name: 'Updates: hermes-box' }))
+    await userEvent.click(
+      within(screen.getByRole('dialog', { name: 'Updates' })).getByRole('button', { name: 'Hide until its next release' }),
+    )
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Updates:/ })).toBeNull())
+    expect(screen.getByRole('button', { name: 'Still in Settings › Computers' })).toBeTruthy()
+    expect(JSON.parse(window.localStorage.getItem('althar.updates.hidden') ?? '{}')).toEqual({ workers: '0.3.0' })
+    act(() => forgetHiddenUpdates())
   })
 })
 
@@ -579,7 +644,7 @@ describe('how hard the Mac works, in the bar', () => {
     const load = await peek()
     expect(await load.findByRole('heading', { name: 'Workers' })).toBeTruthy()
     expect(load.getByRole('heading', { name: 'Running on This Mac' })).toBeTruthy()
-    expect(load.getByRole('button', { name: /^Linux worker 222222/ }).textContent).toContain('Fix the login redirect · meridian')
+    expect(load.getByRole('button', { name: /^Linux worker 222222/ }).textContent).toContain('1 of 1 at work · 12.4 GB free')
     expect(load.getByRole('button', { name: /^Linux worker 111111/ }).textContent).toContain('12.4 GB memory free')
     expect(load.getByRole('button', { name: /^Linux worker 333333/ }).textContent).toContain('Offline')
 
@@ -606,7 +671,7 @@ describe('how hard the Mac works, in the bar', () => {
     })
     await userEvent.click(await meter())
     const load = within(await screen.findByRole('dialog', { name: 'studio’s load' }))
-    expect(await load.findByText('1 of them on a worker')).toBeTruthy()
+    expect(await load.findByText('1 more on a worker')).toBeTruthy()
     expect(load.getByRole('heading', { name: 'Running on studio' })).toBeTruthy()
     await userEvent.click(load.getByRole('button', { name: /^Linux worker 222222/ }))
     await waitFor(() => expect(where()).toBe('/settings/computers'))

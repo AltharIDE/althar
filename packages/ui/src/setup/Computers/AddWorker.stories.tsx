@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { REACH_OTHER_NETWORK } from '../../fixtures/computers'
 import { AddWorkerDialog, type AddWorkerDialogProps } from './AddWorker'
 
 /** The dialog as Settings › Computers holds it: the way and the address are its own. */
@@ -73,7 +74,39 @@ export const StartedWaiting: Story = {
   },
 }
 
-/** Checked: its sandbox started and its agents did, so it can run a task; waiting for it to connect. */
+/** Not connected a while after starting: the worker is asked over SSH whether it reaches its home. */
+export const CheckingTheWayBack: Story = {
+  args: { setup: { ...RUNNING, phase: 'done', at: 6, connect: { reaching: true } } },
+}
+
+/**
+ * It can't reach its home: the last step fails there, rather than ending done, with what the worker found, the likelier
+ * fix first, what it tried folded away; Check again, and it stays added.
+ */
+export const CantReachItsHome: Story = {
+  args: {
+    setup: {
+      ...RUNNING,
+      phase: 'done',
+      at: 6,
+      checked: 'Its sandbox starts, and Claude Code started.',
+      connect: {
+        reach: { ...REACH_OTHER_NETWORK, title: 'hermes-box can’t reach This Mac', note: undefined },
+        failed: 'It can’t reach This Mac.',
+      },
+    },
+    onReach: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    await expect(page.getByText('It stays added, and connects by itself once it can.')).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Check again' }))
+    await expect(args.onReach).toHaveBeenCalled()
+  },
+}
+export const CantReachItsHomeDark: Story = { ...CantReachItsHome, play: undefined, globals: { theme: 'dark' } }
+
+/** Checked: its sandbox started and its agents did, so it can run a task; waiting for it to connect, its last step. */
 export const Checked: Story = {
   args: {
     setup: {
@@ -184,7 +217,6 @@ export const CodeWithoutARelease: Story = {
     way: 'code',
     code: {
       command: null,
-      lasts: null,
       failed: 'Couldn’t find out which release to install from. Check your connection, then check again.',
     },
     onCheck: fn(),
@@ -203,12 +235,37 @@ export const WithACode: Story = {
     code: {
       command:
         "curl -fsSL https://github.com/AltharIDE/althar/releases/download/host-v0.11.0/althar-worker.sh | ALTHAR_RELEASE_BASE=https://github.com/AltharIDE/althar/releases/download/host-v0.11.0 sh -s -- join 'althar-worker1.eyJob21lSWQiOiJob21lXzA…'",
-      lasts: '10 minutes',
     },
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
     await expect(page.getByText(/althar-worker\.sh \| ALTHAR_RELEASE_BASE=\S+\/host-v0\.11\.0 sh -s -- join/)).toBeInTheDocument()
-    await expect(page.getByText('Works for 10 minutes')).toBeInTheDocument()
+    await expect(page.queryByText(/Works for/)).not.toBeInTheDocument()
+  },
+}
+
+/**
+ * Nothing has used the code in a while: the ways a machine reaches its home, quiet, as nothing is known wrong yet. The
+ * line itself says on the machine why, where it can't.
+ */
+export const CodeNotUsedYet: Story = {
+  args: {
+    way: 'code',
+    code: {
+      command: WithACode.args?.code?.command ?? null,
+      waited: {
+        title: 'Nothing has used the code yet',
+        line: 'Where the line says it can’t reach This Mac:',
+        tone: 'waiting',
+        ways: [
+          {
+            title: 'Run Tailscale on both',
+            body: 'Signed in to the same tailnet as This Mac, which is on it already, at 100.88.12.7.',
+            command: 'curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up',
+          },
+          { title: 'Or put the machine on This Mac’s network', body: '192.168.1.x, where This Mac is at 192.168.1.24.' },
+        ],
+      },
+    },
   },
 }

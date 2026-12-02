@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MESSAGE_FILES, MESSAGE_IMAGES } from '@althar/contracts'
-import { AttachmentKind } from '@althar/ui'
+import { AttachmentKind } from '@althar/ui/foundations'
 
 import type { Attached } from '../src/main/attachments'
 import {

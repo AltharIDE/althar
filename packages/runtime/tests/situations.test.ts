@@ -1,8 +1,13 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Layer, Option } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { FollowUps } from '../src/FollowUps'
 import { Instance } from '../src/Instance'
 import { Permissions, refusedWords, setAsideWords } from '../src/Permissions'
 import { Policies } from '../src/Policies'
@@ -12,7 +17,7 @@ import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { endedNews, reportLine, Situations } from '../src/Situations'
 import { Tasks } from '../src/Tasks'
-import { runtime, task, turns, until } from './support'
+import { runtime, settle, task, turns, until } from './support'
 
 /*
  * The thread situations (ADR-097): a command the person's Never rule refused,
@@ -25,6 +30,24 @@ import { runtime, task, turns, until } from './support'
 const withQueries = () => Queries.layer.pipe(Layer.provideMerge(runtime()))
 
 const finished = (row: { readonly state: string }) => !['pending', 'delivered'].includes(row.state)
+
+/** What its lead was told of a call it set aside that the person allowed. */
+const toldAllowed = (threadId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) =>
+      sql<{
+        body: string
+      }>`SELECT body FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE 'The person allowed what you set aside%'`,
+  )
+
+/** What the answer to a call owed, as the store keeps it: its state, and how many launches were given it. */
+const owedFor = (attentionId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ state: string; attempts: number }>`
+      SELECT state, attempts FROM work_items WHERE kind = 'call_closed' AND subject_id = ${attentionId}`,
+  )
 
 /** A task under "Ask me" with its lead's session started, and a way to ask its permissions as that lead. */
 const lead = Effect.gen(function* () {
@@ -81,6 +104,9 @@ const waiting = (threadId: string) =>
     if (call === undefined) return yield* Effect.die(new Error('no call'))
     return call
   })
+
+/** More turns of the scheduler than a fiber forked takes to reach the store. */
+const turnsOf = Effect.forEach(Array.from({ length: 12 }), () => Effect.yieldNow, { discard: true })
 
 const answer = (attentionId: string, decision: 'allow' | 'reject') =>
   Effect.gen(function* () {
@@ -216,8 +242,125 @@ describe('An ask that waits while the person is away', () => {
         (rows) => rows.length === 1,
       )
       assert.include(told[0]?.body ?? '', 'git status')
+      // Owed with the answer, and done once its lead is told.
+      yield* settle()
+      assert.deepStrictEqual(yield* owedFor(call.id), [{ state: 'done', attempts: 1 }])
     }).pipe(Effect.provide(withQueries())),
   )
+
+  it.live('set aside as the person answers, tells its lead the answer: the two agree on which the store kept first', () =>
+    Effect.gen(function* () {
+      const permissions = yield* Permissions
+      const sql = yield* SqlClient.SqlClient
+      const met = yield* lead
+      const asked = yield* Effect.forkChild(met.ask('git status'))
+      const call = yield* waiting(met.created.threadId)
+      // The store is held, so each waits its turn for it: setting aside asks first, then the answer. Each reads the call
+      // where it writes it, so neither goes on from a call the other has changed since.
+      const gate = yield* Deferred.make<void>()
+      const held = yield* Effect.forkChild(sql.withTransaction(Deferred.await(gate)))
+      yield* turnsOf
+      const settingAside = yield* Effect.forkChild(permissions.setAside(call.id))
+      yield* turnsOf
+      const answering = yield* Effect.forkChild(answer(call.id, 'allow'))
+      yield* turnsOf
+      yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(held)
+      yield* Fiber.join(answering)
+      // Set aside first, then answered: its lead is told the answer, as of any call set aside.
+      assert.isTrue(yield* Fiber.join(settingAside))
+      yield* Fiber.join(asked)
+      yield* settle()
+      const [row] = yield* sql<{ state: string; payload: string }>`SELECT state, payload FROM attention_requests WHERE id = ${call.id}`
+      assert.strictEqual(row?.state, 'answered')
+      assert.isTrue((JSON.parse(row?.payload ?? '{}') as { setAside?: boolean }).setAside)
+      assert.lengthOf(yield* toldAllowed(met.created.threadId), 1)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('tells its lead the answer to a call set aside in the store, though the answer came before Althar noted it', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const met = yield* lead
+      const asked = yield* Effect.forkChild(met.ask('git status'))
+      const call = yield* waiting(met.created.threadId)
+      // Set aside as the store keeps it, as setting aside commits, before Althar notes it.
+      const [row] = yield* sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE id = ${call.id}`
+      yield* sql`UPDATE attention_requests SET payload = ${JSON.stringify({ ...(JSON.parse(row?.payload ?? '{}') as object), setAside: true })}
+        WHERE id = ${call.id}`
+      yield* answer(call.id, 'allow')
+      yield* Fiber.join(asked)
+      yield* settle()
+      const told = yield* toldAllowed(met.created.threadId)
+      assert.lengthOf(told, 1)
+      assert.include(told[0]?.body ?? '', 'git status')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('keeps why it couldn’t tell a lead the answer with what followed, where the lead’s thread is gone', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const followUps = yield* FollowUps
+      const { project } = yield* task()
+      const owed = yield* sql.withTransaction(
+        followUps.owe(project.projectId as ProjectId, {
+          _tag: 'AttentionClosed',
+          threadId: 'thr_gone',
+          attentionId: 'att_gone',
+          outcome: 'answered',
+          setAside: { title: 'Run git status', decision: 'allow' },
+        }),
+      )
+      yield* followUps.release(owed)
+      yield* settle()
+      assert.deepStrictEqual(yield* sql`SELECT state, last_error FROM work_items WHERE subject_id = 'att_gone'`, [
+        { state: 'done', lastError: 'Situations.answered: NotFound {"kind":"thread","id":"thr_gone"}' },
+      ])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('tells its lead the answer once, though Althar stopped before it did, and though it is given again after', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-situations-')), 'althar.sqlite')
+    const launch = () => Queries.layer.pipe(Layer.provideMerge(runtime(file)))
+    return Effect.gen(function* () {
+      // A call its agent went on without, answered as Althar stops: what follows is owed with the answer, and not given.
+      const threadId = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const followUps = yield* FollowUps
+        const { project, task: created } = yield* task()
+        const owed = yield* sql.withTransaction(
+          followUps.owe(project.projectId as ProjectId, {
+            _tag: 'AttentionClosed',
+            threadId: created.threadId,
+            attentionId: 'att_aside',
+            outcome: 'answered',
+            setAside: { title: 'Run git status', decision: 'allow' },
+          }),
+        )
+        yield* followUps.drop(owed)
+        assert.lengthOf(yield* toldAllowed(created.threadId), 0)
+        return created.threadId
+      }).pipe(Effect.provide(launch()))
+      // Given again after the restart: the answer waits on the lead's thread for what carries it on.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* settle()
+        const told = yield* toldAllowed(threadId)
+        assert.lengthOf(told, 1)
+        assert.include(told[0]?.body ?? '', 'Run git status')
+        assert.deepStrictEqual(yield* owedFor('att_aside'), [{ state: 'done', attempts: 2 }])
+        // As a launch that told it and stopped before it was done.
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'call_closed'`
+      }).pipe(Effect.provide(launch()))
+      // Given once more, it is the same message: told once.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* toldAllowed(threadId), 1)
+        assert.deepStrictEqual(yield* owedFor('att_aside'), [{ state: 'done', attempts: 3 }])
+      }).pipe(Effect.provide(launch()))
+    })
+  })
 
   it.live('lets the lead go on once a request that reached a device has waited long enough, and not before', () =>
     Effect.gen(function* () {
