@@ -43,6 +43,11 @@ const start = () => {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
+/** Drops the module, as a fault does: the next call starts a fresh one, and lists are indexed again as they are asked of. */
+export const restart = (): void => {
+  running = undefined
+}
+
 /** Which run of the module answers now. A handle from another run means nothing to it. */
 export const currentRun = (): number => (running ??= start()).run
 
@@ -56,7 +61,7 @@ export const call = <T>(op: string, args: Readonly<Record<string, unknown>> = {}
     status = exports.access_call(at, request.length)
   } catch (fault) {
     // A trap leaves the module's state unknown: start again rather than ask it anything more.
-    running = undefined
+    restart()
     throw fault
   }
   const answer = decoder.decode(new Uint8Array(exports.memory.buffer, exports.access_answer_ptr() >>> 0, exports.access_answer_len() >>> 0))
