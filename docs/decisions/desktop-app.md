@@ -188,7 +188,7 @@ agent's words, and one live line (`WorkedFor`).
   question, the findings, the decisions needed, what was built or not. They
   never point back at what folded ("see above"). Each role's brief says so,
   and a lead whose last message, shorter than what folded before it, only
-  points back is told once to say it again (`runtime/src/lastMessage.ts`).
+  points back is told once to say it again (`runtime/src/store/threads/lastMessage.ts`).
 
 The person wanted something to watch while an agent works, without the
 thinking spilling into the thread. Codex's app was the reference.

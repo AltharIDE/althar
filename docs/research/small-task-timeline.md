@@ -104,7 +104,7 @@ included, and runs again in the merge queue.
 ## What this change cuts
 
 - **A task planned small has a place beyond the number** (`quickLane.ts`,
-  `Busy.ts`, ADR-032's follow-up). Planned small is what the plan already
+  `busy.ts`, ADR-032's follow-up). Planned small is what the plan already
   says: its lead at a light effort (`low`, or Codex's `minimal`) and no
   review to do. Its lead takes a free place of the number, else the one
   beyond it, ahead of long tasks that waited longer; a second small task

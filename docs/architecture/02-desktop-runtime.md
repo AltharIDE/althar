@@ -318,7 +318,7 @@ Quitting (`main.ts`, `before-quit`):
 3. main posts `shutdown` to the runtime;
 4. the runtime closes its scope, which stops every session as Stop does: the
    turn ends, the agent's process group gets TERM, a grace period, then KILL,
-   and both are recorded (`Sessions.ts`, `stopProcessGroup` in
+   and both are recorded (`sessions/sessions.ts`, `stopProcessGroup` in
    `provider-adapters`);
 5. main waits for the runtime to exit, at most 20 seconds, then kills it.
 
@@ -388,7 +388,7 @@ task, holding its title; what the person asked of it, as they asked it and in
 their later messages to its lead; its lead's step summaries and what it said
 it built; its pull requests' numbers, its issue's key and its branches; and
 the files its agents changed, as their tool calls name them. The runtime
-writes a task's row in the transaction that changes one of those (`Search.ts`:
+writes a task's row in the transaction that changes one of those (`tasks/search.ts`:
 the task made or renamed, a message from the person, a step's report, a pull
 request, issue or new branch linked), so the files stand as of the lead's
 last report; tasks made before the index get their rows in the background as

@@ -2,7 +2,7 @@ import { type PlaceId, PLACES } from '@althar/contracts'
 
 /*
  * What of About › Storage needs Electron (DEV-147): opening a place in the
- * system's file manager. Measuring them is the runtime's (StorageSizes.ts).
+ * system's file manager. Measuring them is the runtime's (storageSizes.ts).
  */
 
 export const isPlace = (value: unknown): value is PlaceId => PLACES.some((place) => place === value)

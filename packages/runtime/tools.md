@@ -1,6 +1,6 @@
 # Althar’s tools, as agents are offered them
 
-Written by `tests/toolListing.test.ts`; `bunx vitest run tests/toolListing.test.ts -u` writes it again. What changes here changes what every agent reads.
+Written by `tests/agents/tools/toolListing.test.ts`; `bunx vitest run tests/agents/tools/toolListing.test.ts -u` writes it again. What changes here changes what every agent reads.
 
 ## The coordinator
 

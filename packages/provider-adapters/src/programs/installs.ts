@@ -84,7 +84,7 @@ export interface Located {
   /**
    * Where this copy is not here but out on the device (a Flatpak's host, where
    * the person's own install lives): given the spec that names it, how that
-   * spec runs out there (`Installs.ts`'s `onDevice`).
+   * spec runs out there (`installs/installs.ts`'s `onDevice`).
    */
   readonly out?: (spec: LaunchSpec) => OutOnDevice
 }

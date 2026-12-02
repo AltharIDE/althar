@@ -112,7 +112,7 @@ jobs:
               "apps/desktop/src/connection/**", "apps/desktop/src/homes.ts", "apps/desktop/src/preload/**",
               "apps/desktop/src/renderer/features/homes/**", "apps/desktop/e2e/{pairing.spec,support,networkHost,networkHost.config}.ts",
               "apps/desktop/{package.json,vite.node.config.ts}", "packages/transport-node/**", "packages/contracts/**",
-              "packages/runtime/src/{networkApi,DevicePairings,ClientIdentities}.ts",
+              "packages/runtime/src/api/clients/{networkApi,devicePairings,identities}.ts",
               ".github/{actions/electron/**,workflows/desktop.yml}", "{bun.lock,.bun-version,.node-version}"
             ].map((path) => new Bun.Glob(path))
             console.log(`homes=${process.env.DRAFT !== "true" && paths.some((path) => path === "*" || globs.some((glob) => glob.match(path)))}`)

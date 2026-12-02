@@ -3,10 +3,10 @@ import { Ledger } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { Canvases, deleteCanvas, seeCanvas } from '../Canvases'
-import { CanvasSaves } from '../CanvasSaves'
-import { Sessions } from '../Sessions'
-import { Tasks } from '../Tasks'
+import { Canvases, deleteCanvas, seeCanvas } from '../coordinator/canvases/canvases'
+import { CanvasSaves } from '../coordinator/canvases/canvasSaves'
+import { Sessions } from '../sessions/sessions'
+import { Tasks } from '../workflow/tasks/tasks'
 import type { ApiKit } from './kit'
 
 /**

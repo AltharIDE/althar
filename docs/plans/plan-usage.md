@@ -164,14 +164,14 @@ something to read.
   already told every five minutes and the bar already listens to it. That is
   why `AccountSignIns` asks `PlanUsage.retell` once a sign-in in Althar
   finishes, and why "ends soon" is worked out in two places (the row's
-  `endsSoon` in `Api.ts`, the bar's `endings` here), both from `endingOf`
+  `endsSoon` in `api/api.ts`, the bar's `endings` here), both from `endingOf`
   in `signInEnding.ts`, so they can't drift. Should a second sign-in fact
   want the bar, move the endings to a `Live` event `SignIns` owns, which the
   row and the bar both read.
 
 ## Steering new work
 
-Built in `Limits.ts`, `usableModels.ts` and `Runs.ts` (architecture 05,
+Built in `accounts/limits.ts`, `usableModels.ts` and `runs.ts` (architecture 05,
 Usage limits). An account's room is its tightest window left, as last read;
 under 5% it is nearly out. Work starts on the account with the most room
 where the project rotates, for the model it runs where that model has a
@@ -307,7 +307,7 @@ before building on it):
   with the contract test (`tests/usage/usageSources.test.ts`) that every
   subscription has a source and a way to be told from a key.
 - `packages/persistence-sqlite`: migration 0043, `plan_usage_readings`.
-- `packages/runtime`: `PlanUsage.ts` keeps each account's windows (Codex read
+- `packages/runtime`: `planUsage.ts` keeps each account's windows (Codex read
   through its app-server, Claude heard from its sessions, OpenCode by its own
   listing) and tells the window; the API has `GetPlanUsage`, `GetModelRooms`
   and a `PlanUsage` watch event.

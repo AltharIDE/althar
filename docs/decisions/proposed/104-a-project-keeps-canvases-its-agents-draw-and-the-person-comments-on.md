@@ -195,7 +195,7 @@ What being the project's means:
 ### The tools
 
 All the canvas tools are Althar's own, served over the runtime's MCP server
-(`ToolServer.ts`) like `screenshot` and the `page_*` tools. They are listed
+(`toolServer.ts`) like `screenshot` and the `page_*` tools. They are listed
 and called the same way on every agent.
 
 | Tool | Who | What it does |
@@ -1121,7 +1121,7 @@ CREATE TABLE canvas_state (
 |---|---|
 | `@althar/domain` | `CanvasId`, `CanvasName`, `CanvasKind`; the anchor, manifest and copy schemas; comment, pick and state commands |
 | `@althar/persistence-sqlite` | The tables above and their migration; `ArtifactSubject` gains `canvas_version` |
-| `@althar/runtime` | `Canvases.ts`: the store; publishing (read inside the copy, hash, manifest, commit); working copies and their records (reuse, replace, set aside); the base check; comments and picks kept with their message; state with revisions. `canvasTools.ts`: the eight tools, served to the pool, and the reading four to reviewers. `PageTools.ts`: `on: "canvas"`. The brief's lines on canvases. |
+| `@althar/runtime` | `coordinator/canvases/canvases.ts`: the store; publishing (read inside the copy, hash, manifest, commit); working copies and their records (reuse, replace, set aside); the base check; comments and picks kept with their message; state with revisions. `canvasTools.ts`: the eight tools, served to the pool, and the reading four to reviewers. `pageTools.ts`: `on: "canvas"`. The brief's lines on canvases. |
 | `@althar/contracts` | Reads for the project's canvases, a canvas and its versions, sent comments, picks and state; the live event when a version is published; a message's comments and picks with the message it is sent with; commands for resolving, reopening, deleting and shared writes |
 | `apps/desktop` main | `canvases/`: the scheme, handled in the canvas partition's protocol, by version; the views, each bound to window, conversation and version, reusing `pages.ts`'s guards, overlay, devices and driving engine; the debugger binding for the bridge; the partition's `webRequest` refusals; offscreen drawing with a snapshot bridge, beside `screenshots.ts` |
 | `apps/desktop` renderer | The workbench's canvas kind; the project's canvases; the line and chips in the thread; Outputs' canvases; draft comments on passages and areas into `comments.ts`; draft picks; "v4 is out" |

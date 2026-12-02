@@ -56,7 +56,7 @@ export type AgentId =
  * A launch that happens out on the device rather than here: the person's own
  * command installed outside a sandbox that cannot see it (a Flatpak's home).
  * The executor hands it the working directory and the environment it
- * assembled, and runs what comes back (`Installs.ts`'s `onDevice`).
+ * assembled, and runs what comes back (`installs/installs.ts`'s `onDevice`).
  */
 export interface OutOnDevice {
   (at: { readonly cwd?: string; readonly env: Readonly<Record<string, string | undefined>> }): LaunchSpec
@@ -141,7 +141,7 @@ export interface AgentDefinition<Id extends string = string> {
    * read-only mode only where it is a sandbox that still lets the agent call
    * Althar's tools. Claude Code's plan mode and OpenCode's plan agent are
    * instructions to the model, and it refuses Althar's tools in them
-   * (scripts/probe-tools.ts in the runtime), so those roles run in the mode
+   * (scripts/probeTools.ts in the runtime), so those roles run in the mode
    * that asks, with Althar's rules denying every write. Null where the agent
    * has no mode at all and asks by what its `sessionMeta` sends (Grok's):
    * started so, it is refused if it offers modes after all.

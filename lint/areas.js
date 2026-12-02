@@ -3,7 +3,7 @@ import { defineRule } from 'vite-plus/lint/plugins'
 /*
  * A call to the API is made in its area (AGENTS.md, "Where a change goes"): its schemas and RPC in the contract's
  * `packages/contracts/src/api/<area>.ts`, its handler in the runtime's `packages/runtime/src/api/<area>.ts`. The
- * contract's `protocol/api.ts` and the runtime's `Api.ts` only put the areas together, the one merging their groups and
+ * contract's `protocol/api.ts` and the runtime's `api/api.ts` only put the areas together, the one merging their groups and
  * the other spreading their handlers, so a new call changes its area alone and two in flight don't meet in one file.
  * This rule, set on the two, refuses a call defined there, and a handler written there instead of spread from its area.
  */

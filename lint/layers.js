@@ -19,7 +19,7 @@ import { layers as kit } from '../packages/ui/layers.js'
 
 const TABLES = [runtime, kit]
 
-/** `Runs.ts`, `api/**`, `elsewhere/*.ts`: an entry of the table, as a test of a path. `**` is any folders, `*` any name. */
+/** `host.ts`, `workflow/**`, `elsewhere/*.ts`: an entry of the table, as a test of a path. `**` is any folders, `*` any name. */
 const patternOf = (entry) =>
   entry.includes('*')
     ? new RegExp(

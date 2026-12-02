@@ -217,7 +217,7 @@ its settings but hold nothing back (`repositoryGuard.ts`).
 
 Agents use the person's own `gh`, `glab` and git sign-in where it is set
 up: their `gh` and `glab` config and tokens, git's credential helpers and
-their SSH agent are left in the agent's environment (`Config.ts`,
+their SSH agent are left in the agent's environment (`config.ts`,
 `process.ts`). The sandboxes of Claude Code sessions and the coordinator let
 commands read gh's, glab's and hub's own settings folders (`CLI_SIGN_INS`),
 so `gh` and `glab` start with the person's sign-in there; an agent's own

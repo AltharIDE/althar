@@ -401,7 +401,7 @@ export const declinedWords = (by?: 'rules' | 'coordinator' | 'person', why?: str
   return reason ? `${who}: ${reason}` : who
 }
 
-/** What the lead is told of a command the person's Never rule refused, which Althar says under the call (runtime Permissions.ts). */
+/** What the lead is told of a command the person's Never rule refused, which Althar says under the call (runtime permissions/permissions.ts). */
 const REFUSED = 'Refused by your rule'
 
 type RefusableCall = { readonly declinedBy?: 'rules' | 'coordinator' | 'person'; readonly declinedWhy?: string }

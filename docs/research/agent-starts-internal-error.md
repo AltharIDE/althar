@@ -85,7 +85,7 @@ error, and started cleanly once the package was back.
   starts again once by itself, afresh, after Althar forgets the agent's
   sign-in as last checked and asks it again for its models, keeping what it
   offered last until it answers (`sessionConnections.ts`). The
-  models probe's own start does the same (`Models.ts`).
+  models probe's own start does the same (`models/models.ts`).
 
 ## Each integration
 

@@ -498,10 +498,10 @@ interface SessionState {
   unread: string
 }
 
-/** What a lead's brief says where it is started again on a task that settled (the runtime's Sessions.ts). */
+/** What a lead's brief says where it is started again on a task that settled (the runtime's sessions/sessions.ts). */
 const SETTLED_AGAIN = 'This task is settled:'
 
-/** How the runtime's reminder to report begins, which the person's words waiting for the turn go after (the runtime's Runs.ts). */
+/** How the runtime's reminder to report begins, which the person's words waiting for the turn go after (the runtime's runs.ts). */
 const REMINDED = /^Your (step|review) isn't done until you call Althar's /
 /** The line Althar puts first in a turn to tell the time again (the runtime's `timeAgainLine`), with the blank line after it. */
 const TIME_AGAIN = /^\(It is now [^\n]* on the person's computer\.\)\n\n/

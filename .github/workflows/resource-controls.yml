@@ -8,9 +8,9 @@ on:
       - 'packages/provider-adapters/src/native/tools.ts'
       - 'packages/provider-adapters/tests/processes/**'
       - 'packages/provider-adapters/tests/native/nativeTools.test.ts'
-      - 'packages/runtime/src/resourcePressure.ts'
-      - 'packages/runtime/src/machine.ts'
-      - 'packages/runtime/tests/resourcePressure.test.ts'
+      - 'packages/runtime/src/kit/machine/resourcePressure.ts'
+      - 'packages/runtime/src/kit/machine/machine.ts'
+      - 'packages/runtime/tests/kit/machine/resourcePressure.test.ts'
       - '.github/workflows/resource-controls.yml'
 
 permissions:
@@ -66,7 +66,7 @@ jobs:
           bun packages/provider-adapters/scripts/measureResources.ts
       - name: Verify native host pressure observations
         working-directory: packages/runtime
-        run: bun run test tests/resourcePressure.test.ts --maxWorkers=1
+        run: bun run test tests/kit/machine/resourcePressure.test.ts --maxWorkers=1
       - name: Remove the private Linux delegation
         if: always() && runner.os == 'Linux'
         run: |

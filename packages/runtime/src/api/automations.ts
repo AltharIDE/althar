@@ -1,7 +1,7 @@
 import type { ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 
-import { Automations } from '../Automations'
+import { Automations } from '../workflow/tasks/automations'
 import type { ApiKit } from './kit'
 
 /**

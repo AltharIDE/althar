@@ -357,7 +357,7 @@ describe('the real agents find the skills Althar gives a lead', () => {
         'althar-alpha',
         'althar-beta',
       ])
-      // Its environment as Althar starts it (runtime's Config.ts): its own config, then the run's folder added to it.
+      // Its environment as Althar starts it (runtime's config.ts): its own config, then the run's folder added to it.
       const own = agents.opencode.withoutOwnTools?.({ env: { HOME: home }, homeDir: home, cwd: repository }) ?? {}
       const env = withEnv({ HOME: home, ...own, ...via.env(directory, own) })
       const command = openCodeToCheck?.command ?? 'opencode'

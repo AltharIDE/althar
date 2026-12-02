@@ -237,7 +237,7 @@ settled, a fetch over SSH waited for good on a host-key question nobody could
 see.
 
 - **Althar's own git never waits on a question, on any platform.** Each git
-  command Althar runs (`packages/runtime/src/git.ts`) starts in a session of
+  command Althar runs (`packages/runtime/src/kit/git/git.ts`) starts in a session of
   its own with no terminal, without askpass, and with
   `SSH_ASKPASS_REQUIRE=never`, `GIT_TERMINAL_PROMPT=0` and
   `GCM_INTERACTIVE=never`. When its time is up, the whole process group ends.

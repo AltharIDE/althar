@@ -3,7 +3,7 @@
 The shared skills of [docs/plans/skills-across-harnesses.md](../../docs/plans/skills-across-harnesses.md). The repository's [ARCHITECTURE.md](../../ARCHITECTURE.md) sets the general engineering target.
 
 - **Owner:** Repository maintainers
-- **Consumers:** the runtime (`Skills.ts`, `repositoryGuard.ts`), which takes out what an older Althar shipped, projects a run's skills and guards pushes. The other adapters are not wired yet.
+- **Consumers:** the runtime (`tools/skills.ts`, `repositoryGuard.ts`), which takes out what an older Althar shipped, projects a run's skills and guards pushes. The other adapters are not wired yet.
 - **Dependency direction:** depends on `effect` and `js-yaml` alone. It fetches nothing from the network and runs nothing from a skill; fetching GitHub content and the review UI are the runtime's.
 
 ## What it holds
