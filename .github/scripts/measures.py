@@ -63,6 +63,9 @@ STATES = {
 STATE_KEYS = {'external_links': 'state|snapshot'}
 CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
+# A row of a table with a lifecycle made by hand, not through `make` (records.ts), which checks it starts where its
+# lifecycle does. An external link has no lifecycle: it is made with its snapshot's columns (linkSnapshots.ts).
+MADE = re.compile(r'\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+(%s)\b' % '|'.join(table for table in STATES if table != 'external_links'), re.I)
 # A move of a row's state along its lifecycle (records.ts), which always writes it.
 MOVE = re.compile(r"\bmove\(\s*[\w.]+\s*,\s*'(%s)'\s*," % '|'.join(STATES))
 # The home's worker ledger, its own SQLite file (api/workerHome/store.ts), and an UPDATE of one of its tables with a
@@ -358,6 +361,7 @@ def count(tree):
     }
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
     found['runtime-worker-ledger-writers'] = (ledger_writers(runtime), {})
+    found['runtime-rows-made-by-hand'] = (sum(len(MADE.findall(source)) for source in runtime.values()), {})
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
     found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})

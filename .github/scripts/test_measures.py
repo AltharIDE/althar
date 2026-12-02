@@ -190,6 +190,7 @@ class Counts(unittest.TestCase):
             'runtime-review-draft-writers': 1,
             'runtime-issue-draft-writers': 1,
             'runtime-worker-ledger-writers': 2,
+            'runtime-rows-made-by-hand': 0,
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,
@@ -201,6 +202,14 @@ class Counts(unittest.TestCase):
             'fake-agent-reads': 0,
             'structure-exempt-packages': 0,
         })
+
+    def test_counts_a_row_with_a_lifecycle_made_by_hand(self):
+        tree = {'packages/runtime/src/workflow/tasks/tasks.ts': "\n".join([
+                    "yield* sql`INSERT INTO tasks ${sql.insert({ id, state: 'open' })}`",
+                    "yield* sql`INSERT OR IGNORE INTO task_plans (id, state) VALUES (${id}, 'proposed')`",
+                    "yield* sql`INSERT INTO external_links ${sql.insert(link)}`",
+                    "yield* sql`INSERT INTO task_tags ${sql.insert(tag)}`"])}
+        self.assertEqual(Tree({**RUNTIME, **tree}).count()['runtime-rows-made-by-hand'], 2)
 
     def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):
         tree = {'apps/desktop/src/renderer/features/board/BoardView.tsx': "import { useTask } from '../../features/task/useTask'",

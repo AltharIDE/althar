@@ -72,6 +72,10 @@
       "what": "Places in the home's worker ledger (packages/runtime/src/api/workerHome) that write an attempt's or an agent run's state: an UPDATE of diagnostic, project_attempt or agent_worker_run, or of a table given as it is written (`${table}`), that sets state. The one left is the ledger's own writer, ledgerStates.ts (`moving`), which checks each statement's edges against their lifecycle as the ledger opens; there were 6 on 2 Dec (docs/plans/refactor.md, 2.3).",
       "baseline": 1
     },
+    "runtime-rows-made-by-hand": {
+      "what": "Rows of a table with a lifecycle (tasks, runs, attention requests, node attempts, plans, review drafts and issue drafts) made in the runtime by an INSERT written out, not through `make` (packages/runtime/src/store/records/records.ts), which refuses a row made where its lifecycle doesn't start, as `move` refuses an edge it doesn't draw. None since 2 Dec (docs/plans/refactor.md, 2.3).",
+      "baseline": 0
+    },
     "desktop-client-methods": {
       "what": "Methods written by hand in the window's client: the properties of the object `connect` writes (`const written`) in apps/desktop/src/renderer/data/client.ts, one a line as its formatter puts them, comments and strings apart. Every other call of the API the window makes comes from the contract, with nothing written (`Calls`). One written takes its arguments its own way, has another name or does more than pass them on; a call that only passes its payload on, written again, raises it.",
       "baseline": 12
