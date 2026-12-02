@@ -1358,10 +1358,13 @@ export class Busy extends Context.Service<
        * turn delivers what waited. Not where a session is on the thread (its
        * own turn waits in `turns`), or its task is stopped or abandoned; a
        * merged one's lead goes back to work for it (ADR-034). Nor while the
-       * end of a session on the thread is still owed (FollowUps.ts): what
-       * follows from it says whether its turn went with it, before a restart
-       * starts it again. Those threads are read once a look, from what is owed
-       * now (the index of what is claimed), not for each thread that waits.
+       * end of the thread's last session is still owed (FollowUps.ts), where
+       * the thread waited since before it ended: that wait went with it, and
+       * what follows from the end lets it go (`ended`), by the same rule, so
+       * nothing left here waits on a look that might not come. A wait made
+       * after, as for what the person said to a stopped agent, starts. Those
+       * threads are read once a look, from what is owed now (the index of what
+       * is claimed), not for each thread that waits.
        */
       const restored = Effect.gen(function* () {
         const rows = yield* sql<{ threadId: string; taskId: string; kind: string; nodeKey: string | null; since: string }>`
@@ -1371,7 +1374,10 @@ export class Busy extends Context.Service<
             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = h.task_id AND r.state = 'suspended'
               AND r.created_at = (SELECT max(created_at) FROM runs WHERE task_id = h.task_id))
             AND h.id NOT IN (SELECT s.thread_id FROM work_items w JOIN provider_sessions s ON s.id = w.subject_id
-              WHERE w.state = 'claimed' AND w.kind = ${kindOf('SessionEnded')})`
+              JOIN threads t ON t.id = s.thread_id
+              WHERE w.state = 'claimed' AND w.kind = ${kindOf('SessionEnded')} AND s.state <> 'superseded'
+                AND t.waits_for_place <= s.ended_at
+                AND NOT EXISTS (SELECT 1 FROM provider_sessions n WHERE n.thread_id = s.thread_id AND n.started_at > s.started_at))`
         const live = new Set((yield* sessions.onTasks).map((session) => session.threadId))
         return yield* Effect.forEach(
           rows.filter((row) => !live.has(row.threadId)),
