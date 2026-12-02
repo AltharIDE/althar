@@ -22,6 +22,7 @@ import {
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
+  type Launch,
   type ProjectWorker,
   type Service,
   type TaskAction,
@@ -689,7 +690,15 @@ export function TaskView({
   const editor = editors.main
   // A page beside the conversation (ADR-100): the task's run and the thread's links open there, and the conversation comes to the front for it.
   const showTalk = useCallback(() => setFace('talk'), [setFace])
-  const opener = useOpener(taskId ?? null, showTalk)
+  // A run's page beside it says whether its run stopped, and runs it again where it ran.
+  const runProject = model.runProject
+  const runAgain = useCallback((launch: Launch) => void runProject(launch.runnableId ?? null), [runProject])
+  const taskLaunches = model.snapshot?.task.launches
+  const pageRuns = useMemo(
+    () => (taskLaunches === undefined ? undefined : { launches: taskLaunches, again: runAgain }),
+    [taskLaunches, runAgain],
+  )
+  const opener = useOpener(taskId ?? null, showTalk, pageRuns)
   const navigate = useNavigate()
   const comments = useComments(kept)
   useDraftCanvasVersions(kept, comments)
@@ -1260,6 +1269,7 @@ export function TaskView({
     postReview: (draftId, revision) => void model.postReview(draftId, revision),
     stopLaunch: (id) => void model.stopLaunch(id),
     openUrl: (url) => void window.open(url, '_blank'),
+    openRun: opener.run,
     toOutputs: () => setFace('out'),
     askLead: (words) => void model.send(words),
     ...(snapshot.task.changes.length === 0 && snapshot.host?.connected === true ? { openChange: () => void model.openChange() } : {}),

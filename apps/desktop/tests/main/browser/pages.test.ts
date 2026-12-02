@@ -75,16 +75,28 @@ const electron = vi.hoisted(() => {
     }
     setBackgroundColor() {}
   }
-  const sessions = new Map<string, { readonly clearStorageData: ReturnType<typeof vi.fn> }>()
+  const sessions = new Map<
+    string,
+    {
+      readonly clearStorageData: ReturnType<typeof vi.fn>
+      readonly headers: Array<(details: unknown, answer: (said: unknown) => void) => void>
+    }
+  >()
   const fromPartition = (partition: string) => {
     const found = sessions.get(partition)
     if (found !== undefined) return found
+    const headers: Array<(details: unknown, answer: (said: unknown) => void) => void> = []
     const made = {
+      headers,
       setUserAgent: () => {},
       setPermissionRequestHandler: () => {},
       setPermissionCheckHandler: () => {},
       setDevicePermissionHandler: () => {},
-      webRequest: { onErrorOccurred: () => {}, onCompleted: () => {} },
+      webRequest: {
+        onErrorOccurred: () => {},
+        onCompleted: () => {},
+        onBeforeSendHeaders: (listener: (details: unknown, answer: (said: unknown) => void) => void) => void headers.push(listener),
+      },
       on: () => {},
       clearStorageData: vi.fn(async () => {}),
       clearCache: async () => {},
@@ -99,6 +111,7 @@ const electron = vi.hoisted(() => {
 vi.mock('electron', () => electron.module)
 
 const { startPages } = await import('../../../src/main/browser/pages')
+type PagesOptions = Parameters<typeof startPages>[0]
 
 type FakeView = InstanceType<typeof electron.View>
 
@@ -131,7 +144,7 @@ const PLACE = { x: 640, y: 120, width: 640, height: 700 }
 
 let keep: CookieKeep = 'task'
 let partitions = ''
-const started = () => {
+const started = (more: Partial<PagesOptions> = {}) => {
   const options = {
     overlay: () => '',
     keep: () => keep,
@@ -146,7 +159,7 @@ const started = () => {
     windows: () => 1,
     quitting: () => false,
   }
-  return { pages: startPages(options), options }
+  return { pages: startPages({ ...options, ...more }), options }
 }
 
 /** The view an owner's page was last laid out in, by the address it opened at. */
@@ -211,6 +224,46 @@ describe('a page as windows come and go', () => {
     expect(() => pages.show(second.window, owner(1), PLACE)).not.toThrow()
     expect(second.children.size).toBe(1)
     expect(() => pages.close(owner(1))).not.toThrow()
+  })
+})
+
+describe('a run on a worker', () => {
+  const RUN = `proc_${'c'.repeat(32)}`
+  const ADDRESS = `althar-preview://${RUN}.proj_${'b'.repeat(32)}/settings`
+  const TUNNEL = 'http://127.0.0.1:52011'
+  const tunnels = (reach: (address: string) => Promise<string>) => ({
+    is: (address: string) => address.startsWith('althar-preview:'),
+    reach: vi.fn(reach),
+    secretFor: vi.fn((request: { url: string }) => (request.url.startsWith(TUNNEL) ? 'secret' : null)),
+    runOf: (address: string) => (address.startsWith(TUNNEL) ? RUN : null),
+  })
+
+  it('opens beside, at its tunnel’s address, says which run it shows, and adds the tunnel’s secret only to what goes there', async () => {
+    const through = tunnels(async () => `${TUNNEL}/settings`)
+    const { pages } = started({ tunnels: through })
+    const id = owner(900)
+    pages.open(id, ADDRESS)
+    expect(through.reach).toHaveBeenCalledWith(ADDRESS)
+    await vi.waitFor(() => expect(viewAt(`${TUNNEL}/settings`)).toBeDefined())
+    expect(pages.states().find((state) => state.owner === id)).toMatchObject({ address: `${TUNNEL}/settings`, run: RUN })
+    // The page's session adds the secret to a request for the tunnel, and to nothing else.
+    const session = [...electron.sessions.values()].find((one) => one.headers.length > 0)
+    const answers: Array<unknown> = []
+    for (const url of [`${TUNNEL}/app.js`, 'https://example.com/'])
+      session?.headers[0]?.({ url, resourceType: 'script', referrer: '', requestHeaders: { accept: '*/*' } }, (said) => answers.push(said))
+    expect(answers).toEqual([
+      { requestHeaders: { accept: '*/*', 'x-althar-preview-session': 'secret' } },
+      { requestHeaders: { accept: '*/*' } },
+    ])
+  })
+
+  it('says it didn’t answer where its tunnel can’t be made', async () => {
+    const { pages, options } = started({ tunnels: tunnels(async () => Promise.reject(new Error('no home'))) })
+    const id = owner(901)
+    pages.open(id, ADDRESS)
+    await vi.waitFor(() =>
+      expect(options.tell).toHaveBeenCalledWith(expect.objectContaining({ owner: id, line: { kind: 'failed', host: '' } })),
+    )
   })
 })
 

@@ -66,9 +66,11 @@ import {
   WORLD_EVAL,
 } from './drive'
 import type { Found } from './driving'
+import type { WorkerTunnels } from './workerTunnels'
 import { allowed, askedOf, blockedFile, downloadOffered, navigation, popUp, type Verdict } from './guards'
 import type { PageKey, PageLine, PageMove, PagePin, PageState, Pointed } from './page'
 import { cropOf, type Picked, pickedOf, scaled } from './picked'
+import { PREVIEW_HEADER } from './workerPreviewLoopback'
 
 /*
  * The pages beside the conversations (ADR-100), as the main process holds
@@ -131,6 +133,8 @@ export interface PagesOptions {
   readonly quitting: () => boolean
   /** How long things take for an agent driving a page: a test sets its own. */
   readonly pace?: Pace
+  /** The tunnels to runs on workers a page opens through (workerTunnels.ts); without them, a run on a worker doesn't open here. */
+  readonly tunnels?: Pick<WorkerTunnels, 'is' | 'reach' | 'secretFor' | 'runOf'>
 }
 
 interface Page {
@@ -211,6 +215,18 @@ const sessionFor = (
   if (guarded.has(partition)) return made
   guarded.add(partition)
   made.setUserAgent(options.agent)
+  // A page reaches a run on a worker through its tunnel, whose secret goes only with what the page itself asks of it (workerTunnels.ts).
+  const tunnels = options.tunnels
+  if (tunnels !== undefined)
+    made.webRequest.onBeforeSendHeaders((details, answer) => {
+      const secret = tunnels.secretFor({
+        url: details.url,
+        resourceType: details.resourceType,
+        frameUrl: details.frame?.url ?? null,
+        referrer: details.referrer,
+      })
+      answer({ requestHeaders: secret === null ? details.requestHeaders : { ...details.requestHeaders, [PREVIEW_HEADER]: secret } })
+    })
   // What fails to load is the lead's to read (page_logs): a request that ended in an error, or in a status of 400 or more. A load someone cancelled isn't a failure.
   made.webRequest.onErrorOccurred((details) => {
     if (details.error === 'net::ERR_ABORTED') return
@@ -306,9 +322,12 @@ export const startPages = (options: PagesOptions) => {
 
   const stateOf = (page: Page): PageState => {
     const history = page.contents.navigationHistory
+    const address = page.contents.getURL()
+    const run = options.tunnels?.runOf(address) ?? null
     return {
       owner: page.owner.id,
-      address: page.contents.getURL(),
+      address,
+      ...(run === null ? {} : { run }),
       title: page.contents.getTitle(),
       loading: page.contents.isLoading(),
       back: history.canGoBack(),
@@ -1128,10 +1147,12 @@ export const startPages = (options: PagesOptions) => {
   }
 
   const opening = async (owner: Owner, call: Extract<PageCall, { op: 'open' }>, signal: AbortSignal | null): Promise<PageDone> => {
-    const url = call.url
     const present = live(owner.id)
     const held = present === null ? null : heldUp(present, call)
     if (held !== null) return { error: held }
+    // A run on a worker opens through its tunnel, at the tunnel's own address.
+    const url = options.tunnels?.is(call.url) === true ? await options.tunnels.reach(call.url).catch(() => null) : call.url
+    if (url === null) return { error: words.noTunnel }
     const typed = typedAddress(url)
     if (typed === null) return { error: words.notAnAddress }
     const verdict = navigation(typed)
@@ -1711,6 +1732,16 @@ export const startPages = (options: PagesOptions) => {
       const owner = ownerOf(ownerId)
       if (owner === null) return null
       const page = pageOf(owner)
+      // A run on a worker opens through its tunnel, made first where there is none yet: the page shows it loading meanwhile.
+      const tunnels = options.tunnels
+      if (tunnels?.is(address) === true) {
+        page.line = null
+        void tunnels.reach(address).then(
+          (reached) => void page.contents.loadURL(reached).catch(() => undefined),
+          () => said(page, { kind: 'failed', host: '' }),
+        )
+        return stateOf(page)
+      }
       const typed = typedAddress(address)
       if (typed === null) {
         said(page, { kind: 'refused', refusal: 'address' })

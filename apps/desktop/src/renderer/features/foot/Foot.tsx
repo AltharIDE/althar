@@ -285,7 +285,7 @@ function RunActions({
         <IconButton
           icon="external"
           size="small"
-          label={launch.workerId === undefined ? text.open(addressOf(url)) : text.openPreview}
+          label={launch.workerId === undefined || launch.shown !== undefined ? text.open(addressOf(url, launch.shown)) : text.openPreview}
           tooltip="above"
           onClick={() => onOpen(url)}
         />

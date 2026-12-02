@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { BoardTask, ThreadItem } from '@althar/contracts'
+import type { BoardTask, Launch, ThreadItem } from '@althar/contracts'
 
 import { ProjectHeader, type Pane } from '@althar/ui/chrome'
 import { Behind, DictationTray } from '@althar/ui/composer'
@@ -453,7 +453,14 @@ export function ProjectView({
       return true
     })
   })
-  const opener = useOpener(about, showTalkForPage)
+  // A run's page beside the coordinator's conversation says whether its run stopped, and runs it again where it ran.
+  const runProject = model.runProject
+  const runAgain = useCallback((launch: Launch) => void runProject(launch.taskId, launch.runnableId ?? null), [runProject])
+  const pageRuns = useMemo(
+    () => (model.coordinator?.launches === undefined ? undefined : { launches: model.coordinator.launches, again: runAgain }),
+    [model.coordinator?.launches, runAgain],
+  )
+  const opener = useOpener(about, showTalkForPage, pageRuns)
   const { where: pageWhere } = usePage(about, useServices().host.pages)
   const wasBeside = useRef(false)
   useEffect(() => {

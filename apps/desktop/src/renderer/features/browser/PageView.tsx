@@ -13,6 +13,7 @@ import { drop, type GatheredComment, markEarlier, savePageComment, useComments }
 import { usePreferences } from '../../shared/window/usePreferences'
 import { pressDictationShortcut } from '../../shared/dictation/useDictation'
 import { useCovered } from './cover'
+import { usePageOpener } from './opener'
 import { pages, usePage, type Where } from './pages'
 
 /*
@@ -63,6 +64,9 @@ export const text = {
   failed: (host: string) => `${host === '' ? 'The page' : host} didn’t answer.`,
   gone: 'The page stopped.',
   reload: 'Reload',
+  /** A run on a worker the page shows, once it ended or was stopped: where it answered no longer does. */
+  runStopped: (shown: string | null) => (shown === null ? 'This run has stopped.' : `This run has stopped, so ${shown} doesn’t answer.`),
+  runAgain: 'Run again',
   /** Who is acting on the page now, and that the person's own press in it ends that. */
   atWorkTask: 'The lead is at work on this page. A click or key press from you stops the lead.',
   atWorkProject: 'The coordinator is at work on this page. A click or key press from you stops the coordinator.',
@@ -85,6 +89,13 @@ export interface PageViewProps {
   onDock: () => void
 }
 
+/** A page on a run's tunnel as its bar says it: where the run answers on its worker, and the page's path there. */
+const onWorker = (shown: string, address: string) => {
+  const url = URL.parse(address)
+  const path = url === null ? '' : `${url.pathname}${url.search}${url.hash}`
+  return path === '/' ? shown : `${shown}${path}`
+}
+
 const same = (a: Rect | null, b: Rect | null) =>
   a === b || (a !== null && b !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
 
@@ -103,6 +114,9 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
   const navigate = useNavigate()
   const comments = useComments(draft)
   const address = useRef<HTMLInputElement>(null)
+  // A run on a worker it shows: where it answers there, as the bar says it, and whether it stopped.
+  const opener = usePageOpener()
+  const run = state?.run === undefined ? null : (opener.runOf?.(state.run) ?? null)
 
   // Where the page goes: the panel's place, as the window lays it out, sent to main whenever it moves.
   const [place, setPlace] = useState<HTMLDivElement | null>(null)
@@ -293,7 +307,7 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
   const offset = device === null ? { x: 0, y: 0 } : { x: device.x, y: device.y }
   return (
     <PagePanel<Viewport>
-      address={state === null ? '' : shownAddress(state.address)}
+      address={state === null ? '' : run?.shown != null ? onWorker(run.shown, state.address) : shownAddress(state.address)}
       full={state?.address ?? ''}
       loading={state?.loading === true}
       canBack={state?.back === true}
@@ -324,7 +338,16 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
         void browser.close(owner)
       }}
       line={
-        state?.line != null ? (
+        state?.run !== undefined && run?.stopped === true ? (
+          <PageLine
+            icon="stop"
+            {...(opener.again === undefined
+              ? {}
+              : { action: { label: text.runAgain, onAction: () => state.run !== undefined && opener.again?.(state.run) } })}
+          >
+            {text.runStopped(run.shown)}
+          </PageLine>
+        ) : state?.line != null ? (
           <LineOf line={state.line} owner={owner} />
         ) : state?.working === true ? (
           <PageLine icon="agents">{kind === 'task' ? text.atWorkTask : text.atWorkProject}</PageLine>

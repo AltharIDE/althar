@@ -29,6 +29,8 @@ export interface PageState {
   readonly owner: string
   /** What it shows now; empty before anything loaded. */
   readonly address: string
+  /** The run on a worker it shows, by its launch's id, where it shows one through its tunnel: the window says where it answers there. */
+  readonly run?: string
   readonly title: string
   readonly loading: boolean
   readonly back: boolean
