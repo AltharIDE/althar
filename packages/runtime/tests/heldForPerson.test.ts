@@ -240,12 +240,14 @@ describe('What the person said, held as their own next word was on its way', () 
       yield* Deferred.await(prepared)
       yield* say(threadId, 'Keep it small.')
       yield* Deferred.succeed(go, undefined)
-      yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+      // The held turn fails; with the service still out, the person's word may already have gone with it and failed too.
+      yield* until(turns(threadId), (rows) => rows.length >= 2 && rows.every(over))
       service.down = undefined
       yield* sessions.wake(threadId)
-      const taken = yield* until(tookIt(asked.inputId), (rows) => rows.length === 2 && rows.every(over))
-      assert.strictEqual(taken[1]?.origin, 'person')
-      assert.include(taken[1]?.prompt ?? '', 'Keep it small.')
+      const taken = yield* until(tookIt(asked.inputId), (rows) => rows.some((row) => row.state === 'completed'))
+      const sent = taken.find((row) => row.state === 'completed')
+      assert.strictEqual(sent?.origin, 'person')
+      assert.include(sent?.prompt ?? '', 'Keep it small.')
       // Sent as theirs, it is held no more: a usage limit putting it back would leave it to its reset, not to them.
       const [after] = yield* sql<{ heldForPerson: number }>`SELECT held_for_person FROM user_inputs WHERE id = ${asked.inputId}`
       assert.strictEqual(after?.heldForPerson, 0)
