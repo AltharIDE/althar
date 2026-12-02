@@ -601,3 +601,10 @@ export const refusalOf = (error: unknown) => {
   if (error instanceof ConnectorFailed) return `The code host said: ${error.message}`
   return undefined
 }
+
+/** When checks on `sha` were last run again, from its `checks_rerun` observations' payloads: a fresh attempt's clock starts there. */
+export const lastRerunAt = (rows: ReadonlyArray<{ readonly at: string; readonly payload: string }>, sha: string) =>
+  rows.reduce<string | null>((latest, row) => {
+    const said = JSON.parse(row.payload) as { readonly sha?: unknown }
+    return said.sha === sha && (latest === null || row.at > latest) ? row.at : latest
+  }, null)
