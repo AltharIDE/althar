@@ -521,8 +521,9 @@ Its first slices start beside Phase 1.
   million changes, and the feed is never trimmed. So nothing at a launch reads
   the feed's history: 0112 says where the ledger began (`change_log_history`),
   a loop started by name (`Feed.history`) fills the changes before it a batch
-  of 2,000 at a time, newest first, about 7 ms of the writer's time a batch
-  (8 s in all, under two minutes, for two million), and the card watcher and
+  of 500 at a time, newest first, so each holds the writer a few milliseconds
+  (2,000 took 13 to 25 ms on a loaded computer; about 8 s of the writer's time
+  in all for two million changes, over some minutes), and the card watcher and
   the feed's read work out a change with nothing kept yet as they did
   (`taskOfChange`, `threadOfChange`); adding a change costs SQLite about 8 µs
   more.

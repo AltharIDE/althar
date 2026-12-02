@@ -12,8 +12,11 @@ import { Background } from './Background'
  * after, its first round finds none.
  */
 
-/** The changes a round fills: a few tens of milliseconds of the writer's time on a large store. */
-const BATCH = 2000
+/**
+ * The changes a round fills. Each round holds the writer, on the runtime's thread, for as long as it takes: 2,000 took
+ * 13 to 25 ms on a loaded computer, a pause a press could meet, so 500 keep each to a few milliseconds.
+ */
+const BATCH = 500
 
 export const fillFeedHistory = Layer.effectDiscard(
   Effect.gen(function* () {
