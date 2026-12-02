@@ -243,7 +243,10 @@ describe('What the person said, held as their own next word was on its way', () 
       // The held turn fails; with the service still out, the person's word may already have gone with it and failed too.
       yield* until(turns(threadId), (rows) => rows.length >= 2 && rows.every(over))
       service.down = undefined
-      yield* sessions.wake(threadId)
+      // Where the person's word went with the held one and failed too, both wait for them now: their own Try again sends them.
+      const before = yield* tookIt(asked.inputId)
+      if (before.some((row) => row.prompt.includes('Keep it small.'))) assert.isTrue(yield* sessions.tryAgain(threadId, true))
+      else yield* sessions.wake(threadId)
       const taken = yield* until(tookIt(asked.inputId), (rows) => rows.some((row) => row.state === 'completed'))
       const sent = taken.find((row) => row.state === 'completed')
       assert.strictEqual(sent?.origin, 'person')
