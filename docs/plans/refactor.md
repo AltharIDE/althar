@@ -1129,8 +1129,13 @@ work in flight follows, rather than a refactor under it.
   hears on Live. Left from it: what reads Live as what happens now, which
   stays, and the forks not started by name, whose waits `settle` doesn't
   see.
-- **Next:** the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
-  first slice, 2.3, and 2.2's second to fourth slices: a session's end, a
-  call set aside, the person's words and the turn they start on FollowUps,
-  done work swept, and every loop's wake settled for; and 2.4's second: the
-  feed's task and thread, a link's state and a step's in columns (above).
+- **Where it ends, 2 Dec 2026.** The seventeenth pull request rounds the
+  refactor off. Every item above has landed or has its slices, and every
+  package is in folders by area (ADR-108). What the refactor took apart is
+  held by lint (`althar/calls-in-areas`, `althar/layers`, `althar/structure`,
+  `althar/file-names`, `althar/no-host-names`, `althar/no-agent-ids`,
+  `althar/press-at-once`, `althar/off-the-thread`) and by the measures, which
+  only fall. What each item leaves, above, is no longer a round of its own:
+  the rest of 1.5, of 2.2, 2.4 and 3.6, and the phone's side once its pin
+  moves, are done as the work that touches them comes, to the same rules
+  (AGENTS.md).
