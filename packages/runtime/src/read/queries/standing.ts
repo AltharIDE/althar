@@ -207,23 +207,34 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
     Effect.gen(function* () {
       if (head === null) return false
       const sql = yield* SqlClient.SqlClient
-      const [row] = yield* sql<{ since: string | null; stuck: number }>`
+      const [row] = yield* sql<{ since: string | null }>`
         SELECT
           (SELECT min(o.observed_at) FROM observations o JOIN external_links l ON l.id = o.subject_id
             WHERE o.subject_type = 'external_link' AND l.task_id = ${taskId} AND l.kind = 'change' AND o.kind = 'checks_running'
-            AND json_extract(o.payload, '$.id') = ${`running:${head}`}) AS since,
-          EXISTS (SELECT 1 FROM observations o JOIN external_links l ON l.id = o.subject_id
-            WHERE o.subject_type = 'external_link' AND l.task_id = ${taskId} AND l.kind = 'change'
-            AND json_extract(o.payload, '$.id') IN (${`stuck:${head}`}, ${`unreadable:${head}`})
-            AND o.kind IN ('checks_stuck', 'checks_unreadable')) AS stuck`
-      if (row === undefined) return false
-      if (row.stuck === 1) return true
-      if (row.since === null) return false
-      // Run again since, its clock starts with that attempt, as the runtime's does (`stuckOn`).
-      const reruns = yield* sql<{ at: string; payload: string }>`
-        SELECT o.observed_at AS at, o.payload FROM observations o JOIN external_links l ON l.id = o.subject_id
-          WHERE o.subject_type = 'external_link' AND l.task_id = ${taskId} AND l.kind = 'change' AND o.kind = 'checks_rerun'`
-      const rerunAt = lastRerunAt(reruns, head)
+            AND json_extract(o.payload, '$.id') = ${`running:${head}`}) AS since`
+      // What gave up on them, and when checks were run again: payloads read here, as no column keeps their ids.
+      const said = yield* sql<{ kind: string; at: string; payload: string }>`
+        SELECT o.kind, o.observed_at AS at, o.payload FROM observations o JOIN external_links l ON l.id = o.subject_id
+          WHERE o.subject_type = 'external_link' AND l.task_id = ${taskId} AND l.kind = 'change'
+            AND o.kind IN ('checks_stuck', 'checks_unreadable', 'checks_rerun')`
+      const idOf = (payload: string) => (JSON.parse(payload) as { readonly id?: unknown }).id
+      // Run again since, its clock starts with that attempt, and an earlier attempt given up on as stuck is behind it, as the
+      // runtime's (`stuckOn`).
+      const rerunAt = lastRerunAt(
+        said.filter((one) => one.kind === 'checks_rerun'),
+        head,
+      )
+      const gaveUp = said.some((one) => {
+        const id = idOf(one.payload)
+        return one.kind === 'checks_unreadable'
+          ? id === `unreadable:${head}`
+          : one.kind === 'checks_stuck' &&
+              typeof id === 'string' &&
+              id.startsWith(`stuck:${head}`) &&
+              (rerunAt === null || one.at > rerunAt)
+      })
+      if (gaveUp) return true
+      if (row === undefined || row.since === null) return false
       const since = rerunAt !== null && rerunAt > row.since ? rerunAt : row.since
       const limit = Duration.toMillis(config.checksStuck ?? STUCK_AFTER)
       return (yield* nowFor(since, limit)) - Date.parse(since) >= limit

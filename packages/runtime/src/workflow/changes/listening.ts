@@ -81,11 +81,13 @@ import { summarize } from '../../store/words/words'
 /**
  * The failed checks among `counted` that ended before a check they may wait on recovered: one seen failed or cancelled on the
  * same head (`troubled`) that has passed since, its run ending after theirs. A gate that waits on other checks (a merge queue's,
- * say) fails with them, and doesn't run again by itself once they pass on a rerun, the lead's, Althar's or anyone's. Only where
- * the host says when each ended; a check that only passed late, never seen in trouble, isn't one it waited on.
+ * say) fails with them, and doesn't run again by itself once they pass on a rerun, the lead's, Althar's or anyone's. Which checks
+ * a gate waits on no host says, so only once they are all that is left: every other check on the head passed, or was skipped,
+ * none failing, cancelled or still running, which a gate run again then would fail on anew. Only where the host says when each
+ * ended; a check that only passed late, never seen in trouble, isn't one it waited on.
  */
-export const afterOthers = (counted: ReadonlyArray<Check>, all: ReadonlyArray<Check>, troubled: ReadonlySet<string>) =>
-  counted.filter((check) => {
+export const afterOthers = (counted: ReadonlyArray<Check>, all: ReadonlyArray<Check>, troubled: ReadonlySet<string>) => {
+  const behind = counted.filter((check) => {
     if (check.state !== 'failed' || check.completedAt == null) return false
     const ended = Date.parse(check.completedAt)
     return all.some(
@@ -97,6 +99,11 @@ export const afterOthers = (counted: ReadonlyArray<Check>, all: ReadonlyArray<Ch
         Date.parse(other.completedAt) > ended,
     )
   })
+  const settled = all.every(
+    (other) => behind.includes(other) || other.state === 'passed' || other.state === 'skipped' || other.state === 'neutral',
+  )
+  return settled ? behind : []
+}
 
 /** How many reads a merge-queue send-back waits for its host to confirm the queue's build before it is told without. */
 export const QUEUE_WAITS = 5
@@ -585,15 +592,17 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             // failure is theirs. From the push: a stop before Althar first looks at the commit's checks is after the commit all the same.
             const since =
               latest === null ? null : (said.find((one) => one.kind !== 'taken' && one.sha === latest)?.at ?? first.get(latest) ?? null)
-            const takenSince =
-              since === null ? undefined : said.findLast((one) => one.kind === 'taken' && one.how !== 'pushed' && one.at >= since)
-            const stopped = takenSince !== undefined
             // Run again by Althar after the checks they waited on passed (`afterOthers`), its head's checks are back in its hands: a
-            // hand-off before that was of the failure it ran again.
+            // hand-off before that, or giving them up as stuck, was of the attempt it ran again.
             const back =
               head === null
                 ? undefined
                 : said.findLast((one) => one.kind === 'checks_rerun' && one.ref?.startsWith(`rerun:${head}:after:`) === true)
+            // Taken from Althar's hands: by the person, or by Althar giving its head's checks up as stuck before it ran them again.
+            const takes = (one: (typeof said)[number]) =>
+              one.kind === 'taken' && one.how !== 'pushed' && !(one.how === 'stuck' && back !== undefined && one.at <= back.at)
+            const takenSince = since === null ? undefined : said.findLast((one) => takes(one) && one.at >= since)
+            const stopped = takenSince !== undefined
             const handedOf = (sha: string | null) =>
               said.findLast(
                 (one) => one.kind === 'checks_handed' && one.sha === sha && (sha !== head || back === undefined || one.at > back.at),
@@ -625,16 +634,20 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             // Whether checks that fail on its head now go to its lead once they end: tries left, not brought to the person, nor
             // taken from Althar's hands since that commit was first seen.
             const headAt = head === null ? undefined : said.find((one) => one.kind !== 'taken' && one.sha === head)?.at
-            const takenOnHead = headAt !== undefined && said.some((one) => one.kind === 'taken' && one.how !== 'pushed' && one.at >= headAt)
+            const takenOnHead = headAt !== undefined && said.some((one) => takes(one) && one.at >= headAt)
             const goes = head !== null && !given && handed === undefined && !takenOnHead
             // Althar gave up on its head's checks, as running too long or unreadable, and they were in its hands then: theirs, and
             // the card says why, failed or not, unless they passed since.
+            // Stuck only as its latest attempt was: one run again since is a fresh attempt, timed afresh (`stuckOn`).
+            const rerunOnHead = said.findLast((one) => one.kind === 'checks_rerun' && one.sha === head)?.at
             const gaveUp =
               head === null || outcome === 'passed'
                 ? undefined
                 : said.findLast(
                     (one) =>
-                      (one.kind === 'checks_stuck' && one.ref === `stuck:${head}`) ||
+                      (one.kind === 'checks_stuck' &&
+                        one.ref?.startsWith(`stuck:${head}`) === true &&
+                        (rerunOnHead === undefined || one.at > rerunOnHead)) ||
                       (one.kind === 'checks_unreadable' && one.ref === `unreadable:${head}`),
                   )
             const gaveUpHow =
@@ -821,7 +834,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // The checks on a lead's fix too, after the person has looked (ADR-070).
         const fixing = yield* fixingOn(link)
         if ((hands === null || hands.given) && fixing?.running !== true) return
-        if (!(yield* heard(link, 'checks_stuck', `stuck:${sha}`, { sha }))) return
+        // Each attempt is given up on once: one run again since is its own (`stuck:<sha>:<when it ran again>`).
+        if (!(yield* heard(link, 'checks_stuck', from === since.at ? `stuck:${sha}` : `stuck:${sha}:${from}`, { sha }))) return
         yield* dependencies.taken(link.taskId, 'stuck')
         yield* sayOn(link, `The checks on ${name} are still running after ${spanOf(ran)}.`)
       })
