@@ -2,10 +2,10 @@ import { defineRule } from 'vite-plus/lint/plugins'
 
 /*
  * A call to the API is made in its area (AGENTS.md, "Where a change goes"): its schemas and RPC in the contract's
- * `packages/contracts/src/api/<area>.ts`, its handler in the runtime's `packages/runtime/src/api/<area>.ts`. Each
- * package's `Api.ts` only puts the areas together, the contract's merging their groups and the runtime's spreading
- * their handlers, so a new call changes its area alone and two in flight don't meet in one file. This rule, set on the
- * two `Api.ts`, refuses a call defined there, and a handler written there instead of spread from its area.
+ * `packages/contracts/src/api/<area>.ts`, its handler in the runtime's `packages/runtime/src/api/<area>.ts`. The
+ * contract's `protocol/api.ts` and the runtime's `Api.ts` only put the areas together, the one merging their groups and
+ * the other spreading their handlers, so a new call changes its area alone and two in flight don't meet in one file.
+ * This rule, set on the two, refuses a call defined there, and a handler written there instead of spread from its area.
  */
 
 /** The ways the contract makes an RPC or a group of them: Effect's, and its own `call` and `command`. */
@@ -32,7 +32,7 @@ export const callsInAreas = defineRule({
     type: 'problem',
     messages: {
       defined:
-        "A call is made in its area's module, packages/contracts/src/api/<area>.ts, with its schemas: Api.ts only merges the areas' groups.",
+        "A call is made in its area's module, packages/contracts/src/api/<area>.ts, with its schemas: protocol/api.ts only merges the areas' groups.",
       handled:
         "A call's handler goes in its area's module, packages/runtime/src/api/<area>.ts, on the kit's helpers: Api.ts only spreads the areas' handlers.",
     },

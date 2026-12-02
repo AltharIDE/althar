@@ -1,12 +1,12 @@
 import { Schema } from 'effect'
-import { AutomationCard, FromAutomation } from '../automations'
-import { CanvasKind } from '../canvases'
-import { HeardCode } from '../errorCodes'
-import { MESSAGE_FILES } from '../files'
-import { SentLineComment } from '../lineComments'
-import { KnownArray, OpenLiterals } from '../open'
-import { MESSAGE_IMAGES } from '../pictures'
-import { SettingChangeCard } from '../settings'
+import { AutomationCard, FromAutomation } from '../automations/automations'
+import { CanvasKind } from '../canvases/canvases'
+import { HeardCode } from '../versions/errorCodes'
+import { MESSAGE_FILES } from '../messages/files'
+import { SentLineComment } from '../messages/lineComments'
+import { KnownArray, OpenLiterals } from '../versions/open'
+import { MESSAGE_IMAGES } from '../pictures/pictures'
+import { SettingChangeCard } from '../settings/settings'
 
 /* What the calls of more than one area use (src/api/<area>.ts has each area's own). */
 

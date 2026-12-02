@@ -101,11 +101,11 @@ export default defineConfig({
         rules: { 'althar/layers': 'error' },
       },
       /*
-       * A call is made in its area, and each package's Api.ts only puts the areas together (lint/areas.js; AGENTS.md,
-       * "Where a change goes").
+       * A call is made in its area, and the contract's protocol/api.ts and the runtime's Api.ts only put the areas
+       * together (lint/areas.js; AGENTS.md, "Where a change goes").
        */
       {
-        files: ['packages/contracts/src/Api.ts', 'packages/runtime/src/Api.ts'],
+        files: ['packages/contracts/src/protocol/api.ts', 'packages/runtime/src/Api.ts'],
         rules: { 'althar/calls-in-areas': 'error' },
       },
       /* Each call says its rules as it is made, never annotated on after (lint/areas.js; packages/contracts/src/api/rpc.ts). */
@@ -126,7 +126,13 @@ export default defineConfig({
       },
       /* But the tests of real agents and real accounts, run by hand with configs of their own, a benchmark run by hand, and @althar/testing's own, which test the budget. */
       {
-        files: ['**/tests/agents/**', '**/tests/real/**', '**/openBenchMerged.test.ts', 'packages/testing/**'],
+        files: [
+          'packages/runtime/tests/agents/**',
+          'packages/provider-adapters/tests/agents/**',
+          '**/tests/real/**',
+          '**/openBenchMerged.test.ts',
+          'packages/testing/**',
+        ],
         rules: { 'althar/test-time': 'off' },
       },
       /* An end-to-end spec takes the budget's times, never sleeps, and presses each system's own keys (lint/budget.js, lint/keys.js). */

@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { AutomationDefinition, AutomationSnapshot, AutomationsSnapshot } from '../automations'
+import { AutomationDefinition, AutomationSnapshot, AutomationsSnapshot } from '../automations/automations'
 import { call, ClientAuthority, command } from './rpc'
 
 /**

@@ -17,7 +17,7 @@ Six causes explain most of the pain. Each is measured below, and each measure
 is a baseline that may only fall (`.github/measures.json`).
 
 1. **Every feature goes through the same few files.** The contract
-   (`packages/contracts/src/Api.ts`, 6,901 lines) is in 27% of all commits, and
+   (`packages/contracts/src/protocol/api.ts`, 6,901 lines) is in 27% of all commits, and
    the runtime's `Api.ts` and `Queries.ts` sit beside it. One new call needed
    seven edits across the seam, five of them mechanical: a stub line in two
    test files, a `vi.fn` in the desktop's fake client, a copied member in the

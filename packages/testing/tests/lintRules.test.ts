@@ -470,7 +470,7 @@ check(ts, 'no-future-dates', noFutureDates, {
 
 check(ts, 'calls-in-areas', callsInAreas, {
   valid: [
-    // The contract's Api.ts merges the areas' groups, and the runtime's spreads their handlers.
+    // The contract's protocol/api.ts merges the areas' groups, and the runtime's spreads their handlers.
     `export const Api = HomeApi.merge(DevicesApi, ThreadsApi)`,
     `const handlers = { ...areas.home, ...areas.threads } satisfies ApiHandlers`,
     `function* compose(kit) { return { home: yield* homeHandlers(kit), threads: yield* threadsHandlers(kit) } }`,

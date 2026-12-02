@@ -11,7 +11,7 @@ import * as contracts from '../src/index'
  * schema's JSON form). A schema the package exports is a definition under its
  * name, the first by name where it has several, so a change to it shows once.
  *
- * `bun run snapshot` writes it, and tests/apiSchema.test.ts fails while the
+ * `bun run snapshot` writes it, and tests/protocol/apiSchema.test.ts fails while the
  * file differs from it: a change to the file is a change to the wire, which
  * review approves.
  */
