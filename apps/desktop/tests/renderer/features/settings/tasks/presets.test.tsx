@@ -178,13 +178,13 @@ describe('presets in Settings', () => {
     expect(screen.getByText('Quick change')).toBeTruthy()
   })
 
-  it('on another computer’s home, resets a tuned preset there and leaves removing one of the person’s own to them', async () => {
+  it('on another computer’s home, resets a tuned preset there and removes one of the person’s own, as on this one', async () => {
     const tuned = { ...builtIn, tuned: true }
     const { client } = fakeClient({ connection: remoteConnection(), listPresets: vi.fn(async () => [tuned, own]) })
     withServices(<PresetsSection />, client)
     expect(await screen.findByRole('button', { name: 'Reset' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy()
   })
 
   it('opens a tuned one with its own lead, and sets a reviewer where one was picked for each task', async () => {

@@ -93,7 +93,7 @@ it('fails closed for a changed home, actor, device, authority, API or checked po
 })
 
 it('on a home of an older release, refuses a call it doesn’t have before it goes, and makes the ones it has', async () => {
-  const has = [...Api.requests.keys()].filter((tag) => tag !== 'GetMachine' && tag !== 'GetAgentCatalog')
+  const has = [...Api.requests.keys()].filter((tag) => tag !== 'GetMachine' && tag !== 'GetStorageSize')
   const at = await server({ ...info, calls: ['GetHome', 'GetMachine'], has })
   const client = await connect(at.port, identity)
   try {
@@ -106,12 +106,15 @@ it('on a home of an older release, refuses a call it doesn’t have before it go
     })
     expect(await client.getHome()).toEqual(homeSnapshot())
     expect(at.called.mock.calls).toEqual([['GetConnectionInfo'], ['GetHome']])
-    // One it has and doesn't take from this window is refused as before, as the home's to keep.
-    expect(homeLacksCall(client, 'Answer')).toBe(false)
-    await expect(client.getPlaces()).rejects.toMatchObject({ reason: 'HomeKeeps' })
-    // And so is one it lacks that no window on another computer may make: updating the home wouldn't give it.
-    expect(homeLacksCall(client, 'GetAgentCatalog')).toBe(false)
-    await expect(client.getAgentCatalog({})).rejects.toMatchObject({ reason: 'HomeKeeps' })
+    // So is one it has, of a release from before a window on another computer could make it, that it doesn't list for it.
+    expect(homeLacksCall(client, 'GetPlaces')).toBe(true)
+    await expect(client.getPlaces()).rejects.toMatchObject({ reason: 'HomeLacks', detail: 'GetPlaces' })
+    // One it has that no window on another computer may make is refused as before, as the home's to keep.
+    expect(homeLacksCall(client, 'ListEditors')).toBe(false)
+    await expect(client.listEditors()).rejects.toMatchObject({ reason: 'HomeKeeps' })
+    // And so is one it lacks that no such window may make: updating the home wouldn't give it.
+    expect(homeLacksCall(client, 'GetStorageSize')).toBe(false)
+    await expect(client.getStorageSize('logs', false)).rejects.toMatchObject({ reason: 'HomeKeeps' })
   } finally {
     await client.close()
   }
