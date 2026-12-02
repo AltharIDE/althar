@@ -4,7 +4,8 @@ import { app, clipboard, nativeImage, shell } from 'electron'
 
 // Where each editor is, from the runtime's list of them, so its icon can be drawn here.
 import { bundleOf } from '../runtime/editors'
-import { type AppIcon, DEFAULT_APP_ICON, isAppIcon, readAppIcon, writeAppIcon } from './appIcon'
+import { readAppIcon, writeAppIcon } from './appIcon'
+import { type AppIcon, DEFAULT_APP_ICON, endOf, isAppIcon, isOffered } from './appIcons'
 import { tokenIn } from './clipboard'
 import { answer, answerLocal } from './ipc'
 import { alertSounds, playSound } from './sounds'
@@ -36,12 +37,46 @@ export const answerSystem = ({ here, profile, onThisComputer }: SystemOptions) =
     const picture = nativeImage.createFromPath(join(here, '../../resources/icons', `${icon}.png`))
     if (picture.isEmpty()) throw new Error(`Althar has no picture for the icon ${icon}.`)
     app.dock?.setIcon(picture)
+    shown += 1
+    untilItEnds(icon)
+  }
+  /** The icon shown, then where its picture is gone the default's, and where that is too, the app's own. */
+  const showOrDefault = (icon: AppIcon) => {
+    for (const one of [icon, DEFAULT_APP_ICON]) {
+      try {
+        return showIcon(one)
+      } catch {
+        // The next one.
+      }
+    }
+  }
+  // How many icons have gone on the Dock, so a read that a choice overtook doesn't put back what it read.
+  let shown = 0
+
+  // A season's icon on the Dock gives way to Cobalt the moment its season ends, while Althar runs through it. A timer
+  // waits no more than about 24 days at once, so a longer wait is taken in turns. It goes by the icon on the Dock, the
+  // one it was set for (a new one clears it), and reads nothing.
+  let seasonEnds: ReturnType<typeof setTimeout> | undefined
+  const untilItEnds = (icon: AppIcon) => {
+    clearTimeout(seasonEnds)
+    const ends = endOf(icon)
+    if (ends === undefined) return
+    const wait = Math.max(0, Math.min(ends.getTime() - Date.now(), 2 ** 31 - 1))
+    seasonEnds = setTimeout(() => (isOffered(icon) ? untilItEnds(icon) : showOrDefault(DEFAULT_APP_ICON)), wait)
+    seasonEnds.unref?.()
+  }
+
+  /** The chosen icon on the Dock at start, unless a choice went on it while the choice kept was read. */
+  const showChosenIcon = async () => {
+    const before = shown
+    const chosen = await readAppIcon(profile())
+    if (shown === before) showOrDefault(chosen)
   }
 
   // The icon the person chose, or null where there is no Dock to show one; and a new one, shown on the Dock, then kept. Anything else fails, and the window says so.
   answer('althar:app-icon', () => (app.dock === undefined ? null : readAppIcon(profile())))
   answer('althar:set-app-icon', async (_event, icon: unknown) => {
-    if (!isAppIcon(icon)) throw new Error(`Althar has no icon ${String(icon)}.`)
+    if (!isAppIcon(icon) || !isOffered(icon)) throw new Error(`Althar has no icon ${String(icon)}.`)
     showIcon(icon)
     await writeAppIcon(profile(), icon)
   })
@@ -65,16 +100,7 @@ export const answerSystem = ({ here, profile, onThisComputer }: SystemOptions) =
   answerLocal(onThisComputer, 'althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
 
   return {
-    /** The chosen icon on the Dock at start; where its picture is gone, the default's; where that is too, the app's own. */
-    showChosenIcon: async () => {
-      const chosen = await readAppIcon(profile())
-      for (const icon of [chosen, DEFAULT_APP_ICON]) {
-        try {
-          return showIcon(icon)
-        } catch {
-          // The next one.
-        }
-      }
-    },
+    /** The chosen icon on the Dock at start, and Cobalt once a season's chosen icon is over. */
+    showChosenIcon,
   }
 }

@@ -2179,7 +2179,17 @@ describe('how Althar looks, on the Settings tab', () => {
     expect(within(places).getByRole<HTMLInputElement>('radio', { name: /In the menu bar/ }).checked).toBe(true)
   })
 
+  // The day Settings is opened on: Christmas's icons are offered until 15 January 2027, where the person is.
+  const on = (day: Date) => {
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
+    vi.setSystemTime(day)
+    onTestFinished(() => void vi.useRealTimers())
+  }
+  const AFTER_CHRISTMAS = new Date(2027, 0, 15)
+  const BEFORE_CHRISTMAS_ENDS = new Date(2027, 0, 14, 23, 59)
+
   it('shows the icon the app has, and gives it another', async () => {
+    on(new Date(2026, 4, 1))
     const host = fakeHost({ appIcon: vi.fn(async () => 'paper') })
     withServices(<Settings at="appearance" />, fakeClient().client, host)
     const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
@@ -2187,7 +2197,20 @@ describe('how Althar looks, on the Settings tab', () => {
       within(icons)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Cobalt', 'Lapis', 'Paper', 'Ink', 'Keystone', 'Monolith'])
+    ).toEqual([
+      'Cobalt',
+      'Lapis',
+      'Paper',
+      'Ink',
+      'Keystone',
+      'Monolith',
+      'First snow',
+      'Silent night',
+      'Jumper',
+      'Fireside',
+      'Gingerbread',
+      'Cocoa',
+    ])
     expect(within(icons).getByRole('radio', { name: 'Paper' }).getAttribute('aria-checked')).toBe('true')
     await userEvent.click(within(icons).getByRole('radio', { name: 'Ink' }))
     expect(host.setAppIcon).toHaveBeenCalledWith('ink')
@@ -2251,6 +2274,47 @@ describe('how Althar looks, on the Settings tab', () => {
     await act(async () => answer(2).reject(new Error('no picture')))
     expect(checked()).toBe('Paper')
     expect(await alert()).toBe('That icon couldn’t be kept. Try again.')
+  })
+
+  it('offers Christmas’s six until the end of 14 January 2027, and gives one', async () => {
+    on(BEFORE_CHRISTMAS_ENDS)
+    const host = fakeHost({ appIcon: vi.fn(async () => 'silent-night') })
+    withServices(<Settings at="appearance" />, fakeClient().client, host)
+    const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
+    expect(within(icons).getByRole('radio', { name: 'Silent night' }).getAttribute('aria-checked')).toBe('true')
+    await userEvent.click(within(icons).getByRole('radio', { name: 'Fireside' }))
+    expect(host.setAppIcon).toHaveBeenCalledWith('fireside')
+    expect(within(icons).getByRole('radio', { name: 'Fireside' }).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('offers none of Christmas’s icons from 15 January 2027, and shows Cobalt for one still kept', async () => {
+    on(AFTER_CHRISTMAS)
+    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'cocoa') }))
+    const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
+    expect(
+      within(icons)
+        .getAllByRole('radio')
+        .map((radio) => radio.textContent),
+    ).toEqual(['Cobalt', 'Lapis', 'Paper', 'Ink', 'Keystone', 'Monolith'])
+    expect(within(icons).getByRole('radio', { name: 'Cobalt' }).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('takes Christmas’s icons away at midnight on 14 January 2027 while Settings stays open, showing Cobalt for one chosen', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    vi.setSystemTime(BEFORE_CHRISTMAS_ENDS)
+    onTestFinished(() => void vi.useRealTimers())
+    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'cocoa') }))
+    const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
+    await waitFor(() => expect(within(icons).getByRole('radio', { name: 'Cocoa' }).getAttribute('aria-checked')).toBe('true'))
+
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))
+    const after = screen.getByRole('radiogroup', { name: 'App icon' })
+    expect(
+      within(after)
+        .getAllByRole('radio')
+        .map((radio) => radio.textContent),
+    ).toEqual(['Cobalt', 'Lapis', 'Paper', 'Ink', 'Keystone', 'Monolith'])
+    expect(within(after).getByRole('radio', { name: 'Cobalt' }).getAttribute('aria-checked')).toBe('true')
   })
 
   it('offers no icon where there is no Dock to show one', async () => {

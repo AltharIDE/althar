@@ -47,7 +47,6 @@ import { canCall } from '../../data/client'
 import { type StoragePlace, useServices } from '../../data/services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/agents'
 import { systemAccentState } from '../../shared/accent'
-import { appIcons } from '../../shared/appIcons'
 import { useAppVersion } from '../../shared/appVersion'
 import { LAST_WITHOUT_HOME_SETTINGS } from '../../../homes'
 import { behindText, HomeBehind } from '../homes/HomeBehind'
@@ -729,7 +728,8 @@ function NotificationsSection() {
 /** Where Althar shows while the person is in another app, as the screen would look; and the app's icon, in a Dock, where there is one. */
 function AppearanceSection({ appIcon, edge }: Looks) {
   const glance = shownGlance(useEdgeGlance())
-  const icon = appIcons.find((one) => one.value === appIcon.icon)
+  const offered = appIcon.offered
+  const icon = offered.find((one) => one.value === appIcon.icon)
   const { spot } = edge
   const words = spot === null ? null : edgeWords(spot)
   const { preferences, set, failed } = usePreferences()
@@ -822,7 +822,7 @@ function AppearanceSection({ appIcon, edge }: Looks) {
                 <Choices
                   label={text.icon}
                   layout="tiles"
-                  options={appIcons.map((one) => ({ value: one.value, title: one.title, picture: <img src={one.picture} alt="" /> }))}
+                  options={offered.map((one) => ({ value: one.value, title: one.title, picture: <img src={one.picture} alt="" /> }))}
                   value={appIcon.icon}
                   onChange={appIcon.choose}
                 />
