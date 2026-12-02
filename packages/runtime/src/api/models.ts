@@ -110,6 +110,7 @@ export const modelsHandlers = ({
       GetModels: () => api(models.catalog),
       SetDefaultEffort: ({ agentId, model, effort }) => api(models.setDefaultEffort({ agentId, model, effort })),
       SetModelBlocked: ({ agentId, model, blocked }) => api(models.setModelBlocked({ agentId, model, blocked })),
+      SetAgentOff: ({ agentId, off }) => api(models.setAgentOff({ agentId, off })),
       KeepTheModel: ({ itemId }) => api(fastLane.keepTheModel(itemId)),
       UndoTheModelMove: ({ itemId }) => api(fastLane.undoTheModelMove(itemId)),
       GetModelRooms: ({ projectId }) =>

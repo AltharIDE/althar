@@ -137,6 +137,7 @@ import {
 } from '../store/threads/drafts'
 import { stepOf, StepPick } from '../workflow/plans/stepPick'
 import { describeModels, usableModels } from '../agents/models/usableModels'
+import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
 
 /**
@@ -3295,7 +3296,7 @@ export class Coordinator extends Context.Service<
             Effect.gen(function* () {
               const all = yield* presetsIn(access.projectId)
               // Its lead as list_models names it, not by the id a preset was written with.
-              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])))
+              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
               return all
                 .map(
                   (one) =>
@@ -3338,7 +3339,7 @@ export class Coordinator extends Context.Service<
                 return yield* new ToolRefused({
                   message: `“${asked.preset}” isn’t a built-in preset: Chat, Change, Small change, Review a PR or Prototype. The person changes their own in Settings.`,
                 })
-              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])))
+              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
               if (asked.reset === true) {
                 const back = yield* resetPreset(now.id)
                 return `${back.name} is back to the built-in: ${describePreset(back.parts, models)}.`

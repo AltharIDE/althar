@@ -3,7 +3,7 @@ import { Clock, Effect, Schema } from 'effect'
 
 import { Agents } from '../../store/instance/config'
 import { Models } from '../../agents/models/models'
-import { blockedModelsOf } from '../../agents/models/preferences'
+import { blockedModelsOf, isAgentOff } from '../../agents/models/preferences'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { describeModels, type Route, routeTo, usableModels } from '../../agents/models/usableModels'
 
@@ -76,6 +76,17 @@ export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: stri
         ...(effort === null ? {} : { effort }),
       }))
     const agentId = pick.agent === undefined ? undefined : yield* agentIdOf(pick.agent)
+    // An agent the person turned off takes no step, on any model: the model named goes another way, where one has it and
+    // the agent isn't the one asked for (a step handed on); else it is refused, with what can be used.
+    if (agentId !== undefined && (yield* isAgentOff(agentId))) {
+      const usable = yield* usableModels(projectId)
+      const elsewhere = pick.model === undefined || keepAgent ? null : routeTo(usable, pick.model)
+      if (elsewhere !== null && pick.model !== undefined) return yield* on(elsewhere, pick.model)
+      const name = agents.list.find((one) => one.definition.id === agentId)?.definition.name ?? agentId
+      return yield* new ToolRefused({
+        message: `The person turned ${name} off: no work goes to it. ${describeModels(usable, yield* Clock.currentTimeMillis, use)}`,
+      })
+    }
     if (pick.model !== undefined) {
       const route = routeTo(yield* usableModels(projectId), pick.model, agentId)
       // On the agent named, the model must go that way: another agent's route to it is not the one asked for.

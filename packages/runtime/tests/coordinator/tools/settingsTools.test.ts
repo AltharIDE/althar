@@ -773,6 +773,21 @@ describe('each section of the settings, as agents change it', () => {
       })
       assert.include(back, 'Changed Agents: Turned on gpt-6.1-luna in Fake codex.')
       assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/agents' }), '"codex":[]')
+      // An agent as a whole, off and on again, as the switch on its tab does; one Althar doesn't have changes nothing.
+      assert.include(
+        yield* callTool(coordinator, 'change_settings', { section: 'althar/agents', change: { agentsOff: ['opencode'] } }),
+        'Changed Agents: Turned Fake opencode off.',
+      )
+      assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/agents' }), '(Agents turned off): ["opencode"].')
+      assert.match(
+        yield* callTool(coordinator, 'change_settings', { section: 'althar/agents', change: { agentsOff: ['opencode', 'nobody'] } }),
+        /Althar has no agent nobody\./,
+      )
+      assert.include(
+        yield* callTool(coordinator, 'change_settings', { section: 'althar/agents', change: { agentsOff: [] } }),
+        'Changed Agents: Turned Fake opencode on.',
+      )
+      assert.include(yield* callTool(coordinator, 'read_settings', { section: 'althar/agents' }), '(Agents turned off): [].')
 
       // This computer: a count of its own, when folders go, and automations paused at once, but un-paused only on a card.
       const mac = yield* callTool(coordinator, 'change_settings', {

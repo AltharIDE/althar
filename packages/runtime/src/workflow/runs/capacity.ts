@@ -14,6 +14,7 @@ import type { NotFound } from '../../kit/errors/errors'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, NEARLY_OUT, type Out, type Room, lowWords, type outStep, outWords, whoWords } from '../../agents/accounts/limits'
 import type { AutoModels } from '../../agents/models/modelMoves'
+import { isAgentOff } from '../../agents/models/preferences'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
 import { type Policies, type UsageLimit, usageLimitOf } from '../../policy/policies'
@@ -320,6 +321,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const lowAtStart = (run: RunRow, planned: PlanStep) =>
     Effect.gen(function* () {
       if ((yield* usageLimitOfRun(run)) === 'move') return Option.none<Room>()
+      // Turned off, its step goes elsewhere as it starts (Limits' `route`): never held for its reset.
+      if (yield* isAgentOff(planned.agentId)) return Option.none<Room>()
       if (Option.isSome(yield* limits.out(planned.agentId, run.projectId))) return Option.none<Room>()
       return yield* limits.nearlyOut(planned.agentId, run.projectId, planned.model ?? undefined)
     })

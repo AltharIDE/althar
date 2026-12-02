@@ -51,6 +51,7 @@ import {
   uncoloured,
 } from '../workspace/launches/leftRunning'
 import { Limits, backWords, goneWords, routeWords } from '../agents/accounts/limits'
+import { isAgentOff } from '../agents/models/preferences'
 import { type KeptLineComment, withLineComments } from '../connections/codeHosts/lineComments'
 import { Live } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
@@ -112,6 +113,9 @@ import { awayWords, holdOn, holdWords, WORKER_WAIT, type WorkerHold, type Worker
  * changed after it read it: it reads again. Never a session's id.
  */
 const PICK_CHANGED = 'pick-changed'
+
+/** What a start on an agent turned off says where no other agent can take its work: the way on, never a sign-in to it. */
+const OFF_WAITS = 'Try again once another agent has room, or hand it to one.'
 
 /**
  * What a task's lead's start waits for, as Busy says (`gateStarts`): its worker has no room for it. An older release runs
@@ -2721,8 +2725,14 @@ export class Sessions extends Context.Service<
               accountId: way.to.accountId,
               ...(way.to.model === null ? {} : { model: way.to.model }),
             } as I
-            return { input: moved, said: routeWords({ from, to }) }
+            const agentOff = way.off === true
+            return {
+              input: moved,
+              said: routeWords({ from, to: { ...to, ...(way.to.otherModel === true ? { otherModel: true } : {}) }, agentOff }),
+            }
           }
+          // The agent turned off, and no other free to take the work: it doesn't start, saying so, and never asks to sign in to it.
+          if (way.kind === 'off') return { input, said: undefined, refused: `${routeWords({ from, agentOff: true })} ${OFF_WAITS}` }
           const instead = yield* limits.modelFor({
             agentId: input.agentId,
             projectId: thread.projectId,
@@ -3681,7 +3691,10 @@ export class Sessions extends Context.Service<
                 asked !== undefined && asked.agentId === running.entry.definition.id && asked.model !== null
                   ? yield* limits.route({ agentId: asked.agentId, model: asked.model, projectId: running.thread.projectId })
                   : ({ kind: 'here' } as const)
-              if (way.kind === 'none') return false
+              if (way.kind === 'none' || way.kind === 'off') return false
+              // The lead given turned off since, as a whole: the stand-in carries on, rather than hand the thread to a third.
+              if ((way.kind === 'elsewhere' && way.off === true) || (asked !== undefined && (yield* isAgentOff(asked.agentId))))
+                return false
               // One transaction: the stand-in still the lead, still standing in, and nothing chosen for it since, as the lead given
               // back is queued; a choice made meanwhile (chooseLead, changeLead) is never overwritten. No `choice` is recorded, so
               // the stand-in stays one until the given lead has started (`takeOver`), and a stop or restart before still gives it back.

@@ -5,7 +5,7 @@ import { timestamp } from '../../store/records/records'
 
 /*
  * The person's preferences for the models agents offer, kept for the
- * profile (docs/architecture/03): the models they switched off, and a
+ * profile (docs/architecture/03): the agents they turned off as a whole and the models they switched off, and a
  * model's default effort, which a session on it starts at unless the plan or
  * the person picks another.
  */
@@ -25,6 +25,33 @@ export const setModelBlocked = (agentId: string, model: string, blocked: boolean
     if (!blocked) return yield* sql`DELETE FROM model_blocks WHERE agent_id = ${agentId} AND model = ${model}`.pipe(Effect.asVoid)
     const at = yield* timestamp
     yield* sql`INSERT INTO model_blocks ${sql.insert({ agentId, model, updatedAt: at })} ON CONFLICT (agent_id, model) DO NOTHING`
+  })
+
+/**
+ * The agents the person turned off as a whole: no plan, fallback, hand-on, review or aside goes to one, and no picker
+ * offers its models. Its models switched off one by one stay as they were, for when it is turned on again.
+ */
+export const agentsOff = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const rows = yield* sql<{ agentId: string }>`SELECT agent_id FROM agent_blocks ORDER BY agent_id`
+  return rows.map((row) => row.agentId)
+})
+
+/** Whether the person turned the agent off as a whole (`agentsOff`). */
+export const isAgentOff = (agentId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ one: number }>`SELECT 1 AS one FROM agent_blocks WHERE agent_id = ${agentId}`
+    return row !== undefined
+  })
+
+/** Turns an agent off as a whole, or on again. */
+export const setAgentOff = (agentId: string, off: boolean) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    if (!off) return yield* sql`DELETE FROM agent_blocks WHERE agent_id = ${agentId}`.pipe(Effect.asVoid)
+    const at = yield* timestamp
+    yield* sql`INSERT INTO agent_blocks ${sql.insert({ agentId, updatedAt: at })} ON CONFLICT (agent_id) DO NOTHING`
   })
 
 /** The person's default effort for an agent's model; null where they set none. */

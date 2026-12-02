@@ -794,6 +794,93 @@ describe('a lead whose model the person turned off for its agent', () => {
   )
 })
 
+describe('an agent the person turned off as a whole', () => {
+  it.live('takes no lead planned on it: the same model goes through another agent, and the thread says so', () =>
+    Effect.gen(function* () {
+      const task = yield* startTask(undefined, undefined, { agentId: 'opencode', model: goSol.id })
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      yield* task.start
+      const [on] = yield* until(agentsOn(task.threadId), (rows) => rows.length > 0)
+      assert.deepStrictEqual(on, { agentId: 'codex', model: sol.id })
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('is turned off')))
+      assert.include(said, 'Fake opencode is turned off: GPT Strong carries on through Fake codex.')
+      // Never a word of signing in to it.
+      assert.notInclude(said.join('\n'), 'signed out')
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+
+  it.live('hands work on a model only it offers to the next fallback, another model, and says so', () =>
+    Effect.gen(function* () {
+      const task = yield* startTask(undefined, undefined, { agentId: 'opencode', model: third.id })
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      yield* task.start
+      const [on] = yield* until(agentsOn(task.threadId), (rows) => rows.length > 0)
+      assert.notStrictEqual(on?.agentId, 'opencode')
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('is turned off')))
+      assert.match(said.find((line) => line.includes('is turned off')) ?? '', /^Fake opencode is turned off, so .+ takes the work over\.$/)
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+
+  it.live('is no usage fallback: a lead out of usage goes to Codex, never to it', () => {
+    const back = Date.now() + 3_600_000
+    return Effect.gen(function* () {
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      const task = yield* startTask()
+      yield* task.start
+      yield* ready(task.projectId)
+      // OpenCode Go offers the lead's own model, as tonight, but it is off: GPT Strong on Codex takes the work.
+      assert.deepStrictEqual(yield* agentsOn(task.threadId), [
+        { agentId: 'claude-code', model: claude.id },
+        { agentId: 'codex', model: sol.id },
+      ])
+      yield* noCall
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back, message: 'Half done.' } } })))
+  })
+
+  it.live('is no reviewer either: a review whose agent runs out waits rather than go to it', () => {
+    const back = Date.now() + 3_600_000
+    return Effect.gen(function* () {
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      const task = yield* startTask('Review independently [lead:finish] [review:pass]', 'codex')
+      yield* task.start
+      // Nothing else is free: Claude Strong on Claude Code is the lead it reviews. The review waits for Codex's reset.
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('No other model is free')))
+      assert.isTrue(said.some((line) => line.includes('the review waits until')))
+      const sql = yield* SqlClient.SqlClient
+      const reviews = yield* sql<{ agentId: string }>`
+        SELECT s.agent_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id WHERE t.task_id = ${task.taskId} AND t.kind = 'step'`
+      assert.deepStrictEqual(
+        reviews.map((one) => one.agentId),
+        ['codex'],
+      )
+    }).pipe(Effect.provide(withAgents({ codex: { outOfUsage: { until: back, message: 'I checked the first file; the rest remains.' } } })))
+  })
+
+  it.live('is left out of where planned work stands, of the person’s choices, and of what could take over', () =>
+    Effect.gen(function* () {
+      const models = yield* Models
+      yield* until(models.catalog, (catalog) => catalog.every((agent) => !agent.probing))
+      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const projectId = project.projectId as ProjectId
+      const limits = yield* Limits
+      yield* models.setAgentOff({ agentId: 'opencode', off: true })
+      const moving = yield* limits.standing({ agentId: 'opencode', model: goSol.id, projectId })
+      assert.strictEqual(moving.kind, 'instead')
+      assert.strictEqual(moving.kind === 'instead' ? moving.because.why : undefined, 'off')
+      assert.strictEqual(moving.kind === 'instead' ? moving.agentId : undefined, 'codex')
+      const choices = yield* limits.choices({ accountId: null, projectId })
+      assert.isFalse(choices.some((one) => one.agentId === 'opencode'))
+      const [account] = yield* (yield* Accounts).of('opencode')
+      assert.isFalse(yield* limits.canTakeOver([{ agentId: 'opencode', accountId: account!.id }]))
+      assert.notStrictEqual((yield* limits.free({ besides: ['claude-code', 'codex'], projectId }))?.agentId, 'opencode')
+      // On again, it is one of them as before.
+      yield* models.setAgentOff({ agentId: 'opencode', off: false })
+      assert.deepStrictEqual(yield* limits.standing({ agentId: 'opencode', model: goSol.id, projectId }), { kind: 'ok' })
+      assert.strictEqual((yield* limits.free({ besides: ['claude-code', 'codex'], projectId }))?.agentId, 'opencode')
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+})
+
 /** A session started standing in for `given` (as `kept` says), read against the task's lead (`lead`). */
 const standingIn = (
   on: ModelChoice & { readonly model: string },

@@ -30,6 +30,7 @@ import {
 import { Plans } from '../workflow/plans/plans'
 import { presetModels } from '../agents/models/presetModels'
 import { usableModels } from '../agents/models/usableModels'
+import { agentsOff } from '../agents/models/preferences'
 import type { ApiKit } from './kit'
 
 /**
@@ -104,7 +105,7 @@ export const settingsHandlers = ({ actorId, api }: ApiKit) =>
           Effect.gen(function* () {
             const all = yield* presetsIn(projectId ?? null)
             // Each lead as people know its model, where the agents offer it.
-            const models = presetModels(yield* usableModels(projectId ?? undefined).pipe(Effect.orElseSucceed(() => [])))
+            const models = presetModels(yield* usableModels(projectId ?? undefined).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
             // The projects they're kept to, or can be, by name, for Settings to say.
             const named = new Map(
               (yield* sql<{ id: string; name: string }>`SELECT id, name FROM projects`).map((one) => [one.id, one.name] as const),

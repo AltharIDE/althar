@@ -78,7 +78,7 @@ import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { agentTools } from '../../agents/tools/agentTools'
-import { changesOf, defaultEfforts, inWords, modelsTurnedOff, plainNames, said, type Names } from './settingWords'
+import { agentsTurnedOff, changesOf, defaultEfforts, inWords, modelsTurnedOff, plainNames, said, type Names } from './settingWords'
 
 /*
  * Settings, as the person changes them on the Settings screens, for the
@@ -773,11 +773,18 @@ export class SettingsTools extends Context.Service<
               Schema.Record(Schema.String, Schema.Array(Schema.String)),
               { say: modelsTurnedOff },
             ),
+            agentsOff: field(
+              'Agents turned off',
+              'the whole list of agent ids turned off as a whole: none of their models takes work, and their work goes to the next fallback: ["opencode"]',
+              Schema.Array(Schema.String),
+              { say: agentsTurnedOff },
+            ),
           },
           read: () =>
             Effect.gen(function* () {
               const catalog = yield* (yield* Models).catalog
               return {
+                agentsOff: catalog.filter((agent) => agent.off).map((agent) => agent.agentId),
                 efforts: Object.fromEntries(
                   catalog.flatMap((agent) => agent.defaults.map((one) => [`${agent.agentId}/${one.model}`, one.effort])),
                 ),
@@ -793,6 +800,14 @@ export class SettingsTools extends Context.Service<
                 yield* models.setDefaultEffort({ agentId: key.slice(0, at), model: key.slice(at + 1), effort })
               }
               const catalog = yield* models.catalog
+              const agentsOff = change['agentsOff'] as ReadonlyArray<string> | undefined
+              for (const agentId of agentsOff ?? [])
+                if (!catalog.some((agent) => agent.agentId === agentId))
+                  return yield* new ToolRefused({ message: `Althar has no agent ${agentId}.` })
+              if (agentsOff !== undefined)
+                for (const agent of catalog)
+                  if (agent.off !== agentsOff.includes(agent.agentId))
+                    yield* models.setAgentOff({ agentId: agent.agentId, off: !agent.off })
               for (const [agentId, off] of Object.entries(
                 (change['turnedOff'] as Record<string, ReadonlyArray<string>> | undefined) ?? {},
               )) {
@@ -1587,6 +1602,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   // althar/agents
   setDefaultEffort: 'althar/agents.efforts',
   setModelBlocked: 'althar/agents.turnedOff',
+  setAgentOff: 'althar/agents.agentsOff',
   installAgent: 'person: installing an agent on this computer',
   saveAcpConnection: 'person: choosing an executable and the agent account it runs on',
   checkAcpConnection: 'person: starting an agent and sending prompts on its own account',
