@@ -102,17 +102,14 @@ function Scene({
       <div className={s.dots} />
       <svg className={s.wires} viewBox={`0 0 100 ${height}`} aria-hidden="true">
         <defs>
-          <linearGradient id={`${id}-lit`} x1="0" x2="1" y1="0" y2="0">
+          <linearGradient id={`${id}-lit`} gradientUnits="userSpaceOnUse" x1="0" x2="100" y1="0" y2="0">
             <stop offset="0" stopColor="#2b3bff" />
             <stop offset="0.6" stopColor="#4f42f6" />
             <stop offset="1" stopColor="#7a3ff0" />
           </linearGradient>
-          <marker id={`${id}-head`} viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
-            <path d="M1 1.5 8 5 1 8.5z" fill="#4f42f6" />
+          <marker id={`${id}-head`} viewBox="0 0 10 10" refX="7" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse">
+            <path d="M2 2 7.5 5 2 8" fill="none" stroke="#4f42f6" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
           </marker>
-          <filter id={`${id}-glow`} x="-20%" y="-50%" width="140%" height="200%">
-            <feGaussianBlur stdDeviation="0.7" />
-          </filter>
         </defs>
         {wires.map((wire, i) => {
           const { from, to, bend = 0 } = wire
@@ -120,7 +117,6 @@ function Scene({
           const d = `M${from.x} ${from.y} C${from.x + dx} ${from.y + bend}, ${to.x - dx} ${to.y + bend}, ${to.x} ${to.y}`
           return (
             <g key={i}>
-              <path d={d} className={s.glow} stroke={`url(#${id}-lit)`} filter={`url(#${id}-glow)`} />
               <path d={d} className={s.line} stroke={`url(#${id}-lit)`} markerEnd={`url(#${id}-head)`} />
             </g>
           )
@@ -187,7 +183,7 @@ const SETUPS: readonly Setup[] = [
       },
       { x: 75, y: Y, name: 'Workers', icon: 'worker', several: true, roles: [{ says: 'Agents', agents: LEADS }] },
     ],
-    wires: [{ from: { x: 27 + r, y: Y }, to: { x: 75 - r - 1.5, y: Y }, bend: -7 }],
+    wires: [{ from: { x: 27 + r, y: Y }, to: { x: 75 - r - 1.5, y: Y } }],
   },
   {
     title: 'A home on a server',
@@ -208,7 +204,7 @@ const SETUPS: readonly Setup[] = [
         ],
       },
     ],
-    wires: [{ from: { x: 25 + r, y: Y }, to: { x: 75 - r - 1.5, y: Y }, bend: -7 }],
+    wires: [{ from: { x: 25 + r, y: Y }, to: { x: 75 - r - 1.5, y: Y } }],
   },
   {
     title: 'A home on a server, with workers',
@@ -221,8 +217,8 @@ const SETUPS: readonly Setup[] = [
       { x: 84, y: Y, name: 'Workers', icon: 'worker', several: true, roles: [{ says: 'Agents', agents: LEADS }] },
     ],
     wires: [
-      { from: { x: 16 + r, y: Y }, to: { x: 50 - r - 1.5, y: Y }, bend: -6 },
-      { from: { x: 50 + r, y: Y }, to: { x: 84 - r - 1.5, y: Y }, bend: -6 },
+      { from: { x: 16 + r, y: Y }, to: { x: 50 - r - 1.5, y: Y } },
+      { from: { x: 50 + r, y: Y }, to: { x: 84 - r - 1.5, y: Y } },
     ],
   },
 ]
@@ -259,15 +255,15 @@ const TRIP: { places: readonly Place[]; wires: readonly Wire[]; marks: readonly 
     { x: 84, y: T, name: 'Your code host', icon: 'host', roles: [{ says: 'The pull request' }] },
   ],
   wires: [
-    { from: { x: 49, y: T - 5.6 }, to: { x: 18, y: T - 6.2 }, bend: -20 },
-    { from: { x: 21.6, y: T + 0.6 }, to: { x: 43.6, y: T + 0.6 }, bend: -4 },
-    { from: { x: 55.6, y: T }, to: { x: 77.6, y: T }, bend: -5 },
+    { from: { x: 45.6, y: T - 2.2 }, to: { x: 21.4, y: T - 2.2 }, bend: -3 },
+    { from: { x: 21.4, y: T + 2.2 }, to: { x: 43.9, y: T + 2.2 }, bend: 3 },
+    { from: { x: 55.6, y: T }, to: { x: 77.9, y: T } },
   ],
   marks: [
-    { n: '01', at: { x: 33.5, y: 7.4 } },
-    { n: '02', at: { x: 32.6, y: T - 2.4 } },
-    { n: '03', at: { x: 56.5, y: T - 7 } },
-    { n: '04', at: { x: 66.6, y: T - 3.2 } },
+    { n: '01', at: { x: 33.5, y: T - 7 } },
+    { n: '02', at: { x: 33.5, y: T + 7 } },
+    { n: '03', at: { x: 50, y: T - 10.5 } },
+    { n: '04', at: { x: 66.8, y: T - 5 } },
   ],
 }
 

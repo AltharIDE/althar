@@ -37,8 +37,8 @@
 
 /* The lines: lit, with a soft glow under each. */
 .wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.line { fill: none; stroke-width: 0.42; stroke-linecap: round; }
-.glow { fill: none; stroke-width: 1.4; opacity: 0.16; }
+/* The lines: dotted, quiet, cobalt to violet. */
+.line { fill: none; stroke-width: 0.55; stroke-linecap: round; stroke-dasharray: 0 1.5; opacity: 0.85; }
 
 /* A computer: its node, its name, and what it does there, under it. */
 .place {
