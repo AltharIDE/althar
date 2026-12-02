@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql'
 import { Connections } from '../connections'
 import { NotFound } from '../../kit/errors/errors'
 import { addReadCopy } from '../../kit/git/git'
+import { roomFor } from '../../workspace/worktrees/room'
 import { LAST_MESSAGE_REVIEWING } from '../../store/threads/lastMessage'
 import { LOGS_TO_LEAD, logForLead, readLog } from './checkLogs'
 import { checksLine, checksOf, commentLine, descriptionWords, reviewLine, standing } from './pullRequestWords'
@@ -78,13 +79,18 @@ export const reviewOf = (taskId: string) =>
  * out detached in a repository of its own (`addReadCopy`), with its head and
  * where its change starts as refs of the copy's (`refs/althar/review/…`). The
  * same when a copy whose folder went is put back: the head the lead read,
- * never where its change starts.
+ * never where its change starts. A disk without the room for it refuses it
+ * first (`NoRoom`, workspace/worktrees/room.ts), with nothing made: its head's
+ * files, where the repository has them already, and room to work beside them.
  */
 export const copyReviewed = (repository: string, path: string, review: Pick<Reviewed, 'head' | 'baseCommit'>) =>
-  addReadCopy(repository, path, review.head, {
-    'refs/althar/review/head': review.head,
-    'refs/althar/review/base': review.baseCommit,
-  })
+  Effect.andThen(
+    roomFor(path, repository, review.head),
+    addReadCopy(repository, path, review.head, {
+      'refs/althar/review/head': review.head,
+      'refs/althar/review/base': review.baseCommit,
+    }),
+  )
 
 /** A pull request as people say it: pull request #12. */
 export const pullRequestWords = (review: Pick<Reviewed, 'number' | 'words'>) =>

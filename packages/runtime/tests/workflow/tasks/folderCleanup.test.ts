@@ -285,29 +285,45 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
-  it.live('removes a folder whose only files not committed are pictures its lead handed as evidence', () =>
+  it.live('removes a folder whose only files not committed are pictures Althar keeps a copy of, not one it couldn’t keep', () =>
     Effect.gen(function* () {
       const task = yield* finished('done', 0)
       mkdirSync(join(task.worktree, '.althar', 'evidence'), { recursive: true })
       writeFileSync(join(task.worktree, '.althar', 'evidence', 'after.png'), 'png')
       writeFileSync(join(task.worktree, 'before.png'), 'png')
-      // Handed with its step's result, and shown in the thread: Althar keeps its own copies of both.
+      writeFileSync(join(task.worktree, 'walkthrough.gif'), 'gif')
+      const stored = (name: string) => ({ artifactId: `art_${name}`, sha256: null, mediaType: 'image/png', bytes: 3, name })
+      // Handed with its step's result, and shown in the thread: Althar keeps its own copies of both. A recording too large
+      // to keep was handed too, and is still only in its folder.
       const thread = { projectId: task.projectId as ProjectId, threadId: task.threadId }
       yield* addItem(thread, 'step_result', {
         step: 'implement',
         summary: 'Built it.',
-        evidence: [{ kind: 'screenshot', caption: 'After', path: '.althar/evidence/after.png', worktree: task.worktree }],
+        evidence: [
+          {
+            kind: 'screenshot',
+            caption: 'After',
+            picture: stored('after.png'),
+            path: '.althar/evidence/after.png',
+            worktree: task.worktree,
+          },
+          {
+            kind: 'recording',
+            caption: 'Walkthrough',
+            picture: { artifactId: null, sha256: null, mediaType: '', bytes: 30 * 1024 ** 2, name: 'walkthrough.gif', why: 'too_large' },
+            path: 'walkthrough.gif',
+            worktree: task.worktree,
+          },
+        ],
       })
       yield* addItem(thread, 'pictures', {
-        pictures: [{ caption: 'Before', path: 'before.png', worktree: task.worktree }],
+        pictures: [{ caption: 'Before', picture: stored('before.png'), path: 'before.png', worktree: task.worktree }],
       })
-      // A file of its own it never handed still holds it.
-      writeFileSync(join(task.worktree, 'notes.md'), 'mine\n')
       const cleanup = yield* FolderCleanup
       yield* cleanup.sweep
-      assert.isTrue(existsSync(task.worktree))
+      assert.isTrue(existsSync(join(task.worktree, 'walkthrough.gif')))
       assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'uncommitted', count: 1 })
-      rmSync(join(task.worktree, 'notes.md'))
+      rmSync(join(task.worktree, 'walkthrough.gif'))
       yield* cleanup.sweep
       assert.isFalse(existsSync(task.worktree))
       assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')

@@ -15,7 +15,8 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { bringBack } from '../../../src/workspace/worktrees/bringBack'
-import { filesOf, KEPT_FREE } from '../../../src/workspace/worktrees/room'
+import { filesOf, KEPT_FREE, roomFor } from '../../../src/workspace/worktrees/room'
+import { copyReviewed } from '../../../src/connections/codeHosts/reviewing'
 import { repository, runtime } from '../../support/support'
 
 /*
@@ -86,6 +87,36 @@ describe('room for a task’s folder', () => {
       assert.isBelow(files, 6 * MB)
       // What git can't read counts nothing, rather than refusing for it.
       assert.strictEqual(yield* filesOf(root, 'no-such-commit'), 0)
+    }).pipe(Effect.provide(runtime(':memory:', {}, { room }))),
+  )
+
+  it.live('measures the commit however much is free: one larger than the disk has refuses', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      writeFileSync(join(root, 'big.bin'), Buffer.alloc(8 * MB, 1))
+      git(root, 'add', '.')
+      git(root, 'commit', '-q', '-m', 'Big')
+      // Room for the margin, not for the files beside it.
+      free = KEPT_FREE + 4 * MB
+      const refused = yield* Effect.flip(roomFor(join(root, '..', 'tasks', 'big', 'repo'), root, 'HEAD'))
+      assert.instanceOf(refused, NoRoom)
+      assert.isAbove(refused.needed, KEPT_FREE + 8 * MB - 1)
+      free = KEPT_FREE + 16 * MB
+      yield* roomFor(join(root, '..', 'tasks', 'big', 'repo'), root, 'HEAD')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { room }))),
+  )
+
+  it.live('refuses a review’s copy of a pull request where the disk hasn’t the room, making nothing', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      const head = git(root, 'rev-parse', 'HEAD')
+      const copy = join(root, '..', `review-${Date.now()}`, 'repo')
+      free = 100 * MB
+      assert.instanceOf(yield* Effect.flip(copyReviewed(root, copy, { head, baseCommit: head })), NoRoom)
+      assert.isFalse(existsSync(copy))
+      free = 2 * 1024 ** 3
+      yield* copyReviewed(root, copy, { head, baseCommit: head })
+      assert.strictEqual(git(copy, 'rev-parse', 'HEAD'), head)
     }).pipe(Effect.provide(runtime(':memory:', {}, { room }))),
   )
 

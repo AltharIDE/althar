@@ -20,9 +20,6 @@ import { RuntimeConfig } from '../../store/instance/config'
 /** What a task's folder needs free beside its files: its setup's installs and builds, and room for its agent to work. */
 export const KEPT_FREE = 1024 ** 3
 
-/** Free space this large is room for any folder, without measuring the commit's files. */
-const PLENTY = 16 * 1024 ** 3
-
 /** The disk a folder is on, in bytes: its size and what is free; null where it can't be read. */
 export const diskOf = (path: string) =>
   Effect.promise(() =>
@@ -67,7 +64,8 @@ export const roomFor = (folder: string, repository: string, commit: string) =>
   Effect.gen(function* () {
     const config = Option.getOrUndefined(yield* Effect.serviceOption(RuntimeConfig))
     const free = yield* (config?.room ?? freeOf)(nearest(folder))
-    if (free === null || free >= PLENTY) return
+    // Measured however much is free: a commit's files can be larger than any disk's figure taken as plenty.
+    if (free === null) return
     const needed = (yield* filesOf(repository, commit)) + KEPT_FREE
     if (free < needed) return yield* new NoRoom({ path: folder, free, needed })
   })

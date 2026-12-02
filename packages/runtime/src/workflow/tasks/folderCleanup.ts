@@ -20,7 +20,7 @@ import { ChangedSinceSeen, FolderStayed, TaskRefused } from '../../kit/errors/er
 import { contained } from '../../store/instance/failures'
 import { KEPT, taskThreadOf, withFolder } from '../../workspace/worktrees/bringBack'
 import { git, uncommittedFiles } from '../../kit/git/git'
-import { evidencePaths } from '../../store/artifacts/evidence'
+import { keptEvidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
 import { quickIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
@@ -43,7 +43,7 @@ import { addItem } from '../../store/threads/threads'
  *
  * Only what may still be needed keeps a folder: something running from it
  * or coming back into it, files not committed that never left it (a picture
- * handed as evidence did: Althar keeps its own copy), git not being able to
+ * handed as evidence that Althar keeps a copy of did), git not being able to
  * read it, or its being opened in an editor within the day. Its commits never
  * keep it: they stay on its branch, and its last one under
  * `refs/althar/kept/<workspace>`. An artifact's own chat keeps its folder
@@ -446,12 +446,13 @@ export class FolderCleanup extends Context.Service<
        * What of what is in a task's folders would be lost with them, the
        * gravest where several repositories differ: changes not committed, or
        * what git can't read. A picture its lead handed as evidence, or showed
-       * in its thread, isn't lost: Althar keeps its own copy.
+       * in its thread, that Althar keeps its own copy of isn't lost; one it
+       * couldn't keep (too large, or of a kind it doesn't keep) is.
        */
       const lostWith = (candidate: Candidate) =>
         Effect.gen(function* () {
           const found: Array<FolderHeld> = []
-          const handed = yield* evidencePaths(candidate.taskId).pipe(Effect.orElseSucceed(() => () => false))
+          const handed = yield* keptEvidencePaths(candidate.taskId).pipe(Effect.orElseSucceed(() => () => false))
           for (const workspace of candidate.workspaces) {
             if (workspace.access !== 'write' || !existsSync(workspace.path)) continue
             const changed = yield* uncommittedFiles(workspace.path).pipe(Effect.option)
