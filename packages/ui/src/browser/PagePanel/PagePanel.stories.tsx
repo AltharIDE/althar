@@ -117,6 +117,28 @@ export const PermissionRefused: Story = {
   decorators: [beside],
 }
 
+/** A run on a worker, beside its conversation: the bar says where it answers there, its port by the worker's name. */
+export const RunOnAWorker: Story = {
+  args: { address: 'hermes-box:5173/refunds', full: 'http://127.0.0.1:52011/refunds' },
+  decorators: [beside],
+}
+export const RunOnAWorkerDark: Story = { ...RunOnAWorker, globals: { theme: 'dark' } }
+
+/** That run, once it stopped: said under the bar, with Run again. */
+export const RunOnAWorkerStopped: Story = {
+  args: {
+    address: 'hermes-box:5173/refunds',
+    full: 'http://127.0.0.1:52011/refunds',
+    line: (
+      <PageLine icon="stop" action={{ label: 'Run again', onAction: fn() }}>
+        This run has stopped, so hermes-box:5173 doesn’t answer.
+      </PageLine>
+    ),
+  },
+  decorators: [beside],
+}
+export const RunOnAWorkerStoppedDark: Story = { ...RunOnAWorkerStopped, globals: { theme: 'dark' } }
+
 /** The lead acting on the page: who, and that the person's own press in the page stops it. No way to dismiss it: it goes when the lead is done. */
 export const LeadAtWork: Story = {
   args: {
