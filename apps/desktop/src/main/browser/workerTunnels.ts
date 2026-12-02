@@ -20,7 +20,7 @@ import { previewTunnel } from './workerPreview'
  * there gets nothing added, and is refused.
  */
 
-/** How long a page Althar sent to a tunnel may take to start going there, redirects within it included. */
+/** The longest a page Althar sent to a tunnel may take going there, redirects within it included: it ends as the navigation does, sooner. */
 const SENT_FOR = 30_000
 
 interface Tunnel {
@@ -106,6 +106,11 @@ export const workerTunnels = (connect: (signal: AbortSignal) => Promise<MessageP
       const tunnel = host === null ? undefined : byHost.get(host)
       if (host !== null && tunnel?.owners.has(owner) === true) sent.set(owner, { host, until: now() + SENT_FOR })
     },
+    /**
+     * Where Althar sent an owner's page has ended: the navigation committed or failed, or a document in the page started
+     * one of its own, which never goes as Althar's.
+     */
+    settled: (owner: string) => void sent.delete(owner),
     /** The secret a page's request carries: see above for which. */
     secretFor: (request: PageRequest): string | null => {
       const host = hostOf(request.url)

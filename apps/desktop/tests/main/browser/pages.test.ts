@@ -236,6 +236,7 @@ describe('a run on a worker', () => {
     is: (address: string) => address.startsWith('althar-preview:'),
     reach: vi.fn(reach),
     heading: vi.fn(),
+    settled: vi.fn(),
     secretFor: vi.fn((request: { url: string; owner: string | null }) =>
       request.url.startsWith(TUNNEL) ? `secret:${request.owner}` : null,
     ),
@@ -261,6 +262,18 @@ describe('a run on a worker', () => {
       { requestHeaders: { accept: '*/*', 'x-althar-preview-session': `secret:${id}` } },
       { requestHeaders: { accept: '*/*' } },
     ])
+    // Where Althar sent it ends as its navigation commits or fails, or as a document in it starts one of its own; not
+    // as an earlier load aborts behind it.
+    const contents = viewAt(`${TUNNEL}/settings`)!.webContents
+    through.settled.mockClear()
+    contents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://example.com/', true)
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: `${TUNNEL}/x` })
+    expect(through.settled).not.toHaveBeenCalled()
+    contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: `${TUNNEL}/x`, initiator: {} })
+    expect(through.settled).toHaveBeenCalledTimes(1)
+    contents.emit('did-navigate', {}, `${TUNNEL}/x`)
+    contents.emit('did-fail-load', {}, -105, 'NAME_NOT_RESOLVED', `${TUNNEL}/x`, true)
+    expect(through.settled).toHaveBeenCalledTimes(3)
     // Reloaded, it is sent there again; closed for good, its tunnels may close.
     pages.move(id, 'reload')
     expect(through.heading).toHaveBeenLastCalledWith(id, `${TUNNEL}/settings`)

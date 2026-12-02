@@ -134,7 +134,7 @@ export interface PagesOptions {
   /** How long things take for an agent driving a page: a test sets its own. */
   readonly pace?: Pace
   /** The tunnels to runs on workers a page opens through (workerTunnels.ts); without them, a run on a worker doesn't open here. */
-  readonly tunnels?: Pick<WorkerTunnels, 'is' | 'reach' | 'heading' | 'secretFor' | 'runOf' | 'release'>
+  readonly tunnels?: Pick<WorkerTunnels, 'is' | 'reach' | 'heading' | 'settled' | 'secretFor' | 'runOf' | 'release'>
 }
 
 interface Page {
@@ -575,6 +575,8 @@ export const startPages = (options: PagesOptions) => {
     })
     contents.on('did-start-navigation', (event) => {
       if (!event.isMainFrame || event.isSameDocument) return
+      // One a document in the page started never goes as where Althar sent it (workerTunnels.ts).
+      if (event.initiator != null) options.tunnels?.settled(page.owner.id)
       page.starting = event.url
       // A new page clears what was said of the last, and ends pointing at it.
       page.line = null
@@ -582,6 +584,7 @@ export const startPages = (options: PagesOptions) => {
       if (page.pointing !== null) void call(page, 'stop()').catch(() => undefined)
     })
     contents.on('did-navigate', (_event, url) => {
+      options.tunnels?.settled(page.owner.id)
       page.committed = url
       page.starting = null
       // A new document: the refs of a snapshot of the last name nothing in it.
@@ -598,6 +601,8 @@ export const startPages = (options: PagesOptions) => {
     contents.on('did-stop-loading', () => tell(page))
     contents.on('page-title-updated', () => tell(page))
     contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
+      // An earlier load aborted as Althar sent the page on fails after it was sent: it doesn't end where it was sent.
+      if (isMainFrame && code !== -3) options.tunnels?.settled(page.owner.id)
       // An aborted load (another started, or stopped) isn't a failure.
       if (!isMainFrame || code === -3) return
       said(page, { kind: 'failed', host: hostOf(url) })

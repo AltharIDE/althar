@@ -324,6 +324,29 @@ describe('a run on a worker the page shows', () => {
     expect(again).toHaveBeenCalledWith(kept)
   })
 
+  it('reads its run afresh on coming back to it, where it stopped while the page was elsewhere', async () => {
+    const fake = fakePages()
+    const listLaunches = vi.fn(async () => [launchOf(RUN)])
+    const client = fakeClient({ listLaunches })
+    render(
+      <ServicesProvider value={servicesFor(client.client, fakeHost({ pages: fake.host }))}>
+        <PageView owner={OWNER} kind="task" draft={DRAFT} where="tab" onDock={vi.fn()} />
+      </ServicesProvider>,
+    )
+    fake.say(stateOf({ address: 'http://127.0.0.1:52011/', run: kept }))
+    await waitFor(() => expect(listLaunches).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(screen.queryByText(/This run has stopped/)).toBeNull()
+    // Elsewhere, where what the project's runs did goes unheard: the run stops meanwhile.
+    fake.say(stateOf({ address: 'https://example.com/' }))
+    listLaunches.mockResolvedValue([])
+    act(() => client.emit({ _tag: 'Launches', projectId: PROJECT_ID, launches: [] }))
+    // Back on it, it says so at once from a fresh read.
+    fake.say(stateOf({ address: 'http://127.0.0.1:52011/', run: kept }))
+    expect(await screen.findByText('This run has stopped, so hermes-box:5173 doesn’t answer.')).toBeTruthy()
+    expect(listLaunches).toHaveBeenCalledTimes(2)
+  })
+
   it('in a tab of its own, with no conversation, runs it again itself, and goes on to the new run once it answers', async () => {
     const fake = fakePages()
     const client = besideRuns(fake.host, [launchOf(RUN, { ended: { at: '2026-12-02T21:05:00Z', code: 0 } })])

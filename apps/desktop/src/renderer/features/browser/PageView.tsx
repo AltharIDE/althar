@@ -107,14 +107,22 @@ const useRunAgain = (owner: string, run: PageRun | null) => {
   const opener = usePageOpener()
   const projectId = run?.projectId ?? null
   const [launches, setLaunches] = useState<{ readonly of: string; readonly list: ReadonlyArray<Launch> } | null>(null)
+  // What the runtime said of the project's runs as they changed, counted: a read is fresh unless one came while it was asked.
+  const heard = useRef(0)
   useWatch((event) => {
-    if (event._tag === 'Launches' && event.projectId === projectId) setLaunches({ of: event.projectId, list: event.launches })
+    if (event._tag !== 'Launches' || event.projectId !== projectId) return
+    heard.current += 1
+    setLaunches({ of: event.projectId, list: event.launches })
   })
+  // Read again whenever the page comes to a run, as on coming back to it, since what changed while it was away went unheard.
   useEffect(() => {
     if (projectId === null) return
     let live = true
+    const asked = heard.current
     void client.listLaunches({ projectId }).then(
-      (list) => live && setLaunches((was) => (was?.of === projectId ? was : { of: projectId, list })),
+      (list) => {
+        if (live && heard.current === asked) setLaunches({ of: projectId, list })
+      },
       () => undefined,
     )
     return () => {

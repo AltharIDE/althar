@@ -79,6 +79,12 @@ describe('a page’s tunnel to a run on a worker', () => {
     expect(
       tunnels.secretFor({ url: `${TUNNEL}/settings`, owner: TASK, resourceType: 'mainFrame', frameUrl: 'https://evil.example/' }),
     ).toBe('secret-1')
+    // Once that navigation ended, or a document in the page started one of its own, a site elsewhere sending it there
+    // gets nothing, though the time Althar allows it hasn't run out.
+    tunnels.settled(TASK)
+    expect(
+      tunnels.secretFor({ url: `${TUNNEL}/delete`, owner: TASK, resourceType: 'mainFrame', frameUrl: 'https://evil.example/' }),
+    ).toBeNull()
     tunnels.heading(OTHER, `${TUNNEL}/settings`)
     expect(tunnels.secretFor({ url: `${TUNNEL}/settings`, owner: OTHER, resourceType: 'mainFrame' })).toBeNull()
   })
