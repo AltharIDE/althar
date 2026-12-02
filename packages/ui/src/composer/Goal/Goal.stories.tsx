@@ -70,6 +70,11 @@ export const Complete: Story = {
   },
 }
 
+/** Set from another connection, as a window on another computer sets one: the line says so, quieter than how it stands. */
+export const FromAnotherConnection: Story = {
+  args: { goal: { ...meta.args.goal, setBy: 'anotherConnection' } },
+}
+
 /** In a window that can't change it, as one on another computer can't: what it is and how far it got, with nothing to press. */
 export const AsItStands: Story = {
   args: { expanded: true },

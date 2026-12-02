@@ -22999,6 +22999,27 @@
           "minimum": -9007199254740991,
           "type": "integer"
         },
+        "setBy": {
+          "anyOf": [
+            {
+              "enum": ["person", "anotherConnection"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["person", "anotherConnection"]
+                  }
+                }
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "enum": ["active", "paused", "blocked", "complete", "limited"],
           "type": "string"

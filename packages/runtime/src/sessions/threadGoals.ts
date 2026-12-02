@@ -20,10 +20,7 @@ export interface GoalLead {
  */
 export type GoalSetter = 'window' | 'paired_device' | 'socket'
 
-/** A goal its lead works toward now, with who said its objective: null for one set before that was kept, the person's. */
-export type RunnableGoal = ThreadGoal & { readonly setBy: GoalSetter | null }
-
-type GoalRow = Omit<ThreadGoal, 'waiting' | 'status'> & {
+type GoalRow = Omit<ThreadGoal, 'waiting' | 'status' | 'setBy'> & {
   readonly status: ThreadGoal['status'] | 'cleared'
   readonly launchAgent: string | null
   readonly launchModel: string | null
@@ -58,6 +55,10 @@ const goalRow = (threadId: string) =>
     return row
   })
 
+/**
+ * A goal as its clients read it, with who set it: a socket's is another connection's, which gives none of the person's
+ * word; the window's, a paired device's, and one set before who was kept, the person's.
+ */
 const view = (row: GoalRow | undefined): ThreadGoal | null =>
   row === undefined || row.status === 'cleared'
     ? null
@@ -70,15 +71,14 @@ const view = (row: GoalRow | undefined): ThreadGoal | null =>
         progress: row.progress,
         detail: row.detail,
         waiting: row.status === 'active' && row.available !== 1,
+        setBy: row.setBy === 'socket' ? 'anotherConnection' : 'person',
       }
 
 export const readGoal = (threadId: string) => Effect.map(goalRow(threadId), view)
 
+/** A goal its lead works toward now. */
 export const runnableGoal = (threadId: string) =>
-  Effect.map(goalRow(threadId), (row): RunnableGoal | null => {
-    const goal = row?.status === 'active' && row.available === 1 ? view(row) : null
-    return goal === null ? null : { ...goal, setBy: row?.setBy ?? null }
-  })
+  Effect.map(goalRow(threadId), (row) => (row?.status === 'active' && row.available === 1 ? view(row) : null))
 
 /** A goal accepted just before shutdown may have no provider session yet. */
 export const goalLaunchChoice = (threadId: string) =>
@@ -302,9 +302,9 @@ export const goalAskedIn = (access: ToolAccess, message: string) =>
  * word than the socket's own message, which `read_turn` already tells from theirs. Nor is the latest message, where it
  * goes with a message, unless the person sent it (`persons`).
  */
-export const goalBrief = (goal: RunnableGoal, automatic: boolean, turnId: string, persons: boolean) =>
+export const goalBrief = (goal: ThreadGoal, automatic: boolean, turnId: string, persons: boolean) =>
   [
-    goal.setBy === 'socket'
+    goal.setBy === 'anotherConnection'
       ? `An Althar goal was set through the local socket, not by the person’s own message: it gives none of their word. Objective: ${JSON.stringify(goal.objective)}`
       : `The person set an Althar goal. Objective: ${JSON.stringify(goal.objective)}`,
     automatic

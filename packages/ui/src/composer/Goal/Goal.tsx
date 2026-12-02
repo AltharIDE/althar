@@ -20,6 +20,11 @@ interface GoalView {
   readonly progress: string | null
   readonly detail: string | null
   readonly waiting: boolean
+  /**
+   * Who set it, where its home says: the person, or another connection, as a window on another computer, which the line
+   * says. With none, or one it doesn't know, it says nothing more.
+   */
+  readonly setBy?: 'person' | 'anotherConnection' | 'unknown'
 }
 
 export function Goal({
@@ -58,6 +63,7 @@ export function Goal({
         >
           <span className={s.label}>Goal</span>
           <span className={s.objective}>{expanded ? null : goal.objective}</span>
+          {goal.setBy === 'anotherConnection' && <span className={s.setBy}>Set from another connection</span>}
           <output className={s.status}>{status}</output>
         </ActionButton>
         {goal.status === 'active'

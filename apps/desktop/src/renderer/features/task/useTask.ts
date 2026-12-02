@@ -20,7 +20,7 @@ import {
   type UndoTurnResult,
 } from '@althar/contracts'
 
-import { messageOf, type StuckAnswer } from '../../data/client'
+import { goalsSetBy, messageOf, type StuckAnswer } from '../../data/client'
 import {
   type MergeStanding,
   type Pressing,
@@ -688,7 +688,8 @@ export const useTask = (threadId: string): TaskModel => {
           }
         },
         presses.act,
-        { setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, control) }) },
+        // Who set it shows at once as its home will keep it: the person, or another connection from another computer's window.
+        { setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, control, goalsSetBy(client)) }) },
       ),
     sendNow: conversation.sendNow,
     // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (what an undo takes back): it stays, busy, so a refusal lands in it.

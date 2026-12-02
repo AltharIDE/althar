@@ -460,12 +460,15 @@ describe('the API', () => {
         const send = (body: string) => client.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
         const accepted = yield* set
         assert.include(accepted, { status: 'active', objective })
+        // Whose it is, as a client reads it: a socket's another connection's, the window's and a paired device's the person's.
+        assert.strictEqual(accepted?.setBy, persons ? 'person' : 'anotherConnection')
         assert.deepStrictEqual(yield* set, accepted)
         const active = yield* client.SetThreadGoal({ commandId: commandId(), threadId, control: { action: 'resume' } })
         assert.strictEqual(active?.revision, accepted?.revision)
         yield* send('/goal')
         const thread = yield* until(client.GetThread({ threadId }), (snapshot) => snapshot.session?.turnRunning === true)
         assert.include(thread.session, { agentId: 'codex', model: 'small', effort: 'low' })
+        assert.strictEqual(thread.task.goal?.setBy, accepted?.setBy)
         assert.isTrue(thread.items.some((item) => item.kind === 'notice' && item.content.title === 'Goal · active'))
         const [round] = yield* until(
           store(
