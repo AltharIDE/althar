@@ -80,25 +80,46 @@ WAITS = re.compile(r'(?:eslint|oxlint)-disable(?:-next-line|-line)?\s+[^\n]*\bal
 WRITTEN = re.compile(r'\bconst\s+written\b[^=]*=\s*')
 # A property at the start of its line, as the formatter puts each of a long object's.
 PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
-# An error the runtime makes for a client itself; and where it says the errors the person can put right, and their codes.
+# An error the home makes for a client itself; and where the runtime says its errors in words, and gives them their codes.
 API_ERROR = re.compile(r'\bnew\s+ApiError\(')
 EXPECTED = re.compile(r'\bexport\s+const\s+expected\s*=\s*new\s+Set\(\[(.*?)\]\)', re.S)
+# A runtime error words.ts says, by its tag: a case of its switches. ApiError, worded already, passes through as it is.
+WORDED_CASE = re.compile(r"\bcase\s+'([A-Z]\w*)'\s*:")
+# A tag errorCodes.ts gives a code: a case of what it makes of an error, or one of its lists of tags, comments apart.
+CODED_LIST = re.compile(r'\bconst\s+(?:BARE|CARRIED)\s*=\s*\[(.*?)\]', re.S)
+# The parts of the desktop app and the host that are the home's, and send its errors: the desktop's runtime process.
+HOME_SIDE = ('apps/desktop/src/runtime', 'apps/host/src')
 # Each file and folder counted by name is named from the root, so the reorganization's mover rewrites it as it moves
 # (scripts/structure/move.ts).
 WORDS_FILE = 'packages/runtime/src/store/words/words.ts'
 CODES_FILE = 'packages/runtime/src/kit/errors/errorCodes.ts'
 # A decision made by an error's reason, why or message, rather than its code (the contract's `refusalOf`): one of them
-# compared with words or a constant, searched, or a switch or a set of them; not a test of its type or of it being empty.
-ERRORISH = r'(?:failure|error|failed|refused|err|read\??\.error|result\.failure|failed\.value|\w+\.error)'
+# compared with words, a constant or another value, searched or looked for among others, or a switch on it; or what a
+# client says of an error, searched. Not a test of its type, or of it being empty.
+ERRORISH = r'(?:failure|error|failed|refused|err|e|cause|read\??\.error|result\.failure|failed\.value|\w+\.error)'
 SAID = r'\??\.(?:reason|why|message)'
-WORD = r'''(?:'[^'\n]+'|"[^"\n]+"|\b[A-Z][A-Z0-9_]+\b)'''
+WORD = r'''(?:'[^'\n]+'|"[^"\n]+"|`[^`\n]+`|\b(?!(?:undefined|null|true|false)\b)[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)'''
 DECIDES = re.compile(
     rf'(?<!typeof )\b{ERRORISH}{SAID}\s*[!=]==?\s*{WORD}'
     rf'|{WORD}\s*[!=]==?\s*{ERRORISH}{SAID}\b'
     rf'|\b{ERRORISH}{SAID}\??\.(?:includes|startsWith|endsWith|match|test)\('
-    rf'|\.test\(\s*{ERRORISH}{SAID}\s*\)'
+    rf'|\.(?:includes|has|indexOf|test)\(\s*(?:String\(\s*)?{ERRORISH}{SAID}\b'
     r'|\.has\([^)\n]*\.reason\b'
-    rf'|\bswitch\s*\(\s*{ERRORISH}\??\.(?:reason|why)\s*\)')
+    rf'|\bswitch\s*\(\s*{ERRORISH}\??\.(?:reason|why)\s*\)'
+    r'|\b(?:messageOf|errorWords)\([^()\n]*\)\??\.(?:includes|startsWith|endsWith|match)\('
+    r'|\.test\(\s*(?:messageOf|errorWords)\(')
+# A reason or why taken out of an error, and decided by: where a file destructures one, its comparisons with words.
+DESTRUCTURED = re.compile(rf'\{{[^}}\n]*\b(reason|why)\b[^}}\n]*\}}\s*=\s*{ERRORISH}\b')
+
+
+def decisions(source):
+    """The places a client decides by an error's words in a file: its own, and those of a reason or why it took out."""
+    found = len(DECIDES.findall(source))
+    for name in set(DESTRUCTURED.findall(source)):
+        found += len(re.findall(rf'(?<![.\w]){name}\s*[!=]==?\s*{WORD}|{WORD}\s*[!=]==?\s*(?<![.\w]){name}\b', source))
+    return found
+
+
 # A fork of the runtime's own, called or passed to pipe; those in the registry that starts background work by name don't count.
 FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
 REGISTRY = 'packages/runtime/src/kit/background/background.ts'
@@ -264,16 +285,20 @@ def arguments(source, start):
     return source[start + 1:]
 
 
-def uncoded(sources):
-    """The ApiErrors the runtime makes with no code, and the errors the person can put right that it gives none."""
+def uncoded(sources, home=()):
+    """The ApiErrors the home makes with no code, and the runtime's errors it says in words that it gives none."""
     made = 0
-    for source in sources.values():
+    for source in [*sources.values(), *home]:
         # Strings and comments apart: `code` in words isn't a code given.
         bare = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
         made += sum(not re.search(r'\bcode\b', arguments(bare, match.end() - 1)) for match in API_ERROR.finditer(bare))
-    expected = EXPECTED.search(sources.get(within(WORDS_FILE), ''))
-    reasons = set(re.findall(r"'(\w+)'", expected.group(1))) if expected else set()
-    coded = set(re.findall(r"'([A-Z]\w*)'", sources.get(within(CODES_FILE), '')))
+    words = sources.get(within(WORDS_FILE), '')
+    expected = EXPECTED.search(words)
+    # Each error words.ts says: the person's to put right (its `expected`), and every other it has words for.
+    reasons = (set(re.findall(r"'(\w+)'", expected.group(1))) if expected else set()) | set(WORDED_CASE.findall(words))
+    reasons.discard('ApiError')
+    codes = re.sub(r'//[^\n]*|/\*.*?\*/', '', sources.get(within(CODES_FILE), ''), flags=re.S)
+    coded = set(WORDED_CASE.findall(codes)) | {tag for listed in CODED_LIST.findall(codes) for tag in re.findall(r"'([A-Z]\w*)'", listed)}
     return made, len(reasons - coded)
 
 
@@ -343,7 +368,7 @@ def count(tree):
     sizes = cycles(runtime)
     live, effect, sleeping = live_tests(tree.sources(RUNTIME_TESTS, tests=True))
     hosts, agents = compared(CODE_HOSTS), compared(AGENTS)
-    made, worded = uncoded(runtime)
+    made, worded = uncoded(runtime, [source for folder in HOME_SIDE for source in tree.sources(folder).values()])
     found = {
         'runtime-cycle-files': (sum(sizes), {'sizes': sizes}),
         'runtime-largest-cycle': (sizes[0] if sizes else 0, {}),
@@ -365,7 +390,7 @@ def count(tree):
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
     found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})
-    found['client-decisions-by-words'] = (sum(len(DECIDES.findall(source)) for folder in CLIENTS for source in tree.sources(folder).values()), {})
+    found['client-decisions-by-words'] = (sum(decisions(source) for folder in CLIENTS for source in tree.sources(folder).values()), {})
     unmoved = exempt(tree)
     found['structure-exempt-packages'] = (len(unmoved), {'packages': unmoved} if unmoved else {})
     return found

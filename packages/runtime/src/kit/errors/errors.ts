@@ -254,6 +254,8 @@ export class NoChangeToOpen extends Schema.TaggedError<NoChangeToOpen>()('NoChan
   taskId: Schema.String,
   why: Schema.Literals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts']),
   detail: Schema.optional(Schema.String),
+  /** The files `detail` names, by their paths. */
+  files: Schema.optional(Schema.Array(Schema.String)),
 }) {}
 
 /**

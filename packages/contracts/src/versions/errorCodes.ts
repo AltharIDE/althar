@@ -203,8 +203,17 @@ export const ErrorCode = OpenUnion(
       files: Schema.Array(Schema.String),
       detail: Schema.String,
     }),
-    /** A pull request with nothing to open: why, and the files it concerns as the runtime lists them (a.ts, b.ts and 3 more). */
-    Schema.Struct({ _tag: Schema.Literal('NoChangeToOpen'), why: OpenRefusal, files: Schema.optional(Schema.String) }),
+    /**
+     * A pull request with nothing to open: why, and the files it concerns, by their paths (`paths`), which this
+     * release's words list; and as a home of the release before listed them in words (`files`: a.ts, b.ts and 3 more),
+     * which a client of that release says, kept for it.
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('NoChangeToOpen'),
+      why: OpenRefusal,
+      files: Schema.optional(Schema.String),
+      paths: Schema.optional(Schema.Array(Schema.String)),
+    }),
     /** What the person saw moved on before their press: the task's branch, its folder, or, left out, its pull request. */
     Schema.Struct({ _tag: Schema.Literal('ChangedSinceSeen'), what: Schema.optional(OpenLiterals(['branch', 'folder'], 'unknown')) }),
     /**
@@ -252,8 +261,13 @@ export const ErrorCode = OpenUnion(
     }),
     /** A repository that couldn't be cloned: why, the repository as its host names it, and the host by name (none for an address that isn't one). */
     Schema.Struct({ _tag: Schema.Literal('CloneRefused'), why: CloneRefusal, remote: Schema.String, host: Schema.String }),
-    /** A project's repository that couldn't be put on a host: why, the repository there, and the host by name. */
-    Schema.Struct({ _tag: Schema.Literal('PublishRefused'), why: PublishRefusal, remote: Schema.String, host: Schema.String }),
+    /** A project's repository that couldn't be put on a host: why, the repository there, and the host by name, where its words name it. */
+    Schema.Struct({
+      _tag: Schema.Literal('PublishRefused'),
+      why: PublishRefusal,
+      remote: Schema.String,
+      host: Schema.optional(Schema.String),
+    }),
     /** A new repository that can't be made where asked: a folder of its `name` is there, in the folder named `in`; or the project has no name for it. */
     Schema.Struct({
       _tag: Schema.Literal('RepositoryRefused'),
@@ -288,8 +302,8 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('NotConnected'), service: Schema.optional(Schema.String) }),
     /** A link given for an issue that is to something else: what, in its host's words (pull request, merge request). */
     Schema.Struct({ _tag: Schema.Literal('NotAnIssue'), what: Schema.String }),
-    /** A command-line tool that isn't signed in to a host on the home's computer, which its home names. */
-    Schema.Struct({ _tag: Schema.Literal('CliSignedOut'), tool: Schema.String, host: Schema.String }),
+    /** A command-line tool that isn't signed in to a host on the home's computer: which, its home says, naming its computer. */
+    bare('CliSignedOut'),
     /** A command-line tool that didn't say in time whether it is signed in. */
     Schema.Struct({ _tag: Schema.Literal('CliUnanswered'), tool: Schema.String }),
     /** An address a command-line tool's sign-in isn't given to. */
@@ -297,10 +311,15 @@ export const ErrorCode = OpenUnion(
     /** A token of another account than the one asked for: whose it is (`login`), and whose was asked for. */
     Schema.Struct({ _tag: Schema.Literal('OtherAccount'), login: Schema.String, expected: Schema.String }),
     /**
-     * What a code host or tracker said no to: why, the service by name (The service, where Althar doesn't know it), and
-     * the last line of what it said, if anything.
+     * What a code host or tracker said no to: why, the service by name (The service, where Althar doesn't know it), and,
+     * for a refusal its words quote (`forbidden`, `rejected`), the last line of what it said.
      */
-    Schema.Struct({ _tag: Schema.Literal('ConnectorFailed'), why: HostRefusal, service: Schema.String, said: Schema.String }),
+    Schema.Struct({
+      _tag: Schema.Literal('ConnectorFailed'),
+      why: HostRefusal,
+      service: Schema.String,
+      said: Schema.optional(Schema.String),
+    }),
     /**
      * A push its remote didn't take: why; the branch it follows (origin/main); what the remote said, for one it refused, or
      * the files it held back, for protected ones; the host by name, where Althar knows it; and the switches that would let
@@ -316,8 +335,11 @@ export const ErrorCode = OpenUnion(
     }),
     /** A git command that failed: what git said only the home has, which its message says. */
     bare('GitFailed'),
-    /** An account not signed out: still there (`staying`), with the command that signs it out, or about to be removed, which its home says. */
-    Schema.Struct({ _tag: Schema.Literal('SignOutFailed'), staying: Schema.Boolean, line: Schema.String }),
+    /**
+     * An account not signed out: still there (`staying`), with the command that signs it out (`line`); or about to be
+     * removed, which its home says, naming its computer.
+     */
+    Schema.Struct({ _tag: Schema.Literal('SignOutFailed'), staying: Schema.Boolean, line: Schema.optional(Schema.String) }),
     Schema.Struct({ _tag: Schema.Literal('AccountRefused'), why: AccountRefusal }),
     /** An outward action whose earlier answer was lost, which doing again could do twice. */
     bare('OutwardUncertain'),
@@ -349,6 +371,14 @@ export const ErrorCode = OpenUnion(
     }),
     /** A record of Althar's own made twice by one id, for two different things. */
     bare('CommandIdReused'),
+    /** An option an agent doesn't offer: the value asked for. */
+    Schema.Struct({ _tag: Schema.Literal('OptionUnavailable'), value: Schema.String }),
+    /** A lead still on its last turn. */
+    bare('TurnInProgress'),
+    /** The coordinator's agent, not signed in: by its name. */
+    Schema.Struct({ _tag: Schema.Literal('CoordinatorUnavailable'), name: Schema.String }),
+    /** The home's profile, in use by another copy of Althar. */
+    bare('DatabaseInUse'),
 
     /**
      * A saved place in the home's history a client can't go on from: unconfirmed, the history moved while it was read,
@@ -394,12 +424,20 @@ export const ErrorCode = OpenUnion(
     }),
     /** A connection the home refused, or its private connection it couldn't open (`no_socket`). */
     Schema.Struct({ _tag: Schema.Literal('ConnectionRefused'), why: OpenLiterals(['refused', 'no_socket'], 'unknown') }),
+    /**
+     * Phones not let in or shut out as asked: the switch, or the certificate phones check, not saved; the port taken,
+     * which its home says, naming its computer; or shut out but not saved, so they'd be let in again at a restart.
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('PhonesRefused'),
+      why: OpenLiterals(['unsaved', 'certificate', 'port_taken', 'shut_unsaved'], 'unknown'),
+    }),
     /** A pairing code that won't do: invalid, expired or used; too many active; or phones can't reach the home yet. */
     Schema.Struct({ _tag: Schema.Literal('PairingRefused'), why: OpenLiterals(['code', 'too_many', 'unreachable'], 'unknown') }),
     /** An approval the home couldn't verify, one not there any more, or a security key it couldn't register (`key_refused`). */
     Schema.Struct({ _tag: Schema.Literal('ApprovalRefused'), why: OpenLiterals(['unverified', 'unavailable', 'key_refused'], 'unknown') }),
-    /** A message refused while another tool has its conversation open: that tool, by name. */
-    Schema.Struct({ _tag: Schema.Literal('OpenElsewhere'), tool: Schema.String }),
+    /** A message refused while another tool has its conversation open: which, by the agent it is. */
+    Schema.Struct({ _tag: Schema.Literal('OpenElsewhere'), agent: OpenLiterals(['claude_code', 'codex'], 'unknown') }),
     /** A home that takes no workers, takes them only by its operator's certificates, or whose workers' projects its operator sets. */
     Schema.Struct({ _tag: Schema.Literal('WorkersOff'), why: OpenLiterals(['none', 'certificates', 'operator'], 'unknown') }),
     /**
@@ -567,7 +605,7 @@ export const ErrorCode = OpenUnion(
     /**
      * A pull request not attached to a task: why, with the pull request by its name (GitHub PR #12), its state, its
      * branch, where it is (`path`), where the task pushes (`pushes`), the task in the way (`task`), the files it concerns
-     * as the runtime lists them, the repositories the task changes, and what its host said, for one it refused.
+     * by their paths, the repositories the task changes, and what its host said, for one it refused.
      */
     Schema.Struct({
       _tag: Schema.Literal('AttachRefused'),
@@ -604,7 +642,7 @@ export const ErrorCode = OpenUnion(
       path: Schema.optional(Schema.String),
       pushes: Schema.optional(Schema.String),
       task: Schema.optional(Schema.String),
-      files: Schema.optional(Schema.String),
+      files: Schema.optional(Schema.Array(Schema.String)),
       repositories: Schema.optional(Schema.Array(Schema.String)),
       said: Schema.optional(Schema.String),
     }),

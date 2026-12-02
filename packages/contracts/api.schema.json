@@ -8412,6 +8412,19 @@
                 }
               ]
             },
+            "paths": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "why": {
               "anyOf": [
                 {
@@ -8742,7 +8755,14 @@
               "type": "string"
             },
             "host": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "remote": {
               "type": "string"
@@ -8766,7 +8786,7 @@
               ]
             }
           },
-          "required": ["_tag", "why", "remote", "host"],
+          "required": ["_tag", "why", "remote"],
           "type": "object"
         },
         {
@@ -9100,15 +9120,9 @@
             "_tag": {
               "enum": ["CliSignedOut"],
               "type": "string"
-            },
-            "host": {
-              "type": "string"
-            },
-            "tool": {
-              "type": "string"
             }
           },
-          "required": ["_tag", "tool", "host"],
+          "required": ["_tag"],
           "type": "object"
         },
         {
@@ -9167,7 +9181,14 @@
               "type": "string"
             },
             "said": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "service": {
               "type": "string"
@@ -9191,7 +9212,7 @@
               ]
             }
           },
-          "required": ["_tag", "why", "service", "said"],
+          "required": ["_tag", "why", "service"],
           "type": "object"
         },
         {
@@ -9329,13 +9350,20 @@
               "type": "string"
             },
             "line": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "staying": {
               "type": "boolean"
             }
           },
-          "required": ["_tag", "staying", "line"],
+          "required": ["_tag", "staying"],
           "type": "object"
         },
         {
@@ -9564,6 +9592,56 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["OptionUnavailable"],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "value"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["TurnInProgress"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CoordinatorUnavailable"],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "name"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["DatabaseInUse"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SnapshotRequired"],
               "type": "string"
             },
@@ -9722,6 +9800,35 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["PhonesRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["unsaved", "certificate", "port_taken", "shut_unsaved"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["unsaved", "certificate", "port_taken", "shut_unsaved"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["PairingRefused"],
               "type": "string"
             },
@@ -9783,11 +9890,26 @@
               "enum": ["OpenElsewhere"],
               "type": "string"
             },
-            "tool": {
-              "type": "string"
+            "agent": {
+              "anyOf": [
+                {
+                  "enum": ["claude_code", "codex"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["claude_code", "codex"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
             }
           },
-          "required": ["_tag", "tool"],
+          "required": ["_tag", "agent"],
           "type": "object"
         },
         {
@@ -10483,7 +10605,10 @@
             "files": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
@@ -11127,12 +11252,17 @@
                       "ReviewDraftIncomplete",
                       "RuleOnAnotherList",
                       "CommandIdReused",
+                      "OptionUnavailable",
+                      "TurnInProgress",
+                      "CoordinatorUnavailable",
+                      "DatabaseInUse",
                       "SnapshotRequired",
                       "RequestFailed",
                       "ConnectionClosed",
                       "CommandRefused",
                       "DeviceRefused",
                       "ConnectionRefused",
+                      "PhonesRefused",
                       "PairingRefused",
                       "ApprovalRefused",
                       "OpenElsewhere",

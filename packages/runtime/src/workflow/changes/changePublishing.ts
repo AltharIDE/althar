@@ -480,7 +480,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const changed = (yield* git(task.path, '-c', 'core.quotePath=false', 'diff', '--name-only', 'HEAD'))
         .split('\n')
         .filter((file) => file !== '')
-      if (changed.length > 0) return yield* new NoChangeToOpen({ taskId, why: 'uncommitted', detail: filesWord(changed) })
+      if (changed.length > 0) return yield* new NoChangeToOpen({ taskId, why: 'uncommitted', detail: filesWord(changed), files: changed })
       const fresh = yield* nextBranch(task, pushTarget)
       let base = task.baseCommit
       // Where the new branch starts, the commits after `head` cherry-picked onto it; null where it is the task's branch as it is.
@@ -520,7 +520,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           // A bounded Ship retains its recovery branch, including anything committed there while it switched.
           if (task.acceptedHead === undefined) yield* Effect.ignore(git(task.path, 'branch', '-D', fresh))
           return yield* new NoChangeToOpen(
-            conflicted === null ? { taskId, why: 'working' } : { taskId, why: 'conflicts', detail: filesWord(conflicted) },
+            conflicted === null
+              ? { taskId, why: 'working' }
+              : { taskId, why: 'conflicts', detail: filesWord(conflicted), files: conflicted },
           )
         }
       }
@@ -530,7 +532,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           : yield* pickOnto(task.path, carry, (as ??= yield* committerIn(task.path, { projectId, threadId: task.threadId })))
       if (carriedConflict !== null) {
         yield* restore
-        return yield* new NoChangeToOpen({ taskId, why: 'conflicts', detail: filesWord(carriedConflict) })
+        return yield* new NoChangeToOpen({ taskId, why: 'conflicts', detail: filesWord(carriedConflict), files: carriedConflict })
       }
       if (start === null && (yield* commitOf(task.path, `refs/heads/${task.branch}`)) !== source) {
         yield* restore
@@ -1295,7 +1297,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         if (leftover) return yield* refuseLeftover()
         if (Option.isSome(yield* sessions.running(task.threadId))) return yield* refuse({ why: 'lead_working', name })
         const left = yield* uncommittedFiles(row.path)
-        if (left.length > 0) return yield* refuse({ why: 'uncommitted', name, files: filesWord(left) })
+        if (left.length > 0) return yield* refuse({ why: 'uncommitted', name, files: left })
         const before = yield* commitOf(row.path, 'HEAD')
         // Kept, so what it was on is never lost.
         yield* git(row.path, 'update-ref', `refs/althar/before-attach/${row.branch}`, before)
@@ -1307,7 +1309,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             yield* git(row.path, 'checkout', '-q', '--detach', before)
             yield* git(row.path, 'branch', '-q', '-D', row.branch)
           }
-          return yield* refuse({ why: 'conflicts', name, files: filesWord(conflicted) })
+          return yield* refuse({ why: 'conflicts', name, files: conflicted })
         }
         // Where its change starts: where what it started from meets the head.
         const met = yield* gitOutcome(row.path, 'merge-base', base ?? tip, tip)

@@ -114,6 +114,7 @@ const MADE = new Set([
   'DeviceRefused',
   'ConnectionRefused',
   'PairingRefused',
+  'PhonesRefused',
   'ApprovalRefused',
   'OpenElsewhere',
   'WorkersOff',
@@ -168,7 +169,14 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
         }),
       ]
     case 'NoChangeToOpen':
-      return [new NoChangeToOpen({ taskId: 't', why: code.why, ...(code.files === undefined ? {} : { detail: code.files }) })]
+      return [
+        new NoChangeToOpen({
+          taskId: 't',
+          why: code.why,
+          ...(code.files === undefined ? {} : { detail: code.files }),
+          ...(code.paths === undefined ? {} : { files: code.paths }),
+        }),
+      ]
     case 'ChangedSinceSeen':
       return [new ChangedSinceSeen({ taskId: 't', ...(code.what === undefined ? {} : { what: code.what }) })]
     case 'SessionRunning':
@@ -209,7 +217,7 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
       ]
     case 'CloneRefused':
     case 'PublishRefused':
-      return [{ _tag: code._tag, reason: code.why, remote: code.remote, host: code.host }]
+      return [{ _tag: code._tag, reason: code.why, remote: code.remote, host: 'host' in code ? (code.host ?? '') : 'GitLab' }]
     case 'RepositoryRefused':
       return [{ _tag: code._tag, reason: code.why, name: code.name ?? '', parent: code.in === undefined ? '' : `/home/${code.in}` }]
     case 'RepositoriesNeeded':
@@ -232,7 +240,7 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
     case 'NotAnIssue':
       return [{ _tag: code._tag, link: 'https://x', what: code.what }]
     case 'CliSignedOut':
-      return [{ _tag: code._tag, tool: code.tool, host: code.host }]
+      return [{ _tag: code._tag, tool: 'gh', host: 'github.com' }]
     case 'CliUnanswered':
       return [{ _tag: code._tag, tool: code.tool, message: 'timed out' }]
     case 'CliElsewhere':
@@ -240,7 +248,7 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
     case 'OtherAccount':
       return [{ _tag: code._tag, login: code.login, expected: code.expected }]
     case 'ConnectorFailed':
-      return [{ _tag: code._tag, product: productId(code.service), reason: code.why, message: code.said }]
+      return [{ _tag: code._tag, product: productId(code.service), reason: code.why, message: code.said ?? '' }]
     case 'PushRefused': {
       const signIn = code.why === 'sign_in_denied' || code.why === 'sign_in_forbidden'
       return [
@@ -259,7 +267,7 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
     case 'GitFailed':
       return [{ _tag: code._tag, args: ['push'], cwd: '/r', stderr: '' }]
     case 'SignOutFailed':
-      return [{ _tag: code._tag, line: code.line, staying: code.staying }]
+      return [{ _tag: code._tag, line: code.line ?? 'claude logout', staying: code.staying }]
     case 'OutwardUncertain':
       return [{ _tag: code._tag, operation: 'merge' }]
     case 'DraftClosed':
@@ -271,6 +279,14 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
       return [{ _tag: code._tag }]
     case 'ReviewDraftIncomplete':
       return [{ _tag: code._tag, draftId: 'd', missing: code.missing }]
+    case 'OptionUnavailable':
+      return [{ _tag: code._tag, configId: 'effort', value: code.value, available: [] }]
+    case 'TurnInProgress':
+      return [{ _tag: code._tag, sessionId: 's' }]
+    case 'CoordinatorUnavailable':
+      return [{ _tag: code._tag, agentId: 'codex', agentName: code.name }]
+    case 'DatabaseInUse':
+      return [{ _tag: code._tag, filename: '/p/althar.db' }]
     case 'RuleOnAnotherList':
       return [{ _tag: code._tag, pattern: code.pattern, exact: code.exact, list: code.list }]
     default:
@@ -292,7 +308,7 @@ describe('an error with a code', () => {
             case 'CantMerge':
               return `${Device} has no ${code.detail} branch to merge into.`
             case 'CliSignedOut':
-              return `${code.tool} isn't signed in to ${code.host} on ${thisDevice()}.`
+              return `gh isn't signed in to github.com on ${thisDevice()}.`
             case 'SignOutFailed':
               return `Couldn't sign this account out. Try again, or remove it anyway: its sign-in may stay on ${thisDevice()}.`
             case 'GitFailed':

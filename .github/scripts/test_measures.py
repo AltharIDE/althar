@@ -229,9 +229,18 @@ class Counts(unittest.TestCase):
 
     def test_counts_the_errors_the_runtime_sends_with_no_code(self):
         tree = {
-            # Of three reasons the person can put right, two have codes.
-            'packages/runtime/src/store/words/words.ts': "export const expected = new Set([\n  'NotFound',\n  'TaskRefused',\n  'NotARepository',\n])",
-            'packages/runtime/src/kit/errors/errorCodes.ts': "switch (tag) { case 'NotFound': return {} }\nconst BARE = ['TaskRefused'] as const",
+            # Of three reasons the person can put right, and two more it has words for, two have codes; a tag in a comment
+            # of errorCodes.ts, or in its words, isn't one.
+            'packages/runtime/src/store/words/words.ts': "\n".join([
+                "export const expected = new Set([\n  'NotFound',\n  'TaskRefused',\n  'NotARepository',\n])",
+                "switch (tag) { case 'SessionFailed': return summary\n case 'TurnInProgress': return 'Wait.'\n case 'ApiError': return said }",
+            ]),
+            'packages/runtime/src/kit/errors/errorCodes.ts': "\n".join([
+                "switch (tag) { case 'NotFound': return {} }",
+                "const BARE = ['TaskRefused'] as const",
+                "// 'NotARepository' and 'SessionFailed' have none yet.",
+                "const said = 'TurnInProgress'",
+            ]),
             # Two made with none, a code only in words among them; one given its code, one made of one, and a comment's, don't count.
             'packages/runtime/src/api/home.ts': "\n".join([
                 "return yield* new ApiError({ reason: 'Invalid', message: 'Say which (one).' })",
@@ -240,9 +249,12 @@ class Counts(unittest.TestCase):
                 "return yield* codedError({ _tag: 'Forbidden', why: 'admin' })",
                 "const told = new ApiError({ reason: 'Other', message: 'Its code is wrong.' })",
             ]),
+            # The desktop's own part of the home sends its errors too.
+            'apps/desktop/src/runtime/phones.ts': "const failed = (message: string) => new ApiError({ reason: 'PhonesCantReach', message })",
+            'apps/desktop/src/renderer/client.ts': "throw new ApiError({ reason: 'Unchanged', message: 'The window’s own.' })",
         }
         found = measures.count(measures.Tree(Tree(tree).root))
-        self.assertEqual(found['runtime-uncoded-errors'], (3, {'made': 2, 'worded': 1}))
+        self.assertEqual(found['runtime-uncoded-errors'], (6, {'made': 3, 'worded': 3}))
 
     def test_counts_where_a_client_decides_by_an_errors_words(self):
         tree = {
@@ -258,8 +270,19 @@ class Counts(unittest.TestCase):
             # The command line's too; a test's are apart.
             'apps/cli/src/attachment/attachment.ts': "error instanceof ApiError && error.reason !== 'ConnectionClosed'",
             'apps/cli/src/attachment/attachment.test.ts': "if (failure.reason === 'SnapshotRequired') again()",
+            # Five more: among a list, a reason taken out of the error, by another name, against a template or a constant,
+            # and what a client says of it, searched.
+            'apps/desktop/src/main/homes/pictures.ts': "\n".join([
+                "if (['NotFound', 'Gone'].includes(failure.reason)) return null",
+                "const { reason } = error",
+                "if (reason === 'NotFound') return null",
+                "if (e.why === `${kind}_gone` || cause.reason === NOT_FOUND) return null",
+                "if (messageOf(failure).includes('too large')) offer()",
+                # Its type and its emptiness, and a field of something else, aren't.
+                "if (typeof e.message === 'string' && e.message !== '' && stuck.why === 'usage_limit') say()",
+            ]),
         }
-        self.assertEqual(Tree({**RUNTIME, **tree}).count()['client-decisions-by-words'], 5)
+        self.assertEqual(Tree({**RUNTIME, **tree}).count()['client-decisions-by-words'], 10)
 
     def test_counts_the_packages_not_moved_into_folders(self):
         tree = {

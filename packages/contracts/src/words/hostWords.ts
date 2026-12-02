@@ -8,7 +8,7 @@ import { sentence } from './sentence'
  */
 
 /** What a code host or tracker said no to, or why it couldn't be asked, by why, with the last line it said. */
-export const connectorFailed = ({ why, service, said }: CodeOf<'ConnectorFailed'>): string | undefined => {
+export const connectorFailed = ({ why, service, said = '' }: CodeOf<'ConnectorFailed'>): string | undefined => {
   const what = said === '' ? '' : `: ${said}`
   switch (why) {
     case 'unauthorized':

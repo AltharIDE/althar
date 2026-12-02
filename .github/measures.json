@@ -89,7 +89,7 @@
       "baseline": 140
     },
     "client-decisions-by-words": {
-      "what": "Places the window, its main process and the command line decide by what an error says rather than its code: an error's `reason`, `why` or `message` (of a `failure`, an `error` and the like) compared with words or a constant, searched (includes, a regex's test), looked for in a set, or switched on, in apps/desktop/src and apps/cli/src, tests and stories apart. A client decides by its code (the contract's `refusalOf` and `refusedAs`), which reads a home of an older release by the reason and why it sent, in that one place (docs/plans/refactor.md, 3.6). Rough: an error held in a variable named otherwise isn't seen; a check of its type, or of it being empty, isn't a decision.",
+      "what": "Places the window, its main process and the command line decide by what an error says rather than its code, in apps/desktop/src and apps/cli/src, tests and stories apart: an error's `reason`, `why` or `message` (of a `failure`, an `error`, `e`, `cause` and the like) compared with words, a template, a constant or another value, searched (includes, a regex's test), looked for among others (a list's includes, a set's has), or switched on; a reason or why taken out of one and compared; and what a client says of an error (`messageOf`, `errorWords`) searched. A client decides by its code (the contract's `refusalOf` and `refusedAs`), which reads a home of the release before codes by the reason, why and words it sent, in that one place (docs/plans/refactor.md, 3.6). Rough: an error held in a variable named otherwise isn't seen; a check of its type, or of it being empty, isn't a decision.",
       "baseline": 0
     },
     "runtime-unnamed-forks": {
@@ -105,11 +105,11 @@
       "baseline": 4
     },
     "runtime-uncoded-errors": {
-      "what": "Errors the runtime sends a client with no code (docs/plans/refactor.md, 3.6): an ApiError packages/runtime/src makes itself, a `new ApiError(` whose arguments don't say `code` (detail.made), and a reason words.ts says the person caused or can put right (its `expected`) that errorCodes.ts gives no code (detail.worded). A client says an error with a code in its own words; one with none, only as the home said it. A refusal made with the contract's `codedError` has one. The two left are worded by other packages, for agents: the skills package's refusals (SkillRefused, but for the two the runtime makes) and the agents' tools' (ToolRefused, one sentence each, three hundred). Rough: a code given through a variable named otherwise isn't seen, and a reason is seen as coded once errorCodes.ts names it, whatever its case does.",
-      "baseline": 2,
+      "what": "Errors the home sends a client with no code (docs/plans/refactor.md, 3.6): an ApiError packages/runtime/src, or the desktop's runtime process (apps/desktop/src/runtime) or apps/host/src, makes itself, a `new ApiError(` whose arguments don't say `code` (detail.made); and an error of the runtime's that words.ts says, the person's to put right (its `expected`) or any other it has a case for, that errorCodes.ts gives no code: a case of what it makes of an error, or one of its lists of tags, comments apart (detail.worded). A client says an error with a code in its own words, and decides by it; one with none, only as the home said it. A refusal made with the contract's `codedError` has one. Those left are said in words made elsewhere: what an agent said as it couldn't start, was refused or stopped (AgentStartFailed, AgentExited, AgentRequestFailed, StartTimedOut, ModelSwitchedOff, SessionFailed, EffortUnchanged, ModelUnchanged), an install's, the keychain's (SecretsUnavailable), the skills package's (SkillRefused, but for the two the runtime makes), the agents' tools' (ToolRefused, a sentence each), and the fast lane's and automations' refusals, worded for the coordinator (FastLaneRefused, AutomationRefused). Rough: a code given through a variable named otherwise isn't seen.",
+      "baseline": 14,
       "detail": {
         "made": 0,
-        "worded": 2
+        "worded": 14
       }
     },
     "fake-agent-reads": {

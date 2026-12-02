@@ -2,6 +2,7 @@ import { Option, Schema } from 'effect'
 
 import { ApiError } from '../api/shared'
 import { ErrorCode, type SentCode } from '../versions/errorCodes'
+import { fiveOf } from './sentence'
 import {
   agentConnectionRefused,
   approvalRefused,
@@ -10,6 +11,7 @@ import {
   deviceRefused,
   goalRefused,
   pairingRefused,
+  phonesRefused,
   snapshotRequired,
   workersOff,
   workspaceSnapshotRefused,
@@ -95,6 +97,9 @@ const gone = {
   helper: 'helper',
   change: 'change',
 } as const
+
+/** The tools that may hold a conversation brought into a thread, by the name the person knows them by. */
+const elsewhere = { claude_code: 'Claude Code', codex: 'Codex' } as const
 
 /** What isn't there any more that is said its own way: what a home's workers and windows elsewhere ask of it, by its name where it has one. */
 const goneOwnWay = {
@@ -217,7 +222,9 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     case 'CantMerge':
       return cantMerge[code.why]({ ...code, into: code.into ?? 'the default branch' })
     case 'NoChangeToOpen':
-      return code.why === 'unknown' ? undefined : noChangeToOpen[code.why](code.files ?? '')
+      return code.why === 'unknown'
+        ? undefined
+        : noChangeToOpen[code.why](code.paths === undefined ? (code.files ?? '') : fiveOf(code.paths))
     case 'ChangedSinceSeen':
       return code.what === 'branch'
         ? 'The branch changed since you looked. Look again, then push.'
@@ -304,7 +311,9 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return undefined
     // One about to be removed names the home's computer, where its sign-in may stay.
     case 'SignOutFailed':
-      return code.staying ? `Couldn't sign this account out. Try again, or run ${code.line} in Terminal.` : undefined
+      return code.staying && code.line !== undefined
+        ? `Couldn't sign this account out. Try again, or run ${code.line} in Terminal.`
+        : undefined
     case 'AccountRefused':
       return accountRefused[code.why]
     case 'OutwardUncertain':
@@ -328,6 +337,14 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     }
     case 'CommandIdReused':
       return 'Something went wrong. Try again.'
+    case 'OptionUnavailable':
+      return `The agent doesn't offer ${code.value}.`
+    case 'TurnInProgress':
+      return 'The lead is still on its last turn.'
+    case 'CoordinatorUnavailable':
+      return `${code.name} isn't signed in. Sign it in, or pick another agent for the coordinator.`
+    case 'DatabaseInUse':
+      return 'Another copy of Althar is using this profile.'
     case 'SnapshotRequired':
       return snapshotRequired[code.why]
     case 'RequestFailed':
@@ -345,7 +362,11 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     case 'ApprovalRefused':
       return approvalRefused[code.why]
     case 'OpenElsewhere':
-      return `${code.tool} still has this conversation open in another window. Close it there and send again.`
+      return code.agent === 'unknown'
+        ? undefined
+        : `${elsewhere[code.agent]} still has this conversation open in another window. Close it there and send again.`
+    case 'PhonesRefused':
+      return phonesRefused[code.why]
     case 'WorkersOff':
       return workersOff[code.why]
     // In the words of what manages the home's workers, which the home says.

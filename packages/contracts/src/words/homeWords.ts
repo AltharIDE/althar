@@ -55,6 +55,15 @@ export const pairingRefused = {
   unknown: undefined,
 } as const satisfies Record<CodeOf<'PairingRefused'>['why'], string | undefined>
 
+/** Phones not let in or shut out as asked, by why: a port taken, naming the home's computer, its home says. */
+export const phonesRefused = {
+  unsaved: 'Althar couldn’t save whether phones are let in. Check the profile’s folder and try again.',
+  certificate: 'Althar couldn’t keep the certificate phones check. Check the profile’s folder and try again.',
+  port_taken: undefined,
+  shut_unsaved: 'Phones are shut out now, but Althar couldn’t save that, so they’d be let in again when it restarts. Try again.',
+  unknown: undefined,
+} as const satisfies Record<CodeOf<'PhonesRefused'>['why'], string | undefined>
+
 export const approvalRefused = {
   unverified: 'This approval could not be verified. Open it again from Althar.',
   unavailable: 'This approval is unavailable. Open the request in Althar again.',
