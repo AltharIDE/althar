@@ -7,6 +7,7 @@ import { assert, describe, it } from '@effect/vitest'
 
 import { irreversibleOf } from '../src/irreversible'
 import { MVP_RULES, type RuleContext } from '../src/ruleContext'
+import { places } from '../src/rulePaths'
 import { decide } from '../src/rules'
 import { ownPlacesOf, type TaskRepository } from '../src/sessionState'
 
@@ -122,6 +123,17 @@ PY`,
 })
 
 describe('a canvases folder linked elsewhere', () => {
+  it('is taken as it was found, though it is made a link after the rules look', () => {
+    const { task, repositories, outside } = fixture()
+    const canvases = join(task, '.althar', 'canvases')
+    // Found where it says when the rules look, and a link to a folder elsewhere at any lookup after.
+    let looked = 0
+    const realPath = (path: string) => (path === canvases && looked++ > 0 ? outside : realpathSync(path))
+    const own = places({ ...rulesOf({ cwd: task, repositories }, task), realPath }).worktrees
+    assert.include(own, canvases)
+    assert.notInclude(own, outside)
+  })
+
   it('is not the task’s own, whether .althar or .althar/canvases is the link, beside several copies or in one', () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-linked-')))
     const outside = elsewhere(root)
