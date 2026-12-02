@@ -1,5 +1,5 @@
 import type { BoardSnapshot } from '@althar/contracts'
-import { Cause, Clock, Deferred, Duration, Effect, type Queue } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { Database, Ledger } from '@althar/persistence-sqlite'
 
@@ -179,6 +179,9 @@ export const watchCards = (
     feed.readTo = at
     yield* (yield* Background).run('Queries.cards', (loop) =>
       Effect.gen(function* () {
+        // What wakes it is its work from the start, though it reads every task first.
+        yield* loop.claim(grown)
+        yield* loop.claim(projections.wakes)
         // Where each task stands, read whole once before any change is worked out: what counts what waits waits for it.
         yield* read(Effect.map(homeTasks(true), (home) => home.tasks.forEach((task) => standing.set(task.taskId, task)))).pipe(
           loop.round,
@@ -194,7 +197,7 @@ export const watchCards = (
           yield* loop.sleep(Duration.millis(Math.max(0, at - (yield* Clock.currentTimeMillis))))
         })
         // Woken by the record growing or a card asked for, each taken through the registry: the loop's work from then.
-        const woken = (wake: Queue.Dequeue<void>) => Effect.raceFirst(loop.listen(grown), loop.take(wake))
+        const woken = Effect.raceFirst(loop.listen(grown), loop.take(projections.wakes))
         const round = Effect.gen(function* () {
           yield* failing.size === 0 ? projections.wait(woken) : Effect.raceFirst(projections.wait(woken), due)
           at = yield* loop.round(
@@ -217,7 +220,8 @@ export const watchCards = (
                     stalled =
                       stalled === undefined ? Duration.toMillis(FAILED_WAIT) : Math.min(stalled * 2, Duration.toMillis(FAILED_WAIT_MOST))
                     yield* Effect.logWarning('Could not work out the cards that changed: they are tried again in a while', cause)
-                    yield* loop.sleep(Duration.millis(stalled))
+                    // A back-off: settled meanwhile, though the record grows, as nothing is under way until it is over.
+                    yield* loop.rest(Duration.millis(stalled))
                   }),
             ),
           ),

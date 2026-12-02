@@ -374,7 +374,11 @@ Its first slices start beside Phase 1.
   asked for, and the relay's renewal, which took from its queue past the
   registry; and an overlap's look is forked by name, so what an edit
   starts is waited for too. Each has a test that settles with every round
-  begun late (`late`), as on a busy machine, which fails without it. The
+  but a timer's begun late (`late`), as on a busy machine, which fails
+  without it. A loop whose first round comes before it waits makes its
+  queue its own first (`claim`), so what comes during that round counts,
+  and the card watcher's back-off after a round that failed rests
+  (`rest`), settled though the record grows meanwhile. The
   registry sees a wake only once it is offered: what comes from outside, a
   relay's message on its socket, an agent's on its pipe or a sign-in
   check's process, is under way before then, and a test waits until it
