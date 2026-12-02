@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { moreRuns, plan } from '../../src/ci/stress'
+import { changedSince, moreRuns, plan, withoutRelativePaths } from '../../src/ci/stress'
 
 describe('the stress plan', () => {
   it('repeats CLI and Node transport tests on Windows while keeping the Linux-only host on Linux', () => {
@@ -74,5 +74,38 @@ describe('the stress plan', () => {
     expect(1 + moreRuns(20, 3000, 2400)).toBe(3)
     expect(1 + moreRuns(3, 220, 900)).toBe(3)
     expect(1 + moreRuns(20, 0, 2400)).toBe(20)
+  })
+})
+
+describe('what the stress run counts as changed', () => {
+  it('leaves out what a move rewrites: relative paths, the folders of other files and the order of lines', () => {
+    const before = `import { b } from '../src/b'\nimport { a } from '../src/a'\n// See src/area/a.ts.\nconst c = 'packages/c'`
+    const after = `import { a } from '../../src/area/a'\nimport { b } from '../../src/area/b'\n// See a.ts.\nconst c = 'packages/c'`
+    expect(withoutRelativePaths(before)).toBe(withoutRelativePaths(after))
+    expect(withoutRelativePaths(`const c = 'packages/c'`)).not.toBe(withoutRelativePaths(`const c = 'packages/d'`))
+  })
+
+  it('counts what was added, and what was changed or moved besides the relative paths it names', () => {
+    const files: Record<string, string> = {
+      'base:tests/moved.test.ts': `import { a } from '../src/a'\nit('works', () => a())\n`,
+      'HEAD:tests/area/moved.test.ts': `import { a } from '../../src/area/a'\nit('works', () => a())\n`,
+      'base:tests/edited.test.ts': `import { b } from '../src/b'\nit('works', () => b())\n`,
+      'HEAD:tests/area/edited.test.ts': `import { b } from '../../src/area/b'\nit('works again', () => b())\n`,
+      'base:tests/changed.test.ts': `import { c } from '../src/c'\nit('works', () => c())\n`,
+      'HEAD:tests/changed.test.ts': `import { c } from '../src/c'\nit('works, and more', () => c())\n`,
+      'base:tests/repointed.test.ts': `import { d } from '../src/d'\nit('works', () => d())\n`,
+      'HEAD:tests/repointed.test.ts': `import { d } from '../src/area/d'\nit('works', () => d())\n`,
+    }
+    const git = (args: ReadonlyArray<string>) =>
+      args[0] === 'diff'
+        ? [
+            'A\ttests/new.test.ts',
+            'M\ttests/changed.test.ts',
+            'R097\ttests/moved.test.ts\ttests/area/moved.test.ts',
+            'R090\ttests/edited.test.ts\ttests/area/edited.test.ts',
+            '',
+          ].join('\n')
+        : (files[args[1] ?? ''] ?? '')
+    expect(changedSince('base', git)).toEqual(['tests/new.test.ts', 'tests/changed.test.ts', 'tests/area/edited.test.ts'])
   })
 })

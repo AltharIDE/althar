@@ -57,12 +57,12 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE"
-          git diff --name-only --diff-filter=AMR "$BASE" HEAD > "$RUNNER_TEMP/changed"
+          bun packages/testing/src/ci/stress.ts changed "$BASE" > "$RUNNER_TEMP/changed"
       # What main changed in the last day (a little more, as a night's run may start late).
       - if: ${{ inputs.nightly }}
         run: |
           since="$(git rev-list -1 --before='26 hours ago' HEAD)"
-          git diff --name-only --diff-filter=AMR "${since:-HEAD}" HEAD > "$RUNNER_TEMP/changed"
+          bun packages/testing/src/ci/stress.ts changed "${since:-HEAD}" > "$RUNNER_TEMP/changed"
           cat "$RUNNER_TEMP/changed"
       - id: plan
         env:

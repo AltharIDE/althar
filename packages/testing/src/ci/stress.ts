@@ -6,8 +6,8 @@
  * fewer for many, and a spec up to five times: what fails one run in ten, found within a day, not one run in ten on
  * main. A slow file runs only as many times as fit in its share of the time (three at least).
  *
- * `bun stress.ts plan <changed> [nightly]` writes the plan for the file of changed paths to GITHUB_OUTPUT;
- * `bun stress.ts run` runs the part of it in PLAN.
+ * `bun stress.ts changed <base>` prints the paths changed since `base`; `bun stress.ts plan <changed> [nightly]` writes
+ * the plan for the file of changed paths to GITHUB_OUTPUT; `bun stress.ts run` runs the part of it in PLAN.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
@@ -54,6 +54,45 @@ const byPackage = (files: ReadonlyArray<readonly [string, string]>): ReadonlyArr
   const parts = new Map<string, Array<string>>()
   for (const [dir, file] of files) parts.set(dir, [...(parts.get(dir) ?? []), file])
   return [...parts].map(([dir, files]) => ({ dir, files }))
+}
+
+/**
+ * What a move leaves unchanged in a file: its words, in any order and any case, with the paths it names relative to
+ * itself (`'./x'`, `'../y/z'`) left out and every other file path cut to the file's name. A move rewrites those paths,
+ * re-sorts and re-wraps the imports by them, and names a moved file by its new folder and case in comments; a change to
+ * what a test does changes its words.
+ */
+export const withoutRelativePaths = (text: string): string =>
+  text
+    .replaceAll(/(['"`])\.\.?\/[^'"`\n]*\1/g, '$1$1')
+    .replaceAll(/[\w.@-]+(?:\/[\w.@-]+)*\/([\w.-]+\.(?:tsx?|jsx?|json|ya?ml|md|css|rs))\b/g, '$1')
+    .toLowerCase()
+    .split(/[\s{},;()[\]]+/)
+    .filter((word) => word !== '')
+    .sort()
+    .join(' ')
+
+/**
+ * What changed since `base`, as the stress run counts it: what was added, and what was changed or moved besides the
+ * relative paths it names. A file moved into a folder, or one whose imports alone follow files that moved, is the same
+ * test it was; counted as changed, a pull request that moves many would run each of them over and over and never
+ * finish.
+ */
+export const changedSince = (
+  base: string,
+  git = (args: ReadonlyArray<string>) => spawnSync('git', args, { encoding: 'utf8' }).stdout,
+): string[] => {
+  const lines = git(['diff', '-M', '--name-status', '--diff-filter=AMR', base, 'HEAD'])
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+  return lines.flatMap((line) => {
+    const [status = '', from = '', moved] = line.split('\t')
+    const to = moved ?? from
+    if (status.startsWith('A')) return [to]
+    const before = withoutRelativePaths(git(['show', `${base}:${from}`]))
+    const after = withoutRelativePaths(git(['show', `HEAD:${to}`]))
+    return before === after ? [] : [to]
+  })
 }
 
 /** A pull request's stress run, or the night's (nightly.yml) of what main changed that day. */
@@ -133,6 +172,12 @@ const run = ({ parts, runs, seconds }: Plan['linux']) => {
 }
 
 const [mode, list, when] = process.argv.slice(2)
+if (mode === 'changed' && list !== undefined)
+  process.stdout.write(
+    changedSince(list)
+      .map((path) => `${path}\n`)
+      .join(''),
+  )
 const output = process.env.GITHUB_OUTPUT
 if (mode === 'plan' && list !== undefined && output !== undefined) {
   const planned = plan(
