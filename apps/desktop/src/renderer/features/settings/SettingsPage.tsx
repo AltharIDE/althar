@@ -351,14 +351,13 @@ function Failed({ when, children = text.failed }: { when: boolean; children?: st
 }
 
 /**
- * The code hosts and trackers. On another computer's home, its code hosts alone, connected there from here: its trackers stay
- * the person's own window's. An older home that can't connect one from here offers its update in their place.
+ * The code hosts and trackers, on another computer's home as on this one's, connected there from here. An older home that
+ * can't connect one from here offers its update in their place.
  */
 function CodeHostsSection({ model }: { model: ConnectionsModel }) {
   const { client } = useServices()
-  if (client.connection === undefined) return <ConnectionsView model={model} columns />
   if (!canCall(client, 'ConnectToken')) return <HomeBehind line={behindText.hosts} />
-  return <ConnectionsView model={model} only="hosts" />
+  return <ConnectionsView model={model} columns />
 }
 
 /* ---- the agents ------------------------------------------------------------------- */

@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { SyncedAgent } from '@althar/contracts'
-import { Button, Notice } from '@althar/ui/primitives'
+import { Icon } from '@althar/ui/foundations'
+import { Button } from '@althar/ui/primitives'
 
 import type { OwnSkill, ServerHere } from '../../../../homes/homes'
 import { messageOf } from '../../../data/client'
@@ -29,21 +30,29 @@ import type { useAgentTools } from './useAgentTools'
  */
 
 export const fromThisComputerText = {
-  missing: (names: ReadonlyArray<string>, home: string) => `On ${device.this}, not on ${home}: ${namesOf(names)}`,
-  adding: (names: ReadonlyArray<string>, home: string) => `Adding ${namesOf(names)} to ${home}`,
-  /** What goes with a server, and the variables the home needs set too, where any reads one. */
+  missing: {
+    servers: (count: number, home: string) =>
+      count === 1 ? `An MCP server on ${device.this} isn’t on ${home}` : `${count} MCP servers on ${device.this} aren’t on ${home}`,
+    skills: (count: number, home: string) =>
+      count === 1 ? `A skill on ${device.this} isn’t on ${home}` : `${count} skills on ${device.this} aren’t on ${home}`,
+  },
+  adding: (home: string) => `Adding to ${home}…`,
+  /** The variables the home needs set too, where a server reads one; nothing where none does. */
   servers: (servers: ReadonlyArray<ServerHere>, home: string) =>
-    [
-      `${servers.length === 1 ? 'It goes' : 'Each goes'} as your agents keep it here.`,
-      ...servers
-        .filter((one) => one.reads.length > 0)
-        .map((one) => `${one.name} reads ${namesOf(one.reads)}: set ${one.reads.length === 1 ? 'it' : 'them'} on ${home} too.`),
-    ].join(' '),
-  skills: (count: number) => `${count === 1 ? 'From' : 'Each from'} GitHub, at the version you approved here.`,
-  add: (count: number, home: string) => (count === 1 ? `Add it to ${home}` : `Add them to ${home}`),
+    servers
+      .filter((one) => one.reads.length > 0)
+      .map((one) => `${one.name} reads ${namesOf(one.reads)}: set ${one.reads.length === 1 ? 'it' : 'them'} on ${home} too.`)
+      .join(' '),
+  skills: 'From GitHub, as you approved them here.',
+  add: (home: string) => `Add to ${home}`,
   /** A skill whose commit GitHub no longer gives with the files approved here. */
   changed: (name: string) => `${name} isn’t on GitHub as you approved it here, so it wasn’t added.`,
+  /** Past this many, the rest are counted. */
+  more: (count: number) => `+${count} more`,
 }
+
+/** The names a line shows before it counts the rest. */
+const SHOWN = 8
 
 /** A few names, in words: one, two, three, then how many more. */
 const namesOf = (names: ReadonlyArray<string>) => {
@@ -95,15 +104,17 @@ const useHere = <A,>(key: string, read: (() => Promise<ReadonlyArray<A>>) | unde
 }
 
 /**
- * The line: what's here and not there, and adding it there, said at once as it goes and in words where one didn't. What
- * was added stays out of it, so a read from before the press doesn't offer it again.
+ * The line: how many are here and not there, each by its name, and adding them there, said at once as it goes and in words
+ * where one didn't. What was added stays out of it, so a read from before the press doesn't offer it again.
  */
 function Line({
   missing,
+  title,
   about,
   add,
 }: {
   missing: ReadonlyArray<string>
+  title: (count: number, home: string) => string
   about: (names: ReadonlyArray<string>) => string
   add: (names: ReadonlyArray<string>) => Promise<Added>
 }) {
@@ -124,21 +135,29 @@ function Line({
     })
   }
   const names = adding.length > 0 ? adding : offered
+  const more = names.length > SHOWN ? names.length - SHOWN + 1 : 0
+  const note = failed ?? about(names)
   return (
-    <Notice
-      icon="computer"
-      title={adding.length > 0 ? fromThisComputerText.adding(names, home) : fromThisComputerText.missing(names, home)}
-      className={s.fromHere}
-    >
-      <span className={s.fromHereRow}>
-        <span>{failed ?? about(names)}</span>
-        {offered.length > 0 && adding.length === 0 && (
-          <Button size="small" onClick={press}>
-            {fromThisComputerText.add(offered.length, home)}
-          </Button>
-        )}
+    <div role="note" aria-label={title(names.length, home)} className={s.fromHere}>
+      <span className={s.fromHereGlyph} aria-hidden>
+        <Icon name="computer" size={16} />
       </span>
-    </Notice>
+      <div className={s.fromHereWords}>
+        <p className={s.fromHereTitle}>{adding.length > 0 ? fromThisComputerText.adding(home) : title(names.length, home)}</p>
+        <ul className={s.fromHereNames}>
+          {(more > 0 ? names.slice(0, SHOWN - 1) : names).map((name) => (
+            <li key={name}>{name}</li>
+          ))}
+          {more > 0 && <li className={s.fromHereMore}>{fromThisComputerText.more(more)}</li>}
+        </ul>
+        {note !== '' && <p className={failed === null ? s.fromHereNote : s.fromHereFailed}>{note}</p>}
+      </div>
+      {offered.length > 0 && adding.length === 0 && (
+        <Button size="small" className={s.fromHereAdd} onClick={press}>
+          {fromThisComputerText.add(home)}
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -167,6 +186,7 @@ export function ServersFromThisComputer({
   return (
     <Line
       missing={missing.map((one) => one.name)}
+      title={fromThisComputerText.missing.servers}
       about={(names) =>
         fromThisComputerText.servers(
           missing.filter((one) => names.includes(one.name)),
@@ -204,7 +224,8 @@ export function SkillsFromThisComputer({
   return (
     <Line
       missing={missing.map((one) => one.name)}
-      about={(names) => fromThisComputerText.skills(names.length)}
+      title={fromThisComputerText.missing.skills}
+      about={() => fromThisComputerText.skills}
       add={(names) =>
         inTurn(
           missing.filter((one) => names.includes(one.name)),

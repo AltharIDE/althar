@@ -29,7 +29,7 @@ import {
 import { holds, scenarios } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { afterEach } from 'vitest'
-import { Cause, Context, Duration, Effect, Fiber, Layer, Option, Queue, Stream } from 'effect'
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Stream } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
@@ -228,7 +228,7 @@ describe('the API', () => {
     ),
   )
 
-  it.live('keeps external ACP executable configuration and checks inside the person’s window', () =>
+  it.live('takes external ACP configuration and checks from a window on another computer, as from the person’s own', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client } = yield* connected({ sender: { kind: 'socket' } })
@@ -238,10 +238,13 @@ describe('the API', () => {
           client.CheckAcpConnection({ commandId: commandId(), agentId: externalConnection.id }),
           client.RemoveAcpConnection({ commandId: commandId(), agentId: externalConnection.id }),
         ]
+        // Whatever each answers here, none is refused for who asked.
         for (const call of calls) {
-          const error = yield* Effect.flip(call)
-          assert.instanceOf(error, ApiError)
-          if (error instanceof ApiError) assert.strictEqual(error.reason, 'PersonRequired')
+          const exit = yield* Effect.exit(call)
+          if (Exit.isFailure(exit)) {
+            const error = Cause.squash(exit.cause)
+            if (error instanceof ApiError) assert.notStrictEqual(error.reason, 'PersonRequired')
+          }
         }
       }),
     ),

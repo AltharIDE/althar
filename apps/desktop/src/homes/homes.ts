@@ -193,6 +193,12 @@ export const LAST_WITHOUT_SETTING_UP = '0.2.0'
  * presets, its agents at once, its task folders): a home on it, or older, is offered its update once a release past it is out.
  */
 export const LAST_WITHOUT_HOME_SETTINGS = '0.2.1'
+/**
+ * The newest host release whose window can't change a project's settings (its rules, how its tasks go, its repositories
+ * and their setup, its tracker, its name and notes): a home on it, or older, is offered its update once a release past it
+ * is out.
+ */
+export const LAST_WITHOUT_PROJECT_SETTINGS = '0.3.3'
 
 /** Whether release `left` is newer than `right`, by their major, minor and patch. */
 export const newer = (left: string, right: string) => {

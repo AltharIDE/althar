@@ -165,7 +165,7 @@ describe('the authenticated private API', () => {
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 
-  it.live('lets a socket set its home up: connect a code host with a token and add an agent’s account, never a tracker', () => {
+  it.live('lets a socket set its home up: connect a code host or a tracker with a token and add an agent’s account', () => {
     const github = makeFakeService()
     return Effect.gen(function* () {
       const profile = mkdtempSync(join(tmpdir(), 'althar-api-profile-'))
@@ -182,34 +182,24 @@ describe('the authenticated private API', () => {
       assert.isTrue((yield* api.ListConnections()).connections.some((one) => one.id === connected.id))
       const account = yield* api.AddAccount({ commandId: commandId(), agentId: 'codex', name: 'work' })
       assert.strictEqual(account.name, 'work')
-      // A tracker's connection stays the person's own window's: a socket can't connect one, nor check, sign in again or remove
-      // one the person connected, nor follow a sign-in it didn't start.
+      // A tracker's too, as from the person's own window: connected, checked, signed in again and removed. It follows only
+      // the sign-ins it started.
       const refused = (effect: Effect.Effect<unknown, unknown>) =>
         Effect.map(Effect.flip(effect), (error) => (error as { readonly reason?: string }).reason)
-      assert.strictEqual(
-        yield* refused(api.ConnectToken({ commandId: commandId(), product: 'linear', token: 'lin_api_x' })),
-        'PersonRequired',
-      )
-      assert.strictEqual(yield* refused(api.StartSignIn({ commandId: commandId(), product: 'linear' })), 'PersonRequired')
-      assert.strictEqual(yield* refused(api.GetConnectGuide({ service: 'jira' })), 'PersonRequired')
+      const linear = yield* api.ConnectToken({ commandId: commandId(), product: 'linear', token: 'lin_api_x' })
+      assert.strictEqual(linear.product, 'linear')
+      yield* api.GetConnectGuide({ service: 'jira' })
       const instance = yield* Instance
-      const tracker = yield* (yield* Connections).connectToken({ product: 'linear', token: 'lin_api_x', actorId: instance.personId })
-      assert.strictEqual(yield* refused(api.Disconnect({ commandId: commandId(), connectionId: tracker.id })), 'PersonRequired')
-      assert.strictEqual(yield* refused(api.CheckConnection({ connectionId: tracker.id })), 'PersonRequired')
-      assert.strictEqual(
-        yield* refused(api.ConnectToken({ commandId: commandId(), product: 'github', token: 'ghp_y', connectionId: tracker.id })),
-        'PersonRequired',
-      )
+      const tracker = yield* (yield* Connections).connectToken({ product: 'linear', token: 'lin_api_y', actorId: instance.personId })
+      yield* api.CheckConnection({ connectionId: tracker.id })
+      yield* api.Disconnect({ commandId: commandId(), connectionId: tracker.id })
+      assert.isFalse((yield* api.ListConnections()).connections.some((one) => one.id === tracker.id))
       assert.strictEqual(yield* refused(api.GetSignIn({ flowId: 'flow_not_its_own' })), 'PersonRequired')
-      assert.isTrue((yield* api.ListConnections()).connections.some((one) => one.id === tracker.id))
       // Its own code host's, it checks and removes.
       yield* api.CheckConnection({ connectionId: connected.id })
       yield* api.Disconnect({ commandId: commandId(), connectionId: connected.id })
-      // What stays the person's own window's is still refused: a project's tracker, say.
-      assert.strictEqual(
-        (yield* Effect.flip(api.SetProjectTracker({ commandId: commandId(), projectId: 'proj_x', tracker: null }))).reason,
-        'PersonRequired',
-      )
+      // A project's tracker is set from there too.
+      assert.include(calls, 'SetProjectTracker')
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -222,7 +212,7 @@ describe('the authenticated private API', () => {
     )
   })
 
-  it.live('lets a socket change its home’s own settings, never a project’s rules', () =>
+  it.live('lets a socket change its home’s own settings and a project’s, but not let reviews post themselves', () =>
     Effect.gen(function* () {
       const profile = mkdtempSync(join(tmpdir(), 'althar-api-profile-'))
       const endpoint = yield* listenLocalApi(profile)
@@ -241,17 +231,16 @@ describe('the authenticated private API', () => {
       assert.strictEqual(settings.agentsAtOnce.count, 3)
       assert.isFalse(settings.postTeamReviews)
       yield* api.GetTaskFolders({})
-      assert.strictEqual(
+      // Everything else is set from there as from the person's own window: outside code, folders, presets, a project's rules.
+      yield* api.SetRunOutside({ commandId: commandId(), to: 'full' })
+      assert.strictEqual((yield* api.GetSettings({})).runOutside, 'full')
+      yield* api.CleanUpFolders({ commandId: commandId() })
+      for (const tag of ['SetProjectRules', 'SetRepository', 'RemoveTaskFolder', 'RemovePreset', 'RemoveProject'])
+        assert.include(calls, tag)
+      assert.notStrictEqual(
         yield* refused(api.SetProjectRules({ commandId: commandId(), projectId: 'proj_x', allowEverything: true })),
         'PersonRequired',
       )
-      // What only the person decides stays theirs: trusting outside code fully, removing folders and what they hold, a preset.
-      assert.strictEqual(yield* refused(api.SetRunOutside({ commandId: commandId(), to: 'full' })), 'PersonRequired')
-      assert.strictEqual(yield* refused(api.CleanUpFolders({ commandId: commandId() })), 'PersonRequired')
-      assert.strictEqual(yield* refused(api.RemoveTaskFolder({ commandId: commandId(), taskId: 'task_x', seen: null })), 'PersonRequired')
-      assert.strictEqual(yield* refused(api.RemovePreset({ commandId: commandId(), id: 'preset_x' })), 'PersonRequired')
-      assert.notInclude(calls, 'SetRunOutside')
-      assert.notInclude(calls, 'RemoveTaskFolder')
     }).pipe(Effect.scoped, Effect.provide(environment)),
   )
 

@@ -26155,7 +26155,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26183,7 +26183,7 @@
         "required": ["commandId", "projectId", "grant"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27102,7 +27102,7 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -27206,7 +27206,7 @@
         "required": ["commandId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/FoldersFreed"
       }
@@ -27603,7 +27603,7 @@
         "required": ["commandId", "projectId", "repositoryId", "branch"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
@@ -28503,7 +28503,7 @@
         },
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AcpCatalog"
       }
@@ -30312,7 +30312,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30496,7 +30496,7 @@
         "required": ["connectionId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/TrackerContainer"
@@ -30576,7 +30576,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/IssueList"
       }
@@ -32711,7 +32711,7 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -32744,7 +32744,7 @@
         "required": ["commandId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32769,7 +32769,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32829,7 +32829,7 @@
         "required": ["commandId", "taskId", "seen"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/FoldersFreed"
       }
@@ -33474,7 +33474,7 @@
         "required": ["commandId", "connection"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -33903,7 +33903,7 @@
         "required": ["commandId", "projectId", "home"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34772,7 +34772,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ProjectRulesView"
       }
@@ -34807,7 +34807,7 @@
         "required": ["commandId", "projectId", "tracker"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34891,7 +34891,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35003,7 +35003,7 @@
         "required": ["commandId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }

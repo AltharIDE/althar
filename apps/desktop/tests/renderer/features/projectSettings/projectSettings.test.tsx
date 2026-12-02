@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +13,7 @@ import {
   type ProjectTracker,
   type RepositorySetup,
   type Service,
+  SOCKET_CALLS,
 } from '@althar/contracts'
 
 import { type Host, ServicesProvider } from '../../../../src/renderer/data/Services'
@@ -704,11 +705,14 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(sheet('Notes').getAllByRole('listitem')).toHaveLength(1))
   })
 
-  it('offers no Remove on a home that keeps its projects’ removal to itself', async () => {
+  it('offers Remove on another computer’s home as on this one, and none on a home too old to take it from here', async () => {
     windowAt('/projects/p1', { connection: remoteConnection() })
     await waitFor(() => expect(tabNamed('meridian')).toBeTruthy())
-    const side = await openSettings()
-    expect(side.queryByRole('button', { name: 'Remove from Althar…' })).toBeNull()
+    expect((await openSettings()).getByRole('button', { name: 'Remove from Althar…' })).toBeTruthy()
+    cleanup()
+    windowAt('/projects/p1', { connection: remoteConnection(SOCKET_CALLS.filter((tag) => tag !== 'RemoveProject')) })
+    await waitFor(() => expect(tabNamed('meridian')).toBeTruthy())
+    expect((await openSettings()).queryByRole('button', { name: 'Remove from Althar…' })).toBeNull()
   })
 
   it('removes the project from the foot of the side, after saying what happens, and goes home; its tab goes', async () => {

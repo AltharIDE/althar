@@ -380,9 +380,9 @@ describe('the client', () => {
     await expect(home.listEditors()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'ListEditors' })
     expect((await home.getMachine()).cores).toBe(8)
     await home.close()
-    // What the home says, where it does.
+    // What the home says, where it does: one this app's contract lets a socket make that it doesn't list, it is too old for.
     const saying = await answering({ ...info, calls: ['ListEditors'] })
-    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'GetMachine' })
+    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'HomeLacks', detail: 'GetMachine' })
     expect(await saying.listEditors()).toEqual([])
     await saying.close()
     expect(heard).toEqual(['GetMachine', 'ListEditors'])
