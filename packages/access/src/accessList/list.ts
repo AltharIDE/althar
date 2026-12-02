@@ -1,134 +1,109 @@
-import { Schema } from 'effect'
-
-import { organizationRoles, projectAccessLevels } from '../permissions/roles'
+import type { OrganizationRole, ProjectAccess } from '../permissions/roles'
+import { call } from '../rules/rules'
 
 /**
  * The access list Althar Cloud compiles for one home: who may act there, through which teams and grants, on which
  * projects. The cloud signs it (sign.ts); the home keeps the newest one it has verified and checks every call against
  * it, so members keep working while the cloud is out of reach, until the list expires.
  *
- * Ids follow the identities every client already uses: a kind's prefix, an underscore and 32 lowercase hex digits.
+ * Ids follow the identities every client already uses: a kind's prefix, an underscore and 32 lowercase hex digits. What
+ * makes a list well formed is the Rust's (core/src/list.rs): these are its shapes as TypeScript reads them.
  */
 
-const id = (prefix: string) => Schema.String.check(Schema.isPattern(new RegExp(`^${prefix}_[0-9a-f]{32}$`)))
-
-export const HomeId = id('home')
-export const OrganizationId = id('org')
-export const PersonId = id('act')
-export const TeamId = id('team')
-export const ServiceAccountId = id('svc')
-export const ProjectId = id('proj')
-export const GrantId = id('grant')
-export const FunctionId = id('fn')
-/** A repository binding of a project, as the home names it. */
-export const RepositoryId = id('repo')
-
-/** UTC, with milliseconds, as every timestamp Althar records. */
-export const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/))
-
-const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))
-
-export const OrganizationRoleSchema = Schema.Literals(organizationRoles)
-export const ProjectAccessSchema = Schema.Literals(projectAccessLevels)
-
-export const Team = Schema.Struct({
-  id: TeamId,
-  name: Name,
+export interface Team {
+  readonly id: string
+  readonly name: string
   /** The team it sits in; null for a team directly under the organization, which is the top team. */
-  parent: Schema.NullOr(TeamId),
+  readonly parent: string | null
   /** What its own members, and the members of the teams inside it, get on the projects it owns. Null: none. */
-  defaultAccess: Schema.NullOr(ProjectAccessSchema),
-})
-export type Team = typeof Team.Type
+  readonly defaultAccess: ProjectAccess | null
+}
 
-export const WorkFunction = Schema.Struct({
-  id: FunctionId,
-  name: Name,
+export interface WorkFunction {
+  readonly id: string
+  readonly name: string
   /** A team's own function, for its projects; null for one of the organization's. */
-  team: Schema.NullOr(TeamId),
-})
-export type WorkFunction = typeof WorkFunction.Type
+  readonly team: string | null
+}
 
-export const TeamMembership = Schema.Struct({ team: TeamId, admin: Schema.Boolean })
-export type TeamMembership = typeof TeamMembership.Type
+export interface TeamMembership {
+  readonly team: string
+  readonly admin: boolean
+}
 
 /** A passkey whose assertion the home accepts as the person's word for the irreversible list. */
-export const Passkey = Schema.Struct({
-  credentialId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{16,1366}$/)),
+export interface Passkey {
+  readonly credentialId: string
   /** COSE public key, unpadded base64url. */
-  publicKey: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{16,2048}$/)),
-})
-export type Passkey = typeof Passkey.Type
+  readonly publicKey: string
+}
 
-export const Person = Schema.Struct({
-  id: PersonId,
-  name: Name,
+export interface Person {
+  readonly id: string
+  readonly name: string
   /** Null for a guest: someone with access to particular projects only. */
-  role: Schema.NullOr(OrganizationRoleSchema),
-  teams: Schema.Array(TeamMembership),
+  readonly role: OrganizationRole | null
+  readonly teams: ReadonlyArray<TeamMembership>
   /** The person's functions in the organization. */
-  functions: Schema.Array(FunctionId),
+  readonly functions: ReadonlyArray<string>
   /** Per project, where the person's functions differ there ("on FX Manager I'm QA"). */
-  projectFunctions: Schema.Array(Schema.Struct({ project: ProjectId, functions: Schema.Array(FunctionId) })),
-  passkeys: Schema.Array(Passkey),
-})
-export type Person = typeof Person.Type
+  readonly projectFunctions: ReadonlyArray<{ readonly project: string; readonly functions: ReadonlyArray<string> }>
+  readonly passkeys: ReadonlyArray<Passkey>
+}
 
-export const ServiceAccount = Schema.Struct({ id: ServiceAccountId, name: Name })
-export type ServiceAccount = typeof ServiceAccount.Type
+export interface ServiceAccount {
+  readonly id: string
+  readonly name: string
+}
 
-export const Project = Schema.Struct({
-  id: ProjectId,
+export interface Project {
+  readonly id: string
   /** The one team it belongs to; null for the organization itself. Its setup follows this team and those above it. */
-  team: Schema.NullOr(TeamId),
+  readonly team: string | null
   /** Only grants reach a private project: not base access, a team's default, or an organization admin's role. */
-  private: Schema.Boolean,
-})
-export type Project = typeof Project.Type
+  readonly private: boolean
+}
 
-export const Principal = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal('person'), id: PersonId }),
-  Schema.Struct({ kind: Schema.Literal('team'), id: TeamId }),
-  Schema.Struct({ kind: Schema.Literal('service_account'), id: ServiceAccountId }),
-])
-export type Principal = typeof Principal.Type
+export type Principal =
+  | { readonly kind: 'person'; readonly id: string }
+  | { readonly kind: 'team'; readonly id: string }
+  | { readonly kind: 'service_account'; readonly id: string }
 
-export const Grant = Schema.Struct({
-  id: GrantId,
-  principal: Principal,
-  project: ProjectId,
-  access: ProjectAccessSchema,
+export interface Grant {
+  readonly id: string
+  readonly principal: Principal
+  readonly project: string
+  readonly access: ProjectAccess
   /** Null: every repository. Otherwise the only repositories its work may change ("writing only to fx-design"). */
-  writes: Schema.NullOr(Schema.Array(RepositoryId)),
+  readonly writes: ReadonlyArray<string> | null
   /** With `writes` set, whether it may still read the project's other repositories. */
-  readsOthers: Schema.Boolean,
+  readonly readsOthers: boolean
   /** Null: until revoked. */
-  expiresAt: Schema.NullOr(Instant),
-})
-export type Grant = typeof Grant.Type
+  readonly expiresAt: string | null
+}
 
-export const AccessList = Schema.Struct({
+export interface AccessList {
   /** The permission catalog it was compiled for (permissions/catalog.ts). */
-  catalog: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  home: HomeId,
-  organization: OrganizationId,
+  readonly catalog: number
+  readonly home: string
+  readonly organization: string
   /** Rises with every change; a home never goes back to a lower one. */
-  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-  issuedAt: Instant,
+  readonly revision: number
+  readonly issuedAt: string
   /** A home that can't reach the cloud keeps serving until here, then refuses members until a new list comes. */
-  expiresAt: Instant,
+  readonly expiresAt: string
   /** What every member, but not a guest, gets on every project that isn't private. Null: none. */
-  baseAccess: Schema.NullOr(ProjectAccessSchema),
+  readonly baseAccess: ProjectAccess | null
   /** Whether members may invite people, and make projects in the teams they belong to. */
-  membersMayInvite: Schema.Boolean,
-  membersMayCreateProjects: Schema.Boolean,
-  teams: Schema.Array(Team),
-  functions: Schema.Array(WorkFunction),
-  people: Schema.Array(Person),
-  serviceAccounts: Schema.Array(ServiceAccount),
-  projects: Schema.Array(Project),
-  grants: Schema.Array(Grant),
-})
-export type AccessList = typeof AccessList.Type
+  readonly membersMayInvite: boolean
+  readonly membersMayCreateProjects: boolean
+  readonly teams: ReadonlyArray<Team>
+  readonly functions: ReadonlyArray<WorkFunction>
+  readonly people: ReadonlyArray<Person>
+  readonly serviceAccounts: ReadonlyArray<ServiceAccount>
+  readonly projects: ReadonlyArray<Project>
+  readonly grants: ReadonlyArray<Grant>
+}
 
-export const decodeAccessList = Schema.decodeUnknownSync(AccessList)
+/** A list as the rules read it, with any field they don't know left behind; throws, saying where, if it isn't one. */
+export const decodeAccessList = (input: unknown): AccessList => call<AccessList>('decodeList', { list: input })
