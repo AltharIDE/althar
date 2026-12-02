@@ -10,6 +10,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Logger, Tracer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Changes } from '../src/Changes'
 import { Instance } from '../src/Instance'
 import { Plans } from '../src/Plans'
@@ -437,7 +438,7 @@ describe('a kept card', () => {
       // They run again, written as a read of its thread reads: after where it stands, so no change up to there says so, and
       // before it reads its pull request. Here, with nothing recorded. Its head says what its pull request does, its card
       // worked out again.
-      yield* sql`UPDATE external_links SET snapshot = ${running?.snapshot ?? ''} WHERE task_id = ${taskId} AND kind = 'change'`
+      yield* sql`UPDATE external_links SET ${sql.update(snapshotColumns(JSON.parse(running?.snapshot ?? '') as object))} WHERE task_id = ${taskId} AND kind = 'change'`
       assert.deepStrictEqual(yield* head, { phase: 'running', step: 'checks_running', checks: 'running' })
       assert.deepStrictEqual(
         traced.since().map((one) => [one.taskId, one.kept]),

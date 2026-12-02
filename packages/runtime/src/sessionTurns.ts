@@ -1,5 +1,5 @@
 import type { PromptFile } from '@althar/provider-adapters'
-import { Ids, newId } from '@althar/domain'
+import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
 import type { SessionEvent } from '@althar/provider-adapters'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Schema, type Scope, Stream } from 'effect'
@@ -14,7 +14,7 @@ import { coordinatorFolder } from './coordinatorFolder'
 import { coordinatorNews, modelNamer } from './coordinatorNews'
 import type { GitFailed, NoSession, NotFound, TaskRefused } from './errors'
 import { contained } from './Failures'
-import type { FollowUps, TurnEnd } from './FollowUps'
+import type { FollowUps, Owed, TurnEnd, TurnStart } from './FollowUps'
 import { git } from './git'
 import type { makeInputBatches } from './inputBatches'
 import type { Instance, InstanceInfo } from './Instance'
@@ -49,6 +49,36 @@ import { addItem, recorder } from './threads'
 import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from './threadGoals'
 import { toolClock } from './turnTimes'
 import { checkpointAfterTurn, checkpointBeforeTurn } from './turnUndo'
+
+/**
+ * Whether a waiting input is the person's word: what they said from their window or a paired device. A socket's message,
+ * though by the person's actor, gives none of it (decisions: foundations, "A client on the local socket can never give
+ * the person's word"), nor does Althar's own.
+ */
+const personsWord = (input: { readonly author: string; readonly senderKind: string }) =>
+  input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device')
+
+/**
+ * What was held for the person (`held_for_person`), let go by their own word: their message, their Try again or their
+ * switch. It goes next, as theirs; each says so, so every window reads it as on its way again.
+ */
+export const releaseHeld = (threadId: string, actorId: ActorId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const held = yield* sql<{ id: string; projectId: ProjectId }>`
+      SELECT id, project_id FROM user_inputs WHERE thread_id = ${threadId} AND held_for_person = 1`
+    for (const one of held) {
+      const revision = yield* change('user_inputs', one.id, { heldForPerson: 0 })
+      yield* fact({
+        projectId: one.projectId,
+        aggregateType: 'user_input',
+        aggregateId: one.id,
+        revision,
+        type: 'user_input.released',
+        actorId,
+      })
+    }
+  })
 
 export interface SessionTurnsDependencies {
   readonly accountLimited: (
@@ -343,9 +373,15 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
             WHERE i.thread_id = ${thread.threadId} AND i.state IN ('queued', 'noted')
             ORDER BY i.sequence`
-      // While connecting, send has no Running to update. The accepted person message is the durable resume request:
-      // it survives another restart, while previously dispatched person input and quiet news never authorize replay.
-      if (running.blockedInputs !== undefined && waiting.some((input) => input.author === 'person' && input.given === 0)) {
+      // While connecting, send has no Running to update. The person's word accepted meanwhile, from their window or a paired
+      // device, is the durable resume request: it survives another restart, while previously dispatched person input, what
+      // the person said that waits for their word again, quiet news and a socket's message never authorize replay.
+      if (
+        running.blockedInputs !== undefined &&
+        waiting.some((input) => personsWord(input) && input.given === 0 && !running.blockedInputs?.has(input.id))
+      ) {
+        // What was held for them goes with their word, as theirs: no longer held, as a usage limit putting it back would keep it.
+        yield* releaseHeld(thread.threadId, instance.personId)
         running.blockedInputs = undefined
         if (running.deliveryHeld === 'transient' || running.deliveryHeld === 'recovery') running.deliveryHeld = null
       }
@@ -457,7 +493,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const words = promptFor(inputs, briefed, withRecords(becameWork))
       // What the goal's brief says of the latest message: the person's only where they sent it, from the window or a paired device.
       const latest = inputs.filter((input) => input.state === 'queued').at(-1)
-      const personsLatest = latest?.author === 'person' && (latest.senderKind === 'window' || latest.senderKind === 'paired_device')
+      const personsLatest = latest !== undefined && personsWord(latest)
       const withGoal = activeGoal === null ? words : `${goalBrief(activeGoal, goalRound, turnId, personsLatest)}\n\n${words}`
       let prompt = compacting ? COMPACT : asTold(running.entry.definition, withGoal)
       const [session] = yield* sql<{
@@ -502,11 +538,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               goalRevision: activeGoal?.revision ?? null,
               goalRound: goalRound ? 1 : 0,
               state: 'pending',
-              origin: inputs.some((i) => i.author === 'person' && (i.senderKind === 'window' || i.senderKind === 'paired_device'))
-                ? 'person'
-                : inputs.some((i) => i.inputOrigin === 'news')
-                  ? 'news'
-                  : 'system',
+              origin: inputs.some(personsWord) ? 'person' : inputs.some((i) => i.inputOrigin === 'news') ? 'news' : 'system',
               requestedAt: at,
             })}`
             for (const [index, input] of inputs.entries()) {
@@ -595,9 +627,26 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const promptSent = yield* Deferred.make<void>()
       running.promptSent = promptSent
       let received = false
+      // Recorded and given in one step that nothing interrupts: a stop landing between the two would leave what is owed held, for
+      // the next launch to give again.
       const started = Effect.suspend(() => {
         if (received) return Effect.void
         received = true
+        const turnStart: TurnStart = {
+          _tag: 'TurnStarted',
+          threadId: thread.threadId,
+          turnId,
+          // Keep the stall watch's shown-message signal separate from asked-for authorization.
+          byPerson: inputs.some((input) => input.shown === 1 || personsWord(input)),
+          // The person's word, as their words are (`PersonSaid`): only what they sent from a window or a paired device.
+          personsWord: inputs.some(personsWord),
+        }
+        // Said only while its turn runs: one over, or being stopped, by then starts nothing.
+        const saying = () => running.turnRunning && running.promptSent === promptSent && !running.stopping
+        // What follows from a turn that carries the person's words is owed with its start (FollowUps.ts): a launch that stops
+        // before it is done leaves it to the next.
+        let owed: Owed | undefined
+        let recorded = false
         return Effect.andThen(
           sql
             .withTransaction(
@@ -614,29 +663,34 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                   type: 'turn_delivery.prompt_sent',
                   actorId: instance.systemId,
                 })
+                if (turnStart.personsWord === true && saying()) owed = yield* followUps.owe(thread.projectId, turnStart)
               }),
             )
-            .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record prompt receipt', cause))),
-          Effect.andThen(
-            Effect.suspend(() =>
-              running.turnRunning && running.promptSent === promptSent && !running.stopping
-                ? live.publish({
-                    _tag: 'TurnStarted',
-                    threadId: thread.threadId,
-                    turnId,
-                    // Keep the stall watch's shown-message signal separate from asked-for authorization.
-                    byPerson: inputs.some(
-                      (input) =>
-                        input.shown === 1 ||
-                        (input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device')),
-                    ),
-                  })
-                : Effect.void,
+            .pipe(
+              Effect.andThen(Effect.sync(() => void (recorded = true))),
+              Effect.catchCause((cause) => Effect.logWarning('Could not record prompt receipt', cause)),
             ),
+          Effect.andThen(
+            Effect.suspend(() => {
+              const said = saying()
+              const owing = owed
+              // Owed, it is given as Live says it, or done with nothing given where Live won't say it; owed nothing, as where its
+              // record failed, it is given all the same, as Live alone gave it.
+              const given =
+                owing !== undefined && recorded
+                  ? said
+                    ? followUps.release(owing)
+                    : followUps.forgo(owing)
+                  : Effect.andThen(
+                      owing === undefined ? Effect.void : followUps.drop(owing),
+                      said && turnStart.personsWord === true ? followUps.unowed(turnStart) : Effect.void,
+                    )
+              return Effect.uninterruptible(Effect.andThen(given, said ? live.publish(turnStart) : Effect.void))
+            }),
             Effect.asVoid(Deferred.succeed(promptSent, undefined)),
           ),
         )
-      }).pipe(Effect.ensuring(Deferred.succeed(promptSent, undefined)))
+      }).pipe(Effect.uninterruptible, Effect.ensuring(Deferred.succeed(promptSent, undefined)))
       // The app's log has each turn's start and end by its ids, never what was said (DEV-61).
       const turnLog = {
         turn: turnId,
@@ -868,6 +922,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const lost = errorClass === 'session_lost'
       // Out of usage, or its service out of reach (ADR-060): nothing more goes to it until what carries the work on says so.
       const held = errorClass === 'usage_limit' || (!compacting && errorClass === 'transient')
+      // Its service out of reach, what the person said in it waits for their own word (decisions: foundations, "A socket's
+      // message past what the person said and was held"). A usage limit's wait is the account's, which its reset ends.
+      const heldTheirs = !compacting && errorClass === 'transient' ? inputs.filter(personsWord).map((input) => input.id) : []
       const state = prevented
         ? 'interrupted'
         : errorClass !== undefined
@@ -927,8 +984,12 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           // agent that carries on; Althar's own prompts are given again by what carries the work on.
           const back = prevented || refused ? inputs : lost ? inputs.filter((input) => input.body !== COMPACT) : held ? inputs : []
           for (const input of back) {
-            // A note goes back to being one: it still starts no turn of its own.
-            const inputRevision = yield* change('user_inputs', input.id, { state: input.state === 'noted' ? 'noted' : 'queued' })
+            // A note goes back to being one: it still starts no turn of its own. What the person said, out of reach, is held for
+            // them, on the input: only their own word lets it go, whatever else starts or resumes the thread meanwhile.
+            const inputRevision = yield* change('user_inputs', input.id, {
+              state: input.state === 'noted' ? 'noted' : 'queued',
+              ...(heldTheirs.includes(input.id) ? { heldForPerson: 1 } : {}),
+            })
             yield* fact({
               projectId: thread.projectId,
               aggregateType: 'user_input',
@@ -940,6 +1001,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           }
         }),
       )
+      // What the person said waits aside from here, as it does for any session the thread starts later.
+      if (heldTheirs.length > 0) running.blockedInputs = new Set([...(running.blockedInputs ?? []), ...heldTheirs])
       // A brief the agent never read goes with the next turn: refused, or out of usage before it began.
       // A compaction left the brief where it was.
       // So does the time it was told first, after a gap: its turn has ended since, so it isn't owed it by the gap any more.
@@ -1185,11 +1248,13 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           running.deliveryHeld = null
         }
         if (running.deliveryHeld === 'transient') {
+          // New words let the hold go. What the person said in the turn held waits aside all the same (`held_for_person`): a
+          // socket's message goes on its own, and only the person's own word, which lets theirs go as it comes, sends it.
           const fresh = yield* run(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               return (yield* sql<{ id: string }>`SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-                  WHERE i.thread_id = ${thread.threadId} AND i.state = 'queued' AND a.kind = 'person'
+                  WHERE i.thread_id = ${thread.threadId} AND i.state = 'queued' AND a.kind = 'person' AND i.held_for_person = 0
                     AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.user_input_id = i.id
                       AND di.delivery_id = ${running.heldTurn ?? ''})`).some((input) => !running.blockedInputs?.has(input.id))
             }),

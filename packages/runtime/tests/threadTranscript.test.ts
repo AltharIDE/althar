@@ -15,6 +15,8 @@ import { runtime, task, turns, until } from './support'
  * A thread as text, for an agent that takes it over or the coordinator that
  * reads it: what was asked of the person and what became of it, what the
  * lead asked to push, and cards whose drafts have gone, which say nothing.
+ * Each item is read through its kind's schema, a row kept otherwise as far
+ * as it goes.
  */
 
 const field = (id: string, question: string): QuestionField => ({
@@ -72,6 +74,10 @@ describe('a thread as text', () => {
       yield* addItem(place, 'issue_draft', { draftId: 'idr_gone' } as never)
       yield* addItem(place, 'review_draft', { draftId: 'rdr_gone' } as never)
       yield* addItem(place, 'push_request', { where: 'PR #12' } as never)
+      // Rows an older release kept otherwise: what reads as their kind says is said, the rest as absent.
+      yield* addItem(place, 'pictures', { pictures: [{ caption: 3 }, 'one', { caption: 'The page' }] } as never)
+      yield* addItem(place, 'step_result', { step: 'review', verdict: null, summary: 'Looks fine.' } as never)
+      yield* addItem(place, 'notice', { title: 'Paused', description: null, role: 7 } as never)
 
       const { text } = yield* transcript(created.threadId, 30_000, { agent: 'lead' })
       const lines = text.split('\n')
@@ -83,6 +89,9 @@ describe('a thread as text', () => {
         '[lead asked the person] Shall I go on?',
         '[lead asked the person] Which region?',
         '[the lead asked the person to push] 0 commits to PR #12: not pushed yet',
+        '[lead showed the person] The page',
+        '[review] Looks fine.',
+        '[note] Paused',
       ])
       assert.notInclude(text, '[issue draft]')
       assert.notInclude(text, '[review draft]')

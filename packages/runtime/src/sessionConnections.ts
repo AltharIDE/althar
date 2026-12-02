@@ -243,9 +243,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     let ended: string | undefined
     let interrupted = false
     // What follows from its end, owed with it and given as Live says it ended once it is recorded. Where the record failed,
-    // nothing is owed, and it is given all the same, as Live says it ended.
+    // nothing is owed, and it is given all the same, as Live says it ended. Ended as the runtime closes, nothing is owed or
+    // given: its modules have stopped listening, and a restart carries it on itself (Busy starts the turn it waited to give).
     let owed: Owed | undefined
     let recorded = false
+    let closing = false
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const outcome = yield* Effect.raceFirst(
@@ -253,6 +255,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Deferred.await(running.stopRequest),
       )
       ended = outcome === undefined ? 'lost' : outcome.state
+      closing = outcome?.state === 'completed' && outcome.reason === 'shutdown'
       running.stopping = true
       if (threads.get(running.thread.threadId) === running) threads.delete(running.thread.threadId)
       yield* running.revokeTools
@@ -323,7 +326,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           if (state === 'lost' && running.thread.role === 'task' && running.thread.helper === undefined)
             yield* blockGoalAfterDisconnect(running.thread.threadId, running.sessionId)
-          owed = yield* followUps.owe(running.thread.projectId, endOf(running, state))
+          if (!closing) owed = yield* followUps.owe(running.thread.projectId, endOf(running, state))
         }),
       )
       recorded = true
@@ -362,7 +365,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ? followUps.release(owing)
               : Effect.andThen(
                   owing === undefined ? Effect.void : followUps.drop(owing),
-                  ended === undefined ? Effect.void : followUps.unowed(endOf(running, ended)),
+                  ended === undefined || closing ? Effect.void : followUps.unowed(endOf(running, ended)),
                 )
           return Effect.andThen(
             Effect.andThen(

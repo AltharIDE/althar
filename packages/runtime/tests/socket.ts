@@ -1,11 +1,16 @@
 import { randomBytes } from 'node:crypto'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
-import { Api, ApiError, clientProtocol, emitterPort } from '@althar/contracts'
+import { Api, ApiError, clientProtocol, emitterPort, type MessageSender } from '@althar/contracts'
+import { authenticateApiClient, openApiSocket } from '@althar/transport-node'
 import { Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
 import { Behind, connection } from '../src/Api'
+import { listenLocalApi } from '../src/apiSocket'
 import { Folders } from '../src/Folders'
 import { Nudges } from '../src/Nudges'
 import { Queries } from '../src/Queries'
@@ -24,19 +29,38 @@ export const served = <E, R, O>(runtime: Layer.Layer<O, E, R>) =>
     Layer.provideMerge(runtime),
   )
 
-/** A socket's client of the runtime around it, until the scope closes. */
-export const socketClient = Effect.gen(function* () {
-  const channel = new MessageChannel()
-  yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
-  yield* Effect.forkScoped(
-    Layer.launch(
-      connection(
-        emitterPort(channel.port1, (data) => data),
-        { kind: 'socket' },
+/** A client of the runtime around it, as `sender` connects, until the scope closes. */
+const clientAs = (sender: MessageSender) =>
+  Effect.gen(function* () {
+    const channel = new MessageChannel()
+    yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+    yield* Effect.forkScoped(
+      Layer.launch(
+        connection(
+          emitterPort(channel.port1, (data) => data),
+          sender,
+        ),
       ),
-    ),
-  )
-  const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))
+    )
+    const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))
+    return yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+  })
+
+/** A socket's client of the runtime around it, until the scope closes. */
+export const socketClient = clientAs({ kind: 'socket' })
+
+/** The person's own window, beside a socket's client: what gives their word. */
+export const windowClient = clientAs({ kind: 'window' })
+
+/**
+ * A socket's client over the home's own private socket, until the scope closes: as a window over SSH, or an agent running
+ * on the home as the person's OS user, reaches it, with the launch's secret.
+ */
+export const privateSocketClient = Effect.gen(function* () {
+  const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
+  const port = yield* openApiSocket(endpoint.address)
+  yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+  const protocol = yield* Layer.build(clientProtocol(port))
   return yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
 })
 

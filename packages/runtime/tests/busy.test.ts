@@ -24,7 +24,7 @@ import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, repository, runtime, until, withWork } from './support'
+import { callTool, repository, runtime, settle, until, withWork } from './support'
 
 /*
  * How many tasks are at work at once on this machine (Busy.ts, ADR-032).
@@ -1459,6 +1459,54 @@ describe('Agents at once, across a restart', () => {
         assert.lengthOf(yield* turnsOn(first.threadId), turns)
         assert.lengthOf(yield* sessionsOn(first.threadId), sessions)
       }).pipe(Effect.provide(machine(1, file)))
+    }),
+  )
+
+  it.live('let a turn that waited go after a restart where Althar stopped as the person stopped its agent: it never starts', () =>
+    Effect.gen(function* () {
+      const file = store()
+      const before = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const sessions = yield* Sessions
+        const { projectId } = yield* opened
+        const first = yield* started(projectId, 'First', 'Do it. [lead:finish]')
+        yield* until(attempts(first.taskId), (rows) => rows[0]?.state === 'succeeded')
+        yield* idle(first.threadId)
+        const second = yield* started(projectId, 'Second', 'Work on it. [lead:wait]')
+        yield* working(second.taskId)
+        yield* tell(first.threadId, 'The checks failed.')
+        yield* queuedOn(projectId, first.taskId)
+        const since = yield* waitsOn(first.threadId)
+        // The person stops the first's lead, and Althar stops before what follows its end is done: as the store stood then, the
+        // turn it waited to give is still on its thread, and its end still owed.
+        yield* sessions.stop(first.threadId)
+        yield* settle()
+        const [session] = yield* sql<{ id: string }>`
+          SELECT id FROM provider_sessions WHERE thread_id = ${first.threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`
+        const sessionId = session?.id ?? assert.fail('no session')
+        yield* sql`UPDATE threads SET waits_for_place = ${since} WHERE id = ${first.threadId}`
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'session_ended' AND subject_id = ${sessionId}`
+        return {
+          first,
+          sessionId,
+          sessions: (yield* sessionsOn(first.threadId)).length,
+          turns: (yield* turnsOn(first.threadId)).length,
+        }
+      }).pipe(Effect.provide(machine(1, file)))
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const { first, sessionId, sessions, turns } = before
+        // A place is free at once: what follows the end lets the turn go, and the stopped lead isn't started for it.
+        yield* until(waitsOn(first.threadId), (since) => since === null)
+        yield* settle()
+        assert.lengthOf(yield* sessionsOn(first.threadId), sessions)
+        assert.lengthOf(yield* turnsOn(first.threadId), turns)
+        assert.deepStrictEqual(yield* sql`SELECT state, attempts FROM work_items WHERE subject_id = ${sessionId}`, [
+          { state: 'done', attempts: 2 },
+        ])
+      }).pipe(Effect.provide(machine(2, file)))
     }),
   )
 

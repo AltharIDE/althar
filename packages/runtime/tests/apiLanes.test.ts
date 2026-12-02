@@ -260,7 +260,7 @@ describe('what a watch that fell behind is sent', () => {
     // An agent's other events, and the runtime's turns and sessions, are not a client's to be sent this way.
     assert.isUndefined(watchedOf({ _tag: 'Agent', threadId: 't', event: { _tag: 'AgentMessage', text: 'Hi' } }))
     assert.isUndefined(watchedOf({ _tag: 'TurnStarted', threadId: 't', turnId: 'turn' }))
-    assert.isUndefined(watchedOf({ _tag: 'PersonSaid', threadId: 't' }))
+    assert.isUndefined(watchedOf({ _tag: 'PersonSaid', threadId: 't', inputId: 'i' }))
   })
 
   it('sends a message whole the first time, then what was added, and whole again once it is forgotten', () => {

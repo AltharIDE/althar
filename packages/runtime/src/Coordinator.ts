@@ -1099,6 +1099,11 @@ export class Coordinator extends Context.Service<
           const [again] = yield* sql<{ one: number }>`
             SELECT 1 AS one FROM command_receipts WHERE actor_id = ${instance.coordinatorId} AND command_id = ${commandId}`
           if (again === undefined) yield* fanOut(access)
+          // Drafted in the coordinator's own thread, its card takes its place there with the task, in the transaction that makes
+          // it, where it was drafted, and keeps it: the live draft fills it in, then its plan, or its saying it has none. Posted
+          // only with its plan, or at the turn's end, it came after whatever the person said meanwhile, and a restart between
+          // lost it. An aside's comes with its plan, as ever.
+          const card = !aside && (yield* coordinatorProject(access.threadId)) !== null
           const created = yield* projects
             .createTask({
               envelope: yield* envelope('task.create', { title: title.trim().toLowerCase() }, commandId, instance.coordinatorId),
@@ -1106,6 +1111,7 @@ export class Coordinator extends Context.Service<
               title,
               ...(description === undefined ? {} : { description }),
               draft: true,
+              ...(card ? { card } : {}),
               ...(issue === undefined ? {} : { issueKey: issue.key }),
               ...(repositories === undefined ? {} : { repositories }),
               // Sent with no words, its images and files are still what they asked for.
@@ -1143,11 +1149,6 @@ export class Coordinator extends Context.Service<
             if (one.partOf) yield* issues.setPart(created.taskId, true, attached.ref)
           }
           yield* adopt(access, { taskId: created.taskId, slug: created.slug, title: title.trim() })
-          // Drafted in the coordinator's own thread, its card takes its place there now, where it was drafted, and keeps it: the
-          // live draft fills it in, then its plan, or its saying it has none. Posted only with its plan, or at the turn's end, it
-          // came after whatever the person said meanwhile. An aside's comes with its plan, as ever.
-          if (!aside && (yield* coordinatorProject(access.threadId)) !== null)
-            yield* postCard(access.projectId as ProjectId, created.taskId)
           // The leads already at work on tasks from this message hear of this one: their opening briefs were written before it was made.
           // Althar's words, not the coordinator's, so not passed on as its: the thread would show them as something it relayed.
           if (again === undefined && request !== undefined) {
@@ -1245,8 +1246,9 @@ export class Coordinator extends Context.Service<
           if (event._tag === 'TurnEnded') {
             const drafts = draftsBy.get(event.threadId)
             if (drafts === undefined) return
-            // A draft whose plan never came keeps a card in the thread once its live one goes: it says it has no plan, or
-            // that it was discarded, and offers to plan or discard it. Posted first, so the thread is never without it.
+            // A draft whose plan never came keeps its card in the thread once its live one goes: it says it has no plan, or
+            // that it was discarded, and offers to plan or discard it. Posted with the draft (`card`), so a restart has it too;
+            // read again first here, as what happens now, so the thread is never without it.
             const projectId = yield* coordinatorProject(event.threadId)
             if (projectId !== null)
               for (const draft of drafts.drafts)
@@ -2378,12 +2380,22 @@ export class Coordinator extends Context.Service<
           return `Offered ${task.slug} a review by ${named(step)}: a line in your thread with Add and No thanks. Nothing is added until the person adds it.`
         })
 
-      /** Tries a task lead's last turn again where it failed, as its Try again does: what was said in it goes again. */
+      /** Tries a task lead's last turn again where it failed, as its Try again does: what was said in it goes again, but the person's words. */
       const tryAgain = (access: ToolAccess, asked: typeof OnTask.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, asked.task)
+          // What goes again counts as the person's word: on theirs, in this turn, it goes as their Try again would; asked
+          // otherwise, as by a socket's message or news, only a failed turn with none of theirs in it or waiting, as a
+          // socket's own Try again.
+          const theirs = access.role !== 'reviewer' && access.byPerson === true && access.turnId != null
+          const retryable = yield* sessions.retryable(task.threadId).pipe(Effect.orElseSucceed(() => false))
+          if (!retryable) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
+          if (!theirs && !(yield* sessions.retriesNothingOfTheirs(task.threadId).pipe(Effect.orElseSucceed(() => false))))
+            return yield* new ToolRefused({
+              message: `Trying ${task.slug}'s lead's last turn again would send what the person said there as their word: only their own message, or their Try again, sends it. Tell them it waits for them.`,
+            })
           const again = yield* sessions
-            .tryAgain(task.threadId)
+            .tryAgain(task.threadId, theirs)
             .pipe(Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't try ${task.slug} again: ${error._tag}.` })))
           if (!again) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
           yield* saidOn(access, asked, task, `Tried “${task.title}” again`, 'tried its lead’s last turn again')
@@ -3736,7 +3748,7 @@ export class Coordinator extends Context.Service<
           name: 'try_again',
           roles: POOL,
           description:
-            "Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went. Nothing where its last turn didn't fail.",
+            "Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went. What the person said in it, or waiting, goes only on their own message in this turn; otherwise it is refused, and waits for them. Nothing where its last turn didn't fail.",
           input: {
             type: 'object',
             properties: {

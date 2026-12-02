@@ -4,17 +4,22 @@
  * only what is under it. Every module under src/ is placed here, by its path or by a folder (`api/**`). A new file goes
  * in the lowest layer whose modules it needs, beside what it is like. An exception is an import that still points up,
  * with why: each one is debt, paid by moving what it needs down. Type imports may point up: they load nothing.
+ *
+ * It is the runtime's structure table too (lint/tables.js, lint/structure.js): a file it names at the root is an
+ * entry, and a folder it names is where code may live. `exempt` keeps lint/structure.js and lint/names.js off the
+ * runtime until it is moved into folders, by the layer.
  */
 export const layers = {
   root: 'packages/runtime/src',
   file: 'packages/runtime/layers.js',
+  exempt: true,
   layers: [
     {
       /* What clients call: the API's handlers, command receipts, who is calling, the sockets and pages they come in by, the workers' side of the home, the composition root, and the Host port hosts start it by. */
       name: 'api',
       modules: [
         'Api.ts',
-        'api/**',
+        { path: 'api/**', cap: 30, why: 'one file per area of the API, as the contract has them' },
         'index.ts',
         'Runtime.ts',
         'Host.ts',
@@ -37,7 +42,7 @@ export const layers = {
       ],
     },
     {
-      /* What screens show, read from the store: Queries, each screen's reads a module of queries/, with the one watcher that writes the board's cards there as they change (queries/cardWatcher.ts); the home's and the board's cards, the finder, the meter, what usage data says, and what a host reads for itself. */
+      /* What screens show, read from the store: Queries, each screen's reads a module of queries/, with the one watcher that writes the board's cards there as they change (queries/cardWatcher.ts); the home's and the board's cards, the finder, the feed's history filled in, the meter, what usage data says, and what a host reads for itself. */
       name: 'read',
       modules: [
         'Queries.ts',
@@ -45,8 +50,8 @@ export const layers = {
         'boardProjections.ts',
         'readHomeCards.ts',
         'graph.ts',
-        'taskOf.ts',
         'finderIndex.ts',
+        'feedHistory.ts',
         'searchDocuments.ts',
         'searchFiles.ts',
         'Nudges.ts',
@@ -324,7 +329,7 @@ export const layers = {
       },
     },
     {
-      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's, a task's, a run's and an attention request's state, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, failures, and what a tool is and how a failed one is worded. */
+      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's, a task's, a run's and an attention request's state, what an external link last saw, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, failures, and what a tool is and how a failed one is worded. */
       name: 'store',
       modules: [
         'records.ts',
@@ -332,6 +337,7 @@ export const layers = {
         'taskStates.ts',
         'runStates.ts',
         'attentionRequests.ts',
+        'linkSnapshots.ts',
         'outward.ts',
         'Instance.ts',
         'reconcile.ts',

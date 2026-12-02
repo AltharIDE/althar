@@ -76,6 +76,7 @@ import { hasBranch, startCommitOf, towardIn } from './Projects'
 import { type PullRequestIssue, commitsWord, nameOf, sameDescription, withIssues } from './pullRequestWords'
 import { pushDetailOf, pushFailureOf } from './pushFailure'
 import { refreshRemotes } from './recordedRemotes'
+import { keepSnapshot, snapshotColumns } from './linkSnapshots'
 import { change, fact, timestamp } from './records'
 import { guardPush } from './repositoryGuard'
 import { indexTask } from './searchRows'
@@ -926,12 +927,12 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               ref: `${path.join('/')}${host.words.prefix}${opened.number}`,
               key: `${host.words.prefix}${opened.number}`,
               url: opened.url,
-              snapshot: JSON.stringify(snapshot),
+              ...snapshotColumns(snapshot),
               listening: 1,
               createdAt: at,
               updatedAt: at,
             })}`
-          else yield* change('external_links', id, { snapshot: JSON.stringify(snapshot), listening: 1, updatedAt: at })
+          else yield* keepSnapshot(id, { snapshot, set: { listening: 1, updatedAt: at }, by: 'changePublishing.publishOne' })
           yield* fact({
             projectId: input.projectId,
             aggregateType: 'external_link',
@@ -1071,7 +1072,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const [open] = yield* sql<{ snapshot: string }>`
             SELECT l.snapshot FROM repository_changes c
             JOIN external_links l ON l.task_id = ${taskId} AND l.kind = 'change' AND l.url = c.pull_request_url
-            WHERE c.workspace_id = ${workspaceId} AND c.branch = ${branch} AND json_extract(l.snapshot, '$.state') = 'open'
+            WHERE c.workspace_id = ${workspaceId} AND c.branch = ${branch} AND l.state = 'open'
             ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1`
       return open === undefined ? undefined : yield* decodeSnapshot(open.snapshot)
     })
@@ -1118,7 +1119,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const sql = yield* SqlClient.SqlClient
       yield* sql`UPDATE repository_changes SET head_commit = ${head}, updated_at = ${yield* timestamp}, revision = revision + 1
             WHERE id = ${attached.record}`
-      yield* saveSnapshot(link, seen, { listening: read.state === 'open' ? 1 : 0 })
+      yield* saveSnapshot(link, seen, 'changePublishing.publishAttached', { listening: read.state === 'open' ? 1 : 0 })
       yield* news(input.taskId)
       dependencies.wakeNow(input.taskId)
       const change = { ...seen, linkId: link.id, product: link.product, listening: read.state === 'open' }
@@ -1273,7 +1274,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               AND k.state IN ('open', 'draft')
               AND c.id = (SELECT l.id FROM repository_changes l WHERE l.workspace_id = c.workspace_id ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
               AND NOT EXISTS (SELECT 1 FROM external_links x WHERE x.task_id = w.task_id AND x.kind = 'change' AND x.url = c.pull_request_url
-                AND json_extract(x.snapshot, '$.attached') = 1 AND json_extract(x.snapshot, '$.state') <> 'open')
+                AND json_extract(x.snapshot, '$.attached') = 1 AND x.state <> 'open')
             LIMIT 1`
       if (sending !== undefined)
         return yield* refuse(`Task ${sending.slug}’s work goes to ${name}. Abandon it first, or leave ${name} to it.`)
@@ -1384,12 +1385,10 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           const revision =
             existing === undefined
               ? 1
-              : yield* change('external_links', id, {
-                  connectionId: found.connectionId,
-                  snapshot: JSON.stringify(snapshot),
-                  listening: 1,
-                  cursor: null,
-                  updatedAt: at,
+              : yield* keepSnapshot(id, {
+                  snapshot,
+                  set: { connectionId: found.connectionId, listening: 1, cursor: null, updatedAt: at },
+                  by: 'changePublishing.attach',
                 })
           if (existing === undefined)
             yield* sql`INSERT INTO external_links ${sql.insert({
@@ -1403,7 +1402,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               ref: `${path.join('/')}${host.words.prefix}${pull.number}`,
               key: `${host.words.prefix}${pull.number}`,
               url: pull.url,
-              snapshot: JSON.stringify(snapshot),
+              ...snapshotColumns(snapshot),
               listening: 1,
               createdAt: at,
               updatedAt: at,
@@ -1505,13 +1504,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     })
 
   /** Saves what was seen of a change, and tells the card. */
-  const saveSnapshot = (link: LinkRow, snapshot: Snapshot, set: Readonly<Record<string, unknown>> = {}) =>
+  const saveSnapshot = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>> = {}) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       yield* sql.withTransaction(
         Effect.gen(function* () {
           const at = yield* timestamp
-          const revision = yield* change('external_links', link.id, { snapshot: JSON.stringify(snapshot), updatedAt: at, ...set })
+          const revision = yield* keepSnapshot(link.id, { snapshot, set: { updatedAt: at, ...set }, by })
           yield* fact({
             projectId: link.projectId,
             aggregateType: 'external_link',
@@ -1650,7 +1649,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       return yield* sql<{ url: string; state: string | null }>`
-            SELECT c.pull_request_url AS url, json_extract(l.snapshot, '$.state') AS state FROM repository_changes c
+            SELECT c.pull_request_url AS url, l.state AS state FROM repository_changes c
             LEFT JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
             WHERE c.workspace_id = ${workspaceId} AND c.pull_request_url IS NOT NULL`
     })
@@ -1903,7 +1902,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               SELECT l.id, l.url, json_extract(l.snapshot, '$.number') AS number FROM external_links l
               JOIN repository_changes c ON c.pull_request_url = l.url
               WHERE c.workspace_id = ${row.id} AND l.kind = 'change' AND l.listening = 1
-                AND json_extract(l.snapshot, '$.state') = 'open'
+                AND l.state = 'open'
                 AND coalesce(json_extract(l.snapshot, '$.source'), ${row.branch}) = ${row.branch}
               ORDER BY l.created_at DESC LIMIT 1`
         let branch = row.branch

@@ -26,9 +26,10 @@ export interface ReviewActions {
       readonly comments?: ReadonlyArray<{ readonly id: string; readonly kept?: boolean; readonly body?: string }>
     },
   ) => Promise<void>
-  readonly onPost: (draftId: string) => void
+  /** Posts it as its card shows it: the draft's revision, which the runtime refuses where it changed since. */
+  readonly onPost: (draftId: string, revision?: number) => void
   /** An automation drafted it: post it, and let that automation's next reviews post themselves. */
-  readonly onPostFromNow?: (draftId: string, automationId: string) => void
+  readonly onPostFromNow?: (draftId: string, automationId: string, revision?: number) => void
   readonly onDiscard: (draftId: string) => void
 }
 
@@ -106,8 +107,8 @@ export function ReviewCard({ draft, actions }: { draft: ReviewDraftContent; acti
         setSaving(true)
         void actions.onChange(draft.draftId, { summary: edit.summary, comments: edit.comments }).finally(() => setSaving(false))
       }}
-      onPost={() => actions.onPost(draft.draftId)}
-      {...(asksOnce ? { onPostFromNow: () => fromNow(draft.draftId, automation.id) } : {})}
+      onPost={() => actions.onPost(draft.draftId, draft.revision)}
+      {...(asksOnce ? { onPostFromNow: () => fromNow(draft.draftId, automation.id, draft.revision) } : {})}
       onDiscard={() => actions.onDiscard(draft.draftId)}
       saving={saving}
     />

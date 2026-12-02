@@ -4,6 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { Instance } from '../src/Instance'
@@ -62,7 +63,7 @@ const openedFor = (projectId: string, taskId: string, url: string, number: numbe
       ref: String(number),
       key: String(number),
       url,
-      snapshot: JSON.stringify({
+      ...snapshotColumns({
         number,
         title: 'Retry checkout',
         url,

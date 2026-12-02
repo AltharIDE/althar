@@ -1,3 +1,4 @@
+export { TASK_OF, THREAD_OF, taskOfChange, threadOfChange } from './changeOf'
 export * from './Commands'
 export * as Database from './Database'
 export * from './errors'

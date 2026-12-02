@@ -7,6 +7,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Coordinator } from '../src/Coordinator'
 import { Instance } from '../src/Instance'
 import { endsInChange, handedOf, kindOf } from '../src/kinds'
@@ -162,8 +163,8 @@ describe("a task's kind", () => {
         { kind: 'test_run', caption: 'Tests', command: 'bun test', exit: 0 },
       ],
     }
-    const file = (path: string) => ({ path, how: 'wrote', mediaType: 'text/markdown', bytes: 10, title: null })
-    const handed = handedOf(report, [{ files: [file('/tmp/notes.md'), file('/tmp/a.csv')] }, { files: [file('/tmp/notes.md')] }, 'nothing'])
+    const file = (path: string) => ({ path, how: 'wrote' as const, mediaType: 'text/markdown', bytes: 10, title: null })
+    const handed = handedOf(report, [{ files: [file('/tmp/notes.md'), file('/tmp/a.csv')] }, { files: [file('/tmp/notes.md')] }, {}])
     assert.deepStrictEqual(
       handed?.pictures.map((one) => one.name),
       ['page.png'],
@@ -172,7 +173,7 @@ describe("a task's kind", () => {
       { path: '/tmp/notes.md', add: null },
       { path: '/tmp/a.csv', add: null },
     ])
-    assert.isNull(handedOf(null, []))
+    assert.isNull(handedOf(undefined, []))
     assert.isNull(handedOf({ evidence: [] }, [{ files: [] }]))
   })
 
@@ -254,7 +255,7 @@ describe("a task's kind", () => {
         ref: '7',
         key: '7',
         url: 'https://github.com/acme/app/pull/7',
-        snapshot: JSON.stringify({
+        ...snapshotColumns({
           number: 7,
           title: 'v2',
           url: 'https://github.com/acme/app/pull/7',
@@ -408,7 +409,7 @@ describe('settling a task that isn’t a change', () => {
           ref: '8',
           key: '8',
           url: 'https://github.com/acme/app/pull/8',
-          snapshot: JSON.stringify({ number: 8, title: 'Retry', url: 'https://github.com/acme/app/pull/8', state: 'open', draft: false }),
+          ...snapshotColumns({ number: 8, title: 'Retry', url: 'https://github.com/acme/app/pull/8', state: 'open', draft: false }),
           createdAt: at,
           updatedAt: at,
         })}`
@@ -446,7 +447,7 @@ describe('settling a task that isn’t a change', () => {
           ref: '9',
           key: '9',
           url: 'https://github.com/acme/app/pull/9',
-          snapshot: JSON.stringify({ number: 9, title: 'Tabs', url: 'https://github.com/acme/app/pull/9', state: 'open', draft: false }),
+          ...snapshotColumns({ number: 9, title: 'Tabs', url: 'https://github.com/acme/app/pull/9', state: 'open', draft: false }),
           createdAt: at,
           updatedAt: at,
         })}`

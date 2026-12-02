@@ -321,11 +321,12 @@ describe('a task that ends in a pull request', () => {
       git(working, 'add', '.')
       git(working, '-c', 'user.name=Test', '-c', 'user.email=test@althar.test', 'commit', '-q', '-m', 'Move on')
       git(worktree?.path ?? '', 'merge', '-q', '--ff-only', 'refs/heads/main')
-      // The person answers, and the lead finishes having built nothing of its own.
+      // The person answers from the window, and the lead finishes having built nothing of its own.
       yield* (yield* Sessions).send({
         envelope: yield* Runtime.envelope('thread.send', { threadId: waiting?.threadId ?? '' }),
         threadId: waiting?.threadId ?? '',
         body: 'Go on.',
+        sender: { kind: 'window' },
       })
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       assert.isNull(ready?.change)

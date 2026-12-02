@@ -10,6 +10,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Coordinator } from '../src/Coordinator'
 import { Instance } from '../src/Instance'
 import { MergeReviews } from '../src/MergeReviews'
@@ -819,7 +820,7 @@ describe('a review after a merge, as the person and the lead read it', () => {
         const actor = (yield* Instance).personId
         const url = 'https://github.test/meridian/api/pull/4'
         const at = yield* timestamp
-        yield* sql`INSERT INTO external_links ${sql.insert({ id: `xlink_${'4'.repeat(32)}`, projectId: lead.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: '4', ref: '#4', key: '#4', url, snapshot: JSON.stringify({ number: 4, state: 'open', repository: ['meridian', 'api'] }), createdAt: at, updatedAt: at })}`
+        yield* sql`INSERT INTO external_links ${sql.insert({ id: `xlink_${'4'.repeat(32)}`, projectId: lead.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: '4', ref: '#4', key: '#4', url, ...snapshotColumns({ number: 4, state: 'open', repository: ['meridian', 'api'] }), createdAt: at, updatedAt: at })}`
         const chosen = yield* reviews.choose(task.taskId, 'none', actor)
         assert.strictEqual(chosen.task, 'none')
         assert.strictEqual((yield* reviews.choose(task.taskId, 'none', actor)).task, 'none')
@@ -835,7 +836,7 @@ describe('a review after a merge, as the person and the lead read it', () => {
         assert.deepInclude(held, { _tag: 'MergeReviewRefused' })
         // Once its head is saved it has merged: nothing is left to choose.
         yield* sql`UPDATE merge_reviews SET head = ${'a'.repeat(40)}, state = 'clear' WHERE url = ${url}`
-        yield* sql`UPDATE external_links SET snapshot = ${JSON.stringify({ number: 4, state: 'merged', repository: ['meridian', 'api'] })} WHERE task_id = ${task.taskId}`
+        yield* sql`UPDATE external_links SET ${sql.update(snapshotColumns({ number: 4, state: 'merged', repository: ['meridian', 'api'] }))} WHERE task_id = ${task.taskId}`
         const done = yield* Effect.flip(reviews.choose(task.taskId, 'none', actor))
         assert.deepInclude(done, {
           _tag: 'MergeReviewRefused',

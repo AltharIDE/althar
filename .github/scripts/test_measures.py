@@ -64,6 +64,9 @@ RUNTIME = {
         "yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships.at', ${stop}) WHERE id = ${id}`",
         "yield* sql`UPDATE attention_requests SET state = 'withdrawn' WHERE task_id = ${id}`",
         "yield* sql`UPDATE tasks SET seen_at = ${at} WHERE id = ${id} AND state = 'open'`",
+        "yield* change('external_links', id, { ...set, snapshot: JSON.stringify(seen) })",
+        "yield* change('external_links', id, { listening: 0, updatedAt: at })",
+        "yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.title', ${title}) WHERE id = ${id}`",
     ]),
     'packages/runtime/src/store.test.ts': "import { task } from './Tasks'\nimport { query } from './Queries'",
     # Two forks of their own, one passed to pipe; the registry's own, and a loop started through it, don't count.
@@ -164,6 +167,7 @@ class Counts(unittest.TestCase):
             'runtime-attention-writers': 1,
             'runtime-task-writers': 1,
             'runtime-run-writers': 1,
+            'runtime-link-snapshot-writers': 2,
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,
@@ -172,6 +176,7 @@ class Counts(unittest.TestCase):
             'runtime-writer-reads': 2,
             'runtime-uncoded-errors': 0,
             'fake-agent-reads': 0,
+            'structure-exempt-packages': 0,
         })
 
     def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):
@@ -206,6 +211,23 @@ class Counts(unittest.TestCase):
         }
         found = measures.count(measures.Tree(Tree(tree).root))
         self.assertEqual(found['runtime-uncoded-errors'], (3, {'made': 2, 'worded': 1}))
+
+    def test_counts_the_packages_not_moved_into_folders(self):
+        tree = {
+            # Exempt, by its structure table or its layers table; or with no table at all.
+            'packages/domain/package.json': '{}', 'packages/domain/src/index.ts': '',
+            'packages/domain/structure.js': "export const structure = {\n  root: 'packages/domain/src',\n  exempt: true,\n}",
+            'packages/runtime/package.json': '{}', 'packages/runtime/src/index.ts': '',
+            'packages/runtime/layers.js': "export const layers = {\n  root: 'packages/runtime/src',\n  exempt: true,\n  layers: [],\n}",
+            'apps/cli/package.json': '{}', 'apps/cli/src/main.ts': '',
+            # Moved; a comment that says how a table is exempted; no package; no src/.
+            'brand/package.json': '{}', 'brand/src/index.ts': '',
+            'brand/structure.js': "/* Exempt with `exempt: true` until moved. */\nexport const structure = { root: 'brand/src', entries: [] }",
+            'apps/worker/src/main.rs': '',
+            'packages/notes/package.json': '{}',
+        }
+        found = measures.count(measures.Tree(Tree(tree).root))
+        self.assertEqual(found['structure-exempt-packages'], (3, {'packages': ['packages/domain', 'packages/runtime', 'apps/cli']}))
 
     def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
         self.assertEqual(Tree({**RUNTIME, **CLIENT}).count()['desktop-client-methods'], 4)

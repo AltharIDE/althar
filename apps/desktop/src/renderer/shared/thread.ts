@@ -902,10 +902,12 @@ export const blocksOf = (
     switch (item.kind) {
       case 'user_message': {
         // What waits its turn shows in the composer's queue, where it can be edited or taken back; what was taken back is gone.
+        // One held for the person stays where it is, saying it waits for them.
         if (
           item.input?.state === 'withdrawn' ||
           (queue &&
             item.input?.state === 'queued' &&
+            item.input.held !== true &&
             !item.input.interrupting &&
             item.input.claimed !== true &&
             !(source.readingLocally === true && locallyReading(item)))
@@ -913,14 +915,17 @@ export const blocksOf = (
           continue
         // Being read now, it is the agent's already, in the store's word a moment later. One no agent is on its way to read
         // says so, with Send again, unless the person just sent it again: one in the composer's queue stays there, to edit.
+        // One its failed turn held for the person waits for them, with Try again: nothing else sends it, as theirs.
         const delivery =
-          item.input?.state === 'queued' && item.input.unsent === true && source.resending !== true
-            ? Delivery.NotSent
-            : item.input?.state === 'queued' && item.input.claimed !== true && (item.input.interrupting || source.reading !== true)
-              ? item.input.interrupting
-                ? Delivery.Interrupting
-                : Delivery.Queued
-              : Delivery.Delivered
+          item.input?.state === 'queued' && item.input.held === true
+            ? Delivery.Held
+            : item.input?.state === 'queued' && item.input.unsent === true && source.resending !== true
+              ? Delivery.NotSent
+              : item.input?.state === 'queued' && item.input.claimed !== true && (item.input.interrupting || source.reading !== true)
+                ? item.input.interrupting
+                  ? Delivery.Interrupting
+                  : Delivery.Queued
+                : Delivery.Delivered
         blocks.push({
           kind: 'you',
           id: item.id,

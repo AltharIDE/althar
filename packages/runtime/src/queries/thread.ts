@@ -103,7 +103,7 @@ const ROUND_REACH = 2_000
 const ROUND_ASK = `(i.kind = 'user_message' AND coalesce(u.state, 'delivered') = 'delivered')
   OR (i.kind = 'notice' AND json_extract(i.content, '$.source') = 'runtime' AND coalesce(json_extract(i.content, '$.role'), '') NOT IN ('aside', 'folder', 'skills')
     AND json_extract(i.content, '$.situation') IS NULL)
-  OR (i.kind = 'step_result' AND json_extract(i.content, '$.step') IN ('review', 'publish'))
+  OR (i.kind = 'step_result' AND i.step IN ('review', 'publish'))
   OR i.kind = 'arrival'`
 
 /** A thread as its screen shows it: a task's, with its head, or a project's coordinator's; each a page of its items at a time. */
@@ -314,7 +314,7 @@ export const threadReads = (
       const holds: AfterMergeRule = review === undefined ? rule.holds : review.bringsBack === 'all' ? 'all' : 'major'
       const [reported] = yield* sql<{ at: string }>`
         SELECT created_at AS at FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'
-          AND json_extract(content, '$.step') = 'implement' ORDER BY sequence LIMIT 1`
+          AND step = 'implement' ORDER BY sequence LIMIT 1`
       const [checks] = yield* sql<{ at: string }>`
         SELECT created_at AS at FROM thread_items WHERE thread_id = ${threadId} AND kind = 'arrival'
           AND json_extract(content, '$.kind') = 'checks' AND coalesce(json_extract(content, '$.failed'), 0) = 0
@@ -328,7 +328,7 @@ export const threadReads = (
           ? []
           : yield* sql<{ id: string }>`
         SELECT id FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'
-          AND json_extract(content, '$.step') = 'review' AND json_extract(content, '$.afterMerge.url') = ${change?.url ?? ''}
+          AND step = 'review' AND json_extract(content, '$.afterMerge.url') = ${change?.url ?? ''}
         ORDER BY sequence DESC LIMIT 1`
       // One file's line count where the lead left one: read from its worktree, or the pull request's numbers.
       const files =

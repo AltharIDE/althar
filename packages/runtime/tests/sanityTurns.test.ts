@@ -4,6 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Fiber, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Busy } from '../src/Busy'
 import { Coordinator } from '../src/Coordinator'
 import { Instance } from '../src/Instance'
@@ -81,7 +82,7 @@ const followedPullRequest = (projectId: ProjectId) =>
       ref: 'api#42',
       key: '#42',
       url: 'https://github.com/org/api/pull/42',
-      snapshot: JSON.stringify({ number: 42 }),
+      ...snapshotColumns({ number: 42 }),
       createdAt: at,
       updatedAt: at,
     })}`
@@ -309,7 +310,7 @@ describe('the coordinator’s news', () => {
       assert.include(failed[1]?.prompt ?? '', 'Pull request #42: Merged.')
       // Back, the person presses Try again: the coordinator still hasn't heard that #42 merged.
       state.down = undefined
-      assert.isTrue(yield* sessions.tryAgain(threadId))
+      assert.isTrue(yield* sessions.tryAgain(threadId, true))
       const again = yield* until(turns(threadId), (rows) => rows.length >= 3 && rows.every(over))
       assert.strictEqual(again[2]?.state, 'completed')
       assert.include(again[2]?.prompt ?? '', 'What changed?')

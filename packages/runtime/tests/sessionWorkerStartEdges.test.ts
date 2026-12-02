@@ -147,7 +147,7 @@ describe('reopening a lead on its worker', () => {
       assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
 
       busy = false
-      assert.isTrue(yield* sessions.tryAgain(threadId))
+      assert.isTrue(yield* sessions.tryAgain(threadId, true))
       yield* until(turns(threadId), (rows) => rows.some((row) => row.state === 'completed'))
       assert.strictEqual(opened, 1)
       assert.deepEqual(yield* sessionRows(threadId), [{ state: 'active', model: 'large', effort: 'high' }])

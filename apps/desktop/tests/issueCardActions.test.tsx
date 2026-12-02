@@ -24,9 +24,10 @@ describe('tracker changes from their cards', () => {
     render(<DraftCard draft={draft.content} actions={actions} />)
     expect(screen.getByText(/Priority: High/)).toBeTruthy()
     expect(screen.getByText(/Project: Launch/)).toBeTruthy()
+    // One press: the model files it, as its card shows it, and only once it went has the rest filed at once.
     await userEvent.click(screen.getByRole('button', { name: 'Always file at once' }))
-    expect(actions.onFile).toHaveBeenCalledExactlyOnceWith('idr_1')
-    expect(actions.onPrefer).toHaveBeenCalledExactlyOnceWith(true)
+    expect(actions.onFile).toHaveBeenCalledExactlyOnceWith('idr_1', undefined, true)
+    expect(actions.onPrefer).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(actions.onDiscard).toHaveBeenCalledExactlyOnceWith('idr_1')
   })

@@ -88,6 +88,8 @@ const made = (error: unknown): unknown => {
       const what = fieldOf(error, 'what')
       return { _tag: tag, ...(what === undefined ? {} : { what }) }
     }
+    case 'DraftChanged':
+      return { _tag: tag, what: fieldOf(error, 'what') }
     default:
       return undefined
   }

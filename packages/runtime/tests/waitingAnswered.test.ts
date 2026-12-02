@@ -1,10 +1,15 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { MessageSender } from '@althar/contracts'
-import type { ProjectId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import { holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { FollowUps } from '../src/FollowUps'
 import { Instance } from '../src/Instance'
 import { Plans } from '../src/Plans'
 import { Projects } from '../src/Projects'
@@ -13,7 +18,7 @@ import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { passedOn } from '../src/sessionState'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, repository, runtime, until, withWork } from './support'
+import { callTool, notices, repository, runtime, settle, until, withWork } from './support'
 
 /*
  * Any message the person sends to a task answers its lead's call waiting on them, whichever way it is delivered: the
@@ -327,4 +332,189 @@ describe('what isn’t the person’s word to a lead waiting on them', () => {
       assert.strictEqual(yield* phaseOf(projectId, task.taskId), 'waiting')
     }).pipe(Effect.provide(withQueries())),
   )
+
+  it.live('leaves the call open: a message from a client on the local socket, shown in the thread', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const task = yield* started(projectId, 'Compact the ADRs', ASK)
+      const call = yield* asked(task.taskId)
+      const before = (yield* sql<{ id: string }>`SELECT id FROM turn_deliveries WHERE thread_id = ${task.threadId}`).length
+      yield* says(task.threadId, 'From a script: the build is green.', { kind: 'socket' })
+      // Its turn takes it and ends, and all that follows is over: nothing of it was the person's word.
+      yield* until(
+        sql<{ id: string }>`SELECT id FROM turn_deliveries WHERE thread_id = ${task.threadId} AND state NOT IN ('pending', 'delivered')`,
+        (rows) => rows.length > before,
+      )
+      yield* settle()
+      assert.deepStrictEqual(yield* sql`SELECT kind FROM work_items WHERE kind IN ('person_said', 'turn_started')`, [])
+      assert.strictEqual(yield* stateOf(call), 'open')
+      assert.strictEqual(yield* phaseOf(projectId, task.taskId), 'waiting')
+    }).pipe(Effect.provide(withQueries())),
+  )
+})
+
+/** The person's words to the thread, as the store keeps them once accepted: waiting for the lead's next turn. */
+const wordsKept = (projectId: ProjectId, threadId: string, body: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const instance = yield* Instance
+    const id = yield* newId(Ids.userInput)
+    const [next] = yield* sql<{ sequence: number }>`
+      SELECT coalesce(max(sequence), 0) + 1 AS sequence FROM user_inputs WHERE thread_id = ${threadId}`
+    yield* sql`INSERT INTO user_inputs ${sql.insert({
+      id,
+      projectId,
+      threadId,
+      sequence: next?.sequence ?? 1,
+      commandId: yield* newId(Ids.command),
+      disposition: 'after_current',
+      body,
+      authorActorId: instance.personId,
+      state: 'queued',
+      acceptedAt: new Date().toISOString(),
+      senderKind: 'window',
+    })}`
+    return id
+  })
+
+/** What the person's words or the turn that carries them owed, as the store keeps it. */
+const owedFor = (subjectId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ state: string; attempts: number }>`SELECT state, attempts FROM work_items WHERE subject_id = ${subjectId}`,
+  )
+
+/** How often the call was answered, as the record says. */
+const answeredTimes = (attentionId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`SELECT sequence FROM record_events WHERE aggregate_id = ${attentionId} AND type = 'attention_request.answered'`,
+  )
+
+/** As a launch that did all that follows and stopped before it was marked done: the next gives it again. */
+const notMarkedDone = (subjectId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+      WHERE subject_id = ${subjectId}`
+  })
+
+const CARRIED = 'Carried on after Althar restarted.'
+
+describe('the person’s message to a lead waiting on them, as Althar stops', () => {
+  it.live('closes the call after the restart, once, where Althar stopped before what follows from it', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-answered-')), 'althar.sqlite')
+    const launch = () => withQueries(file)
+    return Effect.gen(function* () {
+      const { call, inputId } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const followUps = yield* FollowUps
+        const projectId = yield* opened
+        const task = yield* started(projectId, 'Compact the ADRs', ASK)
+        const call = yield* asked(task.taskId)
+        // Their words are accepted as Althar stops: what follows from them is owed with them, and not given.
+        const inputId = yield* wordsKept(projectId, task.threadId, 'Keep the dozen current-state decisions.')
+        yield* followUps.drop(
+          yield* sql.withTransaction(followUps.owe(projectId, { _tag: 'PersonSaid', threadId: task.threadId, inputId })),
+        )
+        assert.strictEqual(yield* stateOf(call), 'open')
+        return { call, inputId }
+      }).pipe(Effect.provide(launch()))
+      // Given again, their words answer the call they were sent to.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.strictEqual(yield* stateOf(call), 'answered')
+        assert.deepStrictEqual(yield* owedFor(inputId), [{ state: 'done', attempts: 2 }])
+        yield* notMarkedDone(inputId)
+      }).pipe(Effect.provide(launch()))
+      // Given once more, they answer nothing again.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* answeredTimes(call), 1)
+        assert.deepStrictEqual(yield* owedFor(inputId), [{ state: 'done', attempts: 3 }])
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
+  it.live('carries its step on after the restart where the turn it started was cut short before the step went on', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-answered-')), 'althar.sqlite')
+    const launch = () => withQueries(file)
+    return Effect.gen(function* () {
+      const { taskId, threadId, call } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const followUps = yield* FollowUps
+        const projectId = yield* opened
+        const task = yield* started(projectId, 'Compact the ADRs', ASK)
+        const call = yield* asked(task.taskId)
+        // The person answered, and the turn that carries their words started as Althar stopped, before its step went on.
+        yield* followUps.drop(
+          yield* sql.withTransaction(
+            followUps.owe(projectId, {
+              _tag: 'TurnStarted',
+              threadId: task.threadId,
+              turnId: 'cut-short',
+              byPerson: true,
+              personsWord: true,
+            }),
+          ),
+        )
+        assert.strictEqual(yield* attemptState(task.taskId), 'waiting_attention')
+        return { taskId: task.taskId, threadId: task.threadId, call }
+      }).pipe(Effect.provide(launch()))
+      // Given again, the call is answered and the step goes on, as any step a restart stopped does.
+      yield* Effect.gen(function* () {
+        yield* until(notices(threadId), (rows) => rows.some((notice) => notice.title === CARRIED))
+        assert.strictEqual(yield* stateOf(call), 'answered')
+        assert.notStrictEqual(yield* attemptState(taskId), 'waiting_attention')
+        yield* settle()
+        assert.deepStrictEqual(yield* owedFor('cut-short'), [{ state: 'done', attempts: 2 }])
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
+  it.live('leaves its step waiting after the restart where the person stopped its lead after the turn it started', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-answered-')), 'althar.sqlite')
+    const launch = () => withQueries(file)
+    return Effect.gen(function* () {
+      const before = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const followUps = yield* FollowUps
+        const sessions = yield* Sessions
+        const projectId = yield* opened
+        const task = yield* started(projectId, 'Compact the ADRs', ASK)
+        const call = yield* asked(task.taskId)
+        // The person answered, as their words did as they sent them; the turn that carries them started, its start owed and not
+        // given; then the person stopped the lead, and Althar stopped.
+        yield* sql`UPDATE attention_requests SET state = 'answered', answered_at = created_at, revision = revision + 1 WHERE id = ${call}`
+        yield* followUps.drop(
+          yield* sql.withTransaction(
+            followUps.owe(projectId, {
+              _tag: 'TurnStarted',
+              threadId: task.threadId,
+              turnId: 'stopped',
+              byPerson: true,
+              personsWord: true,
+            }),
+          ),
+        )
+        yield* sessions.stop(task.threadId)
+        yield* settle()
+        const sessionsOn = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${task.threadId}`
+        return { task, sessions: sessionsOn.length }
+      }).pipe(Effect.provide(launch()))
+      // Given again, the lead the person stopped stays stopped: its step waits for them to start it.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* until(owedFor('stopped'), (rows) => rows[0]?.state === 'done')
+        yield* settle()
+        assert.strictEqual(yield* attemptState(before.task.taskId), 'waiting_attention')
+        assert.lengthOf(yield* sql`SELECT id FROM provider_sessions WHERE thread_id = ${before.task.threadId}`, before.sessions)
+        assert.notInclude(
+          (yield* notices(before.task.threadId)).map((notice) => notice.title),
+          CARRIED,
+        )
+      }).pipe(Effect.provide(launch()))
+    })
+  })
 })

@@ -2,6 +2,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { Ids, newId, type ProjectId } from '@althar/domain'
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Instance } from '../src/Instance'
 import { Projects } from '../src/Projects'
 import * as Runtime from '../src/Runtime'
@@ -39,7 +40,7 @@ describe('search documents', () => {
       const actor = (yield* Instance).personId
       yield* sql`INSERT INTO project_notes ${sql.insert({ id: yield* newId(Ids.projectNote), projectId, body: 'Keep the retries small', createdByActorId: actor, createdAt: at })}`
       yield* sql`INSERT INTO project_notes ${sql.insert({ id: yield* newId(Ids.projectNote), projectId, body: 'Dropped note', createdByActorId: actor, createdAt: at, droppedAt: at, droppedByActorId: actor })}`
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId, taskId: made.taskId, product: 'github', kind: 'change', externalId: '42', ref: 'api#42', key: '#42', url: 'https://example.test/42', snapshot: JSON.stringify({ title: 'Retry PR', body: 'PR body', state: 'open', draft: true }), createdAt: at, updatedAt: at })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId, taskId: made.taskId, product: 'github', kind: 'change', externalId: '42', ref: 'api#42', key: '#42', url: 'https://example.test/42', ...snapshotColumns({ title: 'Retry PR', body: 'PR body', state: 'open', draft: true }), createdAt: at, updatedAt: at })}`
       yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId, taskId: made.taskId, product: 'github', kind: 'issue', externalId: '43', ref: 'api#43', key: '#43', url: 'https://example.test/43', snapshot: JSON.stringify({ title: 'Retry issue', status: { name: 'Open' } }), createdAt: at, updatedAt: at })}`
       yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId, taskId: made.taskId, product: 'github', kind: 'issue', externalId: '44', ref: 'api#44', key: '#44', url: 'https://example.test/44', snapshot: JSON.stringify({ title: '' }), createdAt: at, updatedAt: at })}`
       // The first passage batch can be entirely blank. A later batch still fills the page.

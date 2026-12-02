@@ -5,7 +5,7 @@ import { SqlClient } from 'effect/sql'
 import { Busy } from '../src/Busy'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
-import { commandId, refusal, served, socketClient } from './socket'
+import { commandId, privateSocketClient, refusal, served, socketClient } from './socket'
 import { notices, runtime, task, turns, until } from './support'
 
 const over = (row: { readonly state: string }) => row.state !== 'pending' && row.state !== 'delivered'
@@ -48,7 +48,7 @@ for (const recovery of ['Try again', 'new message'] as const) {
         ['noted', 'queued'],
       )
       service.down = undefined
-      if (recovery === 'Try again') assert.isTrue(yield* sessions.tryAgain(created.threadId))
+      if (recovery === 'Try again') assert.isTrue(yield* sessions.tryAgain(created.threadId, true))
       else yield* say(created.threadId, 'Keep the fix small.')
       const rows = yield* until(turns(created.threadId), (rows) => rows.length === 3 && rows.every(over))
       assert.strictEqual(rows[2]?.state, 'completed')
@@ -84,7 +84,7 @@ it.live('keeps a failed turn held when the same message command is retried', () 
     service.down = undefined
     assert.deepStrictEqual(yield* send, accepted)
     assert.isFalse(yield* accepting)
-    assert.isTrue(yield* sessions.tryAgain(threadId))
+    assert.isTrue(yield* sessions.tryAgain(threadId, true))
     const resumed = yield* until(turns(threadId), (rows) => rows.length === 3 && rows.every(over))
     assert.strictEqual(resumed[2]?.state, 'completed')
     assert.isTrue(resumed[2]?.prompt?.includes(body))
@@ -92,7 +92,7 @@ it.live('keeps a failed turn held when the same message command is retried', () 
 })
 
 describe('Try again from a socket, which gives none of the person’s word', () => {
-  it.live('tries again the latest turn, which failed, with nothing said since; nothing older, nor more', () => {
+  it.live('tries again a failed turn with none of the person’s words in it or waiting, and never one with theirs', () => {
     const service: { down: 'offline' | undefined } = { down: undefined }
     return Effect.scoped(
       Effect.gen(function* () {
@@ -107,28 +107,114 @@ describe('Try again from a socket, which gives none of the person’s word', () 
         yield* sessions.stop(threadId)
         assert.isTrue(yield* sessions.retryable(threadId))
         assert.strictEqual(yield* refusal(client.TryAgain({ commandId: commandId(), threadId })), 'PersonRequired')
-        // Its latest turn failed, with nothing said since: what the person said in it goes again, from a socket too.
+        // Its latest turn failed on what the person said: sent again at a socket's press, it would count as their word then.
         yield* sessions.start({ threadId, agentId: 'codex' })
         service.down = 'offline'
         const asked = yield* say(threadId, 'Check the refund path.')
         const failed = yield* until(turns(threadId), (rows) => rows.at(-1)?.state === 'failed')
-        // Something the person said waiting beside it: that isn't the failed turn alone.
-        const deliveryId = failed.at(-1)?.id ?? ''
-        const [linked] = yield* sql<{ projectId: string; position: number }>`
-          SELECT project_id, position FROM turn_delivery_inputs WHERE delivery_id = ${deliveryId} AND user_input_id = ${asked.inputId}`
-        yield* sql`DELETE FROM turn_delivery_inputs WHERE delivery_id = ${deliveryId} AND user_input_id = ${asked.inputId}`
-        assert.isFalse(yield* sessions.retriesLastFailedAlone(threadId))
+        assert.isFalse(yield* sessions.retriesNothingOfTheirs(threadId))
         assert.strictEqual(yield* refusal(client.TryAgain({ commandId: commandId(), threadId })), 'PersonRequired')
-        yield* sql`INSERT INTO turn_delivery_inputs (project_id, delivery_id, user_input_id, position)
-          VALUES (${linked?.projectId ?? ''}, ${deliveryId}, ${asked.inputId}, ${linked?.position ?? 1})`
-        assert.isTrue(yield* sessions.retriesLastFailedAlone(threadId))
+        // A turn on a socket's own message alone, failed, goes again from a socket; what the person said stays held.
+        yield* client.Send({ commandId: commandId(), threadId, body: 'How is it going?', disposition: 'after_current' })
+        const second = yield* until(turns(threadId), (rows) => rows.length === failed.length + 1 && rows.every(over))
+        assert.strictEqual(second.at(-1)?.state, 'failed')
+        assert.notInclude(second.at(-1)?.prompt ?? '', 'Check the refund path.')
+        // What the person said waits beside it, held: not that either.
+        assert.isFalse(yield* sessions.retriesNothingOfTheirs(threadId))
+        yield* sql`UPDATE user_inputs SET state = 'withdrawn', held_for_person = 0 WHERE id = ${asked.inputId}`
+        assert.isTrue(yield* sessions.retriesNothingOfTheirs(threadId))
         service.down = undefined
         assert.isUndefined(yield* refusal(client.TryAgain({ commandId: commandId(), threadId })))
-        const rows = yield* until(turns(threadId), (all) => all.at(-1)?.state === 'completed' && all.length > failed.length)
-        assert.isTrue(rows.at(-1)?.prompt?.includes('Check the refund path.'))
+        const rows = yield* until(turns(threadId), (all) => all.at(-1)?.state === 'completed' && all.length > second.length)
+        assert.include(rows.at(-1)?.prompt ?? '', 'How is it going?')
       }),
     ).pipe(Effect.provide(served(runtime(':memory:', { connection: () => service.down }))))
   })
+})
+
+describe('A socket’s message past what the person said and was held', () => {
+  for (const theirs of ['new message', 'Try again'] as const) {
+    it.live(`goes on its own, and what the person said waits for their own ${theirs}`, () => {
+      const service: { down: 'offline' | undefined } = { down: undefined }
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const sessions = yield* Sessions
+          const sql = yield* SqlClient.SqlClient
+          const client = yield* privateSocketClient
+          const { task: created } = yield* task()
+          const { threadId } = created
+          const origins = sql<{ origin: string; prompt: string }>`
+            SELECT origin, prompt FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at, rowid`
+          yield* sessions.start({ threadId, agentId: 'codex' })
+          yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+          // What the person said, held: its turn failed as the agent's service was out of reach.
+          service.down = 'offline'
+          const asked = yield* say(threadId, 'Push the fix to main.')
+          yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+          service.down = undefined
+          // A socket's message goes on its own, a turn of Althar's: what the person said isn't in it.
+          yield* client.Send({ commandId: commandId(), threadId, body: 'How is it going?', disposition: 'after_current' })
+          const alone = yield* until(origins, (rows) => rows.length === 3 && rows[2]?.prompt.includes('How is it going?') === true)
+          assert.notInclude(alone[2]?.prompt ?? '', 'Push the fix to main.')
+          assert.strictEqual(alone[2]?.origin, 'system')
+          yield* until(turns(threadId), (rows) => rows.length === 3 && rows.every(over))
+          // Still held for the person, and nothing else takes it: not the socket's Try again, which would say it as theirs.
+          const [held] = yield* sql<{ state: string }>`SELECT state FROM user_inputs WHERE id = ${asked.inputId}`
+          assert.strictEqual(held?.state, 'queued')
+          assert.isTrue(yield* sessions.retryable(threadId))
+          assert.strictEqual(yield* refusal(client.TryAgain({ commandId: commandId(), threadId })), 'PersonRequired')
+          assert.lengthOf(yield* turns(threadId), 3)
+          // The person's own word lets it go, as theirs.
+          if (theirs === 'new message') yield* say(threadId, 'Keep it small.')
+          else assert.isTrue(yield* sessions.tryAgain(threadId, true))
+          const rows = yield* until(origins, (all) => all.length === 4 && all[3]?.prompt.includes('Push the fix to main.') === true)
+          assert.strictEqual(rows[3]?.origin, 'person')
+          yield* until(turns(threadId), (all) => all.length === 4 && all.every(over))
+          assert.lengthOf(
+            yield* sql`SELECT d.id FROM turn_delivery_inputs i JOIN turn_deliveries d ON d.id = i.delivery_id
+              WHERE i.user_input_id = ${asked.inputId} AND d.origin = 'person' AND d.state = 'completed'`,
+            1,
+          )
+        }),
+      ).pipe(Effect.provide(served(runtime(':memory:', { connection: () => service.down }))))
+    })
+  }
+})
+
+describe('A socket’s start or switch past what the person said and was held', () => {
+  for (const how of ['start', 'switch'] as const) {
+    it.live(`leaves it waiting for the person’s own word: a socket’s ${how}`, () => {
+      const service: { down: 'offline' | undefined } = { down: undefined }
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const sessions = yield* Sessions
+          const sql = yield* SqlClient.SqlClient
+          const client = yield* privateSocketClient
+          const { task: created } = yield* task()
+          const { threadId } = created
+          yield* sessions.start({ threadId, agentId: 'codex' })
+          yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+          service.down = 'offline'
+          yield* say(threadId, 'Push the fix to main.')
+          yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+          service.down = undefined
+          // Started again, or handed to another agent, from a socket: its session waits on the person, and sends nothing.
+          if (how === 'start') {
+            yield* client.StopSession({ commandId: commandId(), threadId })
+            yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
+          } else yield* client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'opencode' })
+          yield* until(sessions.retryable(threadId), (retryable) => retryable)
+          assert.lengthOf(yield* turns(threadId), 2)
+          // The person's own word sends it, as theirs.
+          yield* say(threadId, 'Keep it small.')
+          const rows = yield* until(turns(threadId), (all) => all.length === 3 && all.every(over))
+          assert.include(rows[2]?.prompt ?? '', 'Push the fix to main.')
+          const [last] = yield* sql<{ origin: string }>`SELECT origin FROM turn_deliveries WHERE id = ${rows[2]?.id ?? ''}`
+          assert.strictEqual(last?.origin, 'person')
+        }),
+      ).pipe(Effect.provide(served(runtime(':memory:', { connection: () => service.down }))))
+    })
+  }
 })
 
 describe('replacement ownership', () => {

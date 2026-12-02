@@ -233,6 +233,7 @@ export const queueShown = (
         (item) =>
           item.kind === 'user_message' &&
           item.input?.state === 'queued' &&
+          item.input.held !== true &&
           !item.input.interrupting &&
           item.input.claimed !== true &&
           !locallyReading(item),
@@ -282,6 +283,7 @@ export const queuedOf = (
     : items.flatMap((item) =>
         item.kind === 'user_message' &&
         item.input?.state === 'queued' &&
+        item.input.held !== true &&
         !item.input.interrupting &&
         item.input.claimed !== true &&
         !(readingLocally && locallyReading(item))

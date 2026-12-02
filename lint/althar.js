@@ -9,8 +9,10 @@ import { exportedWhereMade } from './exports.js'
 import { noHostNames } from './hosts.js'
 import { systemKeys } from './keys.js'
 import { layers } from './layers.js'
+import { fileNames } from './names.js'
 import { pressAtOnce } from './press.js'
 import { oneRemoval } from './removal.js'
+import { structure } from './structure.js'
 import { offTheThread } from './thread.js'
 import { statusWords } from './words.js'
 
@@ -33,5 +35,7 @@ export default definePlugin({
     'status-words': statusWords,
     'no-host-names': noHostNames,
     'no-agent-ids': noAgentIds,
+    'file-names': fileNames,
+    structure,
   },
 })

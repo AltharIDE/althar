@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { BoardSnapshot, ThreadSnapshot } from '@althar/contracts'
-import { AggregateType } from '@althar/domain'
 import { makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Layer } from 'effect'
@@ -18,7 +17,6 @@ import { Plans } from '../src/Plans'
 import { Projects } from '../src/Projects'
 import { Instance } from '../src/Instance'
 import { Sessions } from '../src/Sessions'
-import { TASK_OF } from '../src/taskOf'
 import * as Runtime from '../src/Runtime'
 import { retitleTask } from '../src/taskTitle'
 import { scenarios } from '@althar/provider-adapters/testing'
@@ -204,6 +202,7 @@ describe('the board keeps up with a task as its view does', () => {
           envelope: yield* Runtime.envelope('thread.send', { threadId }),
           threadId,
           body: 'Keep the ADRs that still decide something.',
+          sender: { kind: 'window' },
         })
         yield* agree('ready, its pull request opened', (view) => view.phase === 'ready' && view.change !== null)
         github.setChecks(1, [{ name: 'test', state: 'running' }])
@@ -335,6 +334,7 @@ describe('the board keeps up with several tasks moving at once', () => {
           envelope: yield* Runtime.envelope('thread.send', { threadId: retry?.threadId ?? '' }),
           threadId: retry?.threadId ?? '',
           body: 'Keep the ADRs that still decide something.',
+          sender: { kind: 'window' },
         })
         // The held one starts while the config's checks run, and the retry goes through its review.
         yield* plans.start(planOf('tidy-the-docs'), actor)
@@ -524,12 +524,5 @@ describe("a call on the board that is no task's, kept over a restart", () => {
         )
       }).pipe(Effect.scoped, Effect.provide(keeping({}, file)))
     })
-  })
-})
-
-describe('the task a change is of', () => {
-  it('is said for every kind of change the feed names', () => {
-    // A kind added to the feed says the task it is of, or that it is none's: the record is typed so, and this reads it.
-    assert.deepStrictEqual(Object.keys(TASK_OF).toSorted(), [...AggregateType.literals].toSorted())
   })
 })

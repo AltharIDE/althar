@@ -6,6 +6,10 @@
  * and nothing else imports them. Every module under src/ is placed here, by its folder; a new area picks its layer. An
  * exception is an import that still points up or across, with why: each one is debt, paid by moving what both need
  * down. Type imports may point anywhere: they load nothing.
+ *
+ * It is the kit's structure table too (lint/tables.js, lint/structure.js): a file it names at the root is an entry,
+ * and a folder it names is where code may live. `exempt` keeps lint/structure.js and lint/names.js off the kit until
+ * its folders are named in camelCase.
  */
 
 /* Why the imports across the parts' areas that are still there are there, and where what they take belongs. */
@@ -17,6 +21,7 @@ const LOAD =
 export const layers = {
   root: 'packages/ui/src',
   file: 'packages/ui/layers.js',
+  exempt: true,
   layers: [
     {
       /* What shows the kit, and the demo world it shows it in. */

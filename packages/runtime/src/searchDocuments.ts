@@ -44,8 +44,8 @@ export const searchDocuments = Effect.fn('Search.documents')(function* (
         l.project_id, t.id AS thread_id, l.task_id, NULL AS item_id, coalesce(json_extract(l.snapshot, '$.title'), k.title) AS title,
         coalesce(json_extract(l.snapshot, '$.body'), '') AS body, l.key AS ref, l.url, l.updated_at AS changed_at,
         CASE WHEN l.kind = 'issue' THEN coalesce(json_extract(l.snapshot, '$.status.name'), '')
-          WHEN json_extract(l.snapshot, '$.state') = 'open' AND json_extract(l.snapshot, '$.draft') THEN 'draft'
-          ELSE coalesce(json_extract(l.snapshot, '$.state'), '') END AS state
+          WHEN l.state = 'open' AND json_extract(l.snapshot, '$.draft') THEN 'draft'
+          ELSE coalesce(l.state, '') END AS state
       FROM external_links l JOIN tasks k ON k.id = l.task_id JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
         JOIN projects p ON p.id = l.project_id
       WHERE l.kind IN ('change', 'issue') AND p.archived_at IS NULL AND l.id > ${link}

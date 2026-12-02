@@ -11,6 +11,7 @@ import { Background } from './Background'
 import { touchTask } from './cards'
 import { RuntimeConfig } from './Config'
 import { Connectivity } from './Connectivity'
+import { FollowUps, kindOf, type SessionEnd } from './FollowUps'
 import { Live } from './Live'
 import { treeMembers, workedBetween } from './processTree'
 import { plannedSmall, QUICK_LANE } from './quickLane'
@@ -274,8 +275,8 @@ export interface Line {
 /** What a time a millisecond later is, as the store keeps times. */
 const after = (at: string) => new Date(Date.parse(at) + 1).toISOString()
 
-/** What Busy reads: the store, the sessions, what happens, its settings, and whether the computer is online. */
-type Reads = SqlClient.SqlClient | Sessions | Live | Ledger | RuntimeConfig | Connectivity
+/** What Busy reads: the store, the sessions, what happens and what follows from it, its settings, and whether the computer is online. */
+type Reads = SqlClient.SqlClient | Sessions | Live | FollowUps | Ledger | RuntimeConfig | Connectivity
 
 export class Busy extends Context.Service<
   Busy,
@@ -376,6 +377,7 @@ export class Busy extends Context.Service<
       const sql = yield* SqlClient.SqlClient
       const sessions = yield* Sessions
       const live = yield* Live
+      const followUps = yield* FollowUps
       const connectivity = yield* Connectivity
       const config = yield* RuntimeConfig
       const options = config.busy ?? {}
@@ -1281,8 +1283,8 @@ export class Busy extends Context.Service<
                 Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not look at what waits for a place', cause), true)),
               ),
             )
-            if (still) yield* Effect.raceFirst(Queue.take(wakes), loop.sleep(every))
-            else yield* Queue.take(wakes)
+            if (still) yield* loop.take(wakes, every)
+            else yield* loop.take(wakes)
           }
         }),
       )
@@ -1296,39 +1298,55 @@ export class Busy extends Context.Service<
       /**
        * A session that ended takes the turn it waited to give with it: one
        * stopped, or gone on its own, waits no more, and its task says so; one
-       * another agent took over from asks again in the new session.
+       * another agent took over from asks again in the new session. What
+       * follows from its end (FollowUps.ts), after a restart too: the turn is
+       * no longer held here then, only on its thread, and is let go there where
+       * it waited since before the session ended and no session came on the
+       * thread since, so the restart doesn't start what was stopped again.
        */
-      const ended = (threadId: string, sessionId: string, state: string) =>
+      const ended = (end: SessionEnd, afterRestart: boolean) =>
         Effect.gen(function* () {
-          const waited = turns.get(threadId)
-          if (waited === undefined || waited.sessionId !== sessionId) return
-          turns.delete(threadId)
-          if (state !== 'superseded') yield* sql`UPDATE threads SET waits_for_place = NULL WHERE id = ${threadId}`
+          if (afterRestart) {
+            if (end.state === 'superseded') return
+            const [last] = yield* sql<{ sessionId: string; taskId: string; waits: number }>`
+              SELECT s.id AS session_id, h.task_id, h.waits_for_place <= s.ended_at AS waits FROM threads h
+              JOIN provider_sessions s ON s.thread_id = h.id
+              WHERE h.id = ${end.threadId} AND h.waits_for_place IS NOT NULL ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`
+            if (last === undefined || last.sessionId !== end.sessionId || last.waits !== 1) return
+            yield* sql`UPDATE threads SET waits_for_place = NULL WHERE id = ${end.threadId}`
+            return yield* Effect.ignore(provide(touchTask(last.taskId)))
+          }
+          const waited = turns.get(end.threadId)
+          if (waited === undefined || waited.sessionId !== end.sessionId) return
+          turns.delete(end.threadId)
+          if (end.state !== 'superseded') yield* sql`UPDATE threads SET waits_for_place = NULL WHERE id = ${end.threadId}`
           yield* Effect.ignore(provide(touchTask(waited.taskId)))
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not let a waiting turn go', cause)))
+        })
+      // Left to fail there, where what failed is kept with what followed; what waits looks again either way.
+      yield* followUps.after('Busy.sessionEnded', ['SessionEnded'], (end, { afterRestart }) =>
+        ended(end, afterRestart).pipe(Effect.ensuring(wake)),
+      )
 
       const events = yield* live.subscribe
       yield* background.run('Busy.heard', (loop) =>
         Stream.runForEach(events, (event) =>
           loop.round(
-            event._tag === 'SessionEnded'
-              ? Effect.andThen(ended(event.threadId, event.sessionId, event.state), wake)
-              : event._tag === 'Background'
-                ? Effect.suspend(() => {
-                    // Nothing left running: whatever it leaves running next starts afresh, counted until it has been quiet.
-                    if (event.background.every((left) => left.ended !== null)) sampled.delete(event.threadId)
-                    // What a task keeps a place by is on the cards of those that wait: read them again.
-                    said = ''
-                    return wake
-                  })
-                : event._tag === 'SessionStarted' ||
-                    event._tag === 'TurnStarted' ||
-                    event._tag === 'TurnEnded' ||
-                    event._tag === 'AttentionNeeded' ||
-                    event._tag === 'AttentionClosed' ||
-                    event._tag === 'Connection'
-                  ? wake
-                  : Effect.void,
+            event._tag === 'Background'
+              ? Effect.suspend(() => {
+                  // Nothing left running: whatever it leaves running next starts afresh, counted until it has been quiet.
+                  if (event.background.every((left) => left.ended !== null)) sampled.delete(event.threadId)
+                  // What a task keeps a place by is on the cards of those that wait: read them again.
+                  said = ''
+                  return wake
+                })
+              : event._tag === 'SessionStarted' ||
+                  event._tag === 'TurnStarted' ||
+                  event._tag === 'TurnEnded' ||
+                  event._tag === 'AttentionNeeded' ||
+                  event._tag === 'AttentionClosed' ||
+                  event._tag === 'Connection'
+                ? wake
+                : Effect.void,
           ),
         ),
       )
@@ -1339,7 +1357,14 @@ export class Busy extends Context.Service<
        * person last started or switched to it, starts again, and its first
        * turn delivers what waited. Not where a session is on the thread (its
        * own turn waits in `turns`), or its task is stopped or abandoned; a
-       * merged one's lead goes back to work for it (ADR-034).
+       * merged one's lead goes back to work for it (ADR-034). Nor while the
+       * end of the thread's last session is still owed (FollowUps.ts), where
+       * the thread waited since before it ended: that wait went with it, and
+       * what follows from the end lets it go (`ended`), by the same rule, so
+       * nothing left here waits on a look that might not come. A wait made
+       * after, as for what the person said to a stopped agent, starts. Those
+       * threads are read once a look, from what is owed now (the index of what
+       * is claimed), not for each thread that waits.
        */
       const restored = Effect.gen(function* () {
         const rows = yield* sql<{ threadId: string; taskId: string; kind: string; nodeKey: string | null; since: string }>`
@@ -1347,7 +1372,12 @@ export class Busy extends Context.Service<
           JOIN tasks k ON k.id = h.task_id JOIN projects p ON p.id = h.project_id
           WHERE h.waits_for_place IS NOT NULL AND k.state IN ('draft', 'open', 'done') AND p.archived_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = h.task_id AND r.state = 'suspended'
-              AND r.created_at = (SELECT max(created_at) FROM runs WHERE task_id = h.task_id))`
+              AND r.created_at = (SELECT max(created_at) FROM runs WHERE task_id = h.task_id))
+            AND h.id NOT IN (SELECT s.thread_id FROM work_items w JOIN provider_sessions s ON s.id = w.subject_id
+              JOIN threads t ON t.id = s.thread_id
+              WHERE w.state = 'claimed' AND w.kind = ${kindOf('SessionEnded')} AND s.state <> 'superseded'
+                AND t.waits_for_place <= s.ended_at
+                AND NOT EXISTS (SELECT 1 FROM provider_sessions n WHERE n.thread_id = s.thread_id AND n.started_at > s.started_at))`
         const live = new Set((yield* sessions.onTasks).map((session) => session.threadId))
         return yield* Effect.forEach(
           rows.filter((row) => !live.has(row.threadId)),

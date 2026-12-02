@@ -31,6 +31,7 @@ import { NotAnIssue, NotFound, OutwardUncertain } from './errors'
 import { Instance } from './Instance'
 import { outward } from './outward'
 import { movesIssues, Policies } from './Policies'
+import { keepSnapshot, snapshotColumns } from './linkSnapshots'
 import { change, fact, timestamp } from './records'
 import { projectTracker } from './projectTracker'
 import { DESCRIPTION_LENGTH, descriptionWords } from './pullRequestWords'
@@ -809,7 +810,7 @@ export class Issues extends Context.Service<
                 SELECT id FROM external_links WHERE task_id = ${input.taskId} AND kind = 'issue' AND product = ${issue.product} AND external_id = ${issue.ref}`
               if (existing !== undefined) {
                 const { body: _body, connectionId: _connection, issue: _issue, ...kept } = issue
-                yield* change('external_links', existing.id, { snapshot: JSON.stringify(kept), updatedAt: at })
+                yield* keepSnapshot(existing.id, { snapshot: kept, set: { updatedAt: at }, by: 'Issues.attach' })
                 return
               }
               const id = yield* newId(Ids.externalLink)
@@ -825,7 +826,7 @@ export class Issues extends Context.Service<
                 ref: issue.ref,
                 key: issue.key,
                 url: issue.url,
-                snapshot: JSON.stringify(kept),
+                ...snapshotColumns(kept),
                 createdAt: at,
                 updatedAt: at,
               })}`
@@ -960,11 +961,14 @@ export class Issues extends Context.Service<
             Effect.gen(function* () {
               // The card shows the issue as it is now.
               const kept = JSON.parse(link.snapshot) as Record<string, unknown>
-              const revision = yield* change(
-                'external_links',
-                link.id,
-                started === null ? { updatedAt: at } : { snapshot: JSON.stringify({ ...kept, status: started.status }), updatedAt: at },
-              )
+              const revision =
+                started === null
+                  ? yield* change('external_links', link.id, { updatedAt: at })
+                  : yield* keepSnapshot(link.id, {
+                      snapshot: { ...kept, status: started.status },
+                      set: { updatedAt: at },
+                      by: 'Issues.started',
+                    })
               yield* fact({
                 projectId: link.projectId,
                 aggregateType: 'external_link',

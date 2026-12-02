@@ -230,7 +230,7 @@ describe('queued input across runtime launches', () => {
           assert.lengthOf((yield* busy.now).holders, 0)
 
           const deliberate = ending === 'shutdown' ? undefined : yield* say(saved.threadId, 'Please retry my earlier request now.')
-          if (ending === 'shutdown') assert.isTrue(yield* sessions.tryAgain(saved.threadId))
+          if (ending === 'shutdown') assert.isTrue(yield* sessions.tryAgain(saved.threadId, true))
           const retried = yield* until(turns(saved.threadId), (rows) => rows.length === 5 && rows.every(over))
           assert.deepStrictEqual(
             yield* linked(retried[4]?.id ?? ''),

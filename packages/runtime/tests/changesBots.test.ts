@@ -43,7 +43,13 @@ describe('the bots a project trusts', () => {
       })
       github.reviewAs(1, 'coderabbitai[bot]', 'changes_requested', 'Cap the retries.', { bot: true })
 
-      const heard = yield* until(arrivals(threadId), (all) => all.some((arrival) => arrival.from === 'coderabbitai[bot]'))
+      // The comment and the review each arrive on their own read of the host: wait for the comment, and the untrusted one.
+      const heard = yield* until(
+        arrivals(threadId),
+        (all) =>
+          all.some((arrival) => arrival.kind === 'comment' && arrival.from === 'coderabbitai[bot]') &&
+          all.some((arrival) => arrival.from === 'claude[bot]'),
+      )
       // The trusted bot arrives as passed to the lead; the untrusted reviewer once, with a way to trust it; the preview not at all.
       assert.deepInclude(
         heard.find((arrival) => arrival.kind === 'comment' && arrival.from === 'coderabbitai[bot]'),

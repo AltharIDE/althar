@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
-import { Database } from '@althar/persistence-sqlite'
+import { Database, taskOfChange } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -14,12 +14,15 @@ import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import { touchQuestion } from '../src/Questions'
 import * as Runtime from '../src/Runtime'
-import { repository, runtime } from './support'
+import { retitleTask } from '../src/taskTitle'
+import { repository, runtime, tick } from './support'
 
 /*
  * A store the release before this made, read by this one: its keys kept only
- * in JSON, which migration 0110 moves to columns as it opens, and its items
- * read through their kinds' schemas (itemContent.ts).
+ * in JSON, which migration 0110 moves to columns as it opens, its items read
+ * through their kinds' schemas (itemContent.ts), and its feed's changes with
+ * no task or thread kept, which this fills in the background, and a link's
+ * state and a step result's step only in JSON, which 0112 moves to columns.
  */
 
 /**
@@ -27,6 +30,15 @@ import { repository, runtime } from './support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'ALTER TABLE user_inputs DROP COLUMN held_for_person',
+  'DELETE FROM schema_migrations WHERE migration_id = 113',
+  'DROP INDEX thread_items_steps',
+  'ALTER TABLE thread_items DROP COLUMN step',
+  'DROP INDEX external_links_by_state',
+  'ALTER TABLE external_links DROP COLUMN state',
+  'DROP TABLE change_log_history',
+  'DROP TABLE change_log_of',
+  'DELETE FROM schema_migrations WHERE migration_id = 112',
   'ALTER TABLE thread_goals DROP COLUMN set_by',
   'DELETE FROM schema_migrations WHERE migration_id = 111',
   'DROP INDEX thread_items_by_subject',
@@ -40,7 +52,7 @@ const BEFORE_0110 = [
 ]
 
 describe('a store the release before made', () => {
-  it.live('shows its task’s card and the question in the coordinator’s thread, and the call that waits on the person', () =>
+  it.live('reads its task’s card, the question in the coordinator’s thread, the call waiting, its links and its feed', () =>
     Effect.acquireUseRelease(
       Effect.sync(() => mkdtempSync(join(tmpdir(), 'althar-before-'))),
       (directory) =>
@@ -97,6 +109,32 @@ describe('a store the release before made', () => {
               state: 'open',
               createdAt,
             })}`
+            // Its task's lead's report, its step only in its JSON.
+            const [own] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${made.taskId} AND kind = 'task'`
+            yield* sql`INSERT INTO thread_items ${sql.insert({
+              id: `item_${'d'.repeat(32)}`,
+              projectId: made.projectId,
+              threadId: own?.id ?? '',
+              sequence: 1000,
+              kind: 'step_result',
+              content: JSON.stringify({ step: 'implement', round: 1, summary: 'Retried the checkout.' }),
+              createdAt,
+            })}`
+            // Its task's pull request, its state only in what was last seen of it.
+            yield* sql`INSERT INTO external_links ${sql.insert({
+              id: `xlink_${'c'.repeat(32)}`,
+              projectId: made.projectId,
+              taskId: made.taskId,
+              product: 'github',
+              kind: 'change',
+              externalId: '12',
+              ref: 'meridian/api#12',
+              key: '#12',
+              url: 'https://github.test/meridian/api/pull/12',
+              snapshot: JSON.stringify({ number: 12, state: 'merged', url: 'https://github.test/meridian/api/pull/12' }),
+              createdAt,
+              updatedAt: createdAt,
+            })}`
           }).pipe(Effect.provide(Layer.fresh(Database.layer({ filename: database }))))
 
           // This release opens it, and reads what it finds by the columns the keys moved to.
@@ -128,6 +166,60 @@ describe('a store the release before made', () => {
             const [question] = yield* sql<{ revision: number; toolCallId: unknown }>`
               SELECT revision, json_extract(content, '$.toolCallId') AS tool_call_id FROM thread_items WHERE id = ${`item_${'b'.repeat(32)}`}`
             assert.deepStrictEqual(question, { revision: 2, toolCallId: 7 })
+            // Its pull request is read by the state it moved to, kept in its snapshot too.
+            const [link] = yield* sql<{ state: string | null; kept: string | null }>`
+                SELECT state, json_extract(snapshot, '$.state') AS kept FROM external_links WHERE task_id = ${made.taskId}`
+            assert.deepStrictEqual(link, { state: 'merged', kept: 'merged' })
+            // Its lead's report is found by its step.
+            const [report] = yield* sql<{ step: string | null }>`SELECT step FROM thread_items WHERE id = ${`item_${'d'.repeat(32)}`}`
+            assert.deepStrictEqual(report, { step: 'implement' })
+
+            // Its feed reads the same before its history is filled in the background and after, the thread of each
+            // change as a window follows it and the task as the card watcher does.
+            const [{ unfilledBefore } = { unfilledBefore: 0 }] = yield* sql<{ unfilledBefore: number }>`
+              SELECT unfilled_before FROM change_log_history`
+            assert.isAbove(unfilledBefore, 1)
+            const feed = Effect.gen(function* () {
+              const changes = yield* queries.changesSince(0, 1000)
+              const tasks = yield* sql<{ cursor: number; taskId: string | null }>`
+                SELECT c.cursor, ${sql.unsafe(taskOfChange)} AS task_id FROM change_log c ORDER BY c.cursor`
+              return changes.map((change, n) => ({
+                cursor: change.cursor,
+                threadId: change.threadId,
+                taskId: tasks[n]?.cursor === change.cursor ? tasks[n]?.taskId : 'not read',
+              }))
+            })
+            const [own] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${made.taskId} AND kind = 'task'`
+            const before = yield* feed
+            const history = before.filter((change) => change.cursor < unfilledBefore)
+            assert.includeDeepMembers(
+              history.map((change) => ({ taskId: change.taskId, threadId: change.threadId })),
+              [
+                // The project: no task's and in no thread.
+                { taskId: null, threadId: null },
+                // The task, in its own thread.
+                { taskId: made.taskId, threadId: own?.id ?? 'none' },
+                // Its card, in the coordinator's thread.
+                { taskId: made.taskId, threadId: made.threadId },
+              ],
+            )
+            yield* tick('Feed.history')
+            assert.deepStrictEqual(yield* feed, before)
+            const filled = yield* sql<{ cursor: number; taskId: string | null; threadId: string | null }>`
+              SELECT cursor, task_id, thread_id FROM change_log_of WHERE cursor < ${unfilledBefore} ORDER BY cursor`
+            assert.deepStrictEqual(filled, history)
+            assert.deepStrictEqual(yield* sql`SELECT * FROM change_log_history`, [])
+
+            // A change made now carries its task and thread as it is added.
+            yield* retitleTask({
+              envelope: yield* Runtime.envelope('task.retitle', {}),
+              taskId: made.taskId,
+              title: 'Retry checkout twice',
+            })
+            const [latest] = yield* sql<{ aggregateType: string; taskId: string | null; threadId: string | null }>`
+              SELECT c.aggregate_type, o.task_id, o.thread_id FROM change_log c JOIN change_log_of o ON o.cursor = c.cursor
+              WHERE c.aggregate_type = 'task' ORDER BY c.cursor DESC LIMIT 1`
+            assert.deepStrictEqual(latest, { aggregateType: 'task', taskId: made.taskId, threadId: own?.id ?? null })
           }).pipe(Effect.provide(Layer.fresh(layer())))
         }),
       (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),

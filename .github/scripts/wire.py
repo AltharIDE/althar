@@ -63,7 +63,11 @@ class Problem:
 
 # A rule taken from a call that no client of another release could meet, by the call and the rule, each with why: it
 # passes with a notice, and nothing else does, on that call or another. Reviewed as it's added; taken out once main has it.
-ACKNOWLEDGED = {}
+ACKNOWLEDGED = {
+    ('SetPostTeamReviews', 'socket'): 'turned on, a team review a lead drafts posts with no press of the person\'s, which is '
+                                      'their word, so a socket may not turn it on; a window on another computer of an '
+                                      'older release that offers the switch is refused, and a newer one shows none.',
+}
 
 
 @dataclass(frozen=True)

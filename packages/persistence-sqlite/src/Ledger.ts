@@ -3,6 +3,8 @@ import { Context, Effect, Layer, PubSub, Schema, type Scope } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError, SqlSchema } from 'effect/sql'
 
+import { keepWhatChangesAreOf } from './changeOf'
+
 /** A fact to add to the operational record. */
 export const RecordEventInput = Schema.Struct({
   /** The project the fact belongs to; absent only for facts about a device, such as an agent installation. */
@@ -64,6 +66,11 @@ export class Ledger extends Context.Service<
     /** Changes after `cursor`, oldest first, at most `limit` of them. A client resumes from the last cursor it saw. */
     changesSince(cursor: number, limit: number): Effect.Effect<ReadonlyArray<Change>, SqlError.SqlError | Schema.SchemaError>
     /**
+     * Keeps the task and thread of up to `limit` more of the feed's changes from before the ledger kept them as it
+     * added each (0112), the newest of them first, as they are worked out now (`changeOf.ts`). Whether any are left.
+     */
+    fillHistory(limit: number): Effect.Effect<boolean, SqlError.SqlError>
+    /**
      * Listens for the feed to grow, from now until the scope closes: the
      * effect it gives waits until something is added, or returns at once if
      * something was since it last returned. It wakes once what was added is
@@ -88,12 +95,20 @@ export class Ledger extends Context.Service<
       /*
        * A change on the feed, with its checkpoint made in the same statement:
        * the trigger that would set one after it (0086) is left nothing to do,
-       * so a change costs one write, not a second to its row and index.
+       * so a change costs one write to its row and index, not two. What it is
+       * of, its task and its thread, is kept beside it, in a row of its own
+       * worked out from the rows it names as they stand now (`changeOf.ts`):
+       * one a reader meets before that row is worked out as it reads it.
        */
       const feed = (change: ChangeInput, changedAt: string) =>
-        sql`INSERT INTO change_log (project_id, aggregate_type, aggregate_id, aggregate_revision, changed_at, checkpoint)
-          VALUES (${change.projectId ?? null}, ${change.aggregateType}, ${change.aggregateId}, ${change.aggregateRevision}, ${changedAt},
-            lower(hex(randomblob(16))))`
+        Effect.gen(function* () {
+          const [added] = yield* sql<{ cursor: number }>`
+            INSERT INTO change_log (project_id, aggregate_type, aggregate_id, aggregate_revision, changed_at, checkpoint)
+            VALUES (${change.projectId ?? null}, ${change.aggregateType}, ${change.aggregateId}, ${change.aggregateRevision}, ${changedAt},
+              lower(hex(randomblob(16))))
+            RETURNING cursor`
+          yield* sql.unsafe(keepWhatChangesAreOf('c.cursor = ?'), [added?.cursor ?? null])
+        })
 
       const record = Effect.fn('Ledger.record')(function* (input: RecordEventInput) {
         const event = yield* Schema.decodeUnknownEffect(RecordEventInput)(input)
@@ -135,9 +150,24 @@ export class Ledger extends Context.Service<
         return yield* findChanges({ cursor, limit: Math.max(1, Math.min(limit, 1000)) })
       })
 
+      // A batch is the `limit` changes below where the fill stands, found by their cursors, kept in one statement with
+      // where it stands now; once none is left below, so is the row that says where.
+      const fillHistory = Effect.fn('Ledger.fillHistory')(function* (limit: number) {
+        const [history] = yield* sql<{ unfilledBefore: number }>`SELECT unfilled_before FROM change_log_history`
+        if (history === undefined) return false
+        const before = history.unfilledBefore
+        const [last] = yield* sql<{ cursor: number }>`
+            SELECT cursor FROM change_log WHERE cursor < ${before} ORDER BY cursor DESC LIMIT 1 OFFSET ${Math.max(1, limit) - 1}`
+        const from = last?.cursor ?? 0
+        yield* sql.unsafe(keepWhatChangesAreOf('c.cursor >= ? AND c.cursor < ?'), [from, before])
+        if (last === undefined) yield* sql`DELETE FROM change_log_history`
+        else yield* sql`UPDATE change_log_history SET unfilled_before = ${from}`
+        return last !== undefined
+      }, sql.withTransaction)
+
       const listen = Effect.map(PubSub.subscribe(grew), (subscription) => Effect.asVoid(PubSub.take(subscription)))
 
-      return Ledger.of({ record, notify, changesSince, listen })
+      return Ledger.of({ record, notify, changesSince, fillHistory, listen })
     }),
   )
 }

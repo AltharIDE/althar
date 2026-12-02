@@ -13,6 +13,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { keepUpdate, leftByAlthar } from '../src/branchUpdates'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
@@ -771,7 +772,7 @@ describe('the coordinator’s merge line', () => {
       const second = pull('Cap retries')
       const at = new Date().toISOString()
       const url = `https://github.com/meridian/api/pull/${second}`
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: 'xlink_c4d0000000000000000000000000000a', projectId: access.projectId, taskId: task.taskId, connectionId: null, product: 'github', kind: 'change', externalId: String(second), ref: String(second), key: String(second), url, snapshot: JSON.stringify({ number: second, title: 'Cap retries', url, state: 'open', draft: false, words: { noun: 'pull request', short: 'PR', prefix: '#' }, repository: ['meridian', 'api'] }), createdAt: at, updatedAt: at })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: 'xlink_c4d0000000000000000000000000000a', projectId: access.projectId, taskId: task.taskId, connectionId: null, product: 'github', kind: 'change', externalId: String(second), ref: String(second), key: String(second), url, ...snapshotColumns({ number: second, title: 'Cap retries', url, state: 'open', draft: false, words: { noun: 'pull request', short: 'PR', prefix: '#' }, repository: ['meridian', 'api'] }), createdAt: at, updatedAt: at })}`
       const message = yield* turn(access, 'person')
       yield* merge(access, { pull_request: `#${first}`, head: `head-${first}`, message })
       yield* merge(access, { pull_request: `#${second}`, head: `head-${second}`, message })
@@ -995,7 +996,7 @@ describe('a lead merging its own task’s pull request, on the person’s word i
       const at = yield* timestamp
       // Its link names the connection it came through, as a task's own does, so Althar reads it again as it merges.
       const [connection] = yield* sql<{ id: string }>`SELECT id FROM connections WHERE product = 'github' LIMIT 1`
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: linkId, projectId: coordinator.projectId, taskId: task.taskId, connectionId: connection?.id ?? null, product: 'github', kind: 'change', externalId: String(number), ref: String(number), key: String(number), url, snapshot: JSON.stringify({ number, title: 'Retry refunds', url, state: 'open', draft: false, headSha: `head-${number}`, additions: null, deletions: null, changedFiles: null, checks: null, target: 'main', words: { noun: 'pull request', short: 'PR', prefix: '#' }, repository: ['meridian', 'api'] }), listening: 1, createdAt: at, updatedAt: at })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: linkId, projectId: coordinator.projectId, taskId: task.taskId, connectionId: connection?.id ?? null, product: 'github', kind: 'change', externalId: String(number), ref: String(number), key: String(number), url, ...snapshotColumns({ number, title: 'Retry refunds', url, state: 'open', draft: false, headSha: `head-${number}`, additions: null, deletions: null, changedFiles: null, checks: null, target: 'main', words: { noun: 'pull request', short: 'PR', prefix: '#' }, repository: ['meridian', 'api'] }), listening: 1, createdAt: at, updatedAt: at })}`
       const sessionId = yield* newId(Ids.providerSession)
       yield* sql`INSERT INTO provider_sessions ${sql.insert({ id: sessionId, projectId: coordinator.projectId, threadId: task.threadId, agentId, state: 'completed', startedAt: at, endedAt: at })}`
       const lead: ToolAccess = { role: 'lead', projectId: coordinator.projectId, threadId: task.threadId, sessionId, taskId: task.taskId }

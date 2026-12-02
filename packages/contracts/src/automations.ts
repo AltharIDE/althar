@@ -115,6 +115,8 @@ export const AutomationSummary = Schema.Struct({
   nextAt: Schema.NullOr(Schema.String),
   /** Its latest runs, newest first: seven at most. */
   latest: Schema.Array(AutomationRun),
+  /** Which of its definitions it is now, by number, which Turn on and Run now send; absent from a home before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type AutomationSummary = typeof AutomationSummary.Type
 
@@ -158,6 +160,8 @@ export const AutomationCard = Schema.Struct({
   ask: Schema.NullOr(Schema.Struct({ what: Schema.Literals(['resume', 'run']), done: Schema.Boolean })),
   state: AutomationState,
   nextAt: Schema.NullOr(Schema.String),
+  /** Which of its definitions the card shows, by number, which Turn on and Run now send; absent on a card from before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type AutomationCard = typeof AutomationCard.Type
 

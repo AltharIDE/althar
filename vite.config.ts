@@ -83,6 +83,16 @@ export default defineConfig({
         rules: { 'althar/no-agent-ids': 'error' },
       },
       /*
+       * Every file and folder in a package is named in camelCase, a component's file after it in PascalCase, and no
+       * package is flat: its src/ holds its entries and the folders its structure table names, none of more than
+       * twenty files unless the table says why (docs/decisions/foundations.md, "How the code is laid out"; lint/names.js,
+       * lint/structure.js, lint/tables.js). A package's table marked exempt is read by neither, until it is moved.
+       */
+      {
+        files: ['packages/*/**', 'apps/*/**', 'brand/**', 'scripts/**'],
+        rules: { 'althar/file-names': 'error', 'althar/structure': 'error' },
+      },
+      /*
        * The kit's modules import down its layers, and its areas of parts don't import each other (packages/ui/ARCHITECTURE.md,
        * "Layers"; lint/layers.js, packages/ui/layers.js).
        */

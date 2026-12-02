@@ -6,22 +6,31 @@ import { Ids, newId, nodeAttemptLifecycle, type ProjectId } from '@althar/domain
 import { Database, Ledger } from '@althar/persistence-sqlite'
 import { takeRefused } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Queue, Stream } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { Background, backgroundLayer } from '../src/Background'
 import { RuntimeConfig, WebCrypto } from '../src/Config'
-import { type End, FollowUps, KEPT_DONE, type SessionEnd, SLOW_AGAIN, type TurnEnd } from '../src/FollowUps'
+import {
+  type End,
+  FollowUps,
+  KEPT_DONE,
+  type PersonSaid,
+  type SessionEnd,
+  SLOW_AGAIN,
+  type TurnEnd,
+  type TurnStart,
+} from '../src/FollowUps'
 import { Instance } from '../src/Instance'
-import type { LiveEvent } from '../src/Live'
 import { move, timestamp } from '../src/records'
 import { settle, tick } from './support'
 
 /*
- * What follows from an end (FollowUps.ts), a turn's or a session's: owed in the transaction that makes it, given to each
- * reaction that takes it by name once it is all done, and done once every reaction, and what each handed on, is over. A
- * launch that stops before then leaves it owed, and the next gives it again, once, saying so. A test settles for it.
+ * What follows from an end (FollowUps.ts), a turn's or a session's, the person's words or the turn that carries them: owed
+ * in the transaction that makes it, given to each reaction that takes it by name once it is all done, and done once every
+ * reaction, and what each handed on, is over. A launch that stops before then leaves it owed, and the next gives it again,
+ * once, saying so. A test settles for it.
  */
 
 const config = Layer.succeed(RuntimeConfig, { worktreeRoot: tmpdir(), appVersion: 'test', deviceName: 'Host' })
@@ -76,9 +85,20 @@ const keptAll = Effect.flatMap(
     SELECT kind, subject_id, state, attempts, last_error FROM work_items ORDER BY created_at, rowid`,
 )
 
-/** What an end is of: its turn, or its session. */
-const ofEnd = (ending: End) =>
-  ending._tag === 'TurnEnded' ? ending.turnId : ending._tag === 'SessionEnded' ? ending.sessionId : ending.attentionId
+/** What an end is of: its turn, its session, its call or the person's words. */
+const ofEnd = (ending: End) => {
+  switch (ending._tag) {
+    case 'TurnEnded':
+    case 'TurnStarted':
+      return ending.turnId
+    case 'SessionEnded':
+      return ending.sessionId
+    case 'AttentionClosed':
+      return ending.attentionId
+    case 'PersonSaid':
+      return ending.inputId
+  }
+}
 
 /** What the store keeps of each turn's end, oldest first. */
 const kept = Effect.flatMap(
@@ -98,7 +118,11 @@ const keeping = (name: string, heard: Array<string>) =>
 /** More turns of the scheduler than anything here takes to go as far as it can without the test. */
 const turns = Effect.forEach(Array.from({ length: 12 }), () => Effect.yieldNow, { discard: true })
 
-const said = (threadId: string): LiveEvent => ({ _tag: 'PersonSaid', threadId })
+/** The person's words to the thread, by their input. */
+const said = (inputId: string): PersonSaid => ({ _tag: 'PersonSaid', threadId: 'thread', inputId })
+
+/** A turn that carries the person's words starts. */
+const begun = (turnId: string): TurnStart => ({ _tag: 'TurnStarted', threadId: 'thread', turnId, byPerson: true, personsWord: true })
 
 /** What runs, as `+name` and `-name`, and the most that ran at once: each runs over some turns of the scheduler. */
 const running = () => {
@@ -115,41 +139,6 @@ const running = () => {
     })
   return { seen, run }
 }
-
-/**
- * A module that hears other events on Live, as Runs, Changes and Helpers do: what it hears, as Live would say it, the test
- * gives it (`hear`); each it hears it keeps in `done`, the first only once the test lets it (`open`), and on `stop` its
- * loop ends as Runs' does where what it hears is interrupted.
- */
-const hearing = Effect.gen(function* () {
-  const events = yield* Queue.unbounded<LiveEvent>()
-  const gate = yield* Deferred.make<void>()
-  const done: Array<string> = []
-  let first = true
-  const heard = (event: LiveEvent): Effect.Effect<void> => {
-    if (event._tag !== 'PersonSaid') return Effect.void
-    const held = first ? Deferred.await(gate) : Effect.void
-    first = false
-    if (event.threadId === 'stop')
-      return Effect.andThen(
-        held,
-        Effect.andThen(
-          Effect.sync(() => void done.push('before-stop')),
-          Effect.interrupt,
-        ),
-      )
-    return Effect.andThen(
-      held,
-      Effect.sync(() => void done.push(event.threadId)),
-    )
-  }
-  return {
-    done,
-    among: { name: 'Test.heard', events: Stream.fromQueue(events), heard },
-    hear: (event: LiveEvent) => Queue.offer(events, event),
-    open: Deferred.succeed(gate, undefined),
-  }
-})
 
 describe('what follows a turn’s end', () => {
   it.effect('is given to each reaction once, as turns ended, and done once all are over, one that failed too', () =>
@@ -412,38 +401,6 @@ describe('what follows a turn’s end', () => {
     }),
   )
 
-  it.effect('keeps a session’s end in its place among what its module hears, as a turn’s end', () =>
-    Effect.gen(function* () {
-      const projectId = yield* project
-      const followUps = yield* FollowUps
-      const module = yield* hearing
-      const turnsOnly: Array<string> = []
-      yield* followUps.after(
-        'Test.placed',
-        ['TurnEnded', 'SessionEnded'],
-        (ending) => Effect.sync(() => void module.done.push(ofEnd(ending))),
-        {
-          among: module.among,
-        },
-      )
-      yield* followUps.after('Test.turns', ['TurnEnded'], (turn) => Effect.sync(() => void turnsOnly.push(turn.turnId)))
-      yield* followUps.resume
-      yield* module.hear(said('before'))
-      // A turn's end is given, then a session's; Live says the session's first, as two fibers can interleave.
-      const [turn, session] = [ended('t1'), went('s1')]
-      yield* end(projectId, turn)
-      yield* end(projectId, session)
-      yield* module.hear(session)
-      yield* module.hear(turn)
-      yield* module.hear(said('after'))
-      yield* module.open
-      yield* settle()
-      assert.deepStrictEqual(module.done, ['before', 's1', 't1', 'after'])
-      assert.deepStrictEqual(turnsOnly, ['t1'])
-      assert.deepStrictEqual([...new Set((yield* keptAll).map((one) => one.state))], ['done'])
-    }).pipe(Effect.scoped, Effect.provide(launch())),
-  )
-
   it.effect('sweeps what followed an end once it has been done a week, and nothing still owed', () =>
     Effect.gen(function* () {
       const projectId = yield* project
@@ -469,139 +426,92 @@ describe('what follows a turn’s end', () => {
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 
-  it.effect('gives an end owed nothing, as where its record failed, in its place, and keeps no work item of it', () =>
-    Effect.gen(function* () {
-      const followUps = yield* FollowUps
-      const module = yield* hearing
-      yield* followUps.after(
-        'Test.placed',
-        ['TurnEnded', 'SessionEnded'],
-        (ending) => Effect.sync(() => void module.done.push(ofEnd(ending))),
-        {
-          among: module.among,
-        },
-      )
-      yield* followUps.resume
-      yield* module.hear(said('before'))
-      const session = went('s1')
-      yield* followUps.unowed(session)
-      yield* module.hear(session)
-      yield* module.hear(said('after'))
-      yield* module.open
-      yield* settle()
-      assert.deepStrictEqual(module.done, ['before', 's1', 'after'])
-      assert.deepStrictEqual(yield* keptAll, [])
-    }).pipe(Effect.scoped, Effect.provide(launch())),
-  )
-
-  it.effect('keeps a reaction in its place among what its module hears, and one not in place goes at once', () =>
+  it.effect('gives an end owed nothing, as where its record failed, in the order given, and keeps no work item of it', () =>
     Effect.gen(function* () {
       const projectId = yield* project
       const followUps = yield* FollowUps
-      const module = yield* hearing
-      const atOnce: Array<string> = []
-      yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => Effect.sync(() => void module.done.push(turn.turnId)), {
-        among: module.among,
-      })
-      yield* followUps.after('Test.atOnce', ['TurnEnded'], (turn) => Effect.sync(() => void atOnce.push(turn.turnId)))
+      const done: Array<string> = []
+      yield* followUps.after('Test.all', ['TurnEnded', 'SessionEnded'], (ending) => Effect.sync(() => void done.push(ofEnd(ending))))
       yield* followUps.resume
-      yield* module.hear(said('before'))
-      // As a session ends a turn: given, then said; then the module hears more.
-      const turn = ended('t1')
-      yield* Effect.andThen(end(projectId, turn), module.hear(turn))
-      yield* module.hear(said('after'))
-      yield* turns
-      assert.deepStrictEqual(module.done, [], 'the turn’s end waits for what the module heard before it')
-      assert.deepStrictEqual(atOnce, ['t1'])
-      yield* module.open
+      yield* end(projectId, ended('before'))
+      yield* followUps.unowed(went('s1'))
+      yield* end(projectId, ended('after'))
       yield* settle()
-      assert.deepStrictEqual(module.done, ['before', 't1', 'after'])
+      assert.deepStrictEqual(done, ['before', 's1', 'after'])
       assert.deepStrictEqual(
-        (yield* kept).map((one) => one.state),
-        ['done'],
+        (yield* keptAll).map((one) => one.subjectId),
+        ['before', 'after'],
       )
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 
-  it.effect('runs turns’ ends in place as their module hears them, though they were given in another order', () =>
+  it.effect('gives the person’s words and the turn that carries them, by their input and turn, again after a restart', () =>
     Effect.gen(function* () {
-      const projectId = yield* project
-      const followUps = yield* FollowUps
-      const module = yield* hearing
-      yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => Effect.sync(() => void module.done.push(turn.turnId)), {
-        among: module.among,
-      })
-      yield* followUps.resume
-      // Two turns end at once: A is given, then B; Live says B, then A, as two sessions' fibers can interleave.
-      const [a, b] = [ended('A'), ended('B')]
-      yield* end(projectId, a)
-      yield* end(projectId, b)
-      yield* module.hear(b)
-      yield* module.hear(a)
-      yield* module.open
-      yield* settle()
-      assert.deepStrictEqual(module.done, ['B', 'A'])
-      assert.deepStrictEqual(
-        (yield* kept).map((one) => [one.subjectId, one.state]),
-        [
-          ['A', 'done'],
-          ['B', 'done'],
-        ],
-      )
-    }).pipe(Effect.scoped, Effect.provide(launch())),
+      const file = profile()
+      // The runtime stops after the person's words were accepted and the turn that carries them started, before what follows.
+      yield* Effect.gen(function* () {
+        const projectId = yield* project
+        yield* owe(projectId, said('inp_1'))
+        yield* owe(projectId, begun('t1'))
+        yield* owe(projectId, ended('t1'))
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+      yield* Effect.gen(function* () {
+        const followUps = yield* FollowUps
+        const heard: Array<string> = []
+        yield* followUps.after('Test.person', ['PersonSaid', 'TurnStarted', 'TurnEnded'], (ending, { afterRestart }) =>
+          Effect.sync(() => void heard.push(`${ending._tag} ${ofEnd(ending)}${afterRestart ? ' again' : ''}`)),
+        )
+        yield* followUps.resume
+        yield* settle()
+        // Read back as they were said, in the order owed.
+        assert.deepStrictEqual(heard, ['PersonSaid inp_1 again', 'TurnStarted t1 again', 'TurnEnded t1 again'])
+        assert.deepStrictEqual(
+          (yield* keptAll).map((one) => [one.kind, one.subjectId, one.state, one.attempts]),
+          [
+            ['person_said', 'inp_1', 'done', 2],
+            ['turn_started', 't1', 'done', 2],
+            ['turn_ended', 't1', 'done', 2],
+          ],
+        )
+        // This launch's go in the order given, words and turns alike.
+        const projectId = yield* project
+        yield* end(projectId, said('inp_2'))
+        yield* end(projectId, begun('t2'))
+        yield* settle()
+        assert.deepStrictEqual(heard.slice(-2), ['PersonSaid inp_2', 'TurnStarted t2'])
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+    }),
   )
 
-  it.effect('keeps several turns’ ends each in its place, between what the module heard before and after it', () =>
+  it.effect('marks done with nothing given what was owed where nothing follows from it after all, and never gives it again', () =>
     Effect.gen(function* () {
-      const projectId = yield* project
-      const followUps = yield* FollowUps
-      const module = yield* hearing
-      yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => Effect.sync(() => void module.done.push(turn.turnId)), {
-        among: module.among,
-      })
-      yield* followUps.resume
-      const [a, b, c] = [ended('A'), ended('B'), ended('C')]
-      yield* module.hear(said('before'))
-      yield* end(projectId, a)
-      yield* end(projectId, b)
-      yield* module.hear(a)
-      yield* module.hear(said('between'))
-      yield* end(projectId, c)
-      yield* module.hear(c)
-      yield* module.hear(b)
-      yield* module.hear(said('after'))
-      yield* module.open
-      yield* settle()
-      assert.deepStrictEqual(module.done, ['before', 'A', 'between', 'C', 'B', 'after'])
-      assert.deepStrictEqual([...new Set((yield* kept).map((one) => one.state))], ['done'])
-    }).pipe(Effect.scoped, Effect.provide(launch())),
+      const file = profile()
+      yield* Effect.gen(function* () {
+        const projectId = yield* project
+        const followUps = yield* FollowUps
+        const heard: Array<string> = []
+        yield* followUps.after('Test.person', ['TurnStarted'], (ending) => Effect.sync(() => void heard.push(ofEnd(ending))))
+        yield* followUps.resume
+        // A turn's start owed, then its turn over before Live could say it: nothing follows, and settling waits no more.
+        yield* (yield* FollowUps).forgo(yield* owe(projectId, begun('t1')))
+        yield* settle()
+        assert.deepStrictEqual(heard, [])
+        assert.deepStrictEqual(
+          (yield* keptAll).map((one) => [one.kind, one.state]),
+          [['turn_started', 'done']],
+        )
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+      yield* Effect.gen(function* () {
+        const heard: Array<string> = []
+        yield* (yield* FollowUps).after('Test.person', ['TurnStarted'], (ending) => Effect.sync(() => void heard.push(ofEnd(ending))))
+        yield* (yield* FollowUps).resume
+        yield* settle()
+        assert.deepStrictEqual(heard, [])
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+    }),
   )
 
-  it.effect('goes on in the order given once its module stops hearing Live, rather than wait for a place that won’t come', () =>
-    Effect.gen(function* () {
-      const projectId = yield* project
-      const followUps = yield* FollowUps
-      const module = yield* hearing
-      yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => Effect.sync(() => void module.done.push(turn.turnId)), {
-        among: module.among,
-      })
-      yield* followUps.resume
-      // Given, and not heard yet, as the module's loop ends: as Runs' does where what it hears is interrupted.
-      yield* end(projectId, ended('A'))
-      yield* end(projectId, ended('B'))
-      yield* module.hear(said('stop'))
-      yield* module.open
-      yield* settle()
-      assert.deepStrictEqual(module.done, ['before-stop', 'A', 'B'])
-      // And what is given after goes on too.
-      yield* end(projectId, ended('C'))
-      yield* settle()
-      assert.deepStrictEqual(module.done, ['before-stop', 'A', 'B', 'C'])
-      assert.deepStrictEqual([...new Set((yield* kept).map((one) => one.state))], ['done'])
-    }).pipe(Effect.scoped, Effect.provide(launch())),
-  )
-
-  it.effect('runs what an earlier launch owed first, one at a time, before this launch’s and before its module hears anything', () =>
+  it.effect('runs what an earlier launch owed first, one at a time, before this launch’s', () =>
     Effect.gen(function* () {
       const file = profile()
       yield* Effect.gen(function* () {
@@ -612,26 +522,14 @@ describe('what follows a turn’s end', () => {
       yield* Effect.gen(function* () {
         const projectId = yield* project
         const followUps = yield* FollowUps
-        const events = yield* Queue.unbounded<LiveEvent>()
         const runs = running()
-        yield* followUps.after(
-          'Test.placed',
-          ['TurnEnded'],
-          (turn, { afterRestart }) => runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`),
-          {
-            among: {
-              name: 'Test.heard',
-              events: Stream.fromQueue(events),
-              heard: (event) => (event._tag === 'PersonSaid' ? runs.run(event.threadId) : Effect.void),
-            },
-          },
+        yield* followUps.after('Test.ordered', ['TurnEnded', 'PersonSaid'], (ending, { afterRestart }) =>
+          runs.run(`${ofEnd(ending)}${afterRestart ? ' again' : ''}`),
         )
-        // A turn of this launch ends, and its module hears more, before what the earlier one owed is given again: as a step
+        // The person says something and a turn of this launch ends before what the earlier one owed is given again: as a step
         // carried on as Althar starts may end its turn while the rest of the runtime is still being made.
-        const live = ended('live')
-        yield* end(projectId, live)
-        yield* Queue.offer(events, said('heard'))
-        yield* Queue.offer(events, live)
+        yield* end(projectId, said('heard'))
+        yield* end(projectId, ended('live'))
         yield* turns
         assert.deepStrictEqual(runs.seen.order, [], 'nothing of this launch runs before what was owed is given again')
         yield* followUps.resume
@@ -693,7 +591,7 @@ describe('what follows a turn’s end', () => {
     })
   })
 
-  it.effect('says once in the log that what an earlier launch owed is taking long, while its module waits for it', () => {
+  it.effect('says once in the log that what an earlier launch owed is taking long, while this launch’s wait for it', () => {
     const warned: Array<string> = []
     const logger = Logger.make(({ logLevel, message }) => {
       if (logLevel === 'Warn') warned.push(String(Array.isArray(message) ? message[0] : message))
@@ -719,7 +617,7 @@ describe('what follows a turn’s end', () => {
         assert.deepStrictEqual(runs.seen.order, ['+old again'])
         assert.deepStrictEqual(
           warned.filter((line) => line.includes('taking long')),
-          ['What an earlier launch owed Test.slow is taking long: it hears nothing until it is over'],
+          ['What an earlier launch owed Test.slow is taking long: what this launch gives it waits until it is over'],
         )
         yield* Deferred.succeed(gate, undefined)
         yield* settle()
@@ -728,7 +626,7 @@ describe('what follows a turn’s end', () => {
     })
   })
 
-  it.effect('says so once a launch, however many of this launch’s ends wait, and its module’s loop with them', () => {
+  it.effect('says so once a launch, however many of this launch’s ends wait', () => {
     const warned: Array<string> = []
     const logger = Logger.make(({ logLevel, message }) => {
       if (logLevel === 'Warn') warned.push(String(Array.isArray(message) ? message[0] : message))
@@ -741,87 +639,26 @@ describe('what follows a turn’s end', () => {
       yield* Effect.gen(function* () {
         const projectId = yield* project
         const followUps = yield* FollowUps
-        const events = yield* Queue.unbounded<LiveEvent>()
         const gate = yield* Deferred.make<void>()
         const runs = running()
-        yield* followUps.after(
-          'Test.slow',
-          ['TurnEnded'],
-          (turn, { afterRestart }) =>
-            runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`, afterRestart ? Deferred.await(gate) : Effect.void),
-          { among: { name: 'Test.heard', events: Stream.fromQueue(events), heard: () => Effect.void } },
+        yield* followUps.after('Test.slow', ['TurnEnded'], (turn, { afterRestart }) =>
+          runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`, afterRestart ? Deferred.await(gate) : Effect.void),
         )
         yield* followUps.resume
-        // Two of this launch's turns end, and its module hears them, while what the earlier launch owed takes long.
-        const [one, two] = [ended('live-1'), ended('live-2')]
-        yield* end(projectId, one)
-        yield* end(projectId, two)
-        yield* Queue.offerAll(events, [one, two])
+        // Two of this launch's turns end while what the earlier launch owed takes long.
+        yield* end(projectId, ended('live-1'))
+        yield* end(projectId, ended('live-2'))
         yield* turns
         yield* TestClock.adjust(SLOW_AGAIN)
         yield* turns
         assert.deepStrictEqual(
           warned.filter((line) => line.includes('taking long')),
-          ['What an earlier launch owed Test.slow is taking long: it hears nothing until it is over'],
+          ['What an earlier launch owed Test.slow is taking long: what this launch gives it waits until it is over'],
         )
         yield* Deferred.succeed(gate, undefined)
         yield* settle()
         assert.deepStrictEqual(runs.seen.order, ['+old again', '-old again', '+live-1', '-live-1', '+live-2', '-live-2'])
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(launch(file), Logger.layer([logger]))))
     })
-  })
-
-  it.effect('lets go what waited for its place as its module’s loop dies, before what comes after, and warns', () => {
-    const warned: Array<string> = []
-    const logger = Logger.make(({ logLevel, message }) => {
-      if (logLevel === 'Warn') warned.push(String(Array.isArray(message) ? message[0] : message))
-    })
-    return Effect.gen(function* () {
-      yield* Effect.gen(function* () {
-        const projectId = yield* project
-        const followUps = yield* FollowUps
-        const events = yield* Queue.unbounded<LiveEvent>()
-        const gate = yield* Deferred.make<void>()
-        const started = yield* Deferred.make<void>()
-        const runs = running()
-        const held = Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(gate))
-        yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => runs.run(turn.turnId, turn.turnId === 'A' ? held : Effect.void), {
-          // Its loop ends on an interrupt, as Runs' does where what it hears is interrupted.
-          among: {
-            name: 'Test.heard',
-            events: Stream.fromQueue(events),
-            heard: (event) => (event._tag === 'PersonSaid' ? Effect.interrupt : Effect.void),
-          },
-        })
-        // Another module's loop, which hears each turn's end as Live says it and ends only as the runtime closes: that says nothing.
-        const calm = yield* Queue.unbounded<LiveEvent>()
-        yield* followUps.after('Test.calm', ['TurnEnded'], () => Effect.void, {
-          among: { name: 'Test.calmly', events: Stream.fromQueue(calm), heard: () => Effect.void },
-        })
-        yield* followUps.resume
-        // A, then B given; the loop hears B, then ends before it hears A, which it lets go.
-        const [a, b, c] = [ended('A'), ended('B'), ended('C')]
-        yield* end(projectId, a)
-        yield* end(projectId, b)
-        yield* Queue.offerAll(calm, [a, b])
-        yield* Queue.offer(events, b)
-        yield* Queue.offer(events, said('stop'))
-        yield* Deferred.await(started)
-        // Given after it, C waits for A.
-        yield* end(projectId, c)
-        yield* Queue.offer(calm, c)
-        yield* turns
-        assert.deepStrictEqual(runs.seen.order, ['+B', '-B', '+A'])
-        yield* Deferred.succeed(gate, undefined)
-        yield* settle()
-        assert.strictEqual(runs.seen.most, 1)
-        assert.deepStrictEqual(runs.seen.order, ['+B', '-B', '+A', '-A', '+C', '-C'])
-        assert.deepStrictEqual([...new Set((yield* kept).map((one) => one.state))], ['done'])
-      }).pipe(Effect.scoped)
-      assert.deepStrictEqual(
-        warned.filter((line) => line.includes('stopped hearing Live')),
-        ['Test.heard stopped hearing Live: what follows goes on in the order given'],
-      )
-    }).pipe(Effect.provide(Layer.merge(launch(), Logger.layer([logger]))))
   })
 })

@@ -8,6 +8,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
@@ -650,7 +651,7 @@ describe('accepting a task with a pull request', () => {
         ref: String(number),
         key: String(number),
         url,
-        snapshot: JSON.stringify({
+        ...snapshotColumns({
           number,
           title: 'Add a retry',
           url,

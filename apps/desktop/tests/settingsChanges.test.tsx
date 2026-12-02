@@ -51,7 +51,7 @@ describe('a setting changed twice quickly', () => {
       'posting team reviews',
       'setPostTeamReviews',
       () => usePostTeamReviews(),
-      (model: ReturnType<typeof usePostTeamReviews>, n: number) => model?.set(n === 0),
+      (model: ReturnType<typeof usePostTeamReviews>, n: number) => model?.set?.(n === 0),
     ],
     [
       'the review seal',

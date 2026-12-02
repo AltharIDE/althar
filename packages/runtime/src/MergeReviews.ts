@@ -889,7 +889,7 @@ export class MergeReviews extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const links = yield* sql<{ url: string }>`SELECT url FROM external_links
-            WHERE task_id = ${taskId} AND kind = 'change' AND json_extract(snapshot, '$.state') = 'merged'`
+            WHERE task_id = ${taskId} AND kind = 'change' AND state = 'merged'`
           for (const link of links) yield* merged(taskId, link.url)
         })
 

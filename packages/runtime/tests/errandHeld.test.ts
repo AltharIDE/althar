@@ -5,6 +5,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { Errands } from '../src/Errands'
@@ -92,7 +93,7 @@ const inProject = (on: FakeService) =>
       Effect.gen(function* () {
         const pull = on.addPullRequest({ path: PATH, title: 'Release prep: 0.9.0', author: 'you', draft, source: `althar/${row!.slug}` })
         const at = yield* timestamp
-        yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: opened.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: pull.id, ref: String(pull.number), key: String(pull.number), url: pull.url.replace('https://github.com', HOST), snapshot: JSON.stringify({ ...pull, repository: PATH }), listening: 1, createdAt: at, updatedAt: at })}`
+        yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: opened.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: pull.id, ref: String(pull.number), key: String(pull.number), url: pull.url.replace('https://github.com', HOST), ...snapshotColumns({ ...pull, repository: PATH }), listening: 1, createdAt: at, updatedAt: at })}`
         return pull
       })
     const lines = Effect.map(

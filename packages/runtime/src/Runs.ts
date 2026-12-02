@@ -24,14 +24,14 @@ import { evidenceForReview } from './evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from './Failures'
 import { branchOnFirstWrite, unbranched } from './firstWrite'
-import { FollowUps } from './FollowUps'
+import { FollowUps, type PersonSaid, type SessionEnd, type TurnEnd, type TurnStart } from './FollowUps'
 import { commitOf, git } from './git'
 import { Instance } from './Instance'
 import { Issues } from './Issues'
 import { RESTATE_START, type RoundItem, restateWords, toRestate } from './lastMessage'
 import { LeftBehind } from './LeftBehind'
 import { Limits, noReportWords } from './Limits'
-import { Live, type LiveEvent } from './Live'
+import type { LiveEvent } from './Live'
 import { type MoveConsent, type Moved, dropMove } from './local'
 import { lastDone } from './lastDone'
 import { carryOnLost } from './lostLead'
@@ -96,6 +96,9 @@ import { addItem } from './threads'
 import { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
 import { stuckWhyOf, summarize } from './words'
+
+/** How a session's end says why it ended, where something said: the reason in its fact (`cutShort`). */
+const decodeEnded = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ reason: Schema.optionalKey(Schema.String) })))
 
 export class Runs extends Context.Service<
   Runs,
@@ -369,7 +372,6 @@ export class Runs extends Context.Service<
       })
       const questions = yield* Questions
       const toolServer = yield* ToolServer
-      const live = yield* Live
       const changes = yield* Changes
       const issues = yield* Issues
       const limits = yield* Limits
@@ -1286,27 +1288,53 @@ export class Runs extends Context.Service<
         })
 
       /**
-       * The person wrote in the task's thread: a lead waiting on them has its call answered. It is answered as they send,
-       * whichever way the message is delivered (`PersonSaid`), so the card closes then and not only when a turn starts.
-       * The step runs again on the turn their words start (`resume`), not before: the lead's own turn may still be
-       * ending, and a step running with no turn of its own to report in is read as one that went quiet. The call doesn't
-       * stay open, so `finish_step` no longer refuses once the work is done.
+       * Whether Althar's own stop ended the session a turn ran in: as the runtime closed (`shutdown`), or as the next launch
+       * found it still live after a crash (`runtime_restarted`), rather than someone asking it to stop or its agent going.
+       * Only that is a restart's to carry on. The turn's session, else the thread's last, as a turn kept by no delivery.
        */
-      const answerWaiting = (threadId: string, resume: boolean, turnId?: string) =>
+      const cutShort = (threadId: string, turnId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [end] = yield* sql<{ payload: string }>`
+            SELECT f.payload FROM record_events f
+            WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = coalesce(
+                (SELECT provider_session_id FROM turn_deliveries WHERE id = ${turnId}),
+                (SELECT id FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1))
+              AND f.type IN ('provider_session.completed', 'provider_session.lost', 'provider_session.failed', 'provider_session.uncertain')
+            ORDER BY f.sequence DESC LIMIT 1`
+          if (end === undefined) return false
+          const ended = yield* Effect.option(decodeEnded(end.payload))
+          return Option.isSome(ended) && (ended.value.reason === 'shutdown' || ended.value.reason === 'runtime_restarted')
+        })
+
+      /**
+       * The person wrote in the task's thread: a lead waiting on them has its call answered. It is answered as they send,
+       * whichever way the message is delivered (their `words`), so the card closes then and not only when a turn starts.
+       * The step runs again on the turn their words start (`turn`), not before: the lead's own turn may still be ending,
+       * and a step running with no turn of its own to report in is read as one that went quiet. The call doesn't stay
+       * open, so `finish_step` no longer refuses once the work is done. Both are what follows from a change (FollowUps.ts),
+       * and safe twice: only a call still open is answered, and only a step still waiting goes on. Given again after a
+       * restart, the turn its words started was cut short as Althar stopped: its step is carried on as a restart carries
+       * on one at work, once it has a place (`how: 'restart'`).
+       */
+      const answerWaiting = (
+        threadId: string,
+        by: { readonly words: string } | { readonly turn: string; readonly afterRestart: boolean },
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [thread] = yield* sql<{ taskId: string }>`
             SELECT task_id AS taskId FROM threads WHERE id = ${threadId} AND kind = 'task'`
           if (thread === undefined) return
-          // A turn answers the calls that were open when the person's words it carries were sent, not one the lead asked after
-          // them, while it ran on: that question is still the person's to answer. What the coordinator or Althar sent beside
-          // their words doesn't move that point.
+          // Words answer the calls that were open as they were sent; a turn, those open when the person's words it carries were
+          // sent: not one the lead asked after them, while it ran on, which is still the person's to answer. What the
+          // coordinator or Althar sent beside their words doesn't move that point.
           const [sent] =
-            turnId === undefined
-              ? []
+            'words' in by
+              ? yield* sql<{ at: string | null }>`SELECT accepted_at AS at FROM user_inputs WHERE id = ${by.words}`
               : yield* sql<{ at: string | null }>`
                 SELECT max(u.accepted_at) AS at FROM turn_delivery_inputs d JOIN user_inputs u ON u.id = d.user_input_id
-                WHERE d.delivery_id = ${turnId} AND u.sender_kind IN ('window', 'paired_device')`
+                WHERE d.delivery_id = ${by.turn} AND u.sender_kind IN ('window', 'paired_device')`
           const until = sent?.at ?? '9999'
           const open = yield* sql<{ id: string; projectId: ProjectId; attemptId: string | null }>`
             SELECT id, project_id AS projectId, node_attempt_id AS attemptId FROM attention_requests
@@ -1326,15 +1354,23 @@ export class Runs extends Context.Service<
             })
           }
           // The step of each call the person answered goes on with the turn their words start, which may come after the call closed.
-          const waiting = resume
-            ? yield* sql<{ attemptId: string }>`
-                SELECT DISTINCT q.node_attempt_id AS attemptId FROM attention_requests q
+          const waiting =
+            'turn' in by
+              ? yield* sql<{ attemptId: string; admittedAt: string }>`
+                SELECT DISTINCT q.node_attempt_id AS attempt_id, a.admitted_at FROM attention_requests q
                 JOIN node_attempts a ON a.id = q.node_attempt_id AND a.state = 'waiting_attention'
                 WHERE q.task_id = ${thread.taskId} AND q.kind = 'stuck' AND q.state = 'answered'
                   AND json_extract(q.payload, '$.why') = 'waiting_on_person'
                   AND NOT EXISTS (SELECT 1 FROM attention_requests o WHERE o.node_attempt_id = a.id AND o.state = 'open')`
-            : []
-          for (const { attemptId } of waiting) yield* moveAttempt(attemptId, { to: 'running', by: 'Runs.answerWaiting' })
+              : []
+          // After a restart, only where Althar's own stop cut the turn short: a lead the person, or anything, stopped stays
+          // waiting, its call answered, until they start it again.
+          const again = 'turn' in by && by.afterRestart
+          const current = again && waiting.length > 0 && (yield* cutShort(threadId, by.turn)) ? yield* currentRun(thread.taskId) : undefined
+          for (const { attemptId, admittedAt } of waiting)
+            if (!again) yield* moveAttempt(attemptId, { to: 'running', by: 'Runs.answerWaiting' })
+            else if (current !== undefined) yield* sql.withTransaction(waitForPlace(current, attemptId, { how: 'restart' }, admittedAt))
+          if (current !== undefined) yield* busy.wake
           if (open.length > 0 || waiting.length > 0) yield* touchCard(thread.taskId)
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not answer a lead waiting on the person', cause)))
 
@@ -1621,7 +1657,7 @@ export class Runs extends Context.Service<
           const said = yield* sql<{ kind: string; sequence: number; content: string }>`
             SELECT kind, sequence, content FROM thread_items
             WHERE thread_id = ${event.threadId} AND sequence > ${ask?.at ?? 0}
-              AND (kind = 'agent_message' OR (kind = 'step_result' AND json_extract(content, '$.step') IN ('implement', 'settle')))
+              AND (kind = 'agent_message' OR (kind = 'step_result' AND step IN ('implement', 'settle')))
             ORDER BY sequence`
           const first = turn.first
           const round = said.map((item): RoundItem => {
@@ -1802,38 +1838,49 @@ export class Runs extends Context.Service<
         })
 
       /**
+       * What Runs looks at as it happens, beside the stall watch, in its loop on Live: nothing of it is in the record, and a
+       * restart looks again at all of it as Althar starts, so nothing is owed for it. Back online or offline, what waits for
+       * the connection looks again; a fresh reading of a plan may have ended an account's out-of-usage state (Limits), so what
+       * waits for its reset looks again; and an agent that says it is trying its service again, mid-turn, may be waiting on a
+       * dead connection, its turn never ending (Codex).
+       */
+      const now = (event: LiveEvent) => {
+        if (event._tag === 'Connection' || event._tag === 'PlanUsage') return Queue.offer(holdsChanged, undefined).pipe(Effect.asVoid)
+        if (
+          event._tag === 'Agent' &&
+          event.event._tag === 'AgentFailure' &&
+          event.event.severity === 'warning' &&
+          event.event.classified.failure === 'transient'
+        )
+          return reconnecting(event.threadId, event.event.classified.message)
+        return Effect.void
+      }
+
+      /**
+       * The person wrote in the thread: a lead waiting on their answer has its card closed as they send, and goes on with the
+       * turn that carries their words. Either supersedes the lead's wait on something outside, before its next turn uses the
+       * step's tools (fenced by how many of their words it had read, so it is safe twice).
+       */
+      const heardPerson = (said: PersonSaid | TurnStart, afterRestart: boolean) =>
+        said._tag === 'TurnStarted' && said.personsWord !== true
+          ? Effect.void
+          : Effect.andThen(
+              answerWaiting(said.threadId, said._tag === 'PersonSaid' ? { words: said.inputId } : { turn: said.turnId, afterRestart }),
+              releaseExternalOn(said.threadId, 'person'),
+            )
+
+      /**
        * When a step's agent ends a turn without reporting, it is reminded once,
        * and then the step is handed on (`noReport`). When it goes (and no other agent
        * took the thread over), the step needs the person at once. A turn the
        * person interrupted is theirs to carry on.
        */
-      const watch = (event: LiveEvent) =>
+      const watch = (event: TurnEnd | SessionEnd) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          // Back online, or offline: what waits for the connection looks again.
-          if (event._tag === 'Connection') return yield* Queue.offer(holdsChanged, undefined)
-          // A fresh reading of a plan, or a turn that went through, may have ended an account's out-of-usage state (Limits): what
-          // waits for its reset looks again, and goes on if it is not out any more.
-          if (event._tag === 'PlanUsage') return yield* Queue.offer(holdsChanged, undefined)
+          // A turn that went through may have ended an account's out-of-usage state (Limits): what waits for its reset looks again.
           if (event._tag === 'TurnEnded' && event.errorClass === undefined && event.state === 'completed')
             yield* Queue.offer(holdsChanged, undefined)
-          // An agent that says it is trying its service again may be waiting on a dead connection, its turn never ending (Codex).
-          if (
-            event._tag === 'Agent' &&
-            event.event._tag === 'AgentFailure' &&
-            event.event.severity === 'warning' &&
-            event.event.classified.failure === 'transient'
-          )
-            return yield* reconnecting(event.threadId, event.event.classified.message)
-          if (event._tag !== 'TurnEnded' && event._tag !== 'SessionEnded') {
-            // The person wrote in the thread: a lead waiting on their answer has its card closed as they send, and goes on with the turn that carries it.
-            if (event._tag === 'PersonSaid') yield* answerWaiting(event.threadId, false)
-            if (event._tag === 'TurnStarted' && event.byPerson === true) yield* answerWaiting(event.threadId, true, event.turnId)
-            // The person's new instruction supersedes a lead's wait, before its next turn uses the step's tools.
-            if (event._tag === 'PersonSaid' || (event._tag === 'TurnStarted' && event.byPerson === true))
-              yield* releaseExternalOn(event.threadId, 'person')
-            return
-          }
           // A compaction ends no work and owes no reply or report. A limit still belongs to the account.
           if (event._tag === 'TurnEnded' && event.compacting === true && event.errorClass !== 'usage_limit') return
           // A quick task's writes still acquire their own branch when its turn ends, even when it yielded to a wait.
@@ -2194,7 +2241,7 @@ export class Runs extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [last] = yield* sql<{ summary: string }>`
             SELECT json_extract(content, '$.summary') AS summary FROM thread_items
-            WHERE thread_id = ${run.threadId} AND kind = 'step_result' AND json_extract(content, '$.step') = 'settle'
+            WHERE thread_id = ${run.threadId} AND kind = 'step_result' AND step = 'settle'
             ORDER BY sequence DESC LIMIT 1`
           return last?.summary
         })
@@ -2205,7 +2252,7 @@ export class Runs extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [lead] = yield* sql<{ summary: string | null }>`
             SELECT json_extract(content, '$.summary') AS summary FROM thread_items WHERE thread_id = ${run.threadId} AND kind = 'step_result'
-              AND json_extract(content, '$.step') = 'implement' ORDER BY sequence DESC LIMIT 1`
+              AND step = 'implement' ORDER BY sequence DESC LIMIT 1`
           const worktrees = yield* worktreesOf(run.taskId)
           const from = worktrees.flatMap((worktree) => {
             const head = start.heads[worktree.path]
@@ -2695,7 +2742,7 @@ export class Runs extends Context.Service<
             // With no task Local here, nothing to look at until one is.
             Effect.forever(
               Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
-                waits ? Effect.raceFirst(Queue.take(checkoutWakes), loop.sleep(checkoutsEvery)) : Queue.take(checkoutWakes),
+                waits ? loop.take(checkoutWakes, checkoutsEvery) : loop.take(checkoutWakes),
               ),
             ),
           ),
@@ -2959,22 +3006,23 @@ export class Runs extends Context.Service<
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep where the person’s turn began', cause))),
       )
 
-      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs, as what follows
-      // from it (FollowUps.ts), in its place among what Live says of the person, a turn's start and the connection, which
-      // `Runs.watch` hears; after a restart, which carries a step on itself (runRecovery.ts), only a quick task's first write
-      // is looked for again, which is safe twice: it branches only a worktree with no branch yet.
-      const checked = (effect: Effect.Effect<void, unknown, Store>) =>
-        provide(effect).pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
-          ),
-        )
+      // What follows from the person's words, the turn that carries them, each turn a step's agent ends and each session that
+      // goes (FollowUps.ts), one at a time in the order they came: the words close a waiting lead's card and release its wait
+      // on something outside, the turn they start carries its step on, and an end is checked for the report its step needs.
+      // After a restart, which carries a step on itself (runRecovery.ts), an end has only a quick task's first write looked
+      // for again, which is safe twice: it branches only a worktree with no branch yet.
       yield* (yield* FollowUps).after(
-        'Runs.afterEnd',
-        ['TurnEnded', 'SessionEnded'],
+        'Runs.followUp',
+        ['PersonSaid', 'TurnStarted', 'TurnEnded', 'SessionEnded'],
         // Left to fail there, where what failed is kept with what followed.
-        (ended, { afterRestart }) => provide(afterRestart ? firstWriteOn(ended.threadId) : watch(ended)),
-        { among: { name: 'Runs.watch', events: yield* live.subscribe, heard: (event) => checked(watch(event)) } },
+        (end, { afterRestart }) =>
+          provide(
+            end._tag === 'PersonSaid' || end._tag === 'TurnStarted'
+              ? heardPerson(end, afterRestart)
+              : afterRestart
+                ? firstWriteOn(end.threadId)
+                : watch(end),
+          ),
       )
 
       /** A step's agent stalled, went round in circles or ran past its budget, beyond what Althar could do: the step needs the person. */
@@ -3000,7 +3048,16 @@ export class Runs extends Context.Service<
           )
           return true
         }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not ask the person about a stalled step', cause), false)))
-      const stalls = yield* watchStalls((giveUp) => provide(stalledStep(giveUp)))
+      // What Runs looks at as it happens is heard in the stall watch's loop on Live, its one loop there.
+      const stalls = yield* watchStalls(
+        (giveUp) => provide(stalledStep(giveUp)),
+        (event) =>
+          provide(now(event)).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not look at what happens now for a step', cause),
+            ),
+          ),
+      )
       freshen = (threadId) => stalls.fresh(threadId)
 
       /**

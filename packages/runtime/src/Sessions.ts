@@ -30,7 +30,7 @@ import {
   type UnknownAgent,
 } from './errors'
 import { Failures } from './Failures'
-import { FollowUps } from './FollowUps'
+import { FollowUps, type Owed } from './FollowUps'
 import { git } from './git'
 import { makeInputBatches } from './inputBatches'
 import { Instance } from './Instance'
@@ -94,7 +94,7 @@ import {
   settleEffort,
   startIn,
 } from './sessionState'
-import { type SessionTurnsDependencies, makeSessionTurns } from './sessionTurns'
+import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './sessionTurns'
 import { Setups } from './Setups'
 import { localZone } from './slots'
 import { type StandIn, isBack, standInOf } from './standIn'
@@ -169,18 +169,22 @@ export class Sessions extends Context.Service<
      * Tries the thread's last turn again, as the person asked, where it
      * failed (ADR-060): what they said in it goes again, with what waits
      * since, to the agent on the thread, started again where it went. False,
-     * and nothing done, where neither a failed turn nor an ended session can be retried.
+     * and nothing done, where neither a failed turn nor an ended session can be retried. `byPerson` where the person's
+     * own client asked: only theirs lets go what was held for them (`held_for_person`); anyone else's, as the
+     * coordinator's tool's, sends again what isn't theirs, and holds what is for them.
      */
     tryAgain(
       threadId: string,
+      byPerson?: boolean,
     ): Effect.Effect<boolean, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
     /** Whether Try again can act now: the same rule the window uses for its error's action. */
     retryable(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
     /**
-     * Whether Try again would send again only the thread's latest turn, which failed, with nothing the person said on the
-     * thread since: all a socket may try again, as what goes again counts as the person's word (`tryAgain`).
+     * Whether Try again would send none of the person's words: the thread's latest turn failed, nothing it took is theirs,
+     * and nothing of theirs waits, held or queued. All a socket may try again: what goes again at its press would count
+     * as the person's word, at a time a socket chose.
      */
-    retriesLastFailedAlone(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
+    retriesNothingOfTheirs(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
     /** Serializes preparation and acceptance in arrival order, holding delivery until the whole burst is ready. */
     accepting<A, E, R>(threadId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -601,7 +605,7 @@ export class Sessions extends Context.Service<
         JOIN provider_sessions s ON s.id = (SELECT prior.id FROM provider_sessions prior WHERE prior.thread_id = t.id
           ORDER BY (SELECT max(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = prior.id) DESC,
             prior.started_at DESC, prior.rowid DESC LIMIT 1)
-        JOIN user_inputs i ON i.thread_id = t.id AND i.state = 'queued'
+        JOIN user_inputs i ON i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
         WHERE t.kind IN ('coordinator', 'task') AND p.archived_at IS NULL
           AND t.waits_for_place IS NULL
           AND NOT EXISTS (SELECT 1 FROM helpers h WHERE h.thread_id = t.id)
@@ -1656,6 +1660,18 @@ export class Sessions extends Context.Service<
       const stoppedFirst = (agentId: string) =>
         Effect.fail(new SessionFailed({ agentId, reason: 'Stopped before it started.', summary: 'Stopped before it started.' }))
 
+      /**
+       * What the person said, from their window or a paired device, that a turn took and gave back as its service was out of
+       * reach: kept on the input (`held_for_person`), it waits for their own word, whatever starts or resumes the thread
+       * (decisions: foundations, "A socket's message past what the person said and was held"). Every session leaves it aside.
+       */
+      const heldForPerson = (threadId: string) =>
+        Effect.map(
+          sessionsSql<{ id: string }>`
+            SELECT id FROM user_inputs WHERE thread_id = ${threadId} AND state = 'queued' AND held_for_person = 1`,
+          (rows) => rows.map((one) => one.id),
+        )
+
       const startLocked = (
         input: {
           readonly threadId: string
@@ -1762,15 +1778,16 @@ export class Sessions extends Context.Service<
                 ...(slept?.accountId == null ? {} : { preferAccountId: slept.accountId }),
                 ...(input.model === undefined ? {} : { model: input.model }),
               })
-              const blocked =
+              const given =
                 input.recovering === undefined
-                  ? undefined
-                  : new Set(
-                      (yield* sessionsSql<{ id: string }>`
+                  ? []
+                  : (yield* sessionsSql<{ id: string }>`
               SELECT i.id FROM user_inputs i WHERE i.thread_id = ${input.threadId} AND i.state IN ('queued', 'noted')
                 AND EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-                  WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)`).map((one) => one.id),
-                    )
+                  WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)`).map((one) => one.id)
+              // What was held for the person waits aside, whoever starts it: only their own word lets it go.
+              const held = yield* heldForPerson(input.threadId)
+              const blocked = input.recovering === undefined && held.length === 0 ? undefined : new Set([...given, ...held])
               // The coordinator's brief reads the project's records and its copies, and nothing of the session: it is written while
               // the agent starts, which takes longer, so the person's first words to it wait for neither twice.
               const briefing = thread.role === 'coordinator' ? yield* Effect.forkChild(briefFor(thread, { kind: 'start' })) : undefined
@@ -2141,137 +2158,153 @@ export class Sessions extends Context.Service<
           const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${input.threadId}`
           if (thread === undefined) return yield* new NotFound({ kind: 'thread', id: input.threadId })
           let acceptedNow = false
-          const accepted = yield* commands.execute({
-            envelope: input.envelope,
-            projectId: thread.projectId,
-            result: AcceptedInput,
-            handle: Effect.gen(function* () {
-              // In the command's transaction, so a removal either came first or sees what was said.
-              yield* inLiveProject(input.threadId)
-              const inputId = yield* newId(Ids.userInput)
-              const [next] = yield* sql<{
-                sequence: number
-              }>`SELECT coalesce(max(sequence), 0) + 1 AS sequence FROM user_inputs WHERE thread_id = ${input.threadId}`
-              const sequence = next?.sequence ?? 1
-              yield* sql`INSERT INTO user_inputs ${sql.insert({
-                id: inputId,
-                projectId: thread.projectId,
-                threadId: input.threadId,
-                sequence,
-                commandId: input.envelope.commandId,
-                disposition,
-                // What the agent reads: the person's words, then their comments on the diff, each with its file, lines and code.
-                body: withLineComments(input.body, input.comments ?? []),
-                dictated: input.dictated === true ? 1 : 0,
-                senderKind: input.quiet === true ? 'internal' : (input.sender?.kind ?? 'internal'),
-                senderDeviceId: input.sender?.kind === 'paired_device' ? input.sender.deviceId : null,
-                inputOrigin: input.origin ?? 'system',
-                // What Althar writes quietly is its own, whoever's command it came with: the person's words are only what they say.
-                authorActorId: input.quiet === true ? instance.systemId : input.envelope.actorId,
-                // A note waits for the agent's next turn rather than starting one: only Althar's own, quiet words are noted.
-                state: input.note === true && input.quiet === true ? 'noted' : 'queued',
-                acceptedAt: yield* timestamp,
-              })}`
-              // Its images, in order, each an artifact the input refers to; their bytes are in the store already.
-              const kept = yield* Effect.forEach(images, (image, index) =>
-                Effect.gen(function* () {
-                  const artifact = {
-                    projectId: thread.projectId,
-                    sha256: image.sha256,
-                    size: image.size,
-                    mediaType: image.mediaType,
-                    kind: 'image' as const,
-                    // A screenshot can show anything on the screen.
-                    sensitivity: 'may_contain_secrets' as const,
-                  }
-                  const artifactId = yield* artifacts.record({ ...artifact, subject: { type: 'user_input', id: inputId, role: 'image' } })
-                  yield* sql`INSERT INTO user_input_images ${sql.insert({ projectId: thread.projectId, userInputId: inputId, position: index + 1, artifactId })}`
-                  return { artifact, picture: { artifactId, ...image, bytes: image.size } }
-                }),
-              )
-              // Its comments on canvases, kept with it and nowhere before (ADR-104): until now each was only the person's draft.
-              if (input.canvasComments !== undefined && input.canvasComments.length > 0)
-                yield* keepComments({
+          // The person's word: what waits on it hears it as they send, not when a turn takes it up. Althar's own words, what other
+          // tasks' leads and the coordinator pass on, and a socket's message are not the person's: a socket's goes on its own.
+          const personSays = input.quiet !== true && (input.sender?.kind === 'window' || input.sender?.kind === 'paired_device')
+          // What follows from it is owed with it (FollowUps.ts): a launch that stops before it is done leaves it to the next.
+          let owed: Owed | undefined
+          const accepted = yield* commands
+            .execute({
+              envelope: input.envelope,
+              projectId: thread.projectId,
+              result: AcceptedInput,
+              handle: Effect.gen(function* () {
+                // In the command's transaction, so a removal either came first or sees what was said.
+                yield* inLiveProject(input.threadId)
+                const inputId = yield* newId(Ids.userInput)
+                const [next] = yield* sql<{
+                  sequence: number
+                }>`SELECT coalesce(max(sequence), 0) + 1 AS sequence FROM user_inputs WHERE thread_id = ${input.threadId}`
+                const sequence = next?.sequence ?? 1
+                yield* sql`INSERT INTO user_inputs ${sql.insert({
+                  id: inputId,
                   projectId: thread.projectId,
                   threadId: input.threadId,
-                  inputId,
-                  actorId: input.envelope.actorId,
-                  comments: input.canvasComments,
-                })
-              // Its files, in order, each by where its copy is; the copies are there already.
-              for (const [index, file] of files.entries())
-                yield* sql`INSERT INTO user_input_files ${sql.insert({
-                  projectId: thread.projectId,
-                  userInputId: inputId,
-                  position: index + 1,
-                  name: file.name,
-                  kind: file.kind,
-                  mediaType: file.mediaType,
-                  bytes: file.bytes,
-                  entries: file.entries,
-                  path: file.path,
-                })}`
-              if (input.quiet !== true) {
-                const itemId = yield* addItem(
-                  { projectId: thread.projectId, threadId: input.threadId },
-                  'user_message',
-                  {
-                    text: input.body,
-                    sender: input.sender ?? { kind: 'internal' },
-                    // As a picture an agent hands back is kept on its item: what it is, and its digest.
-                    ...(kept.length === 0
-                      ? {}
-                      : {
-                          pictures: kept.map(({ picture }) => ({
-                            artifactId: picture.artifactId,
-                            sha256: picture.sha256,
-                            mediaType: picture.mediaType,
-                            bytes: picture.bytes,
-                            width: picture.width,
-                            height: picture.height,
-                            name: picture.name,
-                          })),
-                        }),
-                    ...(files.length === 0 ? {} : { files: files.map((file, index) => ({ id: keptId(inputId, index + 1), ...file })) }),
-                    ...(input.comments === undefined || input.comments.length === 0 ? {} : { comments: input.comments }),
-                  },
-                  { userInputId: inputId },
-                )
-                // The item names them too, so it is one of what refers to them.
-                for (const { artifact } of kept)
-                  yield* artifacts.record({ ...artifact, subject: { type: 'thread_item', id: itemId, role: 'image' } })
-              }
-              yield* fact({
-                projectId: thread.projectId,
-                aggregateType: 'user_input',
-                aggregateId: inputId,
-                revision: 1,
-                type: disposition === 'interrupt_and_continue' ? 'user_input.interrupt_requested' : 'user_input.accepted',
-                payload: {
-                  disposition,
                   sequence,
-                  ...(images.length === 0 ? {} : { images: images.map((image) => image.sha256) }),
-                  ...(files.length === 0 ? {} : { files: files.length }),
-                },
-                actorId: input.envelope.actorId,
-                commandId: input.envelope.commandId,
-              })
-              acceptedNow = true
-              return { inputId, sequence }
-            }),
-          })
+                  commandId: input.envelope.commandId,
+                  disposition,
+                  // What the agent reads: the person's words, then their comments on the diff, each with its file, lines and code.
+                  body: withLineComments(input.body, input.comments ?? []),
+                  dictated: input.dictated === true ? 1 : 0,
+                  senderKind: input.quiet === true ? 'internal' : (input.sender?.kind ?? 'internal'),
+                  senderDeviceId: input.sender?.kind === 'paired_device' ? input.sender.deviceId : null,
+                  inputOrigin: input.origin ?? 'system',
+                  // What Althar writes quietly is its own, whoever's command it came with: the person's words are only what they say.
+                  authorActorId: input.quiet === true ? instance.systemId : input.envelope.actorId,
+                  // A note waits for the agent's next turn rather than starting one: only Althar's own, quiet words are noted.
+                  state: input.note === true && input.quiet === true ? 'noted' : 'queued',
+                  acceptedAt: yield* timestamp,
+                })}`
+                // Its images, in order, each an artifact the input refers to; their bytes are in the store already.
+                const kept = yield* Effect.forEach(images, (image, index) =>
+                  Effect.gen(function* () {
+                    const artifact = {
+                      projectId: thread.projectId,
+                      sha256: image.sha256,
+                      size: image.size,
+                      mediaType: image.mediaType,
+                      kind: 'image' as const,
+                      // A screenshot can show anything on the screen.
+                      sensitivity: 'may_contain_secrets' as const,
+                    }
+                    const artifactId = yield* artifacts.record({ ...artifact, subject: { type: 'user_input', id: inputId, role: 'image' } })
+                    yield* sql`INSERT INTO user_input_images ${sql.insert({ projectId: thread.projectId, userInputId: inputId, position: index + 1, artifactId })}`
+                    return { artifact, picture: { artifactId, ...image, bytes: image.size } }
+                  }),
+                )
+                // Its comments on canvases, kept with it and nowhere before (ADR-104): until now each was only the person's draft.
+                if (input.canvasComments !== undefined && input.canvasComments.length > 0)
+                  yield* keepComments({
+                    projectId: thread.projectId,
+                    threadId: input.threadId,
+                    inputId,
+                    actorId: input.envelope.actorId,
+                    comments: input.canvasComments,
+                  })
+                // Its files, in order, each by where its copy is; the copies are there already.
+                for (const [index, file] of files.entries())
+                  yield* sql`INSERT INTO user_input_files ${sql.insert({
+                    projectId: thread.projectId,
+                    userInputId: inputId,
+                    position: index + 1,
+                    name: file.name,
+                    kind: file.kind,
+                    mediaType: file.mediaType,
+                    bytes: file.bytes,
+                    entries: file.entries,
+                    path: file.path,
+                  })}`
+                if (input.quiet !== true) {
+                  const itemId = yield* addItem(
+                    { projectId: thread.projectId, threadId: input.threadId },
+                    'user_message',
+                    {
+                      text: input.body,
+                      sender: input.sender ?? { kind: 'internal' },
+                      // As a picture an agent hands back is kept on its item: what it is, and its digest.
+                      ...(kept.length === 0
+                        ? {}
+                        : {
+                            pictures: kept.map(({ picture }) => ({
+                              artifactId: picture.artifactId,
+                              sha256: picture.sha256,
+                              mediaType: picture.mediaType,
+                              bytes: picture.bytes,
+                              width: picture.width,
+                              height: picture.height,
+                              name: picture.name,
+                            })),
+                          }),
+                      ...(files.length === 0 ? {} : { files: files.map((file, index) => ({ id: keptId(inputId, index + 1), ...file })) }),
+                      ...(input.comments === undefined || input.comments.length === 0 ? {} : { comments: input.comments }),
+                    },
+                    { userInputId: inputId },
+                  )
+                  // The item names them too, so it is one of what refers to them.
+                  for (const { artifact } of kept)
+                    yield* artifacts.record({ ...artifact, subject: { type: 'thread_item', id: itemId, role: 'image' } })
+                }
+                yield* fact({
+                  projectId: thread.projectId,
+                  aggregateType: 'user_input',
+                  aggregateId: inputId,
+                  revision: 1,
+                  type: disposition === 'interrupt_and_continue' ? 'user_input.interrupt_requested' : 'user_input.accepted',
+                  payload: {
+                    disposition,
+                    sequence,
+                    ...(images.length === 0 ? {} : { images: images.map((image) => image.sha256) }),
+                    ...(files.length === 0 ? {} : { files: files.length }),
+                  },
+                  actorId: input.envelope.actorId,
+                  commandId: input.envelope.commandId,
+                })
+                // The person's own word lets go of what was held for them: it goes with this, as theirs.
+                if (personSays) yield* releaseHeld(input.threadId, input.envelope.actorId)
+                acceptedNow = true
+                if (personSays) owed = yield* followUps.owe(thread.projectId, { _tag: 'PersonSaid', threadId: input.threadId, inputId })
+                return { inputId, sequence }
+              }),
+            })
+            .pipe(
+              // Not accepted after all: what it owed is let go.
+              Effect.onError(() => (owed === undefined ? Effect.void : followUps.drop(owed))),
+            )
           // Only a newly accepted message can resume a held turn or answer a wait.
           if (!acceptedNow) return accepted
           const running = threads.get(input.threadId)
           if (running !== undefined) running.idleTouchedAt = yield* Clock.currentTimeMillis
-          if (running !== undefined && input.quiet !== true && input.envelope.actorId === instance.personId) {
+          // The person's word, said now, from their window or a paired device (`personSays`): what was held for them goes with
+          // it, and what waits on it hears it as they send, not when a turn takes it up. Althar's own words, what other tasks'
+          // leads and the coordinator pass on, and a socket's message are not the person's: a socket's goes on its own
+          // (sessionTurns.ts).
+          if (running !== undefined && personSays) {
             running.blockedInputs = undefined
             if (running.deliveryHeld === 'transient' || running.deliveryHeld === 'recovery') running.deliveryHeld = null
           }
-          // The person's word, said now: what waits on it hears it as they send, not when a turn takes it up. Althar's own
-          // words, and what other tasks' leads and the coordinator pass on, are not the person's.
-          if (input.quiet !== true && (input.sender?.kind === 'window' || input.sender?.kind === 'paired_device'))
-            yield* live.publish({ _tag: 'PersonSaid', threadId: input.threadId })
+          // The person's word, said now, and what follows from it given in the same step.
+          const words = owed
+          if (words !== undefined) yield* Effect.uninterruptible(Effect.andThen(followUps.release(words), live.publish(words.end)))
           return accepted
         }).pipe((effect) => inputBatches.hold(input.threadId, effect))
 
@@ -2501,6 +2534,9 @@ export class Sessions extends Context.Service<
                   })
                 return yield* briefFor(thread, { kind: 'takeover', from })
               }).pipe(beforeTakingOver(connected))
+              // The person's switch lets go of what was held for them, for the new agent; anyone else's leaves it aside.
+              if (input.byPerson === true) yield* releaseHeld(input.threadId, input.message?.envelope.actorId ?? instance.personId)
+              const held = input.byPerson === true ? [] : yield* heldForPerson(input.threadId)
               const started = yield* activate(
                 connected,
                 {
@@ -2508,7 +2544,11 @@ export class Sessions extends Context.Service<
                   closing: 'Carry on with the task from where it stands.',
                   ...(input.byPerson === true ? { byPerson: true } : {}),
                 },
-                input.byPerson === true ? undefined : previous?.blockedInputs,
+                input.byPerson === true
+                  ? undefined
+                  : held.length === 0
+                    ? previous?.blockedInputs
+                    : new Set([...(previous?.blockedInputs ?? []), ...held]),
                 adopting(holder),
               )
               yield* adopted(input.threadId, holder)
@@ -3319,20 +3359,19 @@ export class Sessions extends Context.Service<
           return { last, retryable: ready && (last?.state === 'failed' || running === undefined || running.deliveryHeld === 'recovery') }
         })
 
-      const retriesLastFailedAlone = (threadId: string) =>
+      const retriesNothingOfTheirs = (threadId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [last] = yield* sql<{ id: string; state: string; requestedAt: string }>`
-            SELECT id, state, requested_at FROM turn_deliveries WHERE thread_id = ${threadId}
-            ORDER BY requested_at DESC, rowid DESC LIMIT 1`
+          const [last] = yield* sql<{ id: string; state: string }>`
+            SELECT id, state FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at DESC, rowid DESC LIMIT 1`
           if (last?.state !== 'failed') return false
-          // What the person said since, or waits to go beside it: none of its own inputs, nor news, nor one taken back.
-          const [since] = yield* sql<{ id: string }>`
-            SELECT i.id FROM user_inputs i WHERE i.thread_id = ${threadId} AND i.input_origin != 'news'
-              AND i.state NOT IN ('withdrawn', 'superseded') AND (i.accepted_at >= ${last.requestedAt} OR i.state = 'queued')
-              AND i.id NOT IN (SELECT user_input_id FROM turn_delivery_inputs WHERE delivery_id = ${last.id})
+          // What the person said, from their window or a paired device: in the turn that failed, or waiting, held or queued.
+          const [theirs] = yield* sql<{ id: string }>`
+            SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+            WHERE i.thread_id = ${threadId} AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')
+              AND (i.state = 'queued' OR i.id IN (SELECT user_input_id FROM turn_delivery_inputs WHERE delivery_id = ${last.id}))
             LIMIT 1`
-          return since === undefined
+          return theirs === undefined
         })
 
       /** What the thread's last start that failed was started on, as its notice says (sessionConnections.ts, `unstarted`). */
@@ -3353,18 +3392,23 @@ export class Sessions extends Context.Service<
           }
         })
 
-      const tryAgain = (threadId: string) =>
+      const tryAgain = (threadId: string, byPerson = false) =>
         Effect.gen(function* () {
           const retry = yield* retryOf(threadId)
           const { last, retryable } = retry
           if (!retryable) return false
+          // The person's own Try again lets go what was held for them, before anything starts; anyone else's leaves it aside.
+          if (byPerson) yield* releaseHeld(threadId, instance.personId)
+          const aside = byPerson
+            ? undefined
+            : yield* Effect.map(heldForPerson(threadId), (ids) => (ids.length === 0 ? undefined : new Set(ids)))
           if ('started' in retry && retry.started !== undefined) {
             yield* start({ threadId, ...retry.started })
             return true
           }
           const previous = threads.get(threadId)
           if (previous?.deliveryHeld === 'recovery') {
-            previous.blockedInputs = undefined
+            previous.blockedInputs = aside
             previous.deliveryHeld = null
             yield* Queue.offer(previous.wake, undefined)
             return true
@@ -3372,16 +3416,22 @@ export class Sessions extends Context.Service<
           // A lost idle session, including an error kept by an older version: start afresh from the thread's record.
           if (last?.state !== 'failed') return yield* startLast(threadId)
           const sql = yield* SqlClient.SqlClient
-          // Its input, including news, unless it waits already, as after a usage limit or a lost connection.
-          const said = yield* sql<{ id: string }>`
-            SELECT i.id FROM turn_delivery_inputs di JOIN user_inputs i ON i.id = di.user_input_id
+          // Its input, including news, unless it waits already, as after a usage limit or a lost connection. Tried again by
+          // anyone but the person, what they said in it is held for them, and goes only at their own word.
+          const said = yield* sql<{ id: string; theirs: number }>`
+            SELECT i.id, (a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')) AS theirs
+            FROM turn_delivery_inputs di JOIN user_inputs i ON i.id = di.user_input_id JOIN actors a ON a.id = i.author_actor_id
             WHERE di.delivery_id = ${last.id} AND i.state NOT IN ('queued', 'withdrawn')`
+          const holds = byPerson ? [] : said.filter((input) => input.theirs === 1).map((input) => input.id)
           yield* sql.withTransaction(
             Effect.forEach(
               said,
               (input) =>
                 Effect.gen(function* () {
-                  const revision = yield* change('user_inputs', input.id, { state: 'queued' })
+                  const revision = yield* change('user_inputs', input.id, {
+                    state: 'queued',
+                    ...(holds.includes(input.id) ? { heldForPerson: 1 } : {}),
+                  })
                   yield* fact({
                     projectId: last.projectId,
                     aggregateType: 'user_input',
@@ -3396,7 +3446,7 @@ export class Sessions extends Context.Service<
           )
           const running = threads.get(threadId)
           if (running !== undefined && !running.stopping) {
-            running.blockedInputs = undefined
+            running.blockedInputs = aside === undefined && holds.length === 0 ? undefined : new Set([...(aside ?? []), ...holds])
             running.deliveryHeld = null
             if (running.retryBrief !== undefined) running.brief = running.retryBrief
             yield* Queue.offer(running.wake, undefined)
@@ -3430,9 +3480,9 @@ export class Sessions extends Context.Service<
         recoverQueued,
         start: ({ waitsAside, ...input }) => run(waitsAside === true ? startAside(input) : start(input)),
         startLast: (threadId) => run(startLast(threadId)),
-        tryAgain: (threadId) => run(tryAgain(threadId)),
+        tryAgain: (threadId, byPerson) => run(tryAgain(threadId, byPerson)),
         retryable: (threadId) => run(Effect.map(retryOf(threadId), (retry) => retry.retryable)),
-        retriesLastFailedAlone: (threadId) => run(retriesLastFailedAlone(threadId)),
+        retriesNothingOfTheirs: (threadId) => run(retriesNothingOfTheirs(threadId)),
         accepting: inputBatches.accepting,
         placement: (threadId) => run(placement(threadId)),
         send: (input) => run(send(input)),

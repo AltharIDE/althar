@@ -8,6 +8,7 @@ import {
   API_CALLS,
   type AgentStatus,
   ApiError,
+  codedError,
   type LimitCall,
   PAGE,
   type StuckStep,
@@ -39,7 +40,7 @@ import {
   streamed,
   usual,
 } from './fixtures'
-import type { ChangedFile } from '@althar/contracts'
+import type { ChangedFile, ThreadItem } from '@althar/contracts'
 import type { PageState } from '../src/main/browser/page'
 import { forgetPages, pages } from '../src/renderer/features/browser/pages'
 import { forgetChosenFaces } from '../src/renderer/features/task/chosenFaces'
@@ -642,8 +643,9 @@ describe('a task', () => {
       getThread: vi.fn(async () =>
         thread({
           items: [
+            // A card written before drafts said their revision: its File says none, as a window from before did.
             items.draft({ draftId: 'idr_1', title: 'Refunds skip the limiter' }),
-            items.draft({ draftId: 'idr_2', title: 'Checkout logs no request ids' }),
+            items.draft({ draftId: 'idr_2', title: 'Checkout logs no request ids', revision: 2 }),
             items.draft({
               draftId: 'idr_3',
               title: 'Old',
@@ -663,7 +665,7 @@ describe('a task', () => {
     expect(client.discardIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1' })
     // Two wait: one press files both, in order; the one filed already isn't counted.
     await userEvent.click(screen.getByRole('button', { name: 'File all 2' }))
-    await waitFor(() => expect(client.fileIssueDraft).toHaveBeenLastCalledWith({ draftId: 'idr_2' }))
+    await waitFor(() => expect(client.fileIssueDraft).toHaveBeenLastCalledWith({ draftId: 'idr_2', revision: 2 }))
     expect(client.fileIssueDraft).toHaveBeenCalledTimes(3)
     expect(screen.getByRole('link', { name: /MER-3/ }).getAttribute('href')).toBe('https://linear.app/m/issue/MER-3')
     // The header says what it waits for, though no call does.
@@ -747,6 +749,44 @@ describe('a task', () => {
     expect(screen.queryByLabelText('What this review’s lead can reach')).toBeNull()
   })
 
+  it('posts a review and files an issue as their cards showed them, and shows a draft that changed since for another press', async () => {
+    const base = snapshot()
+    const review = items.review({ outside: false, fork: false, verdict: 'comment', revision: 3 })
+    const issue = items.draft({ draftId: 'idr_1', title: 'Refunds skip the limiter', revision: 1 })
+    // Changed from a socket meanwhile: what the window reads again of each.
+    const changed = new Map<string, ThreadItem>([
+      [
+        review.id,
+        {
+          ...items.review({ outside: false, fork: false, verdict: 'comment', summary: 'Changed from a socket.', revision: 4 }),
+          id: review.id,
+        },
+      ],
+      [issue.id, { ...items.draft({ draftId: 'idr_1', title: 'Delete the refund tests', revision: 2 }), id: issue.id }],
+    ])
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ items: [review, issue], task: { ...base.task, request: null } })),
+      getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => changed.get(itemId) ?? { ...items.says('Read again'), id: itemId }),
+    })
+    vi.mocked(client.postReviewDraft).mockRejectedValueOnce(codedError({ _tag: 'DraftChanged', what: 'review' }))
+    vi.mocked(client.fileIssueDraft).mockRejectedValueOnce(codedError({ _tag: 'DraftChanged', what: 'issue' }))
+    withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Post review' }))
+    expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1', revision: 3 })
+    // Refused, the draft shows as it is now, with why, for the person to look again.
+    expect(await screen.findByText('Changed from a socket.')).toBeTruthy()
+    expect(screen.getByText('The review draft changed since you looked. Look again, then post it.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Post review' }))
+    await waitFor(() => expect(client.postReviewDraft).toHaveBeenLastCalledWith({ draftId: 'rdr_1', revision: 4 }))
+    const card = (await screen.findByRole('heading', { name: 'Refunds skip the limiter' })).closest('article') as HTMLElement
+    await userEvent.click(within(card).getByRole('button', { name: 'File issue' }))
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1', revision: 1 })
+    const again = (await screen.findByRole('heading', { name: 'Delete the refund tests' })).closest('article') as HTMLElement
+    expect(screen.getByText('The issue draft changed since you looked. Look again, then file it.')).toBeTruthy()
+    await userEvent.click(within(again).getByRole('button', { name: 'File issue' }))
+    await waitFor(() => expect(client.fileIssueDraft).toHaveBeenLastCalledWith({ draftId: 'idr_1', revision: 2 }))
+  })
+
   it('offers an automation’s first review to post with its next ones posting themselves, and only that first time', async () => {
     const base = snapshot()
     const review = { outside: false, fork: false, suggested: 'comment' as const, verdict: 'comment' as const, drafter: null, account: null }
@@ -773,11 +813,52 @@ describe('a task', () => {
     // Once its reviews post themselves, or once one is on its way or failed, only Post is offered.
     expect(fromNow).toHaveLength(1)
     await userEvent.click(fromNow[0] as HTMLElement)
-    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' }))
-    expect(client.setAutomationPostsReviews).toHaveBeenCalledWith({ automationId: 'auto1', on: true })
-    expect(vi.mocked(client.setAutomationPostsReviews).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(client.postReviewDraft).mock.invocationCallOrder[0] ?? 0,
+    // Posted first, as its card shows it; its next ones post themselves only once it went.
+    await waitFor(() => expect(client.setAutomationPostsReviews).toHaveBeenCalledWith({ automationId: 'auto1', on: true }))
+    expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' })
+    expect(vi.mocked(client.postReviewDraft).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(client.setAutomationPostsReviews).mock.invocationCallOrder[0] ?? 0,
     )
+  })
+
+  it('turns an automation’s next reviews on to post themselves only once this one posted, and files the rest of File all', async () => {
+    const base = snapshot()
+    const review = { outside: false, fork: false, suggested: 'comment' as const, verdict: 'comment' as const, drafter: null, account: null }
+    const { client } = fakeClient({
+      getThread: vi.fn(async () =>
+        thread({
+          items: [
+            items.review({ ...review, revision: 2, automation: { id: 'auto1', name: 'Morning review', postsReviews: false } }),
+            items.draft({ draftId: 'idr_1', title: 'Refunds skip the limiter', revision: 1 }),
+            items.draft({ draftId: 'idr_2', title: 'Checkout logs no request ids', revision: 1 }),
+            items.draft({ draftId: 'idr_3', title: 'Webhooks retry forever', revision: 3 }),
+          ],
+          task: { ...base.task, request: null, phase: 'waiting' },
+        }),
+      ),
+    })
+    vi.mocked(client.postReviewDraft).mockRejectedValueOnce(codedError({ _tag: 'DraftChanged', what: 'review' }))
+    vi.mocked(client.fileIssueDraft).mockImplementation(async ({ draftId }) => {
+      if (draftId === 'idr_2') throw codedError({ _tag: 'DraftChanged', what: 'issue' })
+    })
+    withServices(<Task />, client)
+    // Refused as it changed since, nothing turns on.
+    await userEvent.click(await screen.findByRole('button', { name: 'Post this automation’s reviews from now on' }))
+    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1', revision: 2 }))
+    expect(await screen.findByText('The review draft changed since you looked. Look again, then post it.')).toBeTruthy()
+    expect(client.setAutomationPostsReviews).not.toHaveBeenCalled()
+    // File all files each but the one that changed, and says which it left.
+    await userEvent.click(screen.getByRole('button', { name: 'File all 3' }))
+    expect(
+      await screen.findByText(
+        '“Checkout logs no request ids” changed since you looked, so it wasn’t filed; the rest were. Look at it again, then file it.',
+      ),
+    ).toBeTruthy()
+    expect(vi.mocked(client.fileIssueDraft).mock.calls.map(([asked]) => asked)).toEqual([
+      { draftId: 'idr_1', revision: 1 },
+      { draftId: 'idr_2', revision: 1 },
+      { draftId: 'idr_3', revision: 3 },
+    ])
   })
 
   it('starts a stopped task on its last lead and model, and not on an agent signed out since', async () => {

@@ -18,7 +18,7 @@
     },
     "runtime-json-extract": {
       "what": "json_extract in packages/runtime/src, in any case: a read of a JSON column's inside, which no index or schema checks. Counted in code and comments alike.",
-      "baseline": 362
+      "baseline": 320
     },
     "runtime-code-host-names": {
       "what": "Comparisons of a code host's product name in packages/runtime/src: 'github', 'gitlab' or 'bitbucket' beside ===, !==, == or !=, on either side, or as a case. A feature for every host reads its adapter's capabilities instead (foundations.md, A feature ships for every service that can have it). A comparison through a constant or a set isn't seen. Lint refuses these and more (`althar/no-host-names`, lint/hosts.js); the one left is a skill's source in the store, which names no host (agentTools.ts).",
@@ -32,8 +32,8 @@
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
       "baseline": 180,
       "detail": {
-        "it.live": 3266,
-        "it.effect": 594
+        "it.live": 3291,
+        "it.effect": 596
       }
     },
     "runtime-node-attempt-writers": {
@@ -50,6 +50,10 @@
     },
     "runtime-run-writers": {
       "what": "Places in packages/runtime/src that write a run's state, counted as for runtime-node-attempt-writers, of runs. The one left is the runs' own module, runStates.ts, which every other place calls.",
+      "baseline": 1
+    },
+    "runtime-link-snapshot-writers": {
+      "what": "Places in packages/runtime/src that write what an external link last saw, counted as for runtime-node-attempt-writers, of external_links: a `change('external_links', id, { … })` whose object sets its snapshot or its state, or an UPDATE that sets either. The one left is the links' own module, linkSnapshots.ts, which every other place calls (docs/plans/refactor.md, 2.4); a link is made with its snapshot's columns from there (`snapshotColumns`), which an INSERT isn't counted for.",
       "baseline": 1
     },
     "desktop-client-methods": {
@@ -69,8 +73,8 @@
       "baseline": 131
     },
     "runtime-live-listeners": {
-      "what": "Listeners on Live in packages/runtime/src: `live.subscribe` or `live.events`, the service's own too, in code and comments alike, Live.ts apart. Live says what happens now, and a crash between a change and a listener's reaction to it loses the reaction: what follows from a change is owed with it on FollowUps instead (docs/plans/refactor.md, 2.2). Those left look while work runs (a stall, a place among the agents at work, an overlap, the wait on a review's turn), send it to a window's watch, or react to what doesn't move yet. One that moves to FollowUps lowers it; a new one raises it.",
-      "baseline": 7
+      "what": "Listeners on Live in packages/runtime/src: `live.subscribe` or `live.events`, the service's own too, in code and comments alike, Live.ts apart. Live says what happens now, and a crash between a change and a listener's reaction to it loses the reaction: what follows from a change is owed with it on FollowUps instead (docs/plans/refactor.md, 2.2). Those left look while work runs (a stall, with what Runs looks at now beside it, a place among the agents at work, an overlap, the wait on a review's turn), send it to a window's watch, or follow what the coordinator drafts as it writes. One that moves to FollowUps lowers it; a new one raises it.",
+      "baseline": 6
     },
     "runtime-writer-reads": {
       "what": "Reads in packages/runtime/src/queries that run on the store's writer: a `run(…)` not given `onReaders(…)` at once (queries/kit.ts), in code and comments alike. A screen's read runs on the store's readers, off the thread that answers the person (docs/plans/refactor.md, 1.5); one on the writer says why on its line: the change feed and what Nudges counts, which have nothing new until a write commits, and what a command reads. A new read written on the writer raises it.",
@@ -87,6 +91,32 @@
     "fake-agent-reads": {
       "what": "Places the fake agent knows what to do by Althar's own words: a regex literal, or a string a text is searched for (includes, startsWith, endsWith, indexOf), in packages/provider-adapters/src/testing, holding two words or more in a row that the runtime's or the adapters' own sources say. A fake that reads a brief, a reminder or a tool's answer to know what turn it is breaks a test when the words change and nothing else does; a test says what the agent does instead, and the fake knows its role by the tools it is offered (docs/plans/refactor.md, 3.4). Rough: a string kept in a constant first, or a word alone (`Drafted`), isn't seen.",
       "baseline": 21
+    },
+    "structure-exempt-packages": {
+      "what": "Packages with src/ whose structure table (structure.js at the package's root, or the layers.js that says it: lint/tables.js) is missing or marked `exempt: true`, so neither althar/structure nor althar/file-names reads them: the packages not yet moved into folders by the reorganization (docs/decisions/foundations.md, \"How the code is laid out\"). Each package's pull request takes its `exempt` away. detail.packages names them.",
+      "baseline": 18,
+      "detail": {
+        "packages": [
+          "packages/access",
+          "packages/connectors",
+          "packages/contracts",
+          "packages/domain",
+          "packages/persistence-sqlite",
+          "packages/provider-adapters",
+          "packages/runtime",
+          "packages/skills",
+          "packages/testing",
+          "packages/transport-node",
+          "packages/ui",
+          "packages/worker-protocol",
+          "apps/cli",
+          "apps/desktop",
+          "apps/host",
+          "apps/report",
+          "apps/site",
+          "brand"
+        ]
+      }
     }
   },
   "tracked": {

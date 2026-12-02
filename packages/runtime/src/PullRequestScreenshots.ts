@@ -406,7 +406,7 @@ export class PullRequestScreenshots extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const rows = yield* sql<{ taskId: string }>`
             SELECT DISTINCT l.task_id FROM external_links l JOIN tasks k ON k.id = l.task_id
-            WHERE l.kind = 'change' AND k.state = 'open' AND json_extract(l.snapshot, '$.state') = 'open'
+            WHERE l.kind = 'change' AND k.state = 'open' AND l.state = 'open'
               AND (${projectId} IS NULL OR l.project_id = ${projectId})`
           return rows.map((row) => row.taskId)
         })

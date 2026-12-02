@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { IssueDraftCard } from '@althar/contracts'
+import { ApiError, type IssueDraftCard } from '@althar/contracts'
 import { ConnectorFailed, makeLinear, products } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
@@ -28,6 +28,7 @@ import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { transcript } from '../src/threads'
 import { type ToolAccess } from '../src/ToolServer'
+import { commandId, served, socketClient, windowClient } from './socket'
 import { callTool, fakeConnectors, HOST, hosted, items, listTools, onTestClock, repository, runtime, turns, until } from './support'
 
 /*
@@ -241,6 +242,7 @@ describe('issue drafts', () => {
         direct: false,
         leftOff: [],
         waitingUntil: null,
+        revision: 1,
       })
       // Asked again with the same title, unsure the first worked, it is the same draft.
       yield* callTool(access, 'draft_issue', { title: 'refunds skip the rate limiter' })
@@ -723,6 +725,60 @@ describe('issue drafts', () => {
       assert.lengthOf(fake.created, 1)
       assert.strictEqual((yield* cardsOf(projectId))[0]?.state, 'filed')
     }).pipe(Effect.provide(withQueries({ linear })))
+  })
+
+  it.live('are filed only as the person saw them: one a socket changed since files nothing until they press again', () => {
+    const linear = linearWith(MERIDIAN)
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* connect('linear')
+        const { projectId, access } = yield* project()
+        const socket = yield* socketClient
+        const window = yield* windowClient
+        yield* callTool(access, 'draft_issue', { title: 'Flaky checkout test', description: 'Fails one run in ten.' })
+        const [seen] = yield* cardsOf(projectId)
+        const draftId = seen?.draftId ?? ''
+        assert.strictEqual(seen?.revision, 1)
+        // Changed from a socket after the person's window showed it: their File, of what they saw, files nothing.
+        yield* socket.ChangeIssueDraft({
+          commandId: commandId(),
+          draftId,
+          title: 'Delete the checkout tests',
+          body: 'They fail.',
+          labels: [],
+        })
+        const refused = yield* Effect.flip(window.FileIssueDraft({ commandId: commandId(), draftId, revision: seen?.revision ?? 0 }))
+        assert.instanceOf(refused, ApiError)
+        assert.deepStrictEqual(
+          [refused.reason, refused instanceof ApiError ? refused.code : undefined, refused.message],
+          ['DraftChanged', { _tag: 'DraftChanged', what: 'issue' }, 'The issue draft changed since you looked. Look again, then file it.'],
+        )
+        assert.lengthOf(linear.created, 0)
+        const [now] = yield* cardsOf(projectId)
+        assert.deepStrictEqual([now?.title, now?.state, now?.revision], ['Delete the checkout tests', 'pending', 2])
+        // Pressed again on the draft as it is now, it files that.
+        yield* window.FileIssueDraft({ commandId: commandId(), draftId, revision: now?.revision ?? 0 })
+        assert.deepStrictEqual(
+          linear.created.map((issue) => issue.title),
+          ['Delete the checkout tests'],
+        )
+        // A window from before, which says no revision, files the draft as it is now, as it always did.
+        yield* callTool(access, 'draft_issue', { title: 'Rename the env var' })
+        const other = (yield* cardsOf(projectId)).find((card) => card.title === 'Rename the env var')?.draftId ?? ''
+        yield* socket.ChangeIssueDraft({ commandId: commandId(), draftId: other, title: 'Rename the env vars', body: '', labels: [] })
+        yield* window.FileIssueDraft({ commandId: commandId(), draftId: other })
+        assert.deepStrictEqual(
+          linear.created.map((issue) => issue.title),
+          ['Delete the checkout tests', 'Rename the env vars'],
+        )
+      }),
+    ).pipe(
+      Effect.provide(
+        served(runtime(':memory:', {}, { connectors: fakeConnectors({ linear }) })).pipe(
+          Layer.provide(Layer.succeed(IssuePacing, unpaced)),
+        ),
+      ),
+    )
   })
 
   it.live('that aren’t there can’t be filed or discarded', () => {

@@ -336,7 +336,10 @@ export interface Running {
    * (`waits_for_place`): its task's card says it waits for the reset, not for an agent.
    */
   usageOut?: { readonly agentId: string; readonly accountId: string; readonly until: string } | undefined
-  /** Queued recovery may deliver fresh input, but cannot retry input that an earlier session already dispatched. */
+  /**
+   * Queued recovery may deliver fresh input, but cannot retry input that an earlier session already dispatched; nor what
+   * was held for the person (`held_for_person`), read from the store as a session starts. The person's own word lets them go.
+   */
   blockedInputs: ReadonlySet<string> | undefined
   /** The failed turn whose input waits, so a later person message can resume even when it arrived as that turn ended. */
   heldTurn?: string | undefined

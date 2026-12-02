@@ -1,14 +1,13 @@
 import type { BoardSnapshot, ChangeSummary, HomeSnapshot, IssueSummary, ScreenshotsOnChange, WorkPlaces } from '@althar/contracts'
 import { Cause, Context, Deferred, Effect, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
-import { Database, type Ledger } from '@althar/persistence-sqlite'
+import { Database, type Ledger, taskOfChange } from '@althar/persistence-sqlite'
 
 import type { Limits } from '../Limits'
 import { whenGreenOf } from '../whenGreen'
 import { boardProjections } from '../boardProjections'
 import { there } from '../standsOn'
 import { Busy, type Line } from '../Busy'
-import { taskOfChange } from '../taskOf'
 import { openItem } from '../chatView'
 import type { ModelFacts } from '../ModelFacts'
 import type { PlanUsage } from '../PlanUsage'
@@ -208,9 +207,9 @@ export const queriesKit = Effect.gen(function* () {
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             while (feed.readTo < to) {
-              // A change of no project is of no task: its task isn't looked for, as a store's history is mostly such.
+              // Each change with its task, as the ledger wrote it, or worked out where the feed's history isn't filled yet.
               const rows = yield* sql<{ cursor: number; projectId: string | null; taskId: string | null }>`
-                SELECT c.cursor, c.project_id, CASE WHEN c.project_id IS NULL THEN NULL ELSE ${sql.unsafe(taskOfChange)} END AS task_id
+                SELECT c.cursor, c.project_id, ${sql.unsafe(taskOfChange)} AS task_id
                 FROM change_log c
                 WHERE c.cursor > ${feed.readTo} AND c.cursor <= ${to} AND c.aggregate_type <> 'card' ORDER BY c.cursor LIMIT ${CARD_CHANGES}`
               const moved = new Map<string, number>()
@@ -276,7 +275,7 @@ export const queriesKit = Effect.gen(function* () {
           -- The model the item's turn ran on, as its delivery recorded it; a session's own is what it is on now,
           -- so an earlier round would take the name of the model it moved to. Else the session's, as before.
           COALESCE(d.model, s.model) AS model,
-          u.state AS input_state, u.disposition, u.dictated, i.created_at,
+          u.state AS input_state, u.held_for_person AS input_held, u.disposition, u.dictated, i.created_at,
           EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries td ON td.id = di.delivery_id
             WHERE di.user_input_id = u.id AND td.state IN ('pending', 'delivered')) AS input_claimed,
           -- Queued, and the thread's last start since it was written failed, with no session since, live or not, and
@@ -312,6 +311,8 @@ export const queriesKit = Effect.gen(function* () {
             WHERE r.provider_session_id = i.provider_session_id AND r.tool_call_id = i.tool_call_id
             ORDER BY d.decided_at DESC, d.id DESC LIMIT 1) AS decided_by,
           q.state AS question_state, q.payload AS question_payload,
+          -- A draft's revision, as its row has it, whatever wrote it: what Post and File send, read here rather than from the card.
+          coalesce(idr.revision, rdr.revision) AS draft_revision,
           -- An agent's tool call that asks the person is the question it asks, which stands in its place.
           (x.tool_call_id IS NOT NULL) AS asks
         FROM thread_items i
@@ -319,6 +320,8 @@ export const queriesKit = Effect.gen(function* () {
           WHERE thread_id = ${threadId} AND kind = 'question') x
           ON i.kind = 'tool_call' AND x.provider_session_id = i.provider_session_id AND x.tool_call_id = i.tool_call_id
         LEFT JOIN attention_requests q ON i.kind = 'question' AND q.id = i.subject_id
+        LEFT JOIN issue_drafts idr ON i.kind = 'issue_draft' AND idr.id = i.subject_id
+        LEFT JOIN review_drafts rdr ON i.kind = 'review_draft' AND rdr.id = i.subject_id
         LEFT JOIN turn_deliveries d ON d.id = i.delivery_id
         LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
         LEFT JOIN user_inputs u ON u.id = i.user_input_id
@@ -417,7 +420,7 @@ export const queriesKit = Effect.gen(function* () {
                   JOIN external_links l ON l.url = oc.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
                   -- Its change below in the same repository, as Merge finds it: a branch of that name elsewhere isn't.
                   WHERE o.task_id = w.task_id AND o.binding_id = w.binding_id AND o.branch = w.toward AND o.id <> w.id
-                    AND json_extract(l.snapshot, '$.state') = 'open'
+                    AND l.state = 'open'
                   ORDER BY l.created_at DESC LIMIT 1) AS below
               FROM repository_changes c JOIN repository_bindings b ON b.id = c.binding_id
               LEFT JOIN workspaces w ON w.id = c.workspace_id

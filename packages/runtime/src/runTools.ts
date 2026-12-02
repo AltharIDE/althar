@@ -293,7 +293,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           if (ahead === 0) continue
           const [open] = yield* sql<{ n: number }>`
               SELECT count(*) AS n FROM repository_changes c JOIN external_links l ON l.kind = 'change' AND l.url = c.pull_request_url
-              WHERE c.workspace_id = ${worktree.id} AND json_extract(l.snapshot, '$.state') = 'open'`
+              WHERE c.workspace_id = ${worktree.id} AND l.state = 'open'`
           if ((open?.n ?? 0) > 0) continue
           const [before] = yield* sql<{ n: number }>`
               SELECT count(*) AS n FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'

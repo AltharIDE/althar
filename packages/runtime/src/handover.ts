@@ -100,7 +100,7 @@ const lastReport = (threadId: string) =>
     const sql = yield* SqlClient.SqlClient
     const [report] = yield* sql<{ content: string }>`
       SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'
-        AND json_extract(content, '$.step') IN ('implement', 'settle') ORDER BY sequence DESC LIMIT 1`
+        AND step IN ('implement', 'settle') ORDER BY sequence DESC LIMIT 1`
     return report === undefined ? '' : ((JSON.parse(report.content) as { summary?: string }).summary ?? '').trim()
   })
 
@@ -254,7 +254,7 @@ export const recentlyFinished = (projectId: string) =>
     const tasks = yield* sql<{ slug: string; title: string; state: string; settledAt: string; threadId: string; merged: string | null }>`
       SELECT k.slug, k.title, k.state, k.settled_at, t.id AS thread_id,
         (SELECT l.url FROM external_links l WHERE l.task_id = k.id AND l.kind = 'change'
-          AND json_extract(l.snapshot, '$.state') = 'merged' ORDER BY l.created_at DESC LIMIT 1) AS merged
+          AND l.state = 'merged' ORDER BY l.created_at DESC LIMIT 1) AS merged
       FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
       WHERE k.project_id = ${projectId} AND k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL
         AND NOT ${sql.unsafe(asideIn('k'))}

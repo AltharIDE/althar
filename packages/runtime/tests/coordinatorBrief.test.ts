@@ -7,6 +7,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Coordinator } from '../src/Coordinator'
 import { conversation, EARLIER_PERSON, EARLIER_REST, FINISHED_SHOWN, recentlyFinished } from '../src/handover'
 import { Projects } from '../src/Projects'
@@ -56,7 +57,7 @@ const settled = (projectId: string, title: string, state: 'done' | 'abandoned', 
         ref: 'meridian/api#7',
         key: '#7',
         url: merged,
-        snapshot: JSON.stringify({ state: 'merged', number: 7, url: merged }),
+        ...snapshotColumns({ state: 'merged', number: 7, url: merged }),
         createdAt: at,
         updatedAt: at,
       })}`

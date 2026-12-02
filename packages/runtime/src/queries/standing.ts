@@ -39,6 +39,7 @@ import { partsOfPlan, presetOfferOn, presetOfPlan, presetsIn } from '../presets'
 import { Sessions } from '../Sessions'
 import { teamLeadsOf } from '../teamLead'
 import { stopSaid, suspendedOf } from '../stopSaid'
+import { contentOf, type ItemContent } from '../itemContent'
 import { placeOf, type PlacesRead, ReadAt, SHOWN_BRANCH, type QueriesKit, type Store, WorktreeDetails } from './kit'
 
 /*
@@ -223,7 +224,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
    * report's evidence, and the files it named in what it said since its
    * latest run began (since it began, without one).
    */
-  const handedFor = (threadId: string, report: string | null, since: string | null) =>
+  const handedFor = (threadId: string, report: ItemContent<'step_result'> | undefined, since: string | null) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const said = yield* sql<{ content: string }>`
@@ -231,8 +232,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           AND created_at >= ${since ?? ''} AND json_array_length(json_extract(content, '$.files')) > 0
         ORDER BY sequence`
       return handedOf(
-        parse(report),
-        said.map((message) => parse(message.content)),
+        report,
+        said.flatMap((message) => contentOf('agent_message', message.content) ?? []),
       )
     })
 
@@ -434,7 +435,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       const madeInOpenTurn = madeIn?.madeInOpenTurn ?? 0
       const [latest] = yield* sql<{ content: string; sequence: number }>`
         SELECT content, sequence FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'step_result'
-          AND json_extract(content, '$.step') IN ('implement', 'settle') ORDER BY sequence DESC LIMIT 1`
+          AND step IN ('implement', 'settle') ORDER BY sequence DESC LIMIT 1`
+      const report = latest === undefined ? undefined : contentOf('step_result', latest.content)
       // A conflict round: its lead is at work on it, though between turns, or it is the person's now.
       const round = yield* (yield* Changes).conflictStanding(taskId)
       // A change in Althar's hands is under way while its checks run, and while its lead fixes them (ADR-040).
@@ -595,7 +597,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
               FROM (SELECT max(sequence) AS sequence FROM thread_items
                 WHERE thread_id = ${task.threadId} AND kind = 'user_message') u`
           : []
-      const reported = latest === undefined ? '' : text(parse(latest.content), 'summary').trim()
+      const reported = (report?.summary ?? '').trim()
       const askedSince = since?.askedAt != null && (latest === undefined || since.askedAt > latest.sequence)
       const answer =
         task.shelf !== 'scratch'
@@ -816,7 +818,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           field(parameters, 'workerId'),
         ),
         // What a plain task handed back, small on its card while it waits for the person.
-        handed: kind === 'plain' ? yield* handedFor(task.threadId, latest?.content ?? null, task.runAt) : null,
+        handed: kind === 'plain' ? yield* handedFor(task.threadId, report, task.runAt) : null,
         reviewing,
         // Once its plan has begun, when a change of its reviewer would take effect: the person's dialog reads it.
         ...(task.planState === 'accepted' && task.state === 'open' ? { reviewerChange: yield* reviewerChange(taskId) } : {}),
@@ -951,7 +953,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
                       : goes),
         ...(task.step === 'publish' && (task.shipAt === 'ready' || task.shipAt === 'merge') ? { shipAt: task.shipAt } : {}),
         followUp: (task.runState === 'running' && task.runPlan === null) || asked,
-        summary: latest === undefined ? null : text(parse(latest.content), 'summary') || null,
+        summary: report?.summary || null,
         lead: team?.current?.agentId ?? task.lead ?? (implement?.agentId || null),
         // Its session's model once one started; the plan's until then.
         leadModel:

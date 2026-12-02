@@ -7,6 +7,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { coordinatorNews, modelNamer } from '../src/coordinatorNews'
@@ -551,7 +552,7 @@ describe('changes to issues', () => {
           ref: 'meridian/api#12',
           key: '#12',
           url: 'https://github.com/meridian/api/pull/12',
-          snapshot: JSON.stringify({ title: 'Rate-limit refunds' }),
+          ...snapshotColumns({ title: 'Rate-limit refunds' }),
           createdAt: at,
           updatedAt: at,
         })}`

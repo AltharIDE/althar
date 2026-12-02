@@ -269,8 +269,16 @@ mod tests {
         assert!(live_in(directory.path(), &first, None));
         assert!(live_in(directory.path(), &second, None));
         drop(one);
-        // Its process let it go: not live, and its record is gone.
-        assert!(!live_in(directory.path(), &first, None));
+        // Its process let it go: not live, and its record is gone. A test beside this one that forks a command holds a copy
+        // of every open file until the child execs, the record's too, so the lock can outlive its drop by a moment.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while live_in(directory.path(), &first, None) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "still live after its reservation was dropped"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(!directory.path().join(RUNS).join(&first).exists());
         assert!(live_in(directory.path(), &second, None));
         // An older worker's run it holds the login for stays live, and that worker holding the login stops a start.

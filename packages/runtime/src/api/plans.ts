@@ -169,7 +169,7 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
             actorId,
           ),
         ),
-      FileIssueDraft: ({ draftId }) => api(Effect.asVoid(issueDrafts.file(draftId, actorId))),
+      FileIssueDraft: ({ draftId, revision }) => api(Effect.asVoid(issueDrafts.file(draftId, actorId, revision))),
       DiscardIssueDraft: ({ draftId }) => api(issueDrafts.discard(draftId, actorId)),
       ApplyIssueChanges: ({ changesId }) => api(Effect.asVoid(issueChanges.apply(changesId, actorId))),
       DiscardIssueChanges: ({ changesId }) => api(issueChanges.discard(changesId, actorId)),

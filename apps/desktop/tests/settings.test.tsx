@@ -1148,11 +1148,12 @@ describe('the Settings tab', () => {
     expect(screen.queryByRole('button', { name: 'Clean up' })).toBeNull()
   })
 
-  it('on another computer’s home, leaves trusting outside code and removing folders to the person', async () => {
+  it('on another computer’s home, leaves trusting outside code, reviews posting themselves and removing folders to the person', async () => {
     const studio = onLinuxHome('studio')
     const { client } = fakeClient({ connection: studio.connection })
     withServices(<Settings at="pull-requests" />, client, fakeHost({ homes: studio.homes }))
-    expect(await screen.findByRole('switch', { name: /Post reviews of my team/ })).toBeTruthy()
+    expect(await screen.findByRole('switch', { name: /Althar as co-author/ })).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: /Post reviews of my team/ })).toBeNull()
     expect(screen.queryByText('When I say Run it on code from outside the team')).toBeNull()
     // About is this Mac's, under its heading; its storage is measured by this Mac's own runtime, which this window doesn't reach.
     const here = within(screen.getByRole('navigation', { name: 'Settings' })).getByRole('list', { name: 'This Mac' })

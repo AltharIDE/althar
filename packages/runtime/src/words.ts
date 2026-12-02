@@ -745,6 +745,7 @@ export const expected = new Set([
   'ReviewDraftIncomplete',
   'ReviewRefused',
   'ChangedSinceSeen',
+  'DraftChanged',
   'CantMerge',
   'NoChangeToOpen',
   'TaskRefused',

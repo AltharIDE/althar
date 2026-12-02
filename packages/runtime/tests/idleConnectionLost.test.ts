@@ -75,7 +75,7 @@ describe('a connection lost after a clean turn', () => {
       yield* sessions.start({ threadId: created.threadId, agentId: 'claude-code' })
       yield* until(turns(created.threadId), (all) => all[0]?.state === 'failed')
       assert.isTrue((yield* (yield* Queries).thread(created.threadId)).retryable)
-      assert.isTrue(yield* sessions.tryAgain(created.threadId))
+      assert.isTrue(yield* sessions.tryAgain(created.threadId, true))
       const all = yield* until(turns(created.threadId), (all) => all[1]?.state === 'failed')
       assert.include(all[1]?.prompt ?? '', 'Retry checkout')
       assert.strictEqual(all[1]?.errorClass, 'auth_required')
@@ -96,7 +96,7 @@ describe('a connection lost after a clean turn', () => {
         quiet: true,
       })
       yield* until(turns(one.threadId), (all) => all[1]?.state === 'failed')
-      assert.isTrue(yield* sessions.tryAgain(one.threadId))
+      assert.isTrue(yield* sessions.tryAgain(one.threadId, true))
       const all = yield* until(turns(one.threadId), (all) => all[2]?.state === 'failed')
       assert.strictEqual(all[2]?.prompt, scenarios.auth)
     }).pipe(Effect.provide(layer))
@@ -132,7 +132,7 @@ describe('a connection lost after a clean turn', () => {
         title: 'The connection to Claude was lost.',
       })
       const before = yield* (yield* Queries).thread(one.threadId)
-      assert.isTrue(yield* (yield* Sessions).tryAgain(one.threadId))
+      assert.isTrue(yield* (yield* Sessions).tryAgain(one.threadId, true))
       assert.isTrue(before.retryable)
       yield* until(turns(one.threadId), (all) => all[1]?.state === 'completed')
       const after = yield* (yield* Queries).thread(one.threadId)
@@ -151,12 +151,18 @@ describe('a connection lost after a clean turn', () => {
       controls[0]!.close()
       yield* until(sessionState(one.sessionId), ([row]) => row?.state === 'lost')
       assert.strictEqual((yield* turns(one.threadId))[1]?.state, 'failed')
-      const before = yield* (yield* Queries).thread(one.threadId)
-      assert.isTrue(before.retryable)
+      // A lead that went on its own mid-turn, on what the person said, is carried on by Althar as its session ends
+      // (lostLead.ts), on a fiber of its own: reading Try again's offer here raced that, as the fresh session's start takes it
+      // away. What this means to read is the retry itself, in a fresh session, and the line that says it started again.
       held.open(scenarios.slow)
-      assert.isTrue(yield* (yield* Sessions).tryAgain(one.threadId))
       const retried = yield* until(turns(one.threadId), (all) => all[2]?.state === 'completed')
       assert.include(retried[2]?.prompt ?? '', scenarios.slow)
+      assert.notStrictEqual(retried[2]?.providerSessionId, one.sessionId)
+      assert.isTrue(
+        (yield* items(one.threadId)).some(
+          (item) => item.kind === 'notice' && item.content.title === 'Started again after its agent stopped on its own.',
+        ),
+      )
     }).pipe(Effect.provide(layer))
   })
 })

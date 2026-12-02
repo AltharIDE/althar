@@ -310,25 +310,54 @@ Its first slices start beside Phase 1.
   what it gave again, and warns of each it couldn't read; and three loops
   that woke for every event on Live, each message's every streamed growth
   among them, are gone: Live's listeners went from 10 to 7, a count that
-  only falls. Left: what
-  follows the person's words, a turn's start, the connection and a fresh
-  reading of an account's plan, which only Runs still takes from Live, so
-  its `among` stays (the person's words close a waiting lead's card and
-  release its wait on something outside, which the turn they start does
-  again); Busy's end of a session that waited for a place, in memory
-  (`turns`) and on its thread (`waits_for_place`), which rides on Live with
-  its wake; the card in the coordinator's thread for a draft whose plan
-  never came, posted at its turn's end from what `Coordinator.drafts`
-  follows on Live in memory, which a restart loses, though a board reads
-  such a draft as the person's on its face; a call closed other than one set
-  aside and answered, which owes nothing; what ends as the runtime closes, once its modules have stopped
-  listening, which is done with nothing given, as a restart carries it on
-  itself; a turn a stop cut short, which owes nothing, so Changes' hold and
-  push at launch (`holdAfterRestart`, `pushNow`) stay; Stalls, Busy's wake,
-  Overlaps and the wait on a review's turn, which read Live as what happens
-  now, and stay; and a `run` loop that takes from a queue yields between its
-  rounds, where `settle` can find it idle with work still queued, which
-  FollowUps forks by name to avoid and other loops may share.
+  only falls.
+  Its third slice: what only Runs still took from Live. The person's words
+  are owed in the transaction that accepts them (`Sessions.send`), by their
+  input, and the start of a turn that carries them in the one that records
+  its prompt sent (`sessionTurns.ts`), by its turn, in one step with what
+  it gives that nothing interrupts, only while the turn still runs; one
+  over or stopped by then is done with nothing given (`forgo`). Their word
+  is only what they sent from a window or a paired device (`personsWord`):
+  a socket's message, shown in the thread, answers nothing, as it did
+  before. Each is an end of its own kind, given to Runs with turns' and
+  sessions' ends, one at a time in the order they came: the words close a
+  waiting lead's card, answering the calls open as they were sent, and
+  release its wait on something outside; the turn carries its step on.
+  After a restart the words do the same, which is safe twice, and a turn
+  they started that Althar's stop cut short before its step went on has
+  that step carried on as a restart carries on one at work, once it has a
+  place: only where its session ended as the runtime closed, or was found
+  live after a crash, never where the person stopped it. The connection, a fresh reading of an account's plan and an agent
+  trying its service again mid-turn are what happens now: none is in the
+  record, and what waits for them is looked at again as Althar starts, so
+  nothing is owed; Runs hears them in its stall watch's loop, its one on
+  Live. So Runs' `among` went, and with it FollowUps' places among what a
+  module hears, which no module needs now: each reaction goes in the order
+  given. Live's listeners went from 7 to 6. Busy's end of a session that
+  waited for a place is a reaction too (`Busy.sessionEnded`): a restart
+  that came before it was done started again the agent the person had
+  stopped, `restored` reading the wait left on its thread as one Althar's
+  stop cut short. Now, given again, it lets that wait go where no session
+  came on the thread since; `restored` leaves a thread whose session's end
+  is still owed, read once a look through the index of what is claimed;
+  and an end as the runtime closes owes nothing, as a restart carries it
+  on itself. The coordinator's card for a draft whose
+  plan never came was posted with the draft already, outside its
+  transaction: it is posted in the transaction that makes the draft now
+  (`card`), once however often its command is given, so a restart has it
+  whatever became of its turn's end, which only reads it again. And a `run`
+  loop takes from its queue through the registry (`loop.take`), which marks
+  what it took in the step that takes it: `settle` never finds a loop idle
+  with work waiting in its queue, or taken and not yet in its round. The
+  seven loops that took from a queue do; FollowUps still forks each end by name,
+  as its order, not to avoid the gap. Left: a call closed other than one
+  set aside and answered, which owes nothing; a turn a stop cut short,
+  which owes nothing, so Changes' hold and push at launch
+  (`holdAfterRestart`, `pushNow`) stay; Stalls, with what Runs looks at
+  now, Busy's wake, Overlaps, the coordinator's live drafts and the wait on
+  a review's turn, which read Live as what happens now, and stay; and a
+  loop woken by the record growing (the ledger's `listen`) or by a stream,
+  whose wake `settle` doesn't see until its round begins.
 - **2.3 One writer per aggregate (L).** One helper, extracted from the guarded
   transitions already in Plans, Reviews, IssueDrafts and IssueChanges and the
   worker ledger's fenced compare-and-set. Each aggregate's module alone writes
@@ -482,21 +511,48 @@ Its first slices start beside Phase 1.
   (`declined`), so no task was found by the files its lead edited, its test
   writing the window's shape: it reads the kind the recorder keeps, and a
   refusal from the call's last answer (`searchRows.ts`).
-  Left: the change feed carrying the task and thread of each change, which
-  its read and the card watcher work out by SQL for every change
-  (`taskOf.ts`, `queries/feed.ts`): the feed is never trimmed, so filling
-  columns for its history is the watcher's whole read at a launch, which a
-  migration would make the window wait for; it wants columns `Ledger` writes
-  from here on, and the history filled in batches in the background, the reads
-  falling back where a row isn't yet. External links' `snapshot.state`, read
-  27 times, the busiest field still in JSON, written in nine places that want
-  one writer first; a step result's `step` (14); the record's and the work
-  items' payloads (`sha`, `why`, `id`); the nested parts the item schemas
+  Landed, its second slice, in one migration (0112): each change in the feed
+  keeps the task and thread it is of beside it, in `change_log_of`, which the
+  ledger writes as it adds the change, worked out from the rows it names by
+  the mapping the runtime had (`TASK_OF`, now the store's `changeOf.ts`, with
+  the feed's threads beside it as `THREAD_OF`, both typed over every kind the
+  feed names). Not a column on `change_log`: SQLite reads every row of a STRICT
+  table with checks as a column is added, 2.2 s a column on a feed of two
+  million changes, and the feed is never trimmed. So nothing at a launch reads
+  the feed's history: 0112 says where the ledger began (`change_log_history`),
+  a loop started by name (`Feed.history`) fills the changes before it a batch
+  of 500 at a time, newest first, so each holds the writer a few milliseconds
+  (2,000 took 13 to 25 ms on a loaded computer; about 8 s of the writer's time
+  in all for two million changes, over some minutes), and the card watcher and
+  the feed's read work out a change with nothing kept yet as they did
+  (`taskOfChange`, `threadOfChange`); adding a change costs SQLite about 8 µs
+  more.
+  An external link's snapshot has one writer, `linkSnapshots.ts`
+  (`keepSnapshot`, `snapshotColumns`), each write naming whose it is, a merged
+  pull request kept as anything else said in the log with it, and a measure
+  holds it at one (`runtime-link-snapshot-writers`); its state is a column it
+  keeps beside the snapshot, filled by 0112 (1.1 s on 200,000 links) and read
+  by the 28 queries that read it in JSON. A step result's step is the item's
+  own column, filled by 0112 (1.6 s on 400,000 items, 1.2 s of it SQLite
+  checking each as the column is added), written by `addItem` and
+  `updateItem` (`stepOf`) and read by the 14 queries that read it in JSON. Each
+  is indexed for what finds rows by it, the finder's marks set aside while
+  0112 fills them, and the JSON keeps both for a release. The transcript in
+  `threads.ts`, a task's latest report in `queries/standing.ts` and the fast
+  lane's line of a model move read their items with `contentOf`: a field of
+  another shape reads as absent, a card that isn't whole as far as it goes,
+  and a row that isn't an object reads as empty rather than failing the
+  transcript. `json_extract` in the runtime went from 362 to 320. Tests start
+  from a store the release before made (`schema.test.ts`, `storeBefore.test.ts`,
+  whose feed reads the same before and after its history is filled), and
+  write links as the store keeps them (`snapshotColumns`).
+  Left: the record's and the work items' payloads (`sha`, `why`, `id`) and the
+  other fields still read in JSON (320); the nested parts the item schemas
   leave `Unknown` (evidence, findings, a pull request's summary, line
-  comments), each read by its own reader; what still parses an item by hand
-  (the transcript in `threads.ts`, `queries/standing.ts`, `fastLane.ts`'s read
-  of a model move that may not be whole); and dropping the JSON's copies of
-  the keys a release on.
+  comments, a question's fields), each read by its own reader, the
+  transcript's included; a question's answers, read by hand from its call's
+  payload; the finder's view of a link, which still reads its state in JSON;
+  and dropping the JSON's copies of the keys a release on.
 
 For every item: a reconcile pass for rows already in states the lifecycle
 forbids, tests that start from a store the last release made, and migrations
@@ -842,12 +898,12 @@ work in flight follows, rather than a refactor under it.
 | Share of commits touching the contract | 27% | by hand |
 | Edits to add one RPC | 7, five of them mechanical | by hand |
 | Runtime modules on a value import cycle | 45 (cycles of 28, 8, 6 and 3) | `measures.json`, and lint |
-| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice | `measures.json` |
+| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice, 320 after its second | `measures.json` |
 | Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2; agents' 64 on 1 Dec, 1 after 3.3 | `measures.json`, and lint for both |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
-| Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
-| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
+| Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice, 6 after its third | `measures.json` |
+| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second; 12 of an external link's snapshot, 1 after 2.4's second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
@@ -923,12 +979,14 @@ work in flight follows, rather than a refactor under it.
   and the command line say in their own words, and a released client reads the
   same sentence as before. Left from it: the other errors' codes, the window's
   switches on `reason`, and the phone.
-- **2.4** has its first slice (above): a schema per kind of thread item,
-  which every write goes through and every read of an item for a screen
-  decodes with, and a card's record and a question's thread and session in
-  columns. Left from it: the change feed's task and thread, external links'
-  state and the other fields still read in JSON, and the nested parts and
-  readers by hand the schemas don't reach yet.
+- **2.4** has its second slice (above): a schema per kind of thread item,
+  which every write goes through and every read of an item decodes with, the
+  transcript and a task's card too; a card's record, a question's thread and
+  session, a link's state and a step result's step in columns; and the feed's
+  task and thread kept beside each change, its history filled in the
+  background. Left from it: the payloads and other fields still read in JSON,
+  the nested parts the schemas leave `Unknown`, and dropping the JSON's copies
+  a release on.
 - **2.3** has its third slice (above): each edge a lifecycle forbade is
   decided, the doc following the code for the real flows and the one race
   that could happen fixed, and what a lifecycle forbids fails the test that
@@ -936,7 +994,16 @@ work in flight follows, rather than a refactor under it.
   Left from it: Plans, Reviews, IssueDrafts and the worker ledger onto
   `move`, the fact in the same statement, where each row is made, and the
   end-to-end runs, which don't refuse yet.
+- **2.2** has its third slice (above): nothing of what follows a change is
+  heard on Live any more, the person's words and the turn they start owed
+  as they are recorded; Busy's end of a waiting session and the
+  coordinator's draft cards hold across a restart; and `settle` sees work
+  queued for a loop. Left from it: the loops woken by the record growing or
+  a stream, whose wake `settle` doesn't see, and what reads Live as what
+  happens now, which stays.
 - **Next:** the rest of 1.5, of 2.2, of 2.3, and 2.4. 1.8 has landed, 1.5's
   first slice, 2.3's tasks, runs and attention requests and its edges, and
-  2.2's second slice: a session's end and a call set aside on FollowUps, the
-  coordinator's drafts kept, and done work swept (above).
+  2.2's second and third slices: a session's end, a call set aside, the
+  person's words and the turn they start on FollowUps, done work swept, and
+  queued work settled; and 2.4's second: the feed's task and thread, a
+  link's state and a step's in columns (above).

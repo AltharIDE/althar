@@ -25,11 +25,13 @@ const rule = async (file: string, name: string) =>
 const layers = await rule('layers.js', 'layers')
 const exportedWhereMade = await rule('exports.js', 'exportedWhereMade')
 
+/** An entry of the table: a path, or a folder's with the cap lint/structure.js holds it to. */
+type Entry = string | { readonly path: string; readonly cap: number; readonly why: string }
 interface Table {
   readonly layers: ReadonlyArray<{
     readonly name: string
-    readonly modules?: ReadonlyArray<string>
-    readonly areas?: Readonly<Record<string, ReadonlyArray<string>>>
+    readonly modules?: ReadonlyArray<Entry>
+    readonly areas?: Readonly<Record<string, ReadonlyArray<Entry>>>
   }>
 }
 const { layers: table } = (await import(new URL('../layers.js', import.meta.url).href)) as { layers: Table }
@@ -53,7 +55,9 @@ const check = (name: string, checked: Rule, { valid, invalid }: Cases) =>
   })
 
 describe('the layer table', () => {
-  const entries = table.layers.flatMap((layer) => [...(layer.modules ?? []), ...Object.values(layer.areas ?? {}).flat()])
+  const entries = table.layers
+    .flatMap((layer) => [...(layer.modules ?? []), ...Object.values(layer.areas ?? {}).flat()])
+    .map((entry) => (typeof entry === 'string' ? entry : entry.path))
   const modules = globSync('**/*.ts', { cwd: join(import.meta.dirname, '../src') }).map((path) => path.replaceAll('\\', '/'))
   const placeOf = placesOf(table)
 

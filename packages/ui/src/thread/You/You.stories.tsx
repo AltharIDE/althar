@@ -141,6 +141,16 @@ export const NotSent: Story = {
     await expect(args.onSendAgain).toHaveBeenCalledOnce()
   },
 }
+/** Its turn failed with the lead's service out of reach, and it waits for you: Try again sends it, as nothing else does. */
+export const Held: Story = {
+  args: { delivery: Delivery.Held, at: undefined, children: 'Push the fix to main.', onSendAgain: fn() },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByText('Waiting for you')).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }))
+    await expect(args.onSendAgain).toHaveBeenCalledOnce()
+  },
+}
 /** With no shell to open images in, and nothing to open files: every chip is still. */
 export const NothingOpens: Story = {
   decorators: [(Story) => <ThreadShellProvider value={{}}>{Story()}</ThreadShellProvider>],
@@ -200,6 +210,7 @@ export const AllStates: Story = {
         { state: 'queued', node: <You {...args} delivery={Delivery.Queued} at={undefined} /> },
         { state: 'interrupting', node: <You {...args} delivery={Delivery.Interrupting} at={undefined} /> },
         { state: 'not sent', node: <You {...args} delivery={Delivery.NotSent} at={undefined} onSendAgain={fn()} /> },
+        { state: 'waiting for you', node: <You {...args} delivery={Delivery.Held} at={undefined} onSendAgain={fn()} /> },
         { state: 'attachments', node: <You {...args} {...WithAttachments.args} /> },
         { state: 'images', node: <You {...args} {...WithImages.args} /> },
         { state: 'images only', node: <You {...args} {...ImagesOnly.args} /> },

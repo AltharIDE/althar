@@ -778,10 +778,11 @@ describe('the calls a socket may make', () => {
     for (const tag of ['Send', 'SetThreadGoal']) assert.include(SOCKET_CALLS, tag)
     // Where a plan runs is chosen and started from any window, a remote home's too.
     for (const tag of ['StartPlan', 'PlacePlan']) assert.include(SOCKET_CALLS, tag)
-    // The home's own settings change from its window; a project's rules stay with the project's own settings.
-    for (const tag of ['SetAgentsAtOnce', 'SetPlansAndReviews', 'SetPostTeamReviews', 'ListPresets', 'SetFolderWait', 'GetTaskFolders'])
+    // The home's own settings change from its window; a project's rules stay with the project's own settings, and letting
+    // reviews post themselves, with no press of the person's, stays theirs.
+    for (const tag of ['SetAgentsAtOnce', 'SetPlansAndReviews', 'ListPresets', 'SetFolderWait', 'GetTaskFolders'])
       assert.include(SOCKET_CALLS, tag)
-    for (const tag of ['SetProjectRules', 'SetRunOutside', 'CleanUpFolders', 'RemoveTaskFolder', 'RemovePreset'])
+    for (const tag of ['SetProjectRules', 'SetRunOutside', 'SetPostTeamReviews', 'CleanUpFolders', 'RemoveTaskFolder', 'RemovePreset'])
       assert.notInclude(SOCKET_CALLS, tag)
     // Its MCP servers and skills show and change there too; a server's sign-in opens a browser where it runs, so stays.
     for (const tag of ['GetAgentTools', 'ListSkills', 'AddServer', 'ApproveSkill']) assert.include(SOCKET_CALLS, tag)

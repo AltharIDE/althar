@@ -28,7 +28,7 @@ import { offScratch, postCard, touchCard } from './cards'
 import { Agents, RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { envelope } from './envelope'
-import { NotFound } from './errors'
+import { DraftChanged, NotFound } from './errors'
 import { makeKeyedLock } from './keyedLock'
 import { commitOf, fetchedRefs, gitOutcome } from './git'
 import { gitSummary } from './gitSaid'
@@ -47,6 +47,7 @@ import {
   signed,
   standing,
 } from './pullRequestWords'
+import { snapshotColumns } from './linkSnapshots'
 import { change, fact, refusedOr, timestamp } from './records'
 import { automationOf, linkTask } from './automated'
 import { copyReviewed, type ReviewOf, reviewOf, type Reviewed, SAID_SHOWN } from './reviewing'
@@ -159,6 +160,8 @@ interface Row {
   readonly error: string | null
   readonly reviewUrl: string | null
   readonly decidedAt: string | null
+  /** Which revision of it this is: each change, the person's, a socket's, its lead's or Althar's, makes the next. */
+  readonly revision: number
   /** The automation whose run drafted it, its name now, and whether its reviews post themselves; null where none did. */
   readonly automationId: string | null
   readonly automationName: string | null
@@ -189,6 +192,7 @@ const cardOf = (row: Row, fork: boolean): ReviewDraftCard => ({
     row.automationId === null || row.automationName === null
       ? null
       : { id: row.automationId, name: row.automationName, postsReviews: row.postsReviews === 1 },
+  revision: row.revision,
 })
 
 /** What the host calls each verdict a review posts with. */
@@ -475,8 +479,11 @@ export class Reviews extends Context.Service<
       },
       actorId: ActorId,
     ): Effect.Effect<void, unknown>
-    /** Posts a draft, because the person said to; one that failed, again. The card says how it went. */
-    post(draftId: string, actorId: ActorId): Effect.Effect<ReviewDraftCard, unknown>
+    /**
+     * Posts a draft, because the person said to; one that failed, again. The card says how it went. `seen`, the revision
+     * the person's window showed: `DraftChanged` where it changed since, and nothing is posted.
+     */
+    post(draftId: string, actorId: ActorId, seen?: number): Effect.Effect<ReviewDraftCard, unknown>
     /** Discards a draft: nothing is posted. */
     discard(draftId: string, actorId: ActorId): Effect.Effect<void, unknown>
     /**
@@ -788,7 +795,7 @@ export class Reviews extends Context.Service<
                   ref: `${place.path.join('/')}${host.words.prefix}${pull.number}`,
                   key: `${host.words.short} ${host.words.prefix}${pull.number}`,
                   url: pull.url,
-                  snapshot: JSON.stringify(reviewed),
+                  ...snapshotColumns(reviewed),
                   createdAt: at,
                   updatedAt: at,
                 })}`
@@ -910,7 +917,7 @@ export class Reviews extends Context.Service<
           const [row] = yield* sql<Row>`
             SELECT r.id, r.project_id, r.task_id, r.thread_id, r.connection_id, r.product, r.repository, r.number, r.url, r.title, r.author,
               r.outside, r.head_commit, r.drafter, r.account, r.suggested, r.verdict, r.summary, r.comments, r.state, r.error, r.review_url,
-              r.decided_at, a.id AS automation_id, d.name AS automation_name, a.posts_reviews
+              r.decided_at, r.revision, a.id AS automation_id, d.name AS automation_name, a.posts_reviews
             FROM review_drafts r
             LEFT JOIN automation_occurrences o ON o.task_id = r.task_id
             LEFT JOIN automations a ON a.id = o.automation_id
@@ -1291,19 +1298,26 @@ export class Reviews extends Context.Service<
         return `The connection to ${service} is gone. Connect it again, then try again.`
       }
 
-      const post: Reviews['Service']['post'] = (draftId, actorId) =>
+      const post: Reviews['Service']['post'] = (draftId, actorId, seen) =>
         provide(
           Effect.gen(function* () {
             const before = yield* load(draftId)
             if (open(before) && before.verdict === null) return yield* new ReviewDraftIncomplete({ draftId, missing: 'verdict' })
+            // Only as the person saw it, checked as it is marked: a change since, a socket's or its lead's, posts nothing.
+            const asSeen = (row: Row) => seen === undefined || row.revision === seen
             const marked = yield* transition(
               draftId,
-              (row) => open(row) && row.verdict !== null,
+              (row) => open(row) && row.verdict !== null && asSeen(row),
               () => ({ state: 'posting', error: null }),
               'review_draft.posting',
               actorId,
             )
-            if (!marked.changed) return marked.row.state === 'posting' ? yield* cardFor(marked.row) : yield* closed(marked.row)
+            if (!marked.changed)
+              return marked.row.state === 'posting'
+                ? yield* cardFor(marked.row)
+                : open(marked.row) && !asSeen(marked.row)
+                  ? yield* new DraftChanged({ draftId, what: 'review' })
+                  : yield* closed(marked.row)
             const row = marked.row
             const verdict = row.verdict ?? row.suggested
             const kept = Schema.decodeUnknownSync(Comments)(row.comments).filter((comment) => comment.kept)
@@ -1785,7 +1799,7 @@ export class Reviews extends Context.Service<
                   ref: `${place.path.join('/')}${host.words.prefix}${pull.number}`,
                   key: `${host.words.short} ${host.words.prefix}${pull.number}`,
                   url: pull.url,
-                  snapshot: JSON.stringify(reviewed),
+                  ...snapshotColumns(reviewed),
                   createdAt: at,
                   updatedAt: at,
                 })}`

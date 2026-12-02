@@ -9,6 +9,7 @@ import { isoAfter } from '@althar/testing'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { FastLane, FastLaneRefused } from '../src/fastLane'
 import { Ids, newId } from '@althar/domain'
 import { Instance } from '../src/Instance'
@@ -192,7 +193,7 @@ describe('a small change', () => {
           ref: 'PR #641',
           key: '641',
           url,
-          snapshot: JSON.stringify(snapshot),
+          ...snapshotColumns(snapshot),
           listening: 0,
           createdAt: at,
           updatedAt: at,
@@ -551,7 +552,7 @@ describe('the fast lane at its edges', () => {
               ref: 'PR #641',
               key: '641',
               url,
-              snapshot: JSON.stringify({ state }),
+              ...snapshotColumns({ state }),
               listening: 0,
               createdAt: when,
               updatedAt: when,
@@ -564,8 +565,8 @@ describe('the fast lane at its edges', () => {
         SELECT count(*) AS n FROM external_links WHERE kind = 'review' AND url = ${url}`
       assert.strictEqual(made?.n, 1)
       // As the host keeps it, for the card to read.
-      const kept = (state: string) => JSON.stringify({ state, number: 641, url, title: 'Reviewed' })
-      yield* sql`UPDATE external_links SET snapshot = ${kept('open')} WHERE kind = 'change' AND url = ${url}`
+      const kept = (state: string) => snapshotColumns({ state, number: 641, url, title: 'Reviewed' })
+      yield* sql`UPDATE external_links SET ${sql.update(kept('open'))} WHERE kind = 'change' AND url = ${url}`
 
       // Its card reads the full task's review: reading, then what its draft says, kept once the change merges.
       const cardOf = Effect.gen(function* () {
@@ -584,7 +585,7 @@ describe('the fast lane at its edges', () => {
       assert.deepInclude((yield* cardOf).reviewBefore, { state: 'found', findings: 2 })
       yield* drafted('approved', 0, 901)
       assert.deepInclude((yield* cardOf).reviewBefore, { state: 'clear', findings: 0 })
-      yield* sql`UPDATE external_links SET snapshot = ${kept('merged')} WHERE kind = 'change' AND url = ${url}`
+      yield* sql`UPDATE external_links SET ${sql.update(kept('merged'))} WHERE kind = 'change' AND url = ${url}`
       const merged = yield* cardOf
       assert.strictEqual(merged.fullTask?.taskId, reviewed.taskId)
       assert.deepInclude(merged.reviewBefore, { state: 'clear' })
@@ -592,7 +593,7 @@ describe('the fast lane at its edges', () => {
       // With no review already made, the host's sign-in refusal reaches the person before and after the merge.
       yield* sql`DELETE FROM external_links WHERE kind = 'review' AND url = ${url}`
       for (const state of ['open', 'merged']) {
-        yield* sql`UPDATE external_links SET snapshot = ${kept(state)} WHERE kind = 'change' AND url = ${url}`
+        yield* sql`UPDATE external_links SET ${sql.update(kept(state))} WHERE kind = 'change' AND url = ${url}`
         const refusal = yield* Effect.flip(fastLane.makeFullTask(reviewed.taskId))
         assert.instanceOf(refusal, FastLaneRefused)
         assert.include(reasonOf(refusal), 'isn’t connected')
@@ -645,7 +646,7 @@ describe('the fast lane at its edges', () => {
               ref: 'PR #641',
               key: '641',
               url,
-              snapshot: JSON.stringify({ state: 'merged' }),
+              ...snapshotColumns({ state: 'merged' }),
               listening: 0,
               createdAt: when,
               updatedAt: when,
@@ -677,7 +678,7 @@ describe('the fast lane at its edges', () => {
           ref: 'PR #2',
           key: '2',
           url,
-          snapshot: JSON.stringify({ state: 'open' }),
+          ...snapshotColumns({ state: 'open' }),
           listening: 0,
           createdAt: when,
           updatedAt: when,

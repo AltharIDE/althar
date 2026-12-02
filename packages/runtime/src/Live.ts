@@ -52,11 +52,22 @@ export type LiveEvent =
   /**
    * The person's own message to a thread was accepted (from the window or a paired device), whichever way it is delivered:
    * into a turn running, queued behind one, kept for a place among the agents at work, or as the turn that starts its lead
-   * again. It is the person's word at the moment they send it, not when a turn picks it up.
+   * again. It is the person's word at the moment they send it, not when a turn picks it up. What follows from it is owed
+   * with the words (FollowUps.ts), by their input.
    */
-  | { readonly _tag: 'PersonSaid'; readonly threadId: string }
-  /** A turn began; `byPerson` when it carries something the person said, not only what Althar wrote. */
-  | { readonly _tag: 'TurnStarted'; readonly threadId: string; readonly turnId: string; readonly byPerson?: boolean }
+  | { readonly _tag: 'PersonSaid'; readonly threadId: string; readonly inputId: string }
+  /**
+   * A turn began; `byPerson` when it carries something shown in the thread, not only what Althar wrote, which the stall
+   * watch starts its budget again for; `personsWord` when it carries words the person sent from a window or a paired
+   * device, their word, which answers what waits on them. A socket's message is shown, and is none of their word.
+   */
+  | {
+      readonly _tag: 'TurnStarted'
+      readonly threadId: string
+      readonly turnId: string
+      readonly byPerson?: boolean
+      readonly personsWord?: boolean
+    }
   | {
       readonly _tag: 'TurnEnded'
       readonly compacting?: true

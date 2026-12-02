@@ -230,15 +230,17 @@ describe('the authenticated private API', () => {
       assert.strictEqual((yield* authenticateApiClient(port, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })).role, 'socket')
       const api = yield* client(port)
       const calls = (yield* api.GetConnectionInfo({})).calls ?? []
-      for (const tag of ['SetAgentsAtOnce', 'SetPostTeamReviews', 'GetTaskFolders']) assert.include(calls, tag)
+      for (const tag of ['SetAgentsAtOnce', 'GetTaskFolders']) assert.include(calls, tag)
       yield* api.SetAgentsAtOnce({ commandId: commandId(), count: 3 })
-      yield* api.SetPostTeamReviews({ commandId: commandId(), on: true })
-      const settings = yield* api.GetSettings({})
-      assert.strictEqual(settings.agentsAtOnce.count, 3)
-      assert.isTrue(settings.postTeamReviews)
-      yield* api.GetTaskFolders({})
       const refused = (effect: Effect.Effect<unknown, unknown>) =>
         Effect.map(Effect.flip(effect), (error) => (error as { readonly reason?: string }).reason)
+      // Letting team reviews post themselves, with no press of the person's, is their word.
+      assert.strictEqual(yield* refused(api.SetPostTeamReviews({ commandId: commandId(), on: true })), 'PersonRequired')
+      assert.notInclude(calls, 'SetPostTeamReviews')
+      const settings = yield* api.GetSettings({})
+      assert.strictEqual(settings.agentsAtOnce.count, 3)
+      assert.isFalse(settings.postTeamReviews)
+      yield* api.GetTaskFolders({})
       assert.strictEqual(
         yield* refused(api.SetProjectRules({ commandId: commandId(), projectId: 'proj_x', allowEverything: true })),
         'PersonRequired',

@@ -69,7 +69,7 @@ export const indexTask = Effect.fn('Search.indexTask')(function* (taskId: string
   const reports = yield* sql<{ summary: string | null; built: string | null; at: string }>`
     SELECT json_extract(i.content, '$.summary') AS summary, json_extract(i.content, '$.built') AS built, i.created_at AS at
     FROM thread_items i JOIN threads t ON t.id = i.thread_id
-    WHERE t.task_id = ${taskId} AND i.undone_at IS NULL AND i.kind = 'step_result' AND json_extract(i.content, '$.step') IN ('implement', 'settle')
+    WHERE t.task_id = ${taskId} AND i.undone_at IS NULL AND i.kind = 'step_result' AND i.step IN ('implement', 'settle')
     ORDER BY i.created_at, i.sequence`
   const links = yield* sql<{ key: string; ref: string; at: string }>`
     SELECT key, ref, created_at AS at FROM external_links WHERE task_id = ${taskId} ORDER BY created_at`

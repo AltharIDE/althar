@@ -714,6 +714,11 @@ export const UserMessageItem = Schema.Struct({
       claimed: Schema.optional(Schema.Boolean),
       /** Queued, and no agent is on its way to read it: the agent started for it couldn't start, and none has since. */
       unsent: Schema.optional(Schema.Boolean),
+      /**
+       * Queued, and held for the person: the turn that took it failed as its agent's service was out of reach, and it goes
+       * only at their own word, their Try again or their next message, whatever else the thread does meanwhile.
+       */
+      held: Schema.optional(Schema.Boolean),
       /** Some of its words came from dictation: the agent was told it may have been misheard. Taken back, it goes back to the composer so. */
       dictated: Schema.optional(Schema.Boolean),
     }),
@@ -1996,6 +2001,8 @@ export const IssueDraftCard = Schema.Struct({
   leftOff: Schema.optional(Schema.Array(Schema.String)),
   /** While it waits, when Althar asks its tracker again, as the tracker said; null or absent while it waits its turn. */
   waitingUntil: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Which revision of the draft this is, which File sends (`FileIssueDraft`); absent on a card written before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type IssueDraftCard = typeof IssueDraftCard.Type
 
@@ -2121,6 +2128,8 @@ export const ReviewDraftCard = Schema.Struct({
    * the next ones post. Null or absent otherwise.
    */
   automation: Schema.optional(Schema.NullOr(Schema.Struct({ ...FromAutomation.fields, postsReviews: Schema.Boolean }))),
+  /** Which revision of the draft this is, which Post sends (`PostReviewDraft`); absent on a card written before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type ReviewDraftCard = typeof ReviewDraftCard.Type
 

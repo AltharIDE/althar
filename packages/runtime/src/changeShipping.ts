@@ -466,7 +466,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const links = yield* sql<{ state: string | null }>`
-            SELECT json_extract(snapshot, '$.state') AS state FROM external_links WHERE task_id = ${taskId} AND kind = 'change'`
+            SELECT state FROM external_links WHERE task_id = ${taskId} AND kind = 'change'`
       if (links.some((link) => link.state !== 'closed')) return false
       const worktrees = yield* sql<{
         path: string
@@ -1122,7 +1122,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           const [open] = yield* sql<{ url: string; head: string | null; projectId: string }>`
                 SELECT l.url, json_extract(l.snapshot, '$.headSha') AS head, l.project_id FROM repository_changes c
                 JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.listening = 1
-                WHERE c.workspace_id = ${row.id} AND json_extract(l.snapshot, '$.state') = 'open' LIMIT 1`
+                WHERE c.workspace_id = ${row.id} AND l.state = 'open' LIMIT 1`
           if (open === undefined || !existsSync(row.path)) return false
           const here = yield* aheadOf(row.path, null, [yield* sentTo(open.projectId, open.url), open.head])
           return here.kind === 'ahead' && here.count > 0
@@ -1268,7 +1268,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         // What isn't sent yet: past what its open pull request has, or what Althar last pushed of it.
         const [link] = yield* sql<{ url: string; snapshot: string }>`
               SELECT l.url, l.snapshot FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
-              WHERE c.workspace_id = ${row.id} AND l.kind = 'change' AND json_extract(l.snapshot, '$.state') = 'open'
+              WHERE c.workspace_id = ${row.id} AND l.kind = 'change' AND l.state = 'open'
               ORDER BY l.created_at DESC LIMIT 1`
         if (link === undefined) continue
         const seen = yield* decodeSnapshot(link.snapshot)
@@ -1493,7 +1493,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
               AND w.reviewing IS NULL AND w.branched_at IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
-                WHERE c.workspace_id = w.id AND json_extract(l.snapshot, '$.state') = 'open')
+                WHERE c.workspace_id = w.id AND l.state = 'open')
               AND EXISTS (SELECT 1 FROM tasks k WHERE k.id = w.task_id AND k.state IN ('open', 'draft'))`
       for (const row of rows) {
         if (!existsSync(row.path)) continue
