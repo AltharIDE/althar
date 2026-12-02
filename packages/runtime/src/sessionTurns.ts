@@ -595,6 +595,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const promptSent = yield* Deferred.make<void>()
       running.promptSent = promptSent
       let received = false
+      // Recorded and given in one step that nothing interrupts: a stop landing between the two would leave what is owed held, for
+      // the next launch to give again.
       const started = Effect.suspend(() => {
         if (received) return Effect.void
         received = true
@@ -606,6 +608,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           byPerson: inputs.some(
             (input) =>
               input.shown === 1 || (input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device')),
+          ),
+          // The person's word, as their words are (`PersonSaid`): only what they sent from a window or a paired device.
+          personsWord: inputs.some(
+            (input) => input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device'),
           ),
         }
         // Said only while its turn runs: one over, or being stopped, by then starts nothing.
@@ -630,7 +636,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                   type: 'turn_delivery.prompt_sent',
                   actorId: instance.systemId,
                 })
-                if (turnStart.byPerson === true && saying()) owed = yield* followUps.owe(thread.projectId, turnStart)
+                if (turnStart.personsWord === true && saying()) owed = yield* followUps.owe(thread.projectId, turnStart)
               }),
             )
             .pipe(
@@ -650,14 +656,14 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                     : followUps.forgo(owing)
                   : Effect.andThen(
                       owing === undefined ? Effect.void : followUps.drop(owing),
-                      said && turnStart.byPerson === true ? followUps.unowed(turnStart) : Effect.void,
+                      said && turnStart.personsWord === true ? followUps.unowed(turnStart) : Effect.void,
                     )
               return Effect.uninterruptible(Effect.andThen(given, said ? live.publish(turnStart) : Effect.void))
             }),
             Effect.asVoid(Deferred.succeed(promptSent, undefined)),
           ),
         )
-      }).pipe(Effect.ensuring(Deferred.succeed(promptSent, undefined)))
+      }).pipe(Effect.uninterruptible, Effect.ensuring(Deferred.succeed(promptSent, undefined)))
       // The app's log has each turn's start and end by its ids, never what was said (DEV-61).
       const turnLog = {
         turn: turnId,

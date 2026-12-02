@@ -40,7 +40,7 @@ export type CallClosed = Extract<LiveEvent, { readonly _tag: 'AttentionClosed' }
 export type PersonSaid = Extract<LiveEvent, { readonly _tag: 'PersonSaid' }>
 
 /**
- * A turn's start, as Live says it. Owed only where the turn carries the person's words (`byPerson`): what waited on them
+ * A turn's start, as Live says it. Owed only where the turn carries the person's word (`personsWord`): what waited on them
  * goes on with it (Runs.ts). The rest Live says, for what looks now.
  */
 export type TurnStart = Extract<LiveEvent, { readonly _tag: 'TurnStarted' }>
@@ -110,7 +110,12 @@ const CallKept = Schema.Struct({
   setAside: Schema.optionalKey(Schema.Struct({ title: Schema.String, decision: Schema.Literals(['allow', 'reject']) })),
 })
 const PersonKept = Schema.Struct({ threadId: Schema.String, inputId: Schema.String })
-const StartKept = Schema.Struct({ threadId: Schema.String, turnId: Schema.String, byPerson: Schema.optionalKey(Schema.Boolean) })
+const StartKept = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.String,
+  byPerson: Schema.optionalKey(Schema.Boolean),
+  personsWord: Schema.optionalKey(Schema.Boolean),
+})
 const decodeTurn = Schema.decodeUnknownEffect(Schema.fromJsonString(TurnKept))
 const decodeSession = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionKept))
 const decodeCall = Schema.decodeUnknownEffect(Schema.fromJsonString(CallKept))

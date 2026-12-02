@@ -122,7 +122,7 @@ const turns = Effect.forEach(Array.from({ length: 12 }), () => Effect.yieldNow, 
 const said = (inputId: string): PersonSaid => ({ _tag: 'PersonSaid', threadId: 'thread', inputId })
 
 /** A turn that carries the person's words starts. */
-const begun = (turnId: string): TurnStart => ({ _tag: 'TurnStarted', threadId: 'thread', turnId, byPerson: true })
+const begun = (turnId: string): TurnStart => ({ _tag: 'TurnStarted', threadId: 'thread', turnId, byPerson: true, personsWord: true })
 
 /** What runs, as `+name` and `-name`, and the most that ran at once: each runs over some turns of the scheduler. */
 const running = () => {

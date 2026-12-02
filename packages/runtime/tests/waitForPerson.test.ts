@@ -137,12 +137,13 @@ describe('a lead waiting on the person', () => {
       const sql = yield* SqlClient.SqlClient
       const task = yield* planned('Ask first. [lead:wait-for-person] [lead:finish] [lead:edit] [review:pass]')
       const call = yield* stuckCall(task.taskId)
-      // The person writes in the task's thread, rather than answering its card.
+      // The person writes in the task's thread from the window, rather than answering its card.
       const sessions = yield* Sessions
       yield* sessions.send({
         envelope: yield* Runtime.envelope('thread.send', { threadId: task.threadId }),
         threadId: task.threadId,
         body: 'Keep the dozen current-state decisions.',
+        sender: { kind: 'window' },
       })
       // Their words close the call and start the lead again, which finishes and is reviewed.
       yield* until(

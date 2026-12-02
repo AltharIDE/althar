@@ -97,6 +97,9 @@ import { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
 import { stuckWhyOf, summarize } from './words'
 
+/** How a session's end says why it ended, where something said: the reason in its fact (`cutShort`). */
+const decodeEnded = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ reason: Schema.optionalKey(Schema.String) })))
+
 export class Runs extends Context.Service<
   Runs,
   {
@@ -1285,6 +1288,26 @@ export class Runs extends Context.Service<
         })
 
       /**
+       * Whether Althar's own stop ended the session a turn ran in: as the runtime closed (`shutdown`), or as the next launch
+       * found it still live after a crash (`runtime_restarted`), rather than someone asking it to stop or its agent going.
+       * Only that is a restart's to carry on. The turn's session, else the thread's last, as a turn kept by no delivery.
+       */
+      const cutShort = (threadId: string, turnId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [end] = yield* sql<{ payload: string }>`
+            SELECT f.payload FROM record_events f
+            WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = coalesce(
+                (SELECT provider_session_id FROM turn_deliveries WHERE id = ${turnId}),
+                (SELECT id FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1))
+              AND f.type IN ('provider_session.completed', 'provider_session.lost', 'provider_session.failed', 'provider_session.uncertain')
+            ORDER BY f.sequence DESC LIMIT 1`
+          if (end === undefined) return false
+          const ended = yield* Effect.option(decodeEnded(end.payload))
+          return Option.isSome(ended) && (ended.value.reason === 'shutdown' || ended.value.reason === 'runtime_restarted')
+        })
+
+      /**
        * The person wrote in the task's thread: a lead waiting on them has its call answered. It is answered as they send,
        * whichever way the message is delivered (their `words`), so the card closes then and not only when a turn starts.
        * The step runs again on the turn their words start (`turn`), not before: the lead's own turn may still be ending,
@@ -1340,10 +1363,13 @@ export class Runs extends Context.Service<
                   AND json_extract(q.payload, '$.why') = 'waiting_on_person'
                   AND NOT EXISTS (SELECT 1 FROM attention_requests o WHERE o.node_attempt_id = a.id AND o.state = 'open')`
               : []
-          const current = 'turn' in by && by.afterRestart && waiting.length > 0 ? yield* currentRun(thread.taskId) : undefined
+          // After a restart, only where Althar's own stop cut the turn short: a lead the person, or anything, stopped stays
+          // waiting, its call answered, until they start it again.
+          const again = 'turn' in by && by.afterRestart
+          const current = again && waiting.length > 0 && (yield* cutShort(threadId, by.turn)) ? yield* currentRun(thread.taskId) : undefined
           for (const { attemptId, admittedAt } of waiting)
-            if (current === undefined) yield* moveAttempt(attemptId, { to: 'running', by: 'Runs.answerWaiting' })
-            else yield* sql.withTransaction(waitForPlace(current, attemptId, { how: 'restart' }, admittedAt))
+            if (!again) yield* moveAttempt(attemptId, { to: 'running', by: 'Runs.answerWaiting' })
+            else if (current !== undefined) yield* sql.withTransaction(waitForPlace(current, attemptId, { how: 'restart' }, admittedAt))
           if (current !== undefined) yield* busy.wake
           if (open.length > 0 || waiting.length > 0) yield* touchCard(thread.taskId)
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not answer a lead waiting on the person', cause)))
@@ -1836,7 +1862,7 @@ export class Runs extends Context.Service<
        * step's tools (fenced by how many of their words it had read, so it is safe twice).
        */
       const heardPerson = (said: PersonSaid | TurnStart, afterRestart: boolean) =>
-        said._tag === 'TurnStarted' && said.byPerson !== true
+        said._tag === 'TurnStarted' && said.personsWord !== true
           ? Effect.void
           : Effect.andThen(
               answerWaiting(said.threadId, said._tag === 'PersonSaid' ? { words: said.inputId } : { turn: said.turnId, afterRestart }),

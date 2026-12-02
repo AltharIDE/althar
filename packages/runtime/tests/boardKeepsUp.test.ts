@@ -204,6 +204,7 @@ describe('the board keeps up with a task as its view does', () => {
           envelope: yield* Runtime.envelope('thread.send', { threadId }),
           threadId,
           body: 'Keep the ADRs that still decide something.',
+          sender: { kind: 'window' },
         })
         yield* agree('ready, its pull request opened', (view) => view.phase === 'ready' && view.change !== null)
         github.setChecks(1, [{ name: 'test', state: 'running' }])
@@ -335,6 +336,7 @@ describe('the board keeps up with several tasks moving at once', () => {
           envelope: yield* Runtime.envelope('thread.send', { threadId: retry?.threadId ?? '' }),
           threadId: retry?.threadId ?? '',
           body: 'Keep the ADRs that still decide something.',
+          sender: { kind: 'window' },
         })
         // The held one starts while the config's checks run, and the retry goes through its review.
         yield* plans.start(planOf('tidy-the-docs'), actor)
