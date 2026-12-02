@@ -64,7 +64,7 @@ import {
 } from './state'
 import { type RunSkills, refusalOf, runSkills } from '../agents/tools/skills'
 import { blockGoalAfterDisconnect } from './threadGoals'
-import { addItem, betweenTurns, recorder } from '../store/threads/threads'
+import { addItem, betweenTurns, recorder, sayMissingMcp } from '../store/threads/threads'
 import type { ToolServer } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
 import type { InstallFailed } from '../agents/installs/installs'
@@ -1029,20 +1029,13 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
         })
       }
-      // Skills it should have had and didn't get are said in the thread, as the other things a start couldn't do are.
-      if (unavailableMcp.length > 0) {
-        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
-          source: 'runtime',
-          severity: 'warning',
-          // Named by the worker it started on: one server by its name, several listed.
-          ...(unavailableMcp.length === 1
-            ? { title: `${unavailableMcp[0]} isn’t on ${workerNameOf(selectedWorker ?? '')}.`, description: null }
-            : {
-                title: `${unavailableMcp.length} of its MCP servers aren’t on ${workerNameOf(selectedWorker ?? '')}.`,
-                description: unavailableMcp.join(', '),
-              }),
-        })
-      }
+      // Servers the worker lacks are said as a quiet line, once: again only where the worker or the set changes.
+      yield* sayMissingMcp(
+        { projectId: thread.projectId, threadId: thread.threadId, sessionId },
+        selectedWorker,
+        selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
+        unavailableMcp,
+      )
       const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
       if (setUp.failed !== undefined || skillsUnable) {
         yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {

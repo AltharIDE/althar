@@ -262,3 +262,8 @@ export const QueueTakeOutUnclaimed: Story = {
     logs: LOGS,
   },
 }
+
+/** MCP servers a worker doesn't have: a quiet info line, said once, naming the worker as Settings › Computers does. */
+export const MissingMcpOnWorker: Story = {
+  args: { children: '3 of its MCP servers aren’t on hermes-box.', details: 'playwright, site-browser, node_repl' },
+}
