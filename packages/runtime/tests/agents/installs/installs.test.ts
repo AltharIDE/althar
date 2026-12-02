@@ -417,7 +417,7 @@ describe('downloading an agent', () => {
     )
     // Where no build ships it, the package the lockfile pins is what Althar downloads.
     const state = await run(Effect.flatMap(Installs, (installs) => installs.state(agents['claude-code'])))
-    assert.isTrue(Exit.isSuccess(state) && state.value.downloadable && state.value.pinned === '0.3.331', JSON.stringify(state))
+    assert.isTrue(Exit.isSuccess(state) && state.value.downloadable && state.value.pinned === '0.3.333', JSON.stringify(state))
     const program = process.platform === 'win32' ? 'claude.exe' : 'claude'
     const theirs = (folder: string) => {
       mkdirSync(folder, { recursive: true })
