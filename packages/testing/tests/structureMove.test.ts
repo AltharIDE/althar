@@ -93,6 +93,8 @@ const FILES: Record<string, string> = {
     "import { Sessions } from '../src/Sessions'",
     "vi.mock('../src/turns', async () => vi.importActual('../src/turns'))",
     "export const sample = ['packages/core/src/Sessions.ts', Sessions]",
+    // A sample of the package's code, which names its modules from src/; and a word that is a module's name too.
+    "export const code = [`import { Sessions } from './Sessions'`, 'turns']",
     '',
   ].join('\n'),
   'packages/core/README.md': 'See [Sessions](src/Sessions.ts) and `src/turns.ts`, the `Sessions.ts` file; `index.ts` is the entry.\n',
@@ -241,6 +243,9 @@ describe('the mover', () => {
     expect(summary.unresolved).toEqual([
       expect.stringMatching(/^\.github\/scripts\/test_count\.py:1: packages\/core\/src\/Sessions\.ts is data/),
       expect.stringMatching(/^packages\/core\/tests\/sessions\/sessions\.test\.ts:4: packages\/core\/src\/Sessions\.ts is data/),
+      expect.stringMatching(
+        /^packages\/core\/tests\/sessions\/sessions\.test\.ts:5: \.\/Sessions is data .* names packages\/core\/src\/Sessions\.ts/,
+      ),
     ])
   })
 

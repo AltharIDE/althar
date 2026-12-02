@@ -272,7 +272,7 @@ const paths = (pass: Pass, start: number, region: string, bases: ReadonlyArray<B
   for (const { token, at } of tokens) {
     const linked = mode === 'prose' && region.slice(Math.max(0, at - 2), at) === ']('
     const change = pathChange(token, linked ? link : bases, pass.context.moves, mode === 'prose' && !linked, matches)
-    if (change === undefined && mode === 'data') {
+    if (change === undefined && mode === 'data' && (token.startsWith('./') || token.startsWith('../') || /\.[cm]?[jt]sx?$/.test(token))) {
       // A test's sample of the package's code names its modules from src/, as `./Sessions` or `Sessions.ts`.
       const found = resolve(pass.context.moves.before, under(src.old, token))
       const now = found === undefined || found.how === 'folder' ? undefined : fileAfter(pass.context.moves, found.target)
