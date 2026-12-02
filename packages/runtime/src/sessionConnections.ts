@@ -57,7 +57,7 @@ import {
   offSwitchedOff,
   onlyReads,
   optionValue,
-  ownFoldersOf,
+  ownPlacesOf,
   settleEffort,
   skillsSaid,
   toolRoleOf,
@@ -596,10 +596,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ? {
                   role: 'task',
                   context: {
-                    worktree: thread.cwd,
-                    worktrees: ownFoldersOf(thread),
-                    // Local, the person's own checkouts: what isn't committed there is theirs too (ADR-091).
-                    shared: thread.repositories.filter((repository) => repository.local === 1).map((repository) => repository.worktree),
+                    ...ownPlacesOf(thread),
                     defaultBranch: thread.defaultBranch,
                     // A fork's task bound for the repository it came from has that repository's default too, by whatever name
                     // its clone has that remote: a worktree's base is always on a remote, where it could be fetched.

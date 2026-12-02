@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,13 +8,16 @@ import { assert, describe, it } from '@effect/vitest'
 import { irreversibleOf } from '../src/irreversible'
 import { MVP_RULES, type RuleContext } from '../src/ruleContext'
 import { decide } from '../src/rules'
-import { ownFoldersOf } from '../src/sessionState'
+import { ownPlacesOf, type TaskRepository } from '../src/sessionState'
 
 /*
  * An artifact's chat in a project of several repositories starts in the folder that holds their copies side by side,
  * and writes its canvas beside them, in .althar/canvases/<name>/: its own folder, as a lead's worktree is its own. What
- * it writes, overwrites and runs there goes ahead unasked; what it deletes or replaces outside still asks.
+ * it writes, overwrites and runs there goes ahead unasked; what it deletes or replaces outside still asks, and so does
+ * what a link at .althar or .althar/canvases leads to.
  */
+
+const ONLY_COPY = 'It may be the only copy, and it doesn’t go to the Bin.'
 
 const request = (command: string): PermissionRequest => ({
   sessionId: 's',
@@ -26,40 +29,48 @@ const request = (command: string): PermissionRequest => ({
   rawInput: { command },
 })
 
+const repository = (worktree: string) => ({ worktree, within: null, local: 0 }) as unknown as TaskRepository
+
+/** A folder that isn't the task's, with a file in it that may be someone's only copy. */
+const elsewhere = (root: string) => {
+  const outside = join(root, 'notes')
+  mkdirSync(outside)
+  writeFileSync(join(outside, 'icons.js'), '// someone else’s\n')
+  return outside
+}
+
 /** A task's folder as Althar makes an artifact's chat's: two repositories' copies, its canvas with its files, and a folder that isn't its own. */
 const fixture = () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-artifact-')))
   const task = join(root, 'christmas-icon-first-directions')
   const repositories = ['althar', 'althar-mobile'].map((name) => {
     mkdirSync(join(task, name, '.git'), { recursive: true })
-    return { worktree: join(task, name), within: null } as never
+    return repository(join(task, name))
   })
   const canvas = join(task, '.althar', 'canvases', 'christmas-icon')
   mkdirSync(canvas, { recursive: true })
   for (const file of ['icons.js', 'board.css', 'star.html']) writeFileSync(join(canvas, file), '// the only copy\n')
   writeFileSync(join(task, 'notes.md'), 'The person’s notes.\n')
-  const outside = join(root, 'notes')
-  mkdirSync(outside)
-  writeFileSync(join(outside, 'icons.js'), '// someone else’s\n')
-  return { task, repositories, canvas, outside }
+  return { root, task, repositories, canvas, outside: elsewhere(root) }
+}
+
+/** Allow everything, every project's default: only what can't be undone asks. Not the temp folder the fixture is in, which anything may write. */
+const rulesOf = (thread: { cwd: string; repositories: ReadonlyArray<TaskRepository> }, shell: string): RuleContext => ({
+  ...ownPlacesOf(thread),
+  defaultBranch: 'main',
+  shell,
+  scratch: ['/dev/null'],
+  project: { ...MVP_RULES, mode: 'allow' },
+})
+
+const asked = (command: string, context: RuleContext) => {
+  const verdict = decide(request(command), context)
+  return { verdict: verdict.verdict, card: irreversibleOf(request(command), context) }
 }
 
 describe('an artifact’s chat in its own folder', () => {
   const { task, repositories, canvas, outside } = fixture()
-  // Allow everything, every project's default: only what can't be undone asks.
-  const chat: RuleContext = {
-    worktree: task,
-    worktrees: ownFoldersOf({ cwd: task, repositories }),
-    defaultBranch: 'main',
-    shell: canvas,
-    // Not the temp folder the fixture is in, which anything may write: only the chat's own folders.
-    scratch: ['/dev/null'],
-    project: { ...MVP_RULES, mode: 'allow' },
-  }
-  const asked = (command: string, context = chat) => {
-    const verdict = decide(request(command), context)
-    return { verdict: verdict.verdict, card: irreversibleOf(request(command), context) }
-  }
+  const chat = rulesOf({ cwd: task, repositories }, canvas)
 
   const own = [
     // As the Christmas icon's chat wrote its boards: a page for each, then the canvas, from a heredoc.
@@ -81,22 +92,64 @@ PY`,
     `cat icons.js > ${canvas}/icons.js && rm -rf ${canvas}/old`,
   ]
 
+  it('is among the places its session’s rules read as its own', () => {
+    assert.deepStrictEqual(ownPlacesOf({ cwd: task, repositories }), {
+      worktree: task,
+      worktrees: [join(task, 'althar'), join(task, 'althar-mobile')],
+      canvases: join(task, '.althar', 'canvases'),
+      shared: [],
+    })
+  })
+
   it('writes, overwrites and runs scripts there without asking', () => {
-    for (const command of own) assert.deepStrictEqual(asked(command), { verdict: 'allow', card: undefined }, command)
+    for (const command of own) assert.deepStrictEqual(asked(command, chat), { verdict: 'allow', card: undefined }, command)
   })
 
   it('asked before, when the rules knew only the copies of its repositories as its own', () => {
-    const before = { ...chat, worktrees: repositories.map((repository: { worktree: string }) => repository.worktree) }
+    const { canvases: _, ...before } = chat
     assert.strictEqual(asked(own[2] ?? '', before).verdict, 'ask')
-    assert.strictEqual(asked(own[2] ?? '', before).card?.stays, 'It may be the only copy, and it doesn’t go to the Bin.')
+    assert.strictEqual(asked(own[2] ?? '', before).card?.stays, ONLY_COPY)
   })
 
   it('still asks before it deletes or replaces what is outside it', () => {
     // Elsewhere on the computer, and in the folder that holds its copies, beside its canvases but not in them.
     for (const command of [`rm -f ${outside}/icons.js`, `mv -f icons.js ${outside}/icons.js`, 'rm ../../../notes.md']) {
-      const found = asked(command)
+      const found = asked(command, chat)
       assert.strictEqual(found.verdict, 'ask', command)
-      assert.strictEqual(found.card?.stays, 'It may be the only copy, and it doesn’t go to the Bin.', command)
+      assert.strictEqual(found.card?.stays, ONLY_COPY, command)
+    }
+  })
+})
+
+describe('a canvases folder linked elsewhere', () => {
+  it('is not the task’s own, whether .althar or .althar/canvases is the link, beside several copies or in one', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-linked-')))
+    const outside = elsewhere(root)
+    // Beside two copies, .althar itself is a link to a folder that holds a canvases folder of its own.
+    const several = join(root, 'several')
+    const copies = ['api', 'web'].map((name) => {
+      mkdirSync(join(several, name, '.git'), { recursive: true })
+      return repository(join(several, name))
+    })
+    mkdirSync(join(outside, 'canvases'))
+    writeFileSync(join(outside, 'canvases', 'notes.md'), 'Someone’s.\n')
+    symlinkSync(outside, join(several, '.althar'))
+    // In one worktree, .althar/canvases is a link straight to that folder.
+    const one = join(root, 'one')
+    mkdirSync(join(one, '.git'), { recursive: true })
+    mkdirSync(join(one, '.althar'))
+    symlinkSync(outside, join(one, '.althar', 'canvases'))
+
+    for (const [thread, inLink] of [
+      [{ cwd: several, repositories: copies }, join(several, '.althar', 'canvases', 'notes.md')],
+      [{ cwd: one, repositories: [repository(one)] }, join(one, '.althar', 'canvases', 'icons.js')],
+    ] as const) {
+      const rules = rulesOf(thread, thread.cwd)
+      for (const command of [`rm -f ${inLink}`, `rm -f ${outside}/icons.js`]) {
+        const found = asked(command, rules)
+        assert.strictEqual(found.verdict, 'ask', command)
+        assert.strictEqual(found.card?.stays, ONLY_COPY, command)
+      }
     }
   })
 })

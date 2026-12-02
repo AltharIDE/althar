@@ -238,13 +238,17 @@ export const canvasesFolderOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'
 }
 
 /**
- * The folders a task's agent writes in as its own, unasked (RuleContext's `worktrees`): each repository's worktree, and its
- * canvases' folder, which with several repositories is beside them, as an artifact's chat's is.
+ * Where a task's agent works, as its rules read it (RuleContext): where it starts, the folders it writes in as its own,
+ * unasked, each repository's worktree and its canvases' folder, which with several repositories is beside them, as an
+ * artifact's chat's is; and those that are the person's own checkouts, as a Local task's are (ADR-091), where what isn't
+ * committed is theirs too.
  */
-export const ownFoldersOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'>): ReadonlyArray<string> => [
-  ...thread.repositories.map((repository) => repository.worktree),
-  canvasesFolderOf(thread),
-]
+export const ownPlacesOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'>) => ({
+  worktree: thread.cwd,
+  worktrees: thread.repositories.map((repository) => repository.worktree),
+  canvases: canvasesFolderOf(thread),
+  shared: thread.repositories.filter((repository) => repository.local === 1).map((repository) => repository.worktree),
+})
 
 /** Where an agent starts among a task's repositories: in the one, or the folder in it the project is about; among several, the folder that holds them. */
 export const startIn = (repositories: ReadonlyArray<{ readonly worktree: string; readonly within: string | null }>) => {
