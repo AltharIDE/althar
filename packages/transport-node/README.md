@@ -29,6 +29,17 @@ devices or masquerade as a paired person. The private endpoint secret stays on
 the host. No SSH stderr, private endpoint contents or provider credentials are
 included in transport errors. The environment passed to SSH is allowlisted.
 
+A home reached through Althar's relay keeps its link with `relayLink`, in its
+own scope: give it the home's id, the relay's domain, its relay key
+(`relayKey` from the raw 32 bytes) and signed pass, and a door that answers
+each phone the relay brings. The runtime's `serveRelay` does this for a home,
+with the relayed door behind it.
+
+```ts
+const link = yield* relayLink({ homeId, domain: 'althar-relay.net', key, pass, software: 'althar-host 0.3.3', door })
+yield* link.renew(renewedPass)
+```
+
 From this package, `bun run check` checks types, lint and formatting;
 `bun run test --maxWorkers=1` runs scoped tests. CI also gates coverage at 90%.
 The host's integration tests exercise the built bridge with an isolated real

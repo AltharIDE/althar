@@ -1,5 +1,5 @@
 import type { ApiError, NewServer, PortLike } from '@althar/contracts'
-import type { LocalApiEndpoint } from '@althar/transport-node'
+import type { LocalApiEndpoint, RelayLink } from '@althar/transport-node'
 import { Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
 
@@ -15,6 +15,7 @@ import { Instance } from './Instance'
 import { MachineLoad } from './MachineLoad'
 import { listenNetworkApi, type NetworkApiOptions } from './networkApi'
 import { type OpenedProject, Projects } from './Projects'
+import { type RelayOptions, type RelayRefused, serveRelay } from './relayedDoor'
 import type { RuntimeLayerOptions } from './Runtime'
 import { settledAmong, settling } from './settled'
 import { ToolServer } from './ToolServer'
@@ -47,6 +48,12 @@ export interface Host {
   readonly listenLocal: (profile: string, networkFingerprint?: string) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
   /** The HTTPS listener paired devices reach the home on, until its scope closes. */
   readonly listenNetwork: (options: NetworkApiOptions) => Effect.Effect<{ port: number }, ApiError, Scope.Scope>
+  /**
+   * Phones in through Althar's relay, until its scope closes: the home's link to the relay and the door behind it, which
+   * serves only what a paired phone may ask through it (apps/relay/PROTOCOL.md, section 9), to the same certificate and
+   * key as `listenNetwork`.
+   */
+  readonly serveRelay: (options: RelayOptions) => Effect.Effect<RelayLink, ApiError | RelayRefused, Scope.Scope>
   /** Lets a window turn the listener for phones on and off with `change`, which is on or off as the host starts. */
   readonly phones: (change: PhoneSwitch, on: boolean) => Effect.Effect<void>
   /** Opens a folder as a project on the host's own word, as its operator sets a home up: no client's command. */
@@ -118,6 +125,7 @@ export const startHost = (options: HostOptions) =>
       serve: (port, role) => Layer.launch(connection(port, { kind: role })).pipe(Effect.provideContext(context)),
       listenLocal: (profile, networkFingerprint) => listenLocalApi(profile, networkFingerprint).pipe(Effect.provideContext(context)),
       listenNetwork: (given) => listenNetworkApi(given).pipe(Effect.provideContext(context)),
+      serveRelay: (given) => serveRelay(given).pipe(Effect.provideContext(context)),
       phones: (change, on) => Context.get(context, DevicePairings).switchable(change, on),
       openProject: (path) =>
         Effect.flatMap(envelope('project.open', { path }), (said) => Context.get(context, Projects).open({ path, envelope: said })).pipe(

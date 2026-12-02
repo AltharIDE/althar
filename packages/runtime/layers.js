@@ -28,6 +28,7 @@ export const layers = {
         'DevicePairings.ts',
         'apiSocket.ts',
         'networkApi.ts',
+        'relayedDoor.ts',
         'approvalKeyEnrollment.ts',
         'permissionApprovals.ts',
         'networkPermissionApprovals.ts',

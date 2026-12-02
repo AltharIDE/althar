@@ -18,7 +18,7 @@ export {
   type SshConnectionOptions,
 } from './sshArguments'
 
-export { httpsOrigin, tlsPublicKeyPin, homeHttpsAgent, httpsJson } from './https'
+export { httpsOrigin, tlsPublicKeyPin, homeHttpsAgent, httpsJson, type HomeDial } from './https'
 export {
   openHttpsConnection,
   prepareApprovalKeyEnrollment,
@@ -33,6 +33,20 @@ export { createDeviceKey, signDeviceMessage, encodePairingCode, decodePairingCod
 export { issueCertificate, newKey, selfSignedCertificate, type CertificateUse, type IssueOptions, type SelfSigned } from './selfSigned'
 
 export { untilPortCloses } from './lifetime'
+
+export {
+  relayBackoff,
+  relayLink,
+  type RelayAnswer,
+  type RelayClient,
+  type RelayDoor,
+  type RelayLink,
+  type RelayLinkEvent,
+  type RelayLinkOptions,
+  type RelayNodeAddress,
+  type PassNeed,
+} from './relayLink'
+export { RELAY_FRAME_LIMIT, relayKey, relayLinkProof, type RelayKey, type RelayRefusal } from './relayFrames'
 
 export type { HttpsHomeTarget } from '@althar/contracts'
 

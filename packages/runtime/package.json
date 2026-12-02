@@ -32,7 +32,8 @@
     "test:performance": "vp test bench --run",
     "verify": "bun run check && bun run test:coverage",
     "test:agents": "vp test run --config vite.agents.config.ts",
-    "test:responsiveness": "vp test run --config vite.real.config.ts tests/real/responsiveness.test.ts"
+    "test:responsiveness": "vp test run --config vite.real.config.ts tests/real/responsiveness.test.ts",
+    "test:relay": "vp test run --config vite.relay.config.ts"
   },
   "dependencies": {
     "@althar/access": "workspace:*",

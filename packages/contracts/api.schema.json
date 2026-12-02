@@ -6816,6 +6816,16 @@
         },
         "position": {
           "$ref": "#/$defs/FeedPosition"
+        },
+        "relays": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayNames"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["identity", "hostDeviceId", "apiVersion", "appVersion", "position"],
@@ -17331,6 +17341,18 @@
       },
       "required": ["deviceId", "name", "publicKey", "role", "revision", "createdAt", "revokedAt"],
       "type": "object"
+    },
+    "RelayHomeName": {
+      "maxLength": 253,
+      "type": "string"
+    },
+    "RelayNames": {
+      "items": {
+        "$ref": "#/$defs/RelayHomeName"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array"
     },
     "RepositoryConventions": {
       "additionalProperties": true,

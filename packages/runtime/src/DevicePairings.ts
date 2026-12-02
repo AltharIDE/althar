@@ -69,6 +69,10 @@ export class DevicePairings extends Context.Service<
     setAccess(on: boolean): Effect.Effect<PhoneAccess, ApiError>
     /** The HTTPS listener says where it answers as it starts, and null as it stops. */
     reachable(reach: PhoneReach | null): Effect.Effect<void>
+    /** The relayed door gives the home's relay names, in order, as it opens, and null as it closes. */
+    relayed(names: ReadonlyArray<string> | null): Effect.Effect<void>
+    /** The home's relay names, which pairing codes and connection info carry: none without a relay. */
+    relays(): Effect.Effect<ReadonlyArray<string>>
     /** The desktop's own home lets a window turn its listener on and off. */
     switchable(change: PhoneSwitch, on: boolean): Effect.Effect<void>
   }
@@ -83,6 +87,7 @@ export class DevicePairings extends Context.Service<
       // Codes a device used, kept past the code's own five minutes so a window still asking hears it paired.
       const used = new Map<string, { readonly deviceId: string; readonly until: number }>()
       let reach: PhoneReach | null = null
+      let relays: ReadonlyArray<string> = []
       let change: PhoneSwitch | null = null
       let on = false
       const access = () =>
@@ -157,7 +162,14 @@ export class DevicePairings extends Context.Service<
           const token = randomBytes(32).toString('base64url')
           const tokenHash = createHash('sha256').update(token).digest('hex')
           const invitation = yield* issue(tokenHash)
-          const code = encodePairingCode({ ...invitation, protocol: 1, apiVersion: API_VERSION, ...at, token })
+          const code = encodePairingCode({
+            ...invitation,
+            protocol: 1,
+            apiVersion: API_VERSION,
+            ...at,
+            token,
+            ...(relays.length === 0 ? {} : { relays }),
+          })
           const left = Math.max(0, invitation.expiresAt - (yield* Clock.currentTimeMillis))
           return { code, link: pairingLinkOf(code), tokenHash, expiresAt: invitation.expiresAt, left }
         })
@@ -206,6 +218,11 @@ export class DevicePairings extends Context.Service<
           Effect.sync(() => {
             reach = given
           }),
+        relayed: (names) =>
+          Effect.sync(() => {
+            relays = names ?? []
+          }),
+        relays: () => Effect.sync(() => relays),
         switchable: (given, wasOn) =>
           Effect.sync(() => {
             change = given
