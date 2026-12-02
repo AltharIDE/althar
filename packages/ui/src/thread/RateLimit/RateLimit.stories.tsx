@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { LIMIT_OPTIONS } from '../../fixtures/meridian'
-import { CODEX, GEMINI_PRO, OPUS, SONNET } from '../../fixtures/models'
+import { LIMIT_OPTIONS } from '../../fixtures/world/meridian'
+import { CODEX, GEMINI_PRO, OPUS, SONNET } from '../../fixtures/world/models'
 import { LimitAnswer } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { ThreadFrame } from '../../storybook/ThreadFrame'

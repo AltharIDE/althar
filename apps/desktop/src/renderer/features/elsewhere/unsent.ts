@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 /*
  * A bringing in the runtime never got: refused before it answered (gone, restarting), so it can say nothing of it in the
- * project's conversation (Elsewhere.ts says what it got and couldn't bring in). The window has moved on by then, so the
+ * project's conversation (tasks/elsewhere.ts says what it got and couldn't bring in). The window has moved on by then, so the
  * window keeps it, by project, past the screen it was picked on and a reload (the window reloads as the runtime restarts),
  * and the project's conversation says it with Try again until another try goes through.
  */

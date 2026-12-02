@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { doing, type Doing } from './actions'
+import { doing, type Doing } from './outputs/actions'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -35,17 +35,17 @@ import {
 } from '../../data/merges'
 import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
-import { canPick } from '../../shared/agents'
+import { canPick } from '../../shared/models/agents'
 import { type Showing as ShowingOver, useConversation } from '../../shared/conversation/useConversation'
-import { unmovedWhy } from '../../shared/calls'
-import { headsOf } from '../../shared/mergeHere'
-import { commitsToShip } from '../../shared/shipping'
-import { type Choice, startOf } from '../../shared/models'
-import type { OutputSoFar } from '../../shared/handed'
-import type { Heard } from '../../shared/heard'
-import { type Outgoing, sentWith } from '../../shared/useAttachments'
-import type { Streamed } from '../../shared/thread'
-import { useServices } from '../../data/services'
+import { unmovedWhy } from '../../shared/calls/calls'
+import { headsOf } from '../../shared/merges/mergeHere'
+import { commitsToShip } from '../../shared/tasks/shipping'
+import { type Choice, startOf } from '../../shared/models/models'
+import type { OutputSoFar } from '../../shared/items/handed'
+import type { Heard } from '../../shared/items/heard'
+import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
+import type { Streamed } from '../../shared/thread/thread'
+import { useServices } from '../../data/Services'
 
 /*
  * A task's view model: its conversation, as every thread with a composer

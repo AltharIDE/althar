@@ -75,16 +75,16 @@ RUNTIME = {
         "yield* look.pipe(Effect.repeat(Schedule.spaced('1 second')), Effect.forkScoped)",
         "yield* background.every('Sweep', every, sweep)",
     ]),
-    'packages/runtime/src/Background.ts': "return Effect.forkIn(work(loop), scope)",
+    'packages/runtime/src/kit/background/background.ts': "return Effect.forkIn(work(loop), scope)",
     # Two listen on Live, one through the service itself; Live's own file, and a module that only says, don't count.
     'packages/runtime/src/heard.ts': "\n".join([
         "const events = yield* live.subscribe",
         "yield* Stream.runForEach((yield* Live).events, heard)",
         "yield* live.publish({ _tag: 'Connection', online })",
     ]),
-    'packages/runtime/src/Live.ts': "subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),\nevents: live.events",
+    'packages/runtime/src/store/instance/live.ts': "subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),\nevents: live.events",
     # Two reads on the writer; one given to the readers, a loop started by name, and a read outside the queries don't count.
-    'packages/runtime/src/queries/feed.ts': "\n".join([
+    'packages/runtime/src/read/queries/feed.ts': "\n".join([
         "changesSince: (after, limit) => run(changesSince(after, limit)),",
         "cursor: run(cursor),",
         "thread: (threadId) =>\n  run(\n    onReaders(thread(threadId)),\n  ),",
@@ -144,7 +144,7 @@ FAKE = {
     'packages/runtime/src/briefs.ts': "const settling = `The review found:\\n\\n${found}\\n\\nSettle each: fix what holds.`",
     'packages/provider-adapters/src/refusals.ts': "// What the person declined, said back.\nconst said = `The person declined ${title}. Carry on without it.`",
     # Three reads of those words, by a regex and two searches; a marker, the test's own words and a string it says don't count.
-    'packages/provider-adapters/src/testing/FakeAgent.ts': "\n".join([
+    'packages/provider-adapters/src/testing/fakeAgent.ts': "\n".join([
         "if (text.includes('Settle each') || text.includes('[lead:finish]')) settle()",
         "const resumed = /The person declined|not allowed/.test(text)",
         "if (text.startsWith(\"Carry on without it\") && /\\bpush pls\\b/i.test(text)) push()",
@@ -198,8 +198,8 @@ class Counts(unittest.TestCase):
     def test_counts_the_errors_the_runtime_sends_with_no_code(self):
         tree = {
             # Of three reasons the person can put right, two have codes.
-            'packages/runtime/src/words.ts': "export const expected = new Set([\n  'NotFound',\n  'TaskRefused',\n  'NotARepository',\n])",
-            'packages/runtime/src/errorCodes.ts': "switch (tag) { case 'NotFound': return {} }\nconst BARE = ['TaskRefused'] as const",
+            'packages/runtime/src/store/words/words.ts': "export const expected = new Set([\n  'NotFound',\n  'TaskRefused',\n  'NotARepository',\n])",
+            'packages/runtime/src/kit/errors/errorCodes.ts': "switch (tag) { case 'NotFound': return {} }\nconst BARE = ['TaskRefused'] as const",
             # Two made with none, a code only in words among them; one given its code, one made of one, and a comment's, don't count.
             'packages/runtime/src/api/home.ts': "\n".join([
                 "return yield* new ApiError({ reason: 'Invalid', message: 'Say which (one).' })",

@@ -9,7 +9,7 @@ name: nightly
 #
 # Nothing is quarantined here, so a test whose quarantine lapsed, skipped in every other run, runs and gates here: the
 # unit tests with the rest, and the end-to-end tests on their own (`lapsed`). And each night tends the quarantines
-# (packages/testing/src/tend.ts): it names each one's owner on its issue, and labels `broken` each that has lapsed.
+# (packages/testing/src/quarantine/tend.ts): it names each one's owner on its issue, and labels `broken` each that has lapsed.
 on:
   schedule:
     # 03:00 UTC, when no one is merging.
@@ -158,7 +158,7 @@ jobs:
         uses: ./.github/actions/flaky
 
   # The tests main added or changed in the last day (a little more, as a night's run may start late), each run ten times
-  # over on Windows for a few, fewer for many, with no retry (packages/testing/src/stress.ts): the stress run a pull
+  # over on Windows for a few, fewer for many, with no retry (packages/testing/src/ci/stress.ts): the stress run a pull
   # request does on Linux, here where tests run three or four times slower.
   stress-windows:
     runs-on: windows-2025
@@ -188,7 +188,7 @@ jobs:
           git diff --name-only --diff-filter=AMR "${since:-HEAD}" HEAD > "$RUNNER_TEMP/changed"
           cat "$RUNNER_TEMP/changed"
       - id: plan
-        run: bun packages/testing/src/stress.ts plan "$RUNNER_TEMP/changed" nightly
+        run: bun packages/testing/src/ci/stress.ts plan "$RUNNER_TEMP/changed" nightly
       - if: steps.plan.outputs.any-windows == 'true'
         uses: actions/setup-node@v5
         with:
@@ -198,7 +198,7 @@ jobs:
       - if: steps.plan.outputs.any-windows == 'true'
         env:
           PLAN: ${{ steps.plan.outputs.windows }}
-        run: bun packages/testing/src/stress.ts run
+        run: bun packages/testing/src/ci/stress.ts run
 
   # The tests main added or changed in the last day, on Linux, twenty times over for a few and fewer for many, and the
   # specs it changed up to five times, with no retry: the long stress run, here, where no pull request waits on it, as
@@ -289,7 +289,7 @@ jobs:
           path: apps/desktop/test-results
           retention-days: 7
 
-  # The quarantines, tended (packages/testing/src/tend.ts): each one's owner, by git's whole history, named on its issue;
+  # The quarantines, tended (packages/testing/src/quarantine/tend.ts): each one's owner, by git's whole history, named on its issue;
   # and each whose quarantine lapsed, by its age or by failing on its retry twice in a day, labelled broken, saying so
   # to its owner. It reads what each test imports from the tree, with no install.
   quarantine:
@@ -309,7 +309,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: bun packages/testing/src/tend.ts
+        run: bun packages/testing/src/quarantine/tend.ts
 
   # The night's result as one open issue: opened (or added to) when a night fails, closed when one passes.
   report:

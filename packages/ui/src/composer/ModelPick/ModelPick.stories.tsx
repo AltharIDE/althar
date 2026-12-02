@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { effortFor, MODEL_LIST, model, OPUS, RUNTIMES, useModelPrefs } from '../../fixtures/models'
+import { effortFor, MODEL_LIST, model, OPUS, RUNTIMES, useModelPrefs } from '../../fixtures/world/models'
 import { States, statesParameters } from '../../storybook/States'
 import { ModelBrowser } from '../ModelBrowser/ModelBrowser'
 import { Brand } from '../../foundations/brands/brands'

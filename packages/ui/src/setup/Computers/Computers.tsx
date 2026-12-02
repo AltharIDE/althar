@@ -5,7 +5,7 @@ import type { LoadAgents, LoadGlance, WorkerState } from '../../chrome/LoadMeter
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
 import { CopyButton } from '../../primitives/CopyButton/CopyButton'

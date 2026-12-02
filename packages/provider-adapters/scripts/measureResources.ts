@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Effect } from 'effect'
 
-import { spawnOwned } from '../src/process'
-import { platformTrees, unixTrees } from '../src/processTrees'
+import { spawnOwned } from '../src/processes/process'
+import { platformTrees, unixTrees } from '../src/processes/processTrees'
 
 if (process.platform !== 'linux' || !process.env.ALTHAR_TEST_CGROUP_ROOT) {
   process.stdout.write(

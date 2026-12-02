@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { refDoc, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/meridian'
-import { CODEX, OPUS } from '../../fixtures/models'
-import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/shots'
+import { refDoc, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/world/meridian'
+import { CODEX, OPUS } from '../../fixtures/world/models'
+import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { ToolKind, ToolState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { ThreadFrame } from '../../storybook/ThreadFrame'

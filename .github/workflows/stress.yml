@@ -1,6 +1,6 @@
 name: stress
 
-# New and changed tests, run many times over with no retry, on Linux (packages/testing/src/stress.ts). On a pull
+# New and changed tests, run many times over with no retry, on Linux (packages/testing/src/ci/stress.ts). On a pull
 # request, three times each and a changed end-to-end spec twice, a few minutes: a race that shows one run in three
 # fails here, on the pull request that brought it, rather than on everyone's after it lands. The pull request's
 # required `merge queue` check waits for it (queue.yml). Not on a draft, which runs it once it is ready for review; and
@@ -22,7 +22,7 @@ on:
         'packages/*/src/**/*.test.*',
         'apps/*/tests/**',
         'apps/desktop/e2e/**',
-        'packages/testing/src/stress.ts',
+        'packages/testing/src/ci/stress.ts',
         '.github/workflows/stress.yml',
       ]
 
@@ -57,24 +57,24 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE"
-          git diff --name-only --diff-filter=AMR "$BASE" HEAD > "$RUNNER_TEMP/changed"
+          bun packages/testing/src/ci/stress.ts changed "$BASE" > "$RUNNER_TEMP/changed"
       # What main changed in the last day (a little more, as a night's run may start late).
       - if: ${{ inputs.nightly }}
         run: |
           since="$(git rev-list -1 --before='26 hours ago' HEAD)"
-          git diff --name-only --diff-filter=AMR "${since:-HEAD}" HEAD > "$RUNNER_TEMP/changed"
+          bun packages/testing/src/ci/stress.ts changed "${since:-HEAD}" > "$RUNNER_TEMP/changed"
           cat "$RUNNER_TEMP/changed"
       - id: plan
         env:
           WHEN: ${{ inputs.nightly && 'nightly' || 'pull-request' }}
-        run: bun packages/testing/src/stress.ts plan "$RUNNER_TEMP/changed" "$WHEN"
+        run: bun packages/testing/src/ci/stress.ts plan "$RUNNER_TEMP/changed" "$WHEN"
 
   linux:
     needs: plan
     if: needs.plan.outputs.any-linux == 'true'
     runs-on: ubuntu-24.04
     # Each package's tests run as many times as fit in their share of fifteen minutes, or forty at night, three at least
-    # (packages/testing/src/stress.ts).
+    # (packages/testing/src/ci/stress.ts).
     timeout-minutes: ${{ inputs.nightly && 60 || 30 }}
     steps:
       - uses: actions/checkout@v5
@@ -98,7 +98,7 @@ jobs:
           fi
       - env:
           PLAN: ${{ needs.plan.outputs.linux }}
-        run: bun packages/testing/src/stress.ts run
+        run: bun packages/testing/src/ci/stress.ts run
 
   e2e:
     name: e2e (${{ matrix.shard }})

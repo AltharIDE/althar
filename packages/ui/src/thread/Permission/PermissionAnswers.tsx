@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
 
 import { Decision } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { useRefocus } from '../../lib/refocus'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { useRefocus } from '../../lib/dom/refocus'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'

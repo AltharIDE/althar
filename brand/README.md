@@ -90,7 +90,7 @@ bun --filter @althar/brand export:reels       # the reels, recorded from the sam
 bun --filter @althar/brand export:drawings    # the landing page's feature drawings, from apps/site, light and dark
 ```
 
-Change the drawing, run the export, and commit what it writes: `bun run test` fails while `export/` doesn't match the code. It also fails if a copy of the mark elsewhere in the repository (the UI package's Logo, a favicon) stops matching [`src/geometry.ts`](src/geometry.ts), if the colours stop matching the interface's, or if the app icons differ from the desktop app's.
+Change the drawing, run the export, and commit what it writes: `bun run test` fails while `export/` doesn't match the code. It also fails if a copy of the mark elsewhere in the repository (the UI package's Logo, a favicon) stops matching [`src/drawing/geometry.ts`](src/drawing/geometry.ts), if the colours stop matching the interface's, or if the app icons differ from the desktop app's.
 
 The banners, the printed avatar, the wallpapers, the screenshots, the reels and the landing page's drawings are drawn in a browser, so they are not byte-for-byte reproducible between machines; the rest is. Draw the wallpapers again when the launch's light or dots change.
 

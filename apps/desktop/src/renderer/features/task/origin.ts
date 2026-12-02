@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../../data/client'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { tabsStoreOf } from '../tabs/store'
 
 /*

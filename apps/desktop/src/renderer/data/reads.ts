@@ -2,7 +2,7 @@ import { type EnsureQueryDataOptions, QueryClient, queryOptions } from '@tanstac
 
 import type { CoordinatorSnapshot, ThreadSnapshot } from '@althar/contracts'
 
-import { mergeItems, settled } from '../shared/items'
+import { mergeItems, settled } from '../shared/items/items'
 import { canCall, type Client } from './client'
 import { readModelsAgain } from './models'
 

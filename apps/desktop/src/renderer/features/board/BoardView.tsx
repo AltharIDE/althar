@@ -42,10 +42,10 @@ import { BoardLane, Outcome, TaskKind, TaskStatus, taskStatusText, unreachable, 
 import { Button, LinkButton, MenuItem, MergeButton, NextStep, trackOf as trackItems, Problem } from '@althar/ui/primitives'
 import { type ComponentProps, createContext, Fragment, type ReactNode, useContext, useEffect, useState } from 'react'
 
-import { pictureUrl } from '../../../main/pictureAddress'
-import { abandonedBlocker, blockerText, blockerWords } from '../../shared/blockers'
+import { pictureUrl } from '../../../main/places/pictureAddress'
+import { abandonedBlocker, blockerText, blockerWords } from '../../shared/tasks/blockers'
 import { MERGE_QUEUE_STEP, MERGING_STEP } from '../../data/merges'
-import { taskStatusOf } from '../../shared/taskStatus'
+import { taskStatusOf } from '../../shared/tasks/taskStatus'
 import {
   atOnceWords,
   busyWords,
@@ -55,11 +55,21 @@ import {
   reconnectsWords,
   waitsWords,
   workerWaitWords,
-} from '../../shared/agents'
-import { localText } from '../../shared/local'
-import { askOf, callKindOf, isAnswered, isSettleable, isUndrafted, kindWords, takesDone, takesKeep, whereOf } from '../../shared/calls'
-import { moreOf as questionMore } from '../../shared/questions'
-import { productBrand, productName } from '../../shared/products'
+} from '../../shared/models/agents'
+import { localText } from '../../shared/tasks/local'
+import {
+  askOf,
+  callKindOf,
+  isAnswered,
+  isSettleable,
+  isUndrafted,
+  kindWords,
+  takesDone,
+  takesKeep,
+  whereOf,
+} from '../../shared/calls/calls'
+import { moreOf as questionMore } from '../../shared/calls/questions'
+import { productBrand, productName } from '../../shared/words/products'
 import {
   checkFailuresOf,
   doingWords,
@@ -73,12 +83,12 @@ import {
   shipText,
   standingOf,
   standingText,
-} from '../../shared/standing'
-import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/steps'
-import { useTaskTitle } from '../../shared/taskTitle'
-import { ago, clock, runningCalmly } from '../../shared/time'
-import { runsOnOf, useWorkers } from '../../shared/useWorkers'
-import { text as stuckText } from '../task/StuckCall'
+} from '../../shared/tasks/standing'
+import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/tasks/steps'
+import { useTaskTitle } from '../../shared/tasks/taskTitle'
+import { ago, clock, runningCalmly } from '../../shared/words/time'
+import { runsOnOf, useWorkers } from '../../shared/computers/useWorkers'
+import { text as stuckText } from '../task/calls/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
 import { ArtifactAsk, ArtifactOnBoard, askedIn, StandaloneAsk } from '../canvases/ArtifactOnBoard'
 import { arrivesQuietly, markArrived, watch } from './arrived'
@@ -87,7 +97,7 @@ import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } fro
 import { useRunningOrder } from './runningOrder'
 import type { LineActions } from './useBoard'
 import type { WorkActions } from './useWorkActions'
-import { useHomeName } from '../../shared/homeName'
+import { useHomeName } from '../../shared/words/homeName'
 
 /*
  * The project's work, as the kit's board lays it out: up next, running,

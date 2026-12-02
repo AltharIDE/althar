@@ -6,8 +6,8 @@ import { SignInWay } from '@althar/ui/foundations'
 import { type AccountSignInStep, accountsText } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
-import { useServices } from '../../data/services'
-import { signInWordsOf, waysFrom } from '../../shared/agents'
+import { useServices } from '../../data/Services'
+import { signInWordsOf, waysFrom } from '../../shared/models/agents'
 import type { StartModel } from '../start/useStart'
 
 /*

@@ -47,11 +47,11 @@ import type {
 import { Api, homeLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
 import { vi } from 'vitest'
 
-import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/appPreferences'
+import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/preferences/appPreferences'
 import { type Client, type ProjectRulesChange, refusedHere } from '../src/renderer/data/client'
 import { withChange } from '../src/renderer/features/rules/useRules'
-import type { Host, PagesHost } from '../src/renderer/data/services'
-import type { HomeState, HomesHost } from '../src/homes'
+import type { Host, PagesHost } from '../src/renderer/data/Services'
+import type { HomeState, HomesHost } from '../src/homes/homes'
 
 /* What the runtime would say, as plain values, and a client that says it. */
 

@@ -5,7 +5,7 @@ import { ApiError, type AgentStatus, type NameKind, patternProblem, type Project
 
 import { canCall, messageOf, type ProjectRulesChange } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * The project rules screen's view model (ADR-013): the rules as they are,

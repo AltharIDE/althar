@@ -5,7 +5,7 @@ import { AutomationAsk, AutomationNote } from '@althar/ui/coordinator'
 import { Problem } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
-import type { AutomationCardContent } from '../../shared/thread'
+import type { AutomationCardContent } from '../../shared/thread/thread'
 import { AutomationCardOf } from './AutomationCardOf'
 import { type AutomationActions, shownAs } from './useAutomations'
 import { nextWords, whenWords } from './words'

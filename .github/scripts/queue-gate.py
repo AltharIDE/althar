@@ -142,7 +142,7 @@ class Gate:
         with tempfile.TemporaryDirectory(prefix='althar-smoke-') as directory:
             command(['git', 'worktree', 'add', '--detach', directory, head])
             try:
-                selector = (Path(__file__).resolve().parents[2] / 'packages/testing/src/select.ts').as_uri()
+                selector = (Path(__file__).resolve().parents[2] / 'packages/testing/src/ci/select.ts').as_uri()
                 output = command(['bun', '-e', '''
                     const {plan, repository} = await import(process.argv[1])
                     console.log(plan(await Bun.stdin.json(), repository(process.argv[2]), 'desktop').windowsE2e)

@@ -17,8 +17,8 @@ Six causes explain most of the pain. Each is measured below, and each measure
 is a baseline that may only fall (`.github/measures.json`).
 
 1. **Every feature goes through the same few files.** The contract
-   (`packages/contracts/src/Api.ts`, 6,901 lines) is in 27% of all commits, and
-   the runtime's `Api.ts` and `Queries.ts` sit beside it. One new call needed
+   (`packages/contracts/src/protocol/api.ts`, 6,901 lines) is in 27% of all commits, and
+   the runtime's `api/api.ts` and `queries.ts` sit beside it. One new call needed
    seven edits across the seam, five of them mechanical: a stub line in two
    test files, a `vi.fn` in the desktop's fake client, a copied member in the
    desktop's client. Any two migrations in flight conflicted, on the tail of
@@ -96,7 +96,7 @@ Guard the wire and remove the busywork that made every later step expensive.
 - **0.8 Layers as a table (M).** `packages/runtime/layers.js` places every
   module in one of eight layers, and `althar/layers` refuses an import up them
   and a module it doesn't place.
-- **0.9 A size gate that doesn't force bad splits (S).** `Queries.ts` is left
+- **0.9 A size gate that doesn't force bad splits (S).** `queries.ts` is left
   out until 1.4, and the gate's message points at the layers.
 - **0.10 What the review found (S).** The lead-switch fix in `ProjectView`, the
   two calls the socket list named that don't exist, the `once()` that did
@@ -117,11 +117,11 @@ Guard the wire and remove the busywork that made every later step expensive.
   store and on the sign-ins a connection started.
 - **1.3 Handlers by area (M).** Each area's handlers in `packages/runtime/src/api/<area>.ts`,
   taking only the services they use, on a small kit of what several share;
-  `Api.ts` composes them and checks the whole with `satisfies ApiHandlers`.
+  `api/api.ts` composes them and checks the whole with `satisfies ApiHandlers`.
 - **1.4 Queries by screen (M, medium risk).** Items, thread, board, home,
   standing and feed, behind the same service, with one watcher that writes
-  cards. Landed: each screen's reads a module of `packages/runtime/src/queries/`
-  on a kit of what several share, which `Queries.ts` composes, under the size
+  cards. Landed: each screen's reads a module of `packages/runtime/src/read/queries/`
+  on a kit of what several share, which `queries.ts` composes, under the size
   gate like every other file.
 - **1.5 Screen reads off the main thread (M, high risk).** To the read workers,
   with an eye on their 32-job queue. Its own item, because it changes timing.
@@ -239,7 +239,7 @@ Its first slices start beside Phase 1.
   changes no behaviour. Tests get `settle()` and `tick(name)`, then a runtime
   test kit replaces module-level recorders, `process.env` writes and
   synchronous git. This takes over Phase 4 of [Tests that hold](tests-that-hold.md).
-  Landed, its first slice: the thin registry (`packages/runtime/src/Background.ts`),
+  Landed, its first slice: the thin registry (`packages/runtime/src/kit/background/background.ts`),
   each runtime's own, through which 37 loops of 25 modules start by name, forked
   in the scope they were, failing and stopping as they did: those on a timer
   (`every`, on the Clock) and those that wait on a queue, the record or a stream
@@ -247,7 +247,7 @@ Its first slices start beside Phase 1.
   loop, from the moment it gathers in. What a round hands to a fiber of its own
   goes through `fork` where it ends by itself (a settled task's stop, a stall's
   action, the end of a review after a merge). `settle()` and `tick(name)` are in
-  the runtime's `tests/support.ts`: they wait on the registry, not the clock, and
+  the runtime's `tests/support/support.ts`: they wait on the registry, not the clock, and
   give up by the test's own time. Two tests that slept a second for a loop tick it
   instead. Forks that don't start by name are a measure. Left: the plans'
   countdown, the usage-limit holds and the host's pressure, whose rounds have to
@@ -258,7 +258,7 @@ Its first slices start beside Phase 1.
   the change, as an outbox on `work_items` or cursors over `record_events`;
   `Live` goes back to streaming the window. First: the reaction to a turn's end.
   Landed, its first slice: what follows a turn's end, on an outbox on
-  `work_items` (`packages/runtime/src/FollowUps.ts`). An outbox rather than
+  `work_items` (`packages/runtime/src/store/records/followUps.ts`). An outbox rather than
   cursors, for three reasons: `work_items` is the outbox 07 describes already,
   with the states, the holder and the attempts a follow-up needs, so nothing
   had to be migrated; a turn's end is given to its reactions only once all of
@@ -266,7 +266,7 @@ Its first slices start beside Phase 1.
   which a cursor woken by the record growing would read before; and a launch
   tells its own follow-ups from an earlier one's by who holds them, as
   `outward.ts` tells its actions. A turn's end is owed in the transaction that
-  records it (`sessionTurns.ts`), one work item each, and given as Live says
+  records it (`sessions/turns/turns.ts`), one work item each, and given as Live says
   the turn ended to each reaction as work of its own by name, one after
   another: Runs checking a step for its report, Changes looking at a lead's
   conflict round, its checks, what it committed and its branches, a helper's
@@ -314,7 +314,7 @@ Its first slices start beside Phase 1.
   Its third slice: what only Runs still took from Live. The person's words
   are owed in the transaction that accepts them (`Sessions.send`), by their
   input, and the start of a turn that carries them in the one that records
-  its prompt sent (`sessionTurns.ts`), by its turn, in one step with what
+  its prompt sent (`sessions/turns/turns.ts`), by its turn, in one step with what
   it gives that nothing interrupts, only while the turn still runs; one
   over or stopped by then is done with nothing given (`forgo`). Their word
   is only what they sent from a window or a paired device (`personsWord`):
@@ -364,7 +364,7 @@ Its first slices start beside Phase 1.
   its status, from the domain lifecycles, with the fact in the same statement
   and rows decoded with schemas. Illegal edges are logged for a release before
   they are refused. In order: node attempts, tasks, runs, attention requests.
-  Landed, its first slice: the helper, `move` (`packages/runtime/src/records.ts`),
+  Landed, its first slice: the helper, `move` (`packages/runtime/src/store/records/records.ts`),
   which moves a row's state from where its caller needs it to stand, or from
   wherever it stands, with what else changes and its next revision, in one
   statement, each edge checked against its lifecycle in `@althar/domain`; one
@@ -383,7 +383,7 @@ Its first slices start beside Phase 1.
   forbids from where it stands, before anything moves. The domain draws an
   attention request's lifecycle, as doc 01's lifetimes say it, and doc 05 draws
   it too. The calls' other writer withdraws an undone turn's calls in one UPDATE
-  that moves no revision (`turnUndo.ts`), which `move` would.
+  that moves no revision (`sessions/turns/undo.ts`), which `move` would.
   Its third slice decided each edge the code took that a lifecycle forbade:
   the doc follows the code where it is a real flow, and of the two that only
   a race took, one is fixed and the other could never happen. `move` now
@@ -476,7 +476,7 @@ Its first slices start beside Phase 1.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
   Landed, its first slice: each kind of thread item keeps what its schema
-  says (`packages/runtime/src/itemContent.ts`), one a kind, the cards Althar
+  says (`packages/runtime/src/store/threads/itemContent.ts`), one a kind, the cards Althar
   writes whole being the contract's. `addItem` and `updateItem` take the kind
   and its content, typed by that schema; the screens' read of items
   (`queries/items.ts`), the recorder of tool calls, a lead's line of skills
@@ -574,7 +574,7 @@ process (3.7).
 - **3.1 `defineTool` (M).** Landed: every one of Althar's tools, 162 by name
   in 170 definitions (a name the coordinator and a lead each have their own
   of counts twice), is one `defineTool` in its area
-  (`packages/runtime/src/toolDefinition.ts`): its name and description, its
+  (`packages/runtime/src/store/tools/toolDefinition.ts`): its name and description, its
   input as the agent reads it (JSON Schema, as listed) and as its call reads
   it (a schema it is decoded with, or a reading of its own that refuses with
   why), who is offered it, and its call. Who is offered it is on the
@@ -659,7 +659,7 @@ process (3.7).
 
 - **3.3 Agents as strategies (M).** Landed: what differs between agents is
   said by each agent's entry in the registry, as its `strategy`
-  (`AgentStrategy`, `packages/provider-adapters/src/registry.ts`), which
+  (`AgentStrategy`, `packages/provider-adapters/src/registry/registry.ts`), which
   every entry says whole: whether its adapter runs `/compact`; how its
   plan's usage is read (`usage`: its own channel first, Codex's app-server,
   then its plan's endpoint; what its sessions say, then the endpoint, Claude
@@ -692,8 +692,8 @@ process (3.7).
   and sync's records by the person's agent), are gone but one, Codex as
   another tool naming its worktrees' folders by their parent. Every agent
   runs the same commands with the same arguments and environment and says
-  the same words, which provider-adapters' `tests/strategy.test.ts` and
-  `tests/serverKeepers.test.ts` hold per agent, as the runtime took each
+  the same words, which provider-adapters' `tests/registry/strategy.test.ts` and
+  `tests/servers/serverKeepers.test.ts` hold per agent, as the runtime took each
   branch by its id. `althar/no-agent-ids` refuses an agent's id, as the
   registry writes it or `claude`, compared, asked with `in`, looked for in
   a list or a set, or keyed on in the runtime's `src`; the lines that name
@@ -868,12 +868,12 @@ process (3.7).
 
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
-  tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
+  tells main, 25 main tells it), is one entry in `apps/desktop/src/channels/channels.ts`
   with what it carries and what it answers. Main's end of them and the
   preload's are the only code that touches Electron's IPC; a handler reads
   what it is sent as `unknown`, as main did, and must answer its channel's
   shape; the preload's bridge satisfies the window's `Host`; and
-  `tests/channels.test.ts` refuses a channel either side uses that isn't
+  `tests/channels/channels.test.ts` refuses a channel either side uses that isn't
   named, or one named that isn't used on both. No channel's name, arguments
   or answer changed. `main.ts` went from 1,831 lines to 457 that put the
   parts together in the order they started before, each part a module that
@@ -921,7 +921,7 @@ work in flight follows, rather than a refactor under it.
   is on a value import cycle, one new call adds no line to a test stub, and
   adding a migration is one file.
 - **The second pull request** does 1.4, the first slice of 1.6, and 1.10. The
-  screens' reads are a module each under `packages/runtime/src/queries/`, with
+  screens' reads are a module each under `packages/runtime/src/read/queries/`, with
   one watcher that writes the board's cards. The window's client makes a method
   of every call from the contract, so a new call needs no edit there; the 233
   methods still written by hand are a count that only falls. The kit is imported

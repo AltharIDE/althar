@@ -5,16 +5,27 @@ import { ApiError, type ConversationView, type FieldAnswer, type SessionSummary,
 
 import { messageOf } from '../../data/client'
 import { type PressOrder, usePress } from '../../data/press'
-import { useServices, useWatch } from '../../data/services'
-import type { OutputSoFar } from '../handed'
-import type { Heard } from '../heard'
-import { inView, isSending, mergeItems, newestReads, queueShown, releasedReadings, sending, takenBack, unsent, waiting } from '../items'
-import { type Choice, moveTo, runningOn, startOf, upcomingOn } from '../models'
-import type { Streamed } from '../thread'
-import { type Outgoing, sentWith } from '../useAttachments'
-import { useOutputs } from '../useOutputs'
-import { useStreamed } from '../useStreamed'
-import { useUnstartedSend } from '../useUnstartedSend'
+import { useServices, useWatch } from '../../data/Services'
+import type { OutputSoFar } from '../items/handed'
+import type { Heard } from '../items/heard'
+import {
+  inView,
+  isSending,
+  mergeItems,
+  newestReads,
+  queueShown,
+  releasedReadings,
+  sending,
+  takenBack,
+  unsent,
+  waiting,
+} from '../items/items'
+import { type Choice, moveTo, runningOn, startOf, upcomingOn } from '../models/models'
+import type { Streamed } from '../thread/thread'
+import { type Outgoing, sentWith } from '../composer/useAttachments'
+import { useOutputs } from '../items/useOutputs'
+import { useStreamed } from '../items/useStreamed'
+import { useUnstartedSend } from '../composer/useUnstartedSend'
 
 /*
  * A conversation's view model, the one every thread with a composer stands

@@ -7,8 +7,8 @@ import { TaskStatus } from '@althar/ui/foundations'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { ago } from '../../shared/time'
+import { useServices } from '../../data/Services'
+import { ago } from '../../shared/words/time'
 import { useArtifact } from './ArtifactInThread'
 
 /*

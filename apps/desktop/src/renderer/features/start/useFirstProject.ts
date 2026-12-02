@@ -4,9 +4,9 @@ import type { ProjectSummary } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { shortFolder } from '../../shared/folders'
-import { factsOf, useFound } from '../../shared/found'
+import { useServices } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
+import { factsOf, useFound } from '../../shared/repositories/found'
 
 /*
  * The first screen's project, before there is one: the repositories main

@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, waitFor, within } from 'storybook/test'
 
-import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/shots'
+import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { Gallery } from '../Gallery/Gallery'
 import { Composer } from '../../composer/Composer/Composer'
 import { TaskFace } from '../TaskFace/TaskFace'

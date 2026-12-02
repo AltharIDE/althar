@@ -4,8 +4,8 @@ import { useMemo } from 'react'
 import type { PlanUsage } from '@althar/contracts'
 
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { useNow } from '../../shared/time'
+import { useServices } from '../../data/Services'
+import { useNow } from '../../shared/words/time'
 import { planOf } from './plan'
 
 /** What the window has of plan usage: null before it is first read, or if that failed. The feed keeps it whole as it changes. */

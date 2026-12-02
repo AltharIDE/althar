@@ -2,8 +2,8 @@ import { Children, type ReactNode, useId } from 'react'
 
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { Light, type LightMotion } from '../../foundations/Light/Light'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import s from './HomeRest.module.css'
 

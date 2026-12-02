@@ -1,0 +1,162 @@
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Exit } from 'effect'
+
+import {
+  attentionRequestLifecycle,
+  canTransition,
+  InvalidTransition,
+  isTerminal,
+  issueChangeLifecycle,
+  type Lifecycle,
+  NodeAttemptState,
+  nodeAttemptLifecycle,
+  ProviderSessionState,
+  providerSessionLifecycle,
+  runLifecycle,
+  taskLifecycle,
+  transition,
+} from '../../src/states/lifecycles'
+import { AttentionState, IssueChangeState, RunState, TaskState } from '../../src/states/vocabulary'
+
+const lifecycles = [
+  { lifecycle: nodeAttemptLifecycle as Lifecycle<string>, states: NodeAttemptState.literals as ReadonlyArray<string> },
+  { lifecycle: providerSessionLifecycle as Lifecycle<string>, states: ProviderSessionState.literals as ReadonlyArray<string> },
+  { lifecycle: taskLifecycle as Lifecycle<string>, states: TaskState.literals as ReadonlyArray<string> },
+  { lifecycle: runLifecycle as Lifecycle<string>, states: RunState.literals as ReadonlyArray<string> },
+  { lifecycle: issueChangeLifecycle as Lifecycle<string>, states: IssueChangeState.literals as ReadonlyArray<string> },
+  { lifecycle: attentionRequestLifecycle as Lifecycle<string>, states: AttentionState.literals as ReadonlyArray<string> },
+]
+
+describe('lifecycles', () => {
+  for (const { lifecycle, states } of lifecycles) {
+    describe(lifecycle.name, () => {
+      it('lists every state once, and moves only to states it knows', () => {
+        assert.deepStrictEqual(Object.keys(lifecycle.edges).toSorted(), [...states].toSorted())
+        for (const targets of Object.values(lifecycle.edges)) {
+          for (const target of targets) assert.include(states, target)
+          assert.strictEqual(new Set(targets).size, targets.length)
+        }
+      })
+
+      it('starts in states it knows, and can reach every state from where it starts', () => {
+        assert.isNotEmpty(lifecycle.starts)
+        for (const start of lifecycle.starts) assert.include(states, start)
+        const seen = new Set(lifecycle.starts)
+        const queue = [...lifecycle.starts]
+        while (queue.length > 0) {
+          const state = queue.shift() as string
+          for (const next of lifecycle.edges[state] ?? []) {
+            if (!seen.has(next)) {
+              seen.add(next)
+              queue.push(next)
+            }
+          }
+        }
+        assert.deepStrictEqual(seen, new Set(states))
+      })
+
+      it('never leaves a terminal state', () => {
+        for (const state of states) {
+          if (isTerminal(lifecycle, state)) {
+            for (const other of states) assert.isFalse(canTransition(lifecycle, state, other))
+          }
+        }
+      })
+    })
+  }
+
+  it('ends a node attempt that another agent takes over as superseded', () => {
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'running', 'superseded'))
+    assert.isTrue(isTerminal(nodeAttemptLifecycle, 'superseded'))
+    assert.isTrue(canTransition(providerSessionLifecycle, 'active', 'superseded'))
+  })
+
+  it('holds an attempt without a person, and lets it run again or pass to another agent', () => {
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'running', 'held'))
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'held', 'running'))
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'held', 'superseded'))
+    assert.isFalse(canTransition(nodeAttemptLifecycle, 'held', 'succeeded'))
+  })
+
+  it('makes an attempt admitted, and holds one before it starts until it is given its place', () => {
+    assert.include(nodeAttemptLifecycle.starts, 'admitted')
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'admitted', 'held'))
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'held', 'admitted'))
+    // One that can't start asks the person, and one the person answered may wait for a place.
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'admitted', 'waiting_attention'))
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'waiting_attention', 'held'))
+  })
+
+  it('ends an attempt at once where its task stops, and failed where it is handed over, which may wait on the person again', () => {
+    for (const from of ['running', 'waiting_attention', 'held'] as const)
+      assert.isTrue(canTransition(nodeAttemptLifecycle, from, 'cancelled'))
+    for (const from of ['admitted', 'waiting_attention', 'held'] as const)
+      assert.isTrue(canTransition(nodeAttemptLifecycle, from, 'failed'))
+    assert.deepStrictEqual(nodeAttemptLifecycle.edges.failed, ['waiting_attention'])
+    // Nothing else leaves an end.
+    for (const end of ['succeeded', 'cancelled', 'superseded'] as const) assert.isTrue(isTerminal(nodeAttemptLifecycle, end))
+  })
+
+  it('reopens an abandoned task, and a merged one only for more work, never as a draft', () => {
+    assert.isTrue(canTransition(taskLifecycle, 'open', 'abandoned'))
+    assert.isTrue(canTransition(taskLifecycle, 'abandoned', 'open'))
+    // Its pull request merged on the host after all, it is done.
+    assert.isTrue(canTransition(taskLifecycle, 'abandoned', 'done'))
+    // A merged task goes back to work when its lead does (ADR-034), and is done again once that is.
+    assert.isFalse(isTerminal(taskLifecycle, 'done'))
+    assert.isTrue(canTransition(taskLifecycle, 'done', 'open'))
+    assert.isTrue(canTransition(taskLifecycle, 'open', 'done'))
+    assert.isFalse(canTransition(taskLifecycle, 'done', 'abandoned'))
+    assert.isFalse(canTransition(taskLifecycle, 'done', 'draft'))
+  })
+
+  it('suspends a stopped run until it runs again or is cancelled', () => {
+    assert.isTrue(canTransition(runLifecycle, 'running', 'suspended'))
+    assert.isTrue(canTransition(runLifecycle, 'suspended', 'running'))
+    assert.isFalse(canTransition(runLifecycle, 'suspended', 'succeeded'))
+    assert.isFalse(canTransition(runLifecycle, 'cancelled', 'running'))
+  })
+
+  it('applies issue changes again only where they failed, and never once applied or discarded', () => {
+    assert.isTrue(canTransition(issueChangeLifecycle, 'failed', 'applying'))
+    assert.isFalse(canTransition(issueChangeLifecycle, 'pending', 'applied'))
+    assert.isTrue(isTerminal(issueChangeLifecycle, 'applied'))
+    assert.isTrue(isTerminal(issueChangeLifecycle, 'discarded'))
+  })
+
+  it('ends a call answered, expired or withdrawn, and opens again only one answered, whose answer failed to carry on', () => {
+    for (const end of ['answered', 'expired', 'withdrawn'] as const) assert.isTrue(canTransition(attentionRequestLifecycle, 'open', end))
+    assert.isTrue(isTerminal(attentionRequestLifecycle, 'expired'))
+    assert.isTrue(isTerminal(attentionRequestLifecycle, 'withdrawn'))
+    assert.deepStrictEqual(attentionRequestLifecycle.edges.answered, ['open'])
+    assert.isFalse(canTransition(attentionRequestLifecycle, 'answered', 'withdrawn'))
+  })
+
+  it('makes a task a draft or open, and a run admitted or running', () => {
+    assert.deepStrictEqual(taskLifecycle.starts, ['draft', 'open'])
+    assert.deepStrictEqual(runLifecycle.starts, ['admitted', 'running'])
+    assert.isFalse(canTransition(taskLifecycle, 'draft', 'done'))
+  })
+
+  it('reconciles an uncertain attempt before deciding its outcome', () => {
+    assert.isFalse(canTransition(nodeAttemptLifecycle, 'uncertain', 'succeeded'))
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'uncertain', 'reconciling'))
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'reconciling', 'succeeded'))
+  })
+
+  it.effect('transition succeeds along an edge', () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* transition(nodeAttemptLifecycle, 'admitted', 'running'), 'running')
+    }),
+  )
+
+  it.effect('transition fails with InvalidTransition off an edge', () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(transition(nodeAttemptLifecycle, 'succeeded', 'running'))
+      assert.isTrue(Exit.isFailure(exit))
+      const error = yield* Effect.flip(transition(providerSessionLifecycle, 'completed', 'active'))
+      assert.instanceOf(error, InvalidTransition)
+      assert.deepStrictEqual([error.lifecycle, error.from, error.to], ['provider session', 'completed', 'active'])
+    }),
+  )
+})

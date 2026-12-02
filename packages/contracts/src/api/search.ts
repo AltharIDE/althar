@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { TaskLineComments } from '../lineComments'
+import { TaskLineComments } from '../messages/lineComments'
 import { CodeLine } from './internal'
 import { call, ClientAuthority } from './rpc'
 import { ChangedFile, Finding, TaskPhase } from './shared'

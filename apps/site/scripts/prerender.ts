@@ -23,7 +23,7 @@ const origin = (process.env.SITE_URL || SITE).replace(/\/+$/, '')
 if (!/^https?:\/\/[^/]+$/.test(origin))
   throw new Error(`SITE_URL must be an origin like https://example.com, got "${process.env.SITE_URL}"`)
 
-const entry = (await import(pathToFileURL(resolve(ssr, 'entry-server.js')).href)) as typeof import('../src/entry-server')
+const entry = (await import(pathToFileURL(resolve(ssr, 'entryServer.js')).href)) as typeof import('../src/entryServer')
 
 /*
  * A lazy page's chunk and its stylesheets aren't in the shell: without them

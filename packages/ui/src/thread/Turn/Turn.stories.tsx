@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { fn } from 'storybook/test'
 
-import { OPUS, UNKNOWN_MODEL } from '../../fixtures/models'
+import { OPUS, UNKNOWN_MODEL } from '../../fixtures/world/models'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { Cite, FileRef } from '../Inline/Inline'

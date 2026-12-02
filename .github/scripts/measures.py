@@ -40,7 +40,7 @@ VALUE_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?fr
 ANY_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|(?:^|\n)\s*import\s*['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]\s*\)""")
 JSON_EXTRACT = re.compile(r'\bjson_extract\b', re.I)
 CODE_HOSTS = ('github', 'gitlab', 'bitbucket')
-# The agent registry's ids (packages/provider-adapters/src/registry.ts), and `claude`, the runtime's name for Claude Code.
+# The agent registry's ids (packages/provider-adapters/src/registry/registry.ts), and `claude`, the runtime's name for Claude Code.
 AGENTS = ('claude-code', 'claude', 'codex', 'opencode', 'copilot', 'copilot-direct', 'junie', 'grok', 'kimi', 'mistral-vibe', 'qwen-code',
           'antigravity')
 TEST = re.compile(r'\bit\.(live|effect)(?:\.\w+(?:\([^)]*\))?)?\(')
@@ -72,17 +72,17 @@ API_ERROR = re.compile(r'\bnew\s+ApiError\(')
 EXPECTED = re.compile(r'\bexport\s+const\s+expected\s*=\s*new\s+Set\(\[(.*?)\]\)', re.S)
 # Each file and folder counted by name is named from the root, so the reorganization's mover rewrites it as it moves
 # (scripts/structure/move.ts).
-WORDS_FILE = 'packages/runtime/src/words.ts'
-CODES_FILE = 'packages/runtime/src/errorCodes.ts'
+WORDS_FILE = 'packages/runtime/src/store/words/words.ts'
+CODES_FILE = 'packages/runtime/src/kit/errors/errorCodes.ts'
 # A fork of the runtime's own, called or passed to pipe; those in the registry that starts background work by name don't count.
 FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
-REGISTRY = 'packages/runtime/src/Background.ts'
+REGISTRY = 'packages/runtime/src/kit/background/background.ts'
 # A listener on what happens now, in the runtime: Live's own file apart, which makes it.
 LISTENS = re.compile(r'\b[lL]ive\)?\.(?:subscribe|events)\b')
-LIVE = 'packages/runtime/src/Live.ts'
+LIVE = 'packages/runtime/src/store/instance/live.ts'
 # A read of the queries' that runs on the store's writer: `run(…)`, not given `onReaders(…)` at once (queries/kit.ts).
 WRITER_READ = re.compile(r'(?<![\w.$])run\((?!\s*onReaders\()')
-QUERIES = 'packages/runtime/src/queries/'
+QUERIES = 'packages/runtime/src/read/queries/'
 # The fake agent, in the adapters' package: Althar's words an agent reads are the runtime's and the adapters' but for it.
 ADAPTERS = 'packages/provider-adapters/src'
 FAKE = 'packages/provider-adapters/src/testing'

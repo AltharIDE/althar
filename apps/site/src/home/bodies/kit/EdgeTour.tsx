@@ -3,9 +3,9 @@ import { EdgeSheet } from '@althar/ui/home'
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 
 // Prototype: the kit's demo world, read from its source.
-import { IslandOpen } from './app'
+import { IslandOpen } from './Tabs'
 import { BrowserWindow, Desktop, EditorWindow, TerminalWindow, type Wallpaper } from './Mac'
-import { useNarrow } from './Narrow'
+import { useNarrow } from './narrow'
 import { Reel, type ReelMoment } from './Reel'
 import { useStill } from '../../../lib/browser'
 import { cx } from '../../../lib/cx'

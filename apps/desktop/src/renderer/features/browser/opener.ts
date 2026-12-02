@@ -1,8 +1,8 @@
 import { createContext, useContext, useMemo } from 'react'
 import { isLocalAddress, THREAD_LINK_FEATURE, workerPreviewTarget } from '@althar/contracts'
 
-import { useServices } from '../../data/services'
-import { usePreferences } from '../../shared/usePreferences'
+import { useServices } from '../../data/Services'
+import { usePreferences } from '../../shared/window/usePreferences'
 import { pages } from './pages'
 
 /*

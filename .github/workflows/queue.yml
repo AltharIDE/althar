@@ -11,7 +11,7 @@ name: queue
 # its files call for, the stress run of its changed tests and Windows' smoke test. So the queue doesn't run them again.
 # It tests what its entries could break together: for each, the checks and unit tests on Linux that both what it
 # changes and what landed beneath it since it branched reach (.github/scripts/queue-entries.py, and queuePlan in
-# packages/testing/src/select.ts), through the same workflows a pull request runs, for the paths the group changes.
+# packages/testing/src/ci/select.ts), through the same workflows a pull request runs, for the paths the group changes.
 # A test only one of them reaches already passed with nothing of the other in its way. Not the end-to-end run, the
 # coverage gates or Windows: a pull request runs them, its coverage gates once it is ready (harness.yml), and
 # post-merge.yml runs them in full after merge, before any release. When the entries can't be told apart, the queue runs
@@ -209,13 +209,13 @@ jobs:
             python3 .github/scripts/wire.py --base HEAD^1
           fi
       # And what the workflows must say for quarantine to keep its word: every job that measures coverage runs its
-      # lapsed tests (packages/testing/src/workflows.ts), with no install.
+      # lapsed tests (packages/testing/src/quarantine/workflows.ts), with no install.
       - if: ${{ !cancelled() }}
         uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
       - if: ${{ !cancelled() }}
-        run: bun packages/testing/src/workflows.ts check
+        run: bun packages/testing/src/quarantine/workflows.ts check
 
   # The one check main's rules require: passes when nothing that ran failed and each pull request's own checks passed on
   # its head. On a pull request, only `numbers` above runs here.

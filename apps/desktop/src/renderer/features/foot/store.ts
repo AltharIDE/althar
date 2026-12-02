@@ -2,7 +2,7 @@ import type { Launch, ShownTerminal, WatchEvent } from '@althar/contracts'
 import { TerminalSession } from '@althar/ui/terminal'
 
 import { type Client, messageOf } from '../../data/client'
-import type { Host } from '../../data/services'
+import type { Host } from '../../data/Services'
 
 /*
  * What a project's status line holds (decisions: workspaces-and-runs,

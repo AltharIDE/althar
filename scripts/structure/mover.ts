@@ -261,7 +261,7 @@ export const report = (summary: Summary): string => {
   return lines.join('\n')
 }
 
-/** The flaky issues a move renames the test of, with the title each should take so its quarantine still finds it (packages/testing/src/flaky.ts). */
+/** The flaky issues a move renames the test of, with the title each should take so its quarantine still finds it (packages/testing/src/quarantine/flaky.ts). */
 export const retitled = (
   issues: ReadonlyArray<{ readonly number: number; readonly title: string }>,
   moved: ReadonlyArray<readonly [string, string]>,

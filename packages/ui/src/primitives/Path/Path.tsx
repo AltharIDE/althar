@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import { ellipsisOf, foldersToDrop, partsOf } from '../../lib/shortPath'
+import { cx } from '../../lib/dom/cx'
+import { ellipsisOf, foldersToDrop, partsOf } from '../../lib/code/shortPath'
 import s from './Path.module.css'
 
 /*

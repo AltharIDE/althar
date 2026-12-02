@@ -683,7 +683,7 @@ now. Nothing reaches the tracker on its word:
   or a GraphQL error of its own internals), leaves it uncertain too; only
   what it refuses is not filed. A draft discarded after it was uncertain is
   told to the coordinator as perhaps on the tracker, not as never filed.
-- **Filings are paced by account** (`issuePace.ts`), since trackers count
+- **Filings are paced by account** (`issues/pace.ts`), since trackers count
   calls per account and some ask for writes to be spaced (GitHub a second
   apart). A filed draft first waits (`waiting`): one filing at a time on an
   account, the next a second after the last, while other accounts file
@@ -717,7 +717,7 @@ needs Issues: Read and write, which is set on the app itself.
 ### Changing issues
 
 Leads and the coordinator change issues that already exist
-(`IssueChanges.ts`), through each tracker's `update`, `comment` and `link`:
+(`issueChanges.ts`), through each tracker's `update`, `comment` and `link`:
 
 - **A lead** changes the issue its task came from, the issues its task
   filed, and any the person named to it (in its thread, or in what they
@@ -738,7 +738,7 @@ Leads and the coordinator change issues that already exist
   first** are kept as a note, as a draft's are. "Change issues without
   asking" was a switch until DEV-182; a project that had it on keeps it as
   such a note (migration 0057).
-- **Read field by field, never all or nothing** (`issueFields.ts`): each
+- **Read field by field, never all or nothing** (`connections/issues/fields.ts`): each
   name is read against the tracker before the card is made (its statuses,
   members, labels, projects, milestones, cycles), a parent by reading that
   issue. What it lacks, a field it hasn't, and what is so already are left
@@ -1380,7 +1380,7 @@ format.
 
 Althar manages no skills yet: each agent finds the person's own and the
 repository's where it always does, and a task's thread says what its lead's
-agent could see and what it loaded (`provider-adapters/src/skills.ts`).
+agent could see and what it loaded (`provider-adapters/src/servers/skills.ts`).
 Everything below it in this section is the model for later, not what runs.
 
 Where each finds them, read from the real agents on 3 November 2026

@@ -251,6 +251,20 @@ pub(crate) async fn others_live() -> Option<Box<dyn Fn(&str) -> bool>> {
 mod tests {
     use super::*;
 
+    /// Waits, up to five seconds, for what a drop let go to be free. A test beside this one that forks a command holds a
+    /// copy of every open file until the child execs, a record's and the login's lock too, so a lock can outlive its drop
+    /// by a moment.
+    fn eventually(free: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !free() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "still held after it was dropped"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn runs_go_side_by_side_and_each_is_told_live_while_held() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
@@ -269,23 +283,15 @@ mod tests {
         assert!(live_in(directory.path(), &first, None));
         assert!(live_in(directory.path(), &second, None));
         drop(one);
-        // Its process let it go: not live, and its record is gone. A test beside this one that forks a command holds a copy
-        // of every open file until the child execs, the record's too, so the lock can outlive its drop by a moment.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while live_in(directory.path(), &first, None) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "still live after its reservation was dropped"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        // Its process let it go: not live, and its record is gone.
+        eventually(|| !live_in(directory.path(), &first, None));
         assert!(!directory.path().join(RUNS).join(&first).exists());
         assert!(live_in(directory.path(), &second, None));
         // An older worker's run it holds the login for stays live, and that worker holding the login stops a start.
         assert!(live_in(directory.path(), &first, Some(&first)));
         drop(two);
         let older = open_private(&directory.path().join(LOCK), true)?;
-        assert!(try_lock(&older, FlockOperation::NonBlockingLockExclusive)?);
+        eventually(|| try_lock(&older, FlockOperation::NonBlockingLockExclusive).unwrap_or(false));
         assert_eq!(
             reserve_in(directory.path(), &second)
                 .err()

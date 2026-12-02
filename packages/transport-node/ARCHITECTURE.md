@@ -4,6 +4,19 @@ Owner: repository maintainers. Depends on `@althar/contracts`, Effect and `ws`; 
 Consumed by the runtime's socket compatibility exports and relayed door, Linux host and CLI.
 No Electron, database or provider dependency belongs here.
 
+The code is in folders under `src/`, a folder for each way in, beside its entry, `index.ts` ([structure.js](structure.js) names them):
+
+| Folder | What it holds |
+| --- | --- |
+| `stream/` | A transport's bytes: the length-prefixed stream (`streamPort.ts`), a socket as one (`socketPort.ts`, `socket.ts`), the handshake frame (`authentication.ts`), and how a transport fails (`errors.ts`) |
+| `client/` | An API connection over it: the client that checks identity, version and home (`client.ts`), the private descriptor it finds (`endpoint.ts`), and disconnecting (`lifetime.ts`) |
+| `ssh/` | Reaching a home over SSH: the command, OpenSSH's literal arguments, its process, and the stdio bridge's protocol |
+| `https/` | Reaching a home directly: HTTPS origins and bootstrap, binary WebSocket, pairing credentials, and a self-signed certificate |
+| `relay/` | A home's link to Althar's relay: its frames (`relayFrames.ts`), the link (`relayLink.ts`), and the Ed25519 key check (`ed25519.ts`) |
+| `snapshots/` | A worker's copy of a repository, as git objects in chunks (`workerSnapshot.ts`) |
+
+`stream` is under the rest; `client`, `ssh`, `https` and `relay` import it and not each other.
+
 ```mermaid
 sequenceDiagram
     participant Client as Attached CLI
@@ -57,7 +70,7 @@ trying the home's relay names, is the desktop's and the phone's to build.
 
 ## Direct HTTPS/WSS
 
-`https.ts` accepts canonical HTTPS origins only. Bootstrap requests are bounded
+`https/https.ts` accepts canonical HTTPS origins only. Bootstrap requests are bounded
 at 16 KiB, follow no redirects and have a ten-second deadline. The operator's
 code supplies the home certificate and its SPKI pin out of band. Node verifies
 the certificate chain against its normal roots and that certificate. The
@@ -67,13 +80,13 @@ A renewal can reconnect with the same key and a chain the client still
 trusts. Replacing a self-signed certificate with another self-signed
 certificate requires pairing again.
 
-`pairing.ts` generates an Ed25519 software key, proves possession against the
+`https/pairing.ts` generates an Ed25519 software key, proves possession against the
 invitation/home/name/key, and validates the returned connection-only device.
 Codes are bounded, canonical base64url with explicit protocol/API versions.
 Private keys remain with the caller and never reach a home. Software storage
 is not proof of human approval.
 
-`webSocket.ts` signs a fresh HTTP challenge and presents its one-use proof in
+`https/webSocket.ts` signs a fresh HTTP challenge and presents its one-use proof in
 the WSS upgrade header. The runtime authenticates before upgrade, so large
 RPC frames are accepted only on authenticated connections. Binary WebSocket
 streams reuse the private socket's wire codec, framing and queue budgets.
@@ -89,7 +102,7 @@ relay region's address. The pin decides as before.
 
 ## The relay link
 
-`relayLink.ts` is a home's side of Althar's relay, to the contract in
+`relay/relayLink.ts` is a home's side of Althar's relay, to the contract in
 [`apps/relay/PROTOCOL.md`](../../apps/relay/PROTOCOL.md). It holds one
 outbound TLS 1.3 connection to `link.<region>.<domain>` with ALPN
 `althar-link/1`, verified against the system's roots or a configured
@@ -170,6 +183,6 @@ renewal, giving it to the relay, as it starts. A pass's `kid` is opaque, any
 printable ASCII up to 256 characters, as a self-hosted relay's signer may
 choose. The relay key is
 refused if its public half is not a point on the curve or is one of small
-order (`ed25519.ts`, the same test as Althar Cloud's), as a signature under
+order (`relay/ed25519.ts`, the same test as Althar Cloud's), as a signature under
 such a key proves nothing.
 

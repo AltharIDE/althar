@@ -4,37 +4,37 @@ import { join } from 'node:path'
 import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
 import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
 
-import { followAppearance } from './appearance'
-import { startAttention } from './attention'
+import { followAppearance } from './windows/appearance'
+import { startAttention } from './attention/attention'
 import { startBrowser } from './browser/main'
 import { showCanvases } from './canvases/main'
 import { startComputerUse } from './computer/main'
-import { startCrashReports } from './crashes'
-import { FIRST_CHROME_WAIT } from './desktopChrome'
-import { startDictation } from './dictation'
-import { holdEdge } from './edgeWindows'
-import { answerFolders } from './folders'
-import { holdPreferences } from './heldPreferences'
+import { startCrashReports } from './diagnostics/crashes'
+import { FIRST_CHROME_WAIT } from './windows/desktopChrome'
+import { startDictation } from './system/dictation'
+import { holdEdge } from './edge/edgeWindows'
+import { answerFolders } from './places/folders'
+import { holdPreferences } from './preferences/heldPreferences'
 import { startHomeConnections } from './homes/main'
-import { tell } from './ipc'
-import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './keyring'
-import { startAtLogin, startedAtLogin, startLaunch } from './launch'
-import { locations as locationsOf } from './locations'
-import { startLogs } from './logs'
-import { showMenu } from './menu'
-import { PICTURE_SCHEME } from './pictureAddress'
-import { answerPlaces, taskFoldersAtStart } from './places'
-import { askingToQuit } from './quit'
+import { tell } from './ipc/ipc'
+import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './system/keyring'
+import { startAtLogin, startedAtLogin, startLaunch } from './diagnostics/launch'
+import { locations as locationsOf } from './places/locations'
+import { startLogs } from './diagnostics/logs'
+import { showMenu } from './windows/menu'
+import { PICTURE_SCHEME } from './places/pictureAddress'
+import { answerPlaces, taskFoldersAtStart } from './places/places'
+import { askingToQuit } from './quit/quit'
 import { startReports } from './report/reports'
-import { runtimeProcess } from './runtimeProcess'
-import { answerSeals } from './sealing'
-import { answerSystem } from './system'
-import { holdUpdates } from './updater'
-import type { UpdateGlance } from './updates'
-import { startUsage } from './usage'
-import { windowFolderOf } from './windowFolder'
-import { startWindows } from './windows'
-import { workerHome } from './workerHome'
+import { runtimeProcess } from './runtimeProcess/runtimeProcess'
+import { answerSeals } from './system/sealing'
+import { answerSystem } from './system/system'
+import { holdUpdates } from './updates/updater'
+import type { UpdateGlance } from './updates/updates'
+import { startUsage } from './diagnostics/usage'
+import { windowFolderOf } from './places/windowFolder'
+import { startWindows } from './windows/windows'
+import { workerHome } from './homes/workerHome'
 
 /*
  * Electron's main process (docs/architecture/02): windows, the app's
@@ -44,20 +44,20 @@ import { workerHome } from './workerHome'
  * it asks for, its folder, Crashpad, one Althar to a profile, the schemes it
  * serves), then each part, what each does once the app is ready, and
  * quitting. Each part is a module that holds its own, takes what it uses and
- * answers its own channels to the window, every one through ipc.ts, as
- * ../channels.ts names them (ARCHITECTURE.md, "The main process"): this
- * launch's log and first screen (launch.ts); the app's own preferences
- * (heldPreferences.ts) and its appearance; what needs the person, outside
- * the window, and the Mac kept awake while work runs (attention.ts); usage
- * data and crash reports, each behind its switch (usage.ts, crashes.ts);
- * Althar's own windows (windows.ts); homes on other computers (homes/); the
+ * answers its own channels to the window, every one through ipc/ipc.ts, as
+ * ../channels/channels.ts names them (ARCHITECTURE.md, "The main process"): this
+ * launch's log and first screen (diagnostics/launch.ts); the app's own preferences
+ * (preferences/heldPreferences.ts) and its appearance; what needs the person, outside
+ * the window, and the Mac kept awake while work runs (attention/attention.ts); usage
+ * data and crash reports, each behind its switch (diagnostics/usage.ts, diagnostics/crashes.ts);
+ * Althar's own windows (windows/windows.ts); homes on other computers (homes/); the
  * runtime's utility process, which starts and restarts as it crashes, and
- * each window's port to it (runtimeProcess.ts); computer use, the pages and
+ * each window's port to it (runtimeProcess/runtimeProcess.ts); computer use, the pages and
  * the canvases beside the conversations (computer/, browser/, canvases/);
  * what the runtime and the window ask of this computer: seals, folders,
  * places, the system's bits and a worker's home; updates, the edge of the
  * screen, the menu, dictation and Report a problem; and Quit with work
- * under way (quit.ts).
+ * under way (quit/quit.ts).
  */
 
 const here = import.meta.dirname
@@ -94,16 +94,16 @@ if (quiet) Notification.isSupported = () => false
 const fakePostHog = __ALTHAR_TEST_HOOKS__ ? (process.env.ALTHAR_FAKE_POSTHOG ?? '') : ''
 const usageTarget = fakePostHog === '' ? __ALTHAR_USAGE__ : { key: 'phc_fake', host: fakePostHog }
 
-/** The profile and worktrees, as the command-line client has them: a Flatpak's home is a fresh empty one each run, so it keeps worktrees beside its profile (locations.ts). */
+/** The profile and worktrees, as the command-line client has them: a Flatpak's home is a fresh empty one each run, so it keeps worktrees beside its profile (places/locations.ts). */
 const locations = () => locationsOf(process.env, process.platform, homedir())
 
-/* Where new tasks' folders go, read from the profile as Althar starts, before the runtime does (places.ts). */
+/* Where new tasks' folders go, read from the profile as Althar starts, before the runtime does (places/places.ts). */
 const taskFolders = taskFoldersAtStart(locations)
 
 // Althar is the name windows, window managers and the desktop see, whichever way the app was started.
 app.setName('Althar')
 
-// Off a Mac Electron draws the application menu's bar at the top of every window, frameless or not; the menu is kept for its accelerators (appMenu), and its bar is hidden here (windowOptions.ts, ADR-019).
+// Off a Mac Electron draws the application menu's bar at the top of every window, frameless or not; the menu is kept for its accelerators (appMenu), and its bar is hidden here (windows/windowOptions.ts, ADR-019).
 if (process.platform !== 'darwin') app.on('browser-window-created', (_event, window) => window.setMenuBarVisibility(false))
 
 // Playwright supplies a basic password store and a mock macOS keychain before main loads. Native credential tests must
@@ -112,14 +112,14 @@ if (__ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_NATIVE_KEYRING === '1') {
   app.commandLine.removeSwitch('password-store')
   app.commandLine.removeSwitch('use-mock-keychain')
 }
-// Off a Mac, ask for a secret service where Electron would fall back to plain text (keyring.ts).
+// Off a Mac, ask for a secret service where Electron would fall back to plain text (system/keyring.ts).
 const store = passwordStore(process.argv, process.env.XDG_CURRENT_DESKTOP, process.env.FLATPAK_ID !== undefined, process.platform)
 if (store !== null) app.commandLine.appendSwitch('password-store', store)
-// In any Linux Flatpak, sign-ins prefer the app-specific Secret portal key (keyring.ts).
+// In any Linux Flatpak, sign-ins prefer the app-specific Secret portal key (system/keyring.ts).
 const portal = sealsWithPortal(process.env.FLATPAK_ID !== undefined, process.platform)
 if (portal) app.commandLine.appendSwitch('enable-features', withPortalFeature(app.commandLine.getSwitchValue('enable-features')))
 
-/* Where the window keeps what it remembers, its tabs and pinned models (windowFolder.ts). */
+/* Where the window keeps what it remembers, its tabs and pinned models (places/windowFolder.ts). */
 const ownProfile = process.env.ALTHAR_PROFILE
 app.setPath(
   'userData',
@@ -129,7 +129,7 @@ app.setPath(
 /*
  * Native crashes, in any of Althar's processes, as Crashpad's minidumps,
  * kept in the profile's window folder and never uploaded: the next launch
- * says only that one happened, where crash reports are on (crashReports.ts).
+ * says only that one happened, where crash reports are on (diagnostics/crashReports.ts).
  */
 crashReporter.start({ uploadToServer: false })
 
@@ -147,7 +147,7 @@ if (!primary) app.quit()
 const ready = primary ? app.whenReady() : new Promise<void>(() => {})
 
 /*
- * The app's logs (logs.ts, DEV-61): where the system keeps an app's logs, or
+ * The app's logs (diagnostics/logs.ts, DEV-61): where the system keeps an app's logs, or
  * in a profile of its own where one was given, so a test's stay with it.
  */
 const logs = startLogs({
@@ -158,7 +158,7 @@ const launch = startLaunch(logs, () => runtime.post({ type: 'first-screen' }))
 
 /*
  * Pictures agents hand back reach the window at an address of Althar's own,
- * answered from the artifact store (pictures.ts): a standard, secure scheme,
+ * answered from the artifact store (places/pictures.ts): a standard, secure scheme,
  * registered before the app is ready, as Electron asks.
  */
 protocol.registerSchemesAsPrivileged([
@@ -168,13 +168,13 @@ protocol.registerSchemesAsPrivileged([
   { scheme: WORKER_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ])
 
-/* Light, dark or as the system is, and on Linux the desktop's scheme followed for it (appearance.ts). */
+/* Light, dark or as the system is, and on Linux the desktop's scheme followed for it (windows/appearance.ts). */
 const appearance = followAppearance(
   () => preferences.now().appearance,
   () => locations().profile,
 )
 
-/* The app's own preferences, read from the profile, and acted on as they are read and as the person changes one (heldPreferences.ts). */
+/* The app's own preferences, read from the profile, and acted on as they are read and as the person changes one (preferences/heldPreferences.ts). */
 const preferences = holdPreferences({
   profile: () => locations().profile,
   read: (kept) => {
@@ -194,7 +194,7 @@ const preferences = holdPreferences({
   },
 })
 
-/* What the runtime says needs the person, outside the window, and the Mac kept awake while work runs (attention.ts). */
+/* What the runtime says needs the person, outside the window, and the Mac kept awake while work runs (attention/attention.ts). */
 const attention = startAttention({
   preferences,
   homeOf: (id) => homeKeyOf(id),
@@ -205,7 +205,7 @@ const attention = startAttention({
   waiting: (count) => edge.waiting(count),
 })
 
-/* Anonymous usage data from this launch, while the person's switch is on (usage.ts). */
+/* Anonymous usage data from this launch, while the person's switch is on (diagnostics/usage.ts). */
 const usage = startUsage({
   target: usageTarget,
   profile: () => locations().profile,
@@ -214,7 +214,7 @@ const usage = startUsage({
   mineLocal: (contents) => windows.mineLocal(contents),
 })
 
-/* Crash reports from this launch, while their own switch is on (crashes.ts). */
+/* Crash reports from this launch, while their own switch is on (diagnostics/crashes.ts). */
 const crashes = startCrashReports({
   target: usageTarget,
   profile: () => locations().profile,
@@ -229,7 +229,7 @@ const crashes = startCrashReports({
 const sendersStopped = () =>
   Promise.race([Promise.all([usage.stop(), crashes.stop()]), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
 
-/* Althar's own windows, apart from the edge's pages (windows.ts). */
+/* Althar's own windows, apart from the edge's pages (windows/windows.ts). */
 const windows = startWindows({
   here,
   quiet,
@@ -267,7 +267,7 @@ const homeKeyOf = (id: number) => {
   return current.kind === 'local' ? 'local' : current.home.homeId
 }
 
-/* The runtime's utility process, and each window's port to it (runtimeProcess.ts). */
+/* The runtime's utility process, and each window's port to it (runtimeProcess/runtimeProcess.ts). */
 const runtime = runtimeProcess({
   entry: join(here, '../runtime/runtime.js'),
   profile: () => locations().profile,
@@ -292,13 +292,13 @@ const computers = startComputerUse({ here, runtime, windows, quitting: () => qui
 // Nothing runs without the runtime; a new one says again.
 runtime.gone(attention.stopped)
 
-/* The runtime's secrets, sealed and opened as it asks (sealing.ts). */
+/* The runtime's secrets, sealed and opened as it asks (system/sealing.ts). */
 answerSeals(runtime, portal)
 
 /* The pages beside the conversations, and the screenshots agents ask for (browser/main.ts). */
 const browser = startBrowser({ here, runtime, windows, preferences, quitting: () => quitting })
 
-/* A worker's preview and a copy of its files, through the window's home (workerHome.ts). */
+/* A worker's preview and a copy of its files, through the window's home (homes/workerHome.ts). */
 const worker = workerHome({
   onThisComputer,
   homePort: (id, signal) => homes.previewPort(id, signal),
@@ -306,10 +306,10 @@ const worker = workerHome({
   mine: windows.mine,
 })
 
-/* Folders and files the window hands the runtime, each as a grant (folders.ts). */
+/* Folders and files the window hands the runtime, each as a grant (places/folders.ts). */
 answerFolders({ onThisComputer, allow: runtime.allowFolder })
 
-/* Where Althar keeps its data, and where new tasks' folders go (places.ts). */
+/* Where Althar keeps its data, and where new tasks' folders go (places/places.ts). */
 answerPlaces({
   profile: () => locations().profile,
   logs,
@@ -319,13 +319,13 @@ answerPlaces({
   onThisComputer,
 })
 
-/* What the window asks of the system around it: the Dock's icon, an editor's, alert sounds, a token on the clipboard (system.ts). */
+/* What the window asks of the system around it: the Dock's icon, an editor's, alert sounds, a token on the clipboard (system/system.ts). */
 const system = answerSystem({ here, profile: () => locations().profile, onThisComputer })
 
-/* Updates, in a packaged app only, once the app is ready (updater.ts). */
+/* Updates, in a packaged app only, once the app is ready (updates/updater.ts). */
 const updates = holdUpdates()
 
-/* Althar at the edge of the screen, once the app is ready (edgeWindows.ts). */
+/* Althar at the edge of the screen, once the app is ready (edge/edgeWindows.ts). */
 const edge = holdEdge({
   openThread: (threadId) => windows.openThread(threadId),
   bringForward: () => void windows.bringForward(),
@@ -386,7 +386,7 @@ void ready.then(() => {
     })
   startReports({
     profile: () => locations().profile,
-    // The install's one id, the one usage data keeps (usageData.ts), whether or not its switch is on.
+    // The install's one id, the one usage data keeps (diagnostics/usageData.ts), whether or not its switch is on.
     installId: () => usage.install.then((kept) => kept.id),
     logs: logs.dir,
     askRuntime: (threadId) => runtime.ask('facts', threadId),
@@ -422,7 +422,7 @@ app.on('window-all-closed', () => {
   quit.lastClosed()
 })
 
-/* Quit with work under way asks the person what to do (quit.ts). */
+/* Quit with work under way asks the person what to do (quit/quit.ts). */
 const quit = askingToQuit({
   runtime,
   windows,

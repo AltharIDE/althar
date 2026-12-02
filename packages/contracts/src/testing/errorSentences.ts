@@ -1,6 +1,6 @@
 import { SchemaAST } from 'effect'
 
-import { ErrorCode, type SentCode } from '../errorCodes'
+import { ErrorCode, type SentCode } from '../versions/errorCodes'
 
 /*
  * Every sentence a client released before codes read for each code (docs/plans/refactor.md, 3.6), for the tests that

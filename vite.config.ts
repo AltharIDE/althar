@@ -41,7 +41,7 @@ export default defineConfig({
       },
       /* But where those two are made, and the fake agent, whose scratch files are a test's. */
       {
-        files: ['packages/provider-adapters/src/removal.ts', 'packages/provider-adapters/src/testing/**'],
+        files: ['packages/provider-adapters/src/processes/removal.ts', 'packages/provider-adapters/src/testing/**'],
         rules: { 'althar/one-removal': 'off' },
       },
       /* The runtime, what it runs, and the app's main process start no process and copy no folder synchronously (lint/thread.js). */
@@ -101,11 +101,11 @@ export default defineConfig({
         rules: { 'althar/layers': 'error' },
       },
       /*
-       * A call is made in its area, and each package's Api.ts only puts the areas together (lint/areas.js; AGENTS.md,
-       * "Where a change goes").
+       * A call is made in its area, and the contract's protocol/api.ts and the runtime's api/api.ts only put the areas
+       * together (lint/areas.js; AGENTS.md, "Where a change goes").
        */
       {
-        files: ['packages/contracts/src/Api.ts', 'packages/runtime/src/Api.ts'],
+        files: ['packages/contracts/src/protocol/api.ts', 'packages/runtime/src/api/api.ts'],
         rules: { 'althar/calls-in-areas': 'error' },
       },
       /* Each call says its rules as it is made, never annotated on after (lint/areas.js; packages/contracts/src/api/rpc.ts). */
@@ -126,7 +126,7 @@ export default defineConfig({
       },
       /* But the tests of real agents and real accounts, run by hand with configs of their own, a benchmark run by hand, and @althar/testing's own, which test the budget. */
       {
-        files: ['**/tests/agents/**', '**/tests/real/**', '**/openBenchMerged.test.ts', 'packages/testing/**'],
+        files: ['packages/provider-adapters/tests/agents/**', '**/tests/real/**', '**/openBenchMerged.test.ts', 'packages/testing/**'],
         rules: { 'althar/test-time': 'off' },
       },
       /* An end-to-end spec takes the budget's times, never sleeps, and presses each system's own keys (lint/budget.js, lint/keys.js). */
@@ -136,7 +136,7 @@ export default defineConfig({
       },
       /* But the specs that drive real agents or a machine of the person's own, run by hand, which take as long as those do. */
       {
-        files: ['apps/desktop/e2e/{real,real-tools,real-artifact,workerLab}.spec.ts'],
+        files: ['apps/desktop/e2e/{real,realTools,realArtifact,workerLab}.spec.ts'],
         rules: { 'althar/spec-time': 'off', 'althar/system-keys': 'off' },
       },
       /* No test or fixture rests on a date still to come (lint/dates.js). */

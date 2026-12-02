@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type CSSProperties, useState } from 'react'
 import { fn } from 'storybook/test'
 
-import { PROJECTS, MERIDIAN } from '../../fixtures/chrome'
+import { PROJECTS, MERIDIAN } from '../../fixtures/home/chrome'
 import { Room } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { BackCrumb } from '../BackCrumb/BackCrumb'

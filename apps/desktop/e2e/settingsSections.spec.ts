@@ -15,7 +15,7 @@ import { launch, openFirstProject, projectSettings, sizeWindow, still, backToWor
  * kept in test-results/sections. What each says is also checked, so the spec stands as a smoke test of the new structure.
  */
 
-const FAKE_SERVER = join(import.meta.dirname, '..', '..', '..', 'packages', 'runtime', 'tests', 'fixtures', 'mcp', 'server.mjs')
+const FAKE_SERVER = join(import.meta.dirname, '..', '..', '..', 'packages', 'runtime', 'tests', 'support', 'fixtures', 'mcp', 'server.mjs')
 
 const SERVERS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
   ['github', { type: 'stdio', command: 'node', args: [FAKE_SERVER, 'pages'] }],

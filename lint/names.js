@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 
 import { defineRule } from 'vite-plus/lint/plugins'
 
@@ -14,11 +14,14 @@ import { REPOSITORY, TABLES, pathFrom, tableAt } from './tables.js'
  *
  * Named otherwise and allowed: a test, spec, story, benchmark, fixture, worker or config, which is named after what it
  * covers or the tool's own way (`TaskCard.stories.tsx`, `stories.thread.test.tsx`, `vite.node.config.ts`); a
- * declaration (`.d.ts`); a migration (`0111_goal_setters.ts`, in a `migrations` folder); generated code, which is the
- * Protobuf code buf writes, in a `src/gen` folder (packages/worker-protocol/buf.gen.yaml); a folder named after the
- * component it holds (`TaskCard/`, holding `TaskCard.tsx`), which keeps its name rather than change it in case alone,
- * as a checkout on a Mac or on Windows doesn't follow; and a folder of a tool's own, whose name starts with `.` or `__`
- * (`.storybook`, `__snapshots__`). A package whose table is `exempt` (lint/tables.js) isn't read, until it is moved.
+ * declaration (`.d.ts`); a migration (`0111_goal_setters.ts`, or a folder of its name, `0001_initial/`, in a
+ * `migrations` folder); generated code, which is the Protobuf code buf writes, in a `src/gen` folder
+ * (packages/worker-protocol/buf.gen.yaml); a component's folder in PascalCase, which keeps its name rather than change
+ * it in case alone, as a checkout on a Mac or on Windows doesn't follow: one named after the component it holds
+ * (`TaskCard/`, holding `TaskCard.tsx`), or after the family of components or stories it holds (`ClearChat/`, holding
+ * `ClearChatDialog.tsx` and `ClearedLine.tsx`), and in tests/ one that mirrors such a folder of src/; and a folder of a
+ * tool's own, whose name starts with `.` or `__` (`.storybook`, `__snapshots__`). A package whose table is `exempt`
+ * (lint/tables.js) isn't read, until it is moved.
  */
 
 const CAMEL = /^[a-z][a-zA-Z0-9]*$/
@@ -27,12 +30,17 @@ const SOURCE = /\.(?:[cm]?ts|tsx)$/
 /** A file with a role, named after what it covers: its name, more words after dots, the role, and the extension. */
 const ROLE = /^([^.]+)((?:\.[^.]+)*)\.(?:test|spec|stories|bench|fixture|worker|config)\.(?:[cm]?ts|tsx)$/
 const MIGRATION = /(?:^|\/)migrations\/\d{4}_[a-z0-9_]+\.ts$/
+/** A migration's own folder, named as its file would be. */
+const MIGRATION_FOLDER = /^\d{4}_[a-z0-9_]+$/
 const GENERATED = /(?:^|\/)src\/gen\//
 
-/** Whether `path` is a file on the disk. */
-const isFileAt = (path) => {
+/** A component's file, or its stories, named in PascalCase. */
+const COMPONENT_FILE = /^[A-Z][a-zA-Z0-9]*(?:\.stories)?\.tsx$/
+
+/** Whether a folder on the disk holds a component's file of its own. */
+const holdsComponentAt = (folder) => {
   try {
-    return statSync(path).isFile()
+    return readdirSync(folder).some((name) => COMPONENT_FILE.test(name))
   } catch {
     return false
   }
@@ -151,16 +159,20 @@ const mainExport = (program, stem) => {
     return { name: own ?? 'its default export', component: isComponent(value, own, declared) }
   }
   const component = ([name, value]) => isComponent(value, name, declared)
+  // Named as the file is: exactly, where a file exports a component and a value its name differs from in case alone.
   const found =
-    exported.find(([name]) => name === 'default' || name?.toLowerCase() === stem.toLowerCase()) ?? exported.find(component) ?? exported[0]
+    exported.find(([name]) => name === 'default' || name === stem) ??
+    exported.find(([name]) => name?.toLowerCase() === stem.toLowerCase()) ??
+    exported.find(component) ??
+    exported[0]
   return found === undefined ? undefined : { name: found[0] === 'default' ? 'its default export' : found[0], component: component(found) }
 }
 
 /**
  * The rule, for files whose paths are read from `root`, over `tables`, finding a component's folder's file with
- * `isFile`: the repository's, its tables and its disk, but where a test gives its own.
+ * `holdsComponent`: the repository's, its tables and its disk, but where a test gives its own.
  */
-export const namesRule = ({ root = REPOSITORY, tables = TABLES, isFile = isFileAt } = {}) =>
+export const namesRule = ({ root = REPOSITORY, tables = TABLES, holdsComponent = holdsComponentAt } = {}) =>
   defineRule({
     meta: {
       type: 'problem',
@@ -189,9 +201,13 @@ export const namesRule = ({ root = REPOSITORY, tables = TABLES, isFile = isFileA
         Program(node) {
           folders.forEach((folder, at) => {
             if (CAMEL.test(folder) || folder.startsWith('.') || folder.startsWith('__')) return
+            if (MIGRATION_FOLDER.test(folder) && folders[at - 1] === 'migrations') return
             // A component's own folder keeps its name: renaming a folder in case alone misleads a Mac's and Windows' checkouts.
-            const place = `${root}/${table.package}/${folders.slice(0, at + 1).join('/')}`
-            if (PASCAL.test(folder) && isFile(`${place}/${folder}.tsx`)) return
+            // A test's folder is the one of src/ it mirrors.
+            const under = folders.slice(0, at + 1)
+            const place = `${root}/${table.package}/${under.join('/')}`
+            const mirrored = under[0] === 'tests' ? `${root}/${table.root}/${under.slice(1).join('/')}` : undefined
+            if (PASCAL.test(folder) && (holdsComponent(place) || (mirrored !== undefined && holdsComponent(mirrored)))) return
             context.report({ node, messageId: 'folder', data: { folder, path, suggested: camelOf(folder) } })
           })
           if (!SOURCE.test(name) || /\.d\.[cm]?ts$/.test(name) || MIGRATION.test(path) || GENERATED.test(path)) return

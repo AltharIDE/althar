@@ -1,7 +1,7 @@
 import { ReportProblem } from '@althar/ui/chrome'
 import { keys, modKey } from '@althar/ui/foundations'
 
-import type { Host } from '../../data/services'
+import type { Host } from '../../data/Services'
 import { itemsOf, text } from './reportWords'
 import { type ReportModel, useReport } from './useReport'
 

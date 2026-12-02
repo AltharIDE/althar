@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
 
 import { move, report, retitled } from '../../../scripts/structure/mover'
-import { realPath, removeTreeSync } from '../src/files'
+import { realPath, removeTreeSync } from '../src/setup/files'
 
 /*
  * The reorganization's mover (scripts/structure/move.ts; docs/decisions/foundations.md, "How the code is laid out"),

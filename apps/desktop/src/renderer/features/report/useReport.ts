@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReportDraft } from '@althar/ui/chrome'
 
 import type { Opened, ReportPreview, Sent } from '../../../main/report/bundle'
-import type { ProblemAbout, ReportHost } from '../../data/services'
+import type { ProblemAbout, ReportHost } from '../../data/Services'
 import { contextOf } from './reportWords'
 
 /*

@@ -31,7 +31,7 @@ export type Block =
   /** A card for each agent Althar runs (AGENT_DOCS). */
   | { agents: true }
 
-/** The brand pack's screens the docs show (brand/src/screenshots.ts). */
+/** The brand pack's screens the docs show (brand/src/pages/screenshots.ts). */
 export type Shot = 'first-run' | 'project-home' | 'plan' | 'graph' | 'review'
 
 export interface Section {
@@ -100,7 +100,7 @@ export const INSTALLING: DocPage = {
   ],
 }
 
-/** How each agent Althar runs is paid for, got and signed in, as its entry in the agents' registry has it (packages/provider-adapters/src/registry.ts). */
+/** How each agent Althar runs is paid for, got and signed in, as its entry in the agents' registry has it (packages/provider-adapters/src/registry/registry.ts). */
 export interface AgentDoc {
   agent: Agent
   /** What pays for it, as the README says: a plan, a key, or either. */

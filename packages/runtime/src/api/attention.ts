@@ -1,7 +1,7 @@
 import type { ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 
-import { Nudges } from '../Nudges'
+import { Nudges } from '../read/host/nudges'
 
 /**
  * The attention stream a native host subscribes to without the desktop client.

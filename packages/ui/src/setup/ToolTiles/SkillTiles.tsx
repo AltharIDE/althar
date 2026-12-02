@@ -1,9 +1,9 @@
 import { type ReactNode, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import { ListMotion } from '../../lib/ListMotion'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'

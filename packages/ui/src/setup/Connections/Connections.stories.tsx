@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CONNECTED, SERVICES, WORKSPACE_TO_SIGN_IN, WORKSPACES } from '../../fixtures/setup'
+import { CONNECTED, SERVICES, WORKSPACE_TO_SIGN_IN, WORKSPACES } from '../../fixtures/setup/setup'
 import { States } from '../../storybook/States'
 import { Connections } from './Connections'
 

@@ -1,7 +1,7 @@
 import { computerCallOf, computerDecisionOf, computerOwnerOf, type ComputerDone } from '@althar/runtime/computerBridge'
 import type { WebContents } from 'electron'
 
-import { answer, type Answering } from '../ipc'
+import { answer, type Answering } from '../ipc/ipc'
 import type { ComputerSessions } from './sessions'
 
 const task = (value: unknown): value is string => typeof value === 'string' && /^task_[0-9a-f]{32}$/.test(value)

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { isoAfter } from '../src/time'
+import { isoAfter } from '../src/budget/time'
 
 /*
  * Althar's own lint rules (lint/, run on every package by the root vite.config.ts), as they read the code they check:
@@ -470,7 +470,7 @@ check(ts, 'no-future-dates', noFutureDates, {
 
 check(ts, 'calls-in-areas', callsInAreas, {
   valid: [
-    // The contract's Api.ts merges the areas' groups, and the runtime's spreads their handlers.
+    // The contract's protocol/api.ts merges the areas' groups, and the runtime's spreads their handlers.
     `export const Api = HomeApi.merge(DevicesApi, ThreadsApi)`,
     `const handlers = { ...areas.home, ...areas.threads } satisfies ApiHandlers`,
     `function* compose(kit) { return { home: yield* homeHandlers(kit), threads: yield* threadsHandlers(kit) } }`,
@@ -901,9 +901,9 @@ const FILES: Record<string, number> = {
   '/work/packages/runtime/src/workflow/runs': 20,
 }
 const structure = structureRule({ root: '/work', tables: TABLES, count: (folder: string) => FILES[folder] ?? 0 })
-/** The components whose folders are named after them, as the disk holds them. */
-const COMPONENTS = new Set(['/work/packages/kit/src/parts/TaskCard/TaskCard.tsx'])
-const fileNames = namesRule({ root: '/work', tables: TABLES, isFile: (path: string) => COMPONENTS.has(path) })
+/** The folders that hold a component's file, named after one or a family, as the disk holds them. */
+const COMPONENTS = new Set(['/work/packages/kit/src/parts/TaskCard', '/work/packages/kit/src/parts/ClearChat'])
+const fileNames = namesRule({ root: '/work', tables: TABLES, holdsComponent: (folder: string) => COMPONENTS.has(folder) })
 
 /** A file of the repository at /work, by its path from the root. */
 const at = (path: string) => `/work/${path}`
@@ -1020,6 +1020,11 @@ check(tsx, 'file-names', fileNames, {
       filename: at('packages/kit/src/parts/Pending.tsx'),
       code: "export const pendingText = { waiting: 'Waiting' }\nexport function ThreadPending() { return <div /> }",
     },
+    // A component named as the file is, before a value whose name differs from it in case alone.
+    {
+      filename: at('packages/kit/src/parts/Typing.tsx'),
+      code: 'export const typing = (text) => text.length\nexport function Typing() { return <div /> }',
+    },
     // Named after what they cover, or the tool's own way.
     { filename: at('packages/kit/tests/TaskCard.test.tsx'), code: 'export {}' },
     { filename: at('packages/kit/tests/stories.thread.test.tsx'), code: 'export {}' },
@@ -1030,12 +1035,17 @@ check(tsx, 'file-names', fileNames, {
     { filename: at('packages/kit/src/vite-env.d.ts'), code: 'export {}' },
     // A migration, generated code, and a tool's own folders.
     { filename: at('packages/kit/src/migrations/0111_goal_setters.ts'), code: 'export {}' },
+    { filename: at('packages/kit/src/migrations/0001_initial/columns.ts'), code: 'export {}' },
     { filename: at('packages/kit/src/gen/althar/worker/v1/control_pb.ts'), code: 'export {}' },
     { filename: at('packages/kit/.storybook/main.ts'), code: 'export {}' },
     { filename: at('packages/kit/tests/__snapshots__/board.ts'), code: 'export {}' },
     // A folder named after the component it holds keeps its name, for that file and the rest.
     { filename: at('packages/kit/src/parts/TaskCard/TaskCard.tsx'), code: 'export function TaskCard() { return <div /> }' },
     { filename: at('packages/kit/src/parts/TaskCard/cardWords.ts'), code: 'export const words = 1' },
+    // One named after the family of components it holds, and a test's folder that mirrors either.
+    { filename: at('packages/kit/src/parts/ClearChat/clearing.ts'), code: 'export const clearing = 1' },
+    { filename: at('packages/kit/tests/parts/TaskCard/TaskCard.test.tsx'), code: 'export {}' },
+    { filename: at('packages/kit/tests/parts/ClearChat/clearing.test.ts'), code: 'export {}' },
     // An exempt package, and a file of no package.
     { filename: at('packages/old/src/Bad-Name/Sessions.ts'), code: 'export {}' },
     { filename: at('scripts/structure/move.ts'), code: 'export {}' },
@@ -1087,6 +1097,25 @@ check(tsx, 'file-names', fileNames, {
       filename: at('packages/kit/src/parts/Chips/chipWords.ts'),
       code: 'export const words = 1',
       errors: [{ messageId: 'folder', data: { folder: 'Chips', path: 'packages/kit/src/parts/Chips/chipWords.ts', suggested: 'chips' } }],
+    },
+    // A test's folder in PascalCase that mirrors no component's folder.
+    {
+      filename: at('packages/kit/tests/parts/Chips/chips.test.ts'),
+      code: 'export {}',
+      errors: [
+        { messageId: 'folder', data: { folder: 'Chips', path: 'packages/kit/tests/parts/Chips/chips.test.ts', suggested: 'chips' } },
+      ],
+    },
+    // A migration's folder's name, but not in a migrations folder.
+    {
+      filename: at('packages/kit/src/0001_initial/columns.ts'),
+      code: 'export {}',
+      errors: [
+        {
+          messageId: 'folder',
+          data: { folder: '0001_initial', path: 'packages/kit/src/0001_initial/columns.ts', suggested: '0001Initial' },
+        },
+      ],
     },
     {
       filename: at('packages/kit/src/Thread/Shell/index.ts'),

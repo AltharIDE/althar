@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 
-import { cx } from '../../lib/cx'
-import { reducedMotion } from '../../lib/motion'
-import type { RootProps } from '../../lib/props'
-import { springEasing } from '../../lib/spring'
-import { useTheme } from '../../lib/theme'
+import { cx } from '../../lib/dom/cx'
+import { reducedMotion } from '../../lib/motion/motion'
+import type { RootProps } from '../../lib/dom/props'
+import { springEasing } from '../../lib/motion/spring'
+import { useTheme } from '../../lib/dom/theme'
 import { COLUMNS, type Column, drawColumn, drawGrain, PICTURE } from './columns'
 import s from './Light.module.css'
 

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect, type Page, test } from '@playwright/test'
 
-import { CHRISTMAS_ENDS } from '../src/main/appIcons'
+import { CHRISTMAS_ENDS } from '../src/main/system/appIcons'
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, still } from './support'
 

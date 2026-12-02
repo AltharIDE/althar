@@ -7,7 +7,7 @@ import { type ComputerId, computersFor } from './data'
 import { DirectionA } from './DirectionA'
 import { DirectionB } from './DirectionB'
 import { DirectionC } from './DirectionC'
-import { type Answers, type Link, WindowFrame } from './parts'
+import { type Answers, type Link, WindowFrame } from './Parts'
 import s from './workbench.module.css'
 
 /*

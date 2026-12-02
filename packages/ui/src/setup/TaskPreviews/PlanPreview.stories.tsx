@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, userEvent, within } from 'storybook/test'
 
-import { CODEX, OPUS } from '../../fixtures/models'
+import { CODEX, OPUS } from '../../fixtures/world/models'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { States } from '../../storybook/States'
 import type { Countdown } from '../PlansAndReviews/PlansAndReviews'

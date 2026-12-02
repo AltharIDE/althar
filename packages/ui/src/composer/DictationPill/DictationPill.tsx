@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Problem } from '../../primitives/Problem/Problem'

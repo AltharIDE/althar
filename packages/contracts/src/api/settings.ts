@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { SettingChanged } from '../settings'
+import { SettingChanged } from '../settings/settings'
 import { call, ClientAuthority, command } from './rpc'
 import { AccountStrategy, AfterMergeRule, FolderWait, PresetParts, ShipRoute } from './shared'
 

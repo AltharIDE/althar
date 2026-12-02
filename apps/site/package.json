@@ -7,11 +7,11 @@
   "type": "module",
   "exports": {
     "./changelog": "./src/content/changelog.ts",
-    "./highlights": "./src/changelog/takes/LogData.ts"
+    "./highlights": "./src/changelog/takes/logData.ts"
   },
   "scripts": {
     "dev": "vp dev",
-    "build": "vp build && vp build --ssr src/entry-server.tsx --outDir .ssr && bun scripts/prerender.ts && bun scripts/test-built.ts",
+    "build": "vp build && vp build --ssr src/entryServer.tsx --outDir .ssr && bun scripts/prerender.ts && bun scripts/testBuilt.ts",
     "preview": "vp preview",
     "deploy": "bun run build && wrangler deploy",
     "check": "vp check",

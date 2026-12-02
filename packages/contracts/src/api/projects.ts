@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { BroughtIn, Elsewhere } from '../elsewhere'
-import { FeedPosition } from '../identities'
+import { BroughtIn, Elsewhere } from '../elsewhere/elsewhere'
+import { FeedPosition } from '../homes/identities'
 import { call, ClientAuthority, command, ruled } from './rpc'
 import {
   AccountStrategy,
@@ -425,7 +425,7 @@ export const ProjectRulesView = Schema.Struct({
   rotateAccounts: Schema.Boolean,
   accountStrategy: AccountStrategy,
   onlyAccounts: Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-  /** The person's patterns for branches and titles (`names.ts`), over what each repository says; null without one. */
+  /** The person's patterns for branches and titles (`projects/names.ts`), over what each repository says; null without one. */
   branchPattern: Schema.NullOr(Schema.String),
   titlePattern: Schema.NullOr(Schema.String),
   /** Whether a task's issue is moved along with it: to its tracker's In Progress as it starts, In Review and Done with its pull request. */

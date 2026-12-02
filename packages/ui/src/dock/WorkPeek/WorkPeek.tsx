@@ -1,7 +1,7 @@
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus, TrackStep, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { TaskGlyph } from '../../primitives/TaskGlyph/TaskGlyph'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { PeekDetail, PeekFoot, PeekHead, PeekSection } from '../Dock/Dock'

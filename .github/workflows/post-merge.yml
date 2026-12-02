@@ -127,7 +127,7 @@ jobs:
       - uses: ./.github/actions/electron
         with:
           binary: 'false'
-      # Each part takes its share by the durations every part reads (packages/testing/src/sequencer.ts).
+      # Each part takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
       - uses: ./.github/actions/durations
         with:
           run: ${{ needs.plan.outputs.durations }}
@@ -337,7 +337,7 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/electron
-      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/sequencer.ts).
+      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
       - if: matrix.shard != ''
         uses: ./.github/actions/durations
         with:
@@ -448,7 +448,7 @@ jobs:
         with:
           pattern: test-timings-*
           path: ${{ runner.temp }}/timings
-      - run: bun packages/testing/src/timingHistory.ts "$RUNNER_TEMP/timings" "post-merge run $GITHUB_RUN_ID"
+      - run: bun packages/testing/src/shards/timingHistory.ts "$RUNNER_TEMP/timings" "post-merge run $GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v6
         with:
           name: test-durations

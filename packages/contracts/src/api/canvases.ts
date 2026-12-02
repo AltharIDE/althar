@@ -1,6 +1,14 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { ArtifactDrawing, ArtifactsHow, ArtifactsPlace, CanvasDetail, CanvasSummary, CanvasText, RepositoryFolders } from '../canvases'
+import {
+  ArtifactDrawing,
+  ArtifactsHow,
+  ArtifactsPlace,
+  CanvasDetail,
+  CanvasSummary,
+  CanvasText,
+  RepositoryFolders,
+} from '../canvases/canvases'
 import { call, ClientAuthority, command } from './rpc'
 
 /**

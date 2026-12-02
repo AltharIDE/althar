@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { identicon } from '../src/setup/CoAuthor/identicon'
-import { bringItemIntoView, registerVirtualThread, virtualThreadIn, type VirtualThread } from '../src/lib/virtual'
+import { bringItemIntoView, registerVirtualThread, virtualThreadIn, type VirtualThread } from '../src/lib/dom/virtual'
 import { headingOf, thoughtSummary } from '../src/thread/Reasoning/summary'
 
 const thread = (bringItem: (id: string) => boolean): VirtualThread => ({

@@ -1,7 +1,7 @@
 import { ApiVersionMismatch } from '@althar/ui/screens'
 
-import type { Host } from '../../data/services'
-import { useHostChrome } from '../../shared/useWindowChrome'
+import type { Host } from '../../data/Services'
+import { useHostChrome } from '../../shared/window/useWindowChrome'
 
 /*
  * What the window shows instead of opening when the runtime serves another
