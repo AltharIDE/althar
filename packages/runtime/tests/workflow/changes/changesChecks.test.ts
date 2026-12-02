@@ -765,6 +765,58 @@ describe('what failed, in full', () => {
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 
+  it.live('runs a gate that failed on a cancelled check again once that check passes on its lead’s rerun, and clears', () => {
+    const { working, bare } = hosted()
+    // A merge queue's gate waits on `harness`, whose job was cancelled: it fails, and fails again when Althar runs it again at
+    // once, `harness` still cancelled. Its lead runs `harness` again, which passes; nothing runs the gate again but Althar.
+    const github: FakeService = makeFakeService({
+      pushUrl: () => bare,
+      headOf: tipOf(bare),
+      checksFor: () => {
+        const order = github.reruns.map((one) => (one.endsWith('-0') ? 'harness' : 'gate'))
+        const harnessAgain = order.indexOf('harness')
+        const gateAgain = order.lastIndexOf('gate')
+        const harness =
+          harnessAgain < 0
+            ? { name: 'harness', state: 'cancelled' as const, startedAt: '2026-11-30T08:30:00Z', completedAt: '2026-11-30T08:45:00Z' }
+            : { name: 'harness', state: 'passed' as const, startedAt: '2026-11-30T09:05:00Z', completedAt: '2026-11-30T09:19:00Z' }
+        const gate =
+          harnessAgain >= 0 && gateAgain > harnessAgain
+            ? { name: 'merge queue', state: 'passed' as const, startedAt: '2026-11-30T09:30:00Z', completedAt: '2026-11-30T09:31:00Z' }
+            : {
+                name: 'merge queue',
+                state: 'failed' as const,
+                log: '#1: harness failed to complete successfully: cancelled',
+                startedAt: gateAgain < 0 ? '2026-11-30T08:40:00Z' : '2026-11-30T08:52:00Z',
+                completedAt: gateAgain < 0 ? '2026-11-30T08:50:00Z' : '2026-11-30T08:55:00Z',
+              }
+        return [harness, gate]
+      },
+    })
+    github.addRepository(['meridian', 'api'])
+    const agent = script({ lead: [did, [{ call: 'rerun_check', input: { check: 'harness' } }]] })
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+      const [cleared] = yield* until(cards(projectId), (all) => all[0]?.change?.checks?.outcome === 'passed')
+      // The gate ran again at once, then its lead ran `harness` again, then Althar the gate, once it saw `harness` pass.
+      assert.deepStrictEqual(
+        github.reruns.map((one) => (one.endsWith('-0') ? 'harness' : 'gate')),
+        ['gate', 'harness', 'gate'],
+      )
+      assert.include(
+        yield* notices(cleared?.threadId ?? ''),
+        'Running merge queue on PR #1 again: it failed before the checks it waits on passed.',
+      )
+      assert.notStrictEqual(cleared?.step, 'checks')
+      // Told once, of the failure before `harness` ran again: never of the gate's that followed it.
+      played(agent)
+      assert.lengthOf(toldLead(agent), 2)
+      yield* Effect.sleep('500 millis')
+      assert.lengthOf(github.reruns, 3)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
+  })
+
   it.live.each([
     { required: ['test'], reruns: 0 },
     { required: ['test', 'lint'], reruns: 1 },

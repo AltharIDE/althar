@@ -77,6 +77,20 @@ import { nowFor, nowUntil } from '../../kit/git/standsOn'
 import { addItem } from '../../store/threads/threads'
 import { summarize } from '../../store/words/words'
 
+/**
+ * The failed checks among `counted` that ended before another check on the same head started again and passed: a gate that waits
+ * on other checks (a merge queue's, say) fails with them, and doesn't run again by itself once they pass on a rerun, the lead's,
+ * Althar's or anyone's. Only where the host says when each ran.
+ */
+export const afterOthers = (counted: ReadonlyArray<Check>, all: ReadonlyArray<Check>) =>
+  counted.filter((check) => {
+    if (check.state !== 'failed' || check.completedAt == null) return false
+    const ended = Date.parse(check.completedAt)
+    return all.some(
+      (other) => other.id !== check.id && other.state === 'passed' && other.startedAt != null && Date.parse(other.startedAt) > ended,
+    )
+  })
+
 /** How many reads a merge-queue send-back waits for its host to confirm the queue's build before it is told without. */
 export const QUEUE_WAITS = 5
 
@@ -541,7 +555,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
                   json_extract(payload, '$.failed') AS failed,
                   json_extract(payload, '$.how') AS how, json_extract(payload, '$.why') AS why, json_extract(payload, '$.id') AS ref
                 FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
-                  AND kind IN ('checks', 'checks_running', 'taken', 'checks_handed', 'pushed', 'checks_stuck', 'checks_unreadable')
+                  AND kind IN ('checks', 'checks_running', 'taken', 'checks_handed', 'pushed', 'checks_stuck', 'checks_unreadable', 'checks_rerun')
                 ORDER BY observed_at, rowid`
             const head = snapshot.headSha
             const outcome = snapshot.checks !== null && snapshot.checks.sha === head ? snapshot.checks.outcome : null
@@ -567,7 +581,14 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             const takenSince =
               since === null ? undefined : said.findLast((one) => one.kind === 'taken' && one.how !== 'pushed' && one.at >= since)
             const stopped = takenSince !== undefined
-            const handedOf = (sha: string | null) => said.findLast((one) => one.kind === 'checks_handed' && one.sha === sha)
+            // Run again by Althar after the checks they waited on passed (`afterOthers`), its head's checks are back in its hands: a
+            // hand-off before that was of the failure it ran again.
+            const back =
+              head === null ? undefined : said.findLast((one) => one.kind === 'checks_rerun' && one.ref === `rerun:${head}:after`)
+            const handedOf = (sha: string | null) =>
+              said.findLast(
+                (one) => one.kind === 'checks_handed' && one.sha === sha && (sha !== head || back === undefined || one.at > back.at),
+              )
             const failed = counted.size
             const given = failed > FIX_ROUNDS
             const open = latest !== null && !given && !stopped && handedOf(latest) === undefined
@@ -1017,12 +1038,42 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           }
           const settled =
             reran === null || reran.started || (yield* Clock.currentTimeMillis) - Date.parse(reran.at) > Duration.toMillis(RERUN_SHOWS)
+          // A check that failed for others it waits on, as a gate on a workflow's run, still fails once they pass on a rerun: its
+          // failure was theirs, so it runs again, once a head (`afterOthers`), and how it ends is what is heard of them.
+          if (settled && own.outcome === 'failed' && now.state === 'open' && now.conflicts !== true) {
+            const behind = afterOthers(
+              ran.filter((check) => counts(check.name)),
+              ran,
+            )
+            if (
+              behind.length > 0 &&
+              !(yield* roundUnderWay(link.taskId, now.url)) &&
+              // Kept before it is asked, so it is asked once: an answer lost on the way may still have run it.
+              (yield* heard(link, 'checks_rerun_after', `after:${sum.sha}`, { sha: sum.sha }))
+            ) {
+              const ranThem = (yield* Effect.forEach(behind, (check) =>
+                host.rerun(repository, check).pipe(Effect.orElseSucceed(() => false)),
+              )).some(Boolean)
+              if (ranThem) {
+                happened = true
+                rerunning = true
+                yield* heard(link, 'checks_rerun', `rerun:${sum.sha}:after`, { sha: sum.sha, after: true })
+                yield* sayOn(
+                  link,
+                  behind.length === 1
+                    ? `Running ${behind[0]?.name} on ${name} again: it failed before the checks it waits on passed.`
+                    : `Running ${behind.length} failed checks on ${name} again: they failed before the checks they wait on passed.`,
+                )
+              }
+            }
+          }
           // The same head may fail on an optional check first and on a required one later, its host's outcome failed both times:
           // a change in what counts is heard too.
           const was = before.checks === null ? null : checkFailuresIn(before.checks, required)
           const transitioned =
             finished &&
             settled &&
+            !rerunning &&
             (before.checks?.sha !== sum.sha ||
               before.checks.outcome !== sum.outcome ||
               was?.outcome !== counted.outcome ||
