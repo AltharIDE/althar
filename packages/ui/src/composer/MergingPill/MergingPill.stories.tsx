@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useEffect, useState } from 'react'
 import { expect, userEvent, within } from 'storybook/test'
 
-import { OPUS } from '../../fixtures/models'
+import { OPUS } from '../../fixtures/world/models'
 import { TaskFace } from '../../thread/TaskFace/TaskFace'
 import { Thread } from '../../thread/Thread/Thread'
 import { Prose, Turn } from '../../thread/Turn/Turn'

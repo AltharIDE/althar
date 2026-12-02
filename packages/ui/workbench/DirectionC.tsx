@@ -5,10 +5,10 @@ import { WindowButtons } from '../src/chrome/WindowButtons/WindowButtons'
 import { Icon } from '../src/foundations/Icon/Icon'
 import { Button } from '../src/primitives/Button/Button'
 import { IconButton } from '../src/primitives/IconButton/IconButton'
-import { cx } from '../src/lib/cx'
+import { cx } from '../src/lib/dom/cx'
 import type { ComputerId } from './data'
 import type { DirectionProps } from './DirectionA'
-import { ComputerHome, Into, nameOf, ProjectScreen, waitingOf } from './parts'
+import { ComputerHome, Into, nameOf, ProjectScreen, waitingOf } from './Parts'
 import s from './workbench.module.css'
 
 /*

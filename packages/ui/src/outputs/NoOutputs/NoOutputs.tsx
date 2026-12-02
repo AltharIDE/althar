@@ -1,8 +1,8 @@
 import { useId } from 'react'
 
 import { Light } from '../../foundations/Light/Light'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Path } from '../../primitives/Path/Path'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'

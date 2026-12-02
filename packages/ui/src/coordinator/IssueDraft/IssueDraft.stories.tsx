@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { DRAFT_GITHUB, DRAFT_JIRA, DRAFT_LINEAR, DRAFT_LONG, FILED_LINEAR } from '../../fixtures/coordinator'
+import { DRAFT_GITHUB, DRAFT_JIRA, DRAFT_LINEAR, DRAFT_LONG, FILED_LINEAR } from '../../fixtures/work/coordinator'
 import { IssueDraftState } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'

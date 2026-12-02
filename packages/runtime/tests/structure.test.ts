@@ -25,11 +25,13 @@ const rule = async (file: string, name: string) =>
 const layers = await rule('layers.js', 'layers')
 const exportedWhereMade = await rule('exports.js', 'exportedWhereMade')
 
+/** An entry of the table: a path, or a folder's with the cap lint/structure.js holds it to. */
+type Entry = string | { readonly path: string; readonly cap: number; readonly why: string }
 interface Table {
   readonly layers: ReadonlyArray<{
     readonly name: string
-    readonly modules?: ReadonlyArray<string>
-    readonly areas?: Readonly<Record<string, ReadonlyArray<string>>>
+    readonly modules?: ReadonlyArray<Entry>
+    readonly areas?: Readonly<Record<string, ReadonlyArray<Entry>>>
   }>
 }
 const { layers: table } = (await import(new URL('../layers.js', import.meta.url).href)) as { layers: Table }
@@ -53,7 +55,9 @@ const check = (name: string, checked: Rule, { valid, invalid }: Cases) =>
   })
 
 describe('the layer table', () => {
-  const entries = table.layers.flatMap((layer) => [...(layer.modules ?? []), ...Object.values(layer.areas ?? {}).flat()])
+  const entries = table.layers
+    .flatMap((layer) => [...(layer.modules ?? []), ...Object.values(layer.areas ?? {}).flat()])
+    .map((entry) => (typeof entry === 'string' ? entry : entry.path))
   const modules = globSync('**/*.ts', { cwd: join(import.meta.dirname, '../src') }).map((path) => path.replaceAll('\\', '/'))
   const placeOf = placesOf(table)
 
@@ -70,57 +74,80 @@ describe('the layer table', () => {
 check('layers', layers, {
   valid: [
     // Down the layers, and within one.
-    { filename: at('records.ts'), code: `import { GitFailed } from './errors'` },
-    { filename: at('Sessions.ts'), code: `import { handover } from './handover'` },
+    { filename: at('store/records/records.ts'), code: `import { GitFailed } from '../../kit/errors/errors'` },
+    { filename: at('sessions/sessions.ts'), code: `import { handover } from './briefs/handover'` },
     // The areas of one layer import each other.
-    { filename: at('Projects.ts'), code: `import { Policies } from './Policies'` },
+    { filename: at('workspace/projects/projects.ts'), code: `import { Policies } from '../../policy/policies'` },
     // A type loads nothing.
-    { filename: at('Config.ts'), code: `import type { LoadOptions } from './MachineLoad'` },
-    { filename: at('Live.ts'), code: `export type { ShownLaunch } from './Launches'` },
-    // A folder's modules, placed by the folder, and imports out of it.
-    { filename: at('elsewhere/look.ts'), code: `import { git } from '../git'` },
-    { filename: at('api/projects.ts'), code: `import { Sessions } from '../Sessions'\nimport { Queries } from '../Queries'` },
+    { filename: at('store/instance/config.ts'), code: `import type { LoadOptions } from '../../read/usage/machineLoad'` },
+    { filename: at('store/instance/live.ts'), code: `export type { ShownLaunch } from '../../workspace/launches/launches'` },
+    // A layer's modules, placed by its folder, and imports out of it.
+    { filename: at('workspace/elsewhere/look.ts'), code: `import { git } from '../../kit/git/git'` },
+    {
+      filename: at('api/projects.ts'),
+      code: `import { Sessions } from '../sessions/sessions'\nimport { Queries } from '../read/queries/queries'`,
+    },
     // Packages, and files outside the runtime's src/.
-    { filename: at('git.ts'), code: `import { Effect } from 'effect'` },
-    { filename: '/work/packages/contracts/src/Api.ts', code: `import { Sessions } from './Sessions'` },
+    { filename: at('kit/git/git.ts'), code: `import { Effect } from 'effect'` },
+    { filename: '/work/packages/contracts/src/protocol/api.ts', code: `import { Sessions } from './sessions'` },
   ],
   invalid: [
     {
-      filename: at('records.ts'),
-      code: `import { Sessions } from './Sessions'`,
-      errors: [{ messageId: 'upward', data: { path: 'records.ts', from: 'store', target: 'Sessions.ts', to: 'sessions' } }],
+      filename: at('store/records/records.ts'),
+      code: `import { Sessions } from '../../sessions/sessions'`,
+      errors: [
+        {
+          messageId: 'upward',
+          data: { path: 'store/records/records.ts', from: 'store', target: 'sessions/sessions.ts', to: 'sessions' },
+        },
+      ],
     },
     // A `type` inside the braces still loads the module.
     {
-      filename: at('Config.ts'),
-      code: `import { type Copilot } from './Copilot'`,
+      filename: at('store/instance/config.ts'),
+      code: `import { type Copilot } from '../../agents/accounts/copilot'`,
       errors: [
         {
           messageId: 'upward',
-          data: { path: 'Config.ts', from: 'store', target: 'Copilot.ts', to: 'agents · policy · connections · workspace' },
+          data: {
+            path: 'store/instance/config.ts',
+            from: 'store',
+            target: 'agents/accounts/copilot.ts',
+            to: 'agents · policy · connections · workspace',
+          },
         },
       ],
     },
     {
-      filename: at('git.ts'),
-      code: `export { Instance } from './Instance'`,
-      errors: [{ messageId: 'upward', data: { path: 'git.ts', from: 'kit', target: 'Instance.ts', to: 'store' } }],
+      filename: at('kit/git/git.ts'),
+      code: `export { Instance } from '../../store/instance/instance'`,
+      errors: [{ messageId: 'upward', data: { path: 'kit/git/git.ts', from: 'kit', target: 'store/instance/instance.ts', to: 'store' } }],
     },
     {
-      filename: at('elsewhere/look.ts'),
-      code: `const runs = () => import('../Runs')`,
+      filename: at('workspace/elsewhere/look.ts'),
+      code: `const runs = () => import('../../workflow/runs/runs')`,
       errors: [
         {
           messageId: 'upward',
-          data: { path: 'elsewhere/look.ts', from: 'agents · policy · connections · workspace', target: 'Runs.ts', to: 'workflow' },
+          data: {
+            path: 'workspace/elsewhere/look.ts',
+            from: 'agents · policy · connections · workspace',
+            target: 'workflow/runs/runs.ts',
+            to: 'workflow',
+          },
         },
       ],
     },
-    // A module the table doesn't place.
+    // A module the table doesn't place: at the root, which holds only the entries, or in a folder no layer is.
     {
       filename: at('somethingNew.ts'),
       code: `export const n = 1`,
       errors: [{ messageId: 'unplaced', data: { path: 'somethingNew.ts', table: 'packages/runtime/layers.js' } }],
+    },
+    {
+      filename: at('misc/somethingNew.ts'),
+      code: `export const n = 1`,
+      errors: [{ messageId: 'unplaced', data: { path: 'misc/somethingNew.ts', table: 'packages/runtime/layers.js' } }],
     },
   ],
 })
@@ -133,7 +160,7 @@ check('exported-where-made', exportedWhereMade, {
     `const kept = 1\nexport { kept as alsoKept }`,
     `import type { Made } from './made'\nexport type Kept = Made`,
     // An index.ts is a package's or a folder's entry: it passes on what its modules make.
-    { filename: at('index.ts'), code: `export { Sessions } from './Sessions'\nexport * from './errors'` },
+    { filename: at('index.ts'), code: `export { Sessions } from './sessions/sessions'\nexport * from './kit/errors/errors'` },
   ],
   invalid: [
     { code: `export { made } from './made'`, errors: [{ messageId: 'from', data: { name: 'made', source: './made' } }] },

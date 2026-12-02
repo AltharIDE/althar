@@ -4,7 +4,7 @@ import { Icon, type IconName } from '@althar/ui/foundations'
 import { EmptyState } from '@althar/ui/setup'
 
 import { canCall, homeLacksCall } from '../../data/client'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import s from './Homes.module.css'
 import { useHomeName } from './useHomes'
 

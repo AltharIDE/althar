@@ -1,10 +1,10 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { SentCanvasComment } from '../canvases'
-import { GoalControl, ThreadGoal } from '../goals'
-import { FeedPosition } from '../identities'
-import { LineComments } from '../lineComments'
-import { KnownArray, KnownOrNull } from '../open'
+import { SentCanvasComment } from '../canvases/canvases'
+import { GoalControl, ThreadGoal } from '../messages/goals'
+import { FeedPosition } from '../homes/identities'
+import { LineComments } from '../messages/lineComments'
+import { KnownArray, KnownOrNull } from '../versions/open'
 import { call, ClientAuthority, command, limit } from './rpc'
 import {
   AccountUse,

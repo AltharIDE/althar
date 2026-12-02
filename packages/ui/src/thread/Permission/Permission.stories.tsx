@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { ALLOWED, BY_RULE, MANY, PROJECT, REQUESTS, STAGING } from '../../fixtures/meridian'
-import { SCRIPT } from '../../fixtures/longCommand'
-import { OPUS } from '../../fixtures/models'
+import { ALLOWED, BY_RULE, MANY, PROJECT, REQUESTS, STAGING } from '../../fixtures/world/meridian'
+import { SCRIPT } from '../../fixtures/thread/longCommand'
+import { OPUS } from '../../fixtures/world/models'
 import { AllowedBy, Decision, PermissionScope } from '../../foundations/vocabulary'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { threadDecorator } from '../../storybook/ThreadFrame'

@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { GITHUB } from '../../fixtures/outputs'
-import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/shots'
+import { GITHUB } from '../../fixtures/work/outputs'
+import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { States } from '../../storybook/States'
 import { laneDecorator } from '../../storybook/lane'
 import { BoardCard } from './BoardCard'

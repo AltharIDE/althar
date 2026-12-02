@@ -16,10 +16,10 @@ import {
   uninstall,
 } from '@althar/skills'
 
-import { Failures } from '../Failures'
-import { RuntimeConfig } from '../Config'
-import { describe, listSkills, type SkillsConfig } from '../Skills'
-import { forgetSkillRoles } from '../agentTools'
+import { Failures } from '../store/instance/failures'
+import { RuntimeConfig } from '../store/instance/config'
+import { describe, listSkills, type SkillsConfig } from '../agents/tools/skills'
+import { forgetSkillRoles } from '../agents/tools/agentTools'
 import type { ApiKit } from './kit'
 
 /**

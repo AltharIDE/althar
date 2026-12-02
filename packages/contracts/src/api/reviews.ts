@@ -26,8 +26,13 @@ export const ReviewsApi = RpcGroup.make(
     Schema.Void,
     { socket: true },
   ),
-  /** Posts a review the lead drafted, with its verdict and the comments kept; or one that wasn't posted, again. Its card says how it went. */
-  command('PostReviewDraft', { draftId: Schema.String }, Schema.Void),
+  /**
+   * Posts a review the lead drafted, with its verdict and the comments kept; or one that wasn't posted, again. Its card says
+   * how it went. `revision` is the draft's as the person's window showed it (its card's): refused (`DraftChanged`) where it
+   * changed since, as a socket or its lead may change it. Left out, as a window from before it does, it posts the draft as
+   * it is now.
+   */
+  command('PostReviewDraft', { draftId: Schema.String, revision: Schema.optional(Schema.Int) }, Schema.Void),
   /** Discards a review the lead drafted: nothing is posted. */
   command('DiscardReviewDraft', { draftId: Schema.String }, Schema.Void, { socket: true }),
   /**

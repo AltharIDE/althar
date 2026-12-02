@@ -8,8 +8,8 @@ import { type Pty, PtySpawner } from '@althar/runtime'
 import { Effect, Schema } from 'effect'
 
 import metadata from '../../package.json'
-import { readPrivate } from '../privateFiles'
-import { shippedSandbox } from '../workerCheck'
+import { readPrivate } from '../config/privateFiles'
+import { shippedSandbox } from '../worker/workerCheck'
 import { updateError } from './store'
 
 /** Starts a program in a pseudo-terminal, as a terminal's shell starts. */

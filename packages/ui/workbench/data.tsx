@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { PROJECT_LIST, RUNNING, SINCE, DECISION, PUBLISH, READY } from '../src/fixtures/home'
-import { MARKED } from '../src/fixtures/marks'
+import { PROJECT_LIST, RUNNING, SINCE, DECISION, PUBLISH, READY } from '../src/fixtures/home/home'
+import { MARKED } from '../src/fixtures/world/marks'
 import { ProjectInk } from '../src/foundations/ProjectMark/drawing'
 import { TaskStatus } from '../src/foundations/vocabulary'
 import type { ProjectRef } from '../src/home/ProjectWord/ProjectWord'

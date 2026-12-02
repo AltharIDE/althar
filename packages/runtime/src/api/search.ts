@@ -1,12 +1,12 @@
 import type { ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 
-import { Queries } from '../Queries'
-import { findTasks } from '../Search'
-import { searchDocuments } from '../searchDocuments'
-import { findDocuments } from '../finderIndex'
-import { searchFiles } from '../searchFiles'
-import { Sessions } from '../Sessions'
+import { Queries } from '../read/queries/queries'
+import { findTasks } from '../workspace/tasks/search'
+import { searchDocuments } from '../read/finder/searchDocuments'
+import { findDocuments } from '../read/finder/finderIndex'
+import { searchFiles } from '../read/finder/searchFiles'
+import { Sessions } from '../sessions/sessions'
 import type { ApiKit } from './kit'
 
 /**

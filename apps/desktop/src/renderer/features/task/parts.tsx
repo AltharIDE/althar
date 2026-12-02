@@ -14,11 +14,11 @@ import { device } from '@althar/ui/device'
 import { Button, Field, mergeButtonText, Segmented } from '@althar/ui/primitives'
 
 import type { MergeStanding } from '../../data/merges'
-import { outcomeOf } from '../../shared/outcome'
-import { productBrand } from '../../shared/products'
-import { addressOf } from '../../shared/running'
+import { outcomeOf } from '../../shared/tasks/outcome'
+import { productBrand } from '../../shared/words/products'
+import { addressOf } from '../../shared/tasks/running'
 import s from './parts.module.css'
-import { startedPart, type StartedEntry, type StartedReading } from './Started'
+import { startedPart, type StartedEntry, type StartedReading } from './thread/Started'
 
 /*
  * A task's parts, as its bar shows them (ADR-097, the 6 November direction
@@ -174,7 +174,8 @@ export interface PartsActions {
     readonly onPress: (url: string, head: string) => void
     readonly onLeave: (url: string) => void
   }
-  readonly postReview: (draftId: string) => void
+  /** Posts a review as its card shows it: the draft's revision, which the runtime refuses where it changed since. */
+  readonly postReview: (draftId: string, revision?: number) => void
   readonly stopLaunch: (id: string) => void
   readonly openUrl: (url: string) => void
   readonly toOutputs: () => void
@@ -487,14 +488,14 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
       name: t.draft,
       detail: t.findings(draft.comments.length),
       tone: 'you',
-      act: { label: t.postIt, onClick: () => act.postReview(draft.draftId) },
+      act: { label: t.postIt, onClick: () => act.postReview(draft.draftId, draft.revision) },
       body: (
         <PartLines
           lines={draft.comments.slice(0, SHOWN).map((comment, at) => [`${at + 1}. ${comment.body.split('\n')[0] ?? ''}`, ''] as const)}
         />
       ),
       actions: [
-        { label: t.postOn(short), onClick: () => act.postReview(draft.draftId), variant: 'signal' },
+        { label: t.postOn(short), onClick: () => act.postReview(draft.draftId, draft.revision), variant: 'signal' },
         { label: t.onHost(host), onClick: () => act.openUrl(draft.url), variant: 'quiet', icon: 'external' },
       ],
     })

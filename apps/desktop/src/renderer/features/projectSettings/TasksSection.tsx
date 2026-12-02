@@ -15,11 +15,11 @@ import {
   SettingSwitch,
 } from '@althar/ui/setup'
 
-import { device } from '../../shared/device'
-import { useWorkToward } from '../../shared/useWorkToward'
+import { device } from '../../shared/words/device'
+import { useWorkToward } from '../../shared/repositories/useWorkToward'
 import { endOf, OWN, TaskRules } from '../rules/RulesSection'
 import type { RulesModel } from '../rules/useRules'
-import { useReviewSeal } from '../settings/useReviewSeal'
+import { useReviewSeal } from '../settings/tasks/useReviewSeal'
 import s from './ProjectSettings.module.css'
 import { HEADING } from './sections'
 import type { ProjectSettingsModel, RuleSwitch } from './useProjectSettings'

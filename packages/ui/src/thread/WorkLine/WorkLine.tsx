@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
 import { Disclosure, DisclosureTrigger, Fold, type Disclosable } from '../../primitives/Fold/Fold'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Spinner } from '../../primitives/Spinner/Spinner'

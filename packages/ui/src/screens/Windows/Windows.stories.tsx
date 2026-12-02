@@ -10,8 +10,8 @@ import { TaskHeader, type TaskHeaderStep } from '../../chrome/TaskHeader/TaskHea
 import { TaskMenu } from '../../chrome/TaskMenu/TaskMenu'
 import { TaskParts, type TaskPartModel } from '../../chrome/TaskParts/TaskParts'
 import { TitleBar } from '../../chrome/TitleBar/TitleBar'
-import { MARKED } from '../../fixtures/marks'
-import { CODEX, OPUS } from '../../fixtures/models'
+import { MARKED } from '../../fixtures/world/marks'
+import { CODEX, OPUS } from '../../fixtures/world/models'
 import { Brand } from '../../foundations/brands/brands'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { Room, TaskStatus } from '../../foundations/vocabulary'
@@ -32,7 +32,7 @@ import s from './Windows.stories.module.css'
  * a task's bar over its Graph face, or over its conversation with a canvas or
  * the browser beside it; a project's tabs and header over its automations.
  * Drawn on the demo cast for the brand pack's screenshots
- * (brand/src/screenshots.ts), which the landing page's gallery shows.
+ * (brand/src/pages/screenshots.ts), which the landing page's gallery shows.
  */
 
 type Face = 'talk' | 'out' | 'graph'

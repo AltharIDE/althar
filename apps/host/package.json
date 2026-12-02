@@ -10,7 +10,7 @@
   "type": "module",
   "scripts": {
     "build": "vp build && vp build --config vite.worker.config.ts",
-    "release:smoke": "bun run build && node scripts/release-smoke.ts",
+    "release:smoke": "bun run build && node scripts/releaseSmoke.ts",
     "start": "node dist/althar-host.js",
     "check": "vp check",
     "fix": "vp check --fix",

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { isoAfter } from '../src/time'
+import { isoAfter } from '../src/budget/time'
 
 /*
  * Althar's own lint rules (lint/, run on every package by the root vite.config.ts), as they read the code they check:
@@ -470,7 +470,7 @@ check(ts, 'no-future-dates', noFutureDates, {
 
 check(ts, 'calls-in-areas', callsInAreas, {
   valid: [
-    // The contract's Api.ts merges the areas' groups, and the runtime's spreads their handlers.
+    // The contract's protocol/api.ts merges the areas' groups, and the runtime's spreads their handlers.
     `export const Api = HomeApi.merge(DevicesApi, ThreadsApi)`,
     `const handlers = { ...areas.home, ...areas.threads } satisfies ApiHandlers`,
     `function* compose(kit) { return { home: yield* homeHandlers(kit), threads: yield* threadsHandlers(kit) } }`,
@@ -848,6 +848,282 @@ check(tsx, 'layers, in the kit', layers, {
       filename: kit('widgets/Gadget/Gadget.tsx'),
       code: `export const n = 1`,
       errors: [{ messageId: 'unplaced', data: { path: 'widgets/Gadget/Gadget.tsx', table: 'packages/ui/layers.js' } }],
+    },
+  ],
+})
+
+/** How files and folders are laid out (lint/names.js, lint/structure.js), over tables of their own, from a repository at /work. */
+const { tableOf } = (await import(new URL('../../../lint/tables.js', import.meta.url).href)) as {
+  tableOf: (table: object) => object
+}
+const { namesRule } = (await import(new URL('../../../lint/names.js', import.meta.url).href)) as {
+  namesRule: (options: object) => Parameters<RuleTester['run']>[1]
+}
+const { structureRule } = (await import(new URL('../../../lint/structure.js', import.meta.url).href)) as {
+  structureRule: (options: object) => Parameters<RuleTester['run']>[1]
+}
+
+const WHY = 'one file per area of the API, as the contract has them'
+const TABLES = [
+  tableOf({
+    root: 'packages/kit/src',
+    file: 'packages/kit/structure.js',
+    entries: [{ path: 'index.ts', purpose: 'What the package exports' }],
+    folders: [
+      { path: 'parts', purpose: 'Its parts, a folder each' },
+      { path: 'api', purpose: 'Its calls, a module for each area', cap: 30, why: WHY },
+      { path: 'loose', purpose: 'A folder given a cap without why', cap: 40 },
+      { path: 'misc', purpose: '' },
+    ],
+  }),
+  tableOf({ root: 'packages/old/src', file: 'packages/old/structure.js', exempt: true, entries: [], folders: [] }),
+  // A layers table, by folder, as the runtime's will be once it is moved.
+  tableOf({
+    root: 'packages/runtime/src',
+    file: 'packages/runtime/layers.js',
+    layers: [
+      { name: 'api', modules: ['index.ts', 'host.ts', { path: 'api/**', cap: 30, why: WHY }] },
+      { name: 'workflow', modules: ['workflow/**'] },
+      { name: 'agents · policy', areas: { agents: ['agents/**'], policy: ['policy/**'] } },
+    ],
+    exceptions: [],
+  }),
+]
+
+/** How many source files each folder holds of its own, as the rule would count them on the disk. */
+const FILES: Record<string, number> = {
+  '/work/packages/kit/src': 2,
+  '/work/packages/kit/src/parts': 12,
+  '/work/packages/kit/src/parts/big': 21,
+  '/work/packages/kit/src/api': 25,
+  '/work/packages/kit/src/loose': 25,
+  '/work/packages/runtime/src/api': 31,
+  '/work/packages/runtime/src/workflow/runs': 20,
+}
+const structure = structureRule({ root: '/work', tables: TABLES, count: (folder: string) => FILES[folder] ?? 0 })
+/** The folders that hold a component's file, named after one or a family, as the disk holds them. */
+const COMPONENTS = new Set(['/work/packages/kit/src/parts/TaskCard', '/work/packages/kit/src/parts/ClearChat'])
+const fileNames = namesRule({ root: '/work', tables: TABLES, holdsComponent: (folder: string) => COMPONENTS.has(folder) })
+
+/** A file of the repository at /work, by its path from the root. */
+const at = (path: string) => `/work/${path}`
+
+check(ts, 'structure', structure, {
+  valid: [
+    // An entry at the root, and code in the folders the table names, a folder inside one of them too.
+    { filename: at('packages/kit/src/index.ts'), code: 'export {}' },
+    { filename: at('packages/kit/src/parts/Button.tsx'), code: 'export {}' },
+    { filename: at('packages/kit/src/parts/deep/thing.ts'), code: 'export {}' },
+    // A test or a story beside an entry, which counts for nothing.
+    { filename: at('packages/kit/src/index.test.ts'), code: 'export {}' },
+    { filename: at('packages/kit/src/parts/big/Big.stories.tsx'), code: 'export {}' },
+    // A folder within the cap its table gives it, with why.
+    { filename: at('packages/kit/src/api/sessions.ts'), code: 'export {}' },
+    // A layers table by folder: its entries, and its layers' and areas' folders.
+    { filename: at('packages/runtime/src/host.ts'), code: 'export {}' },
+    { filename: at('packages/runtime/src/workflow/runs/runs.ts'), code: 'export {}' },
+    { filename: at('packages/runtime/src/agents/accounts.ts'), code: 'export {}' },
+    // An exempt package, a package's tests, a file of no package, and one outside the repository.
+    { filename: at('packages/old/src/Flat-File.ts'), code: 'export {}' },
+    { filename: at('packages/kit/tests/parts.test.ts'), code: 'export {}' },
+    { filename: at('scripts/structure/move.ts'), code: 'export {}' },
+    { filename: '/elsewhere/packages/fresh/src/index.ts', code: 'export {}' },
+  ],
+  invalid: [
+    {
+      filename: at('packages/kit/src/helpers.ts'),
+      code: 'export {}',
+      errors: [{ messageId: 'entry', data: { path: 'helpers.ts', root: 'packages/kit/src', table: 'packages/kit/structure.js' } }],
+    },
+    {
+      filename: at('packages/kit/src/widgets/Gadget.tsx'),
+      code: 'export {}',
+      errors: [{ messageId: 'unnamed', data: { path: 'widgets/Gadget.tsx', folder: 'widgets', table: 'packages/kit/structure.js' } }],
+    },
+    {
+      filename: at('packages/kit/src/parts/big/one.ts'),
+      code: 'export {}',
+      errors: [
+        { messageId: 'crowded', data: { folder: 'packages/kit/src/parts/big', count: 21, cap: 20, table: 'packages/kit/structure.js' } },
+      ],
+    },
+    // A cap without why is no cap.
+    {
+      filename: at('packages/kit/src/loose/one.ts'),
+      code: 'export {}',
+      errors: [
+        { messageId: 'crowded', data: { folder: 'packages/kit/src/loose', count: 25, cap: 20, table: 'packages/kit/structure.js' } },
+      ],
+    },
+    {
+      filename: at('packages/kit/structure.js'),
+      code: 'export const structure = {}',
+      errors: [
+        { messageId: 'unexplained', data: { table: 'packages/kit/structure.js', folder: 'loose', cap: 40, default: 20 } },
+        { messageId: 'unsaid', data: { table: 'packages/kit/structure.js', path: 'misc' } },
+      ],
+    },
+    {
+      filename: at('packages/runtime/src/api/home.ts'),
+      code: 'export {}',
+      errors: [
+        { messageId: 'crowded', data: { folder: 'packages/runtime/src/api', count: 31, cap: 30, table: 'packages/runtime/layers.js' } },
+      ],
+    },
+    {
+      filename: at('packages/runtime/src/Sessions.ts'),
+      code: 'export {}',
+      errors: [{ messageId: 'entry', data: { path: 'Sessions.ts', root: 'packages/runtime/src', table: 'packages/runtime/layers.js' } }],
+    },
+    {
+      filename: at('packages/runtime/src/sessions/sessions.ts'),
+      code: 'export {}',
+      errors: [{ messageId: 'unnamed', data: { path: 'sessions/sessions.ts', folder: 'sessions', table: 'packages/runtime/layers.js' } }],
+    },
+    // A package with src/ and no table.
+    { filename: at('apps/fresh/src/main.ts'), code: 'export {}', errors: [{ messageId: 'untabled', data: { package: 'apps/fresh' } }] },
+  ],
+})
+
+check(tsx, 'file-names', fileNames, {
+  valid: [
+    // camelCase, and a component's file after it in PascalCase: a function, an arrow, memo and forwardRef of one, a class.
+    { filename: at('packages/kit/src/parts/sessionTurns.ts'), code: 'export const turns = 1' },
+    {
+      filename: at('packages/kit/src/parts/TaskCard.tsx'),
+      code: 'export interface TaskCardProps {}\nexport const cardWidth = 2\nexport function TaskCard() { return <div /> }',
+    },
+    { filename: at('packages/kit/src/parts/Board.tsx'), code: 'export const Board = memo(function Board() { return <div /> })' },
+    { filename: at('packages/kit/src/parts/Field.tsx'), code: 'export const Field = forwardRef((props, ref) => <input ref={ref} />)' },
+    {
+      filename: at('packages/kit/src/parts/Lanes.tsx'),
+      code: 'const Lanes = ({ lanes }) => <>{lanes.map((lane) => <p>{lane}</p>)}</>\nexport default Lanes',
+    },
+    {
+      filename: at('packages/kit/src/parts/Panel.tsx'),
+      code: 'export class Panel extends React.Component { render() { return <div /> } }',
+    },
+    // A .tsx whose main export isn't a component, though it holds some JSX.
+    {
+      filename: at('packages/kit/src/parts/columns.tsx'),
+      code: 'export const columns = [{ render: () => <div /> }]\nexport const Cell = () => <td />',
+    },
+    {
+      filename: at('packages/kit/src/parts/useBoard.tsx'),
+      code: 'export const useBoard = () => { const lanes = [<p />]; return <div>{lanes}</div> }',
+    },
+    // A camelCase function that returns JSX renders a part; it isn't a component.
+    { filename: at('packages/kit/src/parts/noteLinks.tsx'), code: 'export const linkedWords = (text) => <span>{text}</span>' },
+    // A component that returns what its children make, and one after the words it shows.
+    { filename: at('packages/kit/src/parts/Now.tsx'), code: 'export function Now({ children }) { return children(1) }' },
+    {
+      filename: at('packages/kit/src/parts/Pending.tsx'),
+      code: "export const pendingText = { waiting: 'Waiting' }\nexport function ThreadPending() { return <div /> }",
+    },
+    // A component named as the file is, before a value whose name differs from it in case alone.
+    {
+      filename: at('packages/kit/src/parts/Typing.tsx'),
+      code: 'export const typing = (text) => text.length\nexport function Typing() { return <div /> }',
+    },
+    // Named after what they cover, or the tool's own way.
+    { filename: at('packages/kit/tests/TaskCard.test.tsx'), code: 'export {}' },
+    { filename: at('packages/kit/tests/stories.thread.test.tsx'), code: 'export {}' },
+    { filename: at('packages/kit/src/parts/TaskCard.stories.tsx'), code: 'export default {}' },
+    { filename: at('packages/kit/vite.node.config.ts'), code: 'export default {}' },
+    { filename: at('packages/kit/src/parts/rank.worker.ts'), code: 'export {}' },
+    { filename: at('packages/kit/tests/fixtures/once.fixture.ts'), code: 'export {}' },
+    { filename: at('packages/kit/src/vite-env.d.ts'), code: 'export {}' },
+    // A migration, generated code, and a tool's own folders.
+    { filename: at('packages/kit/src/migrations/0111_goal_setters.ts'), code: 'export {}' },
+    { filename: at('packages/kit/src/migrations/0001_initial/columns.ts'), code: 'export {}' },
+    { filename: at('packages/kit/src/gen/althar/worker/v1/control_pb.ts'), code: 'export {}' },
+    { filename: at('packages/kit/.storybook/main.ts'), code: 'export {}' },
+    { filename: at('packages/kit/tests/__snapshots__/board.ts'), code: 'export {}' },
+    // A folder named after the component it holds keeps its name, for that file and the rest.
+    { filename: at('packages/kit/src/parts/TaskCard/TaskCard.tsx'), code: 'export function TaskCard() { return <div /> }' },
+    { filename: at('packages/kit/src/parts/TaskCard/cardWords.ts'), code: 'export const words = 1' },
+    // One named after the family of components it holds, and a test's folder that mirrors either.
+    { filename: at('packages/kit/src/parts/ClearChat/clearing.ts'), code: 'export const clearing = 1' },
+    { filename: at('packages/kit/tests/parts/TaskCard/TaskCard.test.tsx'), code: 'export {}' },
+    { filename: at('packages/kit/tests/parts/ClearChat/clearing.test.ts'), code: 'export {}' },
+    // An exempt package, and a file of no package.
+    { filename: at('packages/old/src/Bad-Name/Sessions.ts'), code: 'export {}' },
+    { filename: at('scripts/structure/move.ts'), code: 'export {}' },
+  ],
+  invalid: [
+    {
+      filename: at('packages/kit/src/Sessions.ts'),
+      code: 'export const Sessions = 1',
+      errors: [{ messageId: 'camel', data: { name: 'Sessions.ts', suggested: 'sessions.ts' } }],
+    },
+    {
+      filename: at('packages/kit/scripts/check-source-size.ts'),
+      code: 'export {}',
+      errors: [{ messageId: 'camel', data: { name: 'check-source-size.ts', suggested: 'checkSourceSize.ts' } }],
+    },
+    {
+      filename: at('packages/kit/src/parts/taskCard.tsx'),
+      code: 'export function TaskCard() { return <div /> }',
+      errors: [{ messageId: 'component', data: { name: 'taskCard.tsx', main: 'TaskCard', suggested: 'TaskCard.tsx' } }],
+    },
+    {
+      filename: at('packages/kit/src/parts/inner.tsx'),
+      code: 'const Inner = () => <div />\nexport default memo(Inner)',
+      errors: [{ messageId: 'component', data: { name: 'inner.tsx', main: 'its default export', suggested: 'Inner.tsx' } }],
+    },
+    // Named after its first component, where none is named as the file.
+    {
+      filename: at('packages/kit/src/parts/services.tsx'),
+      code: 'export const keys = 1\nexport const ServicesProvider = ({ children }) => <Services.Provider>{children}</Services.Provider>',
+      errors: [{ messageId: 'component', data: { name: 'services.tsx', main: 'ServicesProvider', suggested: 'ServicesProvider.tsx' } }],
+    },
+    {
+      filename: at('packages/kit/src/parts/Columns.tsx'),
+      code: 'export const columns = [{ render: () => <div /> }]',
+      errors: [{ messageId: 'notComponent', data: { name: 'Columns.tsx', main: 'columns', suggested: 'columns.tsx' } }],
+    },
+    {
+      filename: at('packages/kit/src/entry-server.tsx'),
+      code: 'export const render = (url) => url',
+      errors: [{ messageId: 'camel', data: { name: 'entry-server.tsx', suggested: 'entryServer.tsx' } }],
+    },
+    {
+      filename: at('packages/kit/e2e/terminal-bar.spec.ts'),
+      code: 'export {}',
+      errors: [{ messageId: 'role', data: { name: 'terminal-bar.spec.ts', suggested: 'terminalBar.spec.ts' } }],
+    },
+    // Folders in PascalCase with no component of their names.
+    {
+      filename: at('packages/kit/src/parts/Chips/chipWords.ts'),
+      code: 'export const words = 1',
+      errors: [{ messageId: 'folder', data: { folder: 'Chips', path: 'packages/kit/src/parts/Chips/chipWords.ts', suggested: 'chips' } }],
+    },
+    // A test's folder in PascalCase that mirrors no component's folder.
+    {
+      filename: at('packages/kit/tests/parts/Chips/chips.test.ts'),
+      code: 'export {}',
+      errors: [
+        { messageId: 'folder', data: { folder: 'Chips', path: 'packages/kit/tests/parts/Chips/chips.test.ts', suggested: 'chips' } },
+      ],
+    },
+    // A migration's folder's name, but not in a migrations folder.
+    {
+      filename: at('packages/kit/src/0001_initial/columns.ts'),
+      code: 'export {}',
+      errors: [
+        {
+          messageId: 'folder',
+          data: { folder: '0001_initial', path: 'packages/kit/src/0001_initial/columns.ts', suggested: '0001Initial' },
+        },
+      ],
+    },
+    {
+      filename: at('packages/kit/src/Thread/Shell/index.ts'),
+      code: 'export {}',
+      errors: [
+        { messageId: 'folder', data: { folder: 'Thread', path: 'packages/kit/src/Thread/Shell/index.ts', suggested: 'thread' } },
+        { messageId: 'folder', data: { folder: 'Shell', path: 'packages/kit/src/Thread/Shell/index.ts', suggested: 'shell' } },
+      ],
     },
   ],
 })

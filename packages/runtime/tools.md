@@ -1,6 +1,6 @@
 # Althar’s tools, as agents are offered them
 
-Written by `tests/toolListing.test.ts`; `bunx vitest run tests/toolListing.test.ts -u` writes it again. What changes here changes what every agent reads.
+Written by `tests/agents/tools/toolListing.test.ts`; `bunx vitest run tests/agents/tools/toolListing.test.ts -u` writes it again. What changes here changes what every agent reads.
 
 ## The coordinator
 
@@ -7062,7 +7062,7 @@ Authenticated API fallback for operations without a dedicated tool. A REST call 
 
 ### try_again
 
-Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went. Nothing where its last turn didn't fail.
+Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went. What the person said in it, or waiting, goes only on their own message in this turn; otherwise it is refused, and waits for them. Nothing where its last turn didn't fail.
 
 ```json
 {

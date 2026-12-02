@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 import { type ReactNode, type Ref, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'

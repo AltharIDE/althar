@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CODEX, OPUS } from '../../fixtures/models'
+import { CODEX, OPUS } from '../../fixtures/world/models'
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskEnd } from '../../foundations/vocabulary'
 import { taskEndText } from '../../foundations/vocabularyText'

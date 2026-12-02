@@ -84,7 +84,7 @@
 .top b { font-weight: 650; }
 .topic { overflow: hidden; margin-left: 6px; padding-left: 12px; border-left: 1px solid var(--hair); color: var(--ink-3); font-size: 13.5px; white-space: nowrap; text-overflow: ellipsis; }
 
-/* The messages, held to the room's foot: each one that lands pushes the rest up (talk.tsx useGlide). */
+/* The messages, held to the room's foot: each one that lands pushes the rest up (Typing.tsx useGlide). */
 .room { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: 0; overflow: hidden; }
 .room::before { content: ''; position: absolute; inset: 0 0 auto; z-index: 1; height: 48px; background: linear-gradient(var(--bg), transparent); }
 .list { display: grid; gap: 16px; padding: 12px 18px 14px; will-change: transform; }

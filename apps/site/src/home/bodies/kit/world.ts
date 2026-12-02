@@ -1,12 +1,12 @@
 import { createElement, isValidElement } from 'react'
 
-import * as board from '../../../../../../packages/ui/src/fixtures/board'
-import * as coordinator from '../../../../../../packages/ui/src/fixtures/coordinator'
-import * as edge from '../../../../../../packages/ui/src/fixtures/edge'
-import * as home from '../../../../../../packages/ui/src/fixtures/home'
-import * as marks from '../../../../../../packages/ui/src/fixtures/marks'
-import * as models from '../../../../../../packages/ui/src/fixtures/models'
-import * as review from '../../../../../../packages/ui/src/fixtures/meridian'
+import * as board from '../../../../../../packages/ui/src/fixtures/work/board'
+import * as coordinator from '../../../../../../packages/ui/src/fixtures/work/coordinator'
+import * as edge from '../../../../../../packages/ui/src/fixtures/home/edge'
+import * as home from '../../../../../../packages/ui/src/fixtures/home/home'
+import * as marks from '../../../../../../packages/ui/src/fixtures/world/marks'
+import * as models from '../../../../../../packages/ui/src/fixtures/world/models'
+import * as review from '../../../../../../packages/ui/src/fixtures/world/meridian'
 
 /*
  * The kit's demo world, as the site shows it: a payments API and its

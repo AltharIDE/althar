@@ -1,6 +1,6 @@
 name: Quarantined tests
 description: >-
-  Reads which tests are quarantined: those with an open issue labelled flaky that CI filed (packages/testing/src/quarantine.ts).
+  Reads which tests are quarantined: those with an open issue labelled flaky that CI filed (packages/testing/src/quarantine/quarantine.ts).
   For the rest of the job such a test still runs, but when it fails, on its retry too, it doesn't fail the job; the Flaky
   tests step (.github/actions/flaky) puts the failure on its issue and lists it in the job's summary. A quarantine lasts a
   week, or until its test fails on its retry twice in a day; once it has lapsed, the test is skipped for the rest of the
@@ -21,4 +21,4 @@ runs:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
         LAPSED: ${{ inputs.lapsed }}
-      run: bun "$GITHUB_WORKSPACE/packages/testing/src/quarantine.ts" read
+      run: bun "$GITHUB_WORKSPACE/packages/testing/src/quarantine/quarantine.ts" read

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { expect, userEvent, within } from 'storybook/test'
 
-import { LINT_OUTPUT, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/meridian'
+import { LINT_OUTPUT, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/world/meridian'
 import { ThreadFrame } from '../../storybook/ThreadFrame'
 import { Terminal } from './Terminal'
 import { States, statesOn } from '../../storybook/States'

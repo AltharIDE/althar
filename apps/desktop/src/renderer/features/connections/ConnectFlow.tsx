@@ -21,7 +21,7 @@ import {
   ConnectWays,
 } from '@althar/ui/setup'
 
-import { useHomeName } from '../../shared/homeName'
+import { useHomeName } from '../../shared/words/homeName'
 import s from './Connections.module.css'
 import type { ConnectModel } from './useConnect'
 import { hostOf, hostsCode, ownerOf, placesAt, serviceBrand, serviceName, type StepKind, type Way } from './ways'

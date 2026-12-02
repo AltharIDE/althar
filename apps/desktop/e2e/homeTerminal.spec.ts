@@ -125,7 +125,8 @@ test('a home’s window opens a terminal on the home, which runs what is typed',
 
     // Ctrl+`: the status line, with a terminal on the home in its drawer, the keys its.
     await expect(async () => {
-      if ((await line(remote).count()) === 0) await remote.keyboard.press('Control+Backquote')
+      if ((await line(remote).getByRole('button', { name: 'meridian', exact: true }).count()) === 0)
+        await remote.keyboard.press('Control+Backquote')
       await expect(line(remote).getByRole('button', { name: 'meridian', exact: true })).toBeVisible({ timeout: budget.small })
     }).toPass()
     await expect(drawer(remote)).toBeVisible()

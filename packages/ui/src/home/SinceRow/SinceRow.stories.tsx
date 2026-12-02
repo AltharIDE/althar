@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 
-import { SINCE } from '../../fixtures/home'
+import { SINCE } from '../../fixtures/home/home'
 import { States, statesOn } from '../../storybook/States'
 import { SinceRow } from './SinceRow'
 import s from './SinceRow.stories.module.css'

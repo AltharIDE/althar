@@ -5,8 +5,8 @@ import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayou
 
 import { askedSecond, useStill } from '../../../lib/browser'
 import { cx } from '../../../lib/cx'
-import { BoardAtWork, type BoardStory, OUT_OF_USAGE, Tabs, type UsageOut } from '../kit/app'
-import { useNarrow } from '../kit/Narrow'
+import { BoardAtWork, type BoardStory, OUT_OF_USAGE, Tabs, type UsageOut } from '../kit/Tabs'
+import { useNarrow } from '../kit/narrow'
 import { type Aim, Pointer } from '../kit/Pointer'
 import { useInView, usePageShown } from '../kit/seen'
 import { PHONE_WINDOW, Shot } from '../kit/Shot'

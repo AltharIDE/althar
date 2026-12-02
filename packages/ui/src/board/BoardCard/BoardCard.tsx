@@ -2,9 +2,9 @@ import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskKind, TaskStatus, unreachable } from '../../foundations/vocabulary'
-import { commandGlance } from '../../lib/commandGlance'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { commandGlance } from '../../lib/code/commandGlance'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { MergeFeel, type MergeFeelStage } from '../../primitives/MergeFeel/MergeFeel'
@@ -113,6 +113,8 @@ export type BoardCardProps = RootProps<
     title: string
     /** Under the title, where the word isn't enough to say why it needs you. */
     why?: string
+    /** `why` on one line, cut at its end where the card is narrow, whole on hover: a permission's. */
+    whyOneLine?: boolean
     /**
      * A command it asks to run, said after `why` on the same one line, short: its first command, cut at its end where the
      * card is narrow. The whole of it is in the task.
@@ -274,6 +276,7 @@ export function BoardCard({
   title,
   errands,
   why,
+  whyOneLine,
   command,
   commandWhole,
   problem,
@@ -334,7 +337,7 @@ export function BoardCard({
       ) : (
         why !== undefined &&
         why !== '' && (
-          <p className={s.why} title={why}>
+          <p className={whyOneLine === true ? s.asks : s.why} title={why}>
             {why}
           </p>
         )

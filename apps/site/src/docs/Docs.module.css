@@ -16,7 +16,9 @@
 
 /* ---- The contents ---------------------------------------------------------- */
 
-.side { position: sticky; top: 76px; align-self: start; height: calc(100svh - 76px); box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; margin-left: -10px; padding: 28px 14px 40px 10px; border-right: 1px solid var(--line-2); }
+/* The column runs the layout's height, its edge with it; the contents in it stay in sight as the page scrolls. */
+.side { margin-left: -10px; border-right: 1px solid var(--line-2); }
+.sideInner { position: sticky; top: 76px; max-height: calc(100svh - 76px); box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; padding: 28px 14px 40px 10px; }
 .contents { display: grid; gap: 18px; }
 .group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
 .groupName { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 10px 6px; font-size: 12.5px; font-weight: 640; color: var(--t-1); }
@@ -44,6 +46,14 @@
 .anchor { color: inherit; text-decoration: none; }
 .anchor span { margin-left: 8px; color: var(--t-4); opacity: 0; transition: opacity var(--fast) var(--ease); }
 .anchor:hover span, .anchor:focus-visible span { opacity: 1; }
+
+/* The page before and after, at the foot. */
+.turn { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--line-2); }
+.turn a { display: grid; gap: 3px; padding: 14px 16px; border-radius: 12px; box-shadow: 0 0 0 1px var(--line-2); text-decoration: none; transition: background var(--fast) var(--ease); }
+.turn a:hover { background: var(--n-1); }
+.turn span { font-size: 12.5px; color: var(--t-3); }
+.turn b { font-size: 16px; font-weight: 600; color: var(--t-1); }
+.next { grid-column: 2; text-align: right; }
 
 /* ---- On this page ---------------------------------------------------------- */
 

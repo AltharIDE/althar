@@ -2,11 +2,11 @@ import { API_CALLS, API_VERSION, socketCallsOf, type ApiHandlers } from '@althar
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { DevicePairings } from '../DevicePairings'
-import { RuntimeConfig } from '../Config'
-import { Instance } from '../Instance'
-import { ClientIdentities } from '../ClientIdentities'
-import { isAdmin } from '../ClientContext'
+import { DevicePairings } from './clients/devicePairings'
+import { RuntimeConfig } from '../store/instance/config'
+import { Instance } from '../store/instance/instance'
+import { ClientIdentities } from './clients/identities'
+import { isAdmin } from '../store/instance/clientContext'
 import type { ApiKit } from './kit'
 
 /**
@@ -23,9 +23,14 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
     return {
       GetConnectionInfo: () =>
         api(
-          Effect.map(
-            sql<{ cursor: number; checkpoint: string }>`SELECT cursor, checkpoint FROM change_log ORDER BY cursor DESC LIMIT 1`,
-            ([last]) => ({
+          Effect.gen(function* () {
+            const [last] = yield* sql<{
+              cursor: number
+              checkpoint: string
+            }>`SELECT cursor, checkpoint FROM change_log ORDER BY cursor DESC LIMIT 1`
+            // Where the home can be reached away from its network, so a device paired before its relay was on learns it.
+            const relays = yield* pairings.relays()
+            return {
               identity,
               hostDeviceId: instance.deviceId,
               apiVersion: API_VERSION,
@@ -34,8 +39,9 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
               ...(identity.role === 'socket' ? { calls: [...socketCallsOf(isAdmin(identity, instance))] } : {}),
               // What this home has, so a client of a newer release makes none of what it doesn't.
               has: [...API_CALLS],
-            }),
-          ),
+              ...(relays.length === 0 ? {} : { relays: [...relays] }),
+            }
+          }),
         ),
       IssueDevicePairing: ({ tokenHash }) => pairings.issue(tokenHash),
       CreatePairingCode: () => pairings.create(),

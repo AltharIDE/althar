@@ -1,6 +1,6 @@
 import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 
-import { answer, hear } from '../ipc'
+import { answer, hear } from '../ipc/ipc'
 
 import { type Rect, isViewport } from './devices'
 import { isPageMove, type PagePin } from './page'

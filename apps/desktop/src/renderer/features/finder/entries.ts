@@ -1,7 +1,7 @@
 import type { ProjectSummary, SearchDocument, ThreadSnapshot } from '@althar/contracts'
 import { modKey, Room } from '@althar/ui/foundations'
 import { SHORTCUT as DICTATE } from '../../shared/dictation/text'
-import { sectionText } from '../settings/sections'
+import { sectionText } from '../settings/setting/sections'
 import type { Context, Entry, Act, Go, Stand } from './model'
 
 const STANDS: Readonly<Record<string, Stand>> = {

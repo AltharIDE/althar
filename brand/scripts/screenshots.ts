@@ -1,15 +1,15 @@
-/* Takes the screenshots in src/screenshots.ts into export/screenshots/. Builds the UI package's Storybook first if it
+/* Takes the screenshots in src/pages/screenshots.ts into export/screenshots/. Builds the UI package's Storybook first if it
    isn't built (bun --filter @althar/ui build), then serves it, shows each story at its size on a dense screen, and
    saves what the browser drew. Motion is turned off so each is its settled state. Each is then framed, into
-   export/screenshots/framed/: a whole screen as a window, a piece as a panel, standing on the Aurora wallpaper at night. */
+   export/screenshots/framed/: a whole screen as a window, a piece or a card as a panel, standing on the Aurora wallpaper at night. */
 
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { chromium } from '@playwright/test'
 
-import { write } from '../src/files'
-import { FRAME_WALLPAPER, type Screenshot, SCREENSHOTS, storyUrl } from '../src/screenshots'
+import { write } from '../src/pack/files'
+import { FRAME_WALLPAPER, type Screenshot, SCREENSHOTS, storyUrl } from '../src/pages/screenshots'
 
 const repo = resolve(import.meta.dirname, '../..')
 const built = resolve(repo, 'packages/ui/dist/storybook')
@@ -71,6 +71,12 @@ function painted(): { x: number; y: number; width: number; height: number } | nu
   return x1 > x0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null
 }
 
+/** The box of the first element a selector finds, in the story. */
+function boxOf(selector: string): { x: number; y: number; width: number; height: number } | null {
+  const box = document.querySelector(`#storybook-root ${selector}`)?.getBoundingClientRect()
+  return box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null
+}
+
 /** The ground left round a cropped story, in CSS pixels. */
 const MARGIN = 20
 
@@ -83,14 +89,14 @@ const wallpaper = `data:image/jpeg;base64,${Buffer.from(await Bun.file(resolve(i
 
 /** The shot in a window (or a panel, for a piece), on the wallpaper, at the same density. */
 async function framed(s: Screenshot, shot: Buffer, width: number, height: number): Promise<Buffer> {
-  const around = s.crop ? AROUND.panel : AROUND.window
+  const around = s.crop || s.card ? AROUND.panel : AROUND.window
   const bar = s.bar ? BAR : 0
   const stage = { width: Math.ceil(width + 2 * around.x), height: Math.ceil(height + bar + around.top + around.bottom) }
   const tab = await browser.newPage({ viewport: stage, deviceScaleFactor: 2 })
   const dot = '<i style="width:12px;height:12px;border-radius:50%;background:rgba(20,20,28,0.16)"></i>'
   await tab.setContent(`<!doctype html><body style="margin:0">
     <div style="width:${stage.width}px;height:${stage.height}px;background:url(${wallpaper}) center bottom / cover;padding:${around.top}px ${around.x}px 0;box-sizing:border-box">
-      <div style="border-radius:${s.crop ? 14 : 12}px;overflow:hidden;background:#f4f2ec;box-shadow:0 0 0 1px rgba(255,255,255,0.14),0 2px 6px rgba(0,0,0,0.2),0 30px 70px -18px rgba(0,0,0,0.6)">
+      <div style="border-radius:${s.card?.radius ?? (s.crop ? 14 : 12)}px;overflow:hidden;background:#f4f2ec;box-shadow:0 0 0 1px rgba(255,255,255,0.14),0 2px 6px rgba(0,0,0,0.2),0 30px 70px -18px rgba(0,0,0,0.6)">
         ${bar ? `<div style="height:${bar}px;display:flex;gap:8px;align-items:center;padding:0 14px;background:#ebe8e0;border-bottom:1px solid rgba(20,20,28,0.08);box-sizing:border-box">${dot.repeat(3)}</div>` : ''}
         <img src="data:image/png;base64,${shot.toString('base64')}" width="${width}" height="${height}" style="display:block" />
       </div>
@@ -111,13 +117,15 @@ try {
     await tab.evaluate(() => document.fonts.ready)
     await tab.waitForSelector('#storybook-root > *', { state: 'attached' })
     await tab.waitForTimeout(1500)
-    const box = s.crop ? await tab.evaluate(painted) : null
+    /* A card is cut to its own box, the frame rounding its corners as its own; a piece, to what it paints, with ground round it. */
+    const box = s.card ? await tab.evaluate(boxOf, s.card.selector) : s.crop ? await tab.evaluate(painted) : null
+    const margin = s.card ? 0 : MARGIN
     const clip = box
       ? {
-          x: Math.max(0, Math.floor(box.x - MARGIN)),
-          y: Math.max(0, Math.floor(box.y - MARGIN)),
-          width: Math.ceil(box.width + 2 * MARGIN),
-          height: Math.ceil(box.height + 2 * MARGIN),
+          x: Math.max(0, Math.floor(box.x - margin)),
+          y: Math.max(0, Math.floor(box.y - margin)),
+          width: Math.ceil(box.width + 2 * margin),
+          height: Math.ceil(box.height + 2 * margin),
         }
       : undefined
     const shot = await tab.screenshot(clip ? { type: 'png', clip } : { type: 'png' })

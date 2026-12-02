@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { FeedPosition } from '../identities'
-import { KnownArray, OpenLiterals, OpenUnion } from '../open'
+import { FeedPosition } from '../homes/identities'
+import { KnownArray, OpenLiterals, OpenUnion } from '../versions/open'
 import { call, ClientAuthority, command, stream } from './rpc'
 import {
   AccountStatus,

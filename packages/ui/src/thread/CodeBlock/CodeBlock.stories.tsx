@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 
-import { ROUTER_CODE } from '../../fixtures/meridian'
+import { ROUTER_CODE } from '../../fixtures/world/meridian'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { CodeBlock } from './CodeBlock'
 import { States, statesOn } from '../../storybook/States'

@@ -6,7 +6,7 @@ import { LinkButton } from '@althar/ui/primitives'
 import { FirstConnections, type FirstConnectionsService } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { ConnectFlow } from '../connections/ConnectFlow'
 import s from '../connections/Connections.module.css'
 import { useConnect } from '../connections/useConnect'

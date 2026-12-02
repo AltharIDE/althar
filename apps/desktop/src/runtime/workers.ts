@@ -104,6 +104,7 @@ export const workersForProfile = (
         execution?.captureCheckouts === undefined ? Effect.fail(unloaded()) : execution.captureCheckouts(input),
       checkpointWorktree: (input) =>
         execution?.checkpointWorktree === undefined ? Effect.fail(unloaded()) : execution.checkpointWorktree(input),
+      bringRefs: (input) => (execution?.bringRefs === undefined ? Effect.fail(unloaded()) : execution.bringRefs(input)),
       // The rest as the transport has them: without them a finished task's folder there never settled, a run no lead holds
       // was never stopped, and a terminal, a canvas or a move never reached the worker. Not loaded, nothing is open on one.
       openTerminal: (input) => (execution?.openTerminal === undefined ? Effect.fail(notYet('terminal')) : execution.openTerminal(input)),

@@ -1,14 +1,15 @@
 import type { IconName } from '@althar/ui/foundations'
 
 import type { Os } from '../shared/OsMark'
+import { Agent } from './agents'
 import { INSTALL, LINKS } from './facts'
 
 /*
  * What the docs say, page by page, and the contents down their side
  * (src/docs/). A page is its sections, each a run of blocks; running text
  * takes **bold** for words on screen (a settings path, Settings › Agents,
- * is set as one), `code` for what's typed, and [a link](https://…).
- * Pages arrive one at a time: Installing Althar first.
+ * is set as one), [[a button]] for one to press, `code` for what's typed,
+ * and [a link](https://…). Pages arrive one at a time.
  */
 
 export type Block =
@@ -17,6 +18,21 @@ export type Block =
   | { terminal: string }
   /** A card for each system, with what it installs from. */
   | { systems: readonly { os: Os; files: string }[] }
+  /** Steps in order, numbered. */
+  | { steps: readonly string[] }
+  /** A note set apart: cobalt for what's worth knowing, violet where the call is the reader's. */
+  | { note: string; yours?: true }
+  /** A screen from the brand pack, framed as the home page frames them (src/docs/pictures/). */
+  | { shot: Shot; alt: string; caption: string }
+  /** A drawing of how Althar's parts fit (src/docs/Drawing.tsx). */
+  | { drawing: 'how-it-fits'; caption: string }
+  /** Words on screen, each with what it means: a board's lanes, a project's views. */
+  | { terms: readonly { term: string; says: string }[] }
+  /** A card for each agent Althar runs (AGENT_DOCS). */
+  | { agents: true }
+
+/** The brand pack's screens the docs show (brand/src/pages/screenshots.ts). */
+export type Shot = 'first-run' | 'project-home' | 'plan' | 'graph' | 'review'
 
 export interface Section {
   /** Its anchor on the page: /docs#homebrew. */
@@ -26,11 +42,13 @@ export interface Section {
 }
 
 export interface DocPage {
-  path: '/docs'
+  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/tasks'
   title: string
   lede: string
   sections: readonly Section[]
 }
+
+export type DocPath = DocPage['path']
 
 export interface DocGroup {
   name: string
@@ -82,8 +100,641 @@ export const INSTALLING: DocPage = {
   ],
 }
 
+/** How each agent Althar runs is paid for, got and signed in, as its entry in the agents' registry has it (packages/provider-adapters/src/registry/registry.ts). */
+export interface AgentDoc {
+  agent: Agent
+  /** What pays for it, as the README says: a plan, a key, or either. */
+  plan: string
+  /** Where its program comes from: with Althar, a download Althar makes, inside Althar itself, or the person's own install. */
+  install: { kind: 'with-althar' } | { kind: 'download'; from?: string } | { kind: 'inside' } | { kind: 'yours'; guide: string }
+  /** Its sign-in: one Althar runs, by the ways it offers, or the agent's own command, in Terminal. */
+  signIn: { kind: 'althar'; ways: string } | { kind: 'terminal'; line: string }
+}
+
+export const AGENT_DOCS: readonly AgentDoc[] = [
+  {
+    agent: Agent.Claude,
+    plan: 'Claude Pro or Max, or an API key',
+    install: { kind: 'with-althar' },
+    signIn: { kind: 'althar', ways: 'In your browser' },
+  },
+  {
+    agent: Agent.Codex,
+    plan: 'ChatGPT Plus, Pro or Business, or an API key',
+    install: { kind: 'with-althar' },
+    signIn: { kind: 'althar', ways: 'In your browser, or with a one-time code' },
+  },
+  {
+    agent: Agent.Copilot,
+    plan: 'Copilot Pro, Pro+, Business or Enterprise',
+    install: { kind: 'inside' },
+    signIn: { kind: 'althar', ways: 'With GitHub, in your browser' },
+  },
+  {
+    agent: Agent.OpenCode,
+    plan: 'Any API key, or a local model',
+    install: { kind: 'download' },
+    signIn: { kind: 'terminal', line: 'opencode auth login --standalone' },
+  },
+  {
+    agent: Agent.Antigravity,
+    plan: 'A Google account',
+    install: { kind: 'download', from: 'Google' },
+    signIn: { kind: 'althar', ways: 'With Google, in your browser' },
+  },
+  {
+    agent: Agent.Junie,
+    plan: 'JetBrains AI Pro or Ultimate, or a Junie key',
+    install: { kind: 'yours', guide: 'https://junie.jetbrains.com/' },
+    signIn: { kind: 'terminal', line: 'junie' },
+  },
+  {
+    agent: Agent.Grok,
+    plan: 'SuperGrok or X Premium+, or an xAI key',
+    install: { kind: 'yours', guide: 'https://www.npmjs.com/package/@xai-official/grok' },
+    signIn: { kind: 'terminal', line: 'grok login' },
+  },
+  {
+    agent: Agent.Kimi,
+    plan: 'A Kimi Code membership',
+    install: { kind: 'yours', guide: 'https://www.kimi.com/code/docs/en/' },
+    signIn: { kind: 'terminal', line: 'kimi login' },
+  },
+  {
+    agent: Agent.Mistral,
+    plan: 'Le Chat Pro or Team, or a Mistral key',
+    install: { kind: 'yours', guide: 'https://github.com/mistralai/mistral-vibe' },
+    signIn: { kind: 'terminal', line: 'vibe --setup' },
+  },
+  {
+    agent: Agent.Qwen,
+    plan: 'Alibaba Cloud Coding Plan, or any API key',
+    install: { kind: 'yours', guide: 'https://github.com/QwenLM/qwen-code' },
+    signIn: { kind: 'terminal', line: 'qwen' },
+  },
+]
+
+export const AGENTS_PAGE: DocPage = {
+  path: '/docs/agents',
+  title: 'Agents',
+  lede: 'Althar runs the coding agents you already pay for, each under your own sign-in: your Claude plan, your ChatGPT plan, your keys. No new account, no new bill, and nothing of ours between you and the model.',
+  sections: [
+    {
+      id: 'agents',
+      title: 'The agents Althar runs',
+      blocks: [
+        {
+          p: 'These ten are built in. Some come with Althar or are downloaded by it; the rest are yours to install, and where you have your own install of any of them, Althar uses yours.',
+        },
+        { agents: true },
+      ],
+    },
+    {
+      id: 'signing-in',
+      title: 'Signing in',
+      blocks: [
+        { p: 'Althar finds the agents on your computer. One signed in is enough to start.' },
+        {
+          steps: [
+            'On the first screen, or in **Settings › Agents**, find the agent.',
+            'Press [[Sign in]]. Where Althar runs the agent’s sign-in, it opens in your browser, or gives you a one-time code to type on another device. For the others, Terminal opens with the agent’s own command.',
+            'Back in Althar, the agent shows who it’s signed in as, its plan and its version.',
+          ],
+        },
+        {
+          shot: 'first-run',
+          alt: 'Althar’s first screen, Your agents: Claude Code, Codex, GitHub Copilot and OpenCode signed in, each on its own plan, and Kimi Code and Junie not on this computer yet',
+          caption: 'The first screen: four agents signed in, each on its own plan, and two not on this computer yet.',
+        },
+        { note: 'Althar never holds an agent’s credential. Each agent keeps its own sign-in, and Althar reads who it says you are.' },
+      ],
+    },
+    {
+      id: 'accounts',
+      title: 'More than one account',
+      blocks: [
+        {
+          p: 'An agent can have more than one account, each a sign-in kept in a folder of its own. Its usual sign-in is its first. Add more in **Settings › Agents**, and name each one: it shows after the agent’s name, as in **Codex (work)**.',
+        },
+      ],
+    },
+    {
+      id: 'out-of-usage',
+      title: 'When an account runs out',
+      blocks: [
+        {
+          p: '**Out of usage** means an account has used its allowance until it resets. What happens next is the project’s rule: the task pauses, moves to another of the agent’s accounts, then to another agent, or waits for you.',
+        },
+        {
+          p: 'A task that moves to another account carries on in the same thread and on the same branch, unless the project keeps to its first.',
+        },
+      ],
+    },
+    {
+      id: 'more',
+      title: 'More on the way',
+      blocks: [
+        {
+          p: `Other agents that speak the [Agent Client Protocol](${LINKS.acp}), such as Cursor, Gemini CLI or Goose, or a command of your own, will join from Settings once each passes a check that it asks before it acts. [Which, and why](${LINKS.repo}/blob/main/docs/decisions/agents.md#which-agents-join).`,
+        },
+      ],
+    },
+  ],
+}
+
+export const PROJECTS: DocPage = {
+  path: '/docs/projects',
+  title: 'Projects',
+  lede: 'A project is a body of work with its own rules, notes and history: the repositories its tasks change, a coordinator that plans the work, and a board of every task in it.',
+  sections: [
+    {
+      id: 'how-it-fits',
+      title: 'How it fits together',
+      blocks: [
+        {
+          p: 'A project holds its repositories, its rules and its notes. You tell its coordinator what you want; the coordinator plans tasks and hands each to a lead, an agent that does the work on a branch of its own while a model from another maker reviews it. What needs you comes back to you, under **Needs you**.',
+        },
+        {
+          drawing: 'how-it-fits',
+          caption:
+            'You, a project’s coordinator, and the tasks it hands out, each to a lead: one being implemented, one in review, one ready for you to accept.',
+        },
+        {
+          p: 'The [coordinator](/docs/coordinator) and [tasks and their lead](/docs/tasks) have pages of their own. This one is about the project around them.',
+        },
+      ],
+    },
+    {
+      id: 'making',
+      title: 'Making a project',
+      blocks: [
+        {
+          p: 'Press [[+]] at the end of the tabs, or **New project** on Home (⌘N, or Ctrl+N on Windows and Linux). A folder dropped on Home starts one with that folder in it. The project opens in a tab of its own.',
+        },
+        {
+          steps: [
+            'Name it. Its colour is picked for you, the first one no other project has. You can change either later.',
+            'Say where its code comes from: **Clone** a repository from GitHub, GitLab or Bitbucket, choose **A folder** on your computer, or **Start empty** with a new repository.',
+            'If its repository has nowhere to push yet, say **Where its code lives**: a new repository on your code host, private unless you say otherwise, or only on your computer.',
+            'Under **Issues**, connect a tracker, such as Linear or Jira, or your code host’s own issues, or choose **None for now**.',
+            'Press [[Create]], which names the project. Althar says beside it what it does first: clone the repository, start git in the folder, or put it on your code host.',
+          ],
+        },
+        { note: 'Nothing is made until you press Create. Press Escape or close the tab, and nothing is.' },
+      ],
+    },
+    {
+      id: 'reading',
+      title: 'What Althar reads first',
+      blocks: [
+        { p: 'Before it makes anything, Althar reads each folder you give it, and reading changes nothing. It says what it found:' },
+        {
+          terms: [
+            {
+              term: 'The code host',
+              says: 'Where the code is hosted, and who you’re connected as. Until the host is connected, tasks push their branch; connected, they open pull requests.',
+            },
+            { term: 'Git', says: 'Whether the folder has git yet. An empty folder gets git on `main`, with a first commit.' },
+            {
+              term: 'Other projects',
+              says: 'Whether another project works in it too. Each project’s tasks then work in worktrees of their own.',
+            },
+            { term: 'Already under way', says: 'What other tools left in the folder. Nothing there changes.' },
+          ],
+        },
+        {
+          p: 'It also lists the repositories on your computer named like the project, to add with a press. A folder that’s already a project opens that project instead.',
+        },
+      ],
+    },
+    {
+      id: 'repositories',
+      title: 'Repositories',
+      blocks: [
+        {
+          p: 'A project’s repositories are in its **Settings › Code and issues**. Add one with [[Add a folder]] or [[Clone a repository]], or drop a folder there. Each change is kept at once.',
+        },
+        { p: 'Each repository shows where it is on your computer and where its work goes: the branch new tasks in it work toward.' },
+        {
+          p: 'To take one out, choose **Leave out** in its menu. New tasks can’t change it and the coordinator stops reading it; tasks already using it keep it, and nothing in its folder changes. A project keeps at least one.',
+        },
+        {
+          p: 'For a fork, **Pull requests open on** says where tasks open theirs: on your fork, until you say otherwise, or on the repository it forks. Althar never rewrites your remotes.',
+        },
+      ],
+    },
+    {
+      id: 'views',
+      title: 'A project’s views',
+      blocks: [
+        { p: 'A project’s header has four views, in this order:' },
+        {
+          terms: [
+            {
+              term: 'Tasks',
+              says: 'The coordinator’s conversation and the board of every task, side by side or either alone. Pick in its **⋯** menu, under **Layout**, or press `c` or `b`.',
+            },
+            { term: 'Artifacts', says: 'What the project’s agents made to keep that isn’t in a repository: pages, documents, pictures.' },
+            { term: 'Automations', says: 'Work that starts itself, on a schedule, while Althar is open.' },
+            { term: 'Settings', says: 'What the project decides, below.' },
+          ],
+        },
+        {
+          shot: 'project-home',
+          alt: 'Meridian’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
+          caption: 'A project’s Tasks view: the coordinator’s conversation beside the board.',
+        },
+        {
+          p: 'Each project you keep open has a tab at the top of the window, after Home’s, with a violet dot while something in it waits on you. Drag tabs to order them. ⌘1 goes to Home, and ⌘2 to ⌘8 to your projects in order; on Windows and Linux, Ctrl. Tabs are kept between launches, each going back to where you were.',
+        },
+      ],
+    },
+    {
+      id: 'settings',
+      title: 'Its settings',
+      blocks: [
+        { p: 'A project’s **Settings** has six sections:' },
+        {
+          terms: [
+            { term: 'General', says: 'Its name and colour.' },
+            { term: 'Code and issues', says: 'Its repositories and trackers, and where artifacts saved to a repository go.' },
+            {
+              term: 'Tasks',
+              says: 'Where new tasks start, in a worktree of their own or in your own checkout, and the branch they work toward. What happens when an account runs out. How branches and pull requests are named, and what a task does when it’s done.',
+            },
+            { term: 'Rules', says: 'What agents may do without asking you.' },
+            {
+              term: 'Running',
+              says: 'What the project runs, from **Run** in its header; what runs in each new task’s folder before its lead starts; and where its tasks’ work goes.',
+            },
+            { term: 'Notes', says: 'What the coordinator keeps of what you decided.' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'rules',
+      title: 'What agents may do',
+      blocks: [
+        {
+          p: 'A project starts with **Allow everything** on: nothing in it waits for you but what can’t be undone. Three kinds of request still do, **Lost work and history**, **Publishing and merging** and **Speaking for you**, and each can be set to ask you or never happen. **Secrets** are never let through.',
+        },
+        {
+          p: 'For more say, press **Ask about more**. Allow everything goes off, and the rules read as sentences: put each kind of request under **Always ask me**, **Never** or **Always allowed**, and say what happens to the rest. It’s allowed, asked of you, or left to the coordinator, which hands you what it can’t decide.',
+        },
+        { note: 'Never holds whatever else is allowed: what it names is refused without asking anyone.' },
+      ],
+    },
+    {
+      id: 'when-done',
+      title: 'When a task is done',
+      blocks: [
+        { p: 'In **Settings › Tasks**, **When a task is done** says how a finished change ends:' },
+        {
+          terms: [
+            { term: 'Open a draft pull request', says: 'The default. You mark it ready for review when you’ve looked.' },
+            { term: 'Open a pull request for review', says: 'Ready for review the moment it opens.' },
+            { term: 'Push the branch only', says: 'The branch goes to your code host, with no pull request.' },
+            { term: 'Keep it on this computer', says: 'Nothing is pushed. The branch stays where the task worked.' },
+          ],
+        },
+        {
+          p: 'Without a connected code host, a task leaves its work on its branch. Each plan the coordinator proposes can change the ending for that task alone.',
+        },
+      ],
+    },
+    {
+      id: 'notes',
+      title: 'Notes',
+      blocks: [
+        {
+          p: 'When you decide something with the coordinator that the code doesn’t show, it keeps a note of it, a sentence long, and every session of the coordinator starts with its notes. They’re in **Settings › Notes**, each marked as kept by the coordinator or by you. Reword one, or remove it once it no longer holds. A project keeps up to 40.',
+        },
+      ],
+    },
+    {
+      id: 'removing',
+      title: 'Removing a project',
+      blocks: [
+        {
+          p: '**Remove from Althar…** is at the foot of a project’s settings, and in its menu on Home. Its tasks under way stop, and its conversation and tasks go. Its folders, worktrees and branches stay; open its folder again, and it’s a new project.',
+        },
+        {
+          p: 'Finished tasks’ folders go by themselves, on the wait you choose in **Settings › Work on this computer**. A folder with work not committed or never pushed, or something running in it, is held back until you remove it yourself. A removed project’s worktrees stay until you delete them.',
+        },
+      ],
+    },
+  ],
+}
+
+export const COORDINATOR: DocPage = {
+  path: '/docs/coordinator',
+  title: 'The coordinator',
+  lede: 'Each project has a coordinator: an agent you tell what you want, as you would a project manager. It knows the project, splits the work into tasks, picks an agent to lead each, and starts them unless you change or hold the plan. It writes no code itself.',
+  sections: [
+    {
+      id: 'talking',
+      title: 'Talking to it',
+      blocks: [
+        {
+          p: 'The coordinator is in a project’s **Tasks** view, in the conversation beside the board: write to it where it says **Tell the coordinator something**. It answers questions itself. A change, or anything to try out, becomes a task.',
+        },
+        { p: 'It’s always on, and you don’t have to go through it: tasks also start from the board, or from a lead.' },
+      ],
+    },
+    {
+      id: 'agent',
+      title: 'Its agent and model',
+      blocks: [
+        {
+          p: 'The coordinator is an agent session like any other, on an agent you’ve signed in and on your own plan. Pick its agent and model in the picker under its box, named **Coordinator**, or type `/model`. Another agent takes over the whole conversation when you next send.',
+        },
+        {
+          p: 'Until you pick, it uses the agent its conversation used last, or else the one you used last anywhere. If that agent isn’t signed in, it says so and uses another.',
+        },
+      ],
+    },
+    {
+      id: 'knows',
+      title: 'What it knows',
+      blocks: [
+        { p: 'Each session of the coordinator starts with the project:' },
+        {
+          terms: [
+            {
+              term: 'Code',
+              says: 'A copy of each repository of its own, at the branch new tasks work toward, fetched as each of its turns ends. A repository left out isn’t read.',
+            },
+            { term: 'Instructions', says: 'Each repository’s `AGENTS.md` and `CLAUDE.md`.' },
+            { term: 'Rules and notes', says: 'What the project’s rules say, and what you decided with it before.' },
+            {
+              term: 'Tasks',
+              says: 'Every open task, with what waits on you and its lead’s last report, and the ten finished last. It can read any earlier task, its conversation and its diff.',
+            },
+          ],
+        },
+        { p: 'Each turn, it also hears what happened since you last spoke: plans held or started, checks passed, pull requests merged.' },
+      ],
+    },
+    {
+      id: 'plans',
+      title: 'From a request to a plan',
+      blocks: [
+        { p: 'Ask for a change and the coordinator drafts a task, then proposes its plan as a card in the conversation:' },
+        {
+          terms: [
+            { term: 'Implement', says: 'The lead: the agent and model that does the work and owns the task, and how hard it thinks.' },
+            {
+              term: 'Review',
+              says: 'A model from another maker checks the lead’s work, Claude’s by GPT or GPT’s by Claude. Something trivial may go without.',
+            },
+            { term: 'When the work is done', says: 'How it ends: a draft pull request, unless the project’s rules say otherwise.' },
+          ],
+        },
+        {
+          p: 'Over its title, the card names the kind of plan it started from, such as **Change**, **Small change**, **Review a PR** or **Prototype**; press it to start from another. Its foot says about how long the task takes, and what it costs on your subscriptions.',
+        },
+        {
+          shot: 'plan',
+          alt: 'A request to fix the wrong VAT rate on EU invoice PDFs, the coordinator’s answer in one line, and its plan: Implement with Opus 5 on high effort as the lead, Review with Codex, then open a draft pull request. About 25 minutes and about $1 on your subscriptions, starting in 29 seconds, with Hold and Start now.',
+          caption: 'A plan, starting on its own in 29 seconds unless you change it or hold it.',
+        },
+      ],
+    },
+    {
+      id: 'before-it-starts',
+      title: 'Before a plan starts',
+      blocks: [
+        { p: 'A plan starts on its own when its countdown ends, **Starts in 25s** by default. Until then:' },
+        {
+          terms: [
+            {
+              term: 'Change it',
+              says: 'Each row is a menu: another agent or model, how hard it thinks, no review (**Skip the review**), another ending. Or tell the coordinator.',
+            },
+            { term: 'Hold', says: 'Stops the countdown. The plan waits, **Held**, until you press [[Start]].' },
+            { term: 'Start now', says: 'Starts it at once.' },
+          ],
+        },
+        {
+          p: 'Choose how long plans wait in **Settings › Tasks**, under **Start a plan after**: right away, 10 seconds, 25 seconds or a minute. Althar keeps the countdown, not the window, so a plan starts with the window closed. One that came due while Althar wasn’t running waits for you, held.',
+        },
+        {
+          p: 'A plan can wait on other tasks, and then it starts once they merge (**Starts when it merges**). To drop a plan, abandon it from its row on the board, or tell the coordinator.',
+        },
+      ],
+    },
+    {
+      id: 'while-tasks-run',
+      title: 'While tasks run',
+      blocks: [
+        {
+          p: 'The coordinator never changes anything itself, not even a one-line fix. It directs the tasks’ leads instead. It can pass a lead a message, which the lead’s conversation shows as **From the coordinator**; change who leads or reviews; hold, stop or restart a task; and settle it. Each shows as a line in both conversations.',
+        },
+        {
+          p: 'It doesn’t answer a lead’s questions: those come to you, as calls. What you tell the coordinator for a task, it passes on as your words.',
+        },
+        {
+          p: 'Tasks run side by side, each in a worktree of its own, as many as Althar runs at once; the rest wait in **Up next**. What you write to the coordinator while it works waits for its turn to end, as it does for a lead: see [Talking to a lead](/docs/tasks#talking).',
+        },
+      ],
+    },
+    {
+      id: 'asks',
+      title: 'What it asks you',
+      blocks: [
+        {
+          p: 'The coordinator works under the project’s rules, as a lead does. What can’t be undone, such as merging, accepting a change or publishing a release, it does only when your own message asked; otherwise it asks on a card, with **Not now** to say no. A change to settings that would have Althar ask you less comes as a card too.',
+        },
+        {
+          p: 'Where the rules leave the rest to **The coordinator decides**, it judges each request in a session of its own, with no tools. What it can’t decide waits for you, and it never decides what can’t be undone.',
+        },
+        {
+          note: 'A call is something only you can decide, in violet: on its card, under **Needs you** on the board, and as the dot on the project’s tab.',
+          yours: true,
+        },
+      ],
+    },
+  ],
+}
+
+export const TASKS: DocPage = {
+  path: '/docs/tasks',
+  title: 'Tasks and their lead',
+  lede: 'A task is one piece of work with an outcome, usually one change. Its lead is the agent that owns it: it does the work, runs the steps and settles what comes back. You talk to the lead, and decide what to do with what it made.',
+  sections: [
+    {
+      id: 'kinds',
+      title: 'Kinds of task',
+      blocks: [
+        { p: 'A task’s kind comes from what it has. You never set it:' },
+        {
+          terms: [
+            {
+              term: 'Change',
+              says: 'Every planned task, and any with a pull request. It works on a branch of its own, is reviewed, and ends as the project’s rules say: a draft pull request, by default.',
+            },
+            { term: 'Review', says: 'It reads someone else’s pull request, with no change of its own.' },
+            {
+              term: 'Quick task',
+              says: 'A question, a prototype, a release from your computer: started at once, with no plan to look over. Its branch, made when its lead first writes, stays on your computer.',
+            },
+          ],
+        },
+        {
+          p: 'To make a quick task a change, choose **Make it a change** in its menu, type `/change`, or ask its lead. It gains a reviewer and a pull request, and its conversation says so: **This task is a change now**.',
+        },
+      ],
+    },
+    {
+      id: 'lead',
+      title: 'The lead',
+      blocks: [
+        {
+          p: 'The lead is the agent and model the plan names for **Implement**. It owns the task: it does the work, runs each step, and settles what the steps bring back.',
+        },
+        {
+          p: 'Change it under the task’s box, where it says **Lead** and its model. Another model or effort on the same agent takes over from the lead’s next turn. Another agent takes over when you next send, from a brief of the task so far. **Change the team…** changes the reviewer too.',
+        },
+      ],
+    },
+    {
+      id: 'steps',
+      title: 'Steps',
+      blocks: [
+        { p: 'A change goes through its steps in order, each reporting back to the lead:' },
+        {
+          terms: [
+            { term: 'Implement', says: 'The lead does the work.' },
+            { term: 'Review', says: 'The plan’s reviewer, a model from another maker, reads a copy of the work and files findings.' },
+            {
+              term: 'Settle',
+              says: 'The lead settles each finding: fixed, with its commit, or set aside, with its reason. A fix of ten lines or fewer isn’t read again; a bigger one gets one more short look.',
+            },
+            { term: 'Pull request', says: 'Althar opens it, as the project’s rules or the plan say.' },
+          ],
+        },
+        {
+          shot: 'review',
+          alt: 'A review settled: Sonnet 5 and Gemini 3 Pro found three things, by severity and file. The lead fixed the high one and the low one in round 2, and set the medium one aside with its reason, which can be reopened.',
+          caption: 'A review settled: what the reviewers found, and what the lead fixed or set aside, and why.',
+        },
+        {
+          p: 'A task’s **Graph** shows what it went through: a lane for each agent and model, Althar’s last, each step a card in the order it ran, and where each round of work began, **You asked**, **You followed up** or **From the coordinator**.',
+        },
+        {
+          shot: 'graph',
+          alt: 'A task as a graph: Opus 5 implements, Codex’s first review finds two things, Opus 5 settles both, Codex’s second review passes, and Althar opens draft pull request 1214',
+          caption: 'A task as a graph: a lane for each agent, round until the review passes.',
+        },
+      ],
+    },
+    {
+      id: 'views',
+      title: 'A task’s views',
+      blocks: [
+        {
+          terms: [
+            { term: 'Conversation', says: 'You and the lead: what it did and said, its review, and every call it raises. Press `c`.' },
+            {
+              term: 'Outputs',
+              says: 'What it made: **What changed**, **What it looks like**, what it checked and what it didn’t, and its change, with its pull requests, their checks and the one button to press now. Press `o`.',
+            },
+            { term: 'Graph', says: 'What it went through, step by step. Press `g`.' },
+          ],
+        },
+        { p: 'A change ready to accept opens on its outputs; a task that waits on you opens on its conversation.' },
+      ],
+    },
+    {
+      id: 'talking',
+      title: 'Talking to a lead',
+      blocks: [
+        {
+          p: 'Write to a lead at any time. While it works, what you write waits in the queue until its turn ends; press [[Send now]] and it reads your message at once, then carries on with both.',
+        },
+        {
+          p: 'The square under the box interrupts the lead (⌘. on a Mac, Ctrl+. elsewhere): its turn ends, the task stays open, and the conversation says **Interrupted by you**. To steer an agent with what you send, rather than queue it, change **When I send while an agent is working** in Settings.',
+        },
+        {
+          p: 'Drop files on the box to add them to your message. While a task has pull requests, Althar listens to them for review comments and checks, and says so over the box: **Listening to PR #142**, with **Stop**.',
+        },
+      ],
+    },
+    {
+      id: 'calls',
+      title: 'When it needs you',
+      blocks: [
+        { p: 'A lead stops for you only with a call, in violet, under **Needs you**:' },
+        {
+          terms: [
+            {
+              term: 'Permission',
+              says: 'It asks to do something the project’s rules keep for you: **Yes, this once** or **Yes, and always allow**; **No, and say what to do instead** or **No, and never allow**.',
+            },
+            {
+              term: 'Question',
+              says: 'It asks you to choose, between its options or **Something else**. A question waits for you even after the lead’s session ends.',
+            },
+            { term: 'Waiting on you', says: 'It ended its turn to wait for your answer.' },
+            {
+              term: 'Out of usage',
+              says: 'Its account ran out: continue the step with another model, wait for the reset, or try the agent again.',
+            },
+            {
+              term: 'Stuck',
+              says: 'It can’t finish without you, and Althar has tried already: told it to carry on, to try another way, handed it to another model. The card says what it tried and why; tell the lead what to do, continue with another model, try again, or abandon the step.',
+            },
+          ],
+        },
+        { note: 'There’s no Failed in Althar: a task that can’t finish without you is Stuck, and waits for you.' },
+        {
+          p: 'A step that loses its connection pauses and tries again, after 15 seconds, a minute and four minutes, before it asks you. What a task does when an account runs out is the project’s rule: [When an account runs out](/docs/agents#out-of-usage).',
+        },
+      ],
+    },
+    {
+      id: 'where',
+      title: 'Where the work happens',
+      blocks: [
+        {
+          p: 'Each task works in a worktree of its own, a folder for each repository, on its own branch, so tasks run side by side. A project can start its tasks in your own checkout instead, one at a time, beside your own edits.',
+        },
+        {
+          p: 'A finished task’s folder is removed on the wait you chose, and its branch stays; open the task again, and its folder comes back from its branch.',
+        },
+        {
+          p: 'With a worker added, a task can run on it instead of your computer: **Runs on** picks a worker, or **Any free worker**. Workers are in early access.',
+        },
+      ],
+    },
+    {
+      id: 'done',
+      title: 'When it’s done',
+      blocks: [
+        {
+          p: 'A finished change waits in **Needs you**, **Ready to accept**, with its diff, its checks and pictures of it working. Press [[Accept and merge]], or tell the lead what should change and it takes the work up again. Nothing merges without you, unless the project’s rules say so.',
+        },
+        {
+          p: 'A quick task whose lead is done is **Finished**. Settle it with **Done**, which stops what it left running, or **Keep for later**, which keeps its page up. Write to its lead again, and it opens once more.',
+        },
+        { p: 'Every task in a project is on its board, in one of four lanes:' },
+        {
+          terms: [
+            { term: 'Up next', says: 'Planned tasks waiting to start: on their countdown, on other tasks to merge, or on a free agent.' },
+            { term: 'Running', says: 'Tasks under way, each with its steps, its branch or pull request, and its lead.' },
+            { term: 'Needs you', says: 'Calls, and work ready for you to accept or settle.' },
+            { term: 'Settled', says: 'Calls answered, changes accepted, tasks abandoned, and finished tasks marked done.' },
+          ],
+        },
+      ],
+    },
+  ],
+}
+
 export const DOC_GROUPS: readonly DocGroup[] = [
-  { name: 'Get started', icon: 'goal', pages: [INSTALLING], out: [] },
+  { name: 'Get started', icon: 'goal', pages: [INSTALLING, AGENTS_PAGE], out: [] },
+  { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, TASKS], out: [] },
   {
     name: 'Building Althar',
     icon: 'terminal',
@@ -96,6 +747,12 @@ export const DOC_GROUPS: readonly DocGroup[] = [
     ],
   },
 ]
+
+/** Every page, in the contents' order. */
+export const DOC_PAGES: readonly DocPage[] = DOC_GROUPS.flatMap((group) => group.pages)
+
+/** The page at a path; the first page for /docs or any other. */
+export const docPage = (path: string): DocPage => DOC_PAGES.find((page) => page.path === path) ?? INSTALLING
 
 /** The group a page is in, for the words over its title. */
 export const groupOf = (page: DocPage): DocGroup => DOC_GROUPS.find((group) => group.pages.includes(page))!

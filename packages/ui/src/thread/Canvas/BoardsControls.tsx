@@ -2,7 +2,7 @@ import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { Segmented } from '../../primitives/Segmented/Segmented'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { CanvasChip } from './CanvasChip'
 import s from './Canvas.module.css'
 

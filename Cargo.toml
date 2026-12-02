@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["apps/worker"]
+members = ["apps/worker", "apps/relay"]
+exclude = ["apps/relay/fuzz"]
 
 [workspace.package]
 edition = "2024"

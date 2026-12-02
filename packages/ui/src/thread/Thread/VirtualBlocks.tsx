@@ -1,8 +1,8 @@
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
-import { arrivesQuietly } from '../../lib/arrivals'
-import { registerVirtualThread, type VirtualStop } from '../../lib/virtual'
+import { arrivesQuietly } from '../../lib/motion/arrivals'
+import { registerVirtualThread, type VirtualStop } from '../../lib/dom/virtual'
 
 /*
  * A long thread's blocks, drawn only near the view: what is on screen, and

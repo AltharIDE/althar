@@ -4,9 +4,9 @@ import { pathToFileURL } from 'node:url'
 import { chromium, type Browser } from '@playwright/test'
 import sharp from 'sharp'
 
-import { AURORA, DRAWN_FROM, PAGE, drawnFrom } from '../src/aurora'
-import { write } from '../src/files'
-import { CARD, PREVIEWS, WALLPAPERS } from '../src/wallpapers'
+import { AURORA, DRAWN_FROM, PAGE, drawnFrom } from '../src/pages/aurora'
+import { write } from '../src/pack/files'
+import { CARD, PREVIEWS, WALLPAPERS } from '../src/pages/wallpapers'
 
 /* Full quality, and colour kept at full resolution so the dots' edges stay clean. */
 const jpeg = (image: Buffer, width?: number, quality = 90): Promise<Buffer> =>

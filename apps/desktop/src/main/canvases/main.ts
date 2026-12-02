@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { shell, type WebContents } from 'electron'
 
 import { outsideOf } from '../browser/addresses'
-import { tell } from '../ipc'
+import { tell } from '../ipc/ipc'
 import { downloadBoard, downloadCanvas } from './download'
 import { handleCanvases } from './ipc'
 import { canvasTokens } from './tokens'

@@ -13,7 +13,7 @@ import { expect, test } from 'vite-plus/test'
  * asset, `?raw`).
  *
  * What a spec does with its times and its keys is lint's, on the spec itself (lint/budget.js, lint/keys.js). This
- * reads across the repository, so a change to what a spec imports breaks it without touching a spec: select.ts runs it
+ * reads across the repository, so a change to what a spec imports breaks it without touching a spec: ci/select.ts runs it
  * with the app's tests whenever a change reaches a spec.
  */
 

@@ -1,9 +1,9 @@
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import { Rhythm } from '../../lib/rhythm'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import { Rhythm } from '../../lib/dom/rhythm'
 import { Disclosure, DisclosureTrigger, Fold, Unfold, type Disclosable } from '../../primitives/Fold/Fold'
 import s from './WorkedFor.module.css'
 

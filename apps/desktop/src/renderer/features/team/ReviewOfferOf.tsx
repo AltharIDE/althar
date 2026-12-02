@@ -5,9 +5,9 @@ import { ReviewOffer } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { useModelNames } from '../../shared/modelNames'
-import type { Offer } from '../../shared/thread'
+import { useServices } from '../../data/Services'
+import { useModelNames } from '../../shared/models/modelNames'
+import type { Offer } from '../../shared/thread/thread'
 
 /*
  * A review a lead or the coordinator offered a task as its work turned real with none (`offer_review`; a skipped review can be

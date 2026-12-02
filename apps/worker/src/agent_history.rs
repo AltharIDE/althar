@@ -10,8 +10,8 @@
 //! a send's uncommitted files.
 //!
 //! Each send's files are kept too, as their basis: a commit of the send's tree with no parent, author, date or message
-//! of its own, which the home makes alike (packages/runtime/src/workerWorkspace.ts). The home makes the commits this
-//! copy holds parents of its next send, so Git leaves out their files as well as their history: a large file the task
+//! of its own, which the home makes alike (packages/runtime/src/api/workerHome/workerWorkspace.ts). The home makes the
+//! commits this copy holds parents of its next send, so Git leaves out their files as well as their history: a large file the task
 //! hasn't committed goes once, not with each start. Bases have no parents, so dropping one lets its files go. Checkouts are fetched from the copy, never linked to it: nothing an agent does in its
 //! checkout can change the copy another run is made from.
 

@@ -1,8 +1,8 @@
 import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { HostError } from '../errors'
-import { writePrivate } from '../privateFiles'
+import { HostError } from '../config/errors'
+import { writePrivate } from '../config/privateFiles'
 import { runRelease, systemServices, type UpdateServices } from './execute'
 import { type ReleaseInfo } from './info'
 import { verifyRelease } from './release'

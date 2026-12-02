@@ -1,11 +1,11 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { LinkButton } from '../LinkButton/LinkButton'
 import s from './Ask.module.css'
-import { focusQuietly } from '../../lib/focusQuietly'
+import { focusQuietly } from '../../lib/dom/focusQuietly'
 
 /*
  * Something that waits on a person: a permission or a graph change beyond

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { MARKED, SEEDS } from '../../fixtures/marks'
+import { MARKED, SEEDS } from '../../fixtures/world/marks'
 import { States } from '../../storybook/States'
 import { ProjectInk, projectInk } from './drawing'
 import { ProjectMark } from './ProjectMark'

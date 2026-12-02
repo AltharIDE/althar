@@ -13,8 +13,8 @@ import {
   LOAD_NOTHING_RUNNING,
   LOAD_SLOTS,
   LOAD_UNKNOWN_WORK,
-} from '../../fixtures/load'
-import { LOAD_WORKERS } from '../../fixtures/computers'
+} from '../../fixtures/home/load'
+import { LOAD_WORKERS } from '../../fixtures/setup/computers'
 import { States } from '../../storybook/States'
 import { LoadPeek } from './LoadPeek'
 

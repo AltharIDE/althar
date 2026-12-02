@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { FERROUS, HALYARD, MERIDIAN, TESSERA } from '../../fixtures/home'
+import { FERROUS, HALYARD, MERIDIAN, TESSERA } from '../../fixtures/home/home'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { States } from '../../storybook/States'
 import { ProjectWord } from './ProjectWord'

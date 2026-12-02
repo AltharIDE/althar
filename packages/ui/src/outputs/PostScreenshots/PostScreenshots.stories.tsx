@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { SHOT_AFTER, SHOT_BEFORE, SHOT_RUN } from '../../fixtures/shots'
+import { SHOT_AFTER, SHOT_BEFORE, SHOT_RUN } from '../../fixtures/thread/shots'
 import { States, statesParameters } from '../../storybook/States'
 import { PostScreenshots, type PostScreenshotsShot } from './PostScreenshots'
 

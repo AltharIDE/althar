@@ -1,8 +1,8 @@
 import { DataNotMoved } from '@althar/ui/screens'
 
-import type { Host, StoreFailure } from '../../data/services'
-import { deviceWords } from '../../shared/device'
-import { useHostChrome } from '../../shared/useWindowChrome'
+import type { Host, StoreFailure } from '../../data/Services'
+import { deviceWords } from '../../shared/words/device'
+import { useHostChrome } from '../../shared/window/useWindowChrome'
 
 /*
  * What the window shows instead of opening when an update couldn't move the

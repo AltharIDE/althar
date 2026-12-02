@@ -1,8 +1,8 @@
 import { type KeyboardEvent, memo, useCallback, useEffect, useRef, type RefObject } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { virtualThreadIn } from '../../lib/virtual'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { virtualThreadIn } from '../../lib/dom/virtual'
 import { HoverCard, HoverCardProvider } from '../../primitives/HoverCard/HoverCard'
 import { type ThreadStop, useThreadNavigation } from './navigation'
 import s from './ThreadNavigator.module.css'

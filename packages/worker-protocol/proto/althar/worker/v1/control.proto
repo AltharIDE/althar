@@ -43,6 +43,8 @@ message AgentWorkerFrame {
     AgentTerminalFront terminal_front = 19;
     // The files beneath a folder of the run's checkout, as file_list asked.
     AgentFileListing file_listing = 20;
+    // Whether the refs the home brought (refs_put) are in the checkout now, at the commits it named.
+    AgentRefsResult refs_result = 21;
   }
 }
 
@@ -90,6 +92,12 @@ message AgentHomeFrame {
     AgentTerminalFlow terminal_flow = 26;
     // Lists the files beneath a folder of the run's checkout. Sent only to a worker whose capability says folder_files.
     AgentFileList file_list = 27;
+    // Branches, tags or pull requests the home fetched for the task, brought into a repository of the run's checkout as
+    // its start was: a Git bundle, thin against a commit the checkout holds, whose refs the worker sets there to the
+    // commits named. Its bytes follow in refs_chunk frames, and the worker says whether it took them (refs_result). One
+    // at a time, and sent only to a worker whose capability says ref_puts.
+    AgentRefsPut refs_put = 28;
+    AgentFileChunk refs_chunk = 29;
   }
 }
 
@@ -214,6 +222,8 @@ message AgentWorkerCapability {
   // It opens a run's folder with no agent of its own (an empty provider_id), and keeps one going through its home's
   // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep).
   bool folder_runs = 17;
+  // It takes refs the home brings into a run's checkout (refs_put): a branch, a tag or a pull request fetched for the task.
+  bool ref_puts = 18;
 }
 
 message AgentHomeHello {
@@ -505,6 +515,28 @@ message AgentFileResult {
 message AgentFileChunk {
   AgentFileRef file = 1;
   bytes data = 2;
+}
+
+// Refs for a repository of the run's checkout, and the bundle that carries them: `size` bytes whose SHA-256 is `sha256`.
+// Each ref is a full name under refs/remotes/, refs/tags/, refs/heads/ or refs/althar/, never the branch checked out.
+message AgentRefsPut {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  uint32 size = 3;
+  bytes sha256 = 4;
+  repeated AgentRef refs = 5;
+}
+
+message AgentRef {
+  string name = 1;
+  string commit = 2;
+}
+
+message AgentRefsResult {
+  AgentFileRef file = 1;
+  bool unavailable = 2;
+  // Where it is unavailable: why, in words to show, such as what the checkout lacks.
+  string problem = 3;
 }
 
 message AgentSnapshotRequest {

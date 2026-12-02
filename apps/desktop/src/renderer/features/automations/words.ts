@@ -11,7 +11,7 @@ import {
 import { AutomationRunState } from '@althar/ui/foundations'
 import type { AutomationTone } from '@althar/ui/screens'
 
-import { device } from '../../shared/device'
+import { device } from '../../shared/words/device'
 
 /*
  * What every part says about an automation, the same wherever it shows: when

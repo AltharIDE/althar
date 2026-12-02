@@ -8,8 +8,8 @@ import { apiClient, openLocalConnection, readLocalEndpoint } from '@althar/trans
 import { expect, type Page, test } from '@playwright/test'
 import { Effect } from 'effect'
 
-import { testAgentWorker } from '../../../packages/worker-protocol/integration/worker-agent-client'
-import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
+import { testAgentWorker } from '../../../packages/worker-protocol/integration/workerAgentClient'
+import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, sizeWindow, still } from './support'
 
@@ -168,6 +168,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
           terminals: false,
           folderFiles: false,
           folderRuns: false,
+          refPuts: false,
           projectId,
           providerId: 'codex',
           workspaceSetup: false,

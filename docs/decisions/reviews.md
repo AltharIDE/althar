@@ -142,7 +142,7 @@ The person can explicitly choose after-merge timing, by changing Checked by,
 with `review_after_merge`, or through a custom preset that says `after`.
 That review remains available, as does the review owed by Merge now. When
 such a pull request merges, **the task's own reviewer reads what merged, in
-the same task** (`MergeReviews.ts`):
+the same task** (`mergeReviews.ts`):
 
 - It is owed as the merge is heard, kept before it is tried
   (`merge_reviews`), and started in a thread of the task's own

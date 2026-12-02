@@ -109,8 +109,13 @@ export const PlansApi = RpcGroup.make(
     Schema.Void,
     { socket: true },
   ),
-  /** Files an issue the coordinator drafted, on its tracker; or one that wasn't filed, again. Its card says how it went. */
-  command('FileIssueDraft', { draftId: Schema.String }, Schema.Void),
+  /**
+   * Files an issue the coordinator drafted, on its tracker; or one that wasn't filed, again. Its card says how it went.
+   * `revision` is the draft's as the person's window showed it (its card's): refused (`DraftChanged`) where it changed
+   * since, as a socket or its drafter may change it. Left out, as a window from before it does, it files the draft as it
+   * is now.
+   */
+  command('FileIssueDraft', { draftId: Schema.String, revision: Schema.optional(Schema.Int) }, Schema.Void),
   /**
    * Discards an issue the coordinator drafted: nothing is filed. The person's own window's: one discarded while it waits
    * for its tracker is never sent, so it would call off a filing they pressed.

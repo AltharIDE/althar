@@ -1,6 +1,6 @@
 import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { ArtifactDrawing } from './ArtifactDrawing'
