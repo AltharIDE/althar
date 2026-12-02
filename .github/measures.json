@@ -94,13 +94,12 @@
     },
     "structure-exempt-packages": {
       "what": "Packages with src/ whose structure table (structure.js at the package's root, or the layers.js that says it: lint/tables.js) is missing or marked `exempt: true`, so neither althar/structure nor althar/file-names reads them: the packages not yet moved into folders by the reorganization (docs/decisions/foundations.md, \"How the code is laid out\"). Each package's pull request takes its `exempt` away. detail.packages names them.",
-      "baseline": 11,
+      "baseline": 10,
       "detail": {
         "packages": [
           "packages/connectors",
           "packages/provider-adapters",
           "packages/runtime",
-          "packages/testing",
           "packages/ui",
           "apps/cli",
           "apps/desktop",
@@ -134,7 +133,7 @@
       "as of": "2026-11-25"
     },
     "quarantined-tests": {
-      "what": "Tests quarantined, and those whose quarantine lapsed: on every CI job's summary and log, from the quarantine step (packages/testing/src/quarantine.ts). Not a baseline: a pull request can't lower it with its own tree.",
+      "what": "Tests quarantined, and those whose quarantine lapsed: on every CI job's summary and log, from the quarantine step (packages/testing/src/quarantine/quarantine.ts). Not a baseline: a pull request can't lower it with its own tree.",
       "value": "16 open flaky issues",
       "as of": "2026-11-26"
     }

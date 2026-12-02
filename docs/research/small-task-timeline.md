@@ -122,7 +122,7 @@ included, and runs again in the merge queue.
 
 | Cut | Measured gain on a small task | Why not here |
 | --- | --- | --- |
-| End-to-end runs for a UI kit change: run only the specs it reaches, or once, not on both the pull request and the queue | Up to 10 minutes per run, twice: the longest part took 6.5–10.4 on the pull request, the queue 8.7 in the middle | The brief keeps CI running everything; which specs a change reaches is a design of its own (`packages/testing/src/select.ts` doesn't pick specs) |
+| End-to-end runs for a UI kit change: run only the specs it reaches, or once, not on both the pull request and the queue | Up to 10 minutes per run, twice: the longest part took 6.5–10.4 on the pull request, the queue 8.7 in the middle | The brief keeps CI running everything; which specs a change reaches is a design of its own (`packages/testing/src/ci/select.ts` doesn't pick specs) |
 | Count only the checks that gate the merge as "passed", not Cloudflare's preview builds | 8 minutes on #599; none on the others | Changes what "checks passed" means for every task; worth its own change |
 | Lighter local checks for small changes | Median 2.1 minutes, at most 6.6 | The leads already run targeted checks; the rest is what the change needs |
 | Events instead of polls between steps and on pull requests | Under a minute per gate: hand-offs took 0 s in the middle, and checks were seen within half a minute | Too little to measure against the rest |

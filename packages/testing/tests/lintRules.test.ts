@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { isoAfter } from '../src/time'
+import { isoAfter } from '../src/budget/time'
 
 /*
  * Althar's own lint rules (lint/, run on every package by the root vite.config.ts), as they read the code they check:
