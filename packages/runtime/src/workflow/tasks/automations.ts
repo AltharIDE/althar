@@ -13,7 +13,7 @@ import { Clock, Context, Duration, Effect, Layer, Option, Queue, Schema, Semapho
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { moveAttention } from '../../store/records/attentionRequests'
+import { moveAttention, openAttention } from '../../store/records/attentionRequests'
 import { definitionOf, partsOf } from '../../workspace/tasks/automated'
 import { Background, type Loop } from '../../kit/background/background'
 import { RuntimeConfig } from '../../store/instance/config'
@@ -1077,26 +1077,28 @@ export class Automations extends Context.Service<
                 toolCallId: null,
                 fields: [field],
               })
-              yield* sql`INSERT INTO attention_requests ${sql.insert({
-                id: attentionId,
-                projectId: row.projectId,
-                taskId: null,
-                kind: 'question',
-                addresseeActorId: instance.personId,
-                // Althar asks, in no session: its payload keeps the thread too, for a release (migration 0110).
-                threadId: thread.id,
-                payload: JSON.stringify({
+              yield* openAttention(
+                {
+                  id: attentionId,
+                  projectId: row.projectId,
+                  taskId: null,
+                  kind: 'question',
+                  addresseeActorId: instance.personId,
+                  // Althar asks, in no session: its payload keeps the thread too, for a release (migration 0110).
                   threadId: thread.id,
-                  sessionId: '',
-                  itemId,
-                  toolCallId: null,
-                  message,
-                  fields: [field],
-                  automationId: row.id,
-                }),
-                state: 'open',
-                createdAt: yield* timestamp,
-              })}`
+                  payload: JSON.stringify({
+                    threadId: thread.id,
+                    sessionId: '',
+                    itemId,
+                    toolCallId: null,
+                    message,
+                    fields: [field],
+                    automationId: row.id,
+                  }),
+                  createdAt: yield* timestamp,
+                },
+                'Automations.askAfterTwoSkips',
+              )
               yield* fact({
                 projectId: row.projectId,
                 aggregateType: 'attention_request',

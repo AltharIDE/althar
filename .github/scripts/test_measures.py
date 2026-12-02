@@ -67,7 +67,22 @@ RUNTIME = {
         "yield* change('external_links', id, { ...set, snapshot: JSON.stringify(seen) })",
         "yield* change('external_links', id, { listening: 0, updatedAt: at })",
         "yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.title', ${title}) WHERE id = ${id}`",
+        "yield* change('task_plans', plan.id, { state: 'declined', startsAt: null, decidedAt: at })",
+        "yield* change('task_plans', planId, { ...set(plan), ...placement })",
+        "yield* move(planLifecycle, 'task_plans', planId, plan)",
+        "yield* move(reviewDraftLifecycle, 'review_drafts', draftId, draft)",
+        "yield* sql`UPDATE issue_drafts SET state = 'failed' WHERE id = ${id}`",
+        "yield* change('issue_drafts', draftId, { title, updatedAt: at })",
     ]),
+    # Two that write a ledger row's state, by a table given and by name; a lease renewed, and another table, don't count.
+    'packages/runtime/src/api/workerHome/store.ts': "\n".join([
+        "const offer = db.prepare(`UPDATE ${table} SET state = 'offered', lease_until = ? WHERE worker_id = ?`)",
+        "const renew = db.prepare(`UPDATE ${table} SET lease_until = ? WHERE id = ? AND state = 'claimed'`)",
+        "const finish = db.prepare(`UPDATE agent_worker_run SET state = ?, exit_code = ? WHERE id = ?`)",
+        "const leave = db.prepare('UPDATE worker_seen SET left_at = ? WHERE worker_id = ?')",
+    ]),
+    # Outside the ledger, a table given isn't one of its own.
+    'packages/runtime/src/sweep.ts': "yield* sql`UPDATE ${table} SET state = 'done' WHERE id = ${id}`",
     'packages/runtime/src/store.test.ts': "import { task } from './Tasks'\nimport { query } from './Queries'",
     # Two forks of their own, one passed to pipe; the registry's own, and a loop started through it, don't count.
     'packages/runtime/src/loops.ts': "\n".join([
@@ -168,6 +183,10 @@ class Counts(unittest.TestCase):
             'runtime-task-writers': 1,
             'runtime-run-writers': 1,
             'runtime-link-snapshot-writers': 2,
+            'runtime-plan-writers': 2,
+            'runtime-review-draft-writers': 1,
+            'runtime-issue-draft-writers': 1,
+            'runtime-worker-ledger-writers': 2,
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,

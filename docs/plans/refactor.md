@@ -467,12 +467,60 @@ Its first slices start beside Phase 1.
   Once every refusal failed its test however it was caught, 41 files across
   runs, reviews, helpers, Ship, changes, FollowUps, the coordinator and
   situations took none either. CI's whole run is the rest's check.
-  Left: Plans, Reviews, IssueDrafts and the worker ledger onto `move`; the fact
-  in the same statement and rows decoded with schemas; an undone turn's calls,
-  once their revision is to move; where a task, a run and a call are made,
-  still in the modules that ask for them, not their own, as `admitAttempt` is
-  for an attempt; and the desktop's end-to-end runs, whose runtime doesn't
-  refuse yet, as their app isn't started with the tests' setup.
+  Its fourth slice finishes it. A plan's, a review draft's and an issue
+  draft's state each have a lifecycle in `@althar/domain`, drawn from what the
+  code does (`planLifecycle`, `reviewDraftLifecycle`, `issueDraftLifecycle`),
+  and a writer of their own in `store/records`: `planStates.ts`,
+  `reviewDraftStates.ts` and `issueDraftStates.ts`, which make each in the
+  state its lifecycle starts in and move it only from where its caller read
+  it stand, in the transaction it moves in (`movePlanFrom`,
+  `moveReviewDraftFrom`, `moveIssueDraftFrom`), each move naming whose it is.
+  Plans', Reviews' and IssueDrafts' guarded changes, which had set the state
+  through a spread no count saw, move it through these, and change what else
+  they change with `change` as before; a plan's other writers (a proposal
+  replacing the one before, an acceptance held, a task let go and a project
+  removed, which declined it) do too. A plan never moves without its fact:
+  its writer records it with the move. Doc 05 draws a plan's lifecycle beside
+  a task's and a run's, and doc 06 each draft's. Their measures are 1
+  (`runtime-plan-writers`, from 5 seen; `runtime-review-draft-writers`,
+  `runtime-issue-draft-writers`). Where a row is made is its writer's too: a
+  task (`newTask`), a run (`newRun`), a call (`openAttention`), a plan
+  (`proposePlan`), a draft and an attempt (`admitAttempt`) are made through
+  `make` (`records.ts`), which refuses under the tests, and logs and makes in
+  a release, a row made in a state its lifecycle doesn't start in, as `move`
+  does an edge.
+  The worker ledger, a file of its own on node:sqlite apart from the store,
+  draws its attempts' and agent runs' lifecycles beside it
+  (`api/workerHome/ledgerStates.ts`), not in `@althar/domain`, where each
+  state would want a table of its words in the store. Its moves were fenced
+  compare-and-sets already; each is now prepared through one writer
+  (`moving`), from the states it names to one, and as a statement's edges are
+  known as it is prepared, they are checked then: one its lifecycle doesn't
+  draw fails the ledger's opening, so every test that opens one refuses it
+  before any row moves. A project command's cancel, one statement that
+  either cancelled it or asked its worker to, is a move and a flag in one
+  transaction. Its measure went from 6 to 1 (`runtime-worker-ledger-writers`).
+  The desktop's end-to-end runs refuse too: their launch starts the app's
+  runtime refusing (`ALTHAR_REFUSE_FORBIDDEN_MOVES`), which a packaged app,
+  a release, never does, and `move` says each refusal in a file the launch
+  names (`ALTHAR_REFUSED_MOVES`), which it reads as the app closes, however
+  it closed, failing the spec softly, so what else failed is said too.
+  Run with forbidden moves refused, 64 files of the runtime's tests across
+  plans, reviews, issue drafts and issue changes, issues, the coordinator,
+  helpers, questions, projects, runs, Ship, changes, tasks, automations and
+  the worker home took no edge beyond what is drawn, the lifecycles here being drawn
+  from what the code does: a draft filed again from failed or uncertain, a
+  filing told to wait by its tracker waiting again, a draft waiting never
+  sent failing, and a review not posted drafted again, pending once more.
+  Nor did the end-to-end specs of a task's course and of one merged in its
+  task (`course`, `merging`); the first, run with a run's edge to suspended
+  taken out of its lifecycle, failed naming it.
+  Left: the fact in the same statement, which SQLite can't write with an
+  UPDATE but through a trigger: a plan's writer records it with each move, and
+  Reviews' and IssueDrafts' one guarded change each in the move's
+  transaction, but a node attempt's, a task's, a run's and a call's callers
+  still record it beside their move; rows decoded with schemas; and an
+  undone turn's calls, once their revision is to move.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
   Landed, its first slice: each kind of thread item keeps what its schema
@@ -903,7 +951,7 @@ work in flight follows, rather than a refactor under it.
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice, 6 after its third | `measures.json` |
-| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second; 12 of an external link's snapshot, 1 after 2.4's second | `measures.json` |
+| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second; 12 of an external link's snapshot, 1 after 2.4's second; 5 plans seen, besides one guarded change of each of plans, review drafts and issue drafts that none saw, and 6 of the worker ledger's, each 1 after 2.3's fourth | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
@@ -987,13 +1035,13 @@ work in flight follows, rather than a refactor under it.
   background. Left from it: the payloads and other fields still read in JSON,
   the nested parts the schemas leave `Unknown`, and dropping the JSON's copies
   a release on.
-- **2.3** has its third slice (above): each edge a lifecycle forbade is
-  decided, the doc following the code for the real flows and the one race
-  that could happen fixed, and what a lifecycle forbids fails the test that
-  made it, however it was caught, while a release logs it and makes it.
-  Left from it: Plans, Reviews, IssueDrafts and the worker ledger onto
-  `move`, the fact in the same statement, where each row is made, and the
-  end-to-end runs, which don't refuse yet.
+- **2.3** has landed (above): every state with a lifecycle is written by its
+  own module, plans', review drafts' and issue drafts' too, and the worker
+  ledger's through one writer along lifecycles drawn beside it; each row is
+  made where its lifecycle starts; and what a lifecycle forbids fails the unit
+  test or end-to-end spec that made it, while a release logs it and makes it.
+  Left from it: the fact in the same statement for the older writers, rows
+  decoded with schemas, and an undone turn's calls.
 - **2.2** has its third slice (above): nothing of what follows a change is
   heard on Live any more, the person's words and the turn they start owed
   as they are recorded; Busy's end of a waiting session and the
@@ -1001,9 +1049,8 @@ work in flight follows, rather than a refactor under it.
   queued for a loop. Left from it: the loops woken by the record growing or
   a stream, whose wake `settle` doesn't see, and what reads Live as what
   happens now, which stays.
-- **Next:** the rest of 1.5, of 2.2, of 2.3, and 2.4. 1.8 has landed, 1.5's
-  first slice, 2.3's tasks, runs and attention requests and its edges, and
-  2.2's second and third slices: a session's end, a call set aside, the
-  person's words and the turn they start on FollowUps, done work swept, and
-  queued work settled; and 2.4's second: the feed's task and thread, a
-  link's state and a step's in columns (above).
+- **Next:** the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
+  first slice, 2.3, and 2.2's second and third slices: a session's end, a
+  call set aside, the person's words and the turn they start on FollowUps,
+  done work swept, and queued work settled; and 2.4's second: the feed's
+  task and thread, a link's state and a step's in columns (above).

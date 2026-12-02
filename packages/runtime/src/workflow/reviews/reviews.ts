@@ -53,7 +53,8 @@ import { automationOf, linkTask } from '../../workspace/tasks/automated'
 import { copyReviewed, type ReviewOf, reviewOf, type Reviewed, SAID_SHOWN } from '../../connections/codeHosts/reviewing'
 import { indexTask } from '../../store/threads/searchRows'
 import { Sessions } from '../../sessions/sessions'
-import { moveTask } from '../../store/records/taskStates'
+import { newReviewDraft, moveReviewDraftFrom } from '../../store/records/reviewDraftStates'
+import { moveTask, newTask } from '../../store/records/taskStates'
 import { Launches } from '../../workspace/launches/launches'
 import { LeftBehind } from '../tasks/leftBehind'
 import { notInstalled } from '../../workspace/launches/lockOutside'
@@ -746,17 +747,20 @@ export class Reviews extends Context.Service<
                   taken.map((row) => row.slug),
                 )
                 const request = input.request?.trim() ?? ''
-                yield* sql`INSERT INTO tasks ${sql.insert({
-                  id: taskId,
-                  projectId: input.projectId,
-                  title,
-                  description: '',
-                  ...(request === '' ? {} : { request }),
-                  slug,
-                  state: 'open',
-                  createdByActorId: input.envelope.actorId,
-                  createdAt: at,
-                })}`
+                yield* newTask(
+                  'open',
+                  {
+                    id: taskId,
+                    projectId: input.projectId,
+                    title,
+                    description: '',
+                    ...(request === '' ? {} : { request }),
+                    slug,
+                    createdByActorId: input.envelope.actorId,
+                    createdAt: at,
+                  },
+                  'Reviews.start',
+                )
                 const threadId = yield* newId(Ids.thread)
                 yield* sql`INSERT INTO threads ${sql.insert({ id: threadId, projectId: input.projectId, kind: 'task', taskId, createdAt: at })}`
                 yield* sql`INSERT INTO task_repository_requirements ${sql.insert({
@@ -943,13 +947,14 @@ export class Reviews extends Context.Service<
 
       /**
        * Changes a draft if it stands as `when` needs, with its card, inside
-       * the caller's transaction; and with whatever else `also` changes, such
-       * as the task a posted review settles.
+       * the caller's transaction: its state, where `set` moves it, from where
+       * it was read (`moveReviewDraftFrom`); and with whatever else `also`
+       * changes, such as the task a posted review settles.
        */
       const transitionIn = (
         draftId: string,
         when: (row: Row) => boolean,
-        set: (row: Row, at: string) => Readonly<Record<string, unknown>>,
+        set: (row: Row, at: string) => Readonly<Record<string, unknown>> & { readonly state?: ReviewDraftState },
         type: string,
         actorId: ActorId,
         payload?: (row: Row) => unknown,
@@ -959,7 +964,12 @@ export class Reviews extends Context.Service<
           const row = yield* load(draftId)
           if (!when(row)) return { changed: false as const, row }
           const at = yield* timestamp
-          const revision = yield* change('review_drafts', draftId, { ...set(row, at), updatedAt: at })
+          const { state, ...rest } = set(row, at)
+          const revision =
+            state === undefined
+              ? yield* change('review_drafts', draftId, { ...rest, updatedAt: at })
+              : yield* moveReviewDraftFrom(draftId, { from: row.state, to: state, set: { ...rest, updatedAt: at }, by: `Reviews.${type}` })
+          if (revision === undefined) return { changed: false as const, row }
           const after = yield* load(draftId)
           yield* fact({
             projectId: row.projectId,
@@ -1171,25 +1181,27 @@ export class Reviews extends Context.Service<
                   }
                   const id = yield* newId(Ids.reviewDraft)
                   const at = yield* timestamp
-                  yield* sql`INSERT INTO review_drafts ${sql.insert({
-                    id,
-                    projectId: access.projectId,
-                    taskId,
-                    threadId: access.threadId,
-                    connectionId: review.connectionId,
-                    product: review.product,
-                    repository: review.repository.join('/'),
-                    number: review.number,
-                    url: review.url,
-                    title: review.title,
-                    author: review.author,
-                    outside: review.outside ? 1 : 0,
-                    ...content,
-                    state: 'pending',
-                    draftedByActorId: instance.systemId,
-                    createdAt: at,
-                    updatedAt: at,
-                  })}`
+                  yield* newReviewDraft(
+                    {
+                      id,
+                      projectId: access.projectId,
+                      taskId,
+                      threadId: access.threadId,
+                      connectionId: review.connectionId,
+                      product: review.product,
+                      repository: review.repository.join('/'),
+                      number: review.number,
+                      url: review.url,
+                      title: review.title,
+                      author: review.author,
+                      outside: review.outside ? 1 : 0,
+                      ...content,
+                      draftedByActorId: instance.systemId,
+                      createdAt: at,
+                      updatedAt: at,
+                    },
+                    'Reviews.draft',
+                  )
                   yield* fact({
                     projectId: access.projectId as ProjectId,
                     aggregateType: 'review_draft',

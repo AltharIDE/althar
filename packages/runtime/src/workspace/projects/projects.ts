@@ -65,12 +65,14 @@ import { Instance } from '../../store/instance/instance'
 import { seedRules } from '../../policy/policies'
 import { linkTask } from '../tasks/automated'
 import { moveAttempt } from '../../store/records/nodeAttempts'
+import { movePlanFrom } from '../../store/records/planStates'
 import { change, fact, timestamp } from '../../store/records/records'
 import { moveRun } from '../../store/records/runStates'
 import { indexTask } from '../../store/threads/searchRows'
 import { setupOf, Setups } from '../launches/setups'
 import { recordedOf } from '../launches/recordedSetup'
 import { forkAt, startOf } from './startsFrom'
+import { newTask } from '../../store/records/taskStates'
 
 /*
  * Projects and tasks (docs/architecture/01). Opening a folder makes it a
@@ -1017,22 +1019,25 @@ export class Projects extends Context.Service<
                 slugify(input.title, 'task'),
                 taken.map((row) => row.slug),
               )
-              yield* sql`INSERT INTO tasks ${sql.insert({
-                id: taskId,
-                projectId: first.projectId,
-                title: input.title,
-                description: input.description ?? '',
-                // What the person asked for, in their words: its thread opens with it.
-                ...(input.request === undefined || input.request.trim() === '' ? {} : { request: input.request.trim() }),
-                slug,
-                state: input.draft === true ? 'draft' : 'open',
-                ...(input.shelf === undefined ? {} : { shelf: input.shelf }),
-                ...(input.shelf === 'scratch' && input.artifact !== undefined
-                  ? { artifactChat: 1, artifactCanvasId: input.artifact.canvasId }
-                  : {}),
-                createdByActorId: envelope.actorId,
-                createdAt,
-              })}`
+              yield* newTask(
+                input.draft === true ? 'draft' : 'open',
+                {
+                  id: taskId,
+                  projectId: first.projectId,
+                  title: input.title,
+                  description: input.description ?? '',
+                  // What the person asked for, in their words: its thread opens with it.
+                  ...(input.request === undefined || input.request.trim() === '' ? {} : { request: input.request.trim() }),
+                  slug,
+                  ...(input.shelf === undefined ? {} : { shelf: input.shelf }),
+                  ...(input.shelf === 'scratch' && input.artifact !== undefined
+                    ? { artifactChat: 1, artifactCanvasId: input.artifact.canvasId }
+                    : {}),
+                  createdByActorId: envelope.actorId,
+                  createdAt,
+                },
+                'Projects.createTask',
+              )
               // The messages it was asked in, whose images and files it opens with, referred to where they are kept, whether or not they said anything.
               for (const [index, userInputId] of (input.requestInputs ?? []).entries())
                 yield* sql`INSERT INTO task_request_inputs ${sql.insert({ projectId: first.projectId, taskId, position: index + 1, userInputId })}`
@@ -1587,17 +1592,12 @@ export class Projects extends Context.Service<
               // Nothing it planned starts: each plan still proposed is declined, its countdown with it.
               const proposed = yield* sql<{ id: string }>`
                 SELECT id FROM task_plans WHERE project_id = ${project.id} AND state = 'proposed'`
-              for (const plan of proposed) {
-                const revision = yield* change('task_plans', plan.id, { state: 'declined', startsAt: null, decidedAt: at })
-                yield* fact({
-                  projectId: project.id,
-                  aggregateType: 'task_plan',
-                  aggregateId: plan.id,
-                  revision,
-                  type: 'task_plan.declined',
-                  actorId: instance.personId,
-                })
-              }
+              for (const plan of proposed)
+                yield* movePlanFrom(
+                  plan.id,
+                  { from: 'proposed', to: 'declined', set: { startsAt: null, decidedAt: at }, by: 'Projects.remove' },
+                  { projectId: project.id, type: 'task_plan.declined', actorId: instance.personId },
+                )
               // Its calls go: there is no one left to answer them.
               const calls = yield* sql<{ id: string }>`
                 SELECT id FROM attention_requests WHERE project_id = ${project.id} AND state = 'open'`
