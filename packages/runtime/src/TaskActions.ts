@@ -34,7 +34,7 @@ import { Plans } from './Plans'
 import type { PlanUsage } from './PlanUsage'
 import { fact, timestamp } from './records'
 import { Runs } from './Runs'
-import type { StuckAnswer, StuckInfo } from './runRecords'
+import { beforeFirstStep, type StuckAnswer, type StuckInfo } from './runRecords'
 import { PlanParameters, type PlanStep, reviewOffTakesWord, type TaskEnd, type TaskEnding } from './planParameters'
 import { Sessions } from './Sessions'
 import { teamLeadOf } from './teamLead'
@@ -1654,6 +1654,15 @@ export class TaskActions extends Context.Service<
             return heldNow
               ? `${task.slug} is placed on ${placeName}, which can’t take it now, so it is held for the person rather than starting: ${problem ?? 'its card says why.'}${lead}`
               : `${task.slug} runs on ${placeName} when its countdown ends.${lead}`
+          }
+          // Started here, its first step still waiting for room or its checkout: it starts on the worker now, as its card's
+          // Runs on starts it (Plans.place), checked as a start is.
+          const [accepted] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${plan.id}`
+          const waitsHere = (JSON.parse(accepted?.parameters ?? '{}') as { workerId?: string }).workerId === undefined
+          if (place.kind !== 'home' && waitsHere && (yield* beforeFirstStep(task.id))) {
+            yield* plainly(plans.place(plan.id, place.kind === 'any' ? 'auto' : place.worker.workerId, actorOf(access)), task.slug)
+            yield* did(access, asked, task, `Placed “${task.title}” on ${placeName}`, `placed this task on ${placeName}`)
+            return `${task.slug} hadn’t begun here: it goes to ${placeName} now, and starts there once it has room.`
           }
           if (place.kind === 'any')
             return yield* new ToolRefused({

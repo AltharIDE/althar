@@ -196,6 +196,7 @@ function PlanCard({
   actions,
   queued,
   queuedTitle,
+  waitsHere = false,
 }: {
   card: TaskCardContent
   plan: Plan
@@ -203,6 +204,8 @@ function PlanCard({
   /** Started, waiting for a free agent: what for. */
   queued?: string
   queuedTitle?: string
+  /** Started, waiting for room among the agents at work on the home, held back or not: a worker can take it now. */
+  waitsHere?: boolean
 }) {
   const title = useTaskTitle(card.taskId, card.title)
   const named = useModelNames()
@@ -260,7 +263,8 @@ function PlanCard({
       : actions.onChange(plan.id, next, nextEnd, nextWhere, nextToward)
   }
   // Where it runs, as it counts down or is held: the home, or one of its workers (ADR-103). The runtime keeps the choice, which
-  // its countdown starts it on, and checks it again as it starts.
+  // its countdown starts it on, and checks it again as it starts. Started and waiting for room on the home, a worker picked
+  // starts it there now, checked as a start is: room on the home is when a worker helps most.
   const homes = useServices().host.homes
   const here = useHomeState(homes)
   // The home by the window's name for it: This Mac, or the remote home's own; until the window has read which, neither.
@@ -276,7 +280,7 @@ function PlanCard({
   const [holding, setHolding] = useState<{ readonly planId: string; readonly request: number } | null>(null)
   const counting = card.phase === 'planned' && plan.startsAt !== null
   const held = card.phase === 'held' || (counting && holding?.planId === plan.id)
-  const placeable = card.phase === 'held' || counting
+  const placeable = card.phase === 'held' || counting || waitsHere
   const selected = !placeable ? HOME : place?.planId === plan.id ? place.workerId : (plan.runsOn ?? HOME)
   const placementAt = (where: string, inWhere: Where | undefined = worksIn) =>
     placementOf({
@@ -306,6 +310,8 @@ function PlanCard({
       .then(() => setHolding((was) => (was?.request === request ? null : was)))
   }
   const placeOn = (workerId: string) => {
+    // Waiting on the home already: the home is where it is.
+    if (waitsHere && workerId === HOME) return setPlace(null)
     const request = ++requests.current
     const chosenAt = (lastChosen.current = Math.max(Date.now(), lastChosen.current + 1))
     setPlace({ planId: plan.id, workerId, chosenAt })
@@ -506,6 +512,7 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
         actions={actions}
         queued={queuedWords(card.queued)}
         queuedTitle={holdersWords(card.queued)}
+        waitsHere={card.queued.worker === undefined}
       />
     )
   // So does one started Local that waits for its checkout (ADR-091).

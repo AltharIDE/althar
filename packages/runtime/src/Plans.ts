@@ -565,9 +565,54 @@ export class Plans extends Context.Service<
           )
           // A choice made before the one it has, reaching it after: the later one stands.
           if (!placed && (yield* load(planId)).state === 'proposed') return false
+          if (!placed && runsOn !== null && (yield* moveOut(planId, runsOn, actorId, chosenAt))) return false
           if (!placed)
             return yield* new ApiError({ reason: 'Invalid', message: 'This task has started already, so where it runs can’t change now.' })
           return yield* holdIfUnfit(planId, actorId)
+        })
+
+      /**
+       * Started here, its first step waiting for room among the agents at work on this computer (held back for its memory or
+       * CPU, or every agent busy) or for its checkout: placed on a worker, it starts there now, checked as a start is. Its
+       * waiting step leaves this computer's line in the same transaction that places it, so it never waits in both. Whether it
+       * moved: false where it had begun here, or already waits on a worker. A worker that turns it down as it starts leaves it
+       * to start here again, at the back of the line, and the start's refusal is what the person reads.
+       */
+      const moveOut = (planId: string, runsOn: string, actorId: ActorId, chosenAt?: number) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const moved = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const plan = yield* load(planId)
+              const { runsOn: _was, runsOnChosenAt: _then, ...rest } = parametersOf(plan)
+              if (plan.state !== 'accepted' || rest.workerId !== undefined) return undefined
+              const parameters = JSON.stringify({ ...rest, runsOn, ...(chosenAt === undefined ? {} : { runsOnChosenAt: chosenAt }) })
+              // The same checks as its start makes, before anything of it moves: one the worker can't take stays where it waits.
+              yield* placeOn(undefined)({ ...plan, parameters })
+              if (!(yield* runs.unstart(plan.taskId, actorId))) return undefined
+              const revision = yield* change('task_plans', planId, { state: 'proposed', startsAt: null, decidedAt: null, parameters })
+              yield* fact({
+                projectId: plan.projectId,
+                aggregateType: 'task_plan',
+                aggregateId: planId,
+                revision,
+                type: 'task_plan.changed',
+                actorId,
+              })
+              return plan
+            }),
+          )
+          if (moved === undefined) return false
+          yield* touchCard(moved.taskId)
+          yield* start(planId, actorId).pipe(
+            Effect.catch((error) =>
+              start(planId, actorId, false, null).pipe(
+                Effect.catchCause((cause) => Effect.logWarning('Could not start a task here again after its worker turned it down', cause)),
+                Effect.andThen(Effect.fail(error)),
+              ),
+            ),
+          )
+          return true
         })
 
       /** Plans that couldn't start when their time came, each waiting a while before it is tried again. */

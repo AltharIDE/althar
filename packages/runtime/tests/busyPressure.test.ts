@@ -5,6 +5,7 @@ import { Readable, Writable } from 'node:stream'
 import { fakeAgentMain } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import type { ProjectId } from '@althar/domain'
+import { ApiError } from '@althar/contracts'
 import { AgentStartFailed } from '@althar/provider-adapters'
 import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -21,7 +22,8 @@ import type { RuntimeOptions } from '../src/Config'
 import * as Runtime from '../src/Runtime'
 import { Tasks } from '../src/Tasks'
 import type { PressureReading } from '../src/resourcePressure'
-import { onTestClock, repository, runtime, until } from './support'
+import type { ToolAccess } from '../src/ToolServer'
+import { callTool, onTestClock, repository, runtime, until } from './support'
 
 const attempt = (taskId: string) =>
   Effect.gen(function* () {
@@ -51,7 +53,7 @@ const start = (projectId: ProjectId, title: string, workerId?: string) =>
       held: true,
     })
     yield* plans.start(plan, actor, workerId)
-    return created
+    return { ...created, planId: plan }
   })
 /** The person says something to a thread's agent. */
 const say = (threadId: string, body: string) =>
@@ -247,6 +249,106 @@ describe('pressure and the real admission queue', () => {
           Queries.layer.pipe(
             Layer.provideMerge(
               runtime(':memory:', {}, { busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: { read } } }),
+            ),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it.effect('moves a task held back for this computer’s memory to the worker the person picks, where it starts at once', () => {
+    const read = Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis
+      return {
+        at,
+        cores: { busy: at, total: at * 4, count: 4 },
+        memory: { used: 50, total: 100 },
+        pressure: 'critical',
+        contention: 0.5,
+      } satisfies PressureReading
+    })
+    const workerId = 'wrk_' + '7'.repeat(32)
+    const workerPath = repository()
+    const opened: Array<string> = []
+    const workers: NonNullable<RuntimeOptions['workers']> = {
+      list: () => [
+        {
+          workerId,
+          name: 'build-box',
+          providers: ['codex'],
+          busy: false,
+          readiness: {
+            sandbox: { starts: true },
+            tools: [{ name: 'git', version: '2.43.0' }],
+            models: [],
+            agents: [{ providerId: 'codex', starts: true }],
+          },
+        },
+      ],
+      enrolled: () => [{ workerId, name: 'build-box', connected: true, busy: false, providers: ['codex'], projectIds: [] }],
+      open: (request) =>
+        Effect.gen(function* () {
+          opened.push(request.workspaceId)
+          const transport = yield* fakeWorker(workerPath, () => {})
+          return { path: workerPath, toolPort: request.toolPort, transport, checkpoint: Effect.void }
+        }),
+    }
+    return onTestClock(
+      Effect.gen(function* () {
+        const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const projectId = project.projectId as ProjectId
+        const busy = yield* Busy
+        const plans = yield* Plans
+        const actor = (yield* Instance).personId
+        const sql = yield* SqlClient.SqlClient
+        yield* busy.set(3)
+        yield* running((yield* start(projectId, 'First')).taskId)
+        yield* TestClock.adjust(Duration.seconds(5))
+        yield* until(busy.now, (value) => value.atOnce === 1)
+        const waiting = yield* start(projectId, 'Held back')
+        yield* queued(waiting.taskId)
+        yield* until(busy.held, (now) => now.get(waiting.taskId) === 'memory')
+        const cardOf = Effect.gen(function* () {
+          const cards = (yield* Effect.orDie((yield* Queries).board(projectId))).tasks
+          return cards.find((one) => one.taskId === waiting.taskId)
+        })
+        assert.deepInclude((yield* cardOf)?.queued, { held: 'memory' })
+        // A worker the home has none of turns it down as a start would, and it waits here as it did.
+        const refused = yield* Effect.flip(plans.place(waiting.planId, 'wrk_' + '0'.repeat(32), actor))
+        assert.instanceOf(refused, ApiError)
+        assert.strictEqual((yield* attempt(waiting.taskId)).at(-1)?.holdReason, 'machine_busy')
+        assert.strictEqual((yield* busy.held).get(waiting.taskId), 'memory')
+        // Picked on its card, the worker with room takes it: it leaves this computer's line and starts there now.
+        assert.isFalse(yield* plans.place(waiting.planId, workerId, actor, 1))
+        yield* running(waiting.taskId)
+        const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${waiting.taskId}`
+        assert.deepStrictEqual(opened, [workspace?.id])
+        yield* until(busy.held, (now) => !now.has(waiting.taskId))
+        assert.deepStrictEqual(
+          (yield* attempt(waiting.taskId)).map((row) => row.state),
+          ['cancelled', 'running'],
+          'the step that waited here is taken back, and one runs on the worker',
+        )
+        assert.isNull((yield* cardOf)?.queued ?? null)
+        // Under way, where it runs no longer changes.
+        assert.instanceOf(yield* Effect.flip(plans.place(waiting.planId, workerId, actor, 2)), ApiError)
+        // A lead held back here asks to run on the worker itself (change_part): it goes there, as the card sends it.
+        const also = yield* start(projectId, 'Also held back')
+        yield* queued(also.taskId)
+        yield* until(busy.held, (now) => now.get(also.taskId) === 'memory')
+        const lead: ToolAccess = { role: 'lead', projectId, threadId: also.threadId, sessionId: 'none', taskId: also.taskId }
+        assert.include(
+          yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'build-box', why: 'Room there.' }),
+          'it goes to build-box now',
+        )
+        // The worker runs one task at a time and has the first: it waits for the worker now, never for this computer's memory.
+        yield* until(busy.waitsForWorker, (now) => now.get(also.taskId) === workerId)
+        yield* until(busy.held, (now) => !now.has(also.taskId))
+      }).pipe(
+        Effect.provide(
+          Queries.layer.pipe(
+            Layer.provideMerge(
+              runtime(':memory:', {}, { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: { read } } }),
             ),
           ),
         ),

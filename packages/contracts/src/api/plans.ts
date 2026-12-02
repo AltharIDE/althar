@@ -64,6 +64,8 @@ export const PlansApi = RpcGroup.make(
   /**
    * Where a planned task runs once it starts (ADR-103), chosen as it counts down or is held: a worker, any free worker, or null
    * for the home. Its countdown starts it there. Whether it was held: one counting down that the place can't take now is.
+   * Started already, its first step waiting for room on the home (held back, or every agent busy) or for its checkout, it
+   * leaves the home's line and starts on the worker now, checked as a start is.
    */
   command(
     'PlacePlan',
