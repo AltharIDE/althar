@@ -14,11 +14,12 @@ import { REPOSITORY, TABLES, pathFrom, tableAt } from './tables.js'
  *
  * Named otherwise and allowed: a test, spec, story, benchmark, fixture, worker or config, which is named after what it
  * covers or the tool's own way (`TaskCard.stories.tsx`, `stories.thread.test.tsx`, `vite.node.config.ts`); a
- * declaration (`.d.ts`); a migration (`0111_goal_setters.ts`, in a `migrations` folder); generated code, which is the
- * Protobuf code buf writes, in a `src/gen` folder (packages/worker-protocol/buf.gen.yaml); a folder named after the
- * component it holds (`TaskCard/`, holding `TaskCard.tsx`), which keeps its name rather than change it in case alone,
- * as a checkout on a Mac or on Windows doesn't follow; and a folder of a tool's own, whose name starts with `.` or `__`
- * (`.storybook`, `__snapshots__`). A package whose table is `exempt` (lint/tables.js) isn't read, until it is moved.
+ * declaration (`.d.ts`); a migration (`0111_goal_setters.ts`, or a folder of its name, `0001_initial/`, in a
+ * `migrations` folder); generated code, which is the Protobuf code buf writes, in a `src/gen` folder
+ * (packages/worker-protocol/buf.gen.yaml); a folder named after the component it holds (`TaskCard/`, holding
+ * `TaskCard.tsx`), which keeps its name rather than change it in case alone, as a checkout on a Mac or on Windows
+ * doesn't follow; and a folder of a tool's own, whose name starts with `.` or `__` (`.storybook`, `__snapshots__`). A
+ * package whose table is `exempt` (lint/tables.js) isn't read, until it is moved.
  */
 
 const CAMEL = /^[a-z][a-zA-Z0-9]*$/
@@ -27,6 +28,8 @@ const SOURCE = /\.(?:[cm]?ts|tsx)$/
 /** A file with a role, named after what it covers: its name, more words after dots, the role, and the extension. */
 const ROLE = /^([^.]+)((?:\.[^.]+)*)\.(?:test|spec|stories|bench|fixture|worker|config)\.(?:[cm]?ts|tsx)$/
 const MIGRATION = /(?:^|\/)migrations\/\d{4}_[a-z0-9_]+\.ts$/
+/** A migration's own folder, named as its file would be. */
+const MIGRATION_FOLDER = /^\d{4}_[a-z0-9_]+$/
 const GENERATED = /(?:^|\/)src\/gen\//
 
 /** Whether `path` is a file on the disk. */
@@ -189,6 +192,7 @@ export const namesRule = ({ root = REPOSITORY, tables = TABLES, isFile = isFileA
         Program(node) {
           folders.forEach((folder, at) => {
             if (CAMEL.test(folder) || folder.startsWith('.') || folder.startsWith('__')) return
+            if (MIGRATION_FOLDER.test(folder) && folders[at - 1] === 'migrations') return
             // A component's own folder keeps its name: renaming a folder in case alone misleads a Mac's and Windows' checkouts.
             const place = `${root}/${table.package}/${folders.slice(0, at + 1).join('/')}`
             if (PASCAL.test(folder) && isFile(`${place}/${folder}.tsx`)) return

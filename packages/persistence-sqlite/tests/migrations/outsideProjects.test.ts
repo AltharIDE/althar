@@ -3,10 +3,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { Commands } from '../src/Commands'
-import { Ledger } from '../src/Ledger'
-import { seed } from './fixtures'
-import { InMemory, WebCrypto } from './support'
+import { Commands } from '../../src/writes/commands'
+import { Ledger } from '../../src/writes/ledger'
+import { seed } from '../fixtures'
+import { InMemory, WebCrypto } from '../support'
 
 /*
  * Commands and changes that belong to no project or aggregate: settings a

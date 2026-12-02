@@ -3,10 +3,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Layer, Ref, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { Commands } from '../src/Commands'
-import { CommandIdReused } from '../src/errors'
-import { seed } from './fixtures'
-import { InMemory, WebCrypto } from './support'
+import { Commands } from '../../src/writes/commands'
+import { CommandIdReused } from '../../src/writes/errors'
+import { seed } from '../fixtures'
+import { InMemory, WebCrypto } from '../support'
 
 const Env = Commands.layer.pipe(Layer.provideMerge(Layer.mergeAll(InMemory, WebCrypto)))
 

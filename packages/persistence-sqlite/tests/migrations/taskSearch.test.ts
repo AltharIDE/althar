@@ -2,8 +2,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { seedRun } from './fixtures'
-import { InMemory, WebCrypto } from './support'
+import { seedRun } from '../fixtures'
+import { InMemory, WebCrypto } from '../support'
 
 const Env = Layer.mergeAll(InMemory, WebCrypto)
 

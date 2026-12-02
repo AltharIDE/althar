@@ -3,10 +3,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { RevisionConflict, RowNotFound } from '../src/errors'
-import { bumpRevision, revisionedTables } from '../src/Revisions'
-import { seed } from './fixtures'
-import { InMemory, WebCrypto } from './support'
+import { RevisionConflict, RowNotFound } from '../../src/writes/errors'
+import { bumpRevision, revisionedTables } from '../../src/writes/revisions'
+import { seed } from '../fixtures'
+import { InMemory, WebCrypto } from '../support'
 
 const Env = Layer.mergeAll(InMemory, WebCrypto)
 

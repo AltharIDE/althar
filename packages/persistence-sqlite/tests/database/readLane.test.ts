@@ -10,9 +10,9 @@ import { Clock, Deferred, Duration, Effect, Fiber, Layer, Logger, References } f
 import { SqlClient, type SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
-import * as Database from '../src/Database'
-import { lane, reader, type Readers } from '../src/readLane'
-import { InMemory } from './support'
+import * as Database from '../../src/database/database'
+import { lane, reader, type Readers } from '../../src/database/readLane'
+import { InMemory } from '../support'
 
 /** A store on disk in a folder of its own, its context built for `within`, given its file, and the folder removed after. */
 const onDisk = <A, E>(

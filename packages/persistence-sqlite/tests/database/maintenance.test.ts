@@ -6,8 +6,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import * as Database from '../src/Database'
-import { checkMaintenance } from '../src/maintenance'
+import * as Database from '../../src/database/database'
+import { checkMaintenance } from '../../src/database/maintenance'
 
 const token = 'a'.repeat(32)
 const withFile = <A, E, R>(use: (filename: string) => Effect.Effect<A, E, R>) =>

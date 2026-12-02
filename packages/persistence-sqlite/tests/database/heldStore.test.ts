@@ -7,7 +7,7 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import * as Database from '../src/Database'
+import * as Database from '../../src/database/database'
 
 /*
  * A store another connection is writing to when the runtime opens it: the

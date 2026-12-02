@@ -6,9 +6,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { backupName, latestBackup, listBackups, reasonOf } from '../src/backups'
-import * as Database from '../src/Database'
-import { migrations } from '../src/migrations'
+import { backupName, latestBackup, listBackups, reasonOf } from '../../src/database/backups'
+import * as Database from '../../src/database/database'
+import { migrations } from '../../src/migrations'
 
 /*
  * How the copies in a profile's backups folder are read back, how a failure's

@@ -2,8 +2,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer, Scheduler } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import * as Database from '../src/Database'
-import { InMemory } from './support'
+import * as Database from '../../src/database/database'
+import { InMemory } from '../support'
 
 /*
  * The store's one writer, waited for by a fiber given up just as it takes it. Before Effect 4.1 the SQLite client took

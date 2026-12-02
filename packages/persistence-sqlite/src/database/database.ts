@@ -8,7 +8,7 @@ import { SqlClient, SqlError } from 'effect/sql'
 import { camelToSnake, snakeToCamel } from 'effect/String'
 
 import { BackupFailed, backUpBeforeMigrating, latestBackup, reasonOf } from './backups'
-import { idOf, loaderFor, type Migration, MIGRATIONS_TABLE, migrations } from './migrations'
+import { idOf, loaderFor, type Migration, MIGRATIONS_TABLE, migrations } from '../migrations'
 import { checkMaintenance, DatabaseInMaintenance } from './maintenance'
 import { ReadLane } from './readLane'
 

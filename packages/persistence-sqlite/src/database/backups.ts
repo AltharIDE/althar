@@ -6,7 +6,7 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { idOf, type Migration, MIGRATIONS_TABLE } from './migrations'
+import { idOf, type Migration, MIGRATIONS_TABLE } from '../migrations'
 
 /*
  * Before an update migrates the store, a copy of it as it was: made with

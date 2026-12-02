@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { canonicalJson, sha256Hex } from '../src/canonicalJson'
+import { canonicalJson, sha256Hex } from '../../src/writes/canonicalJson'
 
 describe('canonicalJson', () => {
   it('sorts object keys at every depth, and keeps array order', () => {

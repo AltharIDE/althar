@@ -6,7 +6,7 @@ import { assert, describe, it } from '@effect/vitest'
 
 /*
  * The store keeps each statement it prepares (persistence-sqlite's
- * Database.ts), more of them than the runtime has: a board's cards run
+ * database.ts), more of them than the runtime has: a board's cards run
  * hundreds a read, and with the client's 200 each read prepared most of them
  * again, pushed out by the ones before.
  */

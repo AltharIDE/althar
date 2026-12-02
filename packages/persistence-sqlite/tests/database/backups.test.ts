@@ -7,9 +7,9 @@ import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
-import { backupName, listBackups } from '../src/backups'
-import * as Database from '../src/Database'
-import { idOf, type Migration, migrations } from '../src/migrations'
+import { backupName, listBackups } from '../../src/database/backups'
+import * as Database from '../../src/database/database'
+import { idOf, type Migration, migrations } from '../../src/migrations'
 
 /*
  * The copy a store makes of itself before an update migrates it, and what

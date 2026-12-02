@@ -77,7 +77,7 @@ type Run = (query: string, params: ReadonlyArray<unknown>) => Effect.Effect<Rows
 
 const errorOf = (cause: unknown) =>
   new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause, { message: 'Could not read the store', operation: 'execute' }) })
-// Names as the writer's client takes and gives them (Database.ts): snake_case in SQL, camelCase in TypeScript.
+// Names as the writer's client takes and gives them (database.ts): snake_case in SQL, camelCase in TypeScript.
 const camel = Statement.defaultTransforms(snakeToCamel).array
 
 /**

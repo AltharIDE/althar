@@ -4,8 +4,8 @@ import { Effect, Exit, Layer, Predicate, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { snakeToPascal } from 'effect/String'
 
-import { seed, seedRun } from './fixtures'
-import { InMemory, WebCrypto } from './support'
+import { seed, seedRun } from '../fixtures'
+import { InMemory, WebCrypto } from '../support'
 
 const Env = Layer.mergeAll(InMemory, WebCrypto)
 

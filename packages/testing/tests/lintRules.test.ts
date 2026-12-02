@@ -1030,6 +1030,7 @@ check(tsx, 'file-names', fileNames, {
     { filename: at('packages/kit/src/vite-env.d.ts'), code: 'export {}' },
     // A migration, generated code, and a tool's own folders.
     { filename: at('packages/kit/src/migrations/0111_goal_setters.ts'), code: 'export {}' },
+    { filename: at('packages/kit/src/migrations/0001_initial/columns.ts'), code: 'export {}' },
     { filename: at('packages/kit/src/gen/althar/worker/v1/control_pb.ts'), code: 'export {}' },
     { filename: at('packages/kit/.storybook/main.ts'), code: 'export {}' },
     { filename: at('packages/kit/tests/__snapshots__/board.ts'), code: 'export {}' },
@@ -1087,6 +1088,17 @@ check(tsx, 'file-names', fileNames, {
       filename: at('packages/kit/src/parts/Chips/chipWords.ts'),
       code: 'export const words = 1',
       errors: [{ messageId: 'folder', data: { folder: 'Chips', path: 'packages/kit/src/parts/Chips/chipWords.ts', suggested: 'chips' } }],
+    },
+    // A migration's folder's name, but not in a migrations folder.
+    {
+      filename: at('packages/kit/src/0001_initial/columns.ts'),
+      code: 'export {}',
+      errors: [
+        {
+          messageId: 'folder',
+          data: { folder: '0001_initial', path: 'packages/kit/src/0001_initial/columns.ts', suggested: '0001Initial' },
+        },
+      ],
     },
     {
       filename: at('packages/kit/src/Thread/Shell/index.ts'),

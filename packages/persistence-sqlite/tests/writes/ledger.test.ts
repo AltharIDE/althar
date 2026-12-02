@@ -4,10 +4,10 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
-import { TASK_OF, THREAD_OF, taskOfChange, threadOfChange } from '../src/changeOf'
-import { Ledger } from '../src/Ledger'
-import { seed, seedRun } from './fixtures'
-import { InMemory, WebCrypto } from './support'
+import { TASK_OF, THREAD_OF, taskOfChange, threadOfChange } from '../../src/writes/changeOf'
+import { Ledger } from '../../src/writes/ledger'
+import { seed, seedRun } from '../fixtures'
+import { InMemory, WebCrypto } from '../support'
 
 const Env = Ledger.layer.pipe(Layer.provideMerge(Layer.mergeAll(InMemory, WebCrypto)))
 
