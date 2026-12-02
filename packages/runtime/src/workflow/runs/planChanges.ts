@@ -398,7 +398,7 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
       if (before.reads === true)
         for (const step of input.steps) {
           if (step.skipped || agentsHere.list.some((entry) => entry.definition.id === step.agentId)) continue
-          return yield* new ReviewRefused({ message: 'Althar has no such agent.' })
+          return yield* ReviewRefused.of({ why: 'no_agent' })
         }
       // Omitted model or effort keeps that part of the same agent's choice, as changeLead does below.
       const leadChanges =

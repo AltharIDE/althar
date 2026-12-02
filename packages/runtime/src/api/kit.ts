@@ -1,6 +1,14 @@
 import { homedir } from 'node:os'
 
-import { type AccountStatus, type MessageSender, ApiError, type SentFile, type SentImage, type LineComment } from '@althar/contracts'
+import {
+  type AccountStatus,
+  type MessageSender,
+  ApiError,
+  codedError,
+  type SentFile,
+  type SentImage,
+  type LineComment,
+} from '@althar/contracts'
 import { ActorId, type ProjectId } from '@althar/domain'
 import { type Database, Ledger } from '@althar/persistence-sqlite'
 import { Cause, Clock, Context, Effect, Option, Schema } from 'effect'
@@ -34,7 +42,7 @@ import { SignIns } from '../agents/accounts/signIns'
 import { endingOf } from '../agents/accounts/signInEnding'
 import { expected, words } from '../store/words/words'
 import { Elsewhere } from '../workflow/tasks/elsewhere'
-import { openWords } from '../workspace/elsewhere/open'
+import { toolNames } from '../workspace/elsewhere/places'
 
 /** The issues a task is made from, each once, in the order given: issue first, then issues. */
 export const issuesOf = (issue: string | undefined, issues: ReadonlyArray<string> | undefined): ReadonlyArray<string> => {
@@ -187,7 +195,7 @@ export const apiKit = Effect.gen(function* () {
    */
   const closedElsewhere = (threadId: string) =>
     Effect.flatMap(elsewhere.openElsewhere(threadId), (open) =>
-      open === null ? Effect.void : Effect.fail(new ApiError({ reason: 'OpenElsewhere', why: open, message: openWords(open) })),
+      open === null ? Effect.void : Effect.fail(codedError({ _tag: 'OpenElsewhere', tool: toolNames[open] }, { why: open })),
     )
   const api = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, ApiError, Exclude<R, QueryServices>> =>
     Effect.provideContext(

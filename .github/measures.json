@@ -32,8 +32,8 @@
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
       "baseline": 180,
       "detail": {
-        "it.live": 3291,
-        "it.effect": 596
+        "it.live": 3319,
+        "it.effect": 602
       }
     },
     "runtime-node-attempt-writers": {
@@ -84,6 +84,10 @@
       "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
       "baseline": 140
     },
+    "client-decisions-by-words": {
+      "what": "Places the window, its main process and the command line decide by what an error says rather than its code: an error's `reason`, `why` or `message` (of a `failure`, an `error` and the like) compared with words or a constant, searched (includes, a regex's test), looked for in a set, or switched on, in apps/desktop/src and apps/cli/src, tests and stories apart. A client decides by its code (the contract's `refusalOf` and `refusedAs`), which reads a home of an older release by the reason and why it sent, in that one place (docs/plans/refactor.md, 3.6). Rough: an error held in a variable named otherwise isn't seen; a check of its type, or of it being empty, isn't a decision.",
+      "baseline": 0
+    },
     "runtime-unnamed-forks": {
       "what": "Forks in packages/runtime/src that don't start by name through the registry of background work (kit/background/background.ts): Effect.forkScoped, forkIn, forkChild and forkDetach, and Effect.runFork and runForkWith, called or passed to pipe, in code and comments alike, the registry's own file apart. A loop starts with `run` or `every` there, by name, so a test can wait until it settles and tick it (docs/plans/refactor.md, 2.1). A one-off fork, as a request's, counts as much as a loop: it has no name either.",
       "baseline": 130
@@ -97,11 +101,11 @@
       "baseline": 4
     },
     "runtime-uncoded-errors": {
-      "what": "Errors the runtime sends a client with no code (docs/plans/refactor.md, 3.6): an ApiError packages/runtime/src makes itself, a `new ApiError(` whose arguments don't say `code` (detail.made), and a reason words.ts says the person caused or can put right (its `expected`) that errorCodes.ts gives no code (detail.worded). A client says an error with a code in its own words; one with none, only as the home said it. A refusal made with the contract's `codedError` has one. Rough: a code given through a variable named otherwise isn't seen, and a reason is seen as coded once errorCodes.ts names it, whatever its case does.",
-      "baseline": 102,
+      "what": "Errors the runtime sends a client with no code (docs/plans/refactor.md, 3.6): an ApiError packages/runtime/src makes itself, a `new ApiError(` whose arguments don't say `code` (detail.made), and a reason words.ts says the person caused or can put right (its `expected`) that errorCodes.ts gives no code (detail.worded). A client says an error with a code in its own words; one with none, only as the home said it. A refusal made with the contract's `codedError` has one. The two left are worded by other packages, for agents: the skills package's refusals (SkillRefused, but for the two the runtime makes) and the agents' tools' (ToolRefused, one sentence each, three hundred). Rough: a code given through a variable named otherwise isn't seen, and a reason is seen as coded once errorCodes.ts names it, whatever its case does.",
+      "baseline": 2,
       "detail": {
-        "made": 65,
-        "worded": 37
+        "made": 0,
+        "worded": 2
       }
     },
     "fake-agent-reads": {
@@ -110,10 +114,7 @@
     },
     "structure-exempt-packages": {
       "what": "Packages with src/ whose structure table (structure.js at the package's root, or the layers.js that says it: lint/tables.js) is missing or marked `exempt: true`, so neither althar/structure nor althar/file-names reads them: the packages not yet moved into folders by the reorganization (docs/decisions/foundations.md, \"How the code is laid out\"). Each package's pull request takes its `exempt` away. detail.packages names them.",
-      "baseline": 0,
-      "detail": {
-        "packages": []
-      }
+      "baseline": 0
     }
   },
   "tracked": {

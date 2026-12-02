@@ -8,6 +8,7 @@ import {
   type ProjectSummary,
   type ProjectTracker,
   type RepositoryOwner,
+  refusedAs,
 } from '@althar/contracts'
 
 import { type Client, messageOf, newProjectId } from '../../data/client'
@@ -310,8 +311,8 @@ export const draftsOf = (client: Client): DraftStore => {
 export const errorOf = (failure: unknown): DraftError => {
   const said = messageOf(failure)
   if (!(failure instanceof ApiError)) return { said }
-  if (failure.reason === 'FolderRefused' && failure.why === 'unreadable') return { said, fix: { kind: 'access' } }
-  if (failure.reason === 'CloneRefused' && failure.why === 'sso') return { said, fix: { kind: 'sso', url: failure.detail ?? null } }
+  if (refusedAs(failure, 'FolderRefused', 'unreadable')) return { said, fix: { kind: 'access' } }
+  if (refusedAs(failure, 'CloneRefused', 'sso')) return { said, fix: { kind: 'sso', url: failure.detail ?? null } }
   return { said }
 }
 
@@ -633,7 +634,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
             store.change(at.id, (now) => ({ ...now, folders: now.folders.map((one) => (one.path === alone.path ? there : one)) }))
           } catch (failure) {
             // A name the host has already is said at the name.
-            if (failure instanceof ApiError && failure.reason === 'PublishRefused' && failure.why === 'taken') {
+            if (refusedAs(failure, 'PublishRefused', 'taken')) {
               stop({ homeError: messageOf(failure) })
               return null
             }

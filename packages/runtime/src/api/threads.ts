@@ -1,4 +1,4 @@
-import { ApiError, type ApiHandlers, codedError, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
+import { type ApiHandlers, codedError, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -129,7 +129,7 @@ export const threadsHandlers = ({
                 if (task !== undefined) {
                   if (goalSetter === undefined) return yield* codedError({ _tag: 'Forbidden', why: 'goals' })
                   if ([images, files, comments, canvasComments].some((parts) => (parts?.length ?? 0) > 0))
-                    return yield* new ApiError({ reason: 'Invalid', message: 'Send attachments in a message alongside the goal.' })
+                    return yield* codedError({ _tag: 'GoalRefused', why: 'attachments' }, { reason: 'Invalid' })
                   if (goal.action !== 'show') yield* setThreadGoal(threadId, goal)
                   else {
                     const current = yield* readGoal(threadId)
@@ -205,7 +205,7 @@ export const threadsHandlers = ({
             const bytes = yield* artifacts.read(digest)
             const type = bytes === null ? null : pictureType(bytes)
             if (bytes === null || type === null || bytes.byteLength > PICTURE_BYTES)
-              return yield* new ApiError({ reason: 'NotFound', message: 'This picture isn’t kept here.' })
+              return yield* codedError({ _tag: 'NotFound', what: 'picture' })
             return { mediaType: type, bodyBase64: Buffer.from(bytes).toString('base64') }
           }),
         ),

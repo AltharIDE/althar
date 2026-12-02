@@ -1,4 +1,4 @@
-import type { ApiHandlers, ApiError } from '@althar/contracts'
+import { type ApiHandlers, type ApiError, codedError } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 import {
@@ -11,7 +11,6 @@ import {
   resolveRef,
   resolveTree,
   rollBack,
-  SkillRefused,
   stageFromGitHub,
   uninstall,
 } from '@althar/skills'
@@ -40,8 +39,8 @@ export const skillsHandlers = ({ api, skillAct }: ApiKit) =>
      */
     const skills = <A, E>(work: (store: SkillsConfig) => Effect.Effect<A, E>): Effect.Effect<A, ApiError> => {
       const store = config.skills
-      const effect: Effect.Effect<A, E | SkillRefused> =
-        store === undefined ? Effect.fail(new SkillRefused({ message: 'Skills are off in this runtime' })) : work(store)
+      const effect: Effect.Effect<A, E | ApiError> =
+        store === undefined ? Effect.fail(codedError({ _tag: 'SkillRefused', why: 'off' })) : work(store)
       return api(effect)
     }
     /** What the record keeps of a version: where it is from and which files, by their tree hash. */
@@ -60,8 +59,7 @@ export const skillsHandlers = ({ api, skillAct }: ApiKit) =>
         skills(() =>
           Effect.gen(function* () {
             const parsed = parseGitHubSource(source)
-            if (parsed === null)
-              return yield* new SkillRefused({ message: `${source} isn't a GitHub repository; paste its address or owner/name` })
+            if (parsed === null) return yield* codedError({ _tag: 'SkillRefused', why: 'not_github', source })
             // A pasted `/tree/` address names its ref and path; GitHub splits them.
             const at =
               parsed.tree === undefined

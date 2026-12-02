@@ -1,4 +1,4 @@
-import { type ApiHandlers, ApiError } from '@althar/contracts'
+import { type ApiHandlers, codedError } from '@althar/contracts'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -135,7 +135,7 @@ export const settingsHandlers = ({ actorId, api }: ApiKit) =>
             Effect.gen(function* () {
               const from = taskId === undefined ? null : yield* partsOfTask(taskId)
               const kept = parts ?? from?.parts
-              if (kept === undefined) return yield* new ApiError({ reason: 'Invalid', message: 'Say which task, or what parts, to keep.' })
+              if (kept === undefined) return yield* codedError({ _tag: 'PresetRefused', why: 'nothing_kept' }, { reason: 'Invalid' })
               return yield* savePreset({
                 name,
                 parts: kept,

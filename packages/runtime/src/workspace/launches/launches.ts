@@ -29,6 +29,7 @@ import { git } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
 import { filesNamed } from './keptRuns'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
+import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { NotFound } from '../../kit/errors/errors'
 import { endingLine, printedMore, readable, servingAt, uncoloured } from './leftRunning'
 import { RUN, WORK, workOf } from '../../kit/machine/machine'
@@ -155,12 +156,32 @@ interface Launch {
   stopped: boolean
 }
 
-/** Why the project can't run that way, in words for the person or an agent. */
+/** Why the project can't run that way: of which kind, its code, and its words for the person or an agent. */
 export class LaunchRefused extends Schema.TaggedError<LaunchRefused>()('LaunchRefused', {
   /** `unknown`: nothing says how it runs; `elsewhere`: no copy here to run it in; `which`: the repository or runnable named isn't one, or none was in a project of several; `fetch`: the branch or pull request asked for couldn't be fetched; `aside`: an aside, which never sets its copy up to run. */
   why: Schema.Literals(['unknown', 'elsewhere', 'which', 'fetch', 'aside']),
+  code: carried<'LaunchRefused'>(),
   message: Schema.String,
 }) {}
+
+/** Of which kind each refusal is, by its code's why: those not here are of none to run here (`elsewhere`). */
+const kinds: Partial<Record<Carried<'LaunchRefused'>['why'], LaunchRefused['why']>> = {
+  no_repository_named: 'which',
+  branch_in_worktree: 'which',
+  runnable_gone: 'which',
+  other_repository: 'which',
+  which_repository: 'which',
+  which_repository_in: 'which',
+  aside: 'aside',
+  no_way_to_run: 'unknown',
+  unfetched: 'fetch',
+}
+
+/** Refused by its code, in its words; what names this computer, or what a worker or a fetch said, in the home's (`said`). */
+const launchRefused = (code: Omit<Carried<'LaunchRefused'>, '_tag'>, said?: string) => {
+  const full: Carried<'LaunchRefused'> = { _tag: 'LaunchRefused', ...code }
+  return new LaunchRefused({ why: kinds[code.why] ?? 'elsewhere', code: full, message: saidOf(full, said) })
+}
 
 /** How often, and for how long, a run is read for where it answers. */
 const SERVING_EVERY = Duration.millis(500)
@@ -453,9 +474,11 @@ export class Launches extends Context.Service<
           const wanted = named.trim().toLowerCase()
           const found = here.filter(({ binding }) => binding.name.toLowerCase() === wanted || binding.slug === wanted)
           if (found.length === 0)
-            return yield* new LaunchRefused({
-              why: 'which',
-              message: `There's no repository called ${named} ${taskId === null ? 'in the project' : 'in the task'}. Its repositories: ${here.map(({ binding }) => binding.name).join(', ') || 'none'}.`,
+            return yield* launchRefused({
+              why: 'no_repository_named',
+              repository: named,
+              ...(taskId === null ? {} : { task: true }),
+              repositories: here.map(({ binding }) => binding.name),
             })
           return found
         })
@@ -617,7 +640,7 @@ export class Launches extends Context.Service<
       }) =>
         input.ref !== undefined
           ? input.taskId !== null
-            ? Effect.fail(new LaunchRefused({ why: 'which', message: 'A branch runs in a copy of its own, not in a task’s worktree.' }))
+            ? Effect.fail(launchRefused({ why: 'branch_in_worktree' }))
             : startRef({ ...input, ref: input.ref })
           : provide(
               startLocks.withLock(
@@ -627,37 +650,23 @@ export class Launches extends Context.Service<
                   Effect.gen(function* () {
                     const sql = yield* SqlClient.SqlClient
                     // An aside's copy is never set up, so nothing of the project runs from it: running it makes it a task (store/threads/cards.ts).
-                    if (input.taskId !== null && (yield* onScratch(input.taskId)))
-                      return yield* new LaunchRefused({
-                        why: 'aside',
-                        message:
-                          'An aside doesn’t run the project: nothing is installed in its copy, so it answers fast. Make it a task to run it.',
-                      })
+                    if (input.taskId !== null && (yield* onScratch(input.taskId))) return yield* launchRefused({ why: 'aside' })
                     // A task's folder is set up before anything runs from it, however it came back: here, or as it opened, or before (ADR-056).
                     const workerId = input.taskId === null ? null : yield* taskWorker(input.taskId)
                     const platform = workerId === null ? process.platform : 'linux'
                     if (input.taskId !== null && workerId === null) yield* setups.ready(input.taskId)
                     const places = yield* placesOf(input.projectId, input.taskId, input.repository)
                     if (places.length === 0)
-                      return yield* new LaunchRefused({
-                        why: 'elsewhere',
-                        message:
-                          input.taskId === null
-                            ? `The project has no repository on ${thisDevice()} to run.`
-                            : 'The task has no worktree here to run.',
-                      })
+                      return yield* input.taskId === null
+                        ? launchRefused({ why: 'project_not_here' }, `The project has no repository on ${thisDevice()} to run.`)
+                        : launchRefused({ why: 'task_not_here' })
                     const kept = yield* keptOf(input.projectId)
                     const asked = input.runnableId === undefined ? undefined : kept.find((one) => one.id === input.runnableId)
-                    if (input.runnableId !== undefined && asked === undefined)
-                      return yield* new LaunchRefused({ why: 'which', message: 'The project has nothing like that to run any more.' })
+                    if (input.runnableId !== undefined && asked === undefined) return yield* launchRefused({ why: 'runnable_gone' })
                     if (asked !== undefined && !places.some(({ binding }) => binding.id === asked.bindingId))
-                      return yield* new LaunchRefused({
-                        why: 'elsewhere',
-                        message:
-                          input.taskId === null
-                            ? `Its repository has no copy on ${thisDevice()} to run it in.`
-                            : 'The task has no worktree of its repository here to run it in.',
-                      })
+                      return yield* input.taskId === null
+                        ? launchRefused({ why: 'repository_not_here' }, `Its repository has no copy on ${thisDevice()} to run it in.`)
+                        : launchRefused({ why: 'task_repository_not_here' })
                     // The one asked for, else the first of those here that says how it runs, as the place's copy is now.
                     let chosen: { readonly kept: Kept; readonly binding: Binding } | undefined
                     for (const one of asked === undefined ? kept : [asked]) {
@@ -668,10 +677,7 @@ export class Launches extends Context.Service<
                       }
                     }
                     if (chosen === undefined)
-                      return yield* new LaunchRefused({
-                        why: 'unknown',
-                        message: `Althar can't tell how ${places.map(({ binding }) => binding.name).join(' or ')} runs: it has no dev, start or serve script, Procfile or Makefile target. Ask the coordinator to keep how it runs.`,
-                      })
+                      return yield* launchRefused({ why: 'no_way_to_run', repositories: places.map(({ binding }) => binding.name) })
                     // A run of it already going in the same place is the one there is: two would want the same port.
                     const running = [...launches.values()].find(
                       (launch) =>
@@ -695,11 +701,7 @@ export class Launches extends Context.Service<
                     const at = copy?.path ?? places.find((place) => place.binding.id === binding.id)?.root ?? ''
                     const folder = within(binding, at)
                     const run = runOfKept(chosen.kept, binding, at, platform)
-                    if (run === null)
-                      return yield* new LaunchRefused({
-                        why: 'unknown',
-                        message: `Althar can't tell how ${binding.name} runs: it has no dev, start or serve script, Procfile or Makefile target. Ask the coordinator to keep how it runs.`,
-                      })
+                    if (run === null) return yield* launchRefused({ why: 'no_way_to_run', repositories: [binding.name] })
                     // Where it runs, in words: what the task is, or the branch its copy is of, which may be the one before Work toward moved.
                     const [task] =
                       input.taskId === null ? [] : yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${input.taskId}`
@@ -761,10 +763,7 @@ export class Launches extends Context.Service<
             const { id, run, folder, binding, worker } = input
             const startCommand = config.workers?.startCommand
             if (worker !== undefined && startCommand === undefined)
-              return yield* new LaunchRefused({
-                why: 'elsewhere',
-                message: `This home can’t run commands on ${workerNameOf(worker.id)}: update Althar here.`,
-              })
+              return yield* launchRefused({ why: 'worker_old', worker: workerNameOf(worker.id) })
             // On a worker, what really keeps it from running there now: away, or at work on another task.
             const refusal =
               worker === undefined || input.taskId === null
@@ -776,7 +775,7 @@ export class Launches extends Context.Service<
                     workerId: worker.id,
                     worktree: worker.worktree,
                   })
-            if (refusal !== undefined) return yield* new LaunchRefused({ why: 'elsewhere', message: refusal })
+            if (refusal !== undefined) return yield* launchRefused({ why: 'worker_refused' }, refusal)
             const directory = yield* Effect.tryPromise(() => stat(folder))
             const copy = input.copy
             const copyDirectory = copy === null || copy === folder ? directory : yield* Effect.tryPromise(() => stat(copy))
@@ -850,11 +849,8 @@ export class Launches extends Context.Service<
                       Scope.provide(scope),
                       Effect.mapError((error) =>
                         error._tag === 'WorkerTaken'
-                          ? new LaunchRefused({
-                              why: 'elsewhere',
-                              message: `${workerCalled(config.workers, input.projectId, worker.id)} took another task just now, and its release works on one task at a time. Update it to run tasks side by side, or run this once that’s done.`,
-                            })
-                          : new LaunchRefused({ why: 'elsewhere', message: error.reason }),
+                          ? launchRefused({ why: 'worker_taken', worker: workerCalled(config.workers, input.projectId, worker.id) })
+                          : launchRefused({ why: 'worker_said' }, error.reason),
                       ),
                     )
               if (owned !== null)
@@ -898,7 +894,7 @@ export class Launches extends Context.Service<
               // Removing a project also stops its runs. If that happened while this one was starting and wasn't
               // in the list yet, close it here.
               const [project] = yield* sql`SELECT 1 FROM projects WHERE id = ${input.projectId} AND archived_at IS NULL`
-              if (project === undefined) return yield* new LaunchRefused({ why: 'elsewhere', message: 'This project has been removed.' })
+              if (project === undefined) return yield* launchRefused({ why: 'project_removed' })
               // Its card goes in the thread it was asked for in; a run doesn't wait on its card.
               if (input.threadId !== null)
                 launch.card = yield* addItem(
@@ -999,11 +995,10 @@ export class Launches extends Context.Service<
             const sql = yield* SqlClient.SqlClient
             const places = yield* placesOf(input.projectId, null, input.repository)
             if (places.length === 0)
-              return yield* new LaunchRefused({ why: 'elsewhere', message: `The project has no repository on ${thisDevice()} to run.` })
+              return yield* launchRefused({ why: 'project_not_here' }, `The project has no repository on ${thisDevice()} to run.`)
             const kept = yield* keptOf(input.projectId)
             const asked = input.runnableId === undefined ? undefined : kept.find((one) => one.id === input.runnableId)
-            if (input.runnableId !== undefined && asked === undefined)
-              return yield* new LaunchRefused({ why: 'which', message: 'The project has nothing like that to run any more.' })
+            if (input.runnableId !== undefined && asked === undefined) return yield* launchRefused({ why: 'runnable_gone' })
             // Its repository: that of what it runs, where that was asked for; else, of those here (the one named, where one was), the repository of the first kept in the person's order, as a run of the default branch picks; else the first.
             const place =
               asked !== undefined
@@ -1012,12 +1007,13 @@ export class Launches extends Context.Service<
                   places[0])
             // A pull request or branch is one repository's: what another repository runs can't run on it.
             if (place === undefined && asked !== undefined && input.repository !== undefined && places.length > 0)
-              return yield* new LaunchRefused({
-                why: 'which',
-                message: `${asked.name ?? asked.command} runs in another repository than ${input.repository}, so it can't run on its branch or pull request.`,
+              return yield* launchRefused({
+                why: 'other_repository',
+                runnable: String(asked.name ?? asked.command),
+                repository: input.repository,
               })
             if (place === undefined)
-              return yield* new LaunchRefused({ why: 'elsewhere', message: `Its repository has no copy on ${thisDevice()} to run it in.` })
+              return yield* launchRefused({ why: 'repository_not_here' }, `Its repository has no copy on ${thisDevice()} to run it in.`)
             const { binding } = place
             const key = input.ref.kind === 'branch' ? `branch:${input.ref.name.trim()}` : `pull:${input.ref.which.trim()}`
             return yield* startLocks.withLock(
@@ -1025,7 +1021,7 @@ export class Launches extends Context.Service<
               Effect.gen(function* () {
                 const fetched = yield* fetches
                   .fetch(binding.repository, input.ref)
-                  .pipe(Effect.mapError((refused) => new LaunchRefused({ why: 'fetch', message: refused.message })))
+                  .pipe(Effect.mapError((refused) => launchRefused({ why: 'unfetched' }, refused.message)))
                 const [project] = yield* sql<{ slug: string }>`SELECT slug FROM projects WHERE id = ${input.projectId}`
                 const id = yield* newId(Ids.process)
                 const copy = join(config.worktreeRoot, project?.slug ?? input.projectId, BRANCH_COPIES, id)
@@ -1037,10 +1033,7 @@ export class Launches extends Context.Service<
                   )
                   const run = chosen === undefined ? null : runOfKept(chosen, binding, copy)
                   if (chosen === undefined || run === null)
-                    return yield* new LaunchRefused({
-                      why: 'unknown',
-                      message: `Althar can't tell how ${binding.name} runs on ${fetched.label}: it has no dev, start or serve script, Procfile or Makefile target. Ask the coordinator to keep how it runs.`,
-                    })
+                    return yield* launchRefused({ why: 'no_way_to_run', repositories: [binding.name], on: fetched.label })
                   // A run of it already going is the one there is: two would want the same port.
                   const running = [...launches.values()].find(
                     (launch) =>
@@ -1182,15 +1175,9 @@ export class Launches extends Context.Service<
             const bindings = yield* placesOf(input.projectId, null, input.repository)
             const [binding] = bindings
             if (binding === undefined)
-              return yield* new LaunchRefused({
-                why: 'elsewhere',
-                message: `The project has no repository on ${thisDevice()} to keep a way to run.`,
-              })
+              return yield* launchRefused({ why: 'none_to_keep' }, `The project has no repository on ${thisDevice()} to keep a way to run.`)
             if (input.repository === undefined && bindings.length > 1)
-              return yield* new LaunchRefused({
-                why: 'which',
-                message: `Say which repository it runs, as repository: ${bindings.map(({ binding }) => binding.name).join(', ')}.`,
-              })
+              return yield* launchRefused({ why: 'which_repository', repositories: bindings.map(({ binding }) => binding.name) })
             yield* sql.withTransaction(
               Effect.gen(function* () {
                 yield* sql`UPDATE repository_bindings SET ${sql.update({
@@ -1231,8 +1218,7 @@ export class Launches extends Context.Service<
             const kept = yield* keptOf(input.projectId)
             const bindings = yield* bindingsOf(input.projectId)
             const was = input.id === undefined ? undefined : kept.find((one) => one.id === input.id)
-            if (input.id !== undefined && was === undefined)
-              return yield* new LaunchRefused({ why: 'which', message: 'The project has nothing like that to run any more.' })
+            if (input.id !== undefined && was === undefined) return yield* launchRefused({ why: 'runnable_gone' })
             // Its repository: the one named, else the one it runs in already, else the project's only one.
             const places = yield* placesOf(input.projectId, null, input.repository)
             const binding =
@@ -1244,14 +1230,9 @@ export class Launches extends Context.Service<
                     ? places[0]?.binding
                     : undefined
             if (binding === undefined)
-              return yield* new LaunchRefused(
-                places.length === 0
-                  ? { why: 'elsewhere', message: `The project has no repository on ${thisDevice()} to run it in.` }
-                  : {
-                      why: 'which',
-                      message: `Say which repository it runs in, as repository: ${places.map((place) => place.binding.name).join(', ')}.`,
-                    },
-              )
+              return yield* places.length === 0
+                ? launchRefused({ why: 'none_to_run_in' }, `The project has no repository on ${thisDevice()} to run it in.`)
+                : launchRefused({ why: 'which_repository_in', repositories: places.map((place) => place.binding.name) })
             const at = yield* timestamp
             if (was === undefined) {
               // The same kept already is the one there is: a list doesn't need it twice.
@@ -1845,13 +1826,9 @@ export class Launches extends Context.Service<
           ? null
           : { ...current, port }
       }
-      const previewUnavailable = () => new LaunchRefused({ why: 'elsewhere', message: 'This preview isn’t running now.' })
+      const previewUnavailable = () => launchRefused({ why: 'preview_stopped' })
       /** The run is going, but nothing of it answered on its port on the worker: it hasn't started listening, or listens elsewhere. */
-      const previewUnreached = (port: number) => () =>
-        new LaunchRefused({
-          why: 'elsewhere',
-          message: `The worker couldn’t reach the app on port ${port}. Check that the run listens there, on localhost or every address.`,
-        })
+      const previewUnreached = (port: number) => () => launchRefused({ why: 'preview_unreached', port })
 
       return Launches.of({
         start,
@@ -1914,10 +1891,7 @@ export class Launches extends Context.Service<
               // A run on a worker: its terminal opens where it runs, in its task's folder there.
               const ofTask = launch?.workerId != null ? launch.taskId : taskId
               if (launch?.workerId != null && ofTask === null)
-                return yield* new LaunchRefused({
-                  why: 'elsewhere',
-                  message: `It runs on ${workerNameOf(launch.workerId)} for no task, where no terminal opens from here. Its output is in its run.`,
-                })
+                return yield* launchRefused({ why: 'worker_no_task', worker: workerNameOf(launch.workerId) })
               if (launch !== undefined && launch.workerId == null && existsSync(launch.folder))
                 return { path: launch.folder, where: launch.where }
               const onWorker = ofTask === null ? null : yield* taskWorker(ofTask)
@@ -1928,16 +1902,9 @@ export class Launches extends Context.Service<
                   (launch?.workerId != null
                     ? places.find(({ root }) => launch.folder === root || launch.folder.startsWith(root + sep))
                     : undefined) ?? places[0]
-                if (place === undefined)
-                  return yield* new LaunchRefused({
-                    why: 'elsewhere',
-                    message: 'The task has no worktree on this computer to open on its worker.',
-                  })
+                if (place === undefined) return yield* launchRefused({ why: 'no_worktree_for_worker' })
                 if (config.workers?.openTerminal === undefined)
-                  return yield* new LaunchRefused({
-                    why: 'elsewhere',
-                    message: `This home can’t open terminals on ${workerNameOf(onWorker)}: update Althar here.`,
-                  })
+                  return yield* launchRefused({ why: 'worker_no_terminals', worker: workerNameOf(onWorker) })
                 const sql = yield* SqlClient.SqlClient
                 const [task] = yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${ofTask}`
                 return {
@@ -1963,11 +1930,7 @@ export class Launches extends Context.Service<
               }
               const [place] = yield* placesOf(projectId, taskId, undefined)
               if (place === undefined)
-                return yield* new LaunchRefused({
-                  why: 'elsewhere',
-                  message:
-                    taskId === null ? 'The project has no repository on this computer.' : 'The task has no worktree on this computer.',
-                })
+                return yield* taskId === null ? launchRefused({ why: 'project_off_computer' }) : launchRefused({ why: 'task_off_computer' })
               const sql = yield* SqlClient.SqlClient
               const [task] = taskId === null ? [] : yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${taskId}`
               // A finished task's folder that was removed opens in its repository's own folder, as its runs say (ADR-056).

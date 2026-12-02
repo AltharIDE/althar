@@ -1,5 +1,10 @@
-import { ErrorCode, type SentCode } from '@althar/contracts'
+import { basename, dirname } from 'node:path'
+
+import { codeWords, ErrorCode, type SentCode } from '@althar/contracts'
+import { products } from '@althar/connectors'
 import { Option, Schema } from 'effect'
+
+import { redacted } from '../git/gitSaid'
 
 /*
  * The code of an error the runtime tells a client of (docs/plans/refactor.md, 3.6): its stable name and the facts
@@ -49,13 +54,73 @@ const BARE = [
   'NothingToWaitFor',
   'NotHeld',
   'RulesChanged',
+  'GitFailed',
+  'OutwardUncertain',
+  'DraftUntitled',
+  'CommandIdReused',
 ] as const satisfies ReadonlyArray<ErrorCode['_tag']>
+
+/** The runtime's errors that carry their code whole, made as they are refused, and are said by it. */
+const CARRIED = [
+  'ChangeRefused',
+  'MergeReviewRefused',
+  'ServerRefused',
+  'UndoRefused',
+  'BranchRefused',
+  'ScreenshotsRefused',
+  'AttachRefused',
+  'ReviewRefused',
+  'LaunchRefused',
+] as const satisfies ReadonlyArray<string>
+
+/** A code of one of `tags`, as an error the runtime refuses with carries it. */
+export type Carried<T extends SentCode['_tag']> = Extract<SentCode, { readonly _tag: T }>
+
+/** The field an error that carries its code holds it in: one of `tags`, as the contract lists it. */
+export const carried = <T extends SentCode['_tag']>() =>
+  Schema.declare((value: unknown): value is Carried<T> => typeof value === 'object' && value !== null && '_tag' in value)
+
+/**
+ * What an error that carries its code says: the code's words, else, for a code whose words only the home has (its
+ * computer's name, or what a worker, git or a host said), the home's own (`said`).
+ */
+export const saidOf = (code: SentCode, said = ''): string => codeWords(code) ?? said
 
 const fieldOf = (error: object, key: string): unknown => (key in error ? Reflect.get(error, key) : undefined)
 
 const text = (error: object, key: string): string => {
   const value = fieldOf(error, key)
   return typeof value === 'string' ? value : ''
+}
+
+const strings = (error: object, key: string): ReadonlyArray<string> => {
+  const value = fieldOf(error, key)
+  return Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []
+}
+
+/** A fact said only where there is one: left out where it is empty. */
+const some = <K extends string>(key: K, value: string): { readonly [P in K]?: string } =>
+  (value === '' ? {} : { [key]: value }) as { readonly [P in K]?: string }
+
+/** A value of `literals`, else `otherwise`: what the runtime said a value it doesn't list as, before codes. */
+const oneOf = (value: unknown, literals: ReadonlyArray<string>, otherwise: string): string =>
+  typeof value === 'string' && literals.includes(value) ? value : otherwise
+
+/** The last line of what a program said, which usually says why. */
+export const lastLine = (output: string): string =>
+  output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .at(-1) ?? ''
+
+/** A product's name, by its id: GitHub, Linear; none for one Althar doesn't know. */
+const productName = (product: string): string | undefined => Object.values(products).find((info) => info.product === product)?.name
+
+/** A state of a draft its code lists, else none: the draft said as one that can't change now. */
+const stateOf = (error: object, states: ReadonlyArray<string>) => {
+  const state = text(error, 'state')
+  return states.includes(state) ? { state } : {}
 }
 
 /** What an error's fields say as its code, by its tag; nothing for one with none yet. */
@@ -90,8 +155,119 @@ const made = (error: unknown): unknown => {
     }
     case 'DraftChanged':
       return { _tag: tag, what: fieldOf(error, 'what') }
+    case 'NotARepository':
+      return { _tag: tag, path: text(error, 'path') }
+    case 'FolderRefused': {
+      const why = oneOf(
+        fieldOf(error, 'reason'),
+        ['unreadable', 'too_wide', 'too_many', 'broken_repository', 'repositories_inside'],
+        'taken',
+      )
+      const count = fieldOf(error, 'count')
+      const path = text(error, 'path')
+      return {
+        _tag: tag,
+        why,
+        folder: basename(path),
+        ...(why === 'taken' ? { in: basename(dirname(path)) } : {}),
+        ...(typeof count === 'number' ? { count } : {}),
+        ...(Array.isArray(fieldOf(error, 'names')) ? { names: strings(error, 'names') } : {}),
+      }
+    }
+    case 'CloneRefused':
+      return {
+        _tag: tag,
+        why: oneOf(fieldOf(error, 'reason'), ['sso', 'not_found'], 'failed'),
+        remote: text(error, 'remote'),
+        host: text(error, 'host'),
+      }
+    case 'PublishRefused':
+      return {
+        _tag: tag,
+        why: oneOf(fieldOf(error, 'reason'), ['has_remote', 'taken'], 'push_failed'),
+        remote: text(error, 'remote'),
+        host: text(error, 'host'),
+      }
+    case 'RepositoryRefused':
+      return text(error, 'reason') === 'taken'
+        ? { _tag: tag, why: 'taken', name: text(error, 'name'), in: basename(text(error, 'parent')) }
+        : { _tag: tag, why: 'no_name' }
+    case 'RepositoriesNeeded':
+      return { _tag: tag, unknown: strings(error, 'unknown'), choices: strings(error, 'choices') }
+    case 'BranchNotFound':
+      return { _tag: tag, repository: text(error, 'repository'), branch: text(error, 'branch') }
+    case 'ProjectRefused':
+    case 'DocumentRefused':
+    case 'AccountRefused':
+      return { _tag: tag, why: fieldOf(error, 'reason') }
+    case 'UnknownAgent':
+      return { _tag: tag, agentId: text(error, 'agentId') }
+    case 'ImageRefused':
+    case 'FileRefused':
+      return { _tag: tag, why: fieldOf(error, 'reason'), ...some('name', text(error, 'name')) }
+    case 'NoteRefused': {
+      const most = fieldOf(error, 'most')
+      return { _tag: tag, why: fieldOf(error, 'why'), ...(typeof most === 'number' ? { most } : {}) }
+    }
+    case 'NotConnected':
+      return { _tag: tag, ...some('service', productName(text(error, 'product')) ?? '') }
+    case 'NotAnIssue':
+      return { _tag: tag, what: text(error, 'what') }
+    case 'CliSignedOut':
+      return { _tag: tag, tool: text(error, 'tool'), host: text(error, 'host') }
+    case 'CliUnanswered':
+      return { _tag: tag, tool: text(error, 'tool') }
+    case 'CliElsewhere':
+      return { _tag: tag, tool: text(error, 'tool'), address: text(error, 'address') }
+    case 'OtherAccount':
+      return { _tag: tag, login: text(error, 'login'), expected: text(error, 'expected') }
+    case 'ConnectorFailed': {
+      const said = text(error, 'message')
+      return {
+        _tag: tag,
+        why: oneOf(
+          fieldOf(error, 'reason'),
+          ['unauthorized', 'forbidden', 'not_found', 'rate_limited', 'unreachable', 'invalid_response'],
+          'rejected',
+        ),
+        service: productName(text(error, 'product')) ?? 'The service',
+        said: said === '' ? '' : lastLine(said),
+      }
+    }
+    case 'PushRefused': {
+      // Every fact is redacted here, for a refusal kept before Althar hid secrets in what git said.
+      const why = text(error, 'why')
+      const signIn = fieldOf(error, 'signIn')
+      const needs = fieldOf(error, 'needs')
+      return {
+        _tag: tag,
+        // Pushed with a connection's sign-in and refused: whose, and what its host's tokens need, which only its home says.
+        why: (why === 'forbidden' || why === 'denied') && typeof signIn === 'object' && signIn !== null ? `sign_in_${why}` : why,
+        remote: redacted(text(error, 'remote')),
+        ...some('said', redacted(text(error, 'said'))),
+        ...some('host', redacted(text(error, 'host'))),
+        ...(why === 'protected' && Array.isArray(needs) ? { needs: strings(error, 'needs') } : {}),
+      }
+    }
+    case 'SignOutFailed':
+      return { _tag: tag, staying: fieldOf(error, 'staying') === true, line: text(error, 'line') }
+    case 'DraftClosed':
+      return { _tag: tag, ...stateOf(error, ['filed', 'discarded', 'filing']) }
+    case 'ChangesClosed':
+      return { _tag: tag, ...stateOf(error, ['applied', 'discarded', 'applying']) }
+    case 'ReviewDraftClosed':
+      return { _tag: tag, ...stateOf(error, ['posted', 'discarded', 'posting']) }
+    case 'ReviewDraftIncomplete':
+      return { _tag: tag, missing: fieldOf(error, 'missing') }
+    case 'RuleOnAnotherList':
+      return {
+        _tag: tag,
+        pattern: text(error, 'pattern'),
+        exact: fieldOf(error, 'exact') === true,
+        list: fieldOf(error, 'list') === 'never' ? 'never' : 'ask',
+      }
     default:
-      return undefined
+      return (CARRIED as ReadonlyArray<unknown>).includes(tag) ? fieldOf(error, 'code') : undefined
   }
 }
 

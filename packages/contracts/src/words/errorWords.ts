@@ -2,6 +2,53 @@ import { Option, Schema } from 'effect'
 
 import { ApiError } from '../api/shared'
 import { ErrorCode, type SentCode } from '../versions/errorCodes'
+import {
+  agentConnectionRefused,
+  approvalRefused,
+  commandRefused,
+  connectionRefused,
+  deviceRefused,
+  goalRefused,
+  pairingRefused,
+  snapshotRequired,
+  workersOff,
+  workspaceSnapshotRefused,
+} from './homeWords'
+import {
+  accountRefused,
+  changesClosed,
+  connectorFailed,
+  draftClosed,
+  pushRefused,
+  reviewDraftClosed,
+  reviewDraftIncomplete,
+} from './hostWords'
+import {
+  cloneRefused,
+  documentRefused,
+  fileRefused,
+  folderRefused,
+  imageRefused,
+  noteRefused,
+  projectRefused,
+  publishRefused,
+  repositoriesNeeded,
+  repositoryRefused,
+} from './projectWords'
+import {
+  attachRefused,
+  branchRefused,
+  changeRefused,
+  launchRefused,
+  mergeReviewRefused,
+  placementRefused,
+  presetRefused,
+  reviewRefused,
+  screenshotsRefused,
+  serverRefused,
+  skillRefused,
+  undoRefusedWords,
+} from './workWords'
 
 /*
  * What a client says went wrong, from the code it was sent (versions/errorCodes.ts), in the interface's words
@@ -47,6 +94,21 @@ const gone = {
   preset: 'preset',
   helper: 'helper',
   change: 'change',
+} as const
+
+/** What isn't there any more that is said its own way: what a home's workers and windows elsewhere ask of it, by its name where it has one. */
+const goneOwnWay = {
+  remote: () => 'Its repositories have no remote to push to. Add one with git, then push again.',
+  offered_model: () =>
+    'No account this project uses offers that model. Allow the account that does in the project’s settings, or pick another model.',
+  worker: () => 'This home has no such worker.',
+  project_here: () => 'That project isn’t on this home.',
+  worker_file: () => 'This worker file is unavailable.',
+  task_file: (name: string) => `The task has no file at ${name}.`,
+  terminal: (name: string) => `No terminal ${name}.`,
+  picture: () => 'This picture isn’t kept here.',
+  snapshot: () => 'This workspace snapshot is unavailable.',
+  preview: () => 'This worker preview connection is unavailable.',
 } as const
 
 /** Why a task can't be abandoned, reopened, renamed or have its folder removed, by why. */
@@ -139,15 +201,15 @@ export const codeWords = (code: ErrorCode): string | undefined => {
         ? 'Pair and remove devices from a window over SSH, or on the home itself.'
         : code.why === 'goals'
           ? 'Set goals from Althar’s window on the home itself.'
-          : undefined
+          : code.why === 'network'
+            ? 'This home’s HTTPS access is set on its host: run althar-host configure-network there.'
+            : undefined
     case 'NotFound':
-      // A push with nowhere to go: none of its repositories has a remote.
-      if (code.what === 'remote') return 'Its repositories have no remote to push to. Add one with git, then push again.'
-      // A model only an account the project keeps out offers.
-      if (code.what === 'offered_model')
-        return 'No account this project uses offers that model. Allow the account that does in the project’s settings, or pick another model.'
       if (code.what === 'unknown') return undefined
-      return `That ${code.what === undefined ? 'thing' : gone[code.what]} isn't there any more.`
+      // A push with nowhere to go, a model only an account the project keeps out offers, and what a home is asked for elsewhere.
+      if (code.what !== undefined && Object.hasOwn(goneOwnWay, code.what))
+        return goneOwnWay[code.what as keyof typeof goneOwnWay](code.name ?? '')
+      return `That ${code.what === undefined ? 'thing' : gone[code.what as keyof typeof gone]} isn't there any more.`
     case 'TaskRefused':
       return code.why === 'unknown' ? undefined : taskRefused[code.why]
     case 'ShipRefused':
@@ -194,6 +256,131 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return "The step isn't waiting for its usage limit any more."
     case 'RulesChanged':
       return "The project's rules changed meanwhile. Make the change again."
+    case 'NotARepository':
+      return `${code.path} isn't a git repository. Choose another folder.`
+    case 'FolderRefused':
+      return folderRefused(code)
+    case 'CloneRefused':
+      return cloneRefused(code)
+    case 'PublishRefused':
+      return publishRefused(code)
+    case 'RepositoryRefused':
+      return repositoryRefused(code)
+    case 'RepositoriesNeeded':
+      return repositoriesNeeded(code)
+    case 'BranchNotFound':
+      return `${code.repository} has no branch ${code.branch}, on its remote or here.`
+    case 'ProjectRefused':
+      return projectRefused[code.why]
+    case 'UnknownAgent':
+      return `Althar has no agent called ${code.agentId}.`
+    case 'DocumentRefused':
+      return documentRefused[code.why]
+    case 'ImageRefused':
+      return imageRefused(code)
+    case 'FileRefused':
+      return fileRefused(code)
+    case 'NoteRefused':
+      return noteRefused(code)
+    case 'NotConnected':
+      return `Althar isn't connected to ${code.service ?? 'The service'}. Connect it, then try again.`
+    case 'NotAnIssue':
+      return `That link is to a ${code.what}, not an issue.`
+    // Names the home's computer, as only the home can.
+    case 'CliSignedOut':
+      return undefined
+    case 'CliUnanswered':
+      return `${code.tool} didn't answer in time. Try again in a moment.`
+    case 'CliElsewhere':
+      return `Althar only gives ${code.tool}'s sign-in to a server it knows, over HTTPS. ${code.address} isn't one.`
+    case 'OtherAccount':
+      return `This token is ${code.login}'s. Make one as ${code.expected}, or connect ${code.login} as well from the list.`
+    case 'ConnectorFailed':
+      return connectorFailed(code)
+    case 'PushRefused':
+      return pushRefused(code)
+    // What git said, which only the home has.
+    case 'GitFailed':
+      return undefined
+    // One about to be removed names the home's computer, where its sign-in may stay.
+    case 'SignOutFailed':
+      return code.staying ? `Couldn't sign this account out. Try again, or run ${code.line} in Terminal.` : undefined
+    case 'AccountRefused':
+      return accountRefused[code.why]
+    case 'OutwardUncertain':
+      return 'That may have gone through. Check on the host before trying again.'
+    case 'DraftClosed':
+      return code.state === undefined ? 'That issue draft can’t change now.' : draftClosed[code.state]
+    case 'DraftUntitled':
+      return 'An issue needs a title.'
+    case 'ChangesClosed':
+      return code.state === undefined ? 'Those issue changes can’t change now.' : changesClosed[code.state]
+    case 'ReviewDraftClosed':
+      return code.state === undefined ? 'That review draft can’t change now.' : reviewDraftClosed[code.state]
+    case 'ReviewDraftIncomplete':
+      return reviewDraftIncomplete[code.missing]
+    case 'RuleOnAnotherList': {
+      const list = code.list === 'never' ? '“Never”' : code.list === 'ask' ? '“Always ask me”' : undefined
+      if (list === undefined) return undefined
+      return code.exact
+        ? `“${code.pattern}” is on ${list}. Take it off ${list} first.`
+        : `Commands starting “${code.pattern}” are on ${list}. Take them off ${list} first.`
+    }
+    case 'CommandIdReused':
+      return 'Something went wrong. Try again.'
+    case 'SnapshotRequired':
+      return snapshotRequired[code.why]
+    case 'RequestFailed':
+      return 'Althar could not complete this action.'
+    case 'ConnectionClosed':
+      return 'The Althar connection closed.'
+    case 'CommandRefused':
+      return commandRefused[code.why]
+    case 'DeviceRefused':
+      return deviceRefused[code.why]
+    case 'ConnectionRefused':
+      return connectionRefused[code.why]
+    case 'PairingRefused':
+      return pairingRefused[code.why]
+    case 'ApprovalRefused':
+      return approvalRefused[code.why]
+    case 'OpenElsewhere':
+      return `${code.tool} still has this conversation open in another window. Close it there and send again.`
+    case 'WorkersOff':
+      return workersOff[code.why]
+    // In the words of what manages the home's workers, which the home says.
+    case 'WorkerRefused':
+      return undefined
+    case 'WorkspaceSnapshotRefused':
+      return workspaceSnapshotRefused[code.why]
+    case 'AgentConnectionRefused':
+      return agentConnectionRefused[code.why]
+    case 'GoalRefused':
+      return goalRefused[code.why]
+    case 'PresetRefused':
+      return presetRefused(code)
+    case 'ChangeRefused':
+      return changeRefused(code)
+    case 'MergeReviewRefused':
+      return mergeReviewRefused[code.why]
+    case 'SkillRefused':
+      return skillRefused(code)
+    case 'ServerRefused':
+      return serverRefused(code)
+    case 'UndoRefused':
+      return undoRefusedWords(code)
+    case 'BranchRefused':
+      return branchRefused(code)
+    case 'ScreenshotsRefused':
+      return screenshotsRefused(code)
+    case 'AttachRefused':
+      return attachRefused(code)
+    case 'ReviewRefused':
+      return reviewRefused(code)
+    case 'LaunchRefused':
+      return launchRefused(code)
+    case 'PlacementRefused':
+      return placementRefused(code)
     case 'Unknown':
       return undefined
   }
@@ -203,15 +390,19 @@ export const codeWords = (code: ErrorCode): string | undefined => {
 export const errorWords = (error: ApiError): string =>
   (error.code === undefined ? undefined : codeWords(error.code)) ?? (error.message.trim() === '' ? UNSAID : error.message)
 
-/** What an error made of a code says besides it, for a client already released: its reason, where not the code's name, and its fields. */
-type Besides = Partial<Pick<ApiError, 'reason' | 'why' | 'detail' | 'clientVersion' | 'runtimeVersion'>>
+/**
+ * What an error made of a code says besides it, for a client already released: its reason, where not the code's name,
+ * and its fields; and, for a code whose words only its home has (`said`), as what another part of it said, those.
+ */
+type Besides = Partial<Pick<ApiError, 'reason' | 'why' | 'detail' | 'clientVersion' | 'runtimeVersion'>> & { readonly said?: string }
 
 /**
  * An error of a code, as a home or a client makes one: named by the code, or by the reason it had before codes, and
- * in the words a client says of it, for a client already released, which shows `message` as it is.
+ * in the words a client says of it, for a client already released, which shows `message` as it is. A code a client has
+ * no words for is said in its home's.
  */
-export const codedError = (code: SentCode, besides: Besides = {}): ApiError =>
-  new ApiError({ reason: code._tag, ...besides, message: codeWords(code) ?? UNSAID, code })
+export const codedError = (code: SentCode, { said, ...besides }: Besides = {}): ApiError =>
+  new ApiError({ reason: code._tag, ...besides, message: codeWords(code) ?? said ?? UNSAID, code })
 
 const encodesCode = Schema.encodeOption(ErrorCode)
 

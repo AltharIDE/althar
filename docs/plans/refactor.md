@@ -920,23 +920,60 @@ process (3.7).
   token refused, a name taken, a folder changed) and pairing a phone say an error
   through `messageOf` or `errorWords` too, so each takes the window's words once
   its error has a code.
-  Left: the other errors. 37 of the reasons words.ts says the person can put
-  right (a folder, a clone or a publish refused, a project's, an image's, a
-  file's and a note's refusals, the issue and review drafts, a code host's
-  sign-in); the runtime's others (a push refused, git's own words, an agent that
-  couldn't start, an account refused); and 65 refusals it makes by hand
-  (`Invalid`, the workers', pairing's, the command receipts'), many with words of
-  their own that want a code of their own. Then a refused pull request's files,
-  which its code carries as the runtime lists them in words, not their paths;
-  the window telling failures apart by `reason` and `why`, where a screen acts on
-  one, rather than by the code; a screen that reads a home's words to decide what
-  to show (`HandedBack` looks for "too large"), and those that show a caught
-  error's own message (a worker's refusals, Settings' tools, skills and presets),
-  whose errors have no code yet, as the home said it; the phone, which shows
-  `message` until its pin moves and it words codes itself; and, should a client's
-  words change, whether a released client reads the new ones from its home, or
-  the runtime keeps the old sentence for it, a decision the test that holds each
-  sentence will ask for.
+  Its second slice: every refusal the runtime makes, and every reason words.ts
+  says the person can put right, has a code, 58 more, each with the facts its
+  words need: a project's and what goes into one (`NotARepository`,
+  `FolderRefused`, `CloneRefused`, `PublishRefused`, `RepositoryRefused`,
+  `RepositoriesNeeded`, `BranchNotFound`, `ProjectRefused`, `UnknownAgent`,
+  `DocumentRefused`, `ImageRefused`, `FileRefused`, `NoteRefused`), a code
+  host's, a tracker's and an account's (`NotConnected`, `NotAnIssue`, the
+  command-line tools' `CliSignedOut`, `CliUnanswered` and `CliElsewhere`,
+  `OtherAccount`, `ConnectorFailed`, `PushRefused`, `GitFailed`,
+  `SignOutFailed`, `AccountRefused`, `OutwardUncertain`, and the drafts'
+  `DraftClosed`, `DraftUntitled`, `ChangesClosed`, `ReviewDraftClosed`,
+  `ReviewDraftIncomplete`), the rules' and the record's (`RuleOnAnotherList`,
+  `CommandIdReused`), the home's own (`SnapshotRequired`, `RequestFailed`,
+  `ConnectionClosed`, the receipts' `CommandRefused`, `DeviceRefused`,
+  `ConnectionRefused`, `PairingRefused`, `ApprovalRefused`, `OpenElsewhere`,
+  `WorkersOff`, `WorkerRefused`, `WorkspaceSnapshotRefused`,
+  `AgentConnectionRefused`, `GoalRefused`, and `NotFound` and `Forbidden` for
+  what its workers and windows elsewhere ask of it), and a task's work
+  (`PresetRefused`, `ChangeRefused`, `MergeReviewRefused`, `SkillRefused`,
+  `ServerRefused`, `UndoRefused`, `BranchRefused`, `ScreenshotsRefused`,
+  `AttachRefused`, `ReviewRefused`, `LaunchRefused`, `PlacementRefused`). The
+  refusals that carried their own sentence carry their code whole now, made as
+  they are refused, and their message is its words. Where a sentence names the
+  home's computer, or passes on what another part said (git, a host, a worker,
+  the merge line, an agent's file, the agents' catalog), the code says what
+  was refused and the home says the rest, as a branch missing here did. Each
+  message is what a released client read before, word for word: every new
+  sentence is pinned in the contract's testing module (81 codes), the runtime's
+  tests hold its errors to them, and a corpus of 7,428 of the runtime's errors,
+  said before and after, differs only where an error was made by hand in a
+  shape the runtime doesn't make. Errors the runtime sends with no code fall
+  from 102 to 2. The window, its main process and the command line decide by
+  an error's code (`refusalOf`, `refusedAs`) wherever a screen acts on one:
+  a name taken, a sign-in to make again, a push behind, a merge that conflicts,
+  undo's files, a document too large, a picture or a run not kept, pairing's
+  final refusals, a snapshot to read again, a connection closed. A home of an
+  older release, which sends no code, is read by the reason and why it sent,
+  and the one it said only in words (a document too large), in that one place;
+  decisions by an error's words fall from 40 to none, a measure that only
+  falls.
+  Left: the two errors still said only in their words, both worded by others
+  for agents: the skills package's refusals (but for the two the runtime
+  makes), and the agents' tools' (`ToolRefused`, a sentence each, some 300,
+  which the window meets as Keep them together and Drop it); the runtime's
+  others that aren't the person's to put right (an agent that couldn't start,
+  a model or effort unchanged, the coordinator, an install, secrets, the
+  database in use, automations and the fast lane), still said by `message`;
+  the errors the window makes itself, as a move it refuses, which it says by
+  their message; a refused pull request's files, which its code carries as the
+  runtime lists them in words, not their paths; the phone, which shows
+  `message` until its pin moves and it words codes itself; and, should a
+  client's words change, whether a released client reads the new ones from its
+  home, or the runtime keeps the old sentence for it, a decision the test that
+  holds each sentence will ask for.
 
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
@@ -980,7 +1017,8 @@ work in flight follows, rather than a refactor under it.
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Places the fake agent reads Althar's words to know what turn it is | 36 (1 Dec); 21 after 3.4's first slice | `measures.json` |
-| Errors the runtime sends with no code | 124 on 1 Dec (71 it makes, 53 reasons the person can put right); 102 after 3.6's first slice (65 and 37) | `measures.json` |
+| Errors the runtime sends with no code | 124 on 1 Dec (71 it makes, 53 reasons the person can put right); 102 after 3.6's first slice (65 and 37); 2 after its second (0 and 2) | `measures.json` |
+| Places a client decides by an error's words, not its code | 40 on 2 Dec; none after 3.6's second slice | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
@@ -1047,10 +1085,12 @@ work in flight follows, rather than a refactor under it.
   home has, and one of another major says which to update. Left from it: a
   newer client's payload to an older home, the phone's side once its pin
   moves, and the three unions still closed.
-- **3.6** has its first slice (above): an error carries a code, which the window
-  and the command line say in their own words, and a released client reads the
-  same sentence as before. Left from it: the other errors' codes, the window's
-  switches on `reason`, and the phone.
+- **3.6** has its second slice (above): every refusal the runtime makes and
+  every reason the person can put right carries a code, in the words a
+  released client read, and the window and the command line decide by codes,
+  reading an older home by its reason in one place. Left from it: the skills
+  package's and the agents' tools' refusals, the runtime's errors that aren't
+  the person's to put right, the window's own, and the phone.
 - **2.4** has its second slice (above): a schema per kind of thread item,
   which every write goes through and every read of an item decodes with, the
   transcript and a task's card too; a card's record, a question's thread and

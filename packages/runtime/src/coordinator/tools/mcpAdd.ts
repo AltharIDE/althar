@@ -16,6 +16,7 @@ import { readHealth } from '../../agents/tools/mcpHealth'
 import { mask } from '../../agents/tools/mcpLines'
 import { type Probed, probeServer } from '../../agents/tools/mcpProbe'
 import * as mcp from '../../agents/tools/mcpSync'
+import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 
 /*
  * The person's own MCP servers, added, taken out and shown in their agents'
@@ -29,7 +30,16 @@ import * as mcp from '../../agents/tools/mcpSync'
  */
 
 /** Why a server couldn't be added, taken out or shown, in words for the person. */
-export class ServerRefused extends Schema.TaggedError<ServerRefused>()('ServerRefused', { message: Schema.String }) {}
+export class ServerRefused extends Schema.TaggedError<ServerRefused>()('ServerRefused', {
+  code: carried<'ServerRefused'>(),
+  message: Schema.String,
+}) {
+  /** Refused by its code, in its words; an agent's file not changed, in what its write said (`said`). */
+  static readonly of = (code: Omit<Carried<'ServerRefused'>, '_tag'>, said?: string) => {
+    const full: Carried<'ServerRefused'> = { _tag: 'ServerRefused', ...code }
+    return new ServerRefused({ code: full, message: saidOf(full, said) })
+  }
+}
 
 const NAME = /^[A-Za-z0-9_-]+$/
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -37,11 +47,6 @@ const HEADER = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
 /** How long Althar's own check of a server may take before the detail is shown without its count. */
 const PROBE_CAP = Duration.seconds(10)
-
-const named = (agents: ReadonlyArray<SyncedAgent>) => {
-  const names = agents.map((agent) => keeperOf(agent).name)
-  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-}
 
 /** Why a server can't go to an agent, in words that follow "it", for that agent. */
 const cantWords = (why: mcp.Cant, agent: SyncedAgent) => {
@@ -73,7 +78,7 @@ const probe = (spec: ServerSpec) =>
     ),
   )
 
-const refused = () => new ServerRefused({ message: 'This Althar doesn’t read your agents’ settings.' })
+const refused = () => ServerRefused.of({ why: 'not_read' })
 
 /**
  * One server opened out: for one of the person's, each agent's own file as it keeps it, or would where it isn't
@@ -86,8 +91,7 @@ export const serverDetail = (name: string, repository: string | null) =>
     if (io === undefined) return yield* Effect.fail(refused())
     if (repository !== null) {
       const spec = (yield* repositoryServersOf(repository)).find((one) => one.name === name)
-      if (spec === undefined)
-        return yield* Effect.fail(new ServerRefused({ message: `This project’s repository has no server named ${name}.` }))
+      if (spec === undefined) return yield* Effect.fail(ServerRefused.of({ why: 'not_in_repository', name }))
       const file: ToolFile = {
         agent: 'repository',
         where: '.mcp.json',
@@ -115,7 +119,7 @@ export const serverDetail = (name: string, repository: string | null) =>
       return spec === undefined ? [] : [{ agent: each.agent, spec }]
     })
     const shown = having[0]?.spec
-    if (shown === undefined) return yield* Effect.fail(new ServerRefused({ message: `None of your agents has a server named ${name}.` }))
+    if (shown === undefined) return yield* Effect.fail(ServerRefused.of({ why: 'not_had', name }))
     const { off: _, ...wouldWrite } = shown
     const files = SYNCED_AGENTS.map((agent): ToolFile => {
       const found = plan.agents.find((each) => each.agent === agent)
@@ -155,27 +159,24 @@ export const serverDetail = (name: string, repository: string | null) =>
     } satisfies ServerDetail
   })
 
-/** What is wrong with a server the person adds, in words; undefined where nothing is. */
-const problemOf = (server: NewServer, agents: ReadonlyArray<SyncedAgent>): string | undefined => {
+/** What is wrong with a server the person adds, as its refusal's code; undefined where nothing is. */
+const problemOf = (server: NewServer, agents: ReadonlyArray<SyncedAgent>): Omit<Carried<'ServerRefused'>, '_tag'> | undefined => {
   const url = server.url?.trim() ?? ''
   const command = server.command?.trim() ?? ''
-  if (agents.length === 0) return 'Choose an agent to add it to.'
-  if (!NAME.test(server.name)) return 'A server’s name is letters, digits, hyphens and underscores.'
-  if (server.name.toLowerCase() === 'althar') return 'althar is the name of Althar’s own server.'
-  if ((url === '') === (command === ''))
-    return url === '' ? 'Give it an address or a command.' : 'Give it an address or a command, not both.'
+  if (agents.length === 0) return { why: 'no_agent' }
+  if (!NAME.test(server.name)) return { why: 'bad_name' }
+  if (server.name.toLowerCase() === 'althar') return { why: 'althar' }
+  if ((url === '') === (command === '')) return { why: url === '' ? 'nowhere' : 'both' }
   if (url !== '') {
     const parsed = URL.canParse(url) ? new URL(url) : undefined
-    if (parsed === undefined || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:'))
-      return 'Its address starts with https:// or http://.'
-    if (server.args !== undefined && server.args.length > 0) return 'Only a command takes arguments.'
-    if (server.env !== undefined && Object.keys(server.env).length > 0) return 'Only a command takes variables; an address takes headers.'
-  } else if (server.headers !== undefined && Object.keys(server.headers).length > 0) return 'Only an address takes headers.'
+    if (parsed === undefined || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return { why: 'scheme' }
+    if (server.args !== undefined && server.args.length > 0) return { why: 'arguments' }
+    if (server.env !== undefined && Object.keys(server.env).length > 0) return { why: 'variables' }
+  } else if (server.headers !== undefined && Object.keys(server.headers).length > 0) return { why: 'headers' }
   const badVariable = Object.keys(server.env ?? {}).find((key) => !VARIABLE.test(key))
-  if (badVariable !== undefined)
-    return `${badVariable} isn’t a variable’s name: letters, digits and underscores, not starting with a digit.`
+  if (badVariable !== undefined) return { why: 'bad_variable', name: badVariable }
   const badHeader = Object.keys(server.headers ?? {}).find((key) => !HEADER.test(key))
-  if (badHeader !== undefined) return `${badHeader} isn’t a header’s name.`
+  if (badHeader !== undefined) return { why: 'bad_header', name: badHeader }
   return undefined
 }
 
@@ -207,9 +208,10 @@ const said = (error: unknown) => (error instanceof Error ? error.message : Strin
 
 /** The agents not changed, each with why, as the call's one failure. */
 const notChanged = (failures: ReadonlyArray<{ readonly agent: SyncedAgent; readonly why: string }>) =>
-  new ServerRefused({
-    message: failures.map(({ agent, why }) => `${keeperOf(agent).name} wasn’t changed: ${why.replace(/\.$/, '')}.`).join(' '),
-  })
+  ServerRefused.of(
+    { why: 'unchanged' },
+    failures.map(({ agent, why }) => `${keeperOf(agent).name} wasn’t changed: ${why.replace(/\.$/, '')}.`).join(' '),
+  )
 
 const read = (io: mcp.SyncIo) => SYNCED_AGENTS.map((agent) => agentServers(agent, io.home))
 
@@ -243,11 +245,10 @@ export const addServer = (io: mcp.SyncIo, server: NewServer, agents: ReadonlyArr
   mcp.serialized(io, async () => {
     const listed = SYNCED_AGENTS.filter((agent) => agents.includes(agent))
     const problem = problemOf(server, listed)
-    if (problem !== undefined) throw new ServerRefused({ message: problem })
+    if (problem !== undefined) throw ServerRefused.of(problem)
     const before = read(io)
     const taken = listed.filter((agent) => before.find((each) => each.agent === agent)?.servers.some((one) => one.name === server.name))
-    if (taken.length > 0)
-      throw new ServerRefused({ message: `${named(taken)} already ${taken.length === 1 ? 'has' : 'have'} a server named ${server.name}.` })
+    if (taken.length > 0) throw ServerRefused.of({ why: 'taken', name: server.name, agents: taken.map((agent) => keeperOf(agent).name) })
     const spec = specOf(server)
     let record = mcp.readRecord(io)
     const written: Array<SyncedAgent> = []
@@ -299,7 +300,7 @@ export const removeServer = (io: mcp.SyncIo, name: string) =>
       record.added.some((each) => each.spec.name === name) ||
       SYNCED_AGENTS.some((agent) => record.keptOut[agent].includes(name)) ||
       record.picks[name] !== undefined
-    if (having.length === 0 && !known) throw new ServerRefused({ message: `None of your agents has a server named ${name}.` })
+    if (having.length === 0 && !known) throw ServerRefused.of({ why: 'not_had', name })
     const failures: Array<{ agent: SyncedAgent; why: string }> = []
     for (const found of having) {
       const agent = found.agent

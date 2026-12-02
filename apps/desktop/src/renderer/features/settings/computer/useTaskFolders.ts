@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 
-import { ApiError, type AppSettings, type FinishedFolder, type FolderWait } from '@althar/contracts'
+import { type AppSettings, type FinishedFolder, type FolderWait, refusedAs } from '@althar/contracts'
 import type { FinishedFolder as FolderRow, HeldFolder } from '@althar/ui/setup'
 
 import { canCall, messageOf } from '../../../data/client'
@@ -109,11 +109,7 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
           setBusy(null)
           // Some may have gone before it failed.
           sizeChanged('worktrees')
-          setError(
-            failure instanceof ApiError && (failure.reason === 'ChangedSinceSeen' || failure.reason === 'TaskRefused')
-              ? messageOf(failure)
-              : text.failed,
-          )
+          setError(refusedAs(failure, 'ChangedSinceSeen') || refusedAs(failure, 'TaskRefused') ? messageOf(failure) : text.failed)
           void cache.invalidateQueries({ queryKey: keys.folders })
         },
       )

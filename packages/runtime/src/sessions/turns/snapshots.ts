@@ -24,8 +24,7 @@ export interface RestorePlan {
   readonly paths: ReadonlyArray<string>
 }
 
-const refused = (message: string, files: ReadonlyArray<string> = [], why?: UndoRefused['why']) =>
-  new UndoRefused({ message, files: [...files], ...(why === undefined ? {} : { why }) })
+const refused = UndoRefused.of
 const names = (text: string) => text.split('\0').filter((path) => path !== '')
 const batches = (paths: ReadonlyArray<string>) =>
   Array.from({ length: Math.ceil(paths.length / 100) }, (_, n) => paths.slice(n * 100, n * 100 + 100))
@@ -71,14 +70,13 @@ const plainPaths = (cwd: string, paths: ReadonlyArray<string>, expected: Readonl
     try: async () => {
       for (const path of paths) {
         const inside = relative(resolve(cwd), resolve(cwd, path))
-        if (isAbsolute(inside) || inside === '..' || inside.startsWith(`..${sep}`) || inside === '')
-          throw refused('A file is outside the task’s folder.', [path])
+        if (isAbsolute(inside) || inside === '..' || inside.startsWith(`..${sep}`) || inside === '') throw refused('outside', [path])
         for (let folder = dirname(path); folder !== '.'; folder = dirname(folder)) {
           const stat = await lstat(resolve(cwd, folder)).catch((error: NodeJS.ErrnoException) => {
             if (error.code === 'ENOENT') return null
             throw error
           })
-          if (stat !== null && !stat.isDirectory()) throw refused('A folder changed since this turn. Nothing was undone.', [path])
+          if (stat !== null && !stat.isDirectory()) throw refused('folder_changed', [path])
         }
         const mode = expected.get(path)
         const stat = await lstat(resolve(cwd, path)).catch((error: NodeJS.ErrnoException) => {
@@ -90,10 +88,10 @@ const plainPaths = (cwd: string, paths: ReadonlyArray<string>, expected: Readonl
           (stat !== null && !stat.isFile()) ||
           (mode === undefined && stat !== null)
         )
-          throw refused('A file changed since this turn. Nothing was undone.', [path])
+          throw refused('file_changed', [path])
       }
     },
-    catch: (error) => (error instanceof UndoRefused ? error : refused('The task’s files could not be checked. Nothing was undone.')),
+    catch: (error) => (error instanceof UndoRefused ? error : refused('unchecked')),
   })
 
 const check = (cwd: string, expected: TurnSnapshot, paths: ReadonlyArray<string>) =>
@@ -102,16 +100,14 @@ const check = (cwd: string, expected: TurnSnapshot, paths: ReadonlyArray<string>
       (yield* git(cwd, 'rev-parse', 'HEAD')) !== expected.head ||
       (yield* git(cwd, 'rev-parse', '--symbolic-full-name', 'HEAD')) !== expected.branch
     )
-      return yield* refused('The task’s branch changed since this turn. Nothing was undone.')
+      return yield* refused('branch_changed')
     yield* plainPaths(cwd, paths, yield* entries(cwd, expected.ref, paths))
     const current = yield* treeOf(cwd)
     const conflicts = yield* changedPaths(cwd, expected.ref, current, paths)
-    if (conflicts.length > 0)
-      return yield* refused('These files changed after the turn. Keep or move those edits before undoing.', conflicts, 'edited')
+    if (conflicts.length > 0) return yield* refused('edited', conflicts)
     for (const batch of batches(paths)) {
       const staged = names(yield* gitExactly(cwd, '--literal-pathspecs', 'diff', '--cached', '--name-only', '-z', '--', ...batch))
-      if (staged.length > 0)
-        return yield* refused('Unstage these files before undoing. Their staged changes have been kept.', staged, 'staged')
+      if (staged.length > 0) return yield* refused('staged', staged)
     }
   })
 
@@ -127,8 +123,7 @@ export const planRestore = (
     const paths = affected ?? (yield* changedPaths(cwd, before.ref, after.ref))
     yield* check(cwd, after, paths)
     const original = yield* entries(cwd, before.ref, paths)
-    if ([...original.values()].some((mode) => mode !== '100644' && mode !== '100755'))
-      return yield* refused('This turn changed a link or a submodule. Restore those files with Git instead.', paths)
+    if ([...original.values()].some((mode) => mode !== '100644' && mode !== '100755')) return yield* refused('link', paths)
     const recovery = yield* takeSnapshot(cwd, recoveryRef)
     return { cwd, before, recovery, paths } satisfies RestorePlan
   })
@@ -142,7 +137,7 @@ const putBack = (plan: RestorePlan, snapshot: TurnSnapshot) =>
         // A single checked plain file, never recursively: deleting this file is the requested restore itself.
         // oxlint-disable-next-line althar/one-removal
         try: () => rm(resolve(plan.cwd, path), { force: true }),
-        catch: () => refused('A file could not be restored.', [path]),
+        catch: () => refused('unrestored', [path]),
       })
     }
     yield* untouched(
@@ -161,13 +156,12 @@ export const rollBackRestore = (plan: RestorePlan) =>
       (yield* git(plan.cwd, 'rev-parse', 'HEAD')) !== plan.recovery.head ||
       (yield* git(plan.cwd, 'rev-parse', '--symbolic-full-name', 'HEAD')) !== plan.recovery.branch
     )
-      return yield* refused('The branch changed while an undo was interrupted. Its saved recovery files have been kept.')
+      return yield* refused('interrupted_branch')
     const current = yield* treeOf(plan.cwd)
     const fromBefore = new Set(yield* changedPaths(plan.cwd, plan.before.ref, current, plan.paths))
     const fromRecovery = yield* changedPaths(plan.cwd, plan.recovery.ref, current, plan.paths)
     const conflicts = fromRecovery.filter((path) => fromBefore.has(path))
-    if (conflicts.length > 0)
-      return yield* refused('These files changed during an interrupted undo. Their saved recovery files have been kept.', conflicts)
+    if (conflicts.length > 0) return yield* refused('interrupted_files', conflicts)
     yield* plainPaths(plan.cwd, plan.paths, yield* entries(plan.cwd, current, plan.paths))
     yield* putBack(plan, plan.recovery)
   })

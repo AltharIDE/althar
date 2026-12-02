@@ -1,13 +1,13 @@
 import {
-  ApiError,
-  planUnfitWords,
+  codedError,
+  type PlanUnfit,
+  type ProjectWorker,
   workerModelUnfit,
-  workerModelWords,
   workerName,
   workerNameOf,
   workerPlanUnfit,
   workerUnfit,
-  workerUnfitWords,
+  type WorkerUnfit,
 } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import { Cause, Effect, Option } from 'effect'
@@ -15,6 +15,7 @@ import { SqlClient } from 'effect/sql'
 
 import { touchCard } from '../../store/threads/cards'
 import { RuntimeConfig } from '../../store/instance/config'
+import { type Carried, saidOf } from '../../kit/errors/errorCodes'
 import { NotFound } from '../../kit/errors/errors'
 import type { PlanStep } from '../../store/plans/parameters'
 import { change, fact } from '../../store/records/records'
@@ -54,7 +55,49 @@ interface PlanRow {
   readonly parameters: string
 }
 
-const invalid = (message: string) => new ApiError({ reason: 'Invalid', message })
+/** Where a task runs that can't be as asked, as its refusal's code: why, and what its words name. */
+export type Placement = Omit<Carried<'PlacementRefused'>, '_tag'>
+
+/** Why no worker can take a task as its plan has it, as a code. */
+export const planRefusal = (unfit: PlanUnfit): Placement =>
+  unfit.kind === 'unknown'
+    ? { why: 'update_home' }
+    : unfit.kind === 'repositories'
+      ? { why: 'repositories', count: unfit.count, most: unfit.limit }
+      : { why: unfit.kind }
+
+/** Why this worker can't take it, as a code, by the worker's name. */
+export const workerRefusal = (unfit: WorkerUnfit, name: string): Placement => {
+  switch (unfit.kind) {
+    case 'signedOut':
+      return { why: 'signed_out', name }
+    case 'agentStarts':
+      return { why: 'agent_starts', name, ...(unfit.problem === undefined ? {} : { problem: unfit.problem }) }
+    case 'sandbox':
+      return { why: 'sandbox', name, problem: unfit.problem }
+    case 'disk':
+      return { why: 'disk', name, freeMib: unfit.freeMib }
+    case 'repositories':
+      return { why: 'repositories', name, count: unfit.count, most: unfit.limit }
+    default:
+      return { why: unfit.kind, name }
+  }
+}
+
+/** Why a worker can't take it, as `workerProblem` says it, as a code; none where it can. */
+export const workerRefusalOf = (
+  worker: ProjectWorker | undefined,
+  steps: Parameters<typeof workerUnfit>[1],
+  repositories = 1,
+  chosen = false,
+): Placement | undefined => {
+  const unfit = workerUnfit(worker, steps, repositories, chosen)
+  return unfit === undefined ? undefined : workerRefusal(unfit, worker === undefined ? 'That worker' : workerName(worker))
+}
+
+/** Refused where a task runs, by its code, as a call refuses what it isn't given: in the home's words where only it has them. */
+export const placementRefused = (refusal: Placement, said?: string) =>
+  codedError({ _tag: 'PlacementRefused', ...refusal }, { reason: 'Invalid', ...(said === undefined ? {} : { said }) })
 
 /** The tasks whose move waits for their lead's turn to end, and where to. */
 export const placesWaiting = Effect.gen(function* () {
@@ -135,10 +178,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       const [plan] = yield* sql<PlanRow>`
         SELECT id, project_id, parameters FROM task_plans WHERE task_id = ${input.taskId} AND state = 'accepted'
         ORDER BY decided_at DESC, rowid DESC LIMIT 1`
-      if (task.state !== 'open' || plan === undefined)
-        return yield* invalid(
-          'Only a task under way moves. One not started yet runs where its plan places it, and one that ended stays where it ran.',
-        )
+      if (task.state !== 'open' || plan === undefined) return yield* placementRefused({ why: 'not_under_way' })
       const parameters = JSON.parse(plan.parameters) as {
         readonly workerId?: string
         readonly steps: ReadonlyArray<PlanStep>
@@ -164,8 +204,9 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         return { kind: 'same' } as TaskPlaced
       }
       // Refused: asked now, the caller hears why; tried again as a turn ended, the thread says so, and the move goes.
-      const refuse = (message: string) =>
+      const refuse = (refusal: Placement, said?: string) =>
         Effect.gen(function* () {
+          const message = saidOf({ _tag: 'PlacementRefused', ...refusal }, said)
           if (input.retry === true) {
             yield* sql.withTransaction(rewrite(input.taskId, ({ movingTo: _dropped, ...rest }) => rest, input.actorId))
             yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
@@ -175,7 +216,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
             })
             yield* touchCard(input.taskId)
           }
-          return yield* invalid(message)
+          return yield* placementRefused(refusal, said)
         })
       // Kept on its plan until its lead is between turns, and tried again then (workflow/runs/runCheckouts.ts).
       const waits = Effect.gen(function* () {
@@ -213,12 +254,12 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           readOnly: parameters.reads === true,
         })
         const kept = workerPlanUnfit(requirements, parameters.worksIn, steps)
-        if (kept !== undefined) return yield* refuse(planUnfitWords(kept))
+        if (kept !== undefined) return yield* refuse(planRefusal(kept))
         const worker = workers.find((one) => one.workerId === input.to)
         const unfit = workerUnfit(worker, steps, requirements.repositoryCount)
-        if (unfit !== undefined) return yield* refuse(workerUnfitWords(unfit, nameOf(input.to)))
+        if (unfit !== undefined) return yield* refuse(workerRefusal(unfit, nameOf(input.to)))
         const offered = workerModelUnfit(worker, steps)
-        if (offered !== undefined) return yield* refuse(workerModelWords(nameOf(input.to), offered.model))
+        if (offered !== undefined) return yield* refuse({ why: 'model', name: nameOf(input.to), model: offered.model })
       }
       // Between its lead's turns: one under way ends first, and the move is tried again as it does.
       if (Option.isSome(lead) && lead.value.turnRunning) return yield* waits
@@ -238,10 +279,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
               : yield* Effect.exit(checkpoint({ workerId: from, projectId: task.projectId, worktree: folder.path }))
           if (saved === undefined || saved._tag === 'Failure') behind = true
         }
-        if (behind && input.fromLastTurn !== true)
-          return yield* refuse(
-            `${nameOf(from)} couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.`,
-          )
+        if (behind && input.fromLastTurn !== true) return yield* refuse({ why: 'not_brought_home', name: nameOf(from) })
         // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone; then
         // its last work comes home. Where it can't, the task stays there with it, unless the person said to move from the last
         // checkpoint.
@@ -257,6 +295,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
             for (const each of folders) config.workers?.unbar?.({ workerId: from, worktree: each.path })
             const why = Cause.findErrorOption(closed.cause)
             return yield* refuse(
+              { why: 'close_failed', name: nameOf(from) },
               `${Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t bring its work home.`} Reconnect it and move it again, or move it from what its last turn brought home.`,
             )
           }
