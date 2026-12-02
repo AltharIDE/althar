@@ -51,6 +51,28 @@ describe('the icon on the Dock', () => {
     await vi.waitFor(() => expect(electron.shown.at(-1)).toBe('cobalt'))
   })
 
+  it('keeps a choice made while the kept one is read, or before the season of the one it replaced ends', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(new Date(2027, 0, 14, 23))
+    const profile = mkdtempSync(join(tmpdir(), 'althar-dock-'))
+    await writeAppIcon(profile, 'jumper')
+    const system = start(profile)
+    const set = electron.handlers.get('althar:set-app-icon')
+    if (set === undefined) throw new Error('No icon channel was answered')
+
+    // Ink, chosen while the start's read of Jumper is still on its way: Ink stays.
+    const starting = system.showChosenIcon()
+    await set({}, 'ink')
+    await starting
+    expect(electron.shown).toEqual(['ink'])
+
+    // Fireside, then Ink before Fireside's season ends: its end puts nothing over Ink.
+    await set({}, 'fireside')
+    await set({}, 'ink')
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000)
+    expect(electron.shown).toEqual(['ink', 'fireside', 'ink'])
+  })
+
   it('takes a Christmas icon before 15 January 2027, and refuses one from then', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     const profile = mkdtempSync(join(tmpdir(), 'althar-dock-'))

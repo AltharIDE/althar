@@ -2299,6 +2299,24 @@ describe('how Althar looks, on the Settings tab', () => {
     expect(within(icons).getByRole('radio', { name: 'Cobalt' }).getAttribute('aria-checked')).toBe('true')
   })
 
+  it('takes Christmas’s icons away at midnight on 14 January 2027 while Settings stays open, showing Cobalt for one chosen', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    vi.setSystemTime(BEFORE_CHRISTMAS_ENDS)
+    onTestFinished(() => void vi.useRealTimers())
+    withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => 'cocoa') }))
+    const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
+    await waitFor(() => expect(within(icons).getByRole('radio', { name: 'Cocoa' }).getAttribute('aria-checked')).toBe('true'))
+
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))
+    const after = screen.getByRole('radiogroup', { name: 'App icon' })
+    expect(
+      within(after)
+        .getAllByRole('radio')
+        .map((radio) => radio.textContent),
+    ).toEqual(['Cobalt', 'Lapis', 'Paper', 'Ink', 'Keystone', 'Monolith'])
+    expect(within(after).getByRole('radio', { name: 'Cobalt' }).getAttribute('aria-checked')).toBe('true')
+  })
+
   it('offers no icon where there is no Dock to show one', async () => {
     withServices(<Settings at="appearance" />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => null) }))
     expect(await screen.findByRole('radiogroup', { name: 'In other apps' })).toBeTruthy()

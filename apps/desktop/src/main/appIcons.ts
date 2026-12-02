@@ -41,6 +41,12 @@ export const isAppIcon = (value: unknown): value is AppIcon =>
 /** When a season's icon stops being offered; undefined for one offered always. */
 export const endOf = (icon: AppIcon): Date | undefined => ENDS[icon]
 
+/** The next moment after `now` a season's icons stop being offered, or undefined where none is to come. */
+export const nextEnd = (now: Date = new Date()): Date | undefined =>
+  Object.values(ENDS)
+    .filter((ends) => ends.getTime() > now.getTime())
+    .reduce<Date | undefined>((soonest, ends) => (soonest === undefined || ends < soonest ? ends : soonest), undefined)
+
 /** An icon Althar offers and shows at `now`: any of them but a season's that is over. */
 export const isOffered = (icon: AppIcon, now: Date = new Date()): boolean => {
   const ends = ENDS[icon]

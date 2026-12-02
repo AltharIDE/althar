@@ -62,6 +62,12 @@ test('offers Christmas’s six icons and puts one on the Dock, and from 15 Janua
       }
     })
     const lastOnDock = () => electronApp.evaluate(() => (globalThis as unknown as { dockShown: Array<string> }).dockShown.at(-1) ?? null)
+    // The icon's own picture, as main reads it for the Dock.
+    const pictureOf = (icon: string) =>
+      electronApp.evaluate(
+        ({ nativeImage }, path) => nativeImage.createFromPath(path).toPNG().toString('base64'),
+        join(import.meta.dirname, '../resources/icons', `${icon}.png`),
+      )
 
     const icons = await openAppearance(page)
     expect(await names(icons)).toEqual([...ALL_YEAR, ...CHRISTMAS])
@@ -73,16 +79,20 @@ test('offers Christmas’s six icons and puts one on the Dock, and from 15 Janua
     // Fireside, chosen: shown at once, and on the Dock.
     await icons.getByRole('radio', { name: 'Fireside' }).click()
     await expect(icons.getByRole('radio', { name: 'Fireside' })).toHaveAttribute('aria-checked', 'true')
-    await expect.poll(lastOnDock).not.toBeNull()
-    writeFileSync('test-results/christmas-dock-fireside.png', Buffer.from((await lastOnDock()) ?? '', 'base64'))
+    const fireside = await pictureOf('fireside')
+    expect(fireside.length).toBeGreaterThan(0)
+    await expect.poll(lastOnDock).toBe(fireside)
+    writeFileSync('test-results/christmas-dock-fireside.png', Buffer.from(fireside, 'base64'))
 
     // Dark: the picker as it draws there, and Cocoa on the Dock.
     await page.getByRole('main').getByRole('radiogroup', { name: 'Light or dark' }).getByRole('radio', { name: 'Dark' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await icons.getByRole('radio', { name: 'Cocoa' }).click()
     await expect(icons.getByRole('radio', { name: 'Cocoa' })).toHaveAttribute('aria-checked', 'true')
-    await expect.poll(async () => (await lastOnDock())?.length).toBeGreaterThan(0)
-    writeFileSync('test-results/christmas-dock-cocoa.png', Buffer.from((await lastOnDock()) ?? '', 'base64'))
+    const cocoa = await pictureOf('cocoa')
+    expect(cocoa).not.toBe(fireside)
+    await expect.poll(lastOnDock).toBe(cocoa)
+    writeFileSync('test-results/christmas-dock-cocoa.png', Buffer.from(cocoa, 'base64'))
     await still(page)
     await row.screenshot({ path: 'test-results/christmas-picker-dark.png', scale: 'css', animations: 'disabled' })
 
