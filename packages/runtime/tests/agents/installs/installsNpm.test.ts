@@ -19,7 +19,7 @@ const windows = process.platform === 'win32'
  * integrity, kept whole, what never runs removed, and found as Althar's copy, which the adapter is told to drive.
  */
 
-const TARBALL = 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.331.tgz'
+const TARBALL = 'https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.333.tgz'
 
 /** An npm tarball of these files under `package/`, and its integrity as npm writes it. */
 const tarball = async (files: Readonly<Record<string, string>>) => {
@@ -39,11 +39,11 @@ const tarball = async (files: Readonly<Record<string, string>>) => {
 const pinnedTo = (bytes: Uint8Array, integrity: string): { agent: AgentDefinition; fetch: typeof fetch; asked: string[] } => {
   const download: NpmDownload = {
     npm: true,
-    version: '0.3.331',
+    version: '0.3.333',
     assets: {
       'linux-x64': {
         name: '@anthropic-ai/claude-agent-sdk-linux-x64',
-        version: '0.3.331',
+        version: '0.3.333',
         tarball: TARBALL,
         integrity,
         program: 'claude',
@@ -80,7 +80,7 @@ describe('a program the lockfile pins, downloaded from npm', () => {
     const root = join(fixture, 'managed')
     const manifest = join(from, 'package.json')
     const program = join(from, 'claude')
-    const correct = { name: '@anthropic-ai/claude-agent-sdk-linux-x64', version: '0.3.331' }
+    const correct = { name: '@anthropic-ai/claude-agent-sdk-linux-x64', version: '0.3.333' }
     const search = { env: { PATH: '' }, dirs: [] }
     const layer = (options: { root?: string; arch: string }) =>
       Installs.layer({ ...options, platform: 'linux', musl: false, fetch: pinned.fetch, search })
@@ -125,7 +125,7 @@ describe('a program the lockfile pins, downloaded from npm', () => {
     async () => {
       const { bytes, integrity } = await tarball({
         claude: '#!/bin/sh\necho "2.1.331 (Claude Code)"\n',
-        'package.json': '{"name":"@anthropic-ai/claude-agent-sdk-linux-x64","version":"0.3.331"}',
+        'package.json': '{"name":"@anthropic-ai/claude-agent-sdk-linux-x64","version":"0.3.333"}',
         'voice/libsound.so': 'never runs',
       })
       const root = mkdtempSync(join(tmpdir(), 'althar-agents-'))
@@ -133,7 +133,7 @@ describe('a program the lockfile pins, downloaded from npm', () => {
       const before = await using(root, pinned, (installs) => installs.state(pinned.agent))
       assert.isTrue(Exit.isSuccess(before))
       if (Exit.isSuccess(before))
-        assert.deepInclude(before.value, { located: null, downloadable: true, size: '185 MB', pinned: '0.3.331', installing: false })
+        assert.deepInclude(before.value, { located: null, downloadable: true, size: '185 MB', pinned: '0.3.333', installing: false })
       const installed = await using(root, pinned, (installs) =>
         Effect.andThen(
           installs.install(pinned.agent),
@@ -142,13 +142,13 @@ describe('a program the lockfile pins, downloaded from npm', () => {
       )
       assert.isTrue(Exit.isSuccess(installed), JSON.stringify(installed))
       // Found by the version pinned, the folder it is kept in, never through `current`.
-      const program = join(root, 'claude-code', '0.3.331', 'claude')
+      const program = join(root, 'claude-code', '0.3.333', 'claude')
       if (Exit.isSuccess(installed)) assert.deepStrictEqual(installed.value, { command: program, whose: 'althar' })
       assert.deepStrictEqual(pinned.asked, [TARBALL])
       // Kept whole, by the version npm gave it; what never runs, gone; nothing of the download left.
-      assert.isTrue(existsSync(join(root, 'claude-code', '0.3.331', 'package.json')))
+      assert.isTrue(existsSync(join(root, 'claude-code', '0.3.333', 'package.json')))
       assert.isFalse(existsSync(join(root, 'claude-code', 'current', 'voice')))
-      assert.deepStrictEqual(readdirSync(join(root, 'claude-code')).toSorted(), ['0.3.331', 'current'])
+      assert.deepStrictEqual(readdirSync(join(root, 'claude-code')).toSorted(), ['0.3.333', 'current'])
     },
   )
 
@@ -163,7 +163,7 @@ describe('a program the lockfile pins, downloaded from npm', () => {
       writeFileSync(join(earlier, 'claude'), '#!/bin/sh\necho "2.1.330 (Claude Code)"\n', { mode: 0o755 })
       symlinkSync('0.3.330', join(root, 'claude-code', 'current'))
       const pinned = pinnedTo(bytes, integrity)
-      const now = join(root, 'claude-code', '0.3.331', 'claude')
+      const now = join(root, 'claude-code', '0.3.333', 'claude')
       const before = await using(root, pinned, (installs) =>
         Effect.map(installs.state(pinned.agent), (state) => ({ state, kept: installs.keptAt(pinned.agent) })),
       )
@@ -180,7 +180,7 @@ describe('a program the lockfile pins, downloaded from npm', () => {
       )
       assert.isTrue(Exit.isSuccess(after), JSON.stringify(after))
       if (Exit.isSuccess(after)) assert.deepStrictEqual(after.value, { command: now, whose: 'althar' })
-      assert.deepStrictEqual(readdirSync(join(root, 'claude-code')).toSorted(), ['0.3.331', 'current'])
+      assert.deepStrictEqual(readdirSync(join(root, 'claude-code')).toSorted(), ['0.3.333', 'current'])
     },
   )
 
