@@ -358,6 +358,30 @@ Its first slices start beside Phase 1.
   a review's turn, which read Live as what happens now, and stay; and a
   loop woken by the record growing (the ledger's `listen`) or by a stream,
   whose wake `settle` doesn't see until its round begins.
+  Its fourth slice: those loops take their wake through the registry too.
+  The ledger gives each listener a queue it offers a wake to as what grew
+  the record commits, and Live and the sign-ins say each event to each
+  listener's own queue (`kit/background/listeners.ts`), offered to all
+  before any is woken, rather than through a PubSub, which hands what it
+  publishes straight to a fiber waiting on it, out of the registry's sight
+  until that fiber runs. A loop takes the record's wake with `loop.listen`
+  and each event it hears with `loop.stream`, a round each, as it takes
+  from a queue with `loop.take`, so from the moment a wake comes to the end
+  of the round it starts, `settle` waits. Eleven loops do: the
+  coordinator's drafts and its drafts discarded, Overlaps, Stalls, Busy's
+  hearing, the models' and usage data's sign-ins, usage data's and Nudges'
+  reads of the record, the card watcher, woken by the record or a card
+  asked for, and the relay's renewal, which took from its queue past the
+  registry; and an overlap's look is forked by name, so what an edit
+  starts is waited for too. Each has a test that settles with every round
+  begun late (`late`), as on a busy machine, which fails without it. The
+  registry sees a wake only once it is offered: what comes from outside, a
+  relay's message on its socket, an agent's on its pipe or a sign-in
+  check's process, is under way before then, and a test waits until it
+  is. Left: the forks that don't start by name, the plans' countdown and
+  the usage-limit holds among them, whose waits `settle` doesn't see; and
+  a timer's wake, between its sleep and its round, which a test ticks
+  rather than moving the clock.
 - **2.3 One writer per aggregate (L).** One helper, extracted from the guarded
   transitions already in Plans, Reviews, IssueDrafts and IssueChanges and the
   worker ledger's fenced compare-and-set. Each aggregate's module alone writes
@@ -901,7 +925,7 @@ work in flight follows, rather than a refactor under it.
 | `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice, 320 after its second | `measures.json` |
 | Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2; agents' 64 on 1 Dec, 1 after 3.3 | `measures.json`, and lint for both |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
-| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
+| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's, 130 after its fourth | `measures.json` |
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice, 6 after its third | `measures.json` |
 | Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second; 12 of an external link's snapshot, 1 after 2.4's second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
@@ -994,16 +1018,17 @@ work in flight follows, rather than a refactor under it.
   Left from it: Plans, Reviews, IssueDrafts and the worker ledger onto
   `move`, the fact in the same statement, where each row is made, and the
   end-to-end runs, which don't refuse yet.
-- **2.2** has its third slice (above): nothing of what follows a change is
+- **2.2** has its fourth slice (above): nothing of what follows a change is
   heard on Live any more, the person's words and the turn they start owed
   as they are recorded; Busy's end of a waiting session and the
-  coordinator's draft cards hold across a restart; and `settle` sees work
-  queued for a loop. Left from it: the loops woken by the record growing or
-  a stream, whose wake `settle` doesn't see, and what reads Live as what
-  happens now, which stays.
+  coordinator's draft cards hold across a restart; and `settle` sees every
+  wake a loop takes, work queued for it, the record growing and what it
+  hears on Live. Left from it: what reads Live as what happens now, which
+  stays, and the forks not started by name, whose waits `settle` doesn't
+  see.
 - **Next:** the rest of 1.5, of 2.2, of 2.3, and 2.4. 1.8 has landed, 1.5's
   first slice, 2.3's tasks, runs and attention requests and its edges, and
-  2.2's second and third slices: a session's end, a call set aside, the
+  2.2's second to fourth slices: a session's end, a call set aside, the
   person's words and the turn they start on FollowUps, done work swept, and
-  queued work settled; and 2.4's second: the feed's task and thread, a
+  every loop's wake settled for; and 2.4's second: the feed's task and thread, a
   link's state and a step's in columns (above).
