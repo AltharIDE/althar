@@ -498,6 +498,55 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(within(claude).getByRole('checkbox', { name: 'Claude Opus' }).getAttribute('aria-checked')).toBe('true'))
   })
 
+  it('turns an agent off and on again with one press, its tab saying so at once, and back where the runtime refuses', async () => {
+    // The runtime keeps who is off, and says so when read again.
+    const off = new Set<string>()
+    const { client } = fakeClient({
+      getModels: vi.fn(async () => models.map((offered) => ({ ...offered, off: off.has(offered.agentId) }))),
+      setAgentOff: vi.fn(async ({ agentId, off: turned }: { agentId: string; off: boolean }) => {
+        if (turned) off.add(agentId)
+        else off.delete(agentId)
+      }),
+    })
+    withServices(<Settings />, client)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Codex' }))
+    const use = await screen.findByRole('switch', { name: 'Use Codex' })
+    expect(use.getAttribute('aria-checked')).toBe('true')
+    await userEvent.click(use)
+    expect(client.setAgentOff).toHaveBeenCalledWith({ agentId: 'codex', off: true })
+    // At once: its tab says it is off, its switch is off, and a line says what that means.
+    expect(screen.getByRole('tab', { name: 'Codex, off' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText(/^No work goes to Codex/)).toBeTruthy()
+    // Read again, the runtime says the same.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('false')
+    await userEvent.click(screen.getByRole('switch', { name: 'Use Codex' }))
+    expect(client.setAgentOff).toHaveBeenLastCalledWith({ agentId: 'codex', off: false })
+    expect(screen.getByRole('tab', { name: 'Codex' })).toBeTruthy()
+    // One the runtime didn't take goes back, with a line.
+    vi.mocked(client.setAgentOff).mockRejectedValueOnce(new Error('No'))
+    await userEvent.click(screen.getByRole('switch', { name: 'Use Codex' }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('true'))
+    expect(screen.getByText('Codex couldn’t be turned off. Try again.')).toBeTruthy()
+  })
+
+  it('removes an account from its menu, its usual one too, with a moment to take it back', async () => {
+    const { client } = fakeClient()
+    withServices(<Settings />, client)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Codex' }))
+    const list = await screen.findByRole('list', { name: 'Codex accounts' })
+    await userEvent.click(within(list).getByRole('button', { name: 'More for main' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }))
+    // Gone from the list at once, Undo in its place; nothing is removed in the runtime yet.
+    expect(screen.getByText('Removed main')).toBeTruthy()
+    expect(client.removeAccount).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.queryByText('Removed main')).toBeNull()
+    expect(within(screen.getByRole('list', { name: 'Codex accounts' })).getByText('main')).toBeTruthy()
+    expect(client.removeAccount).not.toHaveBeenCalled()
+  })
+
   it('offers to download an agent that isn’t on this Mac, in its tab', async () => {
     const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: withoutOpenCode })) })
     withServices(<Settings />, client, fakeHost())

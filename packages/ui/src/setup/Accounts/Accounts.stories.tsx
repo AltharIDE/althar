@@ -138,6 +138,49 @@ export const OnlyTheUsual: Story = {
   },
 }
 
+/** The agent's usual sign-in, as OpenCode's “main”: it is removed like any, and its menu says the agent's own sign-in stays. */
+export const TheUsualOneRemoved: Story = {
+  args: {
+    agent: 'OpenCode',
+    accounts: [{ id: 'acc_main', name: 'main', place: { kind: 'usual' }, state: { kind: 'ready', paid: 'plan' } }],
+  },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'More for main' }))
+    const page = within(canvasElement.ownerDocument.body)
+    await expect(await page.findByRole('menuitem', { name: /Remove/ })).toHaveTextContent("OpenCode's own sign-in stays")
+    await userEvent.click(page.getByRole('menuitem', { name: /Remove/ }))
+    await expect(args.onRemove).toHaveBeenCalledWith('acc_main')
+    // Its menu open again, for a picture of it.
+    await userEvent.click(c.getByRole('button', { name: 'More for main' }))
+    await page.findByRole('menuitem', { name: /Remove/ })
+  },
+}
+
+/** One just removed, in its place for a moment: which, and Undo, which takes it back. */
+export const JustRemoved: Story = {
+  args: {
+    accounts: ACCOUNTS.filter((account) => account.id !== 'acc_work'),
+    removed: { name: 'Northwind', at: 1, onUndo: fn() },
+  },
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Removed Northwind')).toBeVisible()
+    await userEvent.click(c.getByRole('button', { name: 'Undo' }))
+    await expect(args.removed?.onUndo).toHaveBeenCalled()
+  },
+}
+
+/** The last one removed: its Undo stands in the list, rather than the empty state, until the moment passes. */
+export const TheLastRemoved: Story = {
+  args: { agent: 'OpenCode', accounts: [], removed: { name: 'main', at: 0, onUndo: fn() } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Removed main')).toBeVisible()
+    await expect(c.queryByText('No accounts yet')).toBeNull()
+  },
+}
+
 /** Still asking the agent who an account is signed in as; a plan the agent doesn't name says only that it is one. */
 export const Checking: Story = {
   args: {

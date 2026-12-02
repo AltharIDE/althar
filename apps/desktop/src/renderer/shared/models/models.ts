@@ -219,9 +219,10 @@ export const viaOf = (agentName: string, account?: string | null): string =>
   account == null ? `via ${agentName}` : `via ${agentName} · ${account}`
 
 /**
- * The agents' models as one list, for the agents a picker offers;
- * `withBlocked` keeps the ones switched off, for where they are switched on
- * again. `apart` is for a picker, where the way to a model is chosen: a name
+ * The agents' models as one list, for the agents a picker offers, but those
+ * the person turned off as a whole, which no picker offers; `withBlocked`
+ * keeps the models switched off, for where they are switched on again;
+ * `withOff` keeps the agents turned off too, where models are only named. `apart` is for a picker, where the way to a model is chosen: a name
  * two entries share (the same model on OpenCode Go and OpenCode Zen) gets a
  * `route`, in people's words, for the list and the hover; the chip keeps the
  * plain name. Where a model is only named, the hover says the way.
@@ -229,10 +230,16 @@ export const viaOf = (agentName: string, account?: string | null): string =>
 export const catalogOf = (
   known: ReadonlyArray<AgentModels>,
   agents: ReadonlyArray<AgentStatus>,
-  { withBlocked = false, apart = true }: { readonly withBlocked?: boolean; readonly apart?: boolean } = {},
+  {
+    withBlocked = false,
+    withOff = false,
+    apart = true,
+  }: { readonly withBlocked?: boolean; readonly withOff?: boolean; readonly apart?: boolean } = {},
 ): Catalog => {
   const byId = new Map(known.map((offered) => [offered.agentId, offered]))
-  const entries = agents.flatMap((agent) => {
+  // Turned off as a whole, an agent is none of a picker's: its models, and itself.
+  const offering = withOff ? agents : agents.filter((agent) => byId.get(agent.id)?.off !== true)
+  const entries = offering.flatMap((agent) => {
     const offered = byId.get(agent.id)
     const all = offered?.models ?? []
     // Its own default goes where it stands for another of its models, which is listed instead.
@@ -285,7 +292,7 @@ export const catalogOf = (
       const route = routeClash(entry) ? entry.by : entry.route
       return { ...entry.info, route, via: viaOf(route) }
     }),
-    runtimes: agents.map((agent) => {
+    runtimes: offering.map((agent) => {
       const brand = AGENT_BRANDS[agent.id]
       // Signed in is the normal state, so only the others are said.
       return {

@@ -153,6 +153,24 @@ describe('the models every agent offers', () => {
     expect(off.models.some((info) => info.runtime === 'codex')).toBe(false)
   })
 
+  it('leave out an agent the person turned off, its models and itself, but where models are only named', () => {
+    const off = models.map((offered) => (offered.agentId === 'codex' ? { ...offered, off: true } : offered))
+    const shown = catalogOf(off, signedIn)
+    expect(shown.models.some((info) => info.runtime === 'codex')).toBe(false)
+    expect(shown.runtimes.map((runtime) => runtime.id)).not.toContain('codex')
+    // Its switched-off models kept too, it is still out: no picker offers it.
+    expect(catalogOf(off, signedIn, { withBlocked: true }).runtimes.map((runtime) => runtime.id)).not.toContain('codex')
+    // Named, a model of it keeps its name.
+    expect(catalogOf(off, signedIn, { withBlocked: true, withOff: true }).models.some((info) => info.runtime === 'codex')).toBe(true)
+    // On again, it is offered as before.
+    expect(
+      catalogOf(
+        off.map((offered) => ({ ...offered, off: false })),
+        signedIn,
+      ).runtimes.map((runtime) => runtime.id),
+    ).toContain('codex')
+  })
+
   it('leave out an agent that isn’t installed, its own default, its pin and its count', () => {
     // Junie has no status command: not installed, its sign-in is only unknown.
     const junie: AgentStatus = { ...agents[1]!, id: 'junie', name: 'Junie', signIn: 'unknown', installed: false }
