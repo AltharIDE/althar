@@ -24,7 +24,7 @@ import {
   tlsPublicKeyPin,
 } from '@althar/transport-node'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Logger, Scope } from 'effect'
+import { Deferred, Effect, Exit, Logger, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { services } from '../../../src/api/api'
@@ -34,7 +34,7 @@ import { listenNetworkApi } from '../../../src/api/clients/networkApi'
 import { openRelayedDoor, relayedClientKey, relayedNetworkKey, relayEventLog, serveRelay } from '../../../src/api/clients/relayedDoor'
 import { Secrets } from '../../../src/connections/secrets'
 import { passSigner, relayNode, type RelayNode, signedPass, testAuthority } from '../../../../transport-node/tests/fakeRelay'
-import { fakeAgents, fakeConnectors, onTestClock, ROOMY } from '../../support/support'
+import { fakeAgents, fakeConnectors, late, onTestClock, ROOMY, settle } from '../../support/support'
 
 const certificate = readFileSync(new URL('../../../../transport-node/tests/fixtures/tls/certificate.pem', import.meta.url))
 const key = readFileSync(new URL('../../../../transport-node/tests/fixtures/tls/key.pem', import.meta.url))
@@ -94,8 +94,13 @@ const paired = (scope: Scope.Scope) =>
     return { target: yield* completeDevicePairing(code, device, 'Phone'), device }
   })
 
-/** The home linked to the relay node, phones let in through it, and what its link told. */
-const relayed = (node: RelayNode, regions: ReadonlyArray<string> = ['eu'], renewal?: Effect.Effect<unknown>) =>
+/** The home linked to the relay node, phones let in through it, and what its link told, each told to `told` too. */
+const relayed = (
+  node: RelayNode,
+  regions: ReadonlyArray<string> = ['eu'],
+  renewal?: Effect.Effect<unknown>,
+  told: (event: RelayLinkEvent) => Effect.Effect<void> = () => Effect.void,
+) =>
   Effect.gen(function* () {
     const instance = yield* Instance
     const relay = relayKey(randomBytes(32))
@@ -110,7 +115,11 @@ const relayed = (node: RelayNode, regions: ReadonlyArray<string> = ['eu'], renew
       software: 'althar test',
       ca: authority.certificate,
       nodes: () => Effect.succeed([{ address: node.host, port: node.port }]),
-      report: (event) => Effect.sync(() => void events.push(event)),
+      report: (event) =>
+        Effect.andThen(
+          Effect.sync(() => void events.push(event)),
+          told(event),
+        ),
       ...(renewal === undefined ? {} : { renewal }),
     })
     yield* until(
@@ -523,6 +532,29 @@ describe('a relay pass kept current', () => {
         assert.deepStrictEqual(node.links[0]?.received, [{ type: 'pass', pass: renewed }])
         const { info } = yield* apiClient(yield* through(target, device, name, dial))
         assert.deepStrictEqual(info.relays, [name, relayHomeName(homeId, 'na', DOMAIN)])
+      }).pipe(Effect.provide(environment())),
+    ),
+  )
+
+  it.live('has read a renewed pass by the time the runtime settles after the link asked for one, however late its round begins', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const node = yield* aNode
+        const asked = yield* Deferred.make<void>()
+        let read = 0
+        yield* relayed(
+          node,
+          ['eu'],
+          Effect.sync(() => void (read += 1)),
+          (event) => (event.type === 'needs-pass' ? Deferred.succeed(asked, undefined) : Effect.void),
+        )
+        yield* settle()
+        yield* late()
+        node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
+        // Told the moment the link asks, in the step that wakes the renewal: what it wakes is the runtime's work from then.
+        yield* Deferred.await(asked)
+        yield* settle()
+        assert.strictEqual(read, 1)
       }).pipe(Effect.provide(environment())),
     ),
   )

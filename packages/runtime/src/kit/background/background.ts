@@ -6,10 +6,12 @@ import { Cause, Context, Deferred, type Duration, Effect, Exit, type Fiber, Laye
  * and `Effect.forkIn` fork it, from the fiber that starts it, in the same scope, so it stops, fails and is interrupted
  * as it always was; the registry only knows of it. A loop says where its rounds are (`round`), the moment it gathers
  * after waking among them, sleeps through the registry (`sleep`, on Effect's Clock), which a tick cuts short, and takes
- * what wakes it from a queue through it (`take`), so what waits in the queue is the loop's work already. So a test can
- * wait until nothing is under way (`settled`), and run a timer loop's next round now rather than wait for its time
- * (`tick`), through `settle` and `tick` in tests/support/support.ts. Nothing in the app waits on either or ticks: there a sleep
- * is the Clock's alone, a take the queue's, and a round only counts.
+ * whatever else wakes it through it: from a queue (`take`), the record growing (`listen`, the ledger's feed) and each
+ * event it hears (`stream`, Live's or the sign-ins'), each a queue offered to in the step that wakes it, so a wake that
+ * came is the loop's work already, from the moment it comes to the end of the round it starts. So a test can wait until
+ * nothing is under way (`settled`), and run a timer loop's next round now rather than wait for its time (`tick`),
+ * through `settle` and `tick` in tests/support/support.ts. Nothing in the app waits on either or ticks: there a sleep is
+ * the Clock's alone, a take the queue's, and a round only counts.
  */
 
 /** What a loop is given: where its rounds are, and a sleep a tick cuts short. */
@@ -28,6 +30,19 @@ export interface Loop {
     <A, E>(queue: Queue.Dequeue<A, E>): Effect.Effect<A, E>
     <A, E>(queue: Queue.Dequeue<A, E>, within: Duration.Input): Effect.Effect<Option.Option<A>, E>
   }
+  /**
+   * Waits for the record to grow: takes the wake the ledger offers the feed it gave the loop (`Ledger.listen`), as `take`
+   * takes from a queue, so from the moment what grew it is committed, the loop isn't settled until the round it starts is
+   * over, or it waits again without one.
+   */
+  readonly listen: (feed: Queue.Dequeue<void>) => Effect.Effect<void>
+  /**
+   * Handles each event offered to the queue the loop hears them in (Live's `listen`, the sign-ins' `signedIn`) in a
+   * round of its own, one at a time in the order they came, for as long as the loop runs, as `Stream.runForEach` would
+   * with a round for each: each taken as `take` takes, so from the moment one is offered, the loop isn't settled until
+   * it is handled. A round that fails ends the loop with its failure.
+   */
+  readonly stream: <A, E, R>(events: Queue.Dequeue<A>, each: (event: A) => Effect.Effect<unknown, E, R>) => Effect.Effect<never, E, R>
 }
 
 /** Background work as the registry knows it. */
@@ -78,10 +93,17 @@ export interface BackgroundService {
   readonly running: Effect.Effect<ReadonlyArray<Work>>
   /**
    * For tests: over once nothing the registry knows is in a round, its own and what it forked through `fork`, with no
-   * time of its own, and no loop has work waiting in a queue it takes from (`take`), or taken and not yet in its round.
-   * What a round forks any other way isn't waited for: `runtime-unnamed-forks` counts it.
+   * time of its own, and no loop has work waiting in a queue it takes from (`take`, `listen`, `stream`), or taken and not
+   * yet in its round. What a round forks any other way isn't waited for: `runtime-unnamed-forks` counts it.
    */
   readonly settled: Effect.Effect<void>
+  /**
+   * For tests: until the scope closes, each round begins only after `turns` turns of the scheduler, as where other work
+   * keeps the machine busy between what woke a loop and the round it starts. A loop that took its wake through the
+   * registry holds it meanwhile, and `settled` waits for the round; one woken any other way looks idle until its round
+   * begins, so a test that settles then reads too early, every time rather than now and again.
+   */
+  readonly late: (turns: number) => Effect.Effect<void, never, Scope.Scope>
   /**
    * For tests: asks each loop of that name for its next round now, cutting its sleep short, and is over once that round
    * is. It fails as that round failed, or as the loop ended before it; and at once where no loop runs by that name, work
@@ -106,7 +128,7 @@ interface Entry {
   waiting: Array<{ readonly to: number; readonly told: Deferred.Deferred<void, unknown> }>
   /** Its fiber has begun: until then, what it was started for is under way, though it hasn't reached a round. */
   started: boolean
-  /** The queues it takes its work from (`take`): what waits in one is its work. */
+  /** The queues it takes its work from (`take`, `listen`, `stream`): what waits in one is its work. */
   readonly queues: Set<Queue.Dequeue<unknown, unknown>>
   /** It took something from one of them whose round hasn't begun yet. */
   holding: boolean
@@ -139,6 +161,9 @@ const before = (name: string, exit: Exit.Exit<unknown, unknown>): Exit.Exit<void
 /** A registry of its own, knowing only what is started through it. */
 export const makeBackground = (): BackgroundService => {
   const entries = new Set<Entry>()
+  /** How many turns of the scheduler a round waits for before it begins: none, but where a test says (`late`). */
+  let late = 0
+  const lateness = Effect.suspend(() => Effect.forEach(Array.from({ length: late }), () => Effect.yieldNow, { discard: true }))
   /** Done, and made again, each time a round ends or work goes: what `settled` waits on between its looks. */
   let changed = Deferred.makeUnsafe<void>()
   // What waits on a deferred may run the moment it is done, so each is done only once all is said of the work.
@@ -211,15 +236,12 @@ export const makeBackground = (): BackgroundService => {
           entry.queues.add(queue as Queue.Dequeue<unknown, unknown>)
           letGo(entry)
         })
-      const take = <A, E>(queue: Queue.Dequeue<A, E>, within?: Duration.Input) =>
-        within === undefined
-          ? Effect.andThen(takes(queue), takeOne(queue))
-          : Effect.andThen(
-              takes(queue),
-              Effect.raceFirst(Effect.map(takeOne(queue), Option.some), Effect.as(sleep(within), Option.none<A>())),
-            )
-      const loop: Loop = {
-        round: (effect) =>
+      const takeNext = <A, E>(queue: Queue.Dequeue<A, E>) => Effect.andThen(takes(queue), takeOne(queue))
+      const takeWithin = <A, E>(queue: Queue.Dequeue<A, E>, within: Duration.Input) =>
+        Effect.andThen(takes(queue), Effect.raceFirst(Effect.map(takeOne(queue), Option.some), Effect.as(sleep(within), Option.none<A>())))
+      const round = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.andThen(
+          lateness,
           Effect.acquireUseRelease(
             Effect.sync(() => {
               entry.busy += 1
@@ -228,8 +250,14 @@ export const makeBackground = (): BackgroundService => {
             () => effect,
             (_, exit) => Effect.sync(() => roundEnded(entry, exit)),
           ),
+        )
+      const loop: Loop = {
+        round,
         sleep,
-        take: take as Loop['take'],
+        take: (<A, E>(queue: Queue.Dequeue<A, E>, within?: Duration.Input) =>
+          within === undefined ? takeNext(queue) : takeWithin(queue, within)) as Loop['take'],
+        listen: takeNext,
+        stream: (events, each) => Effect.forever(Effect.flatMap(takeNext(events), (event) => round(each(event)))),
       }
       const begun = Effect.sync(() => {
         entry.started = true
@@ -293,6 +321,17 @@ export const makeBackground = (): BackgroundService => {
         yield* Deferred.await(next)
       }
     }),
+    late: (turns) =>
+      Effect.asVoid(
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const was = late
+            late = turns
+            return was
+          }),
+          (was) => Effect.sync(() => void (late = was)),
+        ),
+      ),
     tick: (name) =>
       Effect.suspend(() => {
         const all = [...entries].filter((entry) => entry.name === name)

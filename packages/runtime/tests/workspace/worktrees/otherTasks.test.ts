@@ -18,7 +18,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { OTHER_TASKS } from '../../../src/sessions/state'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, listTools, repository, runtime, turns, until } from '../../support/support'
+import { callTool, late, listTools, repository, runtime, settle, turns, until } from '../../support/support'
 
 /*
  * What a lead sees of the project's other tasks, read-only (workspace/worktrees/otherTasks.ts):
@@ -349,6 +349,39 @@ describe('a heads-up of another task changing the same files', () => {
         [first.taskId, second.taskId],
       )
     }).pipe(Effect.provide(runtime(':memory:', {}, { countdown: Duration.hours(1) })))
+  })
+})
+
+describe('a heads-up, settled for', () => {
+  it.live('is told to both leads by the time the runtime settles after the edit, however late its look begins', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const live = yield* Live
+      const projectId = yield* opened(root)
+      const first = yield* made(projectId, 'Retry the checkout', { description: '[lead:wait]' })
+      const second = yield* made(projectId, 'Go service for payments', { description: '[lead:wait]' })
+      for (const task of [first, second]) {
+        yield* sessions.start({ threadId: task.threadId, agentId: 'claude-code' })
+        yield* until(turns(task.threadId), (rows) => rows.some((row) => row.state === 'delivered'))
+      }
+      writeFileSync(join(second.path, 'README.md'), '# Meridian\nPayments run in Go.\n')
+      writeFileSync(join(first.path, 'README.md'), '# Meridian\nRetry declined cards.\n')
+      yield* settle()
+      yield* late()
+      // The first lead's edit ends, heard on Live: the look it starts is the runtime's work from then.
+      yield* live.publish({
+        _tag: 'Agent',
+        threadId: first.threadId,
+        event: { _tag: 'ToolCall', toolCallId: 'call-1', title: 'Edit README.md', kind: 'edit', status: 'completed' },
+      })
+      yield* settle()
+      const told = (threadId: string) =>
+        sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE 'Heads-up:%'`
+      assert.lengthOf(yield* told(first.threadId), 1)
+      assert.lengthOf(yield* told(second.threadId), 1)
+    }).pipe(Effect.scoped, Effect.provide(runtime(':memory:', {}, { countdown: Duration.hours(1) })))
   })
 })
 

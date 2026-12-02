@@ -1,5 +1,5 @@
 import { Ledger } from '@althar/persistence-sqlite'
-import { Effect, Stream } from 'effect'
+import { Effect, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 /*
@@ -40,7 +40,7 @@ export const settling: Stream.Stream<ReadonlyArray<string>, never, SqlClient.Sql
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const ledger = yield* Ledger
-    const grown = yield* ledger.listen
+    const grown = Queue.take(yield* ledger.listen)
     const latest = Effect.map(
       sql<{ cursor: number }>`SELECT coalesce(max(cursor), 0) AS cursor FROM change_log`,
       (rows) => rows[0]?.cursor ?? 0,

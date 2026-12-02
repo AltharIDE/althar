@@ -569,7 +569,7 @@ export class Plans extends Context.Service<
       // is due again once it has waited, and the others start in their time meanwhile. One that waits for a task still open
       // is looked at again when its time comes, and once its time came, whenever the record changes (a merge, a wait taken
       // off), as nothing else says so.
-      const grown = yield* ledger.listen
+      const grown = Queue.take(yield* ledger.listen)
       const countdown = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         for (;;) {

@@ -1,6 +1,6 @@
 import { API_VERSION, type ApiHandlers, ApiError, type AgentStatus, type WatchEvent } from '@althar/contracts'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Effect, Option, Stream } from 'effect'
+import { Effect, Option, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../agents/accounts/accounts'
@@ -109,7 +109,7 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
         api(
           Effect.gen(function* () {
             // Listening starts before the first read, so nothing added in between is missed.
-            const grown = yield* ledger.listen
+            const grown = Queue.take(yield* ledger.listen)
             const start = since ?? (yield* queries.cursor)
             return Stream.paginate(start, (cursor) =>
               api(

@@ -254,7 +254,7 @@ export class Nudges extends Context.Service<
           let first = true
           yield* Effect.forever(
             Effect.gen(function* () {
-              if (!first) yield* grown
+              if (!first) yield* loop.listen(grown)
               first = false
               yield* loop.round(round).pipe(
                 // Stopping isn't a failure to read: an interrupt ends it, rather than leaving a warning in the log on every quit.
