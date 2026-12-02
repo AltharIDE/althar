@@ -1219,8 +1219,9 @@ export class Busy extends Context.Service<
                 yield* Effect.ignore(provide(touchTask(waiter.taskId)))
               }
             const done = releaseOnce(key)
+            const starts = typeof waiter.start === 'function' ? waiter.start(done) : waiter.start
             yield* Effect.forkIn(
-              (typeof waiter.start === 'function' ? waiter.start(done) : waiter.start).pipe(
+              (options.starting === undefined ? starts : Effect.andThen(options.starting(waiter.taskId), starts)).pipe(
                 Effect.catchCause((cause) =>
                   Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning('Work that waited for a place could not start', cause),
                 ),

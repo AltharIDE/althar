@@ -392,6 +392,101 @@ describe('pressure and the real admission queue', () => {
     )
   })
 
+  it.effect(
+    'a step moved to a full worker after this computer’s line let it in waits for the worker, then starts there on the model named',
+    () => {
+      const workerId = 'wrk_' + '8'.repeat(32)
+      const workers: NonNullable<RuntimeOptions['workers']> = {
+        list: () => [
+          {
+            workerId,
+            name: 'build-box',
+            providers: ['codex'],
+            busy: false,
+            readiness: {
+              sandbox: { starts: true },
+              tools: [{ name: 'git', version: '2.43.0' }],
+              models: [{ providerId: 'codex', models: [{ id: 'large', name: 'Large' }] }],
+              agents: [{ providerId: 'codex', starts: true }],
+            },
+          },
+        ],
+        enrolled: () => [{ workerId, name: 'build-box', connected: true, busy: false, providers: ['codex'], projectIds: [] }],
+        open: (request) =>
+          Effect.gen(function* () {
+            const path = repository()
+            const transport = yield* fakeWorker(path, () => {})
+            return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }
+          }),
+      }
+      // The waiting step's start, held once this computer's line has let it in, before it takes the room.
+      let holding: { readonly taskId: string; readonly reached: Deferred.Deferred<void>; readonly go: Deferred.Deferred<void> } | undefined
+      const starting = (taskId: string) => {
+        const hold = holding
+        if (hold?.taskId !== taskId) return Effect.void
+        holding = undefined
+        return Effect.andThen(Deferred.succeed(hold.reached, undefined), Deferred.await(hold.go))
+      }
+      return onTestClock(
+        Effect.gen(function* () {
+          const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+          const projectId = project.projectId as ProjectId
+          const busy = yield* Busy
+          const sql = yield* SqlClient.SqlClient
+          yield* busy.set(1)
+          yield* busy.setWorker(workerId, 1)
+          yield* running((yield* start(projectId, 'First')).taskId)
+          const onWorker = yield* start(projectId, 'On the worker', workerId)
+          yield* running(onWorker.taskId)
+          const waits = yield* start(projectId, 'Waits here', undefined, { model: 'gpt-old' })
+          yield* queued(waits.taskId)
+          // Room here for it now: the line lets it in, and its start is held there.
+          const reached = yield* Deferred.make<void>()
+          const go = yield* Deferred.make<void>()
+          holding = { taskId: waits.taskId, reached, go }
+          yield* busy.set(2)
+          yield* Deferred.await(reached)
+          // Meanwhile its lead sends it to the worker on the one model it offers there.
+          const lead: ToolAccess = { role: 'lead', projectId, threadId: waits.threadId, sessionId: 'none', taskId: waits.taskId }
+          assert.include(
+            yield* callTool(lead, 'change_part', { part: 'workspace', runs_on: 'build-box', model: 'large', why: 'Room there.' }),
+            'it goes to build-box now',
+          )
+          yield* Deferred.succeed(go, undefined)
+          // The room it was let into here isn't where it runs now, and the worker has none: it waits for the worker, never
+          // taking this computer's room nor running past the worker's.
+          yield* until(busy.waitsForWorker, (now) => now.get(waits.taskId) === workerId)
+          assert.strictEqual((yield* attempt(waits.taskId)).at(-1)?.holdReason, 'machine_busy')
+          assert.isFalse((yield* busy.now).holders.some((holder) => holder.taskId === waits.taskId))
+          // The worker's task stopped, it has room: it starts there, on the model named.
+          yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: onWorker.taskId })
+          yield* running(waits.taskId)
+          const now = yield* until(busy.now, (value) => value.holders.some((holder) => holder.taskId === waits.taskId))
+          assert.strictEqual(now.holders.find((holder) => holder.taskId === waits.taskId)?.workerId, workerId)
+          assert.strictEqual(now.busy, 1, 'only the first task takes this computer’s room')
+          assert.deepStrictEqual(
+            (yield* attempt(waits.taskId)).map((row) => row.state),
+            ['running'],
+          )
+          const sessions = yield* sql<{ model: string | null }>`
+          SELECT s.model FROM provider_sessions s JOIN threads t ON t.id = s.thread_id WHERE t.task_id = ${waits.taskId}`
+          assert.deepStrictEqual(
+            sessions.map((one) => one.model),
+            ['large'],
+          )
+        }).pipe(
+          Effect.provide(
+            runtime(
+              ':memory:',
+              {},
+              { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: false, starting } },
+            ),
+          ),
+        ),
+      )
+    },
+  )
+
   it.effect('starts work placed on a worker at once under this computer’s memory pressure, and holds back what runs here', () => {
     const read = Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis
