@@ -240,7 +240,7 @@ export const editPreset = (input: {
     const projectId = input.projectOnly === undefined ? row.projectId : input.projectOnly ? (row.projectId ?? row.fromProjectId) : null
     const [taken] = yield* sql<{ id: string }>`
       SELECT id FROM presets WHERE id <> ${input.id} AND coalesce(project_id, '') = ${projectId ?? ''} AND lower(name) = lower(${name})`
-    if (taken !== undefined) return yield* new ChangeRefused({ message: `Another preset is called ${name}.` })
+    if (taken !== undefined) return yield* ChangeRefused.of({ _tag: 'PresetRefused', why: 'name_taken', name })
     yield* sql`
       UPDATE presets SET name = ${name === '' ? 'Preset' : name}, parts = ${JSON.stringify(input.parts)}, project_id = ${projectId},
         updated_at = ${yield* timestamp}
@@ -356,7 +356,7 @@ export const savePreset = (input: {
     if (input.asNew === true) {
       const [taken] = yield* sql<{ id: string }>`
         SELECT id FROM presets WHERE coalesce(project_id, '') = ${input.projectId ?? ''} AND lower(name) = lower(${name})`
-      if (taken !== undefined) return yield* new ChangeRefused({ message: `Another preset is called ${name}.` })
+      if (taken !== undefined) return yield* ChangeRefused.of({ _tag: 'PresetRefused', why: 'name_taken', name })
     }
     const id = yield* newId(Ids.artifact)
     const at = yield* timestamp

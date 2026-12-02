@@ -1,4 +1,4 @@
-import { ApiError, GOAL_LENGTH, type GoalControl, type ThreadGoal, nextGoal } from '@althar/contracts'
+import { GOAL_LENGTH, type GoalControl, type ThreadGoal, nextGoal, codedError } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -20,10 +20,7 @@ export interface GoalLead {
  */
 export type GoalSetter = 'window' | 'paired_device' | 'socket'
 
-/** A goal its lead works toward now, with who said its objective: null for one set before that was kept, the person's. */
-export type RunnableGoal = ThreadGoal & { readonly setBy: GoalSetter | null }
-
-type GoalRow = Omit<ThreadGoal, 'waiting' | 'status'> & {
+type GoalRow = Omit<ThreadGoal, 'waiting' | 'status' | 'setBy'> & {
   readonly status: ThreadGoal['status'] | 'cleared'
   readonly launchAgent: string | null
   readonly launchModel: string | null
@@ -58,6 +55,10 @@ const goalRow = (threadId: string) =>
     return row
   })
 
+/**
+ * A goal as its clients read it, with who set it: a socket's is another connection's, which gives none of the person's
+ * word; the window's, a paired device's, and one set before who was kept, the person's.
+ */
 const view = (row: GoalRow | undefined): ThreadGoal | null =>
   row === undefined || row.status === 'cleared'
     ? null
@@ -70,15 +71,14 @@ const view = (row: GoalRow | undefined): ThreadGoal | null =>
         progress: row.progress,
         detail: row.detail,
         waiting: row.status === 'active' && row.available !== 1,
+        setBy: row.setBy === 'socket' ? 'anotherConnection' : 'person',
       }
 
 export const readGoal = (threadId: string) => Effect.map(goalRow(threadId), view)
 
+/** A goal its lead works toward now. */
 export const runnableGoal = (threadId: string) =>
-  Effect.map(goalRow(threadId), (row): RunnableGoal | null => {
-    const goal = row?.status === 'active' && row.available === 1 ? view(row) : null
-    return goal === null ? null : { ...goal, setBy: row?.setBy ?? null }
-  })
+  Effect.map(goalRow(threadId), (row) => (row?.status === 'active' && row.available === 1 ? view(row) : null))
 
 /** A goal accepted just before shutdown may have no provider session yet. */
 export const goalLaunchChoice = (threadId: string) =>
@@ -111,23 +111,19 @@ export const controlGoal = (threadId: string, control: GoalControl, by: GoalSett
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         const task = yield* goalThread(threadId)
-        if (task === undefined) return yield* new ApiError({ reason: 'Invalid', message: 'Goals belong to task conversations.' })
+        if (task === undefined) return yield* codedError({ _tag: 'GoalRefused', why: 'not_task' }, { reason: 'Invalid' })
         const row = yield* goalRow(threadId)
         const current = view(row)
         if (control.action === 'set' || control.action === 'edit') {
           const length = control.objective.trim().length
-          if (length === 0 || length > GOAL_LENGTH)
-            return yield* new ApiError({
-              reason: 'Invalid',
-              message: `Enter a goal between 1 and ${GOAL_LENGTH.toLocaleString('en')} characters.`,
-            })
+          if (length === 0 || length > GOAL_LENGTH) return yield* codedError({ _tag: 'GoalRefused', why: 'length' }, { reason: 'Invalid' })
         }
         const next = nextGoal(current, control)
         if (next === current)
           return { goal: current, before: current, changed: false, taskId: task.id, projectId: task.projectId, stopping: undefined }
         const stopping = yield* goalRoundInProgress(threadId)
         if (next?.status === 'active' && (task.state === 'abandoned' || task.state === 'done'))
-          return yield* new ApiError({ reason: 'Invalid', message: 'Start a goal on an open task.' })
+          return yield* codedError({ _tag: 'GoalRefused', why: 'closed' }, { reason: 'Invalid' })
         const revision = (row?.revision ?? 0) + 1
         const launchAgent = next === null ? null : (lead?.agentId ?? row?.launchAgent ?? null)
         const launchModel = launchAgent === null ? null : lead === undefined ? (row?.launchModel ?? null) : (lead.model ?? null)
@@ -302,9 +298,9 @@ export const goalAskedIn = (access: ToolAccess, message: string) =>
  * word than the socket's own message, which `read_turn` already tells from theirs. Nor is the latest message, where it
  * goes with a message, unless the person sent it (`persons`).
  */
-export const goalBrief = (goal: RunnableGoal, automatic: boolean, turnId: string, persons: boolean) =>
+export const goalBrief = (goal: ThreadGoal, automatic: boolean, turnId: string, persons: boolean) =>
   [
-    goal.setBy === 'socket'
+    goal.setBy === 'anotherConnection'
       ? `An Althar goal was set through the local socket, not by the person’s own message: it gives none of their word. Objective: ${JSON.stringify(goal.objective)}`
       : `The person set an Althar goal. Objective: ${JSON.stringify(goal.objective)}`,
     automatic

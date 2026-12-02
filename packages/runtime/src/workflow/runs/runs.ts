@@ -8,7 +8,7 @@ import type { FieldAnswer } from '@althar/provider-adapters'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
-import { moveAttention } from '../../store/records/attentionRequests'
+import { moveAttention, openAttention } from '../../store/records/attentionRequests'
 import { Background } from '../../kit/background/background'
 import { Busy, type Order } from '../busy/busy'
 import { touchCard } from '../../store/threads/cards'
@@ -85,7 +85,7 @@ import {
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
 import { type Placed, makeRunRecovery } from './recovery'
 import { makeRunShipping } from './runShipping'
-import { moveRun } from '../../store/records/runStates'
+import { moveRun, newRun } from '../../store/records/runStates'
 import { makeRunTools } from './runTools'
 import { Sessions } from '../../sessions/sessions'
 import { type GiveUp, watchStalls } from '../../sessions/stalls/stalls'
@@ -1135,17 +1135,19 @@ export class Runs extends Context.Service<
                 })
               }
               const id = yield* newId(Ids.attentionRequest)
-              yield* sql`INSERT INTO attention_requests ${sql.insert({
-                id,
-                projectId: run.projectId,
-                taskId: run.taskId,
-                nodeAttemptId: attempt?.id ?? null,
-                kind: 'stuck',
-                addresseeActorId: instance.personId,
-                payload: JSON.stringify(info),
-                state: 'open',
-                createdAt: yield* timestamp,
-              })}`
+              yield* openAttention(
+                {
+                  id,
+                  projectId: run.projectId,
+                  taskId: run.taskId,
+                  nodeAttemptId: attempt?.id ?? null,
+                  kind: 'stuck',
+                  addresseeActorId: instance.personId,
+                  payload: JSON.stringify(info),
+                  createdAt: yield* timestamp,
+                },
+                'Runs.stuckAsked',
+              )
               yield* fact({
                 projectId: run.projectId,
                 aggregateType: 'attention_request',
@@ -2739,10 +2741,14 @@ export class Runs extends Context.Service<
         provide(
           keptGoing(
             'Runs.checkouts',
-            // With no task Local here, nothing to look at until one is.
-            Effect.forever(
-              Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
-                waits ? loop.take(checkoutWakes, checkoutsEvery) : loop.take(checkoutWakes),
+            // With no task Local here, nothing to look at until one is. It looks first, then waits: what wakes it meanwhile
+            // is its work already.
+            Effect.andThen(
+              loop.claim(checkoutWakes),
+              Effect.forever(
+                Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
+                  waits ? loop.take(checkoutWakes, checkoutsEvery) : loop.take(checkoutWakes),
+                ),
               ),
             ),
           ),
@@ -2785,17 +2791,20 @@ export class Runs extends Context.Service<
                   actorId: instance.systemId,
                 })
               }
-              yield* sql`INSERT INTO runs ${sql.insert({
-                id: runId,
-                projectId: plan.projectId,
-                taskId: plan.taskId,
-                planId,
-                workflowVersionId: plan.workflowVersionId,
-                policyId: yield* policyOf(plan.projectId),
-                parameters: plan.parameters,
-                state: 'running',
-                createdAt: at,
-              })}`
+              yield* newRun(
+                'running',
+                {
+                  id: runId,
+                  projectId: plan.projectId,
+                  taskId: plan.taskId,
+                  planId,
+                  workflowVersionId: plan.workflowVersionId,
+                  policyId: yield* policyOf(plan.projectId),
+                  parameters: plan.parameters,
+                  createdAt: at,
+                },
+                'Runs.run',
+              )
               yield* sql`INSERT INTO run_attempts ${sql.insert({
                 id: runAttemptId,
                 projectId: plan.projectId,

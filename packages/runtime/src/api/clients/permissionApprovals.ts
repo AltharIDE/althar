@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { isIP } from 'node:net'
 
-import { ApiError, ClientDeviceId, type ClientIdentity, type PermissionApproval } from '@althar/contracts'
+import { ClientDeviceId, type ClientIdentity, type PermissionApproval, codedError } from '@althar/contracts'
 import type { WebAuthnCredential } from '@simplewebauthn/server'
 import { Schema } from 'effect'
 
@@ -31,8 +31,7 @@ const Assertion = Schema.Struct({
   }),
 })
 
-const refused = () =>
-  new ApiError({ reason: 'ApprovalRefused', message: 'This approval could not be verified. Open it again from Althar.' })
+const refused = () => codedError({ _tag: 'ApprovalRefused', why: 'unverified' })
 
 interface Pending {
   readonly identity: ClientIdentity

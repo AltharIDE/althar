@@ -432,7 +432,7 @@ export class UsageData extends Context.Service<
           let cursor = yield* latest
           // Gathered for a moment, so a burst is read once: from the change that woke it, its round.
           const round = Effect.gen(function* () {
-            yield* grown
+            yield* loop.listen(grown)
             yield* loop.round(
               Effect.gen(function* () {
                 yield* loop.sleep(GATHER)
@@ -464,12 +464,11 @@ export class UsageData extends Context.Service<
       )
 
       // An agent signing in is never recorded: SignIns says it.
+      const signedIn = yield* signIns.signedIn
       yield* background.run('UsageData.signedIn', (loop) =>
-        Stream.runForEach(signIns.signedIn, ({ agentId, how }) =>
-          loop.round(
-            Effect.flatMap(Clock.currentTimeMillis, (at) =>
-              PubSub.publish(published, { event: { name: 'agent_signed_in', properties: { agent: agentId, how } }, at }),
-            ),
+        loop.stream(signedIn, ({ agentId, how }) =>
+          Effect.flatMap(Clock.currentTimeMillis, (at) =>
+            PubSub.publish(published, { event: { name: 'agent_signed_in', properties: { agent: agentId, how } }, at }),
           ),
         ),
       )

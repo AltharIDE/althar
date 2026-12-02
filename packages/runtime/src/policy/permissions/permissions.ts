@@ -17,7 +17,7 @@ import { Cause, Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
-import { moveAttention } from '../../store/records/attentionRequests'
+import { moveAttention, openAttention } from '../../store/records/attentionRequests'
 import { AlwaysNotOffered, AttentionClosed, NotFound } from '../../kit/errors/errors'
 import { FollowUps, type CallClosed, type Owed } from '../../store/records/followUps'
 import { currentBranch } from '../../kit/git/git'
@@ -722,30 +722,32 @@ export class Permissions extends Context.Service<
             const attentionId = yield* newId(Ids.attentionRequest)
             yield* sql.withTransaction(
               Effect.gen(function* () {
-                yield* sql`INSERT INTO attention_requests ${sql.insert({
-                  id: attentionId,
-                  projectId: requestContext.projectId,
-                  taskId: requestContext.taskId,
-                  permissionRequestId: requestId,
-                  kind: 'permission',
-                  addresseeActorId: instance.personId,
-                  payload: JSON.stringify({
-                    title: plainTitle(request.title),
-                    kind: request.kind,
-                    command: commandOf(request),
-                    paths: pathsOf(request),
-                    reason: verdict.reason,
-                    held: verdict.held,
-                    // What its card says, where the rules read it as what can't be undone (ADR-097).
-                    irreversible: irreversibleOf(request, ruleContext),
-                    always: alwaysPayload(always),
-                    // What it is counted as (ADR-071), beside the kind of tool call it is.
-                    counted: kind,
-                  }),
-                  actionDigest: digest,
-                  state: 'open',
-                  createdAt: yield* timestamp,
-                })}`
+                yield* openAttention(
+                  {
+                    id: attentionId,
+                    projectId: requestContext.projectId,
+                    taskId: requestContext.taskId,
+                    permissionRequestId: requestId,
+                    kind: 'permission',
+                    addresseeActorId: instance.personId,
+                    payload: JSON.stringify({
+                      title: plainTitle(request.title),
+                      kind: request.kind,
+                      command: commandOf(request),
+                      paths: pathsOf(request),
+                      reason: verdict.reason,
+                      held: verdict.held,
+                      // What its card says, where the rules read it as what can't be undone (ADR-097).
+                      irreversible: irreversibleOf(request, ruleContext),
+                      always: alwaysPayload(always),
+                      // What it is counted as (ADR-071), beside the kind of tool call it is.
+                      counted: kind,
+                    }),
+                    actionDigest: digest,
+                    createdAt: yield* timestamp,
+                  },
+                  'Permissions.decideRequest',
+                )
                 yield* fact({
                   projectId: requestContext.projectId,
                   aggregateType: 'attention_request',

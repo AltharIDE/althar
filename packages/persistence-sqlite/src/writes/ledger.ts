@@ -1,5 +1,5 @@
 import { ActorId, AggregateType, CommandId, Ids, newId, now, ProjectId, RecordEventId, Timestamp } from '@althar/domain'
-import { Context, Effect, Layer, PubSub, Schema, type Scope } from 'effect'
+import { Context, Effect, Layer, Queue, Schema, type Scope } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError, SqlSchema } from 'effect/sql'
 
@@ -72,12 +72,14 @@ export class Ledger extends Context.Service<
     fillHistory(limit: number): Effect.Effect<boolean, SqlError.SqlError>
     /**
      * Listens for the feed to grow, from now until the scope closes: the
-     * effect it gives waits until something is added, or returns at once if
-     * something was since it last returned. It wakes once what was added is
-     * committed (a transaction's as it ends, and not at all where it is rolled
-     * back), so a reader on any connection reads what woke it.
+     * queue it gives holds one wake once something is added, however much
+     * was since it was last taken from. It is offered the wake once what was
+     * added is committed (a transaction's as it ends, and not at all where it
+     * is rolled back), so a reader on any connection reads what woke it; and
+     * in that step, so the wake waits in the queue until it is taken, where
+     * the runtime's registry of background work sees it (`loop.listen`).
      */
-    readonly listen: Effect.Effect<Effect.Effect<void>, never, Scope.Scope>
+    readonly listen: Effect.Effect<Queue.Dequeue<void>, never, Scope.Scope>
   }
 >()('@althar/persistence-sqlite/Ledger') {
   static readonly layer: Layer.Layer<Ledger, never, SqlClient.SqlClient | SecureRandom.SecureRandom> = Layer.effect(
@@ -87,10 +89,17 @@ export class Ledger extends Context.Service<
       const crypto = yield* SecureRandom.SecureRandom
       // Each listener needs only to know something was added since it last looked, and is told once it is committed: as
       // its transaction ends, or at once outside one. A fiber a transaction left going can't add once it ended: the
-      // client refuses its statement there.
-      const grew = yield* PubSub.sliding<void>(1)
-      const publish = Effect.asVoid(PubSub.publish(grew, undefined))
-      const signal = sql.afterCommit(publish)
+      // client refuses its statement there. Each has a queue of its own, offered in the step that tells it, rather than
+      // a PubSub's subscription, which hands the wake straight to a fiber waiting on it, out of sight until it runs.
+      const listening = new Set<Queue.Queue<void>>()
+      // Offered to every listener before any is woken, as one woken may run there and then and listen anew.
+      const signal = sql.afterCommit(
+        Effect.sync(() => {
+          const now = [...listening]
+          for (const one of now) Queue.offerUnsafe(one, undefined)
+          for (const one of now) Queue.flushUnsafe(one)
+        }),
+      )
 
       /*
        * A change on the feed, with its checkpoint made in the same statement:
@@ -165,7 +174,14 @@ export class Ledger extends Context.Service<
         return last !== undefined
       }, sql.withTransaction)
 
-      const listen = Effect.map(PubSub.subscribe(grew), (subscription) => Effect.asVoid(PubSub.take(subscription)))
+      const listen = Effect.acquireRelease(
+        Effect.tap(Queue.sliding<void>(1), (one) => Effect.sync(() => void listening.add(one))),
+        (one) =>
+          Effect.andThen(
+            Effect.sync(() => void listening.delete(one)),
+            Queue.shutdown(one),
+          ),
+      )
 
       return Ledger.of({ record, notify, changesSince, fillHistory, listen })
     }),

@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 
 import {
-  ApiError,
   type AgentStatus,
   type CoordinatorSnapshot,
   type Draft,
@@ -16,6 +15,7 @@ import {
   type ThreadItem,
   type FieldAnswer,
   type WorksIn,
+  refusedAs,
 } from '@althar/contracts'
 
 import { messageOf, type RunRef } from '../../data/client'
@@ -321,7 +321,7 @@ export const useProject = (projectId: string): ProjectModel => {
           // The picked agent must be the one the coordinator starts on. A failed start must leave the note in the composer, not queue it and restore it for a duplicate send.
           if (threadId !== null && coordinator !== null && (coordinator.session === null || !coordinator.session.held) && choice !== null)
             await client.startSession(startOf(threadId, choice)).catch((failure: unknown) => {
-              if (failure instanceof ApiError && failure.reason === 'SessionRunning') return
+              if (refusedAs(failure, 'SessionRunning')) return
               fail(failure)
               throw failure
             })

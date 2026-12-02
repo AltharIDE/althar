@@ -1,5 +1,5 @@
 import type { ProjectId } from '@althar/domain'
-import { Cause, Clock, Duration, Effect, Option, Stream } from 'effect'
+import { Cause, Clock, Duration, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from '../../kit/background/background'
@@ -193,16 +193,14 @@ export const watchStalls = <R>(
       }).pipe(Effect.catchCause((cause) => Effect.logWarning(`Could not act on a stalled turn (${action._tag})`, Cause.pretty(cause))))
 
     const background = yield* Background
-    const events = yield* live.subscribe
+    const events = yield* live.listen
     yield* background.run('Stalls.observe', (loop) =>
-      Stream.runForEach(events, (event) =>
-        loop.round(
-          Effect.gen(function* () {
-            const now = yield* Clock.currentTimeMillis
-            for (const action of watch.observe(event, now)) yield* background.fork('Stalls.act', act(action))
-            yield* heard(event)
-          }),
-        ),
+      loop.stream(events, (event) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis
+          for (const action of watch.observe(event, now)) yield* background.fork('Stalls.act', act(action))
+          yield* heard(event)
+        }),
       ),
     )
     yield* background.every(

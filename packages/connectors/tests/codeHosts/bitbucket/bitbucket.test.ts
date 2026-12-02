@@ -1013,7 +1013,8 @@ describe('Bitbucket Cloud as a code host', () => {
       const said = yield* host.activity(ace, 552, null)
       assert.lengthOf(said.comments, 1)
       assert.lengthOf(said.reviews, 1)
-      assert.isFalse(sent.some((request) => request.url.includes('example.com')))
+      // Neither next page is asked: each is off the API, one on another host, one beside the API's own path.
+      assert.isTrue(sent.every((request) => request.url.startsWith(`${CLOUD}/`)))
     }),
   )
 

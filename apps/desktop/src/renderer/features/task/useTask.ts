@@ -18,9 +18,11 @@ import {
   type GoalControl,
   nextGoal,
   type UndoTurnResult,
+  refusedAs,
+  refusalOf,
 } from '@althar/contracts'
 
-import { messageOf, type StuckAnswer } from '../../data/client'
+import { goalsSetBy, messageOf, type StuckAnswer } from '../../data/client'
 import {
   type MergeStanding,
   type Pressing,
@@ -457,10 +459,9 @@ export const useTask = (threadId: string): TaskModel => {
     },
     pickStarts: true,
     noted: (failure) => {
-      if (failure instanceof ApiError && failure.reason === 'ConnectorFailed' && failure.why === 'unauthorized')
-        setHostSaid(messageOf(failure))
-      if (failure instanceof ApiError && (failure.reason === 'PushRefused' || failure.reason === 'GitFailed'))
-        setGitSaid({ message: messageOf(failure), why: failure.why ?? null, detail: failure.detail ?? null })
+      if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) setHostSaid(messageOf(failure))
+      if (failure instanceof ApiError && (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed')))
+        setGitSaid({ message: messageOf(failure), why: refusalOf(failure)?.why ?? null, detail: failure.detail ?? null })
     },
   })
   const { snapshot, error } = conversation
@@ -688,7 +689,8 @@ export const useTask = (threadId: string): TaskModel => {
           }
         },
         presses.act,
-        { setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, control) }) },
+        // Who set it shows at once as its home will keep it: the person, or another connection from another computer's window.
+        { setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, control, goalsSetBy(client)) }) },
       ),
     sendNow: conversation.sendNow,
     // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (what an undo takes back): it stays, busy, so a refusal lands in it.
@@ -963,8 +965,7 @@ export const useTask = (threadId: string): TaskModel => {
           await client.mergeHere({ taskId: snapshot.task.id, heads: headsOf(snapshot.task.here) })
         } catch (failure) {
           // Conflicting with the default branch is the lead's to settle: the window offers to ask it.
-          if (failure instanceof ApiError && failure.reason === 'CantMerge' && failure.why === 'conflicts')
-            setConflict(failure.detail ?? '')
+          if (failure instanceof ApiError && refusedAs(failure, 'CantMerge', 'conflicts')) setConflict(failure.detail ?? '')
           throw failure
         }
       }, doing.mergeHere),
@@ -1043,7 +1044,7 @@ export const useTask = (threadId: string): TaskModel => {
             await client.push({ taskId: snapshot.task.id, head, ...(url === undefined ? {} : { url }) })
           } catch (failure) {
             // Commits on it the branch doesn't have are the lead's to bring in: the card says so, and offers to ask it, in place of an error.
-            if (failure instanceof ApiError && failure.reason === 'PushRefused' && failure.why === 'behind') {
+            if (refusedAs(failure, 'PushRefused', 'behind')) {
               setRefused(url ?? (snapshot.task.changes.find((one) => one.state === 'open') ?? snapshot.task.changes.at(-1))?.url ?? '')
               return
             }
@@ -1091,7 +1092,7 @@ export const useTask = (threadId: string): TaskModel => {
         const changed: Array<string> = []
         for (const { draftId, revision, title } of drafts)
           await asSeen(draftId, () => client.fileIssueDraft({ draftId, ...seenAt(revision) })).catch((failure: unknown) => {
-            if (!(failure instanceof ApiError && failure.reason === 'DraftChanged')) throw failure
+            if (!refusedAs(failure, 'DraftChanged')) throw failure
             changed.push(title)
           })
         if (changed.length > 0)

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementSync } from 'node:sqlite'
 import { Clock, Effect, Schedule } from 'effect'
 
 import {
@@ -23,6 +23,7 @@ import {
 
 import { fileErrorCode, privateDirectory, writePrivate } from '../../kit/files/privateFiles'
 import { WorkerHomeError } from './errors'
+import { madeIn, moving, workerAttemptLifecycle, type WorkerAttemptState, workerRunLifecycle, type WorkerRunState } from './ledgerStates'
 
 const id = (prefix: string) => `${prefix}_${randomUUID().replaceAll('-', '')}`
 /**
@@ -191,20 +192,46 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       const active = db.prepare(
         `SELECT id, fence, state, lease_until FROM ${table} WHERE worker_id = ? AND state IN ('queued', 'offered', 'claimed')`,
       )
-      const offer = db.prepare(
-        `UPDATE ${table} SET state = 'offered', lease_until = ? WHERE worker_id = ? AND state = 'queued' RETURNING id, fence, state, lease_until`,
-      )
-      const claim = db.prepare(
-        `UPDATE ${table} SET state = 'claimed', lease_until = min(lease_until, ?) WHERE id = ? AND worker_id = ? AND fence = ? AND state = 'offered' AND lease_until > ? AND EXISTS (SELECT 1 FROM worker_enrollment WHERE id = ? AND revoked = 0) RETURNING lease_until`,
-      )
+      const offer = moving(db, workerAttemptLifecycle, table, {
+        from: ['queued'],
+        to: 'offered',
+        set: 'lease_until = ?',
+        where: 'worker_id = ?',
+        returning: 'id, fence, state, lease_until',
+        by: 'next',
+      })
+      const claim = moving(db, workerAttemptLifecycle, table, {
+        from: ['offered'],
+        to: 'claimed',
+        set: 'lease_until = min(lease_until, ?)',
+        where:
+          'id = ? AND worker_id = ? AND fence = ? AND lease_until > ? AND EXISTS (SELECT 1 FROM worker_enrollment WHERE id = ? AND revoked = 0)',
+        returning: 'lease_until',
+        by: 'claim',
+      })
       const renew = db.prepare(
         `UPDATE ${table} SET lease_until = ? WHERE id = ? AND worker_id = ? AND fence = ? AND state = 'claimed' AND lease_until > ? ${table === 'project_attempt' ? 'AND cancel_requested = 0' : ''} AND EXISTS (SELECT 1 FROM worker_enrollment WHERE id = ? AND revoked = 0) RETURNING lease_until`,
       )
-      const complete = db.prepare(
-        `UPDATE ${table} SET state = ?, output = ? WHERE id = ? AND worker_id = ? AND fence = ? AND (state = 'claimed' OR (state = 'offered' AND ? = 'unknown')) AND EXISTS (SELECT 1 FROM worker_enrollment WHERE id = ? AND revoked = 0)`,
+      // How it ended, as its worker says: from its claim, or, said unknown, as it was offered.
+      const complete = new Map(
+        (['succeeded', 'failed', 'cancelled', 'unknown'] as const).map((to) => [
+          to,
+          moving(db, workerAttemptLifecycle, table, {
+            from: to === 'unknown' ? ['claimed', 'offered'] : ['claimed'],
+            to,
+            set: 'output = ?',
+            where: 'id = ? AND worker_id = ? AND fence = ? AND EXISTS (SELECT 1 FROM worker_enrollment WHERE id = ? AND revoked = 0)',
+            by: 'complete',
+          }),
+        ]),
       )
       const result = db.prepare(`SELECT id, worker_id, state, output FROM ${table} WHERE id = ?`)
-      const revoke = db.prepare(`UPDATE ${table} SET state = 'unknown' WHERE worker_id = ? AND state IN ('queued', 'offered', 'claimed')`)
+      const revoke = moving(db, workerAttemptLifecycle, table, {
+        from: ['queued', 'offered', 'claimed'],
+        to: 'unknown',
+        where: 'worker_id = ?',
+        by: 'revoke',
+      })
       return { active, offer, claim, renew, complete, result, revoke, appendLog, readLog }
     }
     const diagnostic = attempts('diagnostic', 'diagnostic_log')
@@ -238,13 +265,23 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
         AND NOT EXISTS (SELECT 1 FROM project_attempt WHERE worker_id = worker_enrollment.id AND state IN ('queued', 'offered', 'claimed'))
         AND NOT EXISTS (SELECT 1 FROM agent_worker_run WHERE worker_id = worker_enrollment.id AND state = 'active')
     `
+    const queued = madeIn(workerAttemptLifecycle, 'queued', 'enqueue')
     const enqueueDiagnostic = db.prepare(`
-      INSERT INTO diagnostic (worker_id, id, fence, state) SELECT id, ?, ?, 'queued' FROM (${availableWorker}) RETURNING id
+      INSERT INTO diagnostic (worker_id, id, fence, state) SELECT id, ?, ?, ${queued} FROM (${availableWorker}) RETURNING id
     `)
     const enqueueProject = db.prepare(`
       INSERT INTO project_attempt (worker_id, id, fence, project_id, command_name, state)
-      SELECT id, ?, ?, ?, ?, 'queued' FROM (${availableWorker}) RETURNING id
+      SELECT id, ?, ?, ?, ?, ${queued} FROM (${availableWorker}) RETURNING id
     `)
+    // A person's cancel: one not claimed yet is cancelled at once; one claimed, its worker is asked to stop it.
+    const cancelUnclaimed = moving(db, workerAttemptLifecycle, 'project_attempt', {
+      from: ['queued', 'offered'],
+      to: 'cancelled',
+      where: 'id = ?',
+      by: 'cancel',
+    })
+    const askCancel = db.prepare("UPDATE project_attempt SET cancel_requested = 1 WHERE id = ? AND state = 'claimed'")
+    const cancelled = db.prepare('SELECT state, cancel_requested FROM project_attempt WHERE id = ?')
     const journal = db.prepare(`
       INSERT INTO agent_worker_journal (worker_id, journal_id)
       SELECT id, ? FROM worker_enrollment WHERE id = ? AND revoked = 0
@@ -264,16 +301,24 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
     `
     const beginAgent = db.prepare(`
       INSERT INTO agent_worker_run (id, worker_id, project_id, provider_id, workspace_id, state)
-      SELECT ?, candidate.id, ?, ?, ?, 'active' FROM (${agentWorker}) candidate
+      SELECT ?, candidate.id, ?, ?, ?, ${madeIn(workerRunLifecycle, 'active', 'begin')} FROM (${agentWorker}) candidate
       WHERE EXISTS (SELECT 1 FROM agent_worker_journal WHERE worker_id = candidate.id)
         AND EXISTS (SELECT 1 FROM agent_worker_project WHERE worker_id = candidate.id AND project_id = ?)
         AND NOT EXISTS (SELECT 1 FROM agent_worker_run WHERE workspace_id = ? AND state = 'active')
       RETURNING id
     `)
-    const finishAgent = db.prepare(`
-      UPDATE agent_worker_run SET state = ?, exit_code = ?
-      WHERE id = ? AND worker_id = ? AND state = 'active'
-    `)
+    const finishAgent = new Map(
+      (['exited', 'stopped', 'start_failed'] as const).map((to) => [
+        to,
+        moving(db, workerRunLifecycle, 'agent_worker_run', {
+          from: ['active'],
+          to,
+          set: 'exit_code = ?',
+          where: 'id = ? AND worker_id = ?',
+          by: 'finish',
+        }),
+      ]),
+    )
     const keepFolder = db.prepare(`
       INSERT INTO agent_worker_folder (run_id, record) SELECT id, ? FROM agent_worker_run WHERE id = ? AND state = 'active'
       ON CONFLICT(run_id) DO UPDATE SET record = excluded.record
@@ -303,7 +348,7 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       begin: (workerId, { runId, projectId, providerId, workspaceId }) =>
         written(beginAgent, runId, projectId, providerId, workspaceId, workerId, projectId, workspaceId) !== undefined,
       finish: (workerId, result) => {
-        const state =
+        const state: WorkerRunState | undefined =
           result.outcome === AgentRunOutcome.EXITED
             ? 'exited'
             : result.outcome === AgentRunOutcome.STOPPED
@@ -311,11 +356,12 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
               : result.outcome === AgentRunOutcome.START_FAILED
                 ? 'start_failed'
                 : undefined
-        if (state === undefined) return false
+        const finish = state === undefined ? undefined : finishAgent.get(state)
+        if (finish === undefined) return false
         // Both or neither: a busy ledger leaves the run as it was, for its frame to be taken again.
         db.exec('BEGIN IMMEDIATE')
         try {
-          const finished = finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes === 1
+          const finished = finish.run(result.exitCode ?? null, result.runId, workerId).changes === 1
           // One its worker stopped keeping is kept, to say the home's copy is behind until its task opens there again.
           if (finished) endFolder.run(result.runId)
           db.exec('COMMIT')
@@ -498,15 +544,18 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
         return attemptId
       },
       cancel(attemptId: string) {
-        const row = written(
-          db.prepare(`
-          UPDATE project_attempt
-          SET state = CASE WHEN state IN ('queued', 'offered') THEN 'cancelled' ELSE state END,
-              cancel_requested = CASE WHEN state = 'claimed' THEN 1 ELSE cancel_requested END
-          WHERE id = ? RETURNING state, cancel_requested
-        `),
-          attemptId,
-        )
+        // Both or neither, and read as they leave it.
+        db.exec('BEGIN IMMEDIATE')
+        let row: Record<string, SQLOutputValue> | undefined
+        try {
+          cancelUnclaimed.run(attemptId)
+          askCancel.run(attemptId)
+          row = cancelled.get(attemptId)
+          db.exec('COMMIT')
+        } catch (error) {
+          db.exec('ROLLBACK')
+          throw error
+        }
         if (row === undefined || typeof row.state !== 'string') throw invalid('No project run has that attempt identity')
         return { attemptId, state: row.state, cancellationRequested: row.cancel_requested === 1 }
       },
@@ -582,7 +631,7 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
         return { attemptId, state: row.state, offset, nextOffset: bytes.length, bytesBase64: bytes.subarray(offset).toString('base64') }
       },
       complete(workerId: string, result: DiagnosticResult) {
-        const state =
+        const state: WorkerAttemptState =
           result.outcome === DiagnosticOutcome.CANCELLED
             ? 'cancelled'
             : result.outcome === DiagnosticOutcome.UNKNOWN
@@ -591,10 +640,8 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
                 ? 'succeeded'
                 : 'failed'
         if (state === 'cancelled' && !cancellable.get(workerId, result.attemptId, result.fence)) return false
-        return (
-          forAttempt(result.attemptId).complete.run(state, result.output, result.attemptId, workerId, result.fence, state, workerId)
-            .changes === 1
-        )
+        const complete = forAttempt(result.attemptId).complete.get(state)
+        return complete?.run(result.output, result.attemptId, workerId, result.fence, workerId).changes === 1
       },
     }
   } catch (error) {

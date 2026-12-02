@@ -5,6 +5,8 @@ import { SqlClient } from 'effect/sql'
 import type { Draft } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 
+import { Ledger } from '@althar/persistence-sqlite'
+
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
 import { Live } from '../../../src/store/instance/live'
@@ -13,7 +15,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import * as Runtime from '../../../src/runtime'
 import { addItem } from '../../../src/store/threads/threads'
-import { callTool, repository, runtime, turnsFor, until } from '../../support/support'
+import { callTool, late, repository, runtime, settle, turnsFor, until } from '../../support/support'
 
 /** The coordinator's thread of a project opened on `path`, its tools' access, and the drafts the window is told of. */
 const opened = (path: string) =>
@@ -262,6 +264,61 @@ describe('a task drafted whose plan never came', () => {
       yield* live.publish({ _tag: 'TurnEnded', threadId, turnId: 'turn', state: 'completed' })
       const [card] = yield* until(cardsOn(threadId), (cards) => cards.some((one) => one.slug === 'explore-approvals'))
       assert.deepInclude(card, { discarded: true, plan: null })
+    }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+})
+
+/** The drafts the window is told of on the thread now, as one that starts watching is. */
+const draftsOn = (threadId: string) =>
+  Effect.map(
+    Effect.flatMap(Live, (live) => live.drafting),
+    (events) => events.flatMap((event) => (event._tag === 'Drafting' && event.threadId === threadId ? event.drafts : [])),
+  )
+
+/**
+ * What the coordinator follows as it drafts is its loops' work from the moment it is heard, Live's events and the record
+ * growing alike, so a test that settles reads it done, however late the round it starts begins (`late`).
+ */
+describe('what the coordinator follows as it drafts, settled for', () => {
+  it.live('waits for a draft whose call began to be told', () =>
+    Effect.gen(function* () {
+      const { threadId, live } = yield* opened(repository())
+      yield* settle()
+      yield* late()
+      yield* live.publish({
+        _tag: 'Agent',
+        threadId,
+        event: { _tag: 'ToolCall', toolCallId: 'd1', title: 'Draft task', kind: 'other', status: 'pending', althar: 'draft_task' },
+      })
+      yield* settle()
+      assert.deepStrictEqual(
+        (yield* draftsOn(threadId)).map((draft) => draft.key),
+        ['d1'],
+      )
+    }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+
+  it.live('waits for a draft whose task was discarded elsewhere to say so, as the record grows', () =>
+    Effect.gen(function* () {
+      const { threadId, coordinator } = yield* opened(repository())
+      yield* callTool(coordinator, 'draft_task', { title: 'Explore roles', description: 'Who may do what. [lead:finish]' })
+      yield* settle()
+      yield* late()
+      // Discarded from the board, past the coordinator: only the record growing tells it.
+      const sql = yield* SqlClient.SqlClient
+      const [task] = yield* sql<{ id: string; projectId: ProjectId; revision: number }>`
+        UPDATE tasks SET state = 'abandoned', revision = revision + 1 WHERE slug = 'explore-roles' RETURNING id, project_id, revision`
+      yield* (yield* Ledger).notify({
+        projectId: task!.projectId,
+        aggregateType: 'task',
+        aggregateId: task!.id,
+        aggregateRevision: task!.revision,
+      })
+      yield* settle()
+      assert.deepStrictEqual(
+        (yield* draftsOn(threadId)).map((draft) => [draft.slug, draft.discarded]),
+        [['explore-roles', true]],
+      )
     }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
   )
 })

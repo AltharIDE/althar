@@ -57,6 +57,9 @@ describe('normalize', () => {
       name: 'shot.png',
     })
     assert.isUndefined(handedOf({ type: 'image', data: '', mimeType: 'image/png' }))
+    // A long run of what starts a query, with a line break after it, is cut at once: a pattern tried again from each took seconds.
+    const odd = `https://example.com/a/b.png#${'?'.repeat(50_000)}\n`
+    assert.deepStrictEqual(handedOf({ type: 'image', data: '', mimeType: '', uri: odd }), { _tag: 'Link', uri: odd, name: 'b.png' })
     assert.deepStrictEqual(
       handedOf({
         type: 'resource_link',

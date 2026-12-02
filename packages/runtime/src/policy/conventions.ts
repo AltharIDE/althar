@@ -268,7 +268,8 @@ export const placeSummary = (template: string, summary: string): string | null =
   let comment = false
   while (after < lines.length) {
     const line = lines[after] ?? ''
-    if (comment || /^\s*<!--/.test(line)) comment = !/-->\s*$/.test(line)
+    // A comment ends at `-->`, or at `--!>` as HTML ends one too.
+    if (comment || /^\s*<!--/.test(line)) comment = !/--!?>\s*$/.test(line)
     else if (line.trim() !== '') break
     after += 1
   }

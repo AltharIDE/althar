@@ -5,7 +5,19 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vite-plus/test'
 
-import { covered, gated, graph, names, plan, type Plan, queueEntries, queuePlan, type Repository, repository } from '../../src/ci/select'
+import {
+  batches,
+  covered,
+  gated,
+  graph,
+  names,
+  plan,
+  type Plan,
+  queueEntries,
+  queuePlan,
+  type Repository,
+  repository,
+} from '../../src/ci/select'
 
 const json = (value: unknown) => JSON.stringify(value)
 
@@ -403,6 +415,35 @@ describe('the selection', () => {
     expect(plan(['apps/desktop/e2e/home.spec.ts'], REPO, 'desktop')).toMatchObject({ e2e: false, windowsE2e: false })
     expect(plan(['apps/desktop/e2e/support.ts'], REPO, 'desktop')).toMatchObject({ e2e: true, windowsE2e: true })
     expect(plan(['apps/desktop/e2e/smoke.spec.ts'], REPO, 'desktop')).toMatchObject({ e2e: false, windowsE2e: true })
+  })
+})
+
+describe('the tests a part is given', () => {
+  const all = ['tests/api/one.test.ts', 'tests/api/two.test.ts', 'tests/kit/three.test.ts', 'tests/kit/four.test.ts']
+
+  it('names a folder once where all its tests are chosen, and the rest by file', () => {
+    expect(batches(['tests/api/one.test.ts', 'tests/api/two.test.ts', 'tests/kit/three.test.ts'], all)).toEqual([
+      ['tests/api/', 'tests/kit/three.test.ts'],
+    ])
+  })
+
+  it('names no folder whose name a test not chosen holds, elsewhere in its path', () => {
+    const nested = ['tests/api/one.test.ts', 'tests/kit/tests/api/two.test.ts']
+    expect(batches(['tests/api/one.test.ts'], nested)).toEqual([['tests/api/one.test.ts']])
+  })
+
+  it('puts what is too long for one command on more, each within the limit and all named once', () => {
+    const many = Array.from({ length: 400 }, (_, index) => `tests/area${index % 40}/test${index}.test.ts`)
+    // A third of each folder's tests: no folder is named for them all.
+    const chosen = many.filter((_, index) => index % 3 === 0)
+    const given = batches(chosen, many, 1_000)
+    expect(given.length).toBeGreaterThan(1)
+    for (const batch of given) expect(batch.join(' ').length).toBeLessThanOrEqual(1_000)
+    expect(given.flat().toSorted()).toEqual(chosen.toSorted())
+  })
+
+  it('gives no command where no test is chosen', () => {
+    expect(batches([], all)).toEqual([])
   })
 })
 

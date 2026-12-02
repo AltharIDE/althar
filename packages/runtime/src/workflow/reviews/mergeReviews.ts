@@ -22,6 +22,7 @@ import { fact, timestamp } from '../../store/records/records'
 import { MERGE_REVIEW, mergeCopyOf } from '../../workspace/worktrees/reviewCopy'
 import { Sessions } from '../../sessions/sessions'
 import { addItem } from '../../store/threads/threads'
+import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { toolRefusalOf } from '../../store/tools/toolRefusal'
 import { DESCRIPTION_SHAPE } from '../../connections/codeHosts/pullRequestWords'
@@ -117,7 +118,16 @@ export interface AfterMergeChoice {
 }
 
 /** Why a press on a review after a merge did nothing, in words for the window. */
-export class MergeReviewRefused extends Schema.TaggedError<MergeReviewRefused>()('MergeReviewRefused', { message: Schema.String }) {}
+export class MergeReviewRefused extends Schema.TaggedError<MergeReviewRefused>()('MergeReviewRefused', {
+  code: carried<'MergeReviewRefused'>(),
+  message: Schema.String,
+}) {
+  /** Refused by why, in its words. */
+  static readonly of = (why: Exclude<Carried<'MergeReviewRefused'>['why'], 'unknown'>) => {
+    const code: Carried<'MergeReviewRefused'> = { _tag: 'MergeReviewRefused', why }
+    return new MergeReviewRefused({ code, message: saidOf(code) })
+  }
+}
 
 const NO_REVIEW_OWED = 'external_link.merge_review_not_owed'
 
@@ -802,7 +812,7 @@ export class MergeReviews extends Context.Service<
         Effect.gen(function* () {
           const found = (yield* rowsOf(taskId)).filter((row) => row.state === 'found' && (url === undefined || row.url === url))
           const row = found.at(-1)
-          if (row === undefined) return yield* new MergeReviewRefused({ message: 'No review after a merge waits on you here.' })
+          if (row === undefined) return yield* MergeReviewRefused.of('none_waiting')
           return row
         })
 
@@ -811,7 +821,7 @@ export class MergeReviews extends Context.Service<
           const row = yield* waitingOf(taskId, url)
           const findings = Option.getOrElse(decodeFindings(row.findings), (): ReadonlyArray<Found> => [])
           const threadId = yield* taskThreadOf(taskId)
-          if (threadId === undefined) return yield* new MergeReviewRefused({ message: 'The task has no lead to fix it.' })
+          if (threadId === undefined) return yield* MergeReviewRefused.of('no_lead')
           yield* setState(row.url, { state: 'fixing' })
           const body = fixBrief(wordsOf(row), listed(findings))
           yield* sessions.send({
@@ -898,12 +908,9 @@ export class MergeReviews extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [task] = yield* sql<{ projectId: ProjectId; revision: number }>`
             SELECT project_id AS projectId, revision FROM tasks WHERE id = ${taskId}`
-          if (task === undefined) return yield* new MergeReviewRefused({ message: 'That task isn’t here any more.' })
+          if (task === undefined) return yield* MergeReviewRefused.of('task_gone')
           const configured = yield* reviewerOf(taskId)
-          if (review === 'review' && configured === undefined)
-            return yield* new MergeReviewRefused({
-              message: 'Its plan names no reviewer, so there is nobody to review it after it merges.',
-            })
+          if (review === 'review' && configured === undefined) return yield* MergeReviewRefused.of('no_reviewer')
           const links = yield* sql<{ url: string; snapshot: string }>`
             SELECT url, snapshot FROM external_links WHERE task_id = ${taskId} AND kind = 'change' ORDER BY created_at, rowid`
           // As Changes.latestOf does: each repository's open pull request, else its newest. Earlier merges keep their saved
@@ -918,20 +925,15 @@ export class MergeReviews extends Context.Service<
           // The task's choice is shared by its repositories. Debt saved before a merge still reads it when that merge lands:
           // changing it for a sibling now would also change that debt. Once the merged head is saved, its choice is independent.
           if (reviews.some((row) => row.head === null && (row.state === 'owed' || row.state === 'running')))
-            return yield* new MergeReviewRefused({
-              message: 'A pull request is waiting to merge with its review already saved. Change this choice after that merge finishes.',
-            })
+            return yield* MergeReviewRefused.of('saved_waiting')
           const saved = new Set(reviews.map((row) => row.url))
           const mutable = [...current.values()].some((link) => link.state !== 'merged' && !saved.has(link.url))
-          if (current.size === 0 ? saved.size > 0 : !mutable)
-            return yield* new MergeReviewRefused({ message: 'It merged already: what its review after the merge does was settled then.' })
+          if (current.size === 0 ? saved.size > 0 : !mutable) return yield* MergeReviewRefused.of('merged')
           // Older launches may have heard a merge without recording its no-debt decision. Reconcile those links under the
           // old plan and policy before a future choice changes either; genuine missing debt is repaired as before.
           yield* reconcileMerged(taskId)
           if ((yield* rowsOf(taskId)).some((row) => row.head === null && (row.state === 'owed' || row.state === 'running')))
-            return yield* new MergeReviewRefused({
-              message: 'A pull request is waiting to merge with its review already saved. Change this choice after that merge finishes.',
-            })
+            return yield* MergeReviewRefused.of('saved_waiting')
           if (prepare !== undefined) yield* prepare
           const was = yield* afterMergeNow(taskId)
           if (was.task !== review)
@@ -1020,10 +1022,7 @@ export class MergeReviews extends Context.Service<
               Effect.gen(function* () {
                 yield* reconcileMerged(taskId)
                 if ((yield* rowsOf(taskId)).some((row) => row.head === null && (row.state === 'owed' || row.state === 'running')))
-                  return yield* new MergeReviewRefused({
-                    message:
-                      'A pull request is waiting to merge with its review already saved. Change this choice after that merge finishes.',
-                  })
+                  return yield* MergeReviewRefused.of('saved_waiting')
                 return yield* change
               }),
             ),

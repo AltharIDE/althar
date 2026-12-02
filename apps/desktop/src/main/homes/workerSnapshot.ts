@@ -1,4 +1,4 @@
-import { ApiError, WorkerSnapshotApi, WorkerSnapshotRequest, clientProtocol, emitterPort, untraced } from '@althar/contracts'
+import { WorkerSnapshotApi, WorkerSnapshotRequest, clientProtocol, emitterPort, untraced, refusedAs } from '@althar/contracts'
 import { installWorkerSnapshot } from '@althar/transport-node'
 import { dialog, shell, type BrowserWindow, type MessagePortMain } from 'electron'
 import { Cause, Effect, Layer, Option, Schema } from 'effect'
@@ -41,8 +41,7 @@ export const saveWorkerSnapshot = (connect: (window: BrowserWindow, signal: Abor
             if (fresh._tag === 'Success') snapshot = fresh.value
             else {
               const failed = Cause.findErrorOption(fresh.cause)
-              if (Option.isNone(failed) || !(failed.value instanceof ApiError) || failed.value.reason !== 'WorkerUnavailable')
-                return yield* Effect.failCause(fresh.cause)
+              if (Option.isNone(failed) || !refusedAs(failed.value, 'WorkspaceSnapshotRefused')) return yield* Effect.failCause(fresh.cause)
               const answer = yield* Effect.tryPromise(() =>
                 dialog.showMessageBox(window, {
                   type: 'question',

@@ -59,7 +59,7 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
       Merge: ({ commandId, taskId, head, url, how, bypassQueue }) =>
         api(
           bypassQueue === true && how !== undefined
-            ? Effect.fail(new ChangeRefused({ message: 'Ship the waiting commits before merging without the queue.' }))
+            ? Effect.fail(ChangeRefused.of({ _tag: 'ChangeRefused', why: 'queue_held' }))
             : how === undefined
               ? pullRequests.merge(taskId, head, url, bypassQueue)
               : Effect.flatMap(envelope('task.merge', { taskId, how }, commandId), (said) =>
@@ -72,10 +72,10 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
         api(
           Effect.gen(function* () {
             const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
-            if (task === undefined) return yield* new ChangeRefused({ message: 'That task is gone.' })
+            if (task === undefined) return yield* ChangeRefused.of({ _tag: 'ChangeRefused', why: 'task_gone' })
             yield* mergeLine
               .press({ projectId: task.projectId, taskId, url, head, pressId: press })
-              .pipe(Effect.mapError((refusal) => new ChangeRefused({ message: refusal.message })))
+              .pipe(Effect.mapError((refusal) => ChangeRefused.of({ _tag: 'ChangeRefused', why: 'merge_line' }, refusal.message)))
           }),
         ),
       LeaveMergeLine: ({ taskId, url, press }) =>
@@ -85,7 +85,7 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
             if (task === undefined) return
             yield* mergeLine
               .unpress({ projectId: task.projectId, taskId, url, pressId: press })
-              .pipe(Effect.mapError((refusal) => new ChangeRefused({ message: refusal.message })))
+              .pipe(Effect.mapError((refusal) => ChangeRefused.of({ _tag: 'ChangeRefused', why: 'merge_line' }, refusal.message)))
           }),
         ),
       MergeHere: ({ taskId, heads }) => api(Effect.asVoid(pullRequests.mergeHere(taskId, heads))),

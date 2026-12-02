@@ -221,6 +221,18 @@ describe('ADF, read as Markdown', () => {
     )
   })
 
+  it('a `|` in a cell escaped where it isn’t already, so the cell reads as its text would outside one', () => {
+    const row = (...texts: ReadonlyArray<string>) => ({
+      type: 'tableRow',
+      content: texts.map((each) => ({ type: 'tableCell', content: [paragraph(text(each))] })),
+    })
+    // Markdown reads `\\|` as a backslash and the cell's end: the run of backslashes before a `|` has to be odd.
+    assert.strictEqual(
+      markdownOfAdf(doc({ type: 'table', content: [row('a|b', 'a\\|b', 'a\\\\|b', '|\\'), row('||', '\\\\\\|', '', 'b')] })),
+      lines('| a\\|b | a\\|b | a\\\\\\|b | \\|\\ |', '| --- | --- | --- | --- |', '| \\|\\| | \\\\\\| |  | b |'),
+    )
+  })
+
   it('a real comment, and a real quote', () => {
     // From HHH-12893 and HHH-9270.
     assert.strictEqual(
@@ -739,6 +751,11 @@ describe('Markdown, written as wiki markup for Data Center', () => {
     assert.strictEqual(
       wikiOf('a {b} [c] *d* \\f a|b ~~e~~ [a|b](https://x.dev) [`c`](https://c.dev)'),
       'a \\{b\\} \\[c\\] _d_ \\\\f a|b -e- [a\\|b|https://x.dev] [{{c}}|https://c.dev]',
+    )
+    // A `|` anywhere in a label, its backslashes too.
+    assert.strictEqual(
+      wikiOf('[**a|b**](https://x.dev) [`a|b`](https://y.dev) [a\\\\|b](https://z.dev)'),
+      '[*a\\|b*|https://x.dev] [{{a\\|b}}|https://y.dev] [a\\\\\\|b|https://z.dev]',
     )
   })
 

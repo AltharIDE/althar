@@ -447,7 +447,7 @@ export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiErr
       yield* (yield* Background).run('relayedDoor.renewal', (loop) =>
         Effect.forever(
           Effect.gen(function* () {
-            yield* Effect.raceFirst(loop.sleep(RENEWAL_LOOK), Queue.take(asked))
+            yield* loop.take(asked, RENEWAL_LOOK)
             yield* loop.round(
               Effect.gen(function* () {
                 const read = yield* renewal

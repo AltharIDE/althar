@@ -54,6 +54,15 @@ describe('the person’s own MCP servers', () => {
     ).toEqual(['github', 'sentry'])
     expect(openCodeServers('not json')).toEqual([])
     expect(openCodeServers('{"mcp": null}')).toEqual([])
+    // A quote escaped in a string, and a comment that never closes, which leaves the text no JSON.
+    expect(openCodeServers('{"mcp": {"a \\" // b": {}}} // end')).toEqual(['a " // b'])
+    expect(openCodeServers('{"mcp": {"a": {}}} /* end')).toEqual([])
+  })
+
+  it('reads OpenCode’s config at once, however many quotes or comments never close', () => {
+    // A pattern tried again from each went over the rest of the text each time: seconds for these.
+    expect(openCodeServers(`{"mcp": {"a": {}}}"${'\\"'.repeat(25_000)}`)).toEqual([])
+    expect(openCodeServers(`{"mcp": {"a": {}}}${'/*a'.repeat(17_000)}`)).toEqual([])
   })
 
   it('are switched off for Codex, from its home and the repository down to the session’s folder, each still reachable', () => {

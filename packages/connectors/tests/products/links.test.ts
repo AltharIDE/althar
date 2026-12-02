@@ -172,6 +172,16 @@ describe('links in text', () => {
     expect(
       linksIn('See https://linear.app/m/issue/MER-1/x, and (https://github.com/m/a/pull/2). Again: https://linear.app/m/issue/MER-1/x'),
     ).toEqual(['https://linear.app/m/issue/MER-1/x', 'https://github.com/m/a/pull/2'])
+    expect(linksIn('Done: https://github.com/m/a/pull/2?!].')).toEqual(['https://github.com/m/a/pull/2'])
+  })
+
+  it('reads a link with a long run of punctuation in it at once', () => {
+    // A pattern for the punctuation at the end went over the run again from each mark: seconds for this one.
+    const dots = '.'.repeat(50_000)
+    expect(linksIn(`https://example.test/${dots}x and https://example.test/a${dots}`)).toEqual([
+      `https://example.test/${dots}x`,
+      'https://example.test/a',
+    ])
   })
 })
 
