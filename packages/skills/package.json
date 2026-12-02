@@ -16,7 +16,7 @@
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
-    "effect": "4.0.7",
+    "effect": "4.1.7",
     "js-yaml": "4.3.2"
   },
   "devDependencies": {

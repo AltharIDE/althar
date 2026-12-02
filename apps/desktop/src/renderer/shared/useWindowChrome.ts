@@ -1,4 +1,4 @@
-import type { TitleBarWindow, WindowControls } from '@althar/ui'
+import type { TitleBarWindow, WindowControls } from '@althar/ui/chrome'
 import { useEffect, useState } from 'react'
 
 import type { DesktopChrome } from '../../main/desktop'

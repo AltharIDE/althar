@@ -4,7 +4,8 @@ import { join } from 'node:path'
 
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { cleanUp, connect, type PermissionRequest, type TokenUsage } from '@althar/provider-adapters'
-import { Cause, Clock, Context, type Crypto, Effect, Exit, Layer, Option, Schema, Semaphore, Stream } from 'effect'
+import { Cause, Clock, Context, Effect, Exit, Layer, Option, Schema, Semaphore, Stream } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from './Accounts'
@@ -13,7 +14,7 @@ import { suggestedCoordinator } from './coordinatorChoice'
 import { Instance } from './Instance'
 import { Limits } from './Limits'
 import { change, timestamp } from './records'
-import { type ProjectRuleSet, type RuleContext, sayRules } from './rules'
+import { type ProjectRuleSet, type RuleContext, sayRules } from './ruleContext'
 import { SignIns } from './SignIns'
 
 const Answer = Schema.Struct({ decision: Schema.Literals(['allow', 'deny', 'ask']), reason: Schema.String })
@@ -41,7 +42,7 @@ export interface JudgeInput {
   readonly workspace: RuleContext
 }
 
-type Store = SqlClient.SqlClient | Crypto.Crypto | Instance | Agents | Accounts | Limits | SignIns | RuntimeConfig
+type Store = SqlClient.SqlClient | SecureRandom.SecureRandom | Instance | Agents | Accounts | Limits | SignIns | RuntimeConfig
 
 /**
  * Removes the folder a judge ran in, as best it can (`cleanUp`): the judgment stands, where a folder Windows still holds

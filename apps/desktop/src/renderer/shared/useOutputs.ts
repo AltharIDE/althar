@@ -47,7 +47,7 @@ export const useOutputs = (threadId: string | null, items: ReadonlyArray<ThreadI
     for (const itemId of running.split(' ')) {
       clock.current.now += 1
       const began = clock.current.now
-      client.readOutput(threadId, itemId).then(
+      client.readOutput({ threadId, itemId }).then(
         (read) => {
           if ((clock.current.heard.get(itemId) ?? 0) > began) return
           outputs.change((current) => withOutput(current, { itemId, ...read }))

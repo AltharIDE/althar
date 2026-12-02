@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { ConnectorFailed } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
-import { BUILT, BUILT_FIXED, BUILT_SETTLED, DESCRIBED } from '@althar/provider-adapters/testing'
+import { BUILT, BUILT_FIXED, BUILT_SETTLED, DESCRIBED, played, script } from '@althar/provider-adapters/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect } from 'effect'
@@ -24,6 +24,7 @@ import * as Runtime from '../src/Runtime'
 import { HOST, hosted, items, notices, pushLog, until } from './support'
 
 import { refused, runtimeWith, connect, ask, cards, tipOf, git, arrivals, withoutReview } from './changesSupport'
+import { identify } from '@althar/testing'
 
 /*
  * A task that ends in a pull request (docs/plans/integrations.md): when its
@@ -40,11 +41,11 @@ describe('a task that ends in a pull request', () => {
     const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
     github.addRepository(['meridian', 'api'])
     // The fake lead commits as the person, as agents do: Althar credits only the person's own commits.
-    git(working, 'config', 'user.name', 'Fake')
-    git(working, 'config', 'user.email', 'fake@althar.test')
+    identify(working, 'Fake', 'fake@althar.test')
+    const agent = script()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [lead:answer] [review:pass]')
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [review:pass]')
 
       // The plan ends with a draft pull request, since the repository's host is connected.
       const [planned] = yield* until(cards(projectId), (all) => all[0]?.plan !== null && all.length === 1)
@@ -81,6 +82,7 @@ describe('a task that ends in a pull request', () => {
       // Someone comments on a line: it arrives once, and the lead answers it there. A bot's comment doesn't arrive.
       github.commentAs(1, 'ci-bot', 'Coverage went down.', { bot: true })
       const asked = github.commentAs(1, 'dana', 'Is Retry-After in seconds or a date?', { path: 'src/limit.ts', line: 14 })
+      agent.lead.push([{ call: 'reply_on_pull_request', input: { body: 'Seconds, the same as charges.', thread_id: asked.threadId } }])
       const [heard] = yield* until(arrivals(threadId), (all) => all.length === 1)
       assert.deepInclude(heard, { kind: 'comment', from: 'dana', where: 'PR #1', path: 'src/limit.ts', line: 14 })
       yield* until(
@@ -91,9 +93,15 @@ describe('a task that ends in a pull request', () => {
       // It goes up under the person's account, so it says it came from Althar, and which agent wrote it.
       assert.strictEqual(reply?.body, 'Seconds, the same as charges.\n\n<sub>From Althar, by Fake claude-code.</sub>')
       assert.strictEqual(reply?.threadId, asked.threadId)
+      // The lead was told which thread it was said in, in the turn it answered.
+      const [answered] = agent.given
+      assert.include(answered?.prompt, 'Is Retry-After in seconds or a date?')
+      assert.include(answered?.prompt, `(thread ${asked.threadId})`)
 
-      // The person comments from that same account: Althar knows its own replies by their receipts, so this one reaches the lead.
+      // The person comments from that same account: Althar knows its own replies by their receipts, so this one reaches the lead,
+      // which answers it in the pull request's conversation.
       const sql = yield* SqlClient.SqlClient
+      agent.lead.push([{ call: 'reply_on_pull_request', input: { body: 'Seconds, the same as charges.' } }])
       github.commentAs(1, 'you', 'Make it seconds everywhere.')
       yield* until(
         Effect.sync(() => github.commentsOn(1).filter((comment) => comment.author.login === 'you')),
@@ -161,15 +169,15 @@ describe('a task that ends in a pull request', () => {
       assert.isTrue(after.some((arrival) => arrival.kind === 'merged'))
       const [link] = yield* sql<{ listening: number }>`SELECT listening FROM external_links WHERE kind = 'change'`
       assert.strictEqual(link?.listening, 0)
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      played(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('opens its draft after the check with a second fix no review read, and says so in the description and not in the seal', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
     github.addRepository(['meridian', 'api'])
-    git(working, 'config', 'user.name', 'Fake')
-    git(working, 'config', 'user.email', 'fake@althar.test')
+    identify(working, 'Fake', 'fake@althar.test')
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       // Its reviewer finds something every time: the check of the fix reopens it, and the lead's second fix is read by none.
@@ -190,8 +198,7 @@ describe('a task that ends in a pull request', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
     github.addRepository(['meridian', 'api'])
-    git(working, 'config', 'user.name', 'Fake')
-    git(working, 'config', 'user.email', 'fake@althar.test')
+    identify(working, 'Fake', 'fake@althar.test')
     return Effect.gen(function* () {
       yield* setPlansAndReviews({ rounds: 1 })
       yield* setReviewSeal(false)
@@ -611,6 +618,50 @@ describe('a task that ends in a pull request', () => {
       assert.include(logs.find((log) => log.name === 'verify')?.missing, 'GitHub refused (403)')
       assert.notInclude(JSON.stringify(taken), 'untrusted')
       assert.notInclude(JSON.stringify(taken), 'read_checks')
+    }).pipe(Effect.provide(runtimeWith({ github }, ':memory:', Duration.minutes(1))))
+  })
+
+  it.live('waits for the host to confirm the queue’s build before it tells of a sendback, never of a parent’s checks', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({
+      pushUrl: () => bare,
+      checksOn: (sha) =>
+        // The removal named a parent of the build: its checks aren't the queue's, and main passes the job it failed.
+        sha === 'parent-sha'
+          ? [{ name: 'lint', state: 'failed', log: 'parent lint', url: 'https://example.com/jobs/7' }]
+          : sha === 'group-sha'
+            ? [{ name: 'test', state: 'failed', log: 'FAIL limit.test.ts', url: 'https://example.com/jobs/8' }]
+            : sha === 'main-0' || sha === 'main'
+              ? [
+                  { name: 'lint', state: 'passed' },
+                  { name: 'test', state: 'passed' },
+                ]
+              : undefined,
+    })
+    github.addRepository(['meridian', 'api'])
+    github.mergeQueue()
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const taskId = ready?.taskId ?? ''
+      const number = ready?.change?.number ?? 0
+      const changes = yield* Changes
+      yield* changes.merge(taskId, ready?.change?.head ?? '')
+      // GitHub didn't answer the question that would confirm the build: the removal's parent stands, unconfirmed.
+      github.queueCommit(number, 'parent-sha', true)
+      github.dequeue(number, 'checks')
+      yield* changes.refresh(taskId)
+      const said = (all: ReadonlyArray<Record<string, unknown>>) =>
+        all.filter((notice) => typeof notice['title'] === 'string' && notice['title'].startsWith('The merge queue took'))
+      assert.lengthOf(said(yield* notices(ready?.threadId ?? '')), 0, 'nothing is told of a build its host didn’t confirm')
+      // On a later read GitHub answers, naming the build itself: the sendback is told of it, and only of it.
+      github.queueCommit(number, 'group-sha')
+      yield* changes.refresh(taskId)
+      const line = 'The merge queue took PR #1 out: test failed.'
+      const heard = yield* until(notices(ready?.threadId ?? ''), (all) => all.some((notice) => notice['title'] === line))
+      assert.lengthOf(said(heard), 1)
+      assert.notInclude(JSON.stringify(heard), 'parent lint')
     }).pipe(Effect.provide(runtimeWith({ github }, ':memory:', Duration.minutes(1))))
   })
 

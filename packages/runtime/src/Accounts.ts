@@ -6,7 +6,8 @@ import { Ids, newId } from '@althar/domain'
 import { signInHost } from '@althar/contracts'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { adapterNode, type AgentDefinition, agentVersion, majorOf, removeFully, signOut } from '@althar/provider-adapters'
-import { Context, type Crypto, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Agents, RuntimeConfig } from './Config'
@@ -15,6 +16,7 @@ import { NotFound, UnknownAgent } from './errors'
 import { Instance } from './Instance'
 import { change, fact, timestamp } from './records'
 import { warnedKey } from './signInEnding'
+import { makeKeyedLock } from './keyedLock'
 
 /*
  * Several accounts per agent (ADR-012, docs/architecture/03): each one sign-in
@@ -52,54 +54,22 @@ export interface Found {
 export const USUAL = 'main'
 
 /** The agent didn't sign an account out, so it and its folder stay: the line that signs it out by hand. */
-export class SignOutFailed extends Schema.TaggedError<SignOutFailed>()('SignOutFailed', { line: Schema.String }) {}
-
-export class AccountRefused extends Schema.TaggedError<AccountRefused>()('AccountRefused', {
-  reason: Schema.Literals(['no_room', 'not_a_folder', 'usual', 'taken', 'no_name', 'one', 'no_terminal', 'host']),
+export class SignOutFailed extends Schema.TaggedError<SignOutFailed>()('SignOutFailed', {
+  line: Schema.String,
+  /** Only signing out, not removing: the account stays either way, so there is nothing to remove anyway. */
+  staying: Schema.optional(Schema.Boolean),
 }) {}
 
-/**
- * Where switchers people use keep each account in a folder of its own, by
- * agent: read by name only. Swapping switchers keep no such folders, and
- * rotating ones work inside a single home (docs/architecture/03).
- */
-const switchers = (
-  agentId: string,
-  env: Readonly<Record<string, string | undefined>>,
-  home: string,
-): ReadonlyArray<{ readonly tool: string; readonly within: string; readonly prefix?: string }> => {
-  switch (agentId) {
-    case 'claude-code':
-      // ccam and the like: ~/.claude-work beside ~/.claude.
-      return [{ tool: '~/.claude-*', within: home, prefix: '.claude-' }]
-    case 'codex':
-      return [
-        // codex-profiles: ~/.codex-work beside ~/.codex; its app keeps new ones in Application Support.
-        { tool: 'codex-profiles', within: home, prefix: '.codex-' },
-        { tool: 'codex-profiles', within: join(home, 'Library', 'Application Support', 'Codex Profiles', 'accounts') },
-        {
-          tool: 'codex-account-switcher',
-          within: join(env.CODEX_ACCOUNTS_HOME ?? join(home, '.local', 'share', 'codex-accounts'), 'accounts'),
-        },
-      ]
-    default:
-      return []
-  }
-}
-
-/** Folders named like an account's that aren't one. */
-const NOT_HOMES = new Set(['.claude-code-router'])
+export class AccountRefused extends Schema.TaggedError<AccountRefused>()('AccountRefused', {
+  reason: Schema.Literals(['no_room', 'not_a_folder', 'usual', 'taken', 'no_name', 'one', 'no_terminal', 'host', 'no_sign_out']),
+}) {}
 
 /** A word quoted for a POSIX shell. */
 const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
 const hostKey = (accountId: string) => `copilot.cli.host:${accountId}`
-const withHost = ({ host, ...account }: Account & { readonly host: string | null }): Account => {
-  const selected = account.agentId === 'copilot' ? (host ?? (process.env.COPILOT_GH_HOST || process.env.GH_HOST || undefined)) : undefined
-  return selected === undefined ? account : { ...account, signInHost: selected }
-}
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | Agents | RuntimeConfig | Copilot
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance | Agents | RuntimeConfig | Copilot
 type Failure = SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict
 
 export class Accounts extends Context.Service<
@@ -128,6 +98,12 @@ export class Accounts extends Context.Service<
       accountId: string,
       options?: { readonly anyway?: boolean },
     ): Effect.Effect<void, AccountRefused | SignOutFailed | NotFound | Failure>
+    /**
+     * Signs an account out with its agent's own tool, in its home, and keeps it, to sign in again, as the same sign-in or
+     * another: the usual folder's account too, which signs the agent's own command out with it, as that is where it reads
+     * its sign-in. Where the agent has no tool that signs out, it is refused; where it didn't sign out, the line that does.
+     */
+    signOut(accountId: string): Effect.Effect<void, AccountRefused | SignOutFailed | NotFound | SqlError.SqlError>
     /** Puts an agent's accounts in the order given; any left out keep theirs, after. */
     order(agentId: string, accountIds: ReadonlyArray<string>): Effect.Effect<void, Failure>
     /** Folders known switchers keep the agent's accounts in that aren't accounts here yet. */
@@ -148,6 +124,18 @@ export class Accounts extends Context.Service<
 
       const definitionOf = (agentId: string): AgentDefinition | undefined =>
         agents.list.find((entry) => entry.definition.id === agentId)?.definition
+      /**
+       * An account as read, with the host it signs in to where its agent's sign-in takes one (`strategy.signInHost`): the
+       * one kept for it, else the first its variables name here.
+       */
+      const withHost = ({ host, ...account }: Account & { readonly host: string | null }): Account => {
+        const variables = definitionOf(account.agentId)?.strategy.signInHost?.variables
+        const selected =
+          variables === undefined
+            ? undefined
+            : (host ?? variables.map((name) => process.env[name]).find((value) => value !== undefined && value !== ''))
+        return selected === undefined ? account : { ...account, signInHost: selected }
+      }
       /** Where the agent keeps its usual sign-in on this Mac. */
       const usualOf = (definition: AgentDefinition) => definition.home.usual(process.env, homedir())
       const real = (path: string) => {
@@ -193,11 +181,15 @@ export class Accounts extends Context.Service<
           return account
         })
 
-      const of = (agentId: string) =>
+      // An agent's accounts read, and its usual one made where it has none yet, one at a time per agent: two first reads at
+      // once (the plan usage reader's and a session's, as the runtime starts) would each make it, and the second fail.
+      const firsts = makeKeyedLock()
+      const of = (agentId: string) => firsts.withLock(agentId, ofNow(agentId))
+      const ofNow = (agentId: string) =>
         Effect.gen(function* () {
           const known = yield* rows(agentId)
           const definition = definitionOf(agentId)
-          if (definition?.native === 'copilot') {
+          if (definition?.native !== undefined) {
             if (!known.some((account) => account.home === null)) return known
             // Native accounts have no external default sign-in. Keep existing IDs and names from the retired engine,
             // but make that account removable like every account Althar owns; never import the engine's credentials.
@@ -272,9 +264,10 @@ export class Accounts extends Context.Service<
       const env = (account: Account): Readonly<Record<string, string>> => {
         const definition = definitionOf(account.agentId)
         if (definition === undefined) return {}
-        if (definition.native === 'copilot') return { ALTHAR_COPILOT_ACCOUNT: account.id }
-        const host = account.agentId === 'copilot' && account.signInHost !== undefined ? signInHost(account.signInHost) : null
-        const hostEnv = host === null ? {} : { GH_HOST: host, COPILOT_GH_HOST: host }
+        if (definition.native !== undefined) return { ALTHAR_COPILOT_ACCOUNT: account.id }
+        const hosted = definition.strategy.signInHost
+        const host = hosted !== undefined && account.signInHost !== undefined ? signInHost(account.signInHost) : null
+        const hostEnv = host === null || hosted === undefined ? {} : Object.fromEntries(hosted.variables.map((name) => [name, host]))
         if (account.home === null && definition.home.managed === true) {
           const home =
             config.accountsRoot === undefined
@@ -282,16 +275,12 @@ export class Accounts extends Context.Service<
               : join(config.accountsRoot, `${account.agentId}-usual`)
           return { ...hostEnv, [definition.home.variable]: home }
         }
-        // The host Claude CLI cannot see the Flatpak's fresh home. Keep its
+        // The host's own CLI cannot see the Flatpak's fresh home (Claude Code's). Keep its
         // usual account in Althar's persistent profile and point both the
         // host CLI and bundled ACP at that same config directory.
-        if (
-          account.home === null &&
-          account.agentId === 'claude-code' &&
-          config.onDevice !== undefined &&
-          config.accountsRoot !== undefined
-        )
-          return { [definition.home.variable]: join(config.accountsRoot, 'claude-usual') }
+        const onDevice = definition.strategy.usualOnDevice
+        if (account.home === null && onDevice !== undefined && config.onDevice !== undefined && config.accountsRoot !== undefined)
+          return { [definition.home.variable]: join(config.accountsRoot, onDevice) }
         return account.home === null ? hostEnv : { ...hostEnv, [definition.home.variable]: account.home }
       }
 
@@ -304,10 +293,12 @@ export class Accounts extends Context.Service<
             ...(yield* of(agentId)).flatMap((account) => (account.home === null ? [] : [real(account.home)])),
           ])
           const seen: Array<Found> = []
-          for (const place of switchers(agentId, process.env, homedir())) {
+          // Where switchers people use keep the agent's accounts, by its strategy: read by name only. Swapping switchers keep
+          // no such folders, and rotating ones work inside a single home (docs/architecture/03).
+          for (const place of definition.strategy.switchers?.(process.env, homedir()) ?? []) {
             for (const entry of listing(place.within)) {
               if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-              if (place.prefix !== undefined && (!entry.name.startsWith(place.prefix) || NOT_HOMES.has(entry.name))) continue
+              if (place.prefix !== undefined && (!entry.name.startsWith(place.prefix) || place.not?.includes(entry.name) === true)) continue
               const path = join(place.within, entry.name)
               if (taken.has(real(path)) || !isFolder(path)) continue
               taken.add(real(path))
@@ -377,15 +368,16 @@ export class Accounts extends Context.Service<
               const home = env(account)[definition.home.variable]
               if (home !== undefined) mkdirSync(home, { recursive: true, mode: 0o700 })
             }
+            const onDevice = definition?.strategy.usualOnDevice
             if (definition !== undefined && made !== undefined) link(definition, made)
             else if (
               definition !== undefined &&
               account.home === null &&
-              account.agentId === 'claude-code' &&
+              onDevice !== undefined &&
               config.onDevice !== undefined &&
               config.accountsRoot !== undefined
             ) {
-              const home = join(config.accountsRoot, 'claude-usual')
+              const home = join(config.accountsRoot, onDevice)
               mkdirSync(home, { recursive: true, mode: 0o700 })
               link(definition, home)
             }
@@ -411,12 +403,12 @@ export class Accounts extends Context.Service<
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               let account = yield* get(accountId)
-              if (account.home === null && definitionOf(account.agentId)?.native === 'copilot') {
+              if (account.home === null && definitionOf(account.agentId)?.native !== undefined) {
                 yield* of(account.agentId)
                 account = yield* get(accountId)
               }
               if (account.home === null) return yield* new AccountRefused({ reason: 'usual' })
-              if (definitionOf(account.agentId)?.native === 'copilot')
+              if (definitionOf(account.agentId)?.native !== undefined)
                 yield* copilot
                   .forget(account.id)
                   .pipe(Effect.mapError(() => new SignOutFailed({ line: 'Remove this account again in Althar.' })))
@@ -436,6 +428,22 @@ export class Accounts extends Context.Service<
                   yield* sql`DELETE FROM settings WHERE key = ${hostKey(account.id)}`
                 }),
               )
+            }),
+          ),
+        signOut: (accountId) =>
+          provide(
+            Effect.gen(function* () {
+              const account = yield* get(accountId)
+              const definition = definitionOf(account.agentId)
+              const logout = definition?.native === undefined ? definition?.signIn.logout : undefined
+              if (definition === undefined || logout === undefined) return yield* new AccountRefused({ reason: 'no_sign_out' })
+              const home = env(account)
+              if (yield* signOut(definition, adapterNode(), home)) return
+              const folder = home[definition.home.variable]
+              return yield* new SignOutFailed({
+                line: folder === undefined ? logout.line : `${definition.home.variable}=${quoted(folder)} ${logout.line}`,
+                staying: true,
+              })
             }),
           ),
         order: (agentId, accountIds) =>
@@ -468,9 +476,11 @@ export class Accounts extends Context.Service<
               if (definition === undefined) return yield* new UnknownAgent({ agentId: account.agentId })
               // One that signs in only inside Althar (Antigravity, over ACP) has nothing to run in a terminal.
               if (definition.signIn.login === '') return yield* new AccountRefused({ reason: 'no_terminal' })
-              if (inputHost !== undefined && account.agentId !== 'copilot') return yield* new AccountRefused({ reason: 'host' })
+              // Only an agent whose sign-in is to a host the person names takes one (`strategy.signInHost`).
+              const hosted = definition.strategy.signInHost
+              if (inputHost !== undefined && hosted === undefined) return yield* new AccountRefused({ reason: 'host' })
               const selected = inputHost ?? account.signInHost
-              const host = account.agentId === 'copilot' && selected !== undefined ? signInHost(selected) : undefined
+              const host = hosted !== undefined && selected !== undefined ? signInHost(selected) : undefined
               if (host === null) return yield* new AccountRefused({ reason: 'host' })
               if (host !== undefined) {
                 const sql = yield* SqlClient.SqlClient
@@ -485,7 +495,7 @@ export class Accounts extends Context.Service<
               const version = before === undefined ? null : yield* agentVersion(definition, adapterNode())
               const major = version === null ? null : majorOf(version)
               const base = before !== undefined && major !== null && major < before.major ? before.line : definition.signIn.login
-              const line = host === undefined ? base : `${base} --host ${quoted(`https://${host}`)}`
+              const line = host === undefined || hosted === undefined ? base : `${base} ${hosted.flag} ${quoted(`https://${host}`)}`
               return home === undefined ? line : `${definition.home.variable}=${quoted(home)} ${line}`
             }),
           ),
@@ -508,8 +518,8 @@ const link = (definition: AgentDefinition, home: string) => {
       symlinkSync(join(usual, name), join(home, name))
     } catch {
       // There already, as the home's own or linked before.
-      // A `skills` folder of the home's own, as Claude Code makes for what it syncs, would keep the person's out: they go in it, one by one. OpenCode's shared folders are other tools' data.
-      if (name === 'skills' && definition.id !== 'opencode' && isOwnFolder(join(home, name)))
+      // A `skills` folder of the home's own, as Claude Code makes for what it syncs, would keep the person's out: they go in it, one by one. An agent whose shared folders are other programs' data (`strategy.sharesOthers`, OpenCode's) has none of its own there.
+      if (name === 'skills' && definition.strategy.sharesOthers !== true && isOwnFolder(join(home, name)))
         for (const skill of listing(join(usual, name)))
           try {
             symlinkSync(join(usual, name, skill.name), join(home, name, skill.name))

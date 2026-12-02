@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
-import { Button, Caret, Disclosure, DisclosureTrigger, Field, Fold, Icon, Problem } from '@althar/ui'
+import { Icon } from '@althar/ui/foundations'
+import { Button, Caret, Disclosure, DisclosureTrigger, Field, Fold, Problem } from '@althar/ui/primitives'
 
 import type { CheckedHome, HomesHost, SshRemoteHome, SshHomeTarget } from '../../../homes'
 import { Identity, type Options, OptionFields, optionsOf, Refusal, targetOf, useConnect, Working } from './ConnectHome'

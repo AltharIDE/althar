@@ -102,7 +102,7 @@ export const newProjectDefaultsOf = Effect.map(rowsOf, (kept): NewProjectDefault
     AccountStrategy.literals,
     switchOf(kept.get(ROTATE), NEW_PROJECT_DEFAULTS.rotateAccounts) ? 'most_room' : 'first',
   ),
-  end: choiceOf(kept.get(END), ['draft', 'ready', 'none'], NEW_PROJECT_DEFAULTS.end),
+  end: choiceOf(kept.get(END), ['draft', 'ready', 'none', 'here'], NEW_PROJECT_DEFAULTS.end),
   pushCommits: switchOf(kept.get(PUSH_COMMITS), NEW_PROJECT_DEFAULTS.pushCommits),
   postScreenshots: switchOf(kept.get(POST_SCREENSHOTS), NEW_PROJECT_DEFAULTS.postScreenshots),
   resolveConflicts: switchOf(kept.get(RESOLVE_CONFLICTS), NEW_PROJECT_DEFAULTS.resolveConflicts),

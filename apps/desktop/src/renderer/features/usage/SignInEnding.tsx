@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { PlanUsage, SignInEnding as Ending } from '@althar/contracts'
-import { SignInEnds } from '@althar/ui'
+import { SignInEnds } from '@althar/ui/chrome'
 
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/services'
@@ -45,7 +45,7 @@ export function SignInEnding() {
       onDismiss={() => {
         setAside((was) => new Set([...was, asideKey(ending)]))
         // Kept by the runtime, which tells plan usage again without it; one that didn't keep comes back as it does.
-        void client.dismissSignInEnding(ending.accountId, ending.endsAt, ending.stage).catch(() => {
+        void client.dismissSignInEnding({ accountId: ending.accountId, endsAt: ending.endsAt, stage: ending.stage }).catch(() => {
           setAside((was) => new Set([...was].filter((key) => key !== asideKey(ending))))
           void cache.invalidateQueries({ queryKey: keys.planUsage, exact: true })
         })

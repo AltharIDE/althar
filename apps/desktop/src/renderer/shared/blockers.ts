@@ -1,5 +1,5 @@
 import type { TaskBlocker } from '@althar/contracts'
-import { BlockerStands } from '@althar/ui'
+import { BlockerStands } from '@althar/ui/foundations'
 
 /*
  * A task that waits for other tasks (tasks wait for their blockers): its

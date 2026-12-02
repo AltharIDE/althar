@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { BoardCardProps } from '../board/BoardCard/BoardCard'
-import { BranchChip, CommandChip, Fact, FileChips, Findings, PullChip, Thumbs } from '../board/BoardCard/Chips'
+import { BranchChip, Fact, FileChips, Findings, PullChip, Thumbs } from '../board/BoardCard/Chips'
 import { TaskKind, TaskStatus } from '../foundations/vocabulary'
 import { trackOf } from '../primitives/StepTrack/StepTrack'
 import { GITHUB } from './outputs'
@@ -114,8 +114,8 @@ export const CHANGE_PERMISSION: Card = {
   kind: TaskKind.Change,
   at: '2m',
   title: 'Backfill idempotency keys on refunds created before PR 1184',
-  why: 'Wants to run the backfill against the staging database, outside its worktree.',
-  object: <CommandChip>bun run scripts/backfill-idempotency.ts --env staging --batch 500</CommandChip>,
+  why: 'Wants to run',
+  command: 'bun run scripts/backfill-idempotency.ts --env staging --batch 500',
 }
 
 export const CHANGE_QUESTION: Card = {

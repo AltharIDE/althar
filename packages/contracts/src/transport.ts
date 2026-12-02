@@ -1,9 +1,10 @@
-import { Deferred, Effect, Layer, Scope } from 'effect'
-import { RpcClient, RpcServer } from 'effect/rpc'
+import { Deferred, Effect, Layer, Scope, Stream } from 'effect'
+import { RpcClient, RpcSchema, RpcServer } from 'effect/rpc'
 import { Worker, WorkerRunner } from 'effect/workers'
 import { WorkerError, WorkerReceiveError } from 'effect/workers/WorkerError'
 
-import { API_VERSION, API_VERSION_HEADER } from './Api'
+import { Api, API_VERSION, API_VERSION_HEADER } from './Api'
+import type { ApiError } from './api/shared'
 
 /*
  * The API runs over a message port (docs/architecture/02): Electron's main
@@ -198,6 +199,21 @@ export const serverProtocol = (port: PortLike): Layer.Layer<RpcServer.Protocol> 
  * keeps its span per call: the call's name, which its log and failures give, is read from it (Api.ts).
  */
 export const untraced = { disableTracing: true } as const
+
+/**
+ * An API client that refuses a call before it goes where `refused` says why: one its home doesn't have (`homeLacks`),
+ * or doesn't take from this connection. The call fails with the refusal, a stream with it as it starts; every other
+ * call goes as it would.
+ */
+export const refusingCalls = <C extends object>(client: C, refused: (tag: string) => ApiError | undefined): C =>
+  new Proxy(client, {
+    get(target, key, receiver): unknown {
+      const rpc = typeof key === 'string' ? Api.requests.get(key) : undefined
+      const refusal = rpc === undefined ? undefined : refused(rpc._tag)
+      if (rpc === undefined || refusal === undefined) return Reflect.get(target, key, receiver)
+      return () => (RpcSchema.isStreamSchema(rpc.successSchema) ? Stream.fail(refusal) : Effect.fail(refusal))
+    },
+  })
 
 /** The window's end: the RPC client's protocol, over a port. Every request says which API version the client speaks. */
 export const clientProtocol = (port: PortLike, apiVersion: number = API_VERSION): Layer.Layer<RpcClient.Protocol> => {

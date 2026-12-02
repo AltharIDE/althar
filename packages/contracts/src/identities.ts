@@ -1,5 +1,7 @@
 import { Schema } from 'effect'
 
+import { RelayNames } from './relayNames'
+
 const identity = (prefix: string) => Schema.String.check(Schema.isPattern(new RegExp(`^${prefix}_[0-9a-f]{32}$`)))
 
 /** A durable runtime home, independent of its current process, machine or URL. */
@@ -95,5 +97,18 @@ export const ConnectionInfo = Schema.Struct({
    * socket less: no making projects there, say.
    */
   calls: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * Every call this home has, whatever this connection may make of them: a
+   * client of a newer release makes none it doesn't list (`homeHas`).
+   * Absent from homes before 1 Dec 2026, which a client takes to have every
+   * call it knows.
+   */
+  has: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * The home's names at Althar's relay, in the order to try them, while it
+   * holds a relay pass: how a device it paired reaches it away from its
+   * network. Absent from homes without one; older clients ignore it.
+   */
+  relays: Schema.optional(RelayNames),
 })
 export type ConnectionInfo = typeof ConnectionInfo.Type

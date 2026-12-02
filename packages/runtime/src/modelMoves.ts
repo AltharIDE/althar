@@ -1,7 +1,8 @@
 import { modelName } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Option } from 'effect'
+import { Context, Effect, Layer, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Agents } from './Config'
@@ -53,14 +54,14 @@ export const lighterOf = (current: { readonly intelligence: number | null }, mod
 export const windowWords = (kind: 'five_hour' | 'weekly' | 'monthly' | 'other'): string =>
   kind === 'five_hour' ? 'five hours' : kind === 'weekly' ? 'the week' : kind === 'monthly' ? 'the month' : 'the plan'
 
-/** The plan's own name, as the line says it: Claude for Claude Code, ChatGPT for Codex. */
-export const planName = (agentId: string): string =>
-  ({ 'claude-code': 'Claude', codex: 'ChatGPT', 'opencode-go': 'OpenCode Go', opencode: 'OpenCode' })[agentId] ?? agentId
+/** The plan's own name, as the line says it and its agent's strategy names it: Claude for Claude Code, ChatGPT for Codex. */
+export const planName = (agent: { readonly id: string; readonly strategy: { readonly plan?: string } }): string =>
+  agent.strategy.plan ?? agent.id
 
 /** How much of the plan is used, rounded down to the percent its line says: "92%". */
 export const usedPercent = (leftPercent: number) => Math.max(0, Math.min(100, Math.floor(100 - leftPercent)))
 
-type Store = SqlClient.SqlClient | Agents | Limits | Models | ModelFacts | Ledger | Crypto.Crypto
+type Store = SqlClient.SqlClient | Agents | Limits | Models | ModelFacts | Ledger | SecureRandom.SecureRandom
 
 export class AutoModels extends Context.Service<
   AutoModels,
@@ -161,7 +162,7 @@ export class AutoModels extends Context.Service<
             to: { agentId: input.agentId, model: lighter.id },
             why: {
               percent: used,
-              plan: planName(input.agentId),
+              plan: planName(entry.definition),
               window: windowWords(room.value.kind),
               resetsAt: room.value.resetsAt,
             },

@@ -1,6 +1,4 @@
-import type { AgentMark } from '../chrome/AgentMarks/AgentMarks'
-import { Brand } from '../foundations/brands/brands'
-import { RuntimeState, TaskStatus } from '../foundations/vocabulary'
+import { TaskStatus } from '../foundations/vocabulary'
 import type { ProjectRef } from '../home/ProjectWord/ProjectWord'
 import type { HomeEvent, HomeProject, HomeRun } from '../screens/Home/Home'
 import { MARKED } from './marks'
@@ -185,20 +183,6 @@ export const PROJECT_LIST: HomeProject[] = [
   { id: 'halyard', project: HALYARD, yours: 1 },
   { id: 'tessera', project: TESSERA, yours: 0 },
   { id: 'ferrous', project: FERROUS, yours: 0, note: 'Last task 11 days ago' },
-]
-
-/* ---- the agents, in the bar ---- */
-
-export const AGENTS_READY: AgentMark[] = [
-  { id: 'claude-code', name: 'Claude Code', brand: Brand.ClaudeCode, state: RuntimeState.Ready },
-  { id: 'codex', name: 'Codex', brand: Brand.Codex, state: RuntimeState.Ready },
-  { id: 'opencode', name: 'OpenCode', state: RuntimeState.Ready },
-]
-
-export const AGENTS_TROUBLED: AgentMark[] = [
-  { id: 'claude-code', name: 'Claude Code', brand: Brand.ClaudeCode, state: RuntimeState.OutOfUsage, back: '14:20' },
-  { id: 'codex', name: 'Codex', brand: Brand.Codex, state: RuntimeState.SignedOut },
-  { id: 'opencode', name: 'OpenCode', state: RuntimeState.Ready },
 ]
 
 /* ---- a quiet morning ---- */

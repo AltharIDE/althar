@@ -6,16 +6,19 @@ import { join } from 'node:path'
 import type { BroughtIn, Elsewhere as Found, ElsewhereConversation, ElsewhereWorktree, PlanStep } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, newId, type OtherTool, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Effect, Layer } from 'effect'
+import { Cause, Context, Effect, Layer } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { KEPT } from './bringBack'
 import { Changes } from './Changes'
-import { Agents, RuntimeConfig } from './Config'
+import { type Agents, RuntimeConfig } from './Config'
 import { suggestedCoordinator } from './coordinatorChoice'
 import { branchFor, ruleOf } from './conventions'
+import { BROUGHT_TOOLS, broughtTool } from './broughtTools'
 import { type Message, transcriptOf } from './elsewhere/conversations'
 import { type FoundConversation, type FoundWorktree, lookAt } from './elsewhere/look'
+import { openElsewhere } from './elsewhere/open'
 import { placesOf, slashed, toolNames, within } from './elsewhere/places'
 import { NotFound } from './errors'
 import { git } from './git'
@@ -23,9 +26,10 @@ import { Instance } from './Instance'
 import { Plans } from './Plans'
 import { freeSlug, Projects, slugify } from './Projects'
 import { fact, timestamp } from './records'
-import { indexTask } from './Search'
-import { SignIns } from './SignIns'
+import { indexTask } from './searchRows'
+import type { SignIns } from './SignIns'
 import { addItem } from './threads'
+import { type ItemContent, storedOf } from './itemContent'
 
 /*
  * Bringing in other tools' work (docs/decisions/workspaces-and-runs.md,
@@ -124,7 +128,7 @@ export const taskTitleOf = (worktree: Pick<FoundWorktree, 'tool' | 'name' | 'bra
   return titleOfBranch(worktree.branch).slice(0, 120)
 }
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | RuntimeConfig | Agents | SignIns
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance | RuntimeConfig | Agents | SignIns
 
 export class Elsewhere extends Context.Service<
   Elsewhere,
@@ -142,6 +146,11 @@ export class Elsewhere extends Context.Service<
       readonly conversations: ReadonlyArray<string>
       readonly steps: ReadonlyArray<PlanStep>
     }): Effect.Effect<BroughtIn, unknown>
+    /**
+     * The tool that has a conversation brought into the thread's task open in another process now (elsewhere/open.ts):
+     * what a send to it waits for. Null where none does, the thread has none brought in, or that can't be told.
+     */
+    openElsewhere(threadId: string): Effect.Effect<'claude_code' | 'codex' | null>
   }
 >()('@althar/runtime/Elsewhere') {
   static readonly layer: Layer.Layer<Elsewhere, never, Store | Projects | Plans | Changes> = Layer.effect(
@@ -162,7 +171,8 @@ export class Elsewhere extends Context.Service<
           return path
         }
       }
-      const worktreeRoot = real(config.worktreeRoot)
+      // Read as it is asked: the person may choose another place for task folders while Althar runs.
+      const worktreeRoot = () => real(config.worktreeRoot)
       /** A folder as the person knows the place: under their home, from ~. */
       const home = real(places.home)
       const homeless = (path: string) => (within(path, home) ? `~${path.slice(home.length)}` : path)
@@ -201,7 +211,8 @@ export class Elsewhere extends Context.Service<
             id: string
           }>`SELECT DISTINCT external_session_id AS id FROM provider_sessions WHERE external_session_id IS NOT NULL`).map((row) => row.id),
         )
-        return { ours: (path: string) => within(path, worktreeRoot) || ours.has(path), sessions }
+        const root = worktreeRoot()
+        return { ours: (path: string) => within(path, root) || ours.has(path), sessions }
       })
 
       /** What was found, as the window reads it: each thing with what it became where it was brought in already. */
@@ -283,10 +294,10 @@ export class Elsewhere extends Context.Service<
         })
 
       /** An item in a thread, at the time it was said there: after what the thread has, in the order it is brought in. */
-      const addAt = (
+      const addAt = <K extends 'user_message' | 'agent_message' | 'notice'>(
         place: { readonly projectId: ProjectId; readonly threadId: string },
-        kind: 'user_message' | 'agent_message' | 'notice',
-        content: unknown,
+        kind: K,
+        content: ItemContent<K>,
         at: string,
         userInputId: string | null = null,
       ) =>
@@ -298,7 +309,7 @@ export class Elsewhere extends Context.Service<
             INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, content, created_at)
             VALUES (${id}, ${place.projectId}, ${place.threadId},
               (SELECT coalesce(max(sequence), 0) + 1 FROM thread_items WHERE thread_id = ${place.threadId}),
-              ${kind}, ${userInputId}, ${JSON.stringify(content)}, ${at})`
+              ${kind}, ${userInputId}, ${storedOf(kind, content)}, ${at})`
           yield* ledger.notify({ projectId: place.projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: 1 })
           return id
         })
@@ -891,10 +902,31 @@ export class Elsewhere extends Context.Service<
           )
         })
 
+      /** The conversations brought into the thread's task, by their agent and id. */
+      const openFor = (threadId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const brought = yield* sql<{ key: string }>`
+            SELECT i.key FROM brought_in i JOIN threads t ON t.task_id = i.task_id
+            WHERE t.id = ${threadId} AND i.kind = 'conversation' AND i.tool IN ${sql.in(BROUGHT_TOOLS.map((one) => one.tool))}`
+          // Keyed `<agent>:<id>` (look.ts).
+          const conversations = brought.flatMap(({ key }) => {
+            const at = key.indexOf(':')
+            const agent = broughtTool(key.slice(0, at))?.tool
+            return agent === undefined ? [] : [{ agent, id: key.slice(at + 1) } as const]
+          })
+          return yield* openElsewhere(conversations, places)
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning('Could not tell whether another tool has a conversation open', Cause.pretty(cause)), null),
+          ),
+        )
+
       return Elsewhere.of({
         look: (projectId) => run(look(projectId)),
         lookIn: (path) => run(lookIn(path)),
         bringIn: (input) => run(bringIn(input)),
+        openElsewhere: (threadId) => run(openFor(threadId)),
       })
     }),
   )

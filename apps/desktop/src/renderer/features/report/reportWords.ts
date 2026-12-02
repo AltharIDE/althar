@@ -1,4 +1,4 @@
-import type { ReportItem } from '@althar/ui'
+import type { ReportItem } from '@althar/ui/chrome'
 
 import type { AgentSignIn } from '../../../main/report/facts'
 import type { ReportContext, ReportPreview } from '../../../main/report/bundle'

@@ -11,7 +11,7 @@ import type {
 } from '@althar/contracts'
 import { AUTOMATION_DEFAULTS } from '@althar/contracts'
 
-import { messageOf } from '../../data/client'
+import { canCall, messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
@@ -51,7 +51,8 @@ export interface AutomationsModel {
 export const useAutomations = (projectId: string): AutomationsModel => {
   const { client, cache } = useServices()
   // A project not known yet has none to read.
-  const read = useQuery({ ...reads(client).automations(projectId), enabled: projectId !== '' })
+  // Not asked of a home that keeps them from this window: its room says so instead.
+  const read = useQuery({ ...reads(client).automations(projectId), enabled: projectId !== '' && canCall(client, 'GetAutomations') })
   const [error, setError] = useState<string | null>(null)
   // Those deleted here, gone from the press until a read without them lands.
   const gone = useGoneAtOnce(read.data?.automations, (one) => one.id)
@@ -62,7 +63,7 @@ export const useAutomations = (projectId: string): AutomationsModel => {
     (automationId: string) => {
       setError(null)
       hide([automationId])
-      client.deleteAutomation(automationId).then(
+      client.deleteAutomation({ automationId }).then(
         () => void cache.invalidateQueries({ queryKey: keys.automations(projectId) }),
         (failure: unknown) => {
           back(automationId)
@@ -79,7 +80,7 @@ export const useAutomations = (projectId: string): AutomationsModel => {
         was === undefined ? was : { ...was, allPaused: paused },
       )
       cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, automationsPaused: paused }))
-      client.setAutomationsPaused(paused).then(
+      client.setAutomationsPaused({ paused }).then(
         () => void cache.invalidateQueries({ queryKey: ['automation'] }),
         (failure: unknown) => {
           setError(failed(failure))
@@ -134,7 +135,7 @@ const editedBy = (was: AutomationView, definition: AutomationDefinition): Automa
 
 export const useAutomation = (automationId: string): AutomationModel => {
   const { client, cache } = useServices()
-  const read = useQuery(reads(client).automation(automationId))
+  const read = useQuery({ ...reads(client).automation(automationId), enabled: canCall(client, 'GetAutomation') })
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   // Changes in the order they were made: only the latest failing reads again.
@@ -142,9 +143,22 @@ export const useAutomation = (automationId: string): AutomationModel => {
   // The definition last sent, kept over what is read until a read has it: a read already on its way when Done was pressed answers with
   // what the automation was, and mustn't take the page back to it, or the label and the date apart, while the save is pending.
   const [sent, setSent] = useState<AutomationDefinition | null>(null)
+  // A review-scope choice is held over reads that started before the write, too, until the read after it.
+  const [scope, setScope] = useState<{ readonly requested: boolean } | null>(null)
+  const scopeWrite = useRef(0)
   const fresh = read.data?.automation ?? null
   const confirmed = fresh !== null && sent !== null && canonical(fresh.definition) === canonical(sent)
-  const view = fresh !== null && sent !== null && !confirmed ? editedBy(fresh, sent) : fresh
+  const saved = fresh !== null && sent !== null && !confirmed ? editedBy(fresh, sent) : fresh
+  const view =
+    saved !== null && saved.definition.work.kind === 'review' && scope !== null
+      ? {
+          ...saved,
+          definition: {
+            ...saved.definition,
+            work: scope.requested ? ({ kind: 'review', reviewRequested: true } as const) : ({ kind: 'review' } as const),
+          },
+        }
+      : saved
   // A read has it: what it says is the page's again.
   if (confirmed) setSent(null)
 
@@ -191,22 +205,36 @@ export const useAutomation = (automationId: string): AutomationModel => {
     error: error ?? (read.error === null ? null : failed(read.error)),
     pending,
     change: (definition) => {
+      const requested = definition.work.kind === 'review' && definition.work.reviewRequested === true
+      const previous = view?.definition.work
+      const choice =
+        scope !== null || requested !== (previous?.kind === 'review' && previous.reviewRequested === true) ? { requested } : null
+      const write = ++scopeWrite.current
+      if (choice !== null) setScope(choice)
       // Not written into the cache, which a read in flight would write over: kept beside it, until a read has it.
       setSent(definition)
-      void send(() => client.changeAutomation(automationId, definition))
+      void send(() => client.changeAutomation({ automationId, definition })).then(async () => {
+        if (choice === null || write !== scopeWrite.current) return
+        await cache.refetchQueries({ queryKey: keys.automation(automationId), exact: true })
+        if (write === scopeWrite.current) {
+          setScope(null)
+          setSent(null)
+        }
+      })
     },
     turnOn: () => {
       shown((was) => ({ ...was, ...shownAs.on, pausedBy: null, pauseReason: null }))
-      void send(() => client.turnOnAutomation(automationId))
+      void send(() => client.turnOnAutomation({ automationId }))
     },
     pause: () => {
       shown((was) => ({ ...was, ...shownAs.paused, pausedBy: 'person', pauseReason: null }))
-      void send(() => client.pauseAutomation(automationId))
+      void send(() => client.pauseAutomation({ automationId }))
     },
-    runNow: () => void send(() => client.runAutomationNow(automationId)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the run shows once the runtime has started it.
+    runNow: () => void send(() => client.runAutomationNow({ automationId })),
     setPostsReviews: (on) => {
       shown((was) => ({ ...was, postsReviews: on }))
-      void send(() => client.setAutomationPostsReviews(automationId, on))
+      void send(() => client.setAutomationPostsReviews({ automationId, on }))
     },
   }
 }
@@ -268,8 +296,10 @@ export const useNewAutomation = (projectId: string, lead: AutomationStep, starte
     change: setDefinition,
     error,
     pending,
+    /* oxlint-disable althar/press-at-once -- Opening what only the answer names: its page, by the id it is made under. The form stays, busy, so a refusal lands in it. */
     turnOn: () => make(true),
     save: () => make(false),
+    /* oxlint-enable althar/press-at-once */
   }
 }
 
@@ -290,10 +320,14 @@ export const useAutomationActions = (projectId: string): AutomationActions => {
     if (automationId !== undefined) void cache.invalidateQueries({ queryKey: keys.automation(automationId) })
   }
   return {
-    turnOn: (automationId, itemId) => client.turnOnAutomation(automationId, itemId).finally(() => then(automationId)),
-    pause: (automationId) => client.pauseAutomation(automationId).finally(() => then(automationId)),
-    runNow: (automationId, itemId) => client.runAutomationNow(automationId, itemId).finally(() => then(automationId)),
-    undo: (itemId) => client.undoAutomationChange(itemId).finally(() => then()),
-    change: (automationId, definition) => client.changeAutomation(automationId, definition).finally(() => then(automationId)),
+    /* oxlint-disable althar/press-at-once -- The thread's card shows each press at once and holds it until it is read (AutomationInThread): these only read again once answered. */
+    turnOn: (automationId, itemId) =>
+      client.turnOnAutomation({ automationId, ...(itemId === undefined ? {} : { itemId }) }).finally(() => then(automationId)),
+    pause: (automationId) => client.pauseAutomation({ automationId }).finally(() => then(automationId)),
+    runNow: (automationId, itemId) =>
+      client.runAutomationNow({ automationId, ...(itemId === undefined ? {} : { itemId }) }).finally(() => then(automationId)),
+    undo: (itemId) => client.undoAutomationChange({ itemId }).finally(() => then()),
+    change: (automationId, definition) => client.changeAutomation({ automationId, definition }).finally(() => then(automationId)),
+    /* oxlint-enable althar/press-at-once */
   }
 }

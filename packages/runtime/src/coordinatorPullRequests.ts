@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+
 import { type CodeHost, ConnectorFailed, fromOutside, parseRemote, type Repository } from '@althar/connectors'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -6,8 +8,12 @@ import { keepUpdate } from './branchUpdates'
 import { hostName, logForLead, readLog } from './checkLogs'
 import { Connections } from './Connections'
 import { withoutAgentCredit } from './credit'
+import { forkOf } from './forks'
+import { namedRemotes } from './git'
+import { Instance } from './Instance'
 import { checksOf, nameOf, sameDescription, signed, titleWords, withDescribed } from './pullRequestWords'
-import { type ToolAccess, ToolRefused } from './ToolServer'
+import { ToolRefused } from './toolErrors'
+import type { ToolAccess } from './ToolServer'
 
 /*
  * What the coordinator does on the code host to the project's pull requests
@@ -52,20 +58,56 @@ export const viaHost = <A, R>(effect: Effect.Effect<A, ConnectorFailed, R>) => E
 
 const decodeRemotes = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))
 
-/** The project's repositories that are on a code host Althar is connected to, and all its repositories' names. */
+/**
+ * A repository's remotes in the order its pull requests are looked for (DEV-169): where it is a fork whose work goes to the
+ * repository it came from (`upstream`, `upstream_branch`), that one first, as its clone here says it, so its pull requests are
+ * read, merged and checked there rather than on the fork; else as it was added. The fork stays among them, so one still on it
+ * is found where the upstream isn't on a connected host.
+ */
+export const pullRequestRemotes = (binding: {
+  readonly remotes: string
+  readonly changeTarget: string | null
+  readonly path: string | null
+}) =>
+  Effect.gen(function* () {
+    const recorded = Option.getOrElse(decodeRemotes(binding.remotes), () => [])
+    const upstreamWork = binding.changeTarget === 'upstream' || binding.changeTarget === 'upstream_branch'
+    if (!upstreamWork || binding.path === null || !existsSync(binding.path)) return { remotes: recorded, fork: null }
+    const fork = forkOf(yield* namedRemotes(binding.path).pipe(Effect.orElseSucceed(() => [])))
+    if (fork === null) return { remotes: recorded, fork: null }
+    return { remotes: [fork.upstream.url, ...recorded.filter((url) => url !== fork.upstream.url)], fork }
+  })
+
+/**
+ * The project's repositories that are on a code host Althar is connected to, each where its pull requests are (a fork's
+ * upstream where its work goes there), and all its repositories' names. `forks` are the places of those forks themselves, so
+ * a pull request still open on one is found by its place too.
+ */
 export const hostedOf = (projectId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const connections = yield* Connections
-    const bindings = yield* sql<{ id: string; name: string; remotes: string }>`
-      SELECT id, display_name AS name, remote_fingerprints AS remotes FROM repository_bindings
-      WHERE project_id = ${projectId} AND detached_at IS NULL ORDER BY created_at, rowid`
-    const found = yield* Effect.forEach(bindings, (binding) =>
-      Effect.map(connections.hostOf(Option.getOrElse(decodeRemotes(binding.remotes), () => [])), (host) =>
-        host === null ? [] : [{ ...host, name: binding.name, bindingId: binding.id }],
-      ),
+    const instance = yield* Instance
+    const rows = yield* sql<{ id: string; name: string; remotes: string; changeTarget: string | null; path: string | null }>`
+      SELECT b.id, b.display_name AS name, b.remote_fingerprints AS remotes, b.change_target, l.path
+      FROM repository_bindings b
+      LEFT JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
+      WHERE b.project_id = ${projectId} AND b.detached_at IS NULL ORDER BY b.created_at, b.rowid`
+    const found = yield* Effect.forEach(rows, (row) =>
+      Effect.gen(function* () {
+        const { remotes, fork } = yield* pullRequestRemotes(row)
+        const binding = { id: row.id, name: row.name, remotes: JSON.stringify(remotes) }
+        const host = yield* connections.hostOf(remotes)
+        const own = fork === null ? null : yield* connections.hostOf([fork.fork.url])
+        const at = (place: typeof host) => (place === null ? [] : [{ ...place, name: row.name, bindingId: row.id }])
+        return { binding, hosted: at(host), forks: own !== null && host !== null && own.remote === host.remote ? [] : at(own) }
+      }),
     )
-    return { bindings, hosted: found.flat() }
+    return {
+      bindings: found.map((one) => one.binding),
+      hosted: found.flatMap((one) => one.hosted),
+      forks: found.flatMap((one) => one.forks),
+    }
   })
 
 /**
@@ -209,32 +251,22 @@ const whose = (change: { readonly author: { readonly login: string } | null }) =
 
 // ---- Running checks again ---------------------------------------------------
 
-const RerunAsked = Schema.Struct({
+export const RerunAsked = Schema.Struct({
   pull_request: Schema.optional(Schema.NullOr(Schema.Union([Schema.Number, Schema.String]))),
   repository: Schema.optional(Schema.NullOr(Schema.String)),
   check: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
-/** Why a check can't be run again from here, where the host says false of it. */
-const whyNot = (host: CodeHost): string =>
-  host.product === 'github'
-    ? 'only a GitHub Actions job runs again from Althar, and it comes from another service'
-    : host.product === 'gitlab'
-      ? "only a pipeline's job runs again from Althar, and it isn't one"
-      : host.product === 'bitbucket_cloud'
-        ? 'only a Bitbucket pipeline runs again from Althar, and it isn’t one'
-        : `${hostName(host)}'s builds are another service's`
+/** Why a check can't be run again from here, where the host says false of it: none does where its builds are another service's. */
+const whyNot = (host: CodeHost): string => host.hosting.says.notRerun ?? `${hostName(host)}'s builds are another service's`
 
 /**
  * Runs the failed checks of a pull request, or of the default branch's
  * latest commit, once more: the one named, or each that failed. A check the
  * host can't run again from here is said so, with its page.
  */
-export const rerunChecks = (projectId: string, input: unknown) =>
+export const rerunChecks = (projectId: string, asked: typeof RerunAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(RerunAsked)(input).pipe(
-      Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-    )
     const target =
       asked.pull_request == null || String(asked.pull_request).trim() === ''
         ? yield* Effect.map(repositoryOf(projectId, asked.repository), (found) => ({
@@ -275,7 +307,7 @@ export const rerunChecks = (projectId: string, input: unknown) =>
       ...(again.length === 0
         ? []
         : [
-            `Running ${again.join(', ')} on ${name} again${host.product === 'bitbucket_cloud' ? ' (the whole pipeline, on the same commit)' : ''}. read_pull_request or read_checks shows how ${again.length === 1 ? 'it goes' : 'they go'}.`,
+            `Running ${again.join(', ')} on ${name} again${host.hosting.rerunsWhole ? ' (the whole pipeline, on the same commit)' : ''}. read_pull_request or read_checks shows how ${again.length === 1 ? 'it goes' : 'they go'}.`,
           ]),
       ...elsewhere.map(
         ({ check }) =>
@@ -287,7 +319,7 @@ export const rerunChecks = (projectId: string, input: unknown) =>
 
 // ---- The default branch's checks -------------------------------------------
 
-const BaseAsked = Schema.Struct({
+export const BaseAsked = Schema.Struct({
   repository: Schema.optional(Schema.NullOr(Schema.String)),
   branch: Schema.optional(Schema.NullOr(Schema.String)),
 })
@@ -300,11 +332,8 @@ const LOGS = 2
  * the logs of the first that failed: to tell a failure that is a change's
  * from one that is broken already.
  */
-export const readDefaultBranchChecks = (projectId: string, input: unknown) =>
+export const readDefaultBranchChecks = (projectId: string, asked: typeof BaseAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(BaseAsked)(input).pipe(
-      Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-    )
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const base = asked.branch?.trim() || repository.defaultBranch
     const all = yield* viaHost(host.checks(repository, base))
@@ -327,31 +356,25 @@ export const readDefaultBranchChecks = (projectId: string, input: unknown) =>
 
 // ---- Marking ready, closing and reopening -----------------------------------
 
-const PullAsked = Schema.Struct({ pull_request: Schema.Union([Schema.Number, Schema.String]), message: MessageAsked })
-
-const decodePull = (input: unknown) =>
-  Schema.decodeUnknownEffect(PullAsked)(input).pipe(
-    Effect.map((asked) => ({ pull: String(asked.pull_request), message: asked.message })),
-    Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-  )
+/** A pull request by its link or number, and the person's message in this turn where its move needs their word. */
+export const PullAsked = Schema.Struct({ pull_request: Schema.Union([Schema.Number, Schema.String]), message: MessageAsked })
 
 /**
  * A pull request to mark ready, close or reopen: at once where Althar or the
  * person opened it, on the person's word where anyone else did.
  */
-const readToMove = (projectId: string, input: unknown, tool: string, word: PersonsWord) =>
+const readToMove = (projectId: string, { pull_request, message }: typeof PullAsked.Type, tool: string, word: PersonsWord) =>
   Effect.gen(function* () {
-    const { pull, message } = yield* decodePull(input)
-    const found = yield* readOne(projectId, pull)
+    const found = yield* readOne(projectId, String(pull_request))
     const mine = found.own || (yield* authoredByPerson(found.host, found.change.author))
     if (!mine) yield* onWord(word, tool, found.change.url, message, `${found.name} is ${whose(found.change)}`)
     return { ...found, message }
   })
 
 /** Marks a pull request ready for review. It can go back to a draft on the host. */
-export const markReady = (projectId: string, input: unknown, word: PersonsWord) =>
+export const markReady = (projectId: string, asked: typeof PullAsked.Type, word: PersonsWord) =>
   Effect.gen(function* () {
-    const { host, repository, change, name } = yield* readToMove(projectId, input, 'mark_ready', word)
+    const { host, repository, change, name } = yield* readToMove(projectId, asked, 'mark_ready', word)
     if (change.state !== 'open') return yield* refused(`${name} is ${change.state}, so it can't be marked ready.`)
     if (!change.draft) return `${name} is ready for review already.`
     if (!host.capabilities.drafts) return yield* refused(`${hostName(host)} has no drafts, so there's nothing to mark ready on ${name}.`)
@@ -362,9 +385,9 @@ export const markReady = (projectId: string, input: unknown, word: PersonsWord) 
   })
 
 /** Closes a pull request unmerged. On Bitbucket Cloud declining is final, so there it goes on the person's word, whoever opened it. */
-export const closePullRequest = (projectId: string, input: unknown, word: PersonsWord) =>
+export const closePullRequest = (projectId: string, asked: typeof PullAsked.Type, word: PersonsWord) =>
   Effect.gen(function* () {
-    const { host, repository, change, name, message } = yield* readToMove(projectId, input, 'close_pull_request', word)
+    const { host, repository, change, name, message } = yield* readToMove(projectId, asked, 'close_pull_request', word)
     if (change.state !== 'open') return `${name} is ${change.state} already.`
     // Declining can't be taken back where the host can't reopen (Bitbucket Cloud): on the irreversible list.
     if (!host.capabilities.reopen)
@@ -376,9 +399,9 @@ export const closePullRequest = (projectId: string, input: unknown, word: Person
   })
 
 /** Opens a closed pull request again, where the host can; else it says so in the host's own words. */
-export const reopenPullRequest = (projectId: string, input: unknown, word: PersonsWord) =>
+export const reopenPullRequest = (projectId: string, asked: typeof PullAsked.Type, word: PersonsWord) =>
   Effect.gen(function* () {
-    const { host, repository, change, name } = yield* readToMove(projectId, input, 'reopen_pull_request', word)
+    const { host, repository, change, name } = yield* readToMove(projectId, asked, 'reopen_pull_request', word)
     if (change.state === 'open') return `${name} is open already.`
     const opened = yield* viaHost(host.reopenChange(repository, change))
     return `${name} is open again.${opened.draft ? ' It is a draft.' : ''}`
@@ -405,9 +428,9 @@ const askAuthor = (target: string) =>
  * request, on the person's word. Shared by the coordinator's `update_branch` and, once row 15 gives
  * leads the call, theirs.
  */
-export const updateBranch = (projectId: string, input: unknown) =>
+export const updateBranch = (projectId: string, asked: typeof PullAsked.Type) =>
   Effect.gen(function* () {
-    const { host, repository, change, name } = yield* readOne(projectId, (yield* decodePull(input)).pull)
+    const { host, repository, change, name } = yield* readOne(projectId, String(asked.pull_request))
     if (change.state !== 'open') return yield* refused(`${name} is ${change.state}, so its branch isn't brought up to date.`)
     if (change.headSha === null) return yield* refused(`${name} has no commits to bring up to date.`)
     const target = change.target
@@ -436,7 +459,7 @@ export const updateBranch = (projectId: string, input: unknown) =>
 
 // ---- Replying -------------------------------------------------------------
 
-const ReplyAsked = Schema.Struct({
+export const ReplyAsked = Schema.Struct({
   pull_request: Schema.Union([Schema.Number, Schema.String]),
   body: Schema.String,
   thread_id: Schema.optional(Schema.NullOr(Schema.String)),
@@ -465,11 +488,8 @@ const authoredByOwn = (host: CodeHost, repository: Repository, number: number, a
  * connected account or one of the repository's people. A reply to an outside
  * author notifies them for good, so that one goes on the person's word.
  */
-export const replyOnPullRequest = (projectId: string, input: unknown, by: string | null, word: PersonsWord) =>
+export const replyOnPullRequest = (projectId: string, asked: typeof ReplyAsked.Type, by: string | null, word: PersonsWord) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(ReplyAsked)(input).pipe(
-      Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-    )
     if (asked.body.trim() === '') return yield* refused('Say what to reply.')
     const { host, repository, change, name, own } = yield* readOne(projectId, String(asked.pull_request))
     if (!own && !(yield* authoredByOwn(host, repository, change.number, change.author)))
@@ -482,7 +502,7 @@ export const replyOnPullRequest = (projectId: string, input: unknown, by: string
 
 // ---- Retitling and redescribing ---------------------------------------------
 
-const EditAsked = Schema.Struct({
+export const EditAsked = Schema.Struct({
   pull_request: Schema.Union([Schema.Number, Schema.String]),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
@@ -510,7 +530,7 @@ const taskFollowing = (projectId: string, url: string) =>
  */
 export const editPullRequest = <R>(
   projectId: string,
-  input: unknown,
+  asked: typeof EditAsked.Type,
   viaTask: (
     taskId: string,
     edit: { readonly title?: string; readonly body?: string; readonly url: string },
@@ -519,9 +539,6 @@ export const editPullRequest = <R>(
   word: PersonsWord,
 ) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(EditAsked)(input).pipe(
-      Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-    )
     const given = {
       ...(asked.title == null ? {} : { title: asked.title }),
       ...(asked.description == null ? {} : { body: asked.description }),

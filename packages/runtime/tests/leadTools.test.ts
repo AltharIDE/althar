@@ -8,8 +8,11 @@ import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { vi } from 'vitest'
+
+import * as spawner from '../src/spawner'
 
 import { Changes } from '../src/Changes'
 import { thisDevice } from '../src/device'
@@ -31,7 +34,8 @@ import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from '.
  * answer was lost, or with no lead running; a fix that couldn't go up alone;
  * a push from a worktree that isn't on this computer. The person's own acts
  * on it: merging it here, its branch gone, a merge the host made first. And
- * an abandoned task's that merges after all, and one heard across a restart.
+ * an abandoned task's that merges after all, one that moves as settling it
+ * reads git, and one heard across a restart.
  */
 
 /** Listening waits an hour unless a test says, so nothing but the tools asks the fake meanwhile. */
@@ -77,6 +81,67 @@ const withPullRequest = (working: string, opened = false) =>
     return { lead, worktree: workspace?.path ?? '', taskId }
   })
 
+/** Where a task stands. */
+const stateOf = (taskId: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.map(sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${taskId}`, ([task]) => task?.state),
+  )
+
+/** An abandoned task whose pull request merged on its host, with nothing left out of it: the next settle makes it done. */
+const mergedAfterAll = (working: string, github: FakeService) =>
+  Effect.gen(function* () {
+    const { worktree, taskId } = yield* withPullRequest(working)
+    const changes = yield* Changes
+    const sql = yield* SqlClient.SqlClient
+    yield* (yield* Tasks).abandon({ envelope: yield* Runtime.envelope('task.abandon', { taskId }), taskId })
+    yield* sql`UPDATE external_links SET listening = 0 WHERE task_id = ${taskId} AND kind = 'change'`
+    // Merged on the host with a commit after it, so it stays abandoned; then the commit goes, and nothing is left out.
+    writeFileSync(join(worktree, 'after.txt'), 'after\n')
+    execFileSync('git', ['add', '-A'], { cwd: worktree })
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-qm', 'After'], { cwd: worktree })
+    github.mergeByHand(1)
+    yield* changes.readSettled
+    execFileSync('git', ['reset', '-q', '--hard', 'HEAD~1'], { cwd: worktree })
+    return { worktree, taskId }
+  })
+
+/**
+ * Settles the task, with `meanwhile` done after settling read where it stands and before it moves it: the first git it
+ * runs in the worktree to ask what is in no pull request, whether a commit is there (`rev-parse -q`), waits for it.
+ */
+const settlingWhile = <E, R>(worktree: string, taskId: string, meanwhile: Effect.Effect<unknown, E, R>) =>
+  Effect.gen(function* () {
+    const spawn = spawner.startApart
+    let reach = () => {}
+    const reached = new Promise<void>((resolve) => (reach = resolve))
+    let go = () => {}
+    const going = new Promise<void>((resolve) => (go = resolve))
+    let held = false
+    const holding = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
+      const [command] = args
+      if (
+        held ||
+        command.command !== 'git' ||
+        command.cwd !== worktree ||
+        !command.args.includes('rev-parse') ||
+        !command.args.includes('-q')
+      )
+        return spawn(...args)
+      held = true
+      reach()
+      const started = going.then(() => spawn(...args))
+      return { result: started.then((one) => one.result), stop: () => void started.then((one) => one.stop()) }
+    })
+    const changes = yield* Changes
+    yield* Effect.gen(function* () {
+      const settling = yield* Effect.forkChild(changes.settleIfMerged(taskId))
+      yield* Effect.promise(() => reached)
+      yield* meanwhile
+      go()
+      yield* Fiber.join(settling)
+    }).pipe(Effect.ensuring(Effect.sync(() => holding.mockRestore())))
+  })
+
 describe('a lead’s pull request tools, at their edges', () => {
   it.live('read a check’s log on the pull request named, a short one whole, and say where there are no checks', () => {
     const { working, bare } = hosted()
@@ -117,7 +182,7 @@ describe('a lead’s pull request tools, at their edges', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
-  it.live('post a reply whose answer was lost only once: asked again, it says to try again or tell the person', () => {
+  it.live('post a reply whose answer was lost only once: asked again, it says to check on the host first', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
     github.addRepository(['meridian', 'api'])
@@ -128,10 +193,10 @@ describe('a lead’s pull request tools, at their edges', () => {
         yield* callTool(lead, 'reply_on_pull_request', { body: 'Seconds, as charges.' }),
         'The code host said: The fake reply failed (unreachable)',
       )
-      // It may be on the pull request already: the same reply isn't posted again.
+      // It may be on the pull request already: the same reply isn't posted again, and the agent hears why.
       assert.strictEqual(
         yield* callTool(lead, 'reply_on_pull_request', { body: 'Seconds, as charges.' }),
-        'Althar could not do that. Try again, or tell the person.',
+        'That may have gone through. Check on the host before trying again.',
       )
       assert.lengthOf(
         github.commentsOn(1).filter((comment) => comment.body.startsWith('Seconds, as charges.')),
@@ -249,6 +314,55 @@ describe('an abandoned task’s pull request that merges after all', () => {
       assert.strictEqual(task?.state, 'abandoned')
       const said = (yield* items(lead.threadId)).filter((item) => item.kind === 'notice').map((item) => String(item.content.title))
       assert.isFalse(said.some((title) => title.startsWith('Not done yet')))
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('leaves one reopened as a draft while settling it read git a draft, and settles it from there next time', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const { worktree, taskId } = yield* mergedAfterAll(working, github)
+      const changes = yield* Changes
+      const sql = yield* SqlClient.SqlClient
+      // Reopened as a draft meanwhile, as one abandoned before its plan started is.
+      yield* settlingWhile(worktree, taskId, sql`UPDATE tasks SET state = 'draft', settled_at = NULL WHERE id = ${taskId}`)
+      assert.strictEqual(yield* stateOf(taskId), 'draft')
+      assert.deepStrictEqual(yield* sql`SELECT type FROM record_events WHERE aggregate_id = ${taskId} AND type = 'task.done'`, [])
+      // Open again, as its plan starting makes it, the next settle reads it where it stands now, and it is done.
+      yield* sql`UPDATE tasks SET state = 'open' WHERE id = ${taskId}`
+      yield* changes.settleIfMerged(taskId)
+      assert.strictEqual(yield* stateOf(taskId), 'done')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('settles one abandoned while settling it read git as done all the same', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const { worktree, taskId } = yield* mergedAfterAll(working, github)
+      const sql = yield* SqlClient.SqlClient
+      // Read open, as one reopened is, and abandoned as git looks: what it made is in all the same.
+      yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${taskId}`
+      yield* settlingWhile(worktree, taskId, sql`UPDATE tasks SET state = 'abandoned' WHERE id = ${taskId}`)
+      assert.strictEqual(yield* stateOf(taskId), 'done')
+      assert.lengthOf(yield* sql`SELECT type FROM record_events WHERE aggregate_id = ${taskId} AND type = 'task.done'`, 1)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('leaves one whose round of work opened while settling it read git open, for that round to settle', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const { worktree, taskId } = yield* mergedAfterAll(working, github)
+      const sql = yield* SqlClient.SqlClient
+      // Read open with no run under way, and a round of work opened as git looks: the round settles it when it ends.
+      yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${taskId}`
+      yield* settlingWhile(worktree, taskId, sql`UPDATE runs SET state = 'running' WHERE task_id = ${taskId}`)
+      assert.strictEqual(yield* stateOf(taskId), 'open')
+      assert.deepStrictEqual(yield* sql`SELECT type FROM record_events WHERE aggregate_id = ${taskId} AND type = 'task.done'`, [])
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })

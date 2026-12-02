@@ -1,9 +1,9 @@
-import { screen } from '@testing-library/react'
+import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ThreadItem } from '@althar/contracts'
-import { logLines } from '@althar/ui'
+import { logLines } from '@althar/ui/thread'
 import { turnsById } from '../src/renderer/shared/turnTime'
 
 import { heardVerb, ThreadBlocks } from '../src/renderer/shared/ThreadBlocks'
@@ -76,14 +76,10 @@ describe('Althar’s lines and a step’s report', () => {
 })
 
 describe('the merge line', () => {
-  it('draws the line as one card, each pull request linked with where it stands, and no line of chat', () => {
-    show([items.mergeLine()])
-    const card = screen.getByRole('region', { name: 'Merge line' })
-    expect(card.querySelectorAll('li')).toHaveLength(4)
-    expect(screen.getByRole('link', { name: /#783/ }).getAttribute('href')).toBe('https://github.com/meridian/api/pull/783')
-    for (const word of ['Merged', 'In the queue', 'Checks running', 'Waiting']) expect(screen.getByText(word)).toBeTruthy()
-    // Nothing of the internal name, the repository or a number said twice.
-    expect(screen.queryByText(/merge line,|AltharIDE|of meridian/i)).toBeNull()
+  it('leaves a merge still moving to the composer’s edge: nothing of it at the thread’s foot', () => {
+    show([items.says('Queuing them.'), items.mergeLine()])
+    expect(screen.queryByRole('region', { name: 'Merging' })).toBeNull()
+    expect(screen.queryByText(/#783/)).toBeNull()
   })
 
   it('folds to one line once every pull request has merged', () => {
@@ -101,23 +97,35 @@ describe('the merge line', () => {
     ])
     expect(screen.queryByText('Waiting')).toBeNull()
   })
+})
 
-  it('says what is wrong with a pull request sent back, and what to do', () => {
-    show([
-      items.mergeLine({
-        rows: [
-          {
-            number: 773,
-            title: 'Board cards show handed-back pictures',
-            url: 'https://github.com/meridian/api/pull/773',
-            state: 'sent_back',
-            reason: 'Checks failed. It goes back in once they pass.',
-          },
-        ],
-      }),
-    ])
-    expect(screen.getByText('Sent back')).toBeTruthy()
-    expect(screen.getByText('Checks failed. It goes back in once they pass.')).toBeTruthy()
+describe('a task’s merge on its way, through the coordinator’s thread', () => {
+  const PULL = 'https://github.com/meridian/api/pull/1231'
+  const errand = (title: string, quiet: boolean, merges: ReadonlyArray<{ label: string; url: string | null }>) =>
+    items.notice(
+      {
+        title,
+        source: 'runtime',
+        errand: { id: 'e1', quiet, merges: merges.map((merge) => ({ ...merge, task: 'task_workers', once: '' })) },
+      },
+      null,
+    )
+  const asked = [items.you('see everything thru to main'), items.says('The workers one merges on its own once it’s ready.')]
+  const kept = errand('Kept your errand: merge the workers readiness pull request', true, [{ label: 'Workers readiness', url: null }])
+  const bound = errand('Its task’s pull request is #1231', true, [{ label: '#1231', url: PULL }])
+
+  it('says nothing of the errand’s quiet lines, and ends folded where it was asked', () => {
+    show([...asked, kept, bound])
+    expect(screen.queryByText(/Kept your errand|Its task’s pull request/)).toBeNull()
+    cleanup()
+
+    const merged = {
+      ...items.mergeLine({ rows: [{ number: 1231, title: 'A worker says when it’s ready', url: PULL, state: 'merged' }] }),
+      id: 'card',
+    }
+    show([...asked, kept, bound, merged, errand('Merged #1231. Errand done', true, [])])
+    expect(screen.queryByRole('region', { name: 'Merging' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Merge line' }).textContent).toMatch(/Merged #1231/)
   })
 })
 
@@ -222,7 +230,7 @@ describe('a turn’s work', () => {
     await userEvent.click(screen.getByRole('button', { name: /orked/ }))
     await userEvent.click(screen.getByRole('button', { name: /bun run test/ }))
     expect(await screen.findByText(/refunds\/router/)).toBeTruthy()
-    expect(client.readOutput).toHaveBeenCalledWith('th1', expect.any(String))
+    expect(client.readOutput).toHaveBeenCalledWith({ threadId: 'th1', itemId: expect.any(String) })
     expect(screen.getByText(long)).toBeTruthy()
   })
 

@@ -9,9 +9,16 @@ export { LocalApiEndpoint, readLocalEndpoint } from './endpoint'
 export { openLocalConnection, apiClient, type ApiConnection } from './client'
 export { BridgeRejected, receiveBridgeIdentity, socketReady } from './bridgeProtocol'
 export { TransportError, TransportReason, transportError } from './errors'
-export { sshArguments, sshEnvironment, sshUpdateArguments, type SshTarget, type SshConnectionOptions } from './sshArguments'
+export {
+  sshArguments,
+  sshEnvironment,
+  sshReleaseInfoArguments,
+  sshUpdateArguments,
+  type SshTarget,
+  type SshConnectionOptions,
+} from './sshArguments'
 
-export { httpsOrigin, tlsPublicKeyPin, homeHttpsAgent, httpsJson } from './https'
+export { httpsOrigin, tlsPublicKeyPin, homeHttpsAgent, httpsJson, type HomeDial } from './https'
 export {
   openHttpsConnection,
   prepareApprovalKeyEnrollment,
@@ -23,9 +30,23 @@ export {
 } from './webSocket'
 
 export { createDeviceKey, signDeviceMessage, encodePairingCode, decodePairingCode, completeDevicePairing, type DeviceKey } from './pairing'
-export { selfSignedCertificate, type SelfSigned } from './selfSigned'
+export { issueCertificate, newKey, selfSignedCertificate, type CertificateUse, type IssueOptions, type SelfSigned } from './selfSigned'
 
 export { untilPortCloses } from './lifetime'
+
+export {
+  relayBackoff,
+  relayLink,
+  type RelayAnswer,
+  type RelayClient,
+  type RelayDoor,
+  type RelayLink,
+  type RelayLinkEvent,
+  type RelayLinkOptions,
+  type RelayNodeAddress,
+  type PassNeed,
+} from './relayLink'
+export { RELAY_FRAME_LIMIT, relayKey, relayLinkProof, type RelayKey, type RelayRefusal } from './relayFrames'
 
 export type { HttpsHomeTarget } from '@althar/contracts'
 

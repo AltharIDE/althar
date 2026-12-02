@@ -9,6 +9,7 @@ import type { NotFound, UnknownAgent } from './errors'
 import { SignIns } from './SignIns'
 import { PlanUsage } from './PlanUsage'
 import { Copilot } from './Copilot'
+import { Models } from './Models'
 
 /*
  * Signing an agent's account in inside Althar (ADR-012), rather than in a
@@ -62,7 +63,7 @@ export class AccountSignIns extends Context.Service<
     cancel(flowId: string): Effect.Effect<void>
   }
 >()('@althar/runtime/AccountSignIns') {
-  static readonly layer: Layer.Layer<AccountSignIns, never, Agents | Accounts | SignIns | PlanUsage | RuntimeConfig | Copilot> =
+  static readonly layer: Layer.Layer<AccountSignIns, never, Agents | Accounts | SignIns | PlanUsage | RuntimeConfig | Copilot | Models> =
     Layer.effect(
       AccountSignIns,
       Effect.gen(function* () {
@@ -72,6 +73,7 @@ export class AccountSignIns extends Context.Service<
         const planUsage = yield* PlanUsage
         const config = yield* RuntimeConfig
         const copilot = yield* Copilot
+        const models = yield* Models
         const scope = yield* Scope.Scope
         const flows = new Map<string, Flow>()
         let made = 0
@@ -96,7 +98,7 @@ export class AccountSignIns extends Context.Service<
               const account = yield* accounts.get(accountId)
               const entry = yield* agents.get(account.agentId)
               const host = inputHost === undefined ? undefined : signInHost(inputHost)
-              if (host === null || (host !== undefined && entry.definition.native !== 'copilot'))
+              if (host === null || (host !== undefined && entry.definition.native === undefined))
                 return yield* new NoSignInHere({ agentId: account.agentId, way: 'Use a GitHub Enterprise hostname or HTTPS address.' })
               yield* accounts.prepare(account)
               // One at a time per agent: a new one stops the one before.
@@ -104,7 +106,7 @@ export class AccountSignIns extends Context.Service<
               // The clock as the flow's events come, outside any effect: Effect's, so a test's clock is the one they read.
               const clock = yield* Clock.Clock
               const flowId = `signin_${clock.currentTimeMillisUnsafe().toString(36)}_${(made += 1)}`
-              if (entry.definition.native === 'copilot') {
+              if (entry.definition.native !== undefined) {
                 if (way !== 'browser') return yield* new NoSignInHere({ agentId: account.agentId, way })
                 let fiber: Fiber.Fiber<void> | undefined
                 const flow: Flow = {
@@ -127,6 +129,8 @@ export class AccountSignIns extends Context.Service<
                       if (config.openUrl) Effect.runFork(config.openUrl(challenge.page))
                     })
                     .pipe(
+                      // Signed in again, it may be someone else's sign-in, offered other models: its models are asked afresh.
+                      Effect.andThen(models.forgetAccount(accountId)),
                       Effect.andThen(signIns.account(account, true)),
                       Effect.andThen(planUsage.retell),
                       Effect.andThen(
@@ -197,8 +201,10 @@ export class AccountSignIns extends Context.Service<
                     case 'done':
                       // Signed in: checked again, so every screen shows it, before the window hears it; plan usage told again
                       // with it, so a warning that the old sign-in was ending goes from the bar at once (DEV-196).
+                      // Signed in again, it may be someone else's sign-in, offered other models: its models are asked afresh.
                       Effect.runFork(
-                        signIns.account(account, true).pipe(
+                        models.forgetAccount(accountId).pipe(
+                          Effect.andThen(signIns.account(account, true)),
                           Effect.flatMap(() =>
                             planUsage.retell.pipe(
                               Effect.ensuring(

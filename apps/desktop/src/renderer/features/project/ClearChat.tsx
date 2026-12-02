@@ -1,4 +1,4 @@
-import { ClearChatDialog, ClearedLine, type ClearKind } from '@althar/ui'
+import { ClearChatDialog, ClearedLine, type ClearKind } from '@althar/ui/thread'
 import { type ReactNode, useRef, useState } from 'react'
 
 import type { MeterClear } from '../../shared/ContextMeter'

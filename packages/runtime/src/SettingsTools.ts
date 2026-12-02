@@ -26,13 +26,15 @@ import {
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { setActive } from '@althar/skills'
-import { Context, type Crypto, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Automations } from './Automations'
 import { Busy } from './Busy'
+import { ownOf, workerAtOnceKey } from './workerAtOnce'
 import { CanvasSaves } from './CanvasSaves'
-import { Changes } from './Changes'
+import type { Changes } from './Changes'
 import { Agents, RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { BranchNotFound } from './errors'
@@ -42,7 +44,7 @@ import { homeWorkers } from './homeWorkers'
 import { Instance } from './Instance'
 import { Models } from './Models'
 import { notesOf } from './notes'
-import { Permissions } from './Permissions'
+import type { Permissions } from './Permissions'
 import { newProjectDefaultsOf, plansAndReviewsOf, setNewProjectDefaults, setPlansAndReviews } from './plansAndReviews'
 import {
   accountsOf,
@@ -63,7 +65,7 @@ import {
 } from './Policies'
 import { Projects } from './Projects'
 import { projectTracker } from './projectTracker'
-import { PullRequestScreenshots } from './PullRequestScreenshots'
+import type { PullRequestScreenshots } from './PullRequestScreenshots'
 import { reviewSeal, setReviewSeal, setReviewSealStyle } from './pullRequestReview'
 import { fact, timestamp } from './records'
 import { postTeamReviews, sendMidTurn, setPostTeamReviews, setSendMidTurn } from './Reviews'
@@ -72,7 +74,9 @@ import { applyRules, type RulesSent } from './rulesChange'
 import { workedOutReach } from './sandboxReach'
 import { listSkills } from './Skills'
 import { addItem, updateItem } from './threads'
-import { POOL, ToolRefused, ToolServer, type Tool, type ToolAccess } from './ToolServer'
+import { defineTool, POOL } from './toolDefinition'
+import { ToolServer, type ToolAccess } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 import { agentTools } from './agentTools'
 import { changesOf, defaultEfforts, inWords, modelsTurnedOff, plainNames, said, type Names } from './settingWords'
 
@@ -130,7 +134,7 @@ interface Section {
 type Needs =
   | SqlClient.SqlClient
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Instance
   | Policies
   | Permissions
@@ -571,8 +575,8 @@ export class SettingsTools extends Context.Service<
             titlePattern: field('Pull request titles', 'a pattern, or null for what each repository says', Schema.NullOr(Schema.String)),
             end: field(
               'How a task ends',
-              'draft, ready (a pull request), none (its branch), or null for a draft where Althar is connected',
-              Schema.NullOr(Schema.Literals(['draft', 'ready', 'none'])),
+              'draft, ready (a pull request), none (its branch pushed), here (kept on this computer, nothing pushed), or null for a draft where Althar is connected',
+              Schema.NullOr(Schema.Literals(['draft', 'ready', 'none', 'here'])),
             ),
             pushCommits: field('Push the lead’s commits automatically', SWITCH, Schema.Boolean),
             postScreenshots: field('Post screenshots automatically', SWITCH, Schema.Boolean),
@@ -875,26 +879,55 @@ export class SettingsTools extends Context.Service<
           id: 'althar/computers',
           title: 'Computers',
           scope: 'althar',
-          note: "Where the home's agents run: the home, and the workers it runs tasks on, one task at a time each. Adding a worker and removing one are the person's.",
-          fields: {},
+          note: "Where the home's agents run: the home, and the workers it runs tasks on, as many side by side as each takes. Adding a worker and removing one are the person's.",
+          fields: {
+            workersAtOnce: field(
+              'Agents at once, on each worker',
+              'by worker id, a number from 1 to 16, or null for what Althar works out from its cores and memory; only those named change',
+              Schema.Record(Schema.String, Schema.NullOr(AtOnceCount)),
+            ),
+          },
           read: () =>
             Effect.gen(function* () {
-              const { enabled, workers } = yield* homeWorkers((yield* RuntimeConfig).workers)
+              const { enabled, workers } = yield* homeWorkers((yield* RuntimeConfig).workers, yield* (yield* Busy).workers)
               const projects = (worker: HomeWorker) =>
                 worker.projects.length === 0 ? 'no projects' : worker.projects.map(({ name }) => name).join(', ')
-              const where = (worker: HomeWorker) =>
-                !worker.connected
-                  ? 'offline'
-                  : worker.task !== null
-                    ? `at work on ${worker.task.title} (${worker.task.project})`
-                    : worker.busy
-                      ? 'at work'
-                      : 'free'
+              const tasks = (worker: HomeWorker) => {
+                const all = worker.tasks ?? (worker.task === null ? [] : [worker.task])
+                return all.length === 0 ? '' : `: ${all.map((task) => `${task.title} (${task.project})`).join(', ')}`
+              }
+              const where = (worker: HomeWorker) => {
+                if (!worker.connected) return 'offline'
+                const running = (worker.tasks ?? (worker.task === null ? [] : [worker.task])).length
+                // One that runs tasks side by side, against its own number; an older release, one at a time.
+                const of = worker.atOnce === undefined ? 'one at a time' : `${running} of ${worker.atOnce.count} at once`
+                return `${running === 0 ? 'free' : worker.busy ? 'full' : 'at work'}, ${of}${tasks(worker)}`
+              }
+              // Every worker the home enrolled, connected or not, with its own number as kept, or null at its default: what a
+              // change takes, so its Undo puts back what it was, across a worker going offline and back too.
+              const kept = yield* (yield* SqlClient.SqlClient)<{ key: string; value: string }>`
+                SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'`
+              const own = new Map(kept.map((row) => [row.key, ownOf(row.value)]))
               return {
+                workersAtOnce: Object.fromEntries(
+                  ((yield* RuntimeConfig).workers?.enrolled?.() ?? []).map(
+                    (worker) => [worker.workerId, own.get(workerAtOnceKey(worker.workerId)) ?? null] as const,
+                  ),
+                ),
                 workers: enabled
                   ? workers.map((worker) => `${worker.workerId}: ${where(worker)}; may work on ${projects(worker)}`)
                   : 'This home takes no workers.',
               }
+            }),
+          write: (_projectId, change) =>
+            Effect.gen(function* () {
+              const asked = change['workersAtOnce'] as Readonly<Record<string, number | null>> | undefined
+              if (asked === undefined) return
+              const known = new Set(((yield* RuntimeConfig).workers?.enrolled?.() ?? []).map((one) => one.workerId))
+              const unknown = Object.keys(asked).filter((workerId) => !known.has(workerId))
+              if (unknown.length > 0) return yield* Effect.fail(new Error(`This home has no worker ${unknown.join(', ')}.`))
+              const busy = yield* Busy
+              for (const [workerId, count] of Object.entries(asked)) yield* busy.setWorker(workerId, count)
             }),
         },
         {
@@ -1060,9 +1093,8 @@ export class SettingsTools extends Context.Service<
         return lines.join('\n')
       }
 
-      const readSettings = (access: ToolAccess, input: unknown) =>
+      const readSettings = (access: ToolAccess, asked: typeof Reading.Type) =>
         Effect.gen(function* () {
-          const asked = yield* read(Reading, input, 'that')
           if (asked.section !== undefined) {
             const section = sectionOf(asked.section)
             if (section === undefined) return yield* unknownSection(asked.section)
@@ -1222,7 +1254,12 @@ export class SettingsTools extends Context.Service<
           }>`SELECT content, project_id FROM thread_items WHERE id = ${row.itemId}`
           if (item === undefined) return
           const content = JSON.parse(item.content) as SettingChangeCard
-          yield* updateItem(item.projectId, row.itemId, { ...content, state, said, ...(changeId === undefined ? {} : { changeId }) })
+          yield* updateItem(item.projectId, row.itemId, 'setting', {
+            ...content,
+            state,
+            said,
+            ...(changeId === undefined ? {} : { changeId }),
+          })
           yield* fact({
             ...(row.projectId === null ? {} : { projectId: row.projectId as ProjectId }),
             aggregateType: 'setting',
@@ -1234,10 +1271,9 @@ export class SettingsTools extends Context.Service<
           })
         })
 
-      const change = (access: ToolAccess, input: unknown) =>
+      const change = (access: ToolAccess, asked: typeof Changing.Type) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const asked = yield* read(Changing, input, 'that change')
           if (access.role === 'reviewer') return yield* new ToolRefused({ message: 'A reviewer only reads.' })
           let section: Section | undefined
           let given: Values
@@ -1399,7 +1435,7 @@ export class SettingsTools extends Context.Service<
           }>`SELECT content, project_id FROM thread_items WHERE id = ${itemId}`
           if (item !== undefined) {
             const content = JSON.parse(item.content) as SettingChangeCard
-            yield* updateItem(item.projectId, itemId, { ...content, state: 'done', changeId: row.id, said: null })
+            yield* updateItem(item.projectId, itemId, 'setting', { ...content, state: 'done', changeId: row.id, said: null })
           }
           yield* fact({
             ...(row.projectId === null ? {} : { projectId: row.projectId as ProjectId }),
@@ -1462,59 +1498,46 @@ export class SettingsTools extends Context.Service<
           return found
         })
 
-      const tool = (
-        name: string,
-        description: string,
-        input: Readonly<Record<string, unknown>>,
-        call: (access: ToolAccess, input: unknown) => Effect.Effect<string, unknown, Needs>,
-      ): Tool => ({
-        name,
-        description,
-        input,
-        call: (value, access) =>
-          provide(call(access, value)).pipe(
-            Effect.catch((error) =>
-              error instanceof ToolRefused
-                ? Effect.fail(error)
-                : Effect.andThen(
-                    Effect.logWarning('A settings tool did not succeed', error),
-                    Effect.fail(new ToolRefused({ message: 'Althar could not do that. Try again, or tell the person.' })),
-                  ),
-            ),
-          ),
-      })
-
-      yield* (yield* ToolServer).serve(POOL, [
-        tool(
-          'read_settings',
-          `The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/notes) and Althar's own (althar/agents, althar/skills, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.`,
-          {
-            type: 'object',
-            properties: {
-              section: { type: 'string', description: 'A section, as project/rules or althar/tasks; every one without it.' },
-            },
-          },
-          readSettings,
-        ),
-        tool(
-          'change_settings',
-          "Changes settings in one section, as the person can on its screen, through the same call, so the screen shows it at once: give the section and, in change, each setting by its key in the shape read_settings says it takes (a list whole). Each change is a line in your thread, before and after, with Undo, and Settings says who changed it. Tightening (asking more, pausing, turning something off) and plain changes go at once. A change that loosens what asks (fewer asks, a rule taken out of Never or Ask me, Allow everything on, a host or command let through, the team's reviews posted unasked, automations un-paused) goes only where the person's own message in this turn asked for it, and the line quotes them (name it with message_id, as read_turn gives it, where they sent several); otherwise it waits for them on a card. Undo a change with undo and its id: undoing a tightening is a loosening. Secrets, sign-ins, connections and removing a repository or the project stay the person's.",
-          {
-            type: 'object',
-            properties: {
-              section: { type: 'string', description: 'The section, as read_settings names it: project/rules, althar/tasks.' },
-              change: { type: 'object', description: 'Each setting that changes, by its key, in the shape read_settings says it takes.' },
-              undo: { type: 'string', description: 'A change to put back, by the id its answer gave, instead of section and change.' },
-              why: { type: 'string', description: 'Why, in a line, shown on the card where it waits for the person.' },
-              message_id: {
-                type: 'string',
-                description: "The person's message in this turn the change acts on, where it loosens what asks.",
+      const toolServer = yield* ToolServer
+      yield* provide(
+        toolServer.serve([
+          defineTool({
+            name: 'read_settings',
+            roles: POOL,
+            description: `The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/notes) and Althar's own (althar/agents, althar/skills, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.`,
+            input: {
+              type: 'object',
+              properties: {
+                section: { type: 'string', description: 'A section, as project/rules or althar/tasks; every one without it.' },
               },
             },
-          },
-          change,
-        ),
-      ])
+            decode: Reading,
+            call: (asked, access) => readSettings(access, asked),
+          }),
+          defineTool({
+            name: 'change_settings',
+            roles: POOL,
+            description:
+              "Changes settings in one section, as the person can on its screen, through the same call, so the screen shows it at once: give the section and, in change, each setting by its key in the shape read_settings says it takes (a list whole). Each change is a line in your thread, before and after, with Undo, and Settings says who changed it. Tightening (asking more, pausing, turning something off) and plain changes go at once. A change that loosens what asks (fewer asks, a rule taken out of Never or Ask me, Allow everything on, a host or command let through, the team's reviews posted unasked, automations un-paused) goes only where the person's own message in this turn asked for it, and the line quotes them (name it with message_id, as read_turn gives it, where they sent several); otherwise it waits for them on a card. Undo a change with undo and its id: undoing a tightening is a loosening. Secrets, sign-ins, connections and removing a repository or the project stay the person's.",
+            input: {
+              type: 'object',
+              properties: {
+                section: { type: 'string', description: 'The section, as read_settings names it: project/rules, althar/tasks.' },
+                change: { type: 'object', description: 'Each setting that changes, by its key, in the shape read_settings says it takes.' },
+                undo: { type: 'string', description: 'A change to put back, by the id its answer gave, instead of section and change.' },
+                why: { type: 'string', description: 'Why, in a line, shown on the card where it waits for the person.' },
+                message_id: {
+                  type: 'string',
+                  description: "The person's message in this turn the change acts on, where it loosens what asks.",
+                },
+              },
+            },
+            decode: Changing,
+            unreadable: (why) => `Althar couldn't read that change: ${why}`,
+            call: (asked, access) => change(access, asked),
+          }),
+        ]),
+      )
 
       return SettingsTools.of({
         answer: (itemId, yes) => provide(answer(itemId, yes)),
@@ -1566,7 +1589,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   setModelBlocked: 'althar/agents.turnedOff',
   installAgent: 'person: installing an agent on this computer',
   saveAcpConnection: 'person: choosing an executable and the agent account it runs on',
-  startAcpCheck: 'person: starting an agent and sending prompts on its own account',
+  checkAcpConnection: 'person: starting an agent and sending prompts on its own account',
   removeAcpConnection: 'person: removing an agent connection from this computer',
   addAccount: 'person: an agent’s accounts and their sign-ins',
   startAccountSignIn: 'person: an agent’s accounts and their sign-ins',
@@ -1576,6 +1599,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   renameAccount: 'person: an agent’s accounts and their sign-ins',
   orderAccounts: 'person: an agent’s accounts and their sign-ins',
   removeAccount: 'person: an agent’s accounts and their sign-ins',
+  signOutAccount: 'person: an agent’s accounts and their sign-ins',
   // althar/skills
   stageSkill: 'person: installing a skill is the person’s',
   approveSkill: 'person: installing a skill is the person’s',
@@ -1585,6 +1609,16 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   disconnect: 'person: connections and their sign-ins',
   // althar/computers
   removeWorker: "person: taking a worker out of the home revokes its certificate, the person's (althar/computers says so)",
+  addWorker: "person: adding a worker installs a service on a machine of the person's own and lets it into the home",
+  createWorkerCode: "person: a worker's one-time code lets a machine into the home, the person's to hand over",
+  setWorkerProjects: "person: which projects a worker works on grants that machine their code, the person's to give",
+  setWorkerAgentsAtOnce: 'althar/computers.workersAtOnce',
+  updateWorker: "person: updating a worker restarts its service between its runs, the person's to time (althar/computers' updates)",
+  cancelWorkerUpdate: 'person: takes back an update the person asked of a worker',
+  // althar/computers: phones
+  revokeConnectionDevice: 'person: removing a phone takes its key off this computer, the person’s',
+  setPhoneAccess: 'person: letting phones reach this computer opens it on the network, the person’s',
+  createPairingCode: 'person: pairing a phone takes the phone in the person’s hand',
   // althar/this-mac
   setAgentsAtOnce: 'althar/this-mac.agentsAtOnce',
   setFolderWait: 'althar/this-mac.folderWait',

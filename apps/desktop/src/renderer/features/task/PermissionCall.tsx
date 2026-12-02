@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { AttentionRequest } from '@althar/contracts'
-import { LinkButton, Permission, type PermissionFocus, Permissions } from '@althar/ui'
+import { LinkButton } from '@althar/ui/primitives'
+import { Permission, type PermissionFocus, Permissions } from '@althar/ui/thread'
 
 import { permissionOf, type Reply, replyOf, waitedWords } from '../../shared/permissions'
 
@@ -82,6 +83,7 @@ const useAnswers = (onAnswer: AnswerCall) => {
     void Promise.resolve(onAnswer(attentionId, reply.decision, reply.reason, reply.always)).then((through) => {
       if (through === false) setRound((now) => now + 1)
     })
+  // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; the answer only starts it afresh where it didn't go through.
   return { round, send }
 }
 

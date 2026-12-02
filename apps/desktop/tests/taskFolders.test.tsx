@@ -68,7 +68,7 @@ describe('finished tasks’ folders under Work on this computer', () => {
     const legend = await within(page).findByRole('button', { name: /Can go now 2\.4 GB.*Held back 2\.3 GB/ })
     await userEvent.click(within(page).getByRole('combobox', { name: 'Remove finished tasks’ folders' }))
     await userEvent.click(within(document.body).getByRole('option', { name: 'Only when I clean up' }))
-    expect(client.setFolderWait).toHaveBeenLastCalledWith('never')
+    expect(client.setFolderWait).toHaveBeenLastCalledWith({ wait: 'never' })
     expect(await within(page).findByText('Their branches stay.')).toBeTruthy()
     // The legend opens the folders, held back apart with why.
     await userEvent.click(legend)
@@ -146,11 +146,33 @@ describe('finished tasks’ folders under Work on this computer', () => {
     const held = await screen.findByRole('region', { name: 'Held back' })
     await userEvent.click(within(held).getByRole('button', { name: 'Remove' }))
     await userEvent.click(within(held).getByRole('button', { name: 'Remove anyway' }))
-    expect(client.removeTaskFolder).toHaveBeenLastCalledWith('t2', { why: 'uncommitted', count: 3 })
+    expect(client.removeTaskFolder).toHaveBeenLastCalledWith({ taskId: 't2', seen: { why: 'uncommitted', count: 3 } })
     expect(await within(page).findByText('Freed 4.1 GB just now')).toBeTruthy()
     // A row opens its task.
     await userEvent.click(within(screen.getByRole('region', { name: 'Goes with Clean up' })).getByText('CI on Windows'))
     expect(onTask).toHaveBeenCalledWith('th1')
+  })
+
+  it('says how many folders something kept open, and holds back one it can’t count', async () => {
+    const running: TaskFolders = {
+      ...FOLDERS,
+      folders: [
+        ...FOLDERS.folders,
+        { ...FOLDERS.folders[1]!, taskId: 't3', threadId: 'th3', title: 'Still going', held: { why: 'running', count: null } },
+      ],
+    }
+    const { client } = fakeClient({
+      getTaskFolders: vi.fn(async () => running),
+      cleanUpFolders: vi.fn(async () => ({ freed: 0, failed: 2 })),
+    })
+    withServices(<Settings />, client)
+    const page = screen.getByRole('main')
+    await userEvent.click(await within(page).findByRole('button', { name: 'Clean up' }))
+    expect((await within(page).findByRole('alert')).textContent).toBe('2 folders couldn’t be removed: something has them open.')
+    await userEvent.click(within(page).getByRole('button', { name: /Can go now/ }))
+    const held = await screen.findByRole('region', { name: 'Held back' })
+    expect(within(held).getByText('Still going')).toBeTruthy()
+    expect(within(held).getByText('Running')).toBeTruthy()
   })
 
   it('says what couldn’t be done: a folder something has open, or a choice that couldn’t be kept', async () => {

@@ -1,4 +1,4 @@
-import { slashPath } from '@althar/testing'
+import { identify, slashPath } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,13 +18,14 @@ import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { ShipRefused } from '../src/errors'
 import { Instance } from '../src/Instance'
+import { MergeLine } from '../src/MergeLine'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { removeWorktree } from '../src/worktreeRemoval'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
+import { callTool, fakeConnectors, HOST, hosted, items, runtime, settle, until } from './support'
 
 /*
  * The edges of a task's several changes (a task is a conversation plus
@@ -516,6 +517,26 @@ describe('removing a task’s worktree', () => {
   })
 })
 
+describe('a test identity in the repository’s config', () => {
+  it.live('is said in the task’s thread where Althar commits for it, naming the file and the value, and Althar commits as itself', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      // What a test left in the repository's own config, which every worktree of it shares.
+      identify(working, 'T', 't@t.test')
+      writeFileSync(join(task.path, 'notes.txt'), 'half done\n')
+      assert.include(yield* callTool(task.lead, 'remove_part', { part: 'workspace', why: 'Only reading now.' }), 'is a copy now')
+      assert.strictEqual(git(working, 'log', '-1', '--format=%an <%ae>', 'althar/add-a-retry'), 'Althar <althar@localhost>')
+      const said = (yield* notices(task.threadId)).find((title) => title.startsWith('Git here would write commits as a test’s identity'))
+      assert.include(said ?? '', '“T” (user.name) from ')
+      assert.include(said ?? '', '“t@t.test” (user.email) from ')
+      assert.include(said ?? '', join(slashPath(working), '.git', 'config'))
+      // The person's config is left as it was: Althar never edits it.
+      assert.strictEqual(git(working, 'config', '--local', '--get', 'user.email'), 't@t.test')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+})
+
 describe('pointing a running task’s change at another branch', () => {
   it.live('changes nothing for the branch it works toward already, a branch there isn’t, or work not committed', () => {
     const { working, github } = onGitHub({ 'RELEASE.md': '0.8.0' })
@@ -555,6 +576,9 @@ describe('pointing a running task’s change at another branch', () => {
         yield* callTool(task.lead, 'work_toward', { toward: 'release/0.8.0' }),
         /still works toward main: its commits conflict with release\/0\.8\.0 in change\.txt\.$/,
       )
+      // Nothing moved, it is refused, not done: whoever asked keeps the branch they named, and why.
+      const refused = yield* Effect.flip((yield* Runs).workToward({ taskId: task.taskId, toward: 'release/0.8.0' }))
+      assert.match(String((refused as { message?: unknown }).message), /still works toward main: its commits conflict/)
       const after = (yield* workspacesOf(task.taskId))[0]
       assert.deepStrictEqual([after?.branch, after?.toward], [before.branch, null])
       assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), before.branch)
@@ -577,6 +601,36 @@ describe('a stack of changes', () => {
       )
       assert.strictEqual(github.changes[1]?.state, 'open')
       assert.include(yield* notices(task.threadId), 'PR #2 merges once PR #1 below it has: press Merge again then.')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('refuses Merge when checks pass on the one above while the one below is open, and only in the same repository', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* stacked(working, github)
+      const press = (pressId: string) =>
+        Effect.flatMap(MergeLine, (line) =>
+          line.press({ projectId: task.projectId, taskId: task.taskId, url: task.url, head: github.changes[1]?.headSha ?? '', pressId }),
+        )
+      const belowOf = Effect.map(
+        Effect.flatMap(Queries, (queries) => queries.thread(task.threadId)),
+        (thread) => thread.task.changes.find((one) => one.url === task.url)?.change?.below,
+      )
+      assert.strictEqual(yield* belowOf, 'PR #1')
+      // Ready for review, as a pull request Merge when checks pass is offered on is.
+      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.draft', json('false')) WHERE url = ${task.url}`
+      const refused = yield* Effect.flip(press('cmd_1'))
+      assert.match(refused.message, /stacked on another open pull request/)
+      // The one below in another repository, its branch named the same: not what this one goes into.
+      const below = (yield* workspacesOf(task.taskId))[0]
+      const [binding] = yield* sql<{ projectId: string; createdAt: string }>`
+        SELECT project_id, created_at FROM repository_bindings WHERE id = (SELECT binding_id FROM workspaces WHERE id = ${below?.id ?? ''})`
+      const other = `repo_${'0'.repeat(31)}1`
+      yield* sql`INSERT INTO repository_bindings ${sql.insert({ id: other, projectId: binding?.projectId ?? '', slug: 'other', role: 'secondary', displayName: 'other', createdAt: binding?.createdAt ?? '' })}`
+      yield* sql`UPDATE workspaces SET binding_id = ${other} WHERE id = ${below?.id ?? ''}`
+      assert.isUndefined(yield* belowOf)
+      yield* press('cmd_2')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -830,6 +884,176 @@ describe('following what a lead does with git', () => {
       )
       assert.lengthOf(started, 1)
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('says a change’s folder is on no branch once, though what its lead’s turns’ ends owed is given again after a restart', () => {
+    const { working, github } = onGitHub()
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-follow-')), 'profile.sqlite')
+    const launch = () =>
+      Queries.layer.pipe(Layer.provideMerge(runtime(file, {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })))
+    const nowhere = 'The folder of althar/add-a-retry is on no branch: its lead puts it back on althar/add-a-retry.'
+    const said = (threadId: string) => Effect.map(notices(threadId), (all) => all.filter((title) => title === nowhere))
+    return Effect.gen(function* () {
+      // Said as its lead's turn ends; then Althar stops as a launch would that said it and never marked what followed done.
+      const task = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* opened(working)
+        git(task.path, 'switch', '-q', '--detach')
+        yield* say(task.threadId, 'How is it going?')
+        yield* settle()
+        assert.lengthOf(yield* said(task.threadId), 1)
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${task.threadId}`
+        return task
+      }).pipe(Effect.provide(launch()))
+      // Given again, its folder still on no branch: the thread has the line, so it isn't said again.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* said(task.threadId), 1)
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
+  it.live('says a change’s folder is on no branch again on a later launch, once it was said to be somewhere else between', () => {
+    const { working, github } = onGitHub()
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-follow-')), 'profile.sqlite')
+    const launch = () =>
+      Queries.layer.pipe(Layer.provideMerge(runtime(file, {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })))
+    const nowhere = 'The folder of althar/add-a-retry is on no branch: its lead puts it back on althar/add-a-retry.'
+    const onMain =
+      'The folder of althar/add-a-retry is on main, the branch its change works toward: its lead puts it back on althar/add-a-retry.'
+    const folderLines = (threadId: string) =>
+      Effect.map(notices(threadId), (all) => all.filter((title) => title === nowhere || title === onMain))
+    return Effect.gen(function* () {
+      // Off its branch, then on what it works toward, each said once.
+      const task = yield* Effect.gen(function* () {
+        const task = yield* opened(working)
+        git(task.path, 'switch', '-q', '--detach')
+        yield* say(task.threadId, 'How is it going?')
+        yield* settle()
+        git(task.path, 'switch', '-q', '--ignore-other-worktrees', 'main')
+        yield* say(task.threadId, 'And now?')
+        yield* settle()
+        assert.deepStrictEqual(yield* folderLines(task.threadId), [nowhere, onMain])
+        return task
+      }).pipe(Effect.provide(launch()))
+      // On a later launch, off its branch again: the thread's last word on its folder was another, so it is told again.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        yield* (yield* Sessions).startLast(task.threadId)
+        git(task.path, 'switch', '-q', '--detach')
+        yield* say(task.threadId, 'And now?')
+        yield* settle()
+        assert.deepStrictEqual(yield* folderLines(task.threadId), [nowhere, onMain, nowhere])
+        git(task.path, 'switch', '-q', 'althar/add-a-retry')
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
+  it.live('says a change’s folder is on no branch again after a restart where the turn that said it was undone', () => {
+    const { working, github } = onGitHub()
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-follow-')), 'profile.sqlite')
+    const launch = () =>
+      Queries.layer.pipe(Layer.provideMerge(runtime(file, {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })))
+    const nowhere = 'The folder of althar/add-a-retry is on no branch: its lead puts it back on althar/add-a-retry.'
+    /** The line as the thread shows it: what isn't undone. */
+    const shown = (threadId: string) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) =>
+          sql<{
+            content: string
+          }>`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'notice' AND undone_at IS NULL`,
+      ).pipe(Effect.map((rows) => rows.filter((row) => (JSON.parse(row.content) as { title?: string }).title === nowhere)))
+    return Effect.gen(function* () {
+      // Said, then undone with the turn it followed; then Althar stops as a launch would that never marked what followed done.
+      const task = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* opened(working)
+        git(task.path, 'switch', '-q', '--detach')
+        yield* say(task.threadId, 'How is it going?')
+        yield* settle()
+        assert.lengthOf(yield* shown(task.threadId), 1)
+        yield* sql`UPDATE thread_items SET undone_at = created_at WHERE thread_id = ${task.threadId} AND kind = 'notice'
+          AND instr(content, ${nowhere}) > 0`
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${task.threadId}`
+        return task
+      }).pipe(Effect.provide(launch()))
+      // Given again, its folder still on no branch: what the thread shows doesn't say it, so it is said.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* shown(task.threadId), 1)
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
+  it.live('follows a folder its lead switched once Althar is back, where it stopped before it looked, and only once', () => {
+    const { working, github } = onGitHub()
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-follow-')), 'profile.sqlite')
+    /** A launch on the same profile: one that looks at a lead's folder an hour after its turn, so never does, where it says. */
+    const launch = (reports?: Duration.Duration) =>
+      Queries.layer.pipe(
+        Layer.provideMerge(
+          runtime(
+            file,
+            {},
+            {
+              connectors: fakeConnectors({ github }),
+              listenEvery: Duration.hours(1),
+              ...(reports === undefined ? {} : { idle: { reports } }),
+            },
+          ),
+        ),
+      )
+    const started = (threadId: string) =>
+      Effect.map(items(threadId), (all) =>
+        all.filter((item) => item.kind === 'notice' && (item.content as { step?: { kind?: string } }).step?.kind === 'new_change'),
+      )
+    /** What the lead's turns' ends owe, as the store keeps it. */
+    const owed = (threadId: string) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ state: string }>`
+          SELECT state FROM work_items WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${threadId}`,
+      )
+    return Effect.gen(function* () {
+      // Its lead's turn ends with its folder on a branch of its own, and Althar stops before it looks.
+      const task = yield* Effect.gen(function* () {
+        const task = yield* opened(working)
+        git(task.path, 'switch', '-q', '-c', 'althar/spike')
+        yield* say(task.threadId, 'How is it going?')
+        assert.lengthOf(yield* workspacesOf(task.taskId), 1)
+        assert.include(
+          (yield* owed(task.threadId)).map((one) => one.state),
+          'claimed',
+        )
+        return task
+      }).pipe(Effect.provide(launch(Duration.hours(1))))
+      // Back, what the turn's end owed is done: the branch is a change of the task's.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* settle()
+        assert.deepStrictEqual(
+          (yield* workspacesOf(task.taskId)).map((one) => [one.branch, one.state]),
+          [
+            ['althar/add-a-retry', 'away'],
+            ['althar/spike', 'ready'],
+          ],
+        )
+        assert.lengthOf(yield* started(task.threadId), 1)
+        assert.deepStrictEqual([...new Set((yield* owed(task.threadId)).map((one) => one.state))], ['done'])
+        // Then it stops as a launch would that followed it and never said so: what the turns' ends owed, owed still.
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${task.threadId}`
+      }).pipe(Effect.provide(launch()))
+      // Given again, it follows nothing more.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* workspacesOf(task.taskId), 2)
+        assert.lengthOf(yield* started(task.threadId), 1)
+      }).pipe(Effect.provide(launch()))
+    })
   })
 
   it.live('starts a branch made in the folder of a change toward a branch only on the remote where that change started', () => {

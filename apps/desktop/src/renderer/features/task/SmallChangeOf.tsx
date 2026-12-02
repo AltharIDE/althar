@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep } from '@althar/contracts'
-import { Model, SmallChange, type SmallChangeChecks, type SmallChangeReview, type SmallChangeReviewWhen, Problem } from '@althar/ui'
+import { Model, Problem } from '@althar/ui/primitives'
+import { SmallChange, type SmallChangeChecks, type SmallChangeReview, type SmallChangeReviewWhen } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { type MergeStanding, mergeStandingOf } from '../../data/merges'
@@ -215,8 +216,11 @@ export function SmallChangeOf({
     setChosen(next)
     const done =
       next === 'before'
-        ? client.makeItAFullTask(card.taskId)
-        : client.setReviewAfterMerge(card.taskId, next === 'none' ? 'none' : card.afterMerge?.project === 'none' ? 'review' : null)
+        ? client.makeItAFullTask({ taskId: card.taskId })
+        : client.setReviewAfterMerge({
+            taskId: card.taskId,
+            review: next === 'none' ? 'none' : card.afterMerge?.project === 'none' ? 'review' : null,
+          })
     done.catch((failure: unknown) => {
       setChosen(null)
       setError(messageOf(failure))

@@ -88,7 +88,7 @@ export interface Lanes {
   readonly waiting: ReadonlyArray<Waiting>
   /** Tasks that wait on nothing but issues their lead drafted, or changes to their issue, for the person to file or apply. */
   readonly issues: ReadonlyArray<BoardTask>
-  /** Stopped tasks held Up next for Resume, the latest stopped first; outside Needs you. */
+  /** Stopped tasks held Up next for Resume, the latest stopped first; outside Needs you. Those folded into another task are rows. */
   readonly stopped: ReadonlyArray<BoardTask>
   /** Calls no task on the board waits on: the coordinator's questions, and a held plan's. */
   readonly calls: ReadonlyArray<BoardCall>
@@ -147,10 +147,13 @@ export const lanesOf = (
   /** Of those, the tasks going into their merge queue, in it from just after the press. */
   queuing: ReadonlySet<string> = new Set(),
 ): Lanes => {
-  const every = asMerging(board.tasks, merging, queuing)
+  const all = asMerging(board.tasks, merging, queuing)
+  // An artifact's own chat is never an aside (ADR-104): in Running while it works, in Needs you while it asks the person,
+  // on no lane otherwise.
+  const every = all.filter((task) => task.artifact === undefined || task.phase === 'running' || task.phase === 'waiting')
   // A chat stays off the lanes, but for a call of its that waits on the person, and once it is settled.
-  const scratch = every.filter(isAside)
-  const tasks = every.filter((task) => !isAside(task))
+  const scratch = every.filter((task) => isAside(task) && task.artifact === undefined)
+  const tasks = every.filter((task) => !isAside(task) || task.artifact !== undefined)
   const of = (...phases: ReadonlyArray<BoardTask['phase']>) => tasks.filter((task) => phases.includes(task.phase))
   const waits = waitingOn(tasks, board.calls)
   const stopped = waits.stopped.toSorted((a, b) => (b.stopped?.at ?? '').localeCompare(a.stopped?.at ?? ''))
@@ -165,6 +168,7 @@ export const lanesOf = (
     // By their latest exchange, the latest first; one with nothing said yet, by when it began.
     scratch: scratch.toSorted((a, b) => (b.latest?.at ?? b.createdAt).localeCompare(a.latest?.at ?? a.createdAt)),
     ...arranged,
+    // Every stopped task the lane holds, a folded one's quiet row too: its count is what it shows, collapsed or not.
     upNext: arranged.upNext + stopped.length,
     waiting: waits.waiting,
     issues: waits.issues,
@@ -177,6 +181,9 @@ export const lanesOf = (
     settledTotal: board.settledTotal,
   }
 }
+
+/** The orders Running can be in, as the person picks one: the oldest first, as the board has it, or by where each stands. */
+export type RunningOrder = 'oldest' | 'status'
 
 /** How many cards are in Needs you: what waits on the person, each once. */
 export const yoursOf = (lanes: Lanes) => waitingCount(lanes)

@@ -1,5 +1,4 @@
 import {
-  type AutomationCard,
   type AutomationDefinition,
   type AutomationRun,
   type AutomationSummary,
@@ -10,10 +9,13 @@ import {
 import { ConnectorFailed, type ListedChange } from '@althar/connectors'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Queue, Schema, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { definitionOf, partsOf } from './automated'
+import { Background, type Loop } from './Background'
 import { RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { envelope } from './envelope'
@@ -28,10 +30,12 @@ import { failureWords } from './pullRequestList'
 import { touchQuestion } from './Questions'
 import { change, fact, timestamp } from './records'
 import { ReviewRefused, Reviews } from './Reviews'
-import { type PlanStep, Runs } from './Runs'
+import { Runs } from './Runs'
+import type { PlanStep } from './planParameters'
 import { instantOf, lastCome, localOf, localZone, nextToCome, type Slot, staggerOf, windowOf } from './slots'
 import { Tasks } from './Tasks'
 import { addItem, updateItem } from './threads'
+import { contentOf } from './itemContent'
 
 /*
  * Automations (docs/plans/automations.md): work Althar starts by itself on a
@@ -93,7 +97,7 @@ type Store =
   | Instance
   | Live
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Commands
   | RuntimeConfig
   | Projects
@@ -336,7 +340,7 @@ export class Automations extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const items = yield* sql<{ id: string; projectId: ProjectId; content: string }>`
-            SELECT id, project_id, content FROM thread_items WHERE kind = 'automation' AND json_extract(content, '$.automationId') = ${automationId}`
+            SELECT id, project_id, content FROM thread_items WHERE kind = 'automation' AND subject_id = ${automationId}`
           if (items.length === 0) return
           const [row] = yield* sql<Row>`
             SELECT a.id, a.project_id, a.device_id, a.state, a.paused_by, a.pause_reason, a.definition, a.posts_reviews, a.since,
@@ -347,8 +351,9 @@ export class Automations extends Context.Service<
           const definition = Option.getOrNull(definitionOf(row))
           const paused = yield* allPaused
           for (const item of items) {
-            const content = JSON.parse(item.content) as AutomationCard & Record<string, unknown>
-            yield* updateItem(item.projectId, item.id, {
+            const content = contentOf('automation', item.content)
+            if (content === undefined) continue
+            yield* updateItem(item.projectId, item.id, 'automation', {
               ...content,
               // A card showing what the coordinator changed keeps it; any other shows the automation as it is now.
               ...(content.was === null && definition !== null ? { definition } : {}),
@@ -386,9 +391,9 @@ export class Automations extends Context.Service<
           const [item] = yield* sql<{ projectId: ProjectId; content: string }>`
             SELECT project_id, content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
           if (item === undefined) return
-          const content = JSON.parse(item.content) as Record<string, unknown> & { ask: AutomationCard['ask'] }
-          if (content.ask === null) return
-          yield* updateItem(item.projectId, itemId, { ...content, ask: { ...content.ask, done: true } })
+          const content = contentOf('automation', item.content)
+          if (content === undefined || content.ask === null) return
+          yield* updateItem(item.projectId, itemId, 'automation', { ...content, ask: { ...content.ask, done: true } })
         })
 
       /* ---- Making and changing ---- */
@@ -825,10 +830,12 @@ export class Automations extends Context.Service<
        */
       const subjectsOf = (
         row: Row,
+        reviewRequested: true | undefined,
       ): Effect.Effect<
         | { readonly failed: string }
         | {
             readonly subjects: ReadonlyArray<Subject>
+            readonly anyListed: boolean
             readonly left: number
             readonly failed: ReadonlyArray<string>
             /** The repositories whose oldest open pull requests weren't looked at, with how many were. */
@@ -858,6 +865,7 @@ export class Automations extends Context.Service<
           const failed: Array<string> = []
           const short: Array<{ readonly name: string; readonly read: number }> = []
           let reviewable = 0
+          let anyListed = false
           for (const binding of bindings) {
             const remotes = Option.getOrElse(
               Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))(binding.remotes),
@@ -877,6 +885,7 @@ export class Automations extends Context.Service<
                 const list = yield* place.host.listChanges(repository, {
                   state: 'open',
                   draft: false,
+                  ...(reviewRequested ? { reviewRequested } : {}),
                   limit: listedAtOnce,
                   ...(until === undefined ? {} : { updatedUntil: until }),
                 })
@@ -888,6 +897,7 @@ export class Automations extends Context.Service<
                 until = list.changes.at(-1)?.updatedAt
               }
               if (!whole) short.push({ name: binding.name, read: read.size })
+              if (read.size > 0) anyListed = true
               return [...read.values()].filter((one) => one.author !== null && one.author.login.toLowerCase() !== me)
             }).pipe(
               Effect.catch((error) =>
@@ -912,12 +922,12 @@ export class Automations extends Context.Service<
               })
             }
           }
-          if (reviewable === 0) return { failed: 'None of the project’s repositories is on GitHub, where Althar reviews pull requests.' }
+          if (reviewable === 0) return { failed: 'None of the project’s repositories is on a host connected for pull request reviews.' }
           if (found.length === 0 && failed.length > 0) return { failed: failed.join(' ') }
           const oldest = found
             .toSorted((a, b) => a.updatedAt.localeCompare(b.updatedAt))
             .map(({ number, updatedAt: _updatedAt, ...one }) => ({ ...one, named: reviewable === 1 ? `#${number}` : one.url }))
-          return { subjects: oldest.slice(0, REVIEWS_A_RUN), left: Math.max(0, oldest.length - REVIEWS_A_RUN), failed, short }
+          return { subjects: oldest.slice(0, REVIEWS_A_RUN), anyListed, left: Math.max(0, oldest.length - REVIEWS_A_RUN), failed, short }
         })
 
       /** What a run says of the repositories it couldn't read to their end: their oldest open pull requests weren't looked at. */
@@ -934,15 +944,18 @@ export class Automations extends Context.Service<
         due: number,
       ) =>
         Effect.gen(function* () {
-          const listed = yield* subjectsOf(row)
+          const reviewRequested = definition.work.kind === 'review' ? definition.work.reviewRequested : undefined
+          const listed = yield* subjectsOf(row, reviewRequested)
           if (!('subjects' in listed)) return yield* end(occurrenceId, 'failed', listed.failed)
           if (listed.subjects.length === 0)
             return yield* end(
               occurrenceId,
               'nothing',
-              listed.short.length === 0
-                ? 'No new pull requests to review.'
-                : `No new pull requests among those looked at.${shortWords(listed.short)}`,
+              listed.short.length > 0
+                ? `No new pull requests among those looked at.${shortWords(listed.short)}`
+                : reviewRequested && !listed.anyListed
+                  ? 'No open pull request asks for your review'
+                  : 'No new pull requests to review.',
             )
           // Its reviews say what it found; the slot says only what they don't: those left for later, and what it couldn't read.
           const count = listed.subjects.length
@@ -1067,6 +1080,8 @@ export class Automations extends Context.Service<
                 taskId: null,
                 kind: 'question',
                 addresseeActorId: instance.personId,
+                // Althar asks, in no session: its payload keeps the thread too, for a release (migration 0110).
+                threadId: thread.id,
                 payload: JSON.stringify({
                   threadId: thread.id,
                   sessionId: '',
@@ -1097,14 +1112,14 @@ export class Automations extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const open = yield* sql<{ id: string; projectId: ProjectId; payload: string; threadId: string }>`
-            SELECT id, project_id, payload, json_extract(payload, '$.threadId') AS thread_id FROM attention_requests
+            SELECT id, project_id, payload, thread_id FROM attention_requests
             WHERE kind = 'question' AND state = 'open' AND json_extract(payload, '$.automationId') = ${automationId}`
           for (const call of open) {
             const taken = yield* sql.withTransaction(
               Effect.gen(function* () {
                 const [still] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${call.id}`
                 if (still?.state !== 'open') return false
-                const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Automations.withdrawAsk' })
                 yield* fact({
                   projectId: call.projectId,
                   aggregateType: 'attention_request',
@@ -1364,16 +1379,16 @@ export class Automations extends Context.Service<
           }).pipe(contained('Automations.recover', () => undefined))
       })
 
-      const clock = Effect.gen(function* () {
-        yield* recover
-        for (;;) {
-          const next = yield* look
-          yield* watch
-          const wait = Math.max(1_000, Math.min(next - nowOf(), tick))
-          yield* Effect.raceFirst(Queue.take(wake), Effect.sleep(Duration.millis(wait)))
-        }
-      })
-      yield* Effect.forkScoped(provide(keptGoing('Automations.clock', clock)))
+      const clock = (loop: Loop) =>
+        Effect.gen(function* () {
+          yield* loop.round(recover)
+          for (;;) {
+            const next = yield* loop.round(Effect.tap(look, () => watch))
+            const wait = Math.max(1_000, Math.min(next - nowOf(), tick))
+            yield* Effect.raceFirst(Queue.take(wake), loop.sleep(Duration.millis(wait)))
+          }
+        })
+      yield* (yield* Background).run('Automations.clock', (loop) => provide(keptGoing('Automations.clock', clock(loop))))
 
       /* ---- Reading ---- */
 
@@ -1420,6 +1435,7 @@ export class Automations extends Context.Service<
         prompt: definition.prompt,
         schedule: definition.schedule,
         work: definition.work.kind,
+        ...(definition.work.kind === 'review' && definition.work.reviewRequested ? { reviewRequested: true } : {}),
         state: row.state,
         pausedBy: row.state === 'paused' ? row.pausedBy : null,
         pauseReason: row.state === 'paused' ? row.pauseReason : null,
@@ -1544,8 +1560,8 @@ export class Automations extends Context.Service<
               const sql = yield* SqlClient.SqlClient
               const [item] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
               if (item === undefined) return yield* new NotFound({ kind: 'thread item', id: itemId })
-              const card = JSON.parse(item.content) as AutomationCard & { readonly wasState?: Row['state'] }
-              if (card.was === null) return
+              const card = contentOf('automation', item.content)
+              if (card === undefined || card.was === null) return
               const row = yield* load(card.automationId)
               // Back to what it was, and where it stood: the person had turned that one on.
               const stood = card.wasState === 'on' || card.wasState === 'paused' ? card.wasState : row.state

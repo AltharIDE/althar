@@ -6,22 +6,13 @@
  * with the pictures that show them.
  */
 
-/** When each release was published on GitHub, UTC. The mission's clock starts at 0.1.0's. */
-export const PUBLISHED: Record<string, string> = {
-  '0.9.0': '2026-11-15T14:36:39Z',
-  '0.8.0': '2026-11-13T23:31:00Z',
-  '0.7.0': '2026-11-04T20:56:43Z',
-  '0.6.0': '2026-10-30T23:31:15Z',
-  '0.5.0': '2026-10-20T18:18:17Z',
-  '0.4.1': '2026-10-18T19:50:59Z',
-  '0.4.0': '2026-10-18T13:05:20Z',
-  '0.3.0': '2026-10-16T09:32:22Z',
-  '0.2.0': '2026-10-13T23:24:37Z',
-  '0.1.0': '2026-10-12T23:36:51Z',
-}
+/** When each release was published on GitHub: kept with the release notes, since every page that names a release goes by it. */
+export { PUBLISHED } from '../../content/published'
 
 /** The pictures the highlights are shown with (LogPictures.tsx). */
 export type Picture =
+  | 'design'
+  | 'home'
   | 'undo'
   | 'browser'
   | 'canvas'
@@ -50,6 +41,23 @@ export interface Highlight {
  * opens the page, so its entry shows the rest and keeps the lead's lines.
  */
 export const HIGHLIGHTS: Record<string, readonly Highlight[]> = {
+  // A launch: the headline is the release's own title, said once, and it stands for no one line.
+  '0.11.0': [
+    {
+      title: 'Introducing Althar Design',
+      why: 'Ask for a screen, a page or a few directions, and an agent draws them in a room of their own. Point at what you’d change and the next version answers, then download the board you want.',
+      picture: 'design',
+      covers: [],
+    },
+  ],
+  '0.10.0': [
+    {
+      title: 'Your own workers',
+      why: 'Add a Linux machine of yours, and your tasks’ agents run there, with their setup, tests and dev servers. Your Mac stays free, and the commits come back to it.',
+      picture: 'home',
+      covers: [0],
+    },
+  ],
   '0.9.0': [
     {
       title: 'Undo, files and all',

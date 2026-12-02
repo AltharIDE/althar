@@ -1,4 +1,4 @@
-import { deepEqual, equal, ok, rejects } from 'node:assert/strict'
+import { deepEqual, equal, match, ok, rejects } from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,10 +10,18 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { setInterval, setTimeout as delay } from 'node:timers/promises'
-import { createHash, X509Certificate } from 'node:crypto'
+import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Client, credentials, status } from '@grpc/grpc-js'
-import { makeAgentWorkerPool, runAgentMethod, type AgentRunAssignment } from '../src/agentRuns.ts'
+import {
+  isWorkerBusy,
+  makeAgentWorkerPool,
+  readBytes,
+  runAgentMethod,
+  sizeOfBytes,
+  type AgentRunAssignment,
+  type WorkerAgentProcess,
+} from '../src/agentRuns.ts'
 import { agentToolsMethod } from '../src/agentTools.ts'
 import { agentPreviewMethod } from '../src/agentPreviews.ts'
 import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc.ts'
@@ -46,38 +54,66 @@ const journalId = 'wjn_' + '5'.repeat(32)
 const providerId = 'codex'
 const placement = { projectId, workspaceId, providerId }
 
-const fixture = async (t: TestContext, id = homeId) => {
+const fixture = async (t: TestContext, id = homeId, { removed = false, many = false, takesKeptRuns = false } = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-agent-worker-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root, true)
   const read = (name: string) => readFileSync(path(name))
   const fingerprint = workerCertificateFingerprint(new X509Certificate(read('enrolled.pem')).raw)
-  const enrolled = new Map([[fingerprint, workerId]])
+  // Removed by the person: not enrolled, and told so when it connects.
+  const enrolled = new Map(removed ? [] : [[fingerprint, workerId]])
   const outstanding = new Map<string, AgentRunAssignment>()
+  /** A home's ledger as it keeps runs side by side: each by its own id, one at a time in each workspace. */
+  const runs = new Map<string, AgentRunAssignment & { readonly workerId: string }>()
   const withdrawn = new Set<string>()
   const journals = new Map<string, string>()
   let granted = true
-  const pool = makeAgentWorkerPool({
-    permits: (id, project) => granted && id === workerId && project === projectId,
-    permitsRun: (id, runId) => granted && outstanding.get(id)?.runId === runId && !withdrawn.has(runId),
-    bind: (id, bound) => {
+  const sideBySide = {
+    permits: (id: string, project: string) => granted && id === workerId && project === projectId,
+    permitsRun: (id: string, runId: string) => granted && runs.get(runId)?.workerId === id && !withdrawn.has(runId),
+    bind: (id: string, bound: string) => {
       if (!journals.has(id)) journals.set(id, bound)
       return journals.get(id) === bound
     },
-    outstanding: (id) => outstanding.get(id),
-    begin: (id, run) => {
-      if (outstanding.has(id) || [...outstanding.values()].some((current) => current.workspaceId === run.workspaceId)) return false
-      outstanding.set(id, run)
+    outstanding: (id: string) => [...runs.values()].filter((one) => one.workerId === id),
+    begin: (id: string, run: AgentRunAssignment) => {
+      if ([...runs.values()].some((one) => one.workspaceId === run.workspaceId)) return false
+      runs.set(run.runId, { ...run, workerId: id })
       return true
     },
-    finish: (id, result) => outstanding.get(id)?.runId === result.runId && outstanding.delete(id),
-  })
+    finish: (id: string, result: { readonly runId: string }) => runs.get(result.runId)?.workerId === id && runs.delete(result.runId),
+  }
+  const pool = makeAgentWorkerPool(
+    many
+      ? sideBySide
+      : {
+          permits: (id, project) => granted && id === workerId && project === projectId,
+          permitsRun: (id, runId) => granted && outstanding.get(id)?.runId === runId && !withdrawn.has(runId),
+          bind: (id, bound) => {
+            if (!journals.has(id)) journals.set(id, bound)
+            return journals.get(id) === bound
+          },
+          outstanding: (id) => {
+            const one = outstanding.get(id)
+            return one === undefined ? [] : [one]
+          },
+          begin: (id, run) => {
+            if (outstanding.has(id) || [...outstanding.values()].some((current) => current.workspaceId === run.workspaceId)) return false
+            outstanding.set(id, run)
+            return true
+          },
+          finish: (id, result) => outstanding.get(id)?.runId === result.runId && outstanding.delete(id),
+        },
+    undefined,
+    { takesKeptRuns },
+  )
   const home = await bindWorkerHandshake('127.0.0.1:0', {
     homeId: id,
     certificateAuthorityPem: read('home-ca.pem'),
     certificatePem: read('home.pem'),
     privateKeyPem: read('home.key'),
     workerForCertificate: (value) => enrolled.get(value),
+    workerRemoved: (value) => removed && value === fingerprint,
     agentWorkers: pool,
   })
   t.after(home.close)
@@ -129,10 +165,13 @@ const fixture = async (t: TestContext, id = homeId) => {
   return {
     pool,
     connect,
+    runs,
     home,
     root,
     path,
     revoke: () => enrolled.delete(fingerprint),
+    /** Enrolled again, as before it was revoked. */
+    restore: () => enrolled.set(fingerprint, workerId),
     unassign: () => {
       const run = outstanding.get(workerId)
       if (run !== undefined) withdrawn.add(run.runId)
@@ -151,11 +190,32 @@ const hello = (
   helperSkillFiles = false,
   fileReads = false,
   workspaceIndex = false,
+  fileWrites = false,
+  /** What a newer release says of itself besides. */
+  newer: {
+    readonly sideBySide?: boolean
+    readonly detachedRuns?: ReadonlyArray<string>
+    readonly manyCommands?: boolean
+    readonly terminals?: boolean
+    readonly folderFiles?: boolean
+    readonly folderRuns?: boolean
+    readonly moreDetached?: boolean
+  } = {},
 ): AgentWorkerFrame['payload'] => ({
   case: 'hello',
   value: {
     $typeName: 'althar.worker.v1.AgentWorkerHello',
+    sideBySide: newer.sideBySide === true,
+    detachedRuns: [...(newer.detachedRuns ?? [])],
+    moreDetached: newer.moreDetached === true,
+    anyProject: false,
+    reportsSignIn: false,
+    signedIn: [],
+    release: '',
     reserveBeforeTransfer: false,
+    updatesOnRequest: false,
+    keepsHistory: false,
+    histories: [],
     workerId: id,
     version: 1,
     journalId: journal,
@@ -174,6 +234,11 @@ const hello = (
         helperCheckouts: helperSkillFiles,
         fileReads,
         workspaceIndex,
+        fileWrites,
+        manyCommands: newer.manyCommands === true,
+        terminals: newer.terminals === true,
+        folderFiles: newer.folderFiles === true,
+        folderRuns: newer.folderRuns === true,
       },
     ],
   },
@@ -198,7 +263,10 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
   await rejects(pool.start(workerId, { ...placement, providerId: 'other' }), /unavailable/)
 
   const pending = pool.start(workerId, placement)
-  await rejects(pool.start(workerId, placement), /already running/)
+  // A second start is turned away as one to wait for, not as a failure.
+  const refused: unknown = await pool.start(workerId, placement).catch((error: unknown) => error)
+  ok(isWorkerBusy(refused))
+  match(String(refused), /already running/)
   const start = await worker.read()
   ok(start?.case === 'start')
   const { runId } = start.value
@@ -241,9 +309,49 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
   equal(stop.value.runId, runId)
   worker.send({
     case: 'exit',
-    value: { $typeName: 'althar.worker.v1.AgentRunExit', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+    value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
   })
   equal((await stopping).outcome, AgentRunOutcome.STOPPED)
+  equal(await worker.read(), undefined)
+  deepEqual(pool.list(projectId), [])
+})
+
+void test('stops a run no lead holds any more, and frees the slot once the worker confirms it', { timeout: 15_000 }, async (t) => {
+  const { pool, connect } = await fixture(t)
+  const worker = connect()
+  worker.send(hello())
+  equal((await worker.read())?.case, 'hello')
+  equal(pool.stopRun(workerId), false)
+  const pending = pool.start(workerId, placement)
+  const start = await worker.read()
+  ok(start?.case === 'start')
+  const { runId } = start.value
+  worker.send({
+    case: 'ready',
+    value: {
+      $typeName: 'althar.worker.v1.AgentRunReady',
+      runId,
+      workspacePath: '/private/worker/workspace',
+      toolsPort: 0,
+      skillsPath: '',
+      mcpCommands: [],
+    },
+  })
+  const agent = await pending
+  deepEqual(
+    pool.list(projectId).map(({ busy }) => busy),
+    [true],
+  )
+  // The home has no use for it any more: the worker is asked to stop it, and the slot frees once it says it has.
+  ok(pool.stopRun(workerId))
+  const stop = await worker.read()
+  ok(stop?.case === 'stop')
+  equal(stop.value.runId, runId)
+  worker.send({
+    case: 'exit',
+    value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+  })
+  equal((await agent.exit).outcome, AgentRunOutcome.STOPPED)
   equal(await worker.read(), undefined)
   deepEqual(pool.list(projectId), [])
 })
@@ -338,6 +446,64 @@ void test('receives only verified files for the exact active checkout', { timeou
   await corrupt
 })
 
+void test(
+  'puts verified files beneath the active checkout’s .althar folder, and hears whether each was written',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect } = await fixture(t)
+    const worker = connect()
+    worker.send(hello(workerId, journalId, false, false, false, false, true))
+    equal((await worker.read())?.case, 'hello')
+    const pending = pool.start(workerId, placement)
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const runId = start.value.runId
+    worker.send({
+      case: 'ready',
+      value: {
+        $typeName: 'althar.worker.v1.AgentRunReady',
+        runId,
+        workspacePath: '/private/worker/workspace',
+        toolsPort: 0,
+        skillsPath: '',
+        mcpCommands: [],
+      },
+    })
+    const agent = await pending
+    ok(agent.writeFile !== undefined)
+    // Only beneath its .althar folder, and only for the checkout this run holds.
+    for (const path of ['src/app.ts', '.althar/../src/app.ts', '.git/config'])
+      await rejects(agent.writeFile(path, Buffer.from('x')), /can’t take this file/)
+    await rejects(agent.writeFile('.althar/canvases/flow/index.html', Buffer.from('x'), workspaceId), /does not own/)
+    const bytes = Buffer.alloc(5000, 7)
+    const writing = agent.writeFile('.althar/canvases/flow/index.html', bytes)
+    await rejects(agent.writeFile('.althar/canvases/flow/style.css', Buffer.from('x')), /can’t take this file/)
+    const put = await worker.read()
+    ok(put?.case === 'filePut' && put.value.file !== undefined)
+    deepEqual(
+      [put.value.relativePath, put.value.size, Buffer.from(put.value.sha256).toString('hex')],
+      ['.althar/canvases/flow/index.html', bytes.length, createHash('sha256').update(bytes).digest('hex')],
+    )
+    const received: Buffer[] = []
+    while (Buffer.concat(received).length < bytes.length) {
+      const chunk = await worker.read()
+      ok(chunk?.case === 'filePutChunk')
+      deepEqual(chunk.value.file, put.value.file)
+      received.push(Buffer.from(chunk.value.data))
+    }
+    deepEqual(Buffer.concat(received), bytes)
+    worker.send({ case: 'filePutResult', value: create(AgentFileResultSchema, { file: put.value.file }) })
+    await writing
+    // One it couldn't write says so.
+    const refused = rejects(agent.writeFile('.althar/canvases/flow/style.css', Buffer.from('x')), /couldn’t write/)
+    const second = await worker.read()
+    ok(second?.case === 'filePut')
+    equal((await worker.read())?.case, 'filePutChunk')
+    worker.send({ case: 'filePutResult', value: create(AgentFileResultSchema, { file: second.value.file, unavailable: true }) })
+    await refused
+  },
+)
+
 void test('verifies the staged-file digest independently of the working checkout', { timeout: 15_000 }, async (t) => {
   const { pool, connect } = await fixture(t)
   const worker = connect()
@@ -388,11 +554,79 @@ void test('verifies the staged-file digest independently of the working checkout
   }
   const captured = await checkpoint(true)
   equal(captured.index?.tree, index)
-  deepEqual(captured.index?.patch, bytes)
-  deepEqual(captured.patch, Buffer.alloc(0))
+  deepEqual(readBytes(captured.index?.patch ?? new Uint8Array()), bytes)
+  deepEqual(readBytes(captured.patch), Buffer.alloc(0))
+  captured.release?.()
   await rejects(checkpoint(false), /wrong workspace transfer digest/)
   equal(agent.ownsRun(), false)
 })
+
+void test(
+  'takes back a checkpoint larger than an older home did, through its disk, and says what a worker found too large',
+  { timeout: 30_000 },
+  async (t) => {
+    const { pool, connect } = await fixture(t)
+    const worker = connect()
+    worker.send(hello(workerId, journalId))
+    const greeted = await worker.read()
+    ok(greeted?.case === 'hello')
+    // It tells the worker it takes large checkpoints.
+    equal(greeted.value.takesLargeCheckpoints, true)
+    const opening = pool.start(workerId, placement)
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const { runId } = start.value
+    worker.send({
+      case: 'ready',
+      value: {
+        $typeName: 'althar.worker.v1.AgentRunReady',
+        runId,
+        workspacePath: '/worker/project',
+        toolsPort: 0,
+        skillsPath: '',
+        mcpCommands: [],
+      },
+    })
+    const agent = await opening
+    const base = 'a'.repeat(40)
+    const digest = (given: Uint8Array) => createHash('sha256').update(given).digest()
+    const empty = digest(Buffer.alloc(0))
+
+    // More than the 16 MiB patch an older home took: received in full.
+    const patch = randomBytes(17 * 1024 * 1024)
+    const large = agent.readPatch(base, base)
+    ok((await worker.read())?.case === 'snapshot')
+    worker.send({
+      case: 'snapshot',
+      value: create(AgentSnapshotResultSchema, {
+        runId,
+        head: base,
+        tree: 'd'.repeat(40),
+        size: patch.byteLength,
+        sha256: digest(patch),
+        commitsSize: 0,
+        commitsSha256: empty,
+      }),
+    })
+    for (let offset = 0; offset < patch.byteLength; offset += 2_048)
+      worker.send({ case: 'patch', value: create(AgentRunBytesSchema, { runId, data: patch.subarray(offset, offset + 2_048) }) })
+    const received = await large
+    ok(readBytes(received.patch).equals(patch))
+    ok(!(received.patch instanceof Uint8Array))
+    const file = received.patch.file
+    ok(existsSync(file))
+    received.release?.()
+    ok(!existsSync(file))
+
+    // Too large even so: the worker's own words, what is too large and what to do.
+    const refused = agent.readPatch(base, base)
+    ok((await worker.read())?.case === 'snapshot')
+    const problem = 'The worker’s new commits come to 5 GB; a checkpoint carries at most 4 GB of them at once.'
+    worker.send({ case: 'snapshot', value: create(AgentSnapshotResultSchema, { runId, unavailable: true, problem }) })
+    await rejects(refused, (error: Error) => error.message === problem)
+    equal(agent.ownsRun(), true)
+  },
+)
 
 void test('waits for a negotiated worker reservation before reading project bytes', { timeout: 15_000 }, async (t) => {
   const { pool, connect } = await fixture(t)
@@ -661,11 +895,14 @@ void test('managed output and stop stay attached to the selected task lease', { 
     agent.startCommand({ id: 'proc_' + '7'.repeat(32), directory: '', command: 'true', output: () => undefined }),
     /no longer owns/i,
   )
-  worker.send({ case: 'heartbeat', value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', sequence: 1 } })
+  worker.send({
+    case: 'heartbeat',
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+  })
   equal((await worker.read())?.case, 'stop')
   worker.send({
     case: 'exit',
-    value: { $typeName: 'althar.worker.v1.AgentRunExit', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+    value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
   })
   equal((await agent.exit).outcome, AgentRunOutcome.STOPPED)
 })
@@ -707,7 +944,10 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
   await rejects(agent.write(Buffer.from('new input')), /no longer owns/)
   await rejects(agent.readPatch('a'.repeat(40), 'b'.repeat(40)), /cannot check/)
   const unconfirmed = rejects(agent.exit, /not enrolled/)
-  worker.send({ case: 'heartbeat', value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', sequence: 1 } })
+  worker.send({
+    case: 'heartbeat',
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+  })
   await rejects(worker.read(), { code: status.UNAUTHENTICATED })
   await unconfirmed
   deepEqual(pool.list(projectId), [])
@@ -760,11 +1000,14 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
   tunnel.send({ case: 'data', value: Buffer.from('withdrawn') })
   await rejects(tunnel.read(), { code: status.PERMISSION_DENIED })
   deepEqual(received, ['granted'])
-  worker.send({ case: 'heartbeat', value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', sequence: 1 } })
+  worker.send({
+    case: 'heartbeat',
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+  })
   equal((await worker.read())?.case, 'stop')
   worker.send({
     case: 'exit',
-    value: { $typeName: 'althar.worker.v1.AgentRunExit', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+    value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
   })
   equal((await agent.exit).outcome, AgentRunOutcome.STOPPED)
 })
@@ -855,6 +1098,48 @@ void test(
 )
 
 void test(
+  'the native worker sweeps what a crash left, and a worker set up by hand stops once its home says it was removed',
+  { timeout: 15_000, skip: process.platform !== 'linux' },
+  async (t) => {
+    const { root, path, home } = await fixture(t, homeId, { removed: true })
+    const project = join(root, 'workspaces', projectId)
+    mkdirSync(project, { recursive: true, mode: 0o700 })
+    const run = 'war_' + '6'.repeat(32)
+    // A crash's leftovers: a checkout whose run the journal has no record of, and its import.
+    const leftovers = [join(project, `${workspaceId}-${run}`), join(project, `.${run}.import`)]
+    for (const folder of leftovers) mkdirSync(folder)
+    // Set up by its operator: never the worker's to remove.
+    const kept = join(project, workspaceId)
+    mkdirSync(kept)
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [join(root, 'workspaces'), [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    t.after(() => child.kill())
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
+    deepEqual(await once(child, 'exit'), [0, null])
+    ok(stderr.includes('The home removed this worker.'), stderr)
+    for (const folder of leftovers) equal(existsSync(folder), false, folder)
+    ok(existsSync(kept))
+  },
+)
+
+void test(
   'the native worker checks out one repository and a repository set under systemd',
   { timeout: 25_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
@@ -884,6 +1169,21 @@ void test(
       sha256: createHash('sha256').update(bundle).digest(),
       contents: async function* () {
         yield bundle
+      },
+    }
+    // A later send, as the home makes it for a worker that holds HEAD: the task's files alone, without the history.
+    const again = git('commit-tree', tree, '-p', head, '-m', 'Snapshot again')
+    git('update-ref', 'refs/althar/worker-snapshot', again)
+    const thinArchive = join(root, 'thin.bundle')
+    git('bundle', 'create', thinArchive, 'refs/althar/worker-snapshot', '^' + head)
+    const thinBundle = readFileSync(thinArchive)
+    ok(thinBundle.length < bundle.length)
+    const thin = {
+      size: thinBundle.length,
+      head,
+      sha256: createHash('sha256').update(thinBundle).digest(),
+      contents: async function* () {
+        yield thinBundle
       },
     }
     const provider = join(root, 'agent.sh')
@@ -961,27 +1261,33 @@ void test(
     const open = async (grouped: boolean) => {
       for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(8000) })) {
         if (child.exitCode !== null) throw new Error(stderr())
-        if (pool.list(projectId).some((slot) => !slot.busy))
-          return pool.start(workerId, placement, {
-            ...(grouped
-              ? {
-                  repositories: [
-                    { workspaceId, directory: 'api', checkout },
-                    { workspaceId: webId, directory: 'web', checkout },
-                  ],
-                }
-              : { checkout }),
-            toolPort,
-            skills: [{ path: '.agents/skills/fixture/SKILL.md', data: Buffer.from('Worker skill'), executable: false }],
-            setup: grouped
-              ? {
-                  repositories: [
-                    { workspaceId, directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
-                    { workspaceId: webId, directory: '', commands: ['printf second-setup > web-setup.log; printf web-failed; exit 7'] },
-                  ],
-                }
-              : { directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
-          })
+        if (!pool.list(projectId).some((slot) => !slot.busy)) continue
+        // Back for its next run, it says it keeps the history it was sent, and holds HEAD: that run is sent only what's new.
+        if (grouped) {
+          const told = pool.history(workerId, projectId)
+          equal(told?.keeps, true)
+          ok(told.commits.includes(head), stderr())
+        }
+        return pool.start(workerId, placement, {
+          ...(grouped
+            ? {
+                repositories: [
+                  { workspaceId, directory: 'api', checkout: thin },
+                  { workspaceId: webId, directory: 'web', checkout: thin },
+                ],
+              }
+            : { checkout }),
+          toolPort,
+          skills: [{ path: '.agents/skills/fixture/SKILL.md', data: Buffer.from('Worker skill'), executable: false }],
+          setup: grouped
+            ? {
+                repositories: [
+                  { workspaceId, directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
+                  { workspaceId: webId, directory: '', commands: ['printf second-setup > web-setup.log; printf web-failed; exit 7'] },
+                ],
+              }
+            : { directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
+        })
       }
       throw new Error(stderr() || 'The native worker did not connect')
     }
@@ -1015,7 +1321,8 @@ void test(
           if (second.child.exitCode !== null) throw new Error(second.stderr())
           if (competing.pool.list(projectId).length > 0) break
         }
-        equal(competing.pool.list(projectId)[0]?.busy, true)
+        // Another home's run goes beside this one, in a folder of its own: neither holds the account for itself.
+        equal(competing.pool.list(projectId)[0]?.busy, false)
         let sentWorkspace = false
         const competed = {
           ...checkout,
@@ -1024,9 +1331,11 @@ void test(
             yield bundle
           },
         }
-        await rejects(competing.pool.start(workerId, placement, { checkout: competed, toolPort }), /worker account is busy/i)
-        equal(sentWorkspace, false)
+        const beside = await competing.pool.start(workerId, placement, { checkout: competed, toolPort })
+        ok(sentWorkspace)
+        ok(beside.workspacePath !== agent.workspacePath)
         ok(agent.ownsRun())
+        equal((await beside.stop()).outcome, AgentRunOutcome.STOPPED)
       }
       ok(agent.startHelper !== undefined)
       let echoedHelper!: (bytes: Uint8Array) => void
@@ -1060,7 +1369,7 @@ void test(
         await scratch.write(Buffer.from('A separate change\n'))
         equal(Buffer.from(await spoken).toString(), 'Home source\nA separate change\n')
         equal(readFileSync(join(leadCheckout, 'README.md'), 'utf8'), 'Home source\n')
-        ok(Buffer.from((await agent.readPatch(tree, head, id)).patch).includes('+A separate change'))
+        ok(readBytes((await agent.readPatch(tree, head, id)).patch).includes('+A separate change'))
         await scratch.stop()
         await rejects(agent.readPatch(tree, head, id), /does not own/)
       }
@@ -1101,16 +1410,16 @@ void test(
       writeFileSync(join(leadCheckout, 'stage.txt'), 'unstaged on the native worker\n')
       const change = await agent.readPatch(tree, head, grouped ? workspaceId : undefined, true)
       equal(change.index?.tree, staged)
-      ok(Buffer.from(change.index?.patch ?? []).includes('+staged on the native worker'))
-      ok(!Buffer.from(change.index?.patch ?? []).includes('unstaged on the native worker'))
-      ok(Buffer.from(change.patch).includes('+unstaged on the native worker'))
-      ok(Buffer.from(change.patch).includes('+' + data))
+      ok(readBytes(change.index?.patch ?? new Uint8Array()).includes('+staged on the native worker'))
+      ok(!readBytes(change.index?.patch ?? new Uint8Array()).includes('unstaged on the native worker'))
+      ok(readBytes(change.patch).includes('+unstaged on the native worker'))
+      ok(readBytes(change.patch).includes('+' + data))
       if (grouped) {
         equal(readFileSync(join(agent.workspacePath, 'web/README.md'), 'utf8'), 'Home source\n')
         const secondSetup = agent.setup?.repositories.find((one) => one.workspaceId === webId)
         equal(secondSetup?.exitCode, 7)
         equal(Buffer.from(secondSetup?.outputTail ?? []).toString(), 'web-failed')
-        ok(Buffer.from((await agent.readPatch(tree, head, webId)).patch).includes('+second-setup'))
+        ok(readBytes((await agent.readPatch(tree, head, webId)).patch).includes('+second-setup'))
         await rejects(agent.readPatch(tree, head, 'ws_' + '8'.repeat(32)), /does not own/)
       }
       const response = await fetch('http://127.0.0.1:' + agent.toolPort + '/mcp', {
@@ -1120,6 +1429,10 @@ void test(
       equal(await response.text(), 'home tools')
       equal((await agent.stop()).outcome, AgentRunOutcome.STOPPED)
       equal(existsSync(agent.skillsPath), false)
+      // Its end recorded, nothing asks for the run again: the worker takes its checkout away.
+      for await (const _ of setInterval(25, undefined, { signal: AbortSignal.timeout(5_000) })) {
+        if (!existsSync(agent.workspacePath)) break
+      }
     }
   },
 )
@@ -1152,7 +1465,7 @@ void test(
     await rejects(pool.start(workerId, placement), /already running/)
     resumed.send({
       case: 'exit',
-      value: { $typeName: 'althar.worker.v1.AgentRunExit', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+      value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
     })
     equal(await resumed.read(), undefined)
     const reconnected = connect()
@@ -1160,5 +1473,646 @@ void test(
     equal((await reconnected.read())?.case, 'hello')
     equal(pool.list(projectId)[0]?.busy, false)
     reconnected.call.cancel()
+  },
+)
+
+void test(
+  'the native worker keeps a task’s folder for a command after the lead beside its idle agent stops, and takes a lead again',
+  { timeout: 25_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path } = await fixture(t)
+    const workspaces = join(root, 'workspaces')
+    mkdirSync(workspaces, { mode: 0o700 })
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: repo })
+        .toString()
+        .trim()
+    git('init', '--quiet', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'Home source\n')
+    git('add', 'README.md')
+    git('commit', '--quiet', '-m', 'Base')
+    const head = git('rev-parse', 'HEAD')
+    const tree = git('rev-parse', 'HEAD^{tree}')
+    git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', tree, '-p', head, '-m', 'Snapshot'))
+    const archive = join(root, 'checkout.bundle')
+    git('bundle', 'create', archive, 'refs/althar/worker-snapshot')
+    const bundle = readFileSync(archive)
+    const checkout = {
+      size: bundle.length,
+      head,
+      sha256: createHash('sha256').update(bundle).digest(),
+      contents: async function* () {
+        yield bundle
+      },
+    }
+    const tools = createServer((_request, response) => response.end('home tools'))
+    tools.listen(0, '127.0.0.1')
+    await once(tools, 'listening')
+    t.after(() => {
+      tools.close()
+      tools.closeAllConnections()
+    })
+    // Its agents echo what they're told, and say nothing until then: the run's own one is never told anything.
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)))
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(8000) })) {
+      if (child.exitCode !== null) throw new Error(stderr)
+      if (pool.list(projectId).some((slot) => !slot.busy)) break
+    }
+    const run = await pool.start(workerId, placement, {
+      checkout,
+      toolPort: (tools.address() as AddressInfo).port,
+      setup: { directory: '', commands: ['printf ready'] },
+    })
+    run.output.resume()
+    ok(run.startHelper !== undefined && run.readFile !== undefined)
+    const lead = async (id: string) => {
+      let heard!: (bytes: Uint8Array) => void
+      const spoken = new Promise<Uint8Array>((resolve) => {
+        heard = resolve
+      })
+      const started = await run.startHelper!({ id, directory: '', providerId, output: heard })
+      await started.write!(Buffer.from('lead in the shared folder'))
+      equal(Buffer.from(await spoken).toString(), 'lead in the shared folder')
+      return started
+    }
+    // A lead beside the run's idle agent, and a command the person runs in the same folder.
+    const first = await lead('proc_' + 'a'.repeat(32))
+    const command = await run.startCommand({
+      id: 'proc_' + 'b'.repeat(32),
+      directory: '',
+      command: 'while :; do echo tick >> ticks.log; sleep 0.1; done',
+      output: () => undefined,
+    })
+    const ticks = async () =>
+      Buffer.from((await run.readFile!('ticks.log')).bytes)
+        .toString()
+        .split('\n').length
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(5000) })) if ((await ticks()) > 2) break
+    // The lead stops: the folder stays, and the command goes on in it.
+    await first.stop()
+    await first.exit
+    ok(run.ownsRun(), stderr)
+    const before = await ticks()
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(5000) })) if ((await ticks()) > before + 2) break
+    // What it did comes home while the folder is open, as at a turn's end.
+    const changed = await run.readPatch(tree, head)
+    ok(sizeOfBytes(changed.patch) > 0)
+    changed.release?.()
+    // A canvas's version goes in its folder, with what keeps it out of the lead's commits, and still comes home with
+    // the folder's work (DEV-309).
+    ok(run.writeFile !== undefined)
+    await run.writeFile('.althar/canvases/.gitignore', Buffer.from('*\n'))
+    await run.writeFile('.althar/canvases/flow/index.html', Buffer.from('<p>v1</p>'))
+    await rejects(run.writeFile('README.md', Buffer.from('not under .althar')), /can’t take this file/)
+    equal(Buffer.from((await run.readFile('.althar/canvases/flow/index.html')).bytes).toString(), '<p>v1</p>')
+    const withCanvas = await run.readPatch(tree, head)
+    ok(readBytes(withCanvas.patch).toString().includes('.althar/canvases/flow/index.html'))
+    withCanvas.release?.()
+    // A lead started again joins the same folder, beside the command.
+    const again = await lead('proc_' + 'c'.repeat(32))
+    await again.stop()
+    await command.stop()
+    equal((await command.exit).outcome, AgentRunOutcome.STOPPED)
+    equal((await run.stop()).outcome, AgentRunOutcome.STOPPED)
+  },
+)
+
+const readyFrame = (runId: string, workspacePath = '/private/worker/workspace', toolsPort = 0): AgentWorkerFrame['payload'] => ({
+  case: 'ready',
+  value: { $typeName: 'althar.worker.v1.AgentRunReady', runId, workspacePath, toolsPort, skillsPath: '', mcpCommands: [] },
+})
+const newer = { sideBySide: true, manyCommands: true, terminals: true, folderFiles: true, folderRuns: true }
+
+void test(
+  'a worker that runs tasks side by side takes a start on each of its streams, and the next waits for its next stream',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect } = await fixture(t, homeId, { many: true })
+    const first = connect()
+    first.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await first.read())?.case, 'hello')
+    const one = pool.start(workerId, placement)
+    const started = await first.read()
+    ok(started?.case === 'start')
+    // It isn't busy: it takes another whenever it is asked.
+    deepEqual(
+      pool.list(projectId).map(({ busy, sideBySide, running }) => ({ busy, sideBySide, running })),
+      [{ busy: false, sideBySide: true, running: 1 }],
+    )
+    // Its next stream opens as the first takes work: a start meanwhile waits for it, for another task's workspace.
+    const second = pool.start(workerId, { ...placement, workspaceId: 'ws_' + '7'.repeat(32) })
+    const other = connect()
+    other.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await other.read())?.case, 'hello')
+    const alsoStarted = await other.read()
+    ok(alsoStarted?.case === 'start')
+    equal(alsoStarted.value.workspaceId, 'ws_' + '7'.repeat(32))
+    first.send(readyFrame(started.value.runId))
+    other.send(readyFrame(alsoStarted.value.runId, '/private/worker/other'))
+    equal((await one).workspacePath, '/private/worker/workspace')
+    equal((await second).workspacePath, '/private/worker/other')
+    equal(pool.list(projectId)[0]?.running, 2)
+    // One workspace is still one run at a time.
+    const third = connect()
+    third.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await third.read())?.case, 'hello')
+    await rejects(pool.start(workerId, placement), /previous run still owns/i)
+    first.call.end()
+    other.call.end()
+    third.call.end()
+  },
+)
+
+void test('an older worker keeps one stream, and runs at most eight of a task’s commands', { timeout: 15_000 }, async (t) => {
+  const { pool, connect } = await fixture(t)
+  const worker = connect()
+  worker.send(hello(workerId, journalId, true))
+  equal((await worker.read())?.case, 'hello')
+  const beside = connect()
+  beside.send(hello(workerId, journalId, true, false, false, false, false, { sideBySide: true }))
+  await rejects(beside.read(), /already has an agent stream/i)
+  const opening = pool.start(workerId, placement)
+  const start = await worker.read()
+  ok(start?.case === 'start')
+  worker.send(readyFrame(start.value.runId))
+  const agent = await opening
+  for (let index = 0; index < 8; index += 1) {
+    void agent
+      .startCommand({ id: 'proc_' + index.toString().repeat(32), directory: '', command: 'sleep 9', output: () => undefined })
+      .catch(() => undefined)
+    ok((await worker.read())?.case === 'managedStart')
+  }
+  await rejects(
+    agent.startCommand({ id: 'proc_' + '9'.repeat(32), directory: '', command: 'sleep 9', output: () => undefined }),
+    /update this worker to run more than 8/i,
+  )
+  await rejects(
+    agent.startTerminal!({
+      id: 'proc_' + 'a'.repeat(32),
+      directory: '',
+      cols: 80,
+      rows: 24,
+      output: () => undefined,
+      front: () => undefined,
+    }),
+    /update this worker to open terminals/i,
+  )
+  worker.call.end()
+})
+
+void test(
+  'a newer worker runs as many commands as it has room for, and terminals that print, resize and hold',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect } = await fixture(t, homeId, { many: true })
+    const worker = connect()
+    worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await worker.read())?.case, 'hello')
+    const opening = pool.start(workerId, placement)
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    worker.send(readyFrame(start.value.runId))
+    const agent = await opening
+    for (let index = 0; index < 12; index += 1) {
+      void agent
+        .startCommand({ id: 'proc_' + index.toString(16).repeat(32), directory: '', command: 'sleep 9', output: () => undefined })
+        .catch(() => undefined)
+      ok((await worker.read())?.case === 'managedStart')
+    }
+    const printed: string[] = []
+    const fronts: string[] = []
+    ok(agent.startTerminal !== undefined)
+    const opened = agent.startTerminal({
+      id: 'proc_' + 'f'.repeat(31) + 'e',
+      directory: 'web',
+      cols: 120,
+      rows: 40,
+      output: (bytes) => printed.push(Buffer.from(bytes).toString()),
+      front: (name) => fronts.push(name),
+    })
+    const asked = await worker.read()
+    ok(asked?.case === 'terminalStart' && asked.value.managed !== undefined)
+    const managed = asked.value.managed
+    deepEqual([asked.value.directory, asked.value.cols, asked.value.rows], ['web', 120, 40])
+    worker.send({ case: 'managedReady', value: managed })
+    const terminal = await opened
+    worker.send({ case: 'managedOutput', value: { $typeName: 'althar.worker.v1.AgentManagedOutput', managed, data: Buffer.from('$ ') } })
+    worker.send({ case: 'terminalFront', value: { $typeName: 'althar.worker.v1.AgentTerminalFront', managed, name: 'vim' } })
+    await terminal.write(Buffer.from('ls\r'))
+    const typed = await worker.read()
+    ok(typed?.case === 'helperInput')
+    equal(Buffer.from(typed.value.data).toString(), 'ls\r')
+    terminal.resize(100, 30)
+    const resized = await worker.read()
+    ok(resized?.case === 'terminalSize')
+    deepEqual([resized.value.cols, resized.value.rows], [100, 30])
+    terminal.hold(true)
+    const held = await worker.read()
+    ok(held?.case === 'terminalFlow' && held.value.paused)
+    worker.send({
+      case: 'managedExit',
+      value: { $typeName: 'althar.worker.v1.AgentManagedExit', managed, outcome: AgentRunOutcome.EXITED, exitCode: 0 },
+    })
+    equal((await terminal.exit).exitCode, 0)
+    deepEqual(printed, ['$ '])
+    deepEqual(fronts, ['vim'])
+    worker.call.end()
+  },
+)
+
+void test(
+  'a folder opened with no agent of its own is kept through its stream’s end, and taken up on the next',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+    const taken: Array<{ runId: string; workspacePath: string }> = []
+    const lost: string[] = []
+    pool.keepRuns({
+      wants: (_worker, run) => (run.workspaceId === workspaceId ? { toolPort: 4100 } : undefined),
+      taken: (_worker, run, process) => taken.push({ runId: run.runId, workspacePath: process.workspacePath }),
+      lost: (_worker, runId) => lost.push(runId),
+    })
+    const worker = connect()
+    worker.send(hello(workerId, journalId, true, false, true, false, true, newer))
+    equal((await worker.read())?.case, 'hello')
+    await rejects(pool.start(workerId, placement, { keep: true }), /only a task’s folder/i)
+    const folder = { ...placement, providerId: '' }
+    const opening = pool.start(workerId, folder, { keep: true, toolPort: 4100 })
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    ok(start.value.keep)
+    equal(start.value.providerId, '')
+    const { runId } = start.value
+    worker.send(readyFrame(runId, '/private/worker/workspace', 4200))
+    const agent = await opening
+    // Its stream ends, as when the home restarts: the run stays the worker's to keep, and the home's to take up.
+    worker.call.end()
+    await agent.exit.catch(() => undefined)
+    ok(runs.has(runId))
+    const again = connect()
+    again.send(hello(workerId, journalId, true, false, true, false, true, { ...newer, detachedRuns: [runId] }))
+    equal((await again.read())?.case, 'hello')
+    const resume = await again.read()
+    ok(resume?.case === 'resume')
+    equal(resume.value.runId, runId)
+    again.send({
+      case: 'resumed',
+      value: {
+        $typeName: 'althar.worker.v1.AgentRunReady',
+        runId,
+        workspacePath: '/private/worker/workspace',
+        toolsPort: 4300,
+        skillsPath: '',
+        mcpCommands: [],
+      },
+    })
+    await delay(50)
+    deepEqual(taken, [{ runId, workspacePath: '/private/worker/workspace' }])
+    deepEqual(lost, [])
+    equal(pool.list(projectId)[0]?.running, 1)
+    again.call.end()
+  },
+)
+
+void test('a kept run the home doesn’t want is reconciled: stopped, and its end recorded', { timeout: 15_000 }, async (t) => {
+  const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+  pool.keepRuns({ wants: () => undefined, taken: () => undefined, lost: () => undefined })
+  const worker = connect()
+  worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+  equal((await worker.read())?.case, 'hello')
+  const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
+  const start = await worker.read()
+  ok(start?.case === 'start')
+  const { runId } = start.value
+  worker.send(readyFrame(runId))
+  await opening
+  worker.call.end()
+  await delay(50)
+  const again = connect()
+  again.send(hello(workerId, journalId, true, false, false, false, false, { ...newer, detachedRuns: [runId] }))
+  equal((await again.read())?.case, 'hello')
+  const reconcile = await again.read()
+  ok(reconcile?.case === 'reconcile')
+  equal(reconcile.value.runId, runId)
+  again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
+  await delay(50)
+  ok(!runs.has(runId))
+})
+
+void test('a kept run waits, neither taken up nor stopped, until the home has what takes kept runs up', { timeout: 15_000 }, async (t) => {
+  const { pool, connect, runs } = await fixture(t, homeId, { many: true, takesKeptRuns: true })
+  const worker = connect()
+  worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+  equal((await worker.read())?.case, 'hello')
+  const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
+  const start = await worker.read()
+  ok(start?.case === 'start')
+  const { runId } = start.value
+  worker.send(readyFrame(runId))
+  await opening
+  worker.call.end()
+  await delay(50)
+  // The home restarted: its worker port opened before what takes kept runs up was ready.
+  const again = connect()
+  again.send(hello(workerId, journalId, true, false, false, false, false, { ...newer, detachedRuns: [runId] }))
+  equal((await again.read())?.case, 'hello')
+  const next = again.read()
+  equal(await Promise.race([next, delay(150).then(() => 'waited' as const)]), 'waited')
+  ok(runs.has(runId))
+  const taken: string[] = []
+  pool.keepRuns({ wants: () => ({}), taken: (_worker, run) => taken.push(run.runId), lost: () => undefined })
+  const resume = await next
+  ok(resume?.case === 'resume')
+  again.send({
+    case: 'resumed',
+    value: {
+      $typeName: 'althar.worker.v1.AgentRunReady',
+      runId,
+      workspacePath: '/private/worker/workspace',
+      toolsPort: 0,
+      skillsPath: '',
+      mcpCommands: [],
+    },
+  })
+  await delay(50)
+  deepEqual(taken, [runId])
+  again.call.end()
+})
+
+void test('a run a worker keeps but doesn’t name, as it keeps more than one hello names, isn’t stopped', { timeout: 15_000 }, async (t) => {
+  const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+  const lost: string[] = []
+  pool.keepRuns({ wants: () => ({}), taken: () => undefined, lost: (_worker, runId) => lost.push(runId) })
+  const worker = connect()
+  worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+  equal((await worker.read())?.case, 'hello')
+  const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
+  const start = await worker.read()
+  ok(start?.case === 'start')
+  const { runId } = start.value
+  worker.send(readyFrame(runId))
+  await opening
+  worker.call.end()
+  await delay(50)
+  const again = connect()
+  again.send(hello(workerId, journalId, true, false, false, false, false, { ...newer, detachedRuns: [], moreDetached: true }))
+  equal((await again.read())?.case, 'hello')
+  const next = again.read()
+  equal(await Promise.race([next, delay(150).then(() => 'waited' as const)]), 'waited')
+  ok(runs.has(runId))
+  deepEqual(lost, [])
+  again.call.end()
+  await next.catch(() => undefined)
+})
+
+void test('lists a folder of the run, and says where it has none to list', { timeout: 15_000 }, async (t) => {
+  const { pool, connect } = await fixture(t, homeId, { many: true })
+  const worker = connect()
+  worker.send(hello(workerId, journalId, true, false, true, false, true, newer))
+  equal((await worker.read())?.case, 'hello')
+  const opening = pool.start(workerId, placement)
+  const start = await worker.read()
+  ok(start?.case === 'start')
+  worker.send(readyFrame(start.value.runId))
+  const agent = await opening
+  ok(agent.listFiles !== undefined)
+  const listing = agent.listFiles('.althar/canvases/flow')
+  const asked = await worker.read()
+  ok(asked?.case === 'fileList')
+  equal(asked.value.relativePath, '.althar/canvases/flow')
+  worker.send({
+    case: 'fileListing',
+    value: {
+      $typeName: 'althar.worker.v1.AgentFileListing',
+      file: asked.value.file,
+      unavailable: false,
+      files: [
+        { $typeName: 'althar.worker.v1.AgentListedFile', path: 'index.html', size: 9 },
+        { $typeName: 'althar.worker.v1.AgentListedFile', path: 'parts/style.css', size: 3 },
+      ],
+    },
+  })
+  deepEqual(await listing, [
+    { path: 'index.html', size: 9 },
+    { path: 'parts/style.css', size: 3 },
+  ])
+  const refused = agent.listFiles('.althar/canvases/missing')
+  const second = await worker.read()
+  ok(second?.case === 'fileList')
+  worker.send({
+    case: 'fileListing',
+    value: { $typeName: 'althar.worker.v1.AgentFileListing', file: second.value.file, unavailable: true, files: [] },
+  })
+  await rejects(refused, /isn’t there on the worker/)
+  worker.call.end()
+})
+
+void test(
+  'the native worker runs two tasks side by side, as many commands as asked, a terminal, and keeps a folder through its home’s absence',
+  { timeout: 150_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path, revoke, restore, runs } = await fixture(t, homeId, { many: true })
+    const workspaces = join(root, 'workspaces')
+    mkdirSync(workspaces, { mode: 0o700 })
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: repo })
+        .toString()
+        .trim()
+    git('init', '--quiet', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'Home source\n')
+    git('add', 'README.md')
+    git('commit', '--quiet', '-m', 'Base')
+    const head = git('rev-parse', 'HEAD')
+    const tree = git('rev-parse', 'HEAD^{tree}')
+    git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', tree, '-p', head, '-m', 'Snapshot'))
+    // What the home has staged goes too: staged.txt is staged, and unstaged.txt isn't.
+    writeFileSync(join(repo, 'staged.txt'), 'staged on the home\n')
+    git('add', 'staged.txt')
+    const stagedTree = git('write-tree')
+    git('reset', '--quiet')
+    const staged = git('commit-tree', stagedTree, '-p', head, '-m', 'Staged')
+    git('update-ref', 'refs/althar/worker-index', staged)
+    const archive = join(root, 'checkout.bundle')
+    git('bundle', 'create', archive, 'refs/althar/worker-snapshot', 'refs/althar/worker-index')
+    const bundle = readFileSync(archive)
+    const checkout = {
+      size: bundle.length,
+      head,
+      staged,
+      sha256: createHash('sha256').update(bundle).digest(),
+      contents: async function* () {
+        yield bundle
+      },
+    }
+    const tools = createServer((_request, response) => response.end('home tools'))
+    tools.listen(0, '127.0.0.1')
+    await once(tools, 'listening')
+    const toolPort = (tools.address() as AddressInfo).port
+    t.after(() => {
+      tools.close()
+      tools.closeAllConnections()
+    })
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-8192)))
+    /** Each step, bounded: one that doesn't come says which, with what the worker said. */
+    const within = <T>(what: string, promise: Promise<T>, ms = 15_000): Promise<T> =>
+      Promise.race([
+        promise,
+        delay(ms).then(() => {
+          throw new Error(`${what} didn't happen within ${ms} ms. The worker said:\n${stderr}`)
+        }),
+      ])
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(8000) })) {
+      if (child.exitCode !== null) throw new Error(stderr)
+      if (pool.list(projectId).length > 0) break
+    }
+    equal(pool.list(projectId)[0]?.sideBySide, true, stderr)
+    // Two tasks' folders, each with no agent of its own, opened at once on the one worker.
+    const other = 'ws_' + '8'.repeat(32)
+    const [kept, beside] = await within(
+      'two folders opening side by side',
+      Promise.all([
+        pool.start(workerId, { ...placement, providerId: '' }, { checkout, keep: true, toolPort }),
+        pool.start(workerId, { projectId, workspaceId: other, providerId: '' }, { checkout, keep: true, toolPort }),
+      ]),
+    )
+    ok(kept.workspacePath !== beside.workspacePath, stderr)
+    // Staged there as it was here.
+    equal(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: kept.workspacePath }).toString().trim(), 'staged.txt')
+    equal(pool.list(projectId)[0]?.running, 2)
+    kept.output.resume()
+    beside.output.resume()
+    // As many commands in one folder as asked, more than an older release's eight.
+    const running = []
+    for (let index = 0; index < 12; index += 1)
+      running.push(
+        await within(
+          `command ${index} starting`,
+          kept.startCommand({
+            id: 'proc_' + index.toString(16).repeat(32),
+            directory: '',
+            command: `echo ${index} > command-${index}.txt; sleep 30`,
+            output: () => undefined,
+          }),
+        ),
+      )
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) }))
+      if (existsSync(join(kept.workspacePath, 'command-11.txt'))) break
+    for (const one of running) await within('a command stopping', one.stop())
+    // A terminal in its folder: the shell answers what it is typed, at its size, and says what runs in front of it.
+    ok(kept.startTerminal !== undefined)
+    let printed = ''
+    const fronts: string[] = []
+    const terminal = await within(
+      'the terminal opening',
+      kept.startTerminal({
+        id: 'proc_' + 'e'.repeat(32),
+        directory: '',
+        cols: 100,
+        rows: 30,
+        output: (bytes) => (printed += Buffer.from(bytes).toString()),
+        front: (name) => fronts.push(name),
+      }),
+    )
+    await terminal.write(Buffer.from('stty size; echo "from the $TERM terminal"\n'))
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) }))
+      if (printed.includes('from the xterm-256color terminal')) break
+    ok(printed.includes('30 100'), printed)
+    terminal.resize(120, 40)
+    await terminal.write(Buffer.from('stty size\n'))
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) })) if (printed.includes('40 120')) break
+    await terminal.write(Buffer.from('sleep 3\n'))
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) })) if (fronts.includes('sleep')) break
+    ok(fronts.length > 0, stderr)
+    await terminal.write(Buffer.from('\u0003exit 0\n'))
+    equal((await within(`the terminal ending (it printed ${JSON.stringify(printed)})`, terminal.exit)).exitCode, 0, printed)
+    // Its folder's files are listed, and what it did there is kept with it.
+    writeFileSync(join(kept.workspacePath, 'kept.txt'), 'still here\n')
+    ok(kept.listFiles !== undefined && kept.writeFile !== undefined)
+    await within('a canvas written', kept.writeFile('.althar/canvases/flow/index.html', Buffer.from('<p>v1</p>')))
+    deepEqual(await within('the canvases listed', kept.listFiles('.althar/canvases')), [{ path: 'flow/index.html', size: 9 }])
+    // The home's streams end, as when it restarts: the worker keeps both folders going for it.
+    const taken = new Promise<WorkerAgentProcess>((resolve) => {
+      pool.keepRuns({
+        wants: (_worker, run) => (run.runId === kept.runId ? { toolPort } : undefined),
+        taken: (_worker, _run, process) => resolve(process),
+        lost: (_worker, runId) => ok(runId !== kept.runId, `${runId} was lost: ${stderr}`),
+      })
+    })
+    revoke()
+    await within(
+      'the kept stream ending',
+      kept.exit.catch(() => undefined),
+    )
+    await within(
+      'the other stream ending',
+      beside.exit.catch(() => undefined),
+    )
+    restore()
+    // Back: the one the home wants is taken up as it was, and the other, which it doesn't, is stopped.
+    const again = await within('the kept folder taken up again', taken, 25_000)
+    equal(again.workspacePath, kept.workspacePath)
+    equal(Buffer.from((await within('a file read again', again.readFile!('kept.txt'))).bytes).toString(), 'still here\n')
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(15000) })) if (!runs.has(beside.runId)) break
+    ok(!runs.has(beside.runId), stderr)
+    const changed = await within('its changes read again', again.readPatch(tree, head))
+    ok(readBytes(changed.patch).toString().includes('kept.txt'))
+    changed.release?.()
+    const echo = await again.startCommand({ id: 'proc_' + 'f'.repeat(32), directory: '', command: 'cat kept.txt', output: () => undefined })
+    equal((await within('a command after taking up', echo.exit)).exitCode, 0)
+    equal((await within('the kept folder stopping', again.stop())).outcome, AgentRunOutcome.STOPPED)
   },
 )

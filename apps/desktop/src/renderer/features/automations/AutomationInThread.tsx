@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus } from '@althar/contracts'
-import { AutomationAsk, AutomationNote, Problem } from '@althar/ui'
+import { AutomationAsk, AutomationNote } from '@althar/ui/coordinator'
+import { Problem } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
 import type { AutomationCardContent } from '../../shared/thread'

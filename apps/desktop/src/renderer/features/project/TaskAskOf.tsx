@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
-import { TaskAsk, Problem } from '@althar/ui'
+import { TaskAsk } from '@althar/ui/coordinator'
+import { Problem } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'
@@ -37,7 +38,7 @@ export function TaskAskOf({
   const answer = (yes: boolean) => {
     setError(null)
     setBusy(ask)
-    client.answerTaskAsk(itemId, yes).then(
+    client.answerTaskAsk({ itemId, yes }).then(
       () => undefined,
       (failure: unknown) => {
         setBusy(null)

@@ -1,41 +1,50 @@
 import { MessageChannel } from 'node:worker_threads'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Schema, Stream } from 'effect'
-import { RpcClient, RpcServer } from 'effect/rpc'
+import { Context, Effect, Layer, Schema, SchemaAST, Stream } from 'effect'
+import { RpcClient, RpcSchema, RpcServer } from 'effect/rpc'
 
 import {
   apiLayer,
-  AgentsAtOnce,
   Api,
-  ApiError,
-  ClientAuthority,
+  type ApiHandlers,
   API_VERSION,
   API_VERSION_HEADER,
   API_VERSION_MISMATCH,
   apiVersionRefusal,
-  AtOnceCount,
-  CommandId,
-  FOUND_MOST,
-  GraphRound,
-  Load,
-  NewProjectId,
   PAGE,
-  Product,
-  type SentImage,
-  SentFiles,
-  SentImages,
   SOCKET_CALLS,
+  ownClientsOnly,
+  socketCallsOf,
   socketCanCall,
-  TaskCard,
-  ThreadItem,
-  WatchEvent,
 } from '../src/Api'
+import { Load, WatchEvent } from '../src/api/home'
+import { NewProjectId } from '../src/api/projects'
+import { AdminOnly, ClientAuthority, IsCommand, Lane, SocketAllowed } from '../src/api/rpc'
+import { FOUND_MOST } from '../src/api/search'
+import { AgentsAtOnce, AtOnceCount } from '../src/api/settings'
+import { ApiError, CommandId, Product, type SentImage, SentFiles, SentImages, TaskCard, ThreadItem } from '../src/api/shared'
+import { GraphRound } from '../src/api/threads'
 import { MESSAGE_FILES } from '../src/files'
 import { MESSAGE_IMAGES } from '../src/pictures'
 import { clientProtocol, emitterPort, serverProtocol } from '../src/transport'
 
 const at = '2026-09-29T12:00:00.000Z'
+
+/**
+ * Handlers for the calls a test makes, each checked against its call, and for
+ * every other call one that dies if it is made: a new call needs nothing here.
+ */
+const handling = (given: Partial<ApiHandlers>): ApiHandlers =>
+  // Every call the API has is answered, by its own handler or by one that dies, so the proxy is the whole of ApiHandlers.
+  new Proxy(given, {
+    get: (target, key) => {
+      if (typeof key !== 'string' || key in target) return Reflect.get(target, key)
+      const rpc = Api.requests.get(key)
+      if (rpc === undefined) return undefined
+      return RpcSchema.isStreamSchema(rpc.successSchema) ? () => Stream.die('unused') : () => Effect.die('unused')
+    },
+  }) as ApiHandlers
 const commandId = `cmd_${'a'.repeat(32)}`
 
 describe('the API', () => {
@@ -462,48 +471,15 @@ describe('the API', () => {
         yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
         const handlers = apiLayer(
           Effect.succeed(
-            Api.of({
+            handling({
               ListProjectWorkers: () => Effect.succeed([]),
-              ReadLaunchPreview: () => Effect.die('unused'),
-              OpenLaunchPreviewSocket: () => Effect.die('unused'),
-              ReadLaunchPreviewSocket: () => Stream.die('unused'),
-              WriteLaunchPreviewSocket: () => Effect.die('unused'),
-              CloseLaunchPreviewSocket: () => Effect.die('unused'),
-              PrepareWorkerSnapshot: () => Effect.die('unused'),
-              ReadWorkerFile: () => Effect.die('unused'),
-              ReadWorkerSnapshotChunk: () => Effect.die('unused'),
-              ReleaseWorkerSnapshot: () => Effect.die('unused'),
               GetAgentCatalog: () => Effect.succeed({ revision: 0, items: [], connections: [], problem: null, refreshing: false }),
               SaveAcpConnection: () => Effect.succeed(1),
               CheckAcpConnection: () => Effect.succeed(1),
               RemoveAcpConnection: () => Effect.succeed(1),
-              WatchAttention: () => Stream.die('unused'),
-              GetConnectionInfo: () => Effect.die('unused'),
-              ListClientDevices: () => Effect.die('unused'),
-              IssueDevicePairing: () => Effect.die('unused'),
-              CreatePairingCode: () => Effect.die('unused'),
-              GetPairingStatus: () => Effect.die('unused'),
-              GetPhoneAccess: () => Effect.die('unused'),
-              SetPhoneAccess: () => Effect.die('unused'),
-              RevokeConnectionDevice: () => Effect.die('unused'),
-              RegisterClientDevice: () => Effect.die('unused'),
-              RevokeClientDevice: () => Effect.die('unused'),
-              WatchFrom: () => Stream.die('unused'),
               Status: ({ recheck }) => Effect.succeed({ apiVersion: 1, appVersion: recheck === true ? 'rechecked' : 'cached', agents: [] }),
               ListProjects: () => Effect.succeed({ cursor: 0, projects: [] }),
               OpenProject: ({ grant }) => Effect.fail(new ApiError({ reason: 'NotFound', message: `No folder was chosen as ${grant}.` })),
-              ReadFolder: () => Effect.die('unused'),
-              FindHomeFolders: () => Effect.die('unused'),
-              GetMachine: () => Effect.die('unused'),
-              LookElsewhere: () => Effect.die('unused'),
-              BringIn: () => Effect.die('unused'),
-              PlaceRepository: () => Effect.die('unused'),
-              MakeRepository: () => Effect.die('unused'),
-              PrepareFolder: () => Effect.die('unused'),
-              ListHostRepositories: () => Effect.die('unused'),
-              ListRepositoryOwners: () => Effect.die('unused'),
-              CloneRepository: () => Effect.die('unused'),
-              PublishRepository: () => Effect.die('unused'),
               ListTasks: () => Effect.succeed({ cursor: 0, tasks: [] }),
               GetSearchDocuments: () => Effect.succeed({ documents: [], next: null }),
               GetSearchFiles: () => Effect.succeed({ files: [] }),
@@ -527,25 +503,6 @@ describe('the API', () => {
                     },
                   ],
                 }),
-              CreateTask: () => Effect.die('unused'),
-              GetThread: () => Effect.die('unused'),
-              GetFileDiff: () => Effect.die('unused'),
-              GetTaskFindings: () => Effect.die('unused'),
-              GetLineComments: () => Effect.die('unused'),
-              GetBoard: () => Effect.die('unused'),
-              GetOlderSettled: () => Effect.die('unused'),
-              GetHome: () => Effect.die('unused'),
-              LeftHome: () => Effect.die('unused'),
-              SeeTask: () => Effect.die('unused'),
-              Merge: () => Effect.die('unused'),
-              ClosePullRequest: () => Effect.die('unused'),
-              Push: () => Effect.die('unused'),
-              ReplacePullRequest: () => Effect.die('unused'),
-              MergeNote: () => Effect.die('unused'),
-              MergeHere: () => Effect.die('unused'),
-              PushHere: () => Effect.die('unused'),
-              PushBranch: () => Effect.die('unused'),
-              ListEditors: () => Effect.die('unused'),
               GetLoad: () =>
                 Effect.succeed({
                   cpu: 0.4,
@@ -563,104 +520,18 @@ describe('the API', () => {
                   workers: [{ workerId: 'wrk_' + '1'.repeat(32), connected: false, busy: false, providers: [], projects: [], task: null }],
                 }),
               RemoveWorker: () => Effect.void,
+              SetWorkerProjects: () => Effect.void,
+              SetWorkerAgentsAtOnce: () => Effect.void,
               GetPlanUsage: () => Effect.succeed({ accounts: [] }),
               DismissSignInEnding: () => Effect.void,
               GetModelRooms: () => Effect.succeed([]),
               GetMissedReports: () => Effect.succeed([]),
-              InstallAgent: () => Effect.die('unused'),
-              OpenInEditor: () => Effect.die('unused'),
-              SetEffort: () => Effect.die('unused'),
-              SetAgent: () => Effect.die('unused'),
-              GetModels: () => Effect.die('unused'),
-              SetDefaultEffort: () => Effect.die('unused'),
-              SetModelBlocked: () => Effect.die('unused'),
-              GetSettings: () => Effect.die('unused'),
-              GetAgentTools: () => Effect.die('unused'),
-              SetToolRoles: () => Effect.die('unused'),
-              SetToolInProject: () => Effect.die('unused'),
-              GetServerDetail: () => Effect.die('unused'),
-              CheckServers: () => Effect.die('unused'),
-              AddServer: () => Effect.die('unused'),
-              RemoveServer: () => Effect.die('unused'),
-              SetToolSync: () => Effect.die('unused'),
-              SetToolKeptOut: () => Effect.die('unused'),
-              PickToolWay: () => Effect.die('unused'),
-              UndoToolSync: () => Effect.die('unused'),
-              SignInToolServer: () => Effect.die('unused'),
-              SetCoAuthor: () => Effect.die('unused'),
-              SetPostTeamReviews: () => Effect.die('unused'),
-              SetSendMidTurn: () => Effect.die('unused'),
-              SetShipRoute: () => Effect.die('unused'),
-              SetReviewSeal: () => Effect.die('unused'),
-              SetReviewSealStyle: () => Effect.die('unused'),
-              GetAutomations: () => Effect.die('unused'),
-              GetAutomation: () => Effect.die('unused'),
-              MakeAutomation: () => Effect.die('unused'),
-              ChangeAutomation: () => Effect.die('unused'),
-              TurnOnAutomation: () => Effect.die('unused'),
-              PauseAutomation: () => Effect.die('unused'),
-              RunAutomationNow: () => Effect.die('unused'),
-              DeleteAutomation: () => Effect.die('unused'),
-              AnswerTaskAsk: () => Effect.die('unused'),
-              MakeItAFullTask: () => Effect.die('unused'),
-              KeepTheModel: () => Effect.die('unused'),
-              UndoTheModelMove: () => Effect.die('unused'),
-              AnswerCheckout: () => Effect.die('unused'),
-              MoveTask: () => Effect.die('unused'),
-              DropMove: () => Effect.die('unused'),
-              WorkToward: () => Effect.die('unused'),
-              ShelveTask: () => Effect.die('unused'),
-              StopHelper: () => Effect.die('unused'),
-              JoinChanges: () => Effect.die('unused'),
-              DropChange: () => Effect.die('unused'),
-              ListPresets: () => Effect.die('unused'),
-              SavePreset: () => Effect.die('unused'),
-              RemovePreset: () => Effect.die('unused'),
-              TunePreset: () => Effect.die('unused'),
-              ResetPreset: () => Effect.die('unused'),
-              DeclinePresetOffer: () => Effect.die('unused'),
-              RunIt: () => Effect.die('unused'),
-              StopRunning: () => Effect.die('unused'),
-              ApplyPreset: () => Effect.die('unused'),
-              EditPreset: () => Effect.die('unused'),
-              SetRunOutside: () => Effect.die('unused'),
-              UndoAutomationChange: () => Effect.die('unused'),
-              AnswerSettingChange: () => Effect.die('unused'),
-              UndoSettingChange: () => Effect.die('unused'),
-              GetSettingChanges: () => Effect.die('unused'),
-              SetAutomationPostsReviews: () => Effect.die('unused'),
-              SetAutomationsPaused: () => Effect.die('unused'),
-              SetAgentsAtOnce: () => Effect.die('unused'),
-              SetFolderWait: () => Effect.die('unused'),
-              SetPlansAndReviews: () => Effect.die('unused'),
-              SetNewProjectDefaults: () => Effect.die('unused'),
-              GetTaskFolders: () => Effect.die('unused'),
-              GetStorageSize: () => Effect.die('unused'),
-              CleanUpFolders: () => Effect.die('unused'),
-              RemoveTaskFolder: () => Effect.die('unused'),
-              MoveInLine: () => Effect.die('unused'),
-              LineOldestFirst: () => Effect.die('unused'),
-              StartAnyway: () => Effect.die('unused'),
-              StartAccountSignIn: () => Effect.die('unused'),
-              GetAccountSignIn: () => Effect.die('unused'),
-              PasteAccountSignInCode: () => Effect.die('unused'),
-              CancelAccountSignIn: () => Effect.die('unused'),
-              GetThreadItem: () => Effect.die('unused'),
-              GetThreadItems: () => Effect.die('unused'),
-              ReadOutput: () => Effect.die('unused'),
-              ReadDocument: () => Effect.die('unused'),
               ListCanvases: () => Effect.succeed([]),
               ListArtifactsDrawing: () => Effect.succeed([]),
-              GetCanvas: () => Effect.die('unused'),
-              ReadCanvasText: () => Effect.die('unused'),
-              FindCode: () => Effect.die('unused'),
-              ReadCode: () => Effect.die('unused'),
-              OpenCode: () => Effect.die('unused'),
-              GetCoordinator: () => Effect.die('unused'),
-              StartTask: () => Effect.die('unused'),
               StartPlan: () => Effect.void,
               StopWaiting: () => Effect.void,
               HoldPlan: () => Effect.succeed(true),
+              PlacePlan: () => Effect.succeed(false),
               HoldDraft: () => Effect.void,
               ChangePlan: () => Effect.void,
               ChangeTeam: () => Effect.void,
@@ -674,9 +545,9 @@ describe('the API', () => {
               PostReviewDraft: () => Effect.void,
               DiscardReviewDraft: () => Effect.void,
               AnswerStuck: () => Effect.void,
+              FixWithCoordinator: () => Effect.die('unused'),
               HandOverHeld: () => Effect.void,
               StartSession: ({ commandId: id }) => Effect.succeed(id),
-              SwitchAgent: () => Effect.die('unused'),
               SetModel: () => Effect.void,
               Interrupt: () => Effect.void,
               TryAgain: () => Effect.void,
@@ -700,28 +571,18 @@ describe('the API', () => {
               RenameTask: () => Effect.void,
               TrustBot: () => Effect.void,
               ReopenTask: () => Effect.void,
-              GetArtifactsPlace: () => Effect.die('unused'),
-              ListRepositoryFolders: () => Effect.die('unused'),
               SetArtifactsHome: () => Effect.void,
               SaveCanvas: () => Effect.void,
               StopSavingCanvas: () => Effect.void,
+              SeeCanvas: () => Effect.void,
+              DeleteCanvas: () => Effect.void,
               // What was sent, said back in the error, so the test reads what crossed the port.
-              SetThreadGoal: () => Effect.die('unused'),
               Send: ({ body, images }) =>
                 images === undefined
                   ? Effect.void
                   : Effect.fail(new ApiError({ reason: 'Echo', message: `${body}: ${images.map((image) => image.name ?? '').join(',')}` })),
-              TakeBack: () => Effect.die('unused'),
-              UndoTurn: () => Effect.die('unused'),
               AnswerQuestion: () => Effect.void,
               Answer: () => Effect.void,
-              ListSkills: () => Effect.die('unused'),
-              FindSkills: () => Effect.die('unused'),
-              StageSkill: () => Effect.die('unused'),
-              ApproveSkill: () => Effect.die('unused'),
-              CheckSkillUpdates: () => Effect.die('unused'),
-              RollBackSkill: () => Effect.die('unused'),
-              UninstallSkill: () => Effect.die('unused'),
               ListConnections: () => Effect.succeed({ cursor: 0, connections: [], products: [], places: [] }),
               StartSignIn: ({ commandId: id }) =>
                 Effect.succeed({ flowId: id, kind: 'browser' as const, url: 'https://linear.app/oauth/authorize' }),
@@ -737,38 +598,18 @@ describe('the API', () => {
                   auth: 'token' as const,
                   state: 'ready' as const,
                 }),
-              GetConnectGuide: () => Effect.die('unused'),
-              FindServer: () => Effect.die('unused'),
-              ConnectCli: () => Effect.die('unused'),
-              CheckConnection: () => Effect.die('unused'),
               Disconnect: () => Effect.void,
               ListIssues: () => Effect.succeed({ issues: [] }),
               MarkReady: () => Effect.void,
               PostScreenshots: () => Effect.void,
               SetUsageLimit: () => Effect.void,
-              GetProjectRules: () => Effect.die('unused'),
               GetProjectNotes: () => Effect.succeed([]),
               DropProjectNote: () => Effect.void,
               EditProjectNote: () => Effect.void,
-              GetVocabulary: () => Effect.die('unused'),
-              RenameProject: () => Effect.die('unused'),
-              SetProjectInk: () => Effect.die('unused'),
-              GetProjectTracker: () => Effect.die('unused'),
-              SetProjectTracker: () => Effect.die('unused'),
-              ListContainers: () => Effect.die('unused'),
-              RemoveProject: () => Effect.die('unused'),
-              GetRepositories: () => Effect.die('unused'),
-              AddRepositories: () => Effect.die('unused'),
-              LeaveOutRepository: () => Effect.die('unused'),
-              AddParentRemote: () => Effect.die('unused'),
-              SetRepository: () => Effect.die('unused'),
-              CreateBranch: () => Effect.die('unused'),
-              SetProjectRules: () => Effect.die('unused'),
               SetProjectAccounts: () => Effect.void,
               RenameAccount: () => Effect.void,
               RemoveAccount: () => Effect.void,
               OrderAccounts: () => Effect.void,
-              AddAccount: () => Effect.die('unused'),
               FindAccounts: () => Effect.succeed({ found: [] }),
               SignInAccount: () => Effect.succeed({ line: 'codex login', opened: false }),
               OpenChange: () => Effect.void,
@@ -777,8 +618,6 @@ describe('the API', () => {
               SetReviewAfterMerge: () => Effect.void,
               Ship: () => Effect.void,
               RouteShip: () => Effect.void,
-              FixAfterMerge: () => Effect.die('unused'),
-              LeaveAfterMerge: () => Effect.die('unused'),
               RefreshTask: () => Effect.void,
               StopListening: () => Effect.void,
               AttachPullRequest: () =>
@@ -786,8 +625,6 @@ describe('the API', () => {
               ReadBackgroundOutput: () => Effect.succeed({ text: '', dropped: 0 }),
               StopBackground: () => Effect.void,
               ClearBackground: () => Effect.void,
-              RunProject: () => Effect.die('unused'),
-              KeepRunnable: () => Effect.die('unused'),
               DropRunnable: () => Effect.void,
               OrderRunnables: () => Effect.void,
               GetRepositoryScripts: () => Effect.succeed([]),
@@ -795,12 +632,7 @@ describe('the API', () => {
               StopLaunch: () => Effect.void,
               ReadLaunchOutput: () => Effect.succeed({ text: '', dropped: 0 }),
               ListLaunches: () => Effect.succeed([]),
-              OpenTerminal: () => Effect.die('unused'),
               ListTerminals: () => Effect.succeed([]),
-              AttachTerminal: () => Stream.die('unused'),
-              WriteTerminal: () => Effect.die('unused'),
-              ResizeTerminal: () => Effect.die('unused'),
-              CloseTerminal: () => Effect.die('unused'),
               ClearLaunch: () => Effect.void,
               PreferIssueCards: () => Effect.void,
               SetTaskIssuePart: () => Effect.void,
@@ -879,9 +711,7 @@ describe('the API', () => {
           Effect.gen(function* () {
             const channel = new MessageChannel()
             yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
-            const handlers = apiLayer({
-              Status: () => Effect.succeed({ apiVersion: API_VERSION, appVersion: 'x', agents: [] }),
-            } as never)
+            const handlers = apiLayer(handling({ Status: () => Effect.succeed({ apiVersion: API_VERSION, appVersion: 'x', agents: [] }) }))
             yield* Effect.forkScoped(
               Layer.launch(
                 RpcServer.layer(Api).pipe(
@@ -916,7 +746,8 @@ describe('the API', () => {
         assert.strictEqual(refused.reason, API_VERSION_MISMATCH)
         assert.strictEqual(refused.clientVersion, API_VERSION + 1)
         assert.strictEqual(refused.runtimeVersion, API_VERSION)
-        assert.include(refused.message, `version ${API_VERSION + 1}`)
+        // In the words a client says of a home of another version: the client's is the newer.
+        assert.strictEqual(refused.message, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.')
 
         // Not saying is refused too, and the same for every call.
         assert.strictEqual(apiVersionRefusal({})?.reason, API_VERSION_MISMATCH)
@@ -934,8 +765,123 @@ describe('the calls a socket may make', () => {
   it('are those marked for it, whichever way they were marked, as a home tells its window', () => {
     for (const tag of SOCKET_CALLS) assert.isTrue(socketCanCall(tag), tag)
     for (const tag of ['ListProjects', 'WatchFrom', 'FindHomeFolders', 'CloneRepository', 'OpenProject']) assert.include(SOCKET_CALLS, tag)
-    // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window.
+    // A home is set up from its window: its code hosts connected and its agents signed in there.
+    for (const tag of ['ConnectToken', 'StartSignIn', 'ConnectCli', 'AddAccount', 'StartAccountSignIn', 'PasteAccountSignInCode'])
+      assert.include(SOCKET_CALLS, tag)
+    // A home's status line: its runs, and terminals opened there, read and typed into, the stream of what they print too.
+    for (const tag of ['ListLaunches', 'StopLaunch', 'OpenTerminal', 'ListTerminals', 'AttachTerminal', 'WriteTerminal', 'CloseTerminal'])
+      assert.include(SOCKET_CALLS, tag)
+    // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window: an
+    // answer. A goal doesn't: a socket sets one as it talks to leads, and it drives a lead as the socket's messages do.
     for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer'])
       assert.notInclude(SOCKET_CALLS, tag)
+    for (const tag of ['Send', 'SetThreadGoal']) assert.include(SOCKET_CALLS, tag)
+    // Where a plan runs is chosen and started from any window, a remote home's too.
+    for (const tag of ['StartPlan', 'PlacePlan']) assert.include(SOCKET_CALLS, tag)
+    // The home's own settings change from its window; a project's rules stay with the project's own settings.
+    for (const tag of ['SetAgentsAtOnce', 'SetPlansAndReviews', 'SetPostTeamReviews', 'ListPresets', 'SetFolderWait', 'GetTaskFolders'])
+      assert.include(SOCKET_CALLS, tag)
+    for (const tag of ['SetProjectRules', 'SetRunOutside', 'CleanUpFolders', 'RemoveTaskFolder', 'RemovePreset'])
+      assert.notInclude(SOCKET_CALLS, tag)
+    // Its MCP servers and skills show and change there too; a server's sign-in opens a browser where it runs, so stays.
+    for (const tag of ['GetAgentTools', 'ListSkills', 'AddServer', 'ApproveSkill']) assert.include(SOCKET_CALLS, tag)
+    assert.notInclude(SOCKET_CALLS, 'SignInToolServer')
+    // Everything else a window does that isn't the person's word works there as in this computer's own: reading a project's
+    // rules, notes and automations, what's been seen, naming and settling tasks, stopping what runs, plans and drafts kept
+    // unsent, trying again, models' defaults, and installing an agent the home runs.
+    for (const tag of [
+      'GetProjectRules',
+      'GetProjectNotes',
+      'GetAutomations',
+      'SeeTask',
+      'LeftHome',
+      'RenameTask',
+      'MarkTaskDone',
+      'AbandonTask',
+      'ReopenTask',
+      'StopBackground',
+      'ReadBackgroundOutput',
+      'ChangePlan',
+      'ChangeReviewDraft',
+      'TryAgain',
+      'SetDefaultEffort',
+      'InstallAgent',
+      'PauseAutomation',
+    ])
+      assert.include(SOCKET_CALLS, tag)
+    // What stays the person's word: answering, pushing, merging, posting, publishing, running outside code, turning an
+    // automation on or running it, loosening what agents may do, and what can't be undone.
+    for (const tag of [
+      'Answer',
+      'AnswerQuestion',
+      'HandOverHeld',
+      'Push',
+      'Ship',
+      'OpenChange',
+      'MarkReady',
+      'SkipReview',
+      'Merge',
+      'MergeWhenGreen',
+      'LeaveMergeLine',
+      'PostReviewDraft',
+      'FileIssueDraft',
+      'DiscardIssueDraft',
+      'ApplyIssueChanges',
+      'DiscardIssueChanges',
+      'RunIt',
+      'TrustBot',
+      'SetTaskAllowEverything',
+      'AnswerSettingChange',
+      'UndoSettingChange',
+      'TurnOnAutomation',
+      'RunAutomationNow',
+      'UndoTurn',
+      'ForgetConversation',
+      'RemoveProject',
+      'MoveTask',
+      'DropMove',
+      'WorkToward',
+      'SaveAcpConnection',
+    ])
+      assert.notInclude(SOCKET_CALLS, tag)
+  })
+
+  it("leave out what only the person's own clients may make, for a socket that isn't one of them", () => {
+    const admin = ['IssueDevicePairing', 'CreatePairingCode', 'ListClientDevices', 'AddWorker', 'RemoveWorker', 'SetWorkerProjects']
+    for (const tag of admin) assert.include(socketCallsOf(true), tag)
+    for (const tag of admin) assert.notInclude(socketCallsOf(false), tag)
+    // Which no home takes from one, of any release: what a window refuses for good, rather than until its home updates.
+    for (const tag of admin) assert.isTrue(ownClientsOnly(tag), tag)
+    for (const tag of ['UpdateWorker', 'ListProjects', 'Answer']) assert.isFalse(ownClientsOnly(tag), tag)
+    assert.deepStrictEqual(socketCallsOf(true), SOCKET_CALLS)
+    // Updating a worker only runs its own updater: any of the home's clients may ask.
+    assert.include(socketCallsOf(false), 'UpdateWorker')
+  })
+})
+
+describe("each call's rules", () => {
+  const rpcs = [...Api.requests.values()]
+
+  it('make a command of each call whose payload carries a command id, and of no other', () => {
+    for (const rpc of rpcs) {
+      const ast = rpc.payloadSchema.ast
+      const carries = SchemaAST.isObjects(ast) && ast.propertySignatures.some((field) => field.name === 'commandId')
+      assert.strictEqual(Context.get(rpc.annotations, IsCommand), carries, rpc._tag)
+    }
+  })
+
+  it("put behind only reads that answer once, and say only the person's own of what a socket may make", () => {
+    for (const rpc of rpcs) {
+      if (Context.get(rpc.annotations, Lane) === 'background') {
+        assert.isFalse(Context.get(rpc.annotations, IsCommand), rpc._tag)
+        assert.isFalse(RpcSchema.isStreamSchema(rpc.successSchema), rpc._tag)
+      }
+      // A call no socket may make is the person's own already: saying so of it would only mislead.
+      if (Context.get(rpc.annotations, AdminOnly)) assert.isTrue(Context.get(rpc.annotations, SocketAllowed), rpc._tag)
+    }
+    assert.deepStrictEqual(
+      rpcs.filter((rpc) => Context.get(rpc.annotations, Lane) === 'background').map((rpc) => rpc._tag),
+      ['GetHome', 'ListProjects', 'GetBoard', 'GetThread', 'GetThreadItem', 'GetThreadItems', 'GetCoordinator'],
+    )
   })
 })

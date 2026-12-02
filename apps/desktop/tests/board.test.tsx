@@ -4,9 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Activity, useState } from 'react'
 
 import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask } from '@althar/contracts'
-import { TrackStep, trackOf as trackItems } from '@althar/ui'
+import { TrackStep } from '@althar/ui/foundations'
+import { trackOf as trackItems } from '@althar/ui/primitives'
 
-import { BoardView, trackOf } from '../src/renderer/features/board/BoardView'
+import { BoardView, trackOf, permissionCardOf } from '../src/renderer/features/board/BoardView'
 import { DockView } from '../src/renderer/features/board/DockView'
 import { MERGE_QUEUE_STEP, MERGING_STEP } from '../src/renderer/data/merges'
 import { pictureUrl } from '../src/main/pictureAddress'
@@ -647,6 +648,53 @@ describe('the board’s lanes', () => {
     expect(yoursOf(lanes)).toBe(2)
   })
 
+  it('shows a permission no waiting task holds as its task’s card, saying what it asks, with nothing to press on it', async () => {
+    const onOpen = vi.fn()
+    const asks: BoardCall = {
+      ...permission,
+      id: 'a9',
+      taskId: 'art',
+      threadId: 'thart',
+      taskTitle: 'Sketch the pricing page',
+      title: 'pkill -f vite',
+      command: 'pkill -f vite',
+    }
+    // An artifact's chat isn't among the board's tasks; its calls are.
+    const lanes = lanesOf(board({ tasks: [], calls: [asks] }))
+    withServices(<BoardView lanes={lanes} agents={[]} now="2026-10-01T10:00:00.000Z" onOpen={onOpen} />, fakeClient().client)
+    const card = within(screen.getByRole('button', { name: 'Sketch the pricing page' }).closest('article') as HTMLElement)
+    expect(card.getByText('Permission')).toBeTruthy()
+    expect(card.getByText('pkill -f vite').closest('p')?.textContent).toBe('Wants to run pkill -f vite')
+    expect(card.queryByText('Allow')).toBeNull()
+    expect(card.queryByText('Don’t allow')).toBeNull()
+    await userEvent.click(card.getByRole('button', { name: 'Sketch the pricing page' }))
+    expect(onOpen).toHaveBeenCalledWith('thart')
+  })
+
+  it('says what a permission asks in a line: what can’t be undone by name, no command in the agent’s words', () => {
+    expect(permissionCardOf({ ...permission, command: null, title: 'Edit the deploy workflow' })).toMatchObject({
+      title: 'Ship it',
+      why: 'Edit the deploy workflow',
+    })
+    expect(
+      permissionCardOf({
+        ...permission,
+        irreversible: {
+          kind: 'history',
+          verb: 'Merge #635',
+          done: 'Merged #635',
+          stays: 'It stays on main.',
+          through: { command: 'gh pr merge 635' },
+        },
+      }),
+    ).toMatchObject({ why: 'Merge #635' })
+    expect(permissionCardOf({ ...permission, label: 'make deploy', command: 'cd infra && make deploy' })).toMatchObject({
+      why: 'Wants to run',
+      command: 'make deploy',
+      commandWhole: 'cd infra && make deploy',
+    })
+  })
+
   it('keeps a plain task that finished in Needs you, counted, until the person keeps it for later, the latest kept first', () => {
     const finished = task({ taskId: 'p1', threadId: 'thp1', title: 'Which partners call v1?', phase: 'ready', kind: 'plain', branch: null })
     const ready = task({ taskId: 't4', threadId: 'th4', title: 'Rate-limit refunds', phase: 'ready', change: change() })
@@ -916,11 +964,10 @@ describe('the board', () => {
     const work = await screen.findByRole('region', { name: 'The project’s work' })
     expect(within(work).getByText('Add a retry')).toBeTruthy()
     expect(within(work).getByText('Fix the limit')).toBeTruthy()
-    // The task waiting on a call is one card, saying the call and why, with the command it asks to run.
+    // The task waiting on a call is one card, saying the call and the command it asks to run.
     const asking = within(work).getByRole('button', { name: 'Ship it' }).closest('article') as HTMLElement
     expect(within(asking).getByText('Permission')).toBeTruthy()
-    expect(within(asking).getByText('Run make deploy')).toBeTruthy()
-    expect(within(asking).getByText('make deploy')).toBeTruthy()
+    expect(within(asking).getByText('make deploy').closest('p')?.textContent).toBe('Wants to run make deploy')
     expect(within(work).getByText('Rate-limit refunds')).toBeTruthy()
     // Ready on its branch, with no pull request: the branch, and how big its change is.
     expect(within(work).getByText('althar/tidy-the-docs')).toBeTruthy()
@@ -1086,7 +1133,7 @@ describe('the board', () => {
     // From Home, where a project opens, the count opens the call's task: no view changes, and nothing opens beside the board.
     await userEvent.click(await screen.findByRole('button', { name: '3 need you' }))
     expect(onTask).toHaveBeenCalledWith('th3')
-    expect(screen.getByRole('radio', { name: 'Home', checked: true })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Tasks', checked: true })).toBeTruthy()
     expect(screen.queryByRole('complementary', { name: 'Beside the board' })).toBeNull()
     // Pointed at, it says what each is, and each opens its own task.
     await userEvent.hover(screen.getByRole('button', { name: '3 need you' }))
@@ -1149,12 +1196,19 @@ describe('the board', () => {
     await userEvent.click(await within(dock).findByRole('button', { name: 'Other ways to merge' }))
     expect(merge).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('menuitem', { name: 'Merge without queue' }))
-    await waitFor(() => expect(merge).toHaveBeenCalledWith('t4', 'abc123', 'https://github.com/meridian/api/pull/12', undefined, true))
+    await waitFor(() =>
+      expect(merge).toHaveBeenCalledWith({
+        taskId: 't4',
+        head: 'abc123',
+        url: 'https://github.com/meridian/api/pull/12',
+        bypassQueue: true,
+      }),
+    )
   })
 
   it('accepts a pull request by merging it, or sends it back with a note, and says when the host won’t', async () => {
     const merge = vi
-      .fn<(taskId: string) => Promise<void>>()
+      .fn<(merge: { taskId: string }) => Promise<void>>()
       .mockRejectedValueOnce(new ApiError({ reason: 'ConnectorFailed', message: 'GitHub says: Pull Request is not mergeable' }))
       .mockResolvedValue(undefined)
     const send = vi.fn(async () => {})
@@ -1185,7 +1239,7 @@ describe('the board', () => {
     await userEvent.click(within(dock).getByRole('button', { name: /Accept and merge/ }))
     await waitFor(() => expect(merge).toHaveBeenCalledTimes(2))
     // At the head the dock showed.
-    expect(merge).toHaveBeenLastCalledWith('t4', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(merge).toHaveBeenLastCalledWith({ taskId: 't4', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     // Sent back, its lead, which stopped, starts again with the note as its first turn.
     await userEvent.click(within(dock).getByRole('button', { name: 'Ask for changes' }))
     await userEvent.type(within(dock).getByRole('textbox'), 'Name it better.')
@@ -1237,7 +1291,7 @@ describe('the board', () => {
       expect(lane('Running').getByText('Rate-limit refunds')).toBeTruthy()
       expect(lane('Needs you').queryByText('Rate-limit refunds')).toBeNull()
       expect(screen.getByRole('button', { name: '2 need you' })).toBeTruthy()
-      expect(merge).toHaveBeenCalledWith('t4', 'abc123', url)
+      expect(merge).toHaveBeenCalledWith({ taskId: 't4', head: 'abc123', url })
       // Merged on its host: merging still, until the board reads it settled, not back in Needs you meanwhile.
       const reads = getBoard.mock.calls.length
       getBoard.mockImplementation(async () => settledBoard())
@@ -1330,7 +1384,7 @@ describe('the board', () => {
 
     it('comes back to Needs you with why it didn’t merge, and merges again from its card', async () => {
       const merge = vi
-        .fn<(taskId: string) => Promise<void>>()
+        .fn<(merge: { taskId: string }) => Promise<void>>()
         .mockRejectedValueOnce(new ApiError({ reason: 'ConnectorFailed', message: 'GitHub says: Pull Request is not mergeable' }))
         .mockResolvedValue(undefined)
       const { client } = fakeClient({ merge, getBoard: vi.fn(async () => board()) })
@@ -1349,7 +1403,7 @@ describe('the board', () => {
       expect(lane('Running').queryByText('Rate-limit refunds')).toBeNull()
       await userEvent.click(card.getByRole('button', { name: /again/i }))
       await waitFor(() => expect(merge).toHaveBeenCalledTimes(2))
-      expect(merge).toHaveBeenLastCalledWith('t4', 'abc123', url)
+      expect(merge).toHaveBeenLastCalledWith({ taskId: 't4', head: 'abc123', url })
     })
   })
 
@@ -1482,7 +1536,7 @@ describe('the board', () => {
 
   it('pushes what the lead committed since before the pull request can be accepted, up to what the dock showed', async () => {
     const push = vi
-      .fn<(taskId: string, head: string, url?: string) => Promise<void>>()
+      .fn<(push: { taskId: string; head: string; url?: string }) => Promise<void>>()
       .mockRejectedValueOnce(new ApiError({ reason: 'ChangedSinceSeen', message: 'It changed since you looked. Look again.' }))
       .mockResolvedValue(undefined)
     const later = board().tasks.map((work) =>
@@ -1498,7 +1552,7 @@ describe('the board', () => {
     expect(await within(dock).findByText('It changed since you looked. Look again.')).toBeTruthy()
     await userEvent.click(within(dock).getByRole('button', { name: 'Push' }))
     await waitFor(() => expect(push).toHaveBeenCalledTimes(2))
-    expect(push).toHaveBeenLastCalledWith('t4', 'def456', 'https://github.com/meridian/api/pull/12')
+    expect(push).toHaveBeenLastCalledWith({ taskId: 't4', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
   })
 
   it('offers neither Push nor Accept while what the lead committed goes up on its own (ADR-072)', async () => {
@@ -1544,12 +1598,12 @@ describe('the board', () => {
     )
     await userEvent.click(within(dock).getByRole('button', { name: 'Open a pull request' }))
     await waitFor(() => expect(within(dock).queryByRole('alert')).toBeNull())
-    expect(openChange).toHaveBeenLastCalledWith('t5')
+    expect(openChange).toHaveBeenLastCalledWith({ taskId: 't5' })
   })
 
   it('merges work that ended on its branch here, and says when it can’t', async () => {
     const mergeHere = vi
-      .fn<(taskId: string, heads: ReadonlyArray<{ repository: string; head: string }>) => Promise<void>>()
+      .fn<(merge: { taskId: string; heads: ReadonlyArray<{ repository: string; head: string }> }) => Promise<void>>()
       .mockRejectedValueOnce(
         new ApiError({
           reason: 'CantMerge',
@@ -1569,7 +1623,7 @@ describe('the board', () => {
     )
     await userEvent.click(within(dock).getByRole('button', { name: 'Merge into main' }))
     await waitFor(() => expect(mergeHere).toHaveBeenCalledTimes(2))
-    expect(mergeHere).toHaveBeenLastCalledWith('t5', [{ repository: 'meridian', head: 'abc111' }])
+    expect(mergeHere).toHaveBeenLastCalledWith({ taskId: 't5', heads: [{ repository: 'meridian', head: 'abc111' }] })
   })
 
   it('merges a repository that ended on its branch here, beside the pull request of the rest', async () => {
@@ -1581,7 +1635,7 @@ describe('the board', () => {
     const dock = await screen.findByRole('complementary', { name: 'Beside the board' })
     expect(within(dock).getByRole('button', { name: /Accept and merge/ })).toBeTruthy()
     await userEvent.click(within(dock).getByRole('button', { name: 'Merge tools into main' }))
-    await waitFor(() => expect(mergeHere).toHaveBeenCalledWith('t4', [{ repository: 'tools', head: 'abc111' }]))
+    await waitFor(() => expect(mergeHere).toHaveBeenCalledWith({ taskId: 't4', heads: [{ repository: 'tools', head: 'abc111' }] }))
   })
 
   it('is read again when a card of its comes out different, not for every change of its tasks', async () => {
@@ -2321,9 +2375,11 @@ describe('a ready card’s next step, done from the card', () => {
       }),
     ]
     // Each kept as the runtime keeps it: the board read after says so.
-    const moved = (phase: BoardTask['phase']) => async (taskId: string) => {
-      tasks = tasks.map((one) => (one.taskId === taskId ? { ...one, phase } : one))
-    }
+    const moved =
+      (phase: BoardTask['phase']) =>
+      async ({ taskId }: { taskId: string }) => {
+        tasks = tasks.map((one) => (one.taskId === taskId ? { ...one, phase } : one))
+      }
     const markTaskDone = vi.fn(moved('settled'))
     const keepTaskForLater = vi.fn(moved('kept'))
     const settledWithOnePress = vi.fn(async () => {})
@@ -2339,7 +2395,7 @@ describe('a ready card’s next step, done from the card', () => {
     const lane = within(screen.getByRole('region', { name: /^Settled/ }))
     await userEvent.click(lane.getByRole('button', { name: /^Kept/, pressed: false }))
     await userEvent.click((await cardOf('Spike the limits')).getByRole('button', { name: 'Done' }))
-    await waitFor(() => expect(markTaskDone).toHaveBeenCalledWith('p2'))
+    await waitFor(() => expect(markTaskDone).toHaveBeenCalledWith({ taskId: 'p2' }))
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(settledWithOnePress).toHaveBeenCalledOnce()
     expect(onOpen).not.toHaveBeenCalled()
@@ -2354,7 +2410,7 @@ describe('a ready card’s next step, done from the card', () => {
     const card = await cardOf('Commits to push')
     // A button of its own, named for what it does and to which pull request.
     await userEvent.click(card.getByRole('button', { name: 'Push 3 commits to #12' }))
-    expect(push).toHaveBeenCalledWith('s5', 'def456', 'https://github.com/meridian/api/pull/12')
+    expect(push).toHaveBeenCalledWith({ taskId: 's5', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
     expect(onOpen).not.toHaveBeenCalled()
     // While it runs, it says so, and presses are ignored.
     const busy = await card.findByRole('button', { name: 'Push 3 commits to #12' })
@@ -2401,7 +2457,7 @@ describe('a ready card’s next step, done from the card', () => {
 
   it('keeps each card’s own state when two push at once: one finishing does not free the other', async () => {
     const finish: Record<string, () => void> = {}
-    const push = vi.fn((taskId: string) => new Promise<void>((resolve) => (finish[taskId] = resolve)))
+    const push = vi.fn(({ taskId }: { taskId: string }) => new Promise<void>((resolve) => (finish[taskId] = resolve)))
     withServices(<Board onOpen={vi.fn()} />, fakeClient({ push, getBoard: getBoard() }).client)
     const a = await cardOf('Commits to push')
     const b = await cardOf('More commits to push')
@@ -2421,7 +2477,7 @@ describe('a ready card’s next step, done from the card', () => {
 
   it('says why a push failed, in a line, and offers to try again; another card’s push does not clear it', async () => {
     const onOpen = vi.fn()
-    const push = vi.fn(async (taskId: string) => {
+    const push = vi.fn(async ({ taskId }: { taskId: string }) => {
       if (taskId === 's5') throw new ApiError({ reason: 'ConnectorFailed', message: 'GitHub says: the branch is protected' })
     })
     withServices(<Board onOpen={onOpen} />, fakeClient({ push, getBoard: getBoard() }).client)
@@ -2446,7 +2502,7 @@ describe('a ready card’s next step, done from the card', () => {
     const merge = vi.fn(async () => {})
     withServices(<Board onOpen={onOpen} />, fakeClient({ merge, getBoard: getBoard() }).client)
     await userEvent.click((await cardOf('Good to merge')).getByRole('button', { name: 'Accept and merge #12' }))
-    expect(merge).toHaveBeenCalledWith('s1', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(merge).toHaveBeenCalledWith({ taskId: 's1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     expect(onOpen).not.toHaveBeenCalled()
   })
 
@@ -2477,7 +2533,7 @@ describe('a ready card’s next step, done from the card', () => {
     const green = await cardOf('Stopped with a green pull request')
     expect(green.getByRole('button', { name: 'Resume' })).toBeTruthy()
     await userEvent.click(green.getByRole('button', { name: 'Accept and merge #12' }))
-    expect(merge).toHaveBeenCalledWith('sm', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(merge).toHaveBeenCalledWith({ taskId: 'sm', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     const failing = await cardOf('Stopped with failing checks')
     expect(failing.getByRole('button', { name: 'Resume' })).toBeTruthy()
     expect(failing.queryByRole('button', { name: /Accept and merge/ })).toBeNull()
@@ -2534,7 +2590,9 @@ describe('a ready card’s next step, done from the card', () => {
     expect(yours.getByText('Nightly dependency check, 27 Oct')).toBeTruthy()
     expect(card.getByText('Stopped')).toBeTruthy()
     expect(card.getByText('Stopped by Althar')).toBeTruthy()
-    expect(card.getByText('Sep 29')).toBeTruthy()
+    // The day it stopped, as the person's own language says it (Sep 29, 29 Sept).
+    const stoppedOn = new Date('2026-09-29T09:00:00.000Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+    expect(card.getByText(stoppedOn)).toBeTruthy()
     expect(card.queryByText(/^\d+d \d+h$/)).toBeNull()
     // The conflict is one quiet line, not why it waits, and not that the person stopped it.
     expect(card.getByText('Conflicts with the default branch')).toBeTruthy()
@@ -2553,6 +2611,67 @@ describe('a ready card’s next step, done from the card', () => {
     expect(startSession).not.toHaveBeenCalled()
     expect(resolveConflictsNow).not.toHaveBeenCalled()
     expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('says who stopped a task and why, and keeps one folded into another task as a quiet row, Resume on it', async () => {
+    const pairing = { threadId: 'th-pair', title: 'Phone pairs with this Mac over Wi-Fi' }
+    tasks = [
+      task({
+        taskId: 's11',
+        threadId: 'th-s11',
+        title: 'Slow search',
+        kind: 'change',
+        phase: 'stopped',
+        stopped: { by: 'althar', at: '2026-09-29T09:00:00.000Z', who: 'lead', lead: pairing, why: 'It reads the wrong index.' },
+      }),
+      task({
+        taskId: 's12',
+        threadId: 'th-s12',
+        title: 'Crisp pull-to-reload icon',
+        kind: 'change',
+        phase: 'stopped',
+        stopped: { by: 'althar', at: '2026-09-29T09:00:00.000Z', who: 'lead', lead: pairing, why: 'Asked to.', into: pairing },
+      }),
+      task({
+        taskId: 's13',
+        threadId: 'th-s13',
+        title: 'Stopped by hand',
+        kind: 'change',
+        phase: 'stopped',
+        stopped: { by: null, at: '2026-09-29T09:00:00.000Z', who: 'person' },
+      }),
+    ]
+    const send = vi.fn(async () => {})
+    const resumeTask = vi.fn(async () => {})
+    const base = snapshot()
+    const getThread = vi.fn(async () =>
+      snapshot({
+        session: null,
+        task: { ...base.task, actions: ['resume', 'abandon'], lead: { agentId: 'claude-code', model: null, account: null } },
+      }),
+    )
+    const onOpen = vi.fn()
+    withServices(<Board onOpen={onOpen} />, fakeClient({ send, resumeTask, getThread, getBoard: getBoard() }).client)
+    // A lead's stop names its task, and the reason it gave; the person's says so.
+    expect(
+      (await cardOf('Slow search')).getByText('Stopped by Phone pairs with this Mac over Wi-Fi: It reads the wrong index'),
+    ).toBeTruthy()
+    expect((await cardOf('Stopped by hand')).getByText('Stopped by you')).toBeTruthy()
+    // Cards stand apart, as the lane's others do, never ruled together in one list.
+    expect(screen.getByRole('button', { name: 'Slow search' }).closest('li')).toBeNull()
+    // Folded into another task: a quiet row, not a card with a track and a violet Resume.
+    const row = await cardOf('Crisp pull-to-reload icon')
+    expect(row.getByText('Folded into')).toBeTruthy()
+    expect(row.queryByText('Stopped')).toBeNull()
+    expect(row.queryByText('Implement')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Crisp pull-to-reload icon' }).closest('li')).not.toBeNull()
+    // The task it went into opens from it.
+    await userEvent.click(row.getByRole('button', { name: 'Phone pairs with this Mac over Wi-Fi' }))
+    expect(onOpen).toHaveBeenCalledWith('th-pair')
+    // Resume is still there, and tells its lead to go on.
+    await userEvent.click(row.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ threadId: 'th-s12', body: 'Carry on.', disposition: 'after_current' }))
+    await waitFor(() => expect(resumeTask).toHaveBeenCalledWith({ taskId: 's12' }))
   })
 
   it('says why the lead couldn’t resolve a conflict, and opens its task rather than asking the lead again (DEV-173)', async () => {
@@ -2711,7 +2830,7 @@ describe('a ready task’s head, read ahead', () => {
     const first = board()
     readHeadsAhead(client, cache, first)
     await waitFor(() => expect(getThread).toHaveBeenCalledTimes(1))
-    expect(getThread).toHaveBeenLastCalledWith('th4', { limit: 0 })
+    expect(getThread).toHaveBeenLastCalledWith({ threadId: 'th4', limit: 0 })
     // Another task starts: the board moves on, but the ready task's head is as it was.
     const moved = board({ cursor: 4, tasks: first.tasks.map((one) => (one.taskId === 't1' ? { ...one, phase: 'running' } : one)) })
     readHeadsAhead(client, cache, moved)

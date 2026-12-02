@@ -69,9 +69,9 @@ describe('a thread as text', () => {
       // A question from before calls kept what was asked, and drafts that have gone since.
       const place = { projectId: project.projectId as ProjectId, threadId: created.threadId }
       yield* addItem(place, 'question', { attentionId: 'att_gone', message: 'Which region?' })
-      yield* addItem(place, 'issue_draft', { draftId: 'idr_gone' })
-      yield* addItem(place, 'review_draft', { draftId: 'rdr_gone' })
-      yield* addItem(place, 'push_request', { where: 'PR #12' })
+      yield* addItem(place, 'issue_draft', { draftId: 'idr_gone' } as never)
+      yield* addItem(place, 'review_draft', { draftId: 'rdr_gone' } as never)
+      yield* addItem(place, 'push_request', { where: 'PR #12' } as never)
 
       const { text } = yield* transcript(created.threadId, 30_000, { agent: 'lead' })
       const lines = text.split('\n')

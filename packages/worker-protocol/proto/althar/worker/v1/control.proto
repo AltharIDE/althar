@@ -30,6 +30,19 @@ message AgentWorkerFrame {
     AgentFileChunk file_chunk = 13;
     AgentRunBytes index_patch = 14;
     AgentRunAccepted accepted = 15;
+    // How an update the home asked for went, where it ended without the
+    // worker restarting: on success it restarts, and its next hello says its
+    // new release.
+    AgentWorkerUpdateState update_state = 16;
+    // Whether a file the home put in the run's checkout was written.
+    AgentFileResult file_put_result = 17;
+    // Its answer to a resume: the run it kept going after its home's last stream for it ended, taken up on this stream,
+    // as its ready said it at its start, with the port of its tools connection on this stream.
+    AgentRunReady resumed = 18;
+    // What runs in front of a terminal's shell now, by name, each time it changes.
+    AgentTerminalFront terminal_front = 19;
+    // The files beneath a folder of the run's checkout, as file_list asked.
+    AgentFileListing file_listing = 20;
   }
 }
 
@@ -53,6 +66,30 @@ message AgentHomeFrame {
     AgentManagedInput helper_skills_chunk = 16;
     AgentManagedInput helper_checkout_chunk = 17;
     AgentFileRequest file_request = 18;
+    // The person removed this worker from its home: it takes itself off its
+    // computer. Sent between runs, or instead of a hello to a worker the home
+    // removed while it was away.
+    AgentWorkerRemoved removed = 19;
+    // The person asked the worker to update now: it runs its own updater, as
+    // its hourly timer would. Sent between runs, and only to a worker whose
+    // hello says it updates on request.
+    AgentWorkerUpdate update = 20;
+    // A file the home puts in the run's checkout, under its .althar folder, such as a canvas's: its bytes follow in file_put_chunk
+    // frames, and the worker says whether it was written (file_put_result). Sent only to one whose capability says file_writes.
+    AgentFilePut file_put = 21;
+    AgentFileChunk file_put_chunk = 22;
+    // Takes up, on this stream, a run the worker kept going after its home's last stream for it ended: sent first, in
+    // place of a start, and only for one its hello says it kept (detached_runs).
+    AgentRunResume resume = 23;
+    // A terminal in the run's folder: a login shell in a pseudo-terminal of the given size, as a managed command. What it
+    // prints comes as managed_output and how it ended as managed_exit; what is typed goes as helper_input. Sent only to a
+    // worker whose capability says terminals.
+    AgentTerminalStart terminal_start = 24;
+    AgentTerminalSize terminal_size = 25;
+    // Holds what a terminal prints while the home's window can't keep up, and lets it go again.
+    AgentTerminalFlow terminal_flow = 26;
+    // Lists the files beneath a folder of the run's checkout. Sent only to a worker whose capability says folder_files.
+    AgentFileList file_list = 27;
   }
 }
 
@@ -63,6 +100,78 @@ message AgentWorkerHello {
   string journal_id = 4;
   AgentWorkerCapacity capacity = 5;
   bool reserve_before_transfer = 6;
+  // A worker its home set up offers each agent for any project the home grants
+  // it, as a capability whose project_id is "*". The home's grants decide.
+  bool any_project = 7;
+  // It says which of its providers are signed in on it.
+  bool reports_sign_in = 8;
+  repeated string signed_in = 9;
+  // The Althar release it runs, where it was installed from one.
+  string release = 10;
+  // What its own check found it can do, where it has checked.
+  AgentWorkerReadiness readiness = 11;
+  // It updates when its home asks (AgentWorkerUpdate): it has its updater's
+  // service. An older worker, or one set up by hand, doesn't.
+  bool updates_on_request = 12;
+  // It keeps a copy of each project's Git history and takes a send that
+  // carries only what that copy lacks: a bundle whose prerequisites are among
+  // `histories`, up to 4 GiB each. An older worker takes whole bundles of at
+  // most 128 MiB.
+  bool keeps_history = 13;
+  // The commits its copies hold, with all their history, for each project.
+  repeated AgentWorkerHistory histories = 14;
+  // It runs several tasks at once, each on a stream of its own: it keeps one stream waiting beside those at work, and
+  // opens another as one takes a run. An older worker runs one at a time, on one stream.
+  bool side_by_side = 15;
+  // Runs it kept going after their home's last stream for them ended (AgentRunStart.keep), each waiting for its home to
+  // take it up again (resume).
+  repeated string detached_runs = 16;
+  // It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
+  bool more_detached = 17;
+}
+
+// The newest commits a worker's copy of a project's history holds.
+message AgentWorkerHistory {
+  string project_id = 1;
+  repeated string commits = 2;
+}
+
+// A worker's check of itself, as its setup and its hourly timer run it: whether
+// Claude Code's sandbox starts there, which tools it has, and the models its
+// signed-in agents offer.
+message AgentWorkerReadiness {
+  bool sandbox_starts = 1;
+  // Where it doesn't: why, as a code (NoUserNamespaces, NoBubblewrap, NoSocat,
+  // Failed), and the command an administrator runs there to let it, where one would.
+  string sandbox_problem = 2;
+  string sandbox_fix = 3;
+  repeated AgentWorkerTool tools = 4;
+  repeated AgentWorkerModels models = 5;
+  // Each signed-in agent, started once as a run starts it: whether it did, and
+  // where not, why in its own words.
+  repeated AgentWorkerAgentStart agents = 6;
+}
+
+message AgentWorkerAgentStart {
+  string provider_id = 1;
+  bool starts = 2;
+  string problem = 3;
+}
+
+// A program on the worker's PATH, or one a run asks it to have first.
+message AgentWorkerTool {
+  string name = 1;
+  string version = 2;
+}
+
+message AgentWorkerModels {
+  string provider_id = 1;
+  repeated AgentWorkerModel models = 2;
+}
+
+message AgentWorkerModel {
+  string id = 1;
+  string name = 2;
 }
 
 message AgentWorkerCapacity {
@@ -73,6 +182,9 @@ message AgentWorkerCapacity {
   uint32 free_memory_mib = 4;
   uint32 free_disk_mib = 5;
   bool account_reserved = 6;
+  // All the memory its runs may use, free or not: the machine's, or its cgroup's budget where smaller. What its home's
+  // default for how many tasks it runs at once is worked out from. Zero from an older worker.
+  uint32 total_memory_mib = 7;
 }
 
 // A worker can only start a provider that its operator enabled for the project.
@@ -89,6 +201,19 @@ message AgentWorkerCapability {
   bool helper_checkouts = 10;
   bool file_reads = 11;
   bool workspace_index = 12;
+  // It takes files the home puts under a run checkout's .althar folder (file_put), such as a canvas's version.
+  bool file_writes = 13;
+  // It runs as many commands, helpers and terminals in a run's folder at once as its computer has room for. An older
+  // worker runs at most eight.
+  bool many_commands = 14;
+  // It opens terminals in a run's folder (terminal_start).
+  bool terminals = 15;
+  // It lists a folder's files (file_list), and reads, writes and lists at a repository set's own folder, above its
+  // repositories, by an empty workspace_id.
+  bool folder_files = 16;
+  // It opens a run's folder with no agent of its own (an empty provider_id), and keeps one going through its home's
+  // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep).
+  bool folder_runs = 17;
 }
 
 message AgentHomeHello {
@@ -97,6 +222,9 @@ message AgentHomeHello {
   uint32 version = 3;
   uint32 lease_ms = 4;
   bool reserve_before_transfer = 5;
+  // It takes a checkpoint's patch, staged patch and commits each up to 4 GiB,
+  // through its disk. An older home takes a 16 MiB patch and 64 MiB of commits.
+  bool takes_large_checkpoints = 6;
 }
 
 // Provider executable, provider arguments, and account credentials stay on the worker.
@@ -113,6 +241,13 @@ message AgentRunStart {
   // repository's ID is workspace_id. A single source and a set are exclusive.
   repeated AgentWorkspaceRepository repositories = 8;
   AgentWorkspaceSetupSource skills = 9;
+  // Kept going, with its folder, for a while after its home's last stream for it ends, for the home to take up again
+  // (AgentRunResume): its commands, helpers and terminals stop then. Only for a run with no agent of its own.
+  bool keep = 10;
+}
+
+message AgentRunResume {
+  string run_id = 1;
 }
 
 message AgentWorkspaceRepository {
@@ -141,6 +276,10 @@ message AgentWorkspaceSetup {
   string directory = 1;
   repeated string commands = 2;
   repeated AgentRepositorySetup repositories = 3;
+  // Tools the project needs that the worker installs into its own folder,
+  // without root, before the commands run: bun, node, pnpm or uv, at a version
+  // or the latest.
+  repeated AgentWorkerTool tools = 4;
 }
 
 message AgentRepositorySetup {
@@ -149,11 +288,15 @@ message AgentRepositorySetup {
   repeated string commands = 3;
 }
 
-// A single Git bundle with one scoped snapshot ref, staged before launch.
+// A single Git bundle with one scoped snapshot ref, staged before launch. To a
+// worker that keeps history, its prerequisites are commits it said it holds.
 message AgentWorkspaceSource {
   uint32 size = 1;
   bytes sha256 = 2;
   string head = 3;
+  // The commit, in the bundle as refs/althar/worker-index, whose tree is what the home has staged: the checkout's index
+  // is made that, so what was staged stays staged. Empty where the home sends none.
+  string index = 4;
 }
 
 message AgentRunAccepted {
@@ -218,6 +361,29 @@ message AgentHelperStart {
   AgentWorkspaceSource checkout = 5;
 }
 
+message AgentTerminalStart {
+  AgentManagedRef managed = 1;
+  string directory = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+message AgentTerminalSize {
+  AgentManagedRef managed = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+message AgentTerminalFlow {
+  AgentManagedRef managed = 1;
+  bool paused = 2;
+}
+
+message AgentTerminalFront {
+  AgentManagedRef managed = 1;
+  string name = 2;
+}
+
 message AgentManagedInput {
   AgentManagedRef managed = 1;
   bytes data = 2;
@@ -266,6 +432,9 @@ message AgentRunExit {
   // Present only for a confirmed process exit with an exit code.
   optional uint32 exit_code = 3;
   bool worker_busy = 4;
+  // Where it couldn't start: why, in words to show, such as the disk the
+  // task's checkout needs there.
+  string problem = 5;
 }
 
 enum AgentRunOutcome {
@@ -279,6 +448,12 @@ enum AgentRunOutcome {
 message AgentWorkerHeartbeat {
   uint32 sequence = 1;
   AgentWorkerCapacity capacity = 2;
+  // Which of its providers are signed in now, where it says: an agent signed
+  // in or out during a run reaches the home without the worker starting again.
+  bool reports_sign_in = 3;
+  repeated string signed_in = 4;
+  // Its check again, with every fourth heartbeat.
+  AgentWorkerReadiness readiness = 5;
 }
 
 message AgentFileRef {
@@ -290,6 +465,34 @@ message AgentFileRequest {
   AgentFileRef file = 1;
   string workspace_id = 2;
   string relative_path = 3;
+}
+
+message AgentFileList {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  // A folder beneath the checkout, as .althar/canvases/login-flow.
+  string relative_path = 3;
+}
+
+// Each regular file beneath the folder, by its path from it, at most 512 of them; links and .git folders are left out.
+message AgentFileListing {
+  AgentFileRef file = 1;
+  bool unavailable = 2;
+  repeated AgentListedFile files = 3;
+}
+
+message AgentListedFile {
+  string path = 1;
+  uint32 size = 2;
+}
+
+message AgentFilePut {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  // Beneath the checkout's .althar folder, as .althar/canvases/login-flow/index.html: never anywhere else.
+  string relative_path = 3;
+  uint32 size = 4;
+  bytes sha256 = 5;
 }
 
 message AgentFileResult {
@@ -326,6 +529,8 @@ message AgentSnapshotResult {
   bytes commits_sha256 = 8;
   string workspace_id = 9;
   AgentSnapshotIndex index = 10;
+  // Where it is unavailable: why, in words to show, such as what is too large.
+  string problem = 11;
 }
 
 message AgentSnapshotIndex {
@@ -455,4 +660,28 @@ message DiagnosticLog {
   string fence = 2;
   uint32 offset = 3;
   bytes output = 4;
+}
+
+message AgentWorkerRemoved {}
+
+message AgentWorkerUpdate {}
+
+// Where an update the home asked for got to, as the worker's updater said.
+message AgentWorkerUpdateState {
+  AgentWorkerUpdateOutcome outcome = 1;
+  // The newest release its updater found, where it says.
+  string version = 2;
+  // Why it failed, in the updater's own words; at most 512 characters.
+  string message = 3;
+}
+
+enum AgentWorkerUpdateOutcome {
+  AGENT_WORKER_UPDATE_OUTCOME_UNSPECIFIED = 0;
+  // Its updater started: it restarts into the new release once it has it.
+  AGENT_WORKER_UPDATE_OUTCOME_STARTED = 1;
+  // No newer release it trusts.
+  AGENT_WORKER_UPDATE_OUTCOME_CURRENT = 2;
+  // Something of its own runs: it updates later, between runs.
+  AGENT_WORKER_UPDATE_OUTCOME_WAITING = 3;
+  AGENT_WORKER_UPDATE_OUTCOME_FAILED = 4;
 }

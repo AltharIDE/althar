@@ -1,5 +1,5 @@
 /*
- * What Quit would stop (DEV-118), as the runtime counts it (runtime/atWork.ts)
+ * What Quit would stop (DEV-118), as the runtime counts it (`Host.work`, in its hostReads.ts)
  * and the main process checks it: counts alone, from another process, so
  * anything that isn't a whole number is not an answer.
  */

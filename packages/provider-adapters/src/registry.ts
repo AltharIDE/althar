@@ -5,9 +5,13 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, posix } from 'node:path'
+import { bundledProblem, claudeFits, claudeProgram, codexFits, codexProgram } from './bundledPrograms'
+import type { PinnedPackage } from './pinnedLock'
+import { PINNED_PROGRAMS } from './pinnedPrograms'
 import { claudeHolding, codexHolding, type HeldSkill, openCodeHolding } from './heldSkills'
 import { codexWithoutOwnTools, openCodeWithoutOwnTools, type StartingAt, upToRepository } from './ownTools'
 import { SECRET_PLACES, secretReadRules } from './secrets'
+import { codexHome, codexLogSaid } from './localCause'
 import { claudeShellFolder } from './shellFolder'
 import { openCodeProviderName, openCodeProviders } from './usageSources'
 
@@ -120,7 +124,10 @@ export const REFUSAL_META = 'althar/refusal'
 
 export interface AgentDefinition<Id extends string = string> {
   readonly id: Id
-  /** Althar owns the account and agent loop; no external executable is started. */
+  /**
+   * Althar owns the account and agent loop; no external executable is started. The runtime has one such loop, Copilot's,
+   * with its sign-ins kept by Althar, so it asks whether an agent is native, never which.
+   */
   readonly native?: 'copilot'
   readonly name: string
   /** Bundled adapters ship with Althar at pinned versions; user-installed agents are found on the machine. */
@@ -200,6 +207,8 @@ export interface AgentDefinition<Id extends string = string> {
       readonly name?: (id: string) => string | undefined
       /** The providers that are a plan with limits (OpenCode Go): a model through one is on that plan, whatever pays for the rest. */
       readonly plans?: ReadonlyArray<string>
+      /** Its own providers, paid as they always are whatever its listing says (OpenCode's Zen per use, from prepaid credit; Go a plan). */
+      readonly always?: Readonly<Record<string, 'plan' | 'key'>>
     }
     /** What the person runs in a terminal to sign in; empty where it has none, and signs in only in Althar (`inApp`). */
     readonly login: string
@@ -353,6 +362,14 @@ export interface AgentDefinition<Id extends string = string> {
    */
   readonly ready?: () => Promise<unknown> | undefined
   /**
+   * Why the program Althar brings for it can't run beside its adapter, said
+   * before it is spawned: missing, or of another version than its adapter
+   * needs (`bundledProblem`). Undefined where it can, or where Althar
+   * brings none, or where the launch drives the person's own copy (`env`,
+   * the launch's environment, names it). Read afresh at each start.
+   */
+  readonly program?: (env: Readonly<Record<string, string | undefined>>) => string | undefined
+  /**
    * Where a session's shell is now, from its agent's own record, read again
    * on each call: `home`, the account's folder (`home.variable`), `cwd`, where
    * the session started. Its shell keeps the folder a `cd` took it to, and a
@@ -409,6 +426,76 @@ export interface AgentDefinition<Id extends string = string> {
   readonly failsInText?: string
   /** What it does differently, for the support matrix. */
   readonly knownGaps: ReadonlyArray<string>
+  /**
+   * What the runtime asks of it where agents differ (docs/plans/refactor.md, 3.3), so the runtime never tells one agent
+   * from another by its id. Each agent says it whole, so one added says what it does.
+   */
+  readonly strategy: AgentStrategy
+}
+
+/**
+ * Where agents differ, as the runtime asks it: each a fact of the agent's, never its id. An agent with none of these
+ * ways (`PLAIN_STRATEGY`), as one the person connected or another release's, takes none of the branches below, as an
+ * id the runtime didn't name took none before.
+ */
+export interface AgentStrategy {
+  /** Its adapter runs `/compact`, sent bare as a turn of its own, so Althar asks it to compact a full context; the rest compact on their own. */
+  readonly compacts: boolean
+  /**
+   * How its plan's usage is read (the runtime's `PlanUsage`), with the sources its plan lists (`usageSources.ts`):
+   * `channel`, its own channel in the account's home (`usage.run`, Codex's app-server), then its plan's endpoint where
+   * that can't answer; `sessions`, what its sessions say as they work, then its plan's endpoint for an account none has
+   * spoken for lately (Claude Code); `listing`, its listing of the account's sign-ins, one a provider, each paid its own
+   * way, which starts a server of its own, so it is read only when asked or while the account works (OpenCode); `plan`,
+   * its plan's endpoint, or why it has none.
+   */
+  readonly usage: 'channel' | 'sessions' | 'listing' | 'plan'
+  /**
+   * The provider whose plan it runs on, where another agent's sign-in to that provider draws on the same week (Codex's
+   * ChatGPT, which OpenCode's ChatGPT sign-in shares): what a task took of the week is shared among both (`Spending`).
+   */
+  readonly sharesWeek?: string
+  /** Who makes the models it runs, where it runs one maker's alone: for a model the scores don't list. */
+  readonly maker?: string
+  /** Its plan's own name, as a line about the plan says it: Claude for Claude Code, ChatGPT for Codex. */
+  readonly plan?: string
+  /** Where switchers people use keep its accounts, each in a folder of its own: read by name only (ADR-012). */
+  readonly switchers?: (env: Readonly<Record<string, string | undefined>>, homeDir: string) => ReadonlyArray<Switcher>
+  /**
+   * What it shares of its usual folder is other programs' data (OpenCode's data folder is every program's), linked as it
+   * is: never a folder of a home's own that the person's are linked into one by one, as the rest's `skills` is.
+   */
+  readonly sharesOthers?: true
+  /**
+   * The folder in Althar's profile its usual account is kept in where it runs out on the device (a Flatpak), whose own
+   * command can't see the sandbox's fresh home: so it and the bundled adapter read the same one.
+   */
+  readonly usualOnDevice?: string
+  /**
+   * How its sign-in is to a host the person names, as a GitHub Enterprise tenant: the variables that name the host, read
+   * in order where none is kept and set to it for its sessions, and the flag its sign-in's line takes it by.
+   */
+  readonly signInHost?: { readonly variables: ReadonlyArray<string>; readonly flag: string }
+  /**
+   * Its own log of a session since a turn began, read for a cause on this computer, from the environment an account's
+   * sessions run with (`Accounts.env`, empty for the usual account): Codex's `logs_2.sqlite`, in its home.
+   */
+  readonly sessionLog?: (env: Readonly<Record<string, string>>, turn: { readonly id: string; readonly since: number }) => Promise<string>
+}
+
+/** A strategy with none of the ways an agent may have: as one the person connected, or the fake's under an id the registry hasn't. */
+export const PLAIN_STRATEGY: AgentStrategy = { compacts: false, usage: 'plan' }
+
+/** A folder a switcher people use keeps an agent's accounts in. */
+export interface Switcher {
+  /** The switcher, as the person knows it. */
+  readonly tool: string
+  /** The folder its accounts are in. */
+  readonly within: string
+  /** Where they sit beside other folders, the start of each one's name (`.claude-` for `~/.claude-work`). */
+  readonly prefix?: string
+  /** Folders named like an account's that aren't one. */
+  readonly not?: ReadonlyArray<string>
 }
 
 /**
@@ -433,6 +520,11 @@ export interface SessionOptions {
    */
   readonly contained?: Contained
   readonly sandbox?: UpFront
+  /**
+   * Whether the agent's own sandbox starts where the session runs, where that isn't this computer: a worker says so of
+   * itself (`althar-host worker check`). Without it, this computer's probe says (`claudeSandboxStarts`).
+   */
+  readonly sandboxStarts?: boolean
   /**
    * The folder of skills Althar chose for this run, laid out as the agent's `skills.layout` says and loaded for
    * the session alone. Only a lead's session is given one; the person's own folders and the repository are never
@@ -526,13 +618,38 @@ export interface AgentCli {
    * (`usingLocated`). Codex's adapter reads `CODEX_PATH`.
    */
   readonly drivenBy?: string
+  /**
+   * Its `drivenBy` may name a copy out on the device, as well as one here: what the adapter drives is a bridge that runs
+   * the copy named out there (a Flatpak's Codex, apps/desktop/flatpak/codex-host.sh). Without it, a copy out there is
+   * reached its own way and the variable is left alone.
+   */
+  readonly drivesOutThere?: true
   /** Where Althar can download it. */
   readonly download?: AgentDownload
+  /**
+   * Whether a copy of the person's own, at this path, is one its adapter can drive: read from where it is installed,
+   * without running it (bundledPrograms.ts `programFits`). One that doesn't fit is passed over for Althar's copy.
+   * Without it, any copy of theirs runs, as for an agent that speaks ACP itself.
+   */
+  readonly fits?: (path: string) => boolean
   /** Its maker's page on installing it, for a person who installs it themselves: https only. */
   readonly guide?: string
 }
 
-export type AgentDownload = GitHubDownload | PinnedDownload
+export type AgentDownload = GitHubDownload | PinnedDownload | NpmDownload
+
+/**
+ * The exact npm package the adapter's lockfile names for this platform (Claude Code's and Codex's programs), checked by
+ * the sha512 integrity npm publishes and the lockfile pins: the program its adapter was built for, downloaded rather
+ * than shipped (pinnedLock.ts). The whole package is kept, as what it holds runs together.
+ */
+export interface NpmDownload {
+  readonly npm: true
+  /** The release its adapter needs. */
+  readonly version: string
+  /** Each `platform-arch[-musl]`'s package. */
+  readonly assets: Readonly<Record<string, PinnedPackage>>
+}
 
 /** An agent's latest release on GitHub, each file with the sha256 GitHub gives it; the command alone is kept. */
 export interface GitHubDownload {
@@ -1094,6 +1211,18 @@ const claudeJudges = {
   },
 }
 
+/** Antigravity's server, by the name its download gives it: `agy_acp_server.exe` on Windows, a `.par` elsewhere. */
+export const agyServer = (platform: string = process.platform) => (platform === 'win32' ? 'agy_acp_server' : 'agy_acp_server.par')
+
+/**
+ * What Antigravity's server opens a page with, as Python's `webbrowser` reads
+ * `BROWSER`: a command that does nothing and succeeds, so Althar alone opens
+ * it. Windows has no `true`, and `webbrowser` would go on to the person's own
+ * browser where the command isn't there; `cmd` ends at `exit` before the
+ * address, whatever its `&`s.
+ */
+export const agyBrowser = (platform: string = process.platform) => (platform === 'win32' ? 'cmd /d /c exit 0 %s' : 'true')
+
 const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefinition<AgentId>>> = {
   'claude-code': {
     id: 'claude-code',
@@ -1139,8 +1268,18 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     },
     /* From claude-agent-acp's permissions/options/shared.js. Rejecting skips the action and Claude carries on. */
     version: () => ({ command: 'claude', args: ['--version'] }),
-    /* Its sign-in, status and version run `claude`: the person's own, else the copy its sessions run on, which ships with Althar. */
-    cli: { name: 'claude', bundled: () => bundledClaude() },
+    /*
+     * Its sessions drive the program its SDK names: the person's own where it is that release or newer, else the one
+     * Althar downloads, the package the lockfile pins, else (from a build that ships it) the one beside the adapter.
+     * Its sign-in, status and version run the same.
+     */
+    cli: {
+      name: 'claude',
+      bundled: () => bundledClaude(),
+      drivenBy: 'CLAUDE_CODE_EXECUTABLE',
+      download: { npm: true, ...PINNED_PROGRAMS['claude-code'] },
+      fits: claudeFits,
+    },
     permissions: {
       rejectAndContinue: ['reject'],
       rejectAndStop: [],
@@ -1160,7 +1299,12 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     sessionMeta: (role = 'lead', options = {}) =>
       claudeWithout(
         role !== 'reader'
-          ? claudeAsks(options.sandbox, options.skills, claudeSandboxStarts(), options.web === true && options.offline !== true)
+          ? claudeAsks(
+              options.sandbox,
+              options.skills,
+              options.sandboxStarts ?? claudeSandboxStarts(),
+              options.web === true && options.offline !== true,
+            )
           : options.contained !== undefined && options.untrusted !== true && options.offline !== true
             ? claudeContains(options.contained, options.skills, options.sandbox?.deniedHosts)
             : claudeReads(
@@ -1175,6 +1319,10 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     contains: claudeSandboxStarts,
     // Its sandbox probe, once a launch, which its hold and its settings both read (ADR-071).
     ready: () => (sandboxProbed() ? undefined : probeClaudeSandbox()),
+    program: (env) =>
+      env.CLAUDE_CODE_EXECUTABLE !== undefined
+        ? undefined
+        : bundledProblem(claudeProgram(process.platform, process.arch, isMusl()), import.meta.url),
     upFront: true,
     /* A local plugin its session loads (claudeAsks); it dispatches subagents. */
     skills: { layout: 'claude-plugin', capabilities: ['subagents'], via: { kind: 'meta' } },
@@ -1196,6 +1344,15 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       "As the coordinator, a command it can't read itself, such as one with `$?`, asks rather than running in its sandbox; Althar lets it run there without reading it (ADR-071).",
       "Its sandbox reaches the keychain's service on macOS: a credential helper git is told to use inside it could read what that helper stored.",
     ],
+    strategy: {
+      compacts: true,
+      usage: 'sessions',
+      maker: 'Anthropic',
+      plan: 'Claude',
+      // ccam and the like: ~/.claude-work beside ~/.claude; claude-code-router's folder only looks like one.
+      switchers: (_env, homeDir) => [{ tool: '~/.claude-*', within: homeDir, prefix: '.claude-', not: ['.claude-code-router'] }],
+      usualOnDevice: 'claude-usual',
+    },
   },
   codex: {
     id: 'codex',
@@ -1217,6 +1374,14 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       args: [bundled('@agentclientprotocol/codex-acp', 'dist/index.js')],
       inheritEnv: ['CODEX_HOME', ...(process.env.FLATPAK_ID === undefined ? [] : ['CODEX_PATH', 'DBUS_SESSION_BUS_ADDRESS'])],
     }),
+    // Where its launch names the Codex to drive (`cli.drivenBy`), its adapter drives that, and Althar's own program isn't
+    // asked for. In a Flatpak `CODEX_PATH` is always the bridge, which runs only the copy it is told: told none, there is none.
+    program: (env) => {
+      if (process.env.FLATPAK_ID !== undefined)
+        return env.ALTHAR_CODEX_PROGRAM !== undefined ? undefined : "Codex's own program for this computer is missing."
+      const own = codexProgram(process.platform, process.arch)
+      return env.CODEX_PATH !== undefined || own === undefined ? undefined : bundledProblem(own, import.meta.url)
+    },
     /*
      * Not `agent`, codex-acp's default: that mode sends every request to go
      * beyond the sandbox to an automatic reviewer, so none reach Althar.
@@ -1306,11 +1471,36 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     ],
     cli: {
       name: 'codex',
-      // The person's own Codex (a patched or wrapped build too) is what sessions drive, where they have one.
-      drivenBy: 'CODEX_PATH',
+      // The person's own Codex, where its adapter can drive it (codex-acp's range), is what sessions drive; else the
+      // package the lockfile pins, downloaded. In a Flatpak its adapter drives the bridge out to the computer
+      // (`CODEX_PATH`, apps/desktop/flatpak/codex-host.sh), which is told the copy to run there: the one Althar found and
+      // checked, the person's own on the computer or Althar's in its data folder, never one of its own finding.
+      ...(process.env.FLATPAK_ID === undefined
+        ? { drivenBy: 'CODEX_PATH' }
+        : { drivenBy: 'ALTHAR_CODEX_PROGRAM', drivesOutThere: true as const }),
+      download: { npm: true, ...PINNED_PROGRAMS.codex },
+      fits: codexFits,
       // In a Flatpak sessions use the host's Codex bridge too; reporting the
       // bundled CLI here would show an unrelated sign-in state.
       ...(process.env.FLATPAK_ID === undefined ? { bundled: () => bundledCodex() } : {}),
+    },
+    strategy: {
+      compacts: true,
+      usage: 'channel',
+      sharesWeek: 'openai',
+      maker: 'OpenAI',
+      plan: 'ChatGPT',
+      switchers: (env, homeDir) => [
+        // codex-profiles: ~/.codex-work beside ~/.codex; its app keeps new ones in Application Support.
+        { tool: 'codex-profiles', within: homeDir, prefix: '.codex-' },
+        { tool: 'codex-profiles', within: join(homeDir, 'Library', 'Application Support', 'Codex Profiles', 'accounts') },
+        {
+          tool: 'codex-account-switcher',
+          within: join(env.CODEX_ACCOUNTS_HOME ?? join(homeDir, '.local', 'share', 'codex-accounts'), 'accounts'),
+        },
+      ],
+      // The account's own home where its sessions are pointed at one, else the usual one.
+      sessionLog: (env, turn) => codexLogSaid(env.CODEX_HOME ?? codexHome(), turn),
     },
   },
   opencode: {
@@ -1376,6 +1566,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
         of: (model) => (model.includes('/') ? model.slice(0, model.indexOf('/')) : undefined),
         name: openCodeProviderName,
         plans: ['opencode-go'],
+        always: { opencode: 'key', 'opencode-go': 'plan' },
       },
       /*
        * `--standalone` keeps the sign-in in the home the line names: without it, 2.x hands it to its user-wide background
@@ -1480,6 +1671,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'Carrying on after a rejection relies on an experimental setting, continue_loop_on_deny.',
       "Beside Althar's skills it loads the person's own from `~/.claude/skills` and `~/.agents/skills`, as it always does.",
     ],
+    strategy: { compacts: true, usage: 'listing', plan: 'OpenCode', sharesOthers: true },
   },
   /*
    * GitHub's own ACP server, in its CLI (public preview). It asks before
@@ -1572,6 +1764,8 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'No status command, so its sign-in shows only when a session starts; and one account, until its keychain item is seen to be each folder’s own.',
       'Usage limits come only as errors.',
     ],
+    // A GHE.com tenant (`yourorg.ghe.com`), as `copilot login --host` takes it and its launch inherits.
+    strategy: { compacts: false, usage: 'plan', signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' } },
   },
   /*
    * JetBrains' own ACP server. With its brave mode off, commands, edits to
@@ -1627,6 +1821,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'It keeps the brave mode a session is set to in its `settings.json`, so its own window starts with brave mode off too.',
       'No status command, so its sign-in shows only when a session starts; and one account, until Althar signs a home out before removing it.',
     ],
+    strategy: PLAIN_STRATEGY,
   },
   /*
    * xAI's own ACP server, in its CLI. It offers no modes: what keeps it
@@ -1692,6 +1887,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'Every rejection ends the turn; Althar carries the turn on itself.',
       "A worktree Althar makes is a folder it doesn't trust, so it doesn't read the repository's AGENTS.md.",
     ],
+    strategy: PLAIN_STRATEGY,
   },
   /*
    * Moonshot's own ACP server, in Kimi Code (the CLI that followed Kimi CLI
@@ -1746,6 +1942,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       "Loads the person's own MCP servers from its folder's `mcp.json`, and its plugins'.",
       'The archived Kimi CLI 1.x answers to `kimi` too, with its own modes; a reader on it is refused.',
     ],
+    strategy: PLAIN_STRATEGY,
   },
   /*
    * Mistral's own ACP server. Its `ask` mode asks before edits, web, MCP
@@ -1802,6 +1999,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'No status command, so its sign-in shows only when a session starts; and one account, as its key is shared.',
       'Whether its web search asks under its newer harness is not yet checked.',
     ],
+    strategy: PLAIN_STRATEGY,
   },
   /*
    * Alibaba's Qwen team's ACP server. In `default` it asks before edits, web
@@ -1844,6 +2042,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'Every rejection ends the turn; Althar carries the turn on itself.',
       'No status command, so its sign-in shows only when a session starts.',
     ],
+    strategy: PLAIN_STRATEGY,
   },
   /*
    * Google's own ACP server for Antigravity, which the `agy` CLI doesn't
@@ -1868,9 +2067,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
      * drops to nobody when started as root (the registry's own launch).
      */
     launch: () => ({
-      command: 'agy_acp_server.par',
+      command: agyServer(),
       args: process.platform === 'linux' ? ['--uid='] : [],
-      env: { AGY_ACP_FORCE_FILE_STORAGE: '1', PYTHONUNBUFFERED: '1', BROWSER: 'true' },
+      env: { AGY_ACP_FORCE_FILE_STORAGE: '1', PYTHONUNBUFFERED: '1', BROWSER: agyBrowser() },
       inheritEnv: ['GEMINI_HOME'],
       privateTemp: true,
     }),
@@ -1912,11 +2111,13 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
      * Google publishes no license to pass it on and no checksums: Althar
      * downloads it from Google at the person's asking, version 1.3.0 as Orca
      * pins it, each archive and both programs in it by the sha256 Orca
-     * measured. The server finds its harness, `localharness_external`, beside
-     * itself. No build for Windows.
+     * measured, and Windows' as Althar measured them on 27 November 2026. The
+     * server finds its harness, `localharness_external`, beside itself. On
+     * Windows both are `.exe`s, the server without `.par`; Windows on Arm's
+     * server is Intel's, run by Windows' own emulation, beside an Arm harness.
      */
     cli: {
-      name: 'agy_acp_server.par',
+      name: agyServer(),
       download: {
         version: '1.3.0',
         assets: {
@@ -1952,8 +2153,24 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
               localharness_external: '7fe676f1234889900800bad3ca50fb9b55f1e16ee4cb82b789f84ae5145fd582',
             },
           },
+          'win32-x64': {
+            url: 'https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-x86_64.zip',
+            sha256: '65215e0688681fa3116e048a9eab27ef53af1bbd6f3da3f1c52bd4911d8b17f9',
+            files: {
+              'agy_acp_server.exe': 'bc86a76bfe422a58aed70300fdab65457c7439b9fcb7d3f6c314ea6f79601fa3',
+              'localharness_external.exe': 'b200d5e01725784b45f99ee532b0da22f5fb43f01b16ecd69f225bf1ddf36557',
+            },
+          },
+          'win32-arm64': {
+            url: 'https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.3.0-windows-arm64.zip',
+            sha256: '4a0f469720e9beb9438a979f543fdbfad5022ebe0992c052c590bd78b3144ca3',
+            files: {
+              'agy_acp_server.exe': '060a99d358dcd0dc1cd95394621f53560c46e90be4e9073199ca703890523da9',
+              'localharness_external.exe': '7c340151ffb33b633453e9521551a25cd131069374e09e464d1b9ddb65d9add7',
+            },
+          },
         },
-        size: process.platform === 'darwin' ? '115 MB' : '330 MB',
+        size: process.platform === 'linux' ? '330 MB' : process.platform === 'win32' ? '125 MB' : '115 MB',
       },
     },
     commands: 'althar',
@@ -1962,9 +2179,9 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       "Its usual folder's `config/` loads the person's own hooks and MCP servers; an account Althar made has neither.",
       'Its approvals’ option ids are not yet seen, so each is read by its kind.',
       'No status command, so its sign-in shows only when a session starts.',
-      'No build for Windows.',
       'It unpacks about 1 GB into a temporary folder each time it starts, removed when it stops.',
     ],
+    strategy: PLAIN_STRATEGY,
   },
 }
 

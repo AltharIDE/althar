@@ -75,13 +75,13 @@ export interface LoadAgents {
   /** Why fewer, while it is. */
   why: AgentsWhy | null
   waiting: number
-  /** Of `busy`, those on the home's workers: the number counts every agent the home starts, wherever it runs. */
+  /** Besides `busy`, the agents at work on the home's workers: they take none of this computer's places. */
   onWorkers?: number | undefined
 }
 
 /**
- * Where one of the home's workers stands: at work on a task (one at a time), free for the next, out of memory or disk
- * space, or not connected.
+ * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, out of
+ * memory or disk space, or not connected.
  */
 export type WorkerState = 'working' | 'free' | 'full' | 'offline'
 
@@ -91,7 +91,7 @@ export interface LoadWorker {
   /** As the person knows it: Linux worker 3f9a2c. */
   name: string
   state: WorkerState
-  /** Under the name: the task it runs and its project, or what it has free. */
+  /** Under the name: how busy it is against its own number, and what it has free. */
   detail: string
 }
 

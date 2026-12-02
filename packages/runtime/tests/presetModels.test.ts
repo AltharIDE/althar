@@ -162,3 +162,16 @@ describe('a review a preset needs where nobody but the lead’s own model can gi
     assert.isNull(reviewerOfPreset(proposed({ steps: [LEAD] }), prototype, presetModels([OPUS, SOL])))
   })
 })
+
+describe('a preset or project that keeps the work on this Mac', () => {
+  it('plans it to stay here, in its own worktree, until the person ships it', () => {
+    const kept = planFromPreset(proposed({ steps: [LEAD], end: 'draft' }), { ...prototype, end: 'here' }, presetModels([OPUS]))
+    assert.deepInclude(kept, { end: null, here: true, worksIn: 'worktree', endChosen: true })
+    // Change has no ending of its own: the project's rule keeps it here, as the person didn't choose.
+    const ruled = planFromPreset(proposed({ steps: [LEAD], end: 'draft' }), change, presetModels([OPUS, SOL]), 'here')
+    assert.deepInclude(ruled, { end: null, here: true, worksIn: 'worktree' })
+    assert.isUndefined(ruled.endChosen)
+    // Another ending lets it go up again.
+    assert.isUndefined(planFromPreset(kept, { ...prototype, end: 'ready' }, presetModels([OPUS])).here)
+  })
+})

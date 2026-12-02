@@ -1,5 +1,5 @@
 import type { AgentStatus, AutomationDefinition, AutomationStep } from '@althar/contracts'
-import { AutomationCard, type AutomationCardProps, type AutomationMonth, type AutomationPick } from '@althar/ui'
+import { AutomationCard, type AutomationCardProps, type AutomationMonth, type AutomationPick } from '@althar/ui/coordinator'
 
 import { ModelChoice } from '../../shared/ModelChoice'
 import { useModelNames } from '../../shared/modelNames'

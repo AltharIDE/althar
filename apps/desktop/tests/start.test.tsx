@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { type AccountSignInState, type AgentStatus, ApiError, type ProjectSummary, type Status } from '@althar/contracts'
-import { RuntimeState } from '@althar/ui'
+import { type AccountSignInState, type AgentStatus, ApiError, type ProjectSummary, SOCKET_CALLS, type Status } from '@althar/contracts'
+import { RuntimeState } from '@althar/ui/foundations'
 
 import { type Host, useServices } from '../src/renderer/data/services'
 import { accountEntry } from '../src/renderer/features/accounts/AgentAccounts'
@@ -17,7 +17,19 @@ import { SettingsPage } from '../src/renderer/features/settings/SettingsPage'
 import { openGuide, runtimeEntry, StartView } from '../src/renderer/features/start/StartView'
 import { type StartModel, useStart } from '../src/renderer/features/start/useStart'
 import { shortFolder } from '../src/renderer/shared/folders'
-import { agents, changed, fakeClient, fakeHost, project, remoteConnection, streamed, usual, withoutOpenCode } from './fixtures'
+import {
+  agents,
+  changed,
+  connectionList,
+  fakeClient,
+  fakeHost,
+  onLinuxHome,
+  project,
+  remoteConnection,
+  streamed,
+  usual,
+  withoutOpenCode,
+} from './fixtures'
 import { withServices } from './render'
 import { foldersOnHome } from '../src/renderer/data/homeConnection'
 import { draftsOf } from '../src/renderer/features/newProject/draft'
@@ -139,7 +151,7 @@ describe('accounts in settings', () => {
     expect(within(accounts).getByText('New account')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Sign in from a terminal' }))
     await waitFor(() => expect(client.addAccount).toHaveBeenCalledWith({ agentId: 'codex', name: 'Account 3' }))
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_added'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_added' }))
     expect(await within(accounts).findByText('Finish signing in from the terminal')).toBeTruthy()
     // While it signs in, the list starts no other.
     expect(screen.getByRole('button', { name: 'Add an account' }).hasAttribute('disabled')).toBe(true)
@@ -160,7 +172,7 @@ describe('accounts in settings', () => {
     expect(within(screen.getByRole('group', { name: 'New account' })).getByText('on a plan')).toBeTruthy()
     await userEvent.clear(name)
     await userEvent.type(name, 'weekend{Enter}')
-    await waitFor(() => expect(client.renameAccount).toHaveBeenCalledWith('acc_added', 'weekend'))
+    await waitFor(() => expect(client.renameAccount).toHaveBeenCalledWith({ accountId: 'acc_added', name: 'weekend' }))
     await waitFor(() => expect(within(accounts).queryByRole('textbox', { name: 'Name this account' })).toBeNull())
   })
 
@@ -172,7 +184,7 @@ describe('accounts in settings', () => {
     const accounts = await codexAccounts()
     await userEvent.click(screen.getByRole('button', { name: 'Add an account' }))
     await userEvent.click(screen.getByRole('button', { name: 'Sign in from a terminal' }))
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_added'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_added' }))
     // Back from Terminal, and still it can't tell: it says so, rather than taking it as signed in.
     codex.next(usual('acc_usual', 'signed_in'), { ...usual('acc_added', 'unknown'), name: 'Account 2' })
     act(() => void window.dispatchEvent(new Event('focus')))
@@ -206,11 +218,11 @@ describe('accounts in settings', () => {
     const accounts = await codexAccounts()
     await userEvent.click(screen.getByRole('button', { name: 'Add an account' }))
     await userEvent.click(within(accounts).getByRole('button', { name: 'Continue with ChatGPT' }))
-    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith('acc_added', 'browser'))
+    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith({ accountId: 'acc_added', way: 'browser' }))
     // Left before the agent's login says it started: once it does, it is stopped.
     await userEvent.keyboard('{Escape}')
     started({ flowId: 'flow_late', state: { state: 'starting' } })
-    await waitFor(() => expect(client.cancelAccountSignIn).toHaveBeenCalledWith('flow_late'))
+    await waitFor(() => expect(client.cancelAccountSignIn).toHaveBeenCalledWith({ flowId: 'flow_late' }))
   })
 
   it('stops a sign-in the screen was closed on, under way or still starting', async () => {
@@ -224,12 +236,12 @@ describe('accounts in settings', () => {
     let accounts = await codexAccounts()
     await userEvent.click(screen.getByRole('button', { name: 'Add an account' }))
     await userEvent.click(within(accounts).getByRole('button', { name: 'Continue with ChatGPT' }))
-    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith('acc_added', 'browser'))
+    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith({ accountId: 'acc_added', way: 'browser' }))
     // Closed before the agent's login says it started: once it does, it is stopped, and the account made for it goes.
     screenOne.unmount()
-    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith('acc_added'))
+    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith({ accountId: 'acc_added' }))
     started({ flowId: 'flow_closed', state: { state: 'starting' } })
-    await waitFor(() => expect(client.cancelAccountSignIn).toHaveBeenCalledWith('flow_closed'))
+    await waitFor(() => expect(client.cancelAccountSignIn).toHaveBeenCalledWith({ flowId: 'flow_closed' }))
 
     // Closed while it waits in the browser: stopped at once.
     const screenTwo = withServices(<Settings />, client)
@@ -237,10 +249,10 @@ describe('accounts in settings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add an account' }))
     await userEvent.click(within(accounts).getByRole('button', { name: 'Continue with ChatGPT' }))
     started({ flowId: 'flow_open', state: { state: 'starting' } })
-    await waitFor(() => expect(client.getAccountSignIn).toHaveBeenCalledWith('flow_open'))
-    expect(client.cancelAccountSignIn).not.toHaveBeenCalledWith('flow_open')
+    await waitFor(() => expect(client.getAccountSignIn).toHaveBeenCalledWith({ flowId: 'flow_open' }))
+    expect(client.cancelAccountSignIn).not.toHaveBeenCalledWith({ flowId: 'flow_open' })
     screenTwo.unmount()
-    expect(client.cancelAccountSignIn).toHaveBeenCalledWith('flow_open')
+    expect(client.cancelAccountSignIn).toHaveBeenCalledWith({ flowId: 'flow_open' })
   })
 
   it('signs a new account in in the browser, takes a pasted code, and names it as who signed in', async () => {
@@ -256,12 +268,12 @@ describe('accounts in settings', () => {
     const accounts = await codexAccounts()
     await userEvent.click(screen.getByRole('button', { name: 'Add an account' }))
     await userEvent.click(within(accounts).getByRole('button', { name: 'Continue with ChatGPT' }))
-    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith('acc_added', 'browser'))
+    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith({ accountId: 'acc_added', way: 'browser' }))
     expect(await within(accounts).findByText('Approve on chatgpt.com in your browser')).toBeTruthy()
     // A code the page showed goes to the agent; one it turns down says so.
     await userEvent.click(await within(accounts).findByRole('button', { name: 'Paste a code' }))
     await userEvent.type(within(accounts).getByRole('textbox', { name: 'The code chatgpt.com showed' }), 'AB12{Enter}')
-    expect(client.pasteAccountSignInCode).toHaveBeenCalledWith('flow_account', 'AB12')
+    expect(client.pasteAccountSignInCode).toHaveBeenCalledWith({ flowId: 'flow_account', code: 'AB12' })
     at = 1
     expect(await within(accounts).findByText('Invalid code.')).toBeTruthy()
     at = 2
@@ -297,7 +309,7 @@ describe('accounts in settings', () => {
     await userEvent.click(within(accounts).getByRole('button', { name: 'Sign in' }))
     expect(within(accounts).getByRole('button', { name: 'Sign in again' })).toBeTruthy()
     await userEvent.click(within(accounts).getByRole('button', { name: 'A code' }))
-    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith('acc_x', 'device'))
+    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith({ accountId: 'acc_x', way: 'device' }))
     expect(await within(accounts).findByText('LNBY-V0Q5J')).toBeTruthy()
     expect(within(accounts).getByText('Enter the code at auth.openai.com/codex/device')).toBeTruthy()
     expect(within(accounts).getByText('lasts 14 min')).toBeTruthy()
@@ -306,7 +318,7 @@ describe('accounts in settings', () => {
     expect(await within(accounts).findByText('Waiting for the code')).toBeTruthy()
     // Another way stops the agent's login, and offers the ways again.
     await userEvent.click(within(accounts).getByRole('button', { name: 'Another way' }))
-    expect(client.cancelAccountSignIn).toHaveBeenCalledWith('flow_account')
+    expect(client.cancelAccountSignIn).toHaveBeenCalledWith({ flowId: 'flow_account' })
     expect(within(accounts).getByRole('button', { name: 'In a terminal' })).toBeTruthy()
     // Signed in again: back to its line, nothing to name.
     await userEvent.click(within(accounts).getByRole('button', { name: 'Sign in again' }))
@@ -324,7 +336,7 @@ describe('accounts in settings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sign in from a terminal' }))
     await within(accounts).findByText('Finish signing in from the terminal')
     await userEvent.click(within(accounts).getByRole('button', { name: 'Cancel signing in' }))
-    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith('acc_added'))
+    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith({ accountId: 'acc_added' }))
 
     // Escape in the sign-in leaves it; nothing was made yet, so nothing is removed.
     await userEvent.click(screen.getByRole('button', { name: 'Add an account' }))
@@ -335,7 +347,7 @@ describe('accounts in settings', () => {
 
   it('opens Terminal again, and goes back to the ways in, removing the account made, signed out or not', async () => {
     const codex = codexWith(usual('acc_usual', 'signed_in'))
-    const removeAccount = vi.fn(async (_accountId: string, anyway?: boolean) => {
+    const removeAccount = vi.fn(async ({ anyway }: { anyway?: boolean }) => {
       if (anyway !== true) throw new ApiError({ reason: 'SignOutFailed', message: 'Althar couldn’t sign this account out.' })
     })
     const { client } = fakeClient({ status: codex.status, removeAccount })
@@ -349,7 +361,7 @@ describe('accounts in settings', () => {
 
     // Another way: the account made goes, signed out or not.
     await userEvent.click(within(accounts).getByRole('button', { name: 'Another way' }))
-    await waitFor(() => expect(removeAccount).toHaveBeenLastCalledWith('acc_added', true))
+    await waitFor(() => expect(removeAccount).toHaveBeenLastCalledWith({ accountId: 'acc_added', anyway: true }))
     expect(within(accounts).getByRole('button', { name: 'Sign in from a terminal' })).toBeTruthy()
   })
 
@@ -373,7 +385,7 @@ describe('accounts in settings', () => {
     await userEvent.click(within(accounts).getByRole('button', { name: 'Sign in from a terminal' }))
     await userEvent.click(within(accounts).getByRole('button', { name: 'Cancel signing in' }))
     await act(async () => made({ ...usual('acc_late', 'signed_out'), name: 'Account 2', home: '/late' }))
-    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith('acc_late'))
+    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith({ accountId: 'acc_late' }))
     expect(client.signInAccount).not.toHaveBeenCalled()
   })
 
@@ -424,7 +436,7 @@ describe('accounts in settings', () => {
     await waitFor(() => expect(client.addAccount).toHaveBeenLastCalledWith({ agentId: 'codex', name: 'Account 2', grant: 'grant_chosen' }))
     await within(accounts).findByRole('textbox', { name: 'Name this account' })
     await userEvent.click(within(accounts).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith('acc_added'))
+    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith({ accountId: 'acc_added' }))
   })
 
   it('signs an account in again in Terminal, or says the line to run where Terminal can’t open, and says what stopped it', async () => {
@@ -434,7 +446,7 @@ describe('accounts in settings', () => {
     withServices(<Settings />, client)
     const accounts = await codexAccounts()
     await userEvent.click(within(accounts).getByRole('button', { name: 'Sign in' }))
-    expect(signInAccount).toHaveBeenCalledWith('acc_x')
+    expect(signInAccount).toHaveBeenCalledWith({ accountId: 'acc_x' })
     expect(await within(accounts).findByText('Run this in a terminal to sign in')).toBeTruthy()
     expect(within(accounts).getByText('CODEX_HOME=/x codex login')).toBeTruthy()
     // Another way goes back to its ways in, here only Terminal.
@@ -465,19 +477,19 @@ describe('accounts in settings', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
     await userEvent.clear(within(accounts).getByRole('textbox', { name: 'Name' }))
     await userEvent.type(within(accounts).getByRole('textbox', { name: 'Name' }), 'work plan{Enter}')
-    await waitFor(() => expect(client.renameAccount).toHaveBeenCalledWith('acc_work', 'work plan'))
+    await waitFor(() => expect(client.renameAccount).toHaveBeenCalledWith({ accountId: 'acc_work', name: 'work plan' }))
     await userEvent.click(within(accounts).getByRole('button', { name: 'More for work' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Move up' }))
-    await waitFor(() => expect(client.orderAccounts).toHaveBeenCalledWith('codex', ['acc_work', 'acc_usual']))
+    await waitFor(() => expect(client.orderAccounts).toHaveBeenCalledWith({ agentId: 'codex', accountIds: ['acc_work', 'acc_usual'] }))
     await userEvent.click(within(accounts).getByRole('button', { name: 'More for work' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /Remove/ }))
-    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith('acc_work'))
+    await waitFor(() => expect(client.removeAccount).toHaveBeenCalledWith({ accountId: 'acc_work' }))
   })
 
   it('offers to remove an account anyway when its sign-out didn’t work, saying its sign-in may stay', async () => {
     const codex = codexWith(usual('acc_usual', 'signed_in'), { ...usual('acc_x', 'signed_in'), name: 'x', home: '/x' })
     const { client } = fakeClient({
-      removeAccount: vi.fn(async (_accountId: string, anyway?: boolean) => {
+      removeAccount: vi.fn(async ({ anyway }: { anyway?: boolean }) => {
         if (anyway !== true)
           throw new ApiError({
             reason: 'SignOutFailed',
@@ -492,7 +504,7 @@ describe('accounts in settings', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: /Remove/ }))
     expect((await screen.findByRole('alert')).textContent).toContain('its sign-in may stay on this computer')
     await userEvent.click(screen.getByRole('button', { name: 'Remove anyway' }))
-    await waitFor(() => expect(client.removeAccount).toHaveBeenLastCalledWith('acc_x', true))
+    await waitFor(() => expect(client.removeAccount).toHaveBeenLastCalledWith({ accountId: 'acc_x', anyway: true }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove anyway' })).toBeNull())
   })
 })
@@ -503,7 +515,7 @@ describe('the start', () => {
     const { client, emit, watching } = fakeClient()
     withServices(<Start onProject={onProject} />, client)
     const projects = await screen.findByRole('complementary', { name: 'Projects' })
-    await userEvent.click(await within(projects).findByRole('button', { name: /meridian/ }))
+    await userEvent.click(await within(projects).findByRole('button', { name: /^meridian/ }))
     expect(onProject).toHaveBeenCalledWith('p1')
 
     // A change to a project reads the list again; a change to anything else doesn't.
@@ -565,7 +577,7 @@ describe('the start', () => {
     withServices(<Start onProject={vi.fn()} />, client, fakeHost())
     // OpenCode is signed out, and signs in only in Terminal: its account, named, signs in again.
     await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_opencode'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_opencode' }))
     expect(await screen.findByRole('group', { name: 'Signing main in' })).toBeTruthy()
   })
 
@@ -596,7 +608,7 @@ describe('the start', () => {
     expect(within(away).getByText('OpenCode')).toBeTruthy()
     expect(screen.queryByText(/latest release from GitHub/)).toBeNull()
     await userEvent.click(within(away).getByRole('button', { name: 'Download OpenCode, 45 MB' }))
-    expect(client.installAgent).toHaveBeenCalledWith('opencode')
+    expect(client.installAgent).toHaveBeenCalledWith({ agentId: 'opencode' })
     expect(await screen.findByText('Downloading, 45 MB…')).toBeTruthy()
     finish()
     expect((await screen.findByRole('alert')).textContent).toBe('GitHub couldn’t be reached to find OpenCode.')
@@ -613,7 +625,7 @@ describe('the start', () => {
       ],
     }))
     const root = (grant: string) => (grant === 'grant_r1' ? '/Users/me/Projects/meridian' : '/Users/me/code/halyard')
-    const readFolder = vi.fn(async (grant: string) => ({
+    const readFolder = vi.fn(async ({ grant }: { grant: string }) => ({
       kind: 'repository' as const,
       name: grant,
       repositories: [{ path: root(grant), folder: null, name: grant, branch: 'main', remote: null }],
@@ -651,7 +663,8 @@ describe('the start', () => {
     await waitFor(() => expect(onProject).toHaveBeenCalledWith('p1'))
     expect(host.grantFound).toHaveBeenCalledWith('r2')
     expect(host.grantFound).toHaveBeenCalledWith('r1')
-    expect(client.openProject).toHaveBeenCalledWith('grant_r2', {
+    expect(client.openProject).toHaveBeenCalledWith({
+      grant: 'grant_r2',
       name: 'Halyard',
       repositories: [
         { grant: 'grant_r2', path: '/Users/me/code/halyard' },
@@ -693,7 +706,7 @@ describe('the start', () => {
   it('adds a folder from anywhere, picked, by ⌘N or dropped, each of several repositories ticked, and opens one alone as itself', async () => {
     const onProject = vi.fn()
     const found = (name: string, at: string) => ({ path: `${at}/${name}`, folder: null, name, branch: 'main', remote: null })
-    const readFolder = vi.fn(async (grant: string) =>
+    const readFolder = vi.fn(async ({ grant }: { grant: string }) =>
       grant === 'grant_picked'
         ? { kind: 'folder' as const, name: 'work', repositories: [found('api', '/w'), found('web', '/w')], project: null }
         : {
@@ -731,7 +744,7 @@ describe('the start', () => {
     await userEvent.click(screen.getByRole('button', { name: /Make the project/ }))
     await openTheProject()
     await waitFor(() => expect(onProject).toHaveBeenCalledWith('p1'))
-    expect(client.openProject).toHaveBeenCalledWith('grant_dropped', { name: 'docs' })
+    expect(client.openProject).toHaveBeenCalledWith({ grant: 'grant_dropped', name: 'docs' })
   })
 
   it('makes the first project once, however often ⌘⏎ is pressed, and leaves the keys typed into a form to the form', async () => {
@@ -928,6 +941,15 @@ describe('the start', () => {
     })
     // Here, with no page to open: none offered.
     expect(runtimeEntry({ ...antigravity, installed: true })).toMatchObject({ id: 'antigravity', guide: false })
+    // Where Google builds none for this computer: it says so, with nothing to download.
+    expect(runtimeEntry({ ...antigravity, download: null, noBuild: true })).toEqual({
+      id: 'antigravity',
+      name: 'Google Antigravity',
+      brand: expect.any(String),
+      guide: false,
+      state: RuntimeState.Missing,
+      noBuild: true,
+    })
   })
 
   it('opens an agent’s page on installing it, where it has one', () => {
@@ -972,6 +994,76 @@ it('welcomes an empty remote home with what it found there, and goes into New pr
   await userEvent.click(screen.getByRole('button', { name: 'Start empty' }))
   expect(onNew).toHaveBeenCalledOnce()
   expect(draftsOf(client).get()?.way).toBe('new')
+})
+
+it('signs an agent in on an empty remote home and connects a code host there, each over its welcome, and clones this Mac’s projects there', async () => {
+  const linux = onLinuxHome('runner-1')
+  const local = {
+    live: true,
+    list: [
+      {
+        id: 'p_here',
+        name: 'Site',
+        ink: 'teal',
+        working: 0,
+        yours: 0,
+        remotes: [{ url: 'https://github.com/acme/site', product: 'github', host: 'github.com', path: 'acme/site' }],
+      },
+    ],
+  }
+  const homes = {
+    ...linux.homes,
+    overview: vi.fn(async () => ({ ...(await linux.homes.overview()), projects: { local } })),
+  }
+  const signedOut = agents.map((agent) =>
+    agent.id === 'claude-code'
+      ? { ...agent, signIn: 'signed_out' as const, accounts: [{ ...agent.accounts[0]!, signIn: 'signed_out' as const }] }
+      : agent,
+  )
+  const { client } = fakeClient({
+    connection: linux.connection,
+    listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
+    status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.2.1', agents: signedOut })),
+    listConnections: vi.fn(async () => ({ ...connectionList, connections: [] })),
+  })
+  const host = { ...fakeHost(), homes } as unknown as Host
+  const onNew = vi.fn()
+  withServices(<Start onProject={() => {}} onNew={onNew} />, client, foldersOnHome(host, client))
+  await userEvent.click(await screen.findByRole('button', { name: 'Skip the tour' }))
+  // Signed out there: its sign-in opens over the welcome, its ways in first.
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign Claude Code in on runner-1' }))
+  const signing = await screen.findByRole('dialog', { name: 'Sign Claude Code in on runner-1' })
+  expect(within(signing).getAllByRole('button').length).toBeGreaterThan(1)
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sign Claude Code in on runner-1' })).toBeNull())
+  // No code host there: GitHub is offered, its walk in over the welcome.
+  await userEvent.click(screen.getByRole('button', { name: 'Connect GitHub on runner-1' }))
+  expect(await screen.findByRole('dialog', { name: 'GitHub' })).not.toBeNull()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'GitHub' })).toBeNull())
+  // This Mac's projects, cloned there.
+  await userEvent.click(screen.getByRole('button', { name: 'From this Mac' }))
+  expect(onNew).toHaveBeenCalledOnce()
+  expect(draftsOf(client).get()?.way).toBe('clone')
+})
+
+it('welcomes a home too old to sign its agents in or connect a code host from here with its ways in, and its update for those', async () => {
+  const linux = onLinuxHome('runner-1')
+  const older = SOCKET_CALLS.filter((call) => call !== 'StartAccountSignIn' && call !== 'ConnectToken')
+  const { client } = fakeClient({
+    connection: { ...linux.connection, calls: older },
+    listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
+    listConnections: vi.fn(async () => ({ ...connectionList, connections: [] })),
+  })
+  const onNew = vi.fn()
+  withServices(<Start onProject={() => {}} onNew={onNew} />, client, foldersOnHome({ ...fakeHost(), homes: linux.homes } as Host, client))
+  await userEvent.click(await screen.findByRole('button', { name: 'Skip the tour' }))
+  expect(await screen.findByText('Update runner-1 to sign its agents in and connect GitHub or GitLab from here.')).not.toBeNull()
+  expect(screen.queryByRole('button', { name: /^Sign .* in on runner-1$/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Connect .* on runner-1$/ })).toBeNull()
+  // What it can do from here still goes in.
+  await userEvent.click(screen.getByRole('button', { name: 'Start empty' }))
+  expect(onNew).toHaveBeenCalledOnce()
 })
 
 it('asks a home from before windows made projects there, on a launcher of its own, to update there: its command folded away, and Check again', async () => {
@@ -1041,6 +1133,56 @@ it('updates an older home reached over SSH in one press, each step as it stands,
   await waitFor(() => expect(homes.reconnect).toHaveBeenCalledOnce())
   // Reconnected, it opens on the ways in rather than the tour.
   expect(window.localStorage.getItem('althar.homeToured')).toBe('1')
+})
+
+it('asks once, at the press, before an update that moves the home’s data, and goes only for the release accepted', async () => {
+  window.localStorage.clear()
+  const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
+  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
+  const homes = {
+    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+    onState: () => () => {},
+    reconnect: vi.fn(async () => {}),
+    updateCheck: vi.fn(async () => ({ from: '0.1.0', to: '0.2.0', change: 'data' })),
+    update: vi.fn(() => new Promise(() => {})),
+  }
+  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
+  await waitFor(() => expect(homes.updateCheck).toHaveBeenCalledOnce())
+  await userEvent.click(await screen.findByRole('button', { name: 'Update runner-1' }))
+  // Asked at once, nothing run yet.
+  expect(screen.getByText('Update runner-1 to 0.2.0?')).not.toBeNull()
+  expect(screen.getByText('Its data moves to a new format, with a snapshot kept. runner-1 can’t go back to 0.1.0 after.')).not.toBeNull()
+  expect(homes.update).not.toHaveBeenCalled()
+  // Not now: back where it was.
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(homes.update).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Update runner-1' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+  expect(homes.update).toHaveBeenCalledExactlyOnceWith('0.2.0')
+  expect(screen.getByText('Getting the new release')).not.toBeNull()
+})
+
+it('asks where the update learned only on the press that it moves the home’s data', async () => {
+  window.localStorage.clear()
+  const { client } = fakeClient({ connection: remoteConnection(null), listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })) })
+  const runner = { id: 'h1', name: 'runner-1', homeId: `home_${'1'.repeat(32)}`, ssh: { target: 'althar@runner-1' } }
+  const homes = {
+    state: async () => ({ current: { kind: 'ssh', home: runner }, connection: 'connected' }),
+    onState: () => () => {},
+    reconnect: vi.fn(async () => {}),
+    update: vi
+      .fn()
+      .mockResolvedValueOnce({ state: 'confirm', check: { from: '0.1.0', to: '0.2.0', change: 'data' } })
+      .mockResolvedValueOnce({ state: 'applied', version: '0.2.0' }),
+  }
+  const host = fakeHost({ homes: homes as unknown as Host['homes'] })
+  withServices(<Start onProject={() => {}} />, client, foldersOnHome(host, client))
+  await userEvent.click(await screen.findByRole('button', { name: 'Update runner-1' }))
+  expect(await screen.findByText('Update runner-1 to 0.2.0?')).not.toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+  expect(homes.update).toHaveBeenLastCalledWith('0.2.0')
+  await waitFor(() => expect(homes.reconnect).toHaveBeenCalledOnce())
 })
 
 it('offers Reconnect where an update failed after the home dropped the window’s connection', async () => {

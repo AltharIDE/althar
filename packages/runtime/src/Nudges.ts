@@ -1,4 +1,5 @@
 import {
+  type AttentionEvent,
   type NudgeKind,
   kindWords,
   plainTitle,
@@ -13,11 +14,14 @@ import { Ledger } from '@althar/persistence-sqlite'
 import { Cause, Context, Duration, Effect, Layer, Option, PubSub, Ref, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
+import { field, text } from './changeSnapshot'
 import { Agents } from './Config'
 import { outStep } from './Limits'
-import { field, Queries, stuckOf, text } from './Queries'
-import { programOf } from './rules'
+import { Queries } from './Queries'
+import { stuckOf } from './queries/calls'
 import { Sessions } from './Sessions'
+import { programOf } from './shellCommands'
 
 /*
  * What reaches the person outside the window, for work that doesn't need
@@ -40,8 +44,7 @@ import { Sessions } from './Sessions'
 /** How long changes are gathered, so a burst is read once. */
 const GATHER = Duration.millis(250)
 
-export type { NudgeKind } from '@althar/contracts'
-export type NudgeEvent = import('@althar/contracts').AttentionEvent
+export type NudgeEvent = AttentionEvent
 
 /** What a step that needs the person is called in a nudge. */
 const STEPS: Readonly<Record<StuckStep['step'], string>> = {
@@ -220,12 +223,14 @@ export class Nudges extends Context.Service<
         )
 
       // What needs the person is read again whenever a change that bears on it is recorded, and what is new is said once.
-      yield* Effect.forkScoped(
+      yield* (yield* Background).run('Nudges.read', (loop) =>
         Effect.gen(function* () {
           const grown = yield* ledger.listen
           let seen: ReadonlyMap<string, unknown> | undefined
-          const round = Effect.gen(function* () {
-            const cursor = yield* latest
+          // Where the record stood as it was last read: none before the first read, or after one that couldn't be.
+          let cursor: number | undefined
+          const read = Effect.gen(function* () {
+            const from = yield* latest
             const { found: now, count } = yield* needs
             if (seen !== undefined) for (const [key, nudge] of now) if (!seen.has(key)) yield* PubSub.publish(published, nudge)
             if ((yield* Ref.getAndSet(waiting, count)) !== count || seen === undefined)
@@ -234,22 +239,35 @@ export class Nudges extends Context.Service<
             if ((yield* Ref.getAndSet(working, busy)) !== busy || seen === undefined)
               yield* PubSub.publish(published, { _tag: 'Working', working: busy })
             seen = now
-            // Changes are gathered for a moment, so a burst is read once.
-            do {
-              yield* grown
-              yield* Effect.sleep(GATHER)
-            } while (!(yield* movedSince(cursor)))
+            cursor = from
           })
-          // Read again once the record next grows, when it couldn't be read.
+          // Changes are gathered for a moment, so a burst is read once, and read only where one bears on it; after a read
+          // that failed, the next change is read at once. From the change that woke it, its round.
+          const round = Effect.gen(function* () {
+            if (cursor !== undefined) {
+              yield* loop.sleep(GATHER)
+              if (!(yield* movedSince(cursor))) return
+            }
+            yield* read
+          })
+          // Read at once, then as the record grows.
+          let first = true
           yield* Effect.forever(
-            round.pipe(
-              // Stopping isn't a failure to read: an interrupt ends it, rather than leaving a warning in the log on every quit.
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.interrupt
-                  : Effect.andThen(Effect.logWarning('Could not read what needs the person', cause), grown),
-              ),
-            ),
+            Effect.gen(function* () {
+              if (!first) yield* grown
+              first = false
+              yield* loop.round(round).pipe(
+                // Stopping isn't a failure to read: an interrupt ends it, rather than leaving a warning in the log on every quit.
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.andThen(
+                        Effect.logWarning('Could not read what needs the person', cause),
+                        Effect.sync(() => void (cursor = undefined)),
+                      ),
+                ),
+              )
+            }),
           )
         }),
       )
@@ -262,7 +280,18 @@ export class Nudges extends Context.Service<
               { _tag: 'Waiting', count: yield* Ref.get(waiting) },
               { _tag: 'Working', working: yield* Ref.get(working) },
             ]
-            return Stream.concat(Stream.fromIterable(now), Stream.fromSubscription(subscription))
+            // The count and whether work runs are said to each only where they changed from what it was told last: told where
+            // things stand as it starts, it would hear it again from a first read, or from one made as it started.
+            const told = new Map<'Waiting' | 'Working', number | boolean>()
+            return Stream.concat(Stream.fromIterable(now), Stream.fromSubscription(subscription)).pipe(
+              Stream.filter((event) => {
+                if (event._tag !== 'Waiting' && event._tag !== 'Working') return true
+                const value = event._tag === 'Waiting' ? event.count : event.working
+                if (told.get(event._tag) === value) return false
+                told.set(event._tag, value)
+                return true
+              }),
+            )
           }),
         ),
       })

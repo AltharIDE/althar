@@ -1,12 +1,23 @@
-import { randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Api, CANVASES_FOLDER, clientProtocol, emitterPort, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
+import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
+import {
+  Api,
+  CANVAS_LIMITS,
+  CANVASES_FOLDER,
+  clientProtocol,
+  emitterPort,
+  manifestBytes,
+  type ThreadItem,
+  type ThreadSnapshot,
+} from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -14,16 +25,19 @@ import { SqlClient } from 'effect/sql'
 import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../src/Api'
-import type { Artifacts } from '../src/Artifacts'
+import { artifactPath } from '../src/artifactFiles'
+import { Artifacts } from '../src/Artifacts'
+import type { RuntimeOptions, Shot } from '../src/Config'
 import { asideFor, canvasesIn, holdsOnly, isCopyPath, manifestOf, readCopy, readVersionFiles } from '../src/canvasFiles'
-import { entryAmong, titleFromName } from '../src/Canvases'
+import { Canvases, entryAmong, titleFromName } from '../src/Canvases'
 import { Connections } from '../src/Connections'
 import { Folders } from '../src/Folders'
 import { git, gitExactly, gitOutcome, gitWithInput } from '../src/git'
 import { Instance } from '../src/Instance'
 import { Secrets } from '../src/Secrets'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, repository } from './support'
+import type { WorkerExecutionPlatform } from '../src/workerExecution'
+import { callTool, callToolWhole, fakeAgents, fakeConnectors, HOST, hosted, listTools, repository } from './support'
 
 /*
  * A project's canvases (ADR-104): drawn by its agents, each a version for
@@ -37,7 +51,7 @@ import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, reposito
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
-const connectedWith = (github?: FakeService) =>
+const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform, more: Partial<RuntimeOptions> = {}) =>
   Effect.gen(function* () {
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
@@ -52,6 +66,8 @@ const connectedWith = (github?: FakeService) =>
         connectors: fakeConnectors(github === undefined ? {} : { github }),
         accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
         artifactsRoot: mkdtempSync(join(tmpdir(), 'althar-artifacts-')),
+        ...(workers === undefined ? {} : { workers }),
+        ...more,
       }),
     )
     yield* Effect.forkScoped(
@@ -284,6 +300,74 @@ describe('a project’s canvases', () => {
       ),
   )
 
+  it.live('go to the lead’s folder on its worker as they come to the home, with what keeps them out of its commits', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const put: Array<{ worktree: string; paths: ReadonlyArray<string>; root?: true }> = []
+        let refuses = false
+        const setup = yield* connectedWith(undefined, {
+          list: () => [],
+          open: () => Effect.fail(new AgentStartFailed({ command: 'codex', reason: 'Not in this test.' })),
+          putFiles: (input) =>
+            refuses
+              ? Effect.fail(new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message: 'Update hermes-box.' }))
+              : Effect.sync(
+                  () =>
+                    void put.push({
+                      worktree: input.worktree,
+                      paths: input.files.map((file) => file.path),
+                      ...(input.root === true ? { root: true as const } : {}),
+                    }),
+                ),
+        })
+        const { first, second } = yield* project(setup)
+        draw(first.folder, 'notes', { 'README.md': '# Notes', 'more/plan.md': 'Plan' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'notes' })
+        // The second task's lead works on a worker.
+        const at = new Date().toISOString()
+        const hex = () => randomBytes(16).toString('hex')
+        const [definition, version] = [`wdef_${hex()}`, `wver_${hex()}`]
+        yield* setup.sql`INSERT INTO workflow_definitions (id, name, created_at) VALUES (${definition}, ${'placed-' + hex()}, ${at})`
+        yield* setup.sql`INSERT INTO workflow_versions (id, definition_id, version, content_hash, definition, created_at)
+          VALUES (${version}, ${definition}, 1, ${'0'.repeat(64)}, '{}', ${at})`
+        yield* setup.sql`INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, parameters, proposed_by_actor_id, state, proposed_at, decided_at)
+          SELECT ${'plan_' + hex()}, project_id, id, ${version}, ${JSON.stringify({ workerId: 'wrk_' + '1'.repeat(32), steps: [] })},
+            (SELECT id FROM actors LIMIT 1), 'accepted', ${at}, ${at}
+          FROM tasks WHERE id = ${second.task.id}`
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }), 'Put v1 in')
+        // Already on the home, it still goes to the worker, which may not have it.
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }), 'already holds v1')
+        assert.deepStrictEqual(put, [
+          {
+            worktree: second.folder,
+            paths: [`${CANVASES_FOLDER}/.gitignore`, `${CANVASES_FOLDER}/notes/README.md`, `${CANVASES_FOLDER}/notes/more/plan.md`],
+          },
+          {
+            worktree: second.folder,
+            paths: [`${CANVASES_FOLDER}/.gitignore`, `${CANVASES_FOLDER}/notes/README.md`, `${CANVASES_FOLDER}/notes/more/plan.md`],
+          },
+        ])
+        // A lead on the home puts nothing on a worker.
+        yield* ask(setup, first.access, 'canvas_get', { name: 'notes' })
+        assert.lengthOf(put, 2)
+        // One the worker can't take says so.
+        refuses = true
+        assert.include(
+          yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }),
+          'not in your folder on the worker: Update hermes-box.',
+        )
+        // A task of several repositories there: its version goes above them, to its lead's own folder there.
+        refuses = false
+        yield* setup.sql`CREATE TEMP TABLE another AS SELECT * FROM workspaces WHERE task_id = ${second.task.id} AND access = 'write'`
+        yield* setup.sql`UPDATE another SET id = ${'ws_' + hex()}, path = path || '-web', branch = branch || '-web'`
+        yield* setup.sql`INSERT INTO workspaces SELECT * FROM another`
+        yield* ask(setup, second.access, 'canvas_get', { name: 'notes' })
+        assert.strictEqual(put.at(-1)?.root, true)
+        assert.strictEqual(put.at(-1)?.worktree, second.folder)
+      }),
+    ),
+  )
+
   it.live('never overwrite a copy’s edits: an untouched copy is reused or replaced, an edited one left and the version put beside it', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -351,6 +435,218 @@ describe('a project’s canvases', () => {
     ),
   )
 
+  it.live('refuses malformed descriptions and resolution requests without writing a version or an answer', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first } = yield* project(setup)
+        const askAsLead = (name: string, input: Record<string, unknown>) => ask(setup, first.access, name, input)
+        draw(first.folder, 'flow', { 'README.md': '# Flow' })
+        for (const [input, reason] of [
+          [{ title: 42 }, 'title should be text'],
+          [{ entry: 'a'.repeat(501) }, 'entry is 501 characters long'],
+          [{ note: 'before\u0000after' }, 'note can’t hold a null character'],
+          [{ name: '   ' }, 'Give the canvas’s name'],
+        ] as const) {
+          assert.include(yield* askAsLead('canvas_publish', { name: 'flow', ...input }), reason)
+        }
+        assert.deepStrictEqual(yield* setup.client.ListCanvases({ projectId: first.access.projectId }), [])
+        assert.include(yield* askAsLead('canvas_publish', { name: 'flow', title: ' ' }), 'Flow, 1 file')
+        const comment = 'ccm_' + '1'.repeat(32)
+        for (const [input, reason] of [
+          [{ comments: [] }, 'Give comments'],
+          [{ comments: ['#1'] }, 'Each of comments is an id'],
+          [{ comments: [comment], version: 9 }, 'flow has no v9'],
+        ] as const) {
+          assert.include(yield* askAsLead('canvas_resolve', { name: 'flow', ...input }), reason)
+        }
+        assert.deepStrictEqual(yield* setup.sql`SELECT * FROM canvas_resolutions`, [])
+      }),
+    ),
+  )
+
+  it.live('keeps a canvas’s history when its manifest or entry goes missing from the artifact store', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, second } = yield* project(setup)
+        const canvases = Context.get(setup.context, Canvases)
+        const root = Context.get(setup.context, Artifacts).root ?? ''
+        draw(first.folder, 'flow', { 'README.md': '# Flow' })
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name: 'flow' }), 'Published flow v1')
+        const [version] = yield* setup.sql<{ canvasId: string; manifest: string; entrySha256: string }>`
+          SELECT canvas_id, manifest, entry_sha256 FROM canvas_versions`
+        if (version === undefined) throw new Error('Expected the published canvas version.')
+        const missing = yield* Effect.flip(canvases.get('cnv_' + '0'.repeat(32)))
+        assert.deepInclude(missing, { _tag: 'NotFound', kind: 'canvas' })
+        const manifest = artifactPath(root, version.manifest)
+        rmSync(artifactPath(root, version.entrySha256))
+        assert.deepInclude(yield* Effect.flip(canvases.text(version.canvasId, 1)), { _tag: 'NotFound', kind: 'canvas_text' })
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'flow' }), 'files aren’t in Althar’s store')
+        assert.isFalse(existsSync(join(second.folder, CANVASES_FOLDER, 'flow')))
+        rmSync(manifest)
+        assert.deepInclude(yield* Effect.flip(canvases.text(version.canvasId, 1)), { _tag: 'NotFound', kind: 'canvas_text' })
+        assert.lengthOf((yield* canvases.get(version.canvasId)).versions, 1)
+        // The agent holding the original can restore the bytes by publishing again.
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name: 'flow' }), 'Published flow v2 on v1')
+        assert.strictEqual((yield* canvases.text(version.canvasId, 2)).text, '# Flow')
+      }),
+    ),
+  )
+
+  it.live('reports when a restored canvas has no versions and lets the original author publish it again', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, second } = yield* project(setup)
+        const canvases = Context.get(setup.context, Canvases)
+        const name = 'flow'
+        draw(first.folder, name, { 'README.md': '# Flow' })
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name, title: 'Checkout flow' }), 'Published flow v1')
+        const [canvas] = yield* setup.client.ListCanvases({ projectId: first.access.projectId })
+        if (canvas === undefined) throw new Error('Expected the published canvas.')
+        // A partial restore kept the canvas and the lead’s copy, but none of its version rows.
+        yield* setup.sql`DELETE FROM canvas_versions WHERE canvas_id = ${canvas.id}`
+        assert.deepStrictEqual(yield* canvases.list(first.access.projectId, false), [])
+        assert.deepInclude(yield* Effect.flip(canvases.get(canvas.id)), { _tag: 'NotFound', kind: 'canvas' })
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name }), 'flow has no v?: its latest is v0.')
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name, version: 1 }), 'flow has no v1: its latest is v0.')
+        yield* setup.sql`DELETE FROM canvas_copies WHERE canvas_id = ${canvas.id}`
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name }), 'Published flow v1')
+        assert.strictEqual((yield* canvases.get(canvas.id)).summary.latest.title, 'Checkout flow')
+
+        rmSync(second.folder, { recursive: true })
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name }), 'Your folder isn’t on this computer right now')
+        assert.isFalse(existsSync(second.folder))
+      }),
+    ),
+  )
+
+  it.live('publishes only when both its files and the manifest can be stored', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first } = yield* project(setup)
+        const root = Context.get(setup.context, Artifacts).root
+        if (root === null) throw new Error('Expected a local artifact store.')
+        draw(first.folder, 'flow', { 'README.md': '# Flow' })
+        const read = readCopy(join(first.folder, CANVASES_FOLDER, 'flow'))
+        if (!read.ok) throw new Error(read.why)
+        const [entry] = read.files
+        if (entry === undefined) throw new Error('Expected README.md.')
+        const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+        const file = artifactPath(root, digest(entry.bytes))
+        const manifest = artifactPath(root, digest(manifestBytes(manifestOf('README.md', read.files))))
+        const publish = ask(setup, first.access, 'canvas_publish', { name: 'flow' })
+        for (const obstructed of [file, manifest]) {
+          mkdirSync(obstructed, { recursive: true })
+          assert.include(yield* publish, 'Althar couldn’t keep the canvas’s files on this computer.')
+          assert.deepStrictEqual(yield* setup.client.ListCanvases({ projectId: first.access.projectId }), [])
+          assert.deepStrictEqual(yield* setup.sql`SELECT canvas_id FROM canvas_versions`, [])
+          rmSync(obstructed, { recursive: true })
+        }
+        assert.include(yield* publish, 'Published flow v1')
+        assert.isTrue(existsSync(file))
+        assert.isTrue(existsSync(manifest))
+      }),
+    ),
+  )
+
+  it.live('keeps the old revision readable when a new title is chosen and refuses to read an oversized entry as text', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, second } = yield* project(setup)
+        const publish = (access: ToolAccess, args: Record<string, unknown>) =>
+          ask(setup, access, 'canvas_publish', { name: 'flow', ...args })
+        draw(first.folder, 'flow', { 'README.md': '# Flow' })
+        assert.include(yield* publish(first.access, {}), 'Published flow v1')
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'flow' }), 'Put v1 in')
+        assert.include(yield* publish(first.access, { title: 'Checkout flow', note: 'Title only.' }), 'Published flow v2 on v1')
+        draw(second.folder, 'flow', { 'README.md': '# Draft' })
+        const stale = yield* publish(second.access, {})
+        assert.include(stale, 'has published v2 since (“Title only.”)')
+        assert.strictEqual(readFileSync(join(second.folder, CANVASES_FOLDER, 'flow', 'README.md'), 'utf8'), '# Draft')
+        draw(first.folder, 'flow', { 'README.md': 'X'.repeat(CANVAS_LIMITS.text + 1) })
+        assert.include(yield* publish(first.access, {}), 'Published flow v3 on v2')
+        const [canvas] = yield* setup.client.ListCanvases({ projectId: first.access.projectId })
+        if (canvas === undefined) throw new Error('Expected the published canvas.')
+        const canvases = Context.get(setup.context, Canvases)
+        assert.strictEqual((yield* canvases.text(canvas.id, 1)).text, '# Flow')
+        assert.deepInclude(yield* Effect.flip(canvases.text(canvas.id, 3)), { _tag: 'NotFound', kind: 'canvas_text' })
+        const detail = yield* canvases.get(canvas.id)
+        assert.deepStrictEqual(
+          detail.versions.map((version) => version.title),
+          ['Flow', 'Checkout flow', 'Checkout flow'],
+        )
+      }),
+    ),
+  )
+
+  it.live('lists grouped canvases and reads the person’s element anchors and unanswered notes in words', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, second, coordinatorThread } = yield* project(setup)
+        draw(first.folder, 'flow', { 'index.html': '<h1>Checkout</h1>' })
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name: 'flow', group: 'checkout' }), 'Published flow v1')
+        const [canvas] = yield* setup.client.ListCanvases({ projectId: first.access.projectId })
+        if (canvas === undefined) throw new Error('Expected the published canvas.')
+        yield* setup.client.Send({
+          commandId: commandId(),
+          threadId: coordinatorThread,
+          body: 'Review the checkout',
+          disposition: 'after_current',
+          canvasComments: [
+            { canvasId: canvas.id, version: 1, anchor: { kind: 'whole' }, body: 'Check contrast' },
+            { canvasId: canvas.id, version: 1, anchor: { kind: 'passage', text: 'Checkout', heading: 'Start' }, body: 'Rename this' },
+            {
+              canvasId: canvas.id,
+              version: 1,
+              anchor: { kind: 'element', label: 'Checkout button', selector: '#buy', text: '' },
+              body: 'Left align',
+            },
+            {
+              canvasId: canvas.id,
+              version: 1,
+              anchor: { kind: 'element', label: 'Header', selector: 'h1', text: 'Checkout', board: 'Desktop' },
+              body: 'More space',
+            },
+            {
+              canvasId: canvas.id,
+              version: 1,
+              anchor: { kind: 'element', label: 'Total', selector: '#total', text: '$5', board: 'Mobile', page: 'Cart' },
+              body: 'Make this larger',
+            },
+          ],
+        })
+        const get = yield* ask(setup, second.access, 'canvas_get', { name: 'flow' })
+        assert.include(get, 'It has 5 open comments')
+        const list = yield* ask(setup, second.access, 'canvas_list')
+        for (const words of ['in the group checkout', '5 open comments', 'the lead of Redesign sign-in has a copy of v1'])
+          assert.include(list, words)
+        const detail = yield* setup.client.GetCanvas({ canvasId: canvas.id })
+        const [firstComment, secondComment] = detail.comments
+        assert.include(
+          yield* ask(setup, second.access, 'canvas_resolve', { name: 'flow', version: 1, comments: [firstComment?.id, secondComment?.id] }),
+          'Marked 2 comments on flow as answered by v1',
+        )
+        yield* ask(setup, first.access, 'canvas_archive', { name: 'flow' })
+        const read = yield* ask(setup, second.access, 'canvas_read', { name: 'flow' })
+        for (const words of [
+          'Flow (archived), in the group checkout',
+          'on the whole canvas: Check contrast',
+          'on “Checkout” under Start: Rename this',
+          'on Checkout button (#buy): Left align',
+          'on Header (h1): “Checkout” on the board Desktop: More space',
+          'on Total (#total): “$5” on the board Mobile of the page Cart: Make this larger',
+          'answered by v1',
+        ])
+          assert.include(read, words)
+      }),
+    ),
+  )
+
   it.live('draw a canvas of boards from its canvas.json, and refuse one whose boards aren’t all there', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -396,12 +692,21 @@ describe('a project’s canvases', () => {
         const setup = yield* connected
         const { first, coordinator } = yield* project(setup)
         const canvasTools = (names: ReadonlyArray<string>) => names.filter((name) => name.startsWith('canvas_'))
-        const all = ['canvas_archive', 'canvas_get', 'canvas_list', 'canvas_open', 'canvas_publish', 'canvas_read', 'canvas_resolve']
+        const all = [
+          'canvas_archive',
+          'canvas_get',
+          'canvas_list',
+          'canvas_look',
+          'canvas_open',
+          'canvas_publish',
+          'canvas_read',
+          'canvas_resolve',
+        ]
         assert.deepStrictEqual(canvasTools(yield* listTools(first.access).pipe(Effect.provideContext(setup.context))), all)
         assert.deepStrictEqual(canvasTools(yield* listTools(coordinator).pipe(Effect.provideContext(setup.context))), all)
         assert.deepStrictEqual(
           canvasTools(yield* listTools({ ...first.access, role: 'reviewer' }).pipe(Effect.provideContext(setup.context))),
-          ['canvas_get', 'canvas_list', 'canvas_read'],
+          ['canvas_get', 'canvas_list', 'canvas_look', 'canvas_read'],
         )
       }),
     ),
@@ -502,6 +807,58 @@ describe('a project’s canvases', () => {
       }),
     ),
   )
+
+  it.live('are deleted by the person for good, with what was seen and its comments, never by an agent', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, project: opened } = yield* project(setup)
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const [one] = yield* setup.client.ListCanvases({ projectId: opened.id })
+        const canvasId = one?.id ?? assert.fail('No canvas')
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId, version: 1 })
+
+        yield* setup.client.DeleteCanvas({ commandId: commandId(), canvasId })
+        assert.deepStrictEqual(yield* setup.client.ListCanvases({ projectId: opened.id, archived: true }), [])
+        for (const table of ['canvas_versions', 'canvas_seen', 'canvas_copies']) {
+          const rows = yield* setup.sql`SELECT canvas_id FROM ${setup.sql(table)} WHERE canvas_id = ${canvasId}`
+          assert.deepStrictEqual([table, rows.length], [table, 0])
+        }
+        // Deleted already, nothing happens.
+        yield* setup.client.DeleteCanvas({ commandId: commandId(), canvasId })
+      }),
+    ),
+  )
+
+  it.live('are new to the person until opened at their latest, and again once a newer version comes', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, project: opened } = yield* project(setup)
+        const listed = () => Effect.map(setup.client.ListCanvases({ projectId: opened.id }), ([one]) => one ?? assert.fail('No canvas'))
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const v1 = yield* listed()
+        assert.isNull(v1.seen ?? null)
+
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 1 })
+        assert.strictEqual((yield* listed()).seen, 1)
+
+        rmSync(join(first.folder, CANVASES_FOLDER, 'chart', 'chart.svg'))
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const v2 = yield* listed()
+        assert.deepStrictEqual([v2.latest.number, v2.seen], [2, 1])
+
+        // Never back, and never past its latest.
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 9 })
+        assert.strictEqual((yield* listed()).seen, 2)
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 1 })
+        assert.strictEqual((yield* listed()).seen, 2)
+      }),
+    ),
+  )
 })
 
 const atOrigin = Effect.gen(function* () {
@@ -517,6 +874,13 @@ const atOrigin = Effect.gen(function* () {
   yield* git(checkout, 'fetch', 'origin')
   return { checkout, bare }
 })
+
+/** A bare repository with no commits, as one just made on its host, its HEAD on `branch`. */
+const emptyRemote = (branch = 'main') => {
+  const bare = mkdtempSync(join(tmpdir(), 'althar-artifact-empty-'))
+  execFileSync('git', ['init', '-q', '--bare', '-b', branch, bare])
+  return bare
+}
 
 const publishedAt = (setup: Setup, checkout: string) =>
   Effect.gen(function* () {
@@ -836,6 +1200,150 @@ describe('saving a canvas to its repository', () => {
     ),
   )
 
+  it.live('makes the default branch of a repository with no commits yet, signed, leaving out what was never pushed', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // A checkout with a commit of its own whose origin, just made on its host, has none, and which signs every commit.
+        // Its host says which branch it starts on.
+        const checkout = repository()
+        execFileSync('git', ['remote', 'add', 'origin', `${HOST}/meridian/api.git`], { cwd: checkout })
+        const bare = emptyRemote()
+        const key = join(mkdtempSync(join(tmpdir(), 'althar-signing-')), 'key')
+        execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
+        yield* git(checkout, 'config', 'gpg.format', 'ssh')
+        yield* git(checkout, 'config', 'user.signingkey', key)
+        yield* git(checkout, 'config', 'commit.gpgsign', 'true')
+        const github = makeFakeService({ pushUrl: () => bare })
+        github.addRepository(['meridian', 'api'])
+        const setup = yield* connectedWith(github)
+        const { personId } = Context.get(setup.context, Instance)
+        yield* Context.get(setup.context, Connections).connectToken({ product: 'github', token: 't', actorId: personId, webUrl: HOST })
+        const { folder, save, settled, detail, publish } = yield* publishedAt(setup, checkout)
+
+        yield* save('designs/sign-in/')
+        const first = (yield* settled()).summary.saved
+        assert.isNull(first?.problem)
+        assert.include(first, { state: 'saved', version: 1, how: 'main', problem: null })
+        assert.strictEqual(first?.commit, yield* git(bare, 'rev-parse', 'main'))
+        assert.strictEqual(yield* git(bare, 'rev-list', '--count', 'main'), '1')
+        assert.include(yield* git(bare, 'cat-file', 'commit', 'main'), 'gpgsig')
+        assert.strictEqual(yield* git(bare, 'show', '-s', '--format=%s', 'main'), 'Save Sign in v1 from Althar')
+        assert.strictEqual(
+          yield* git(bare, 'ls-tree', '-r', '--name-only', 'main'),
+          'designs/sign-in/css/site.css\ndesigns/sign-in/index.md',
+        )
+
+        draw(folder, 'sign-in', { 'index.md': '# Next version\n' })
+        assert.include(yield* publish, 'Published sign-in v2')
+        yield* until(detail(), ({ summary }) => summary.saved?.state === 'saved' && summary.saved.version === 2)
+        assert.strictEqual(yield* git(bare, 'rev-parse', 'main^'), first?.commit ?? assert.fail('No commit'))
+      }),
+    ),
+  )
+
+  it.live('says a repository with no commits yet takes its first version straight to its default branch, not a pull request', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const working = repository()
+        execFileSync('git', ['remote', 'add', 'origin', `${HOST}/meridian/api.git`], { cwd: working })
+        const bare = emptyRemote()
+        const github = makeFakeService({ pushUrl: () => bare })
+        github.addRepository(['meridian', 'api'])
+        const setup = yield* connectedWith(github)
+        const { personId } = Context.get(setup.context, Instance)
+        yield* Context.get(setup.context, Connections).connectToken({ product: 'github', token: 't', actorId: personId, webUrl: HOST })
+        const { save, settled } = yield* publishedAt(setup, working)
+        yield* save('design/sign-in/', 'pr')
+        const refused = (yield* settled()).summary.saved
+        assert.include(refused, { state: 'failed', pullRequest: null })
+        assert.strictEqual(
+          refused?.problem,
+          `${basename(working)} has no commits yet, so there’s nothing for a pull request to go into. Choose “Straight to its default branch” in Settings to save this first version, then try again.`,
+        )
+        assert.strictEqual(yield* git(bare, 'for-each-ref'), '')
+        assert.lengthOf(github.changes, 0)
+      }),
+    ),
+  )
+
+  it.live('says what git said where a fetch fails for a reason Althar doesn’t know', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Its default branch is gone from a remote that still has others.
+        const { checkout, bare } = yield* atOrigin
+        yield* git(bare, 'branch', '-q', 'other', 'main')
+        yield* git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/other')
+        yield* git(bare, 'branch', '-q', '-D', 'main')
+        const setup = yield* connected
+        const { save, settled } = yield* publishedAt(setup, checkout)
+        yield* save('designs/sign-in/')
+        const refused = (yield* settled()).summary.saved
+        assert.include(refused, { state: 'failed' })
+        assert.strictEqual(
+          refused?.problem,
+          `Couldn’t fetch from ${basename(checkout)}. Git said: “couldn't find remote ref refs/heads/main”.`,
+        )
+      }),
+    ),
+  )
+
+  it.live('makes no first commit where no code host says the branch an empty repository starts on', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Made for trunk. The checkout's local main says nothing of the remote's, nor does an origin/HEAD it kept from an
+        // origin it had before, which used main.
+        const checkout = repository()
+        const bare = emptyRemote('trunk')
+        yield* git(checkout, 'remote', 'add', 'origin', bare)
+        yield* git(checkout, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const setup = yield* connected
+        const { save, settled } = yield* publishedAt(setup, checkout)
+        yield* save('designs/sign-in/')
+        const refused = (yield* settled()).summary.saved
+        assert.include(refused, { state: 'failed' })
+        assert.strictEqual(
+          refused?.problem,
+          `${basename(checkout)} has no commits yet, and git can’t tell which branch it starts on. Push a first commit to it from your checkout, or connect its code host in Settings, then try again.`,
+        )
+        assert.strictEqual(yield* git(bare, 'for-each-ref'), '')
+      }),
+    ),
+  )
+
+  it.live('takes a repository for empty only where nothing is where it pushes to, nor any tag', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const notFound = (checkout: string) =>
+          `Couldn’t fetch from ${basename(checkout)}. Git said: “couldn't find remote ref refs/heads/main”.`
+        const setup = yield* connected
+
+        // It fetches from an empty repository but pushes to one with history on another branch.
+        const split = repository()
+        const fetched = emptyRemote()
+        const pushed = emptyRemote()
+        yield* git(split, 'push', '-q', pushed, 'HEAD:refs/heads/other')
+        yield* git(split, 'remote', 'add', 'origin', fetched)
+        yield* git(split, 'remote', 'set-url', '--push', 'origin', pushed)
+        yield* git(split, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const first = yield* publishedAt(setup, split)
+        yield* first.save('designs/sign-in/')
+        assert.strictEqual((yield* first.settled()).summary.saved?.problem, notFound(split))
+        assert.strictEqual(yield* git(pushed, 'for-each-ref', '--format=%(refname)'), 'refs/heads/other')
+
+        // Its branches are gone, and a tag still keeps a commit.
+        const tagged = repository()
+        const kept = emptyRemote()
+        yield* git(tagged, 'push', '-q', kept, 'HEAD:refs/tags/v1')
+        yield* git(tagged, 'remote', 'add', 'origin', kept)
+        yield* git(tagged, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const second = yield* publishedAt(setup, tagged)
+        yield* second.save('designs/sign-in/')
+        assert.strictEqual((yield* second.settled()).summary.saved?.problem, notFound(tagged))
+        assert.strictEqual(yield* git(kept, 'for-each-ref', '--format=%(refname)'), 'refs/tags/v1')
+      }),
+    ),
+  )
+
   it.live('saves on a branch of its own, and never continues a pull request from it that it didn’t open', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -994,7 +1502,7 @@ describe('saving a canvas to its repository', () => {
 describe('an artifact’s own chat', () => {
   const LEAD = { key: 'implement' as const, agentId: 'codex', model: null, skipped: false }
 
-  it.live('is one per canvas, never on the board or among the asides, briefed as the artifact’s, and what it publishes says so', () =>
+  it.live('is one per canvas, on the board as the artifact’s while open, briefed as the artifact’s, and what it publishes says so', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const setup = yield* connected
@@ -1025,9 +1533,9 @@ describe('an artifact’s own chat', () => {
         const thread = yield* client.GetThread({ threadId: chat.threadId })
         assert.deepStrictEqual(thread.task?.artifact, { canvasId: drawn.id })
 
-        // Never a task on the board, nor an aside's pill.
+        // On the board as the artifact's own chat, which the window shows while it draws or asks, never as an aside's pill.
         const board = yield* client.GetBoard({ projectId: opened.id })
-        assert.isFalse(board.tasks.some((task) => task.taskId === chat.id))
+        assert.deepStrictEqual(board.tasks.find((task) => task.taskId === chat.id)?.artifact, { canvasId: drawn.id })
         assert.isTrue(board.tasks.some((task) => task.taskId === first.task.id))
         assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
 
@@ -1038,11 +1546,14 @@ describe('an artifact’s own chat', () => {
           (rows) => rows.length > 0,
         )
         assert.include(prompt[0]?.prompt ?? '', "You are an artifact's own chat")
-        assert.include(prompt[0]?.prompt ?? '', `.althar/canvases/sign-in/`)
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`
+        // Where its files go, exactly as canvas_publish reads them, and how it looks at them: headless, never a browser of its own.
+        assert.include(prompt[0]?.prompt ?? '', `${join(folder?.path ?? '', CANVASES_FOLDER)}/sign-in/`)
+        assert.include(prompt[0]?.prompt ?? '', 'canvas_look')
+        assert.include(prompt[0]?.prompt ?? '', 'never start a server of your own')
         assert.notInclude(prompt[0]?.prompt ?? '', 'an aside of this project')
 
         // What it publishes on its canvas is the chat's, and the canvas stays its own.
-        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`
         const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: chat.threadId, sessionId: 'session', taskId: chat.id }
         yield* ask(setup, access, 'canvas_get', { name: 'sign-in' })
         writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'sign-in', 'README.md'), '# Sign-in\n\nShorter.\n')
@@ -1050,47 +1561,323 @@ describe('an artifact’s own chat', () => {
         const [after] = yield* client.ListCanvases({ projectId: opened.id })
         assert.strictEqual(after?.latest.by.role, 'chat')
         assert.deepStrictEqual(after?.chat, { taskId: chat.id, threadId: chat.threadId })
+
+        // On another artifact it is not that one's own chat: who published it is still said.
+        draw(first.folder, 'funnel', { 'README.md': '# Funnel\n' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'funnel' })
+        yield* ask(setup, access, 'canvas_get', { name: 'funnel' })
+        writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'funnel', 'README.md'), '# Funnel\n\nTwo steps.\n')
+        assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'funnel' }), 'Published funnel v2 on v1')
+        const both = yield* client.ListCanvases({ projectId: opened.id })
+        const funnel = both.find((one) => one.name === 'funnel')
+        assert.include(funnel?.latest.by, { role: 'lead', taskId: chat.id, taskTitle: 'Sign-in' })
+
+        // Closed, its chat is no longer the canvas's current one, and what it published is still its own.
+        yield* sql`UPDATE tasks SET state = 'done' WHERE id = ${chat.id}`
+        const closed = (yield* client.ListCanvases({ projectId: opened.id })).find((one) => one.name === 'sign-in')
+        assert.isNull(closed?.chat ?? null)
+        assert.strictEqual(closed?.latest.by.role, 'chat')
+
         const [shelf] = yield* sql<{ shelf: string | null }>`SELECT shelf FROM tasks WHERE id = ${chat.id}`
         assert.strictEqual(shelf?.shelf, 'scratch')
       }),
     ),
   )
 
-  it.live('started by the coordinator, is drawing among the artifacts until its first canvas, which is then its own', () =>
+  it.live(
+    'started by the coordinator, is drawing among the artifacts until its first canvas, which is then its own; its thread shows it',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const setup = yield* connected
+          const { client, sql } = setup
+          const { project: opened, coordinator: tools } = yield* project(setup)
+          // The coordinator's session as the store has it, as a call's is: its item is of it, and so of its turn.
+          const sessionId = `sess_${'a1'.repeat(16)}`
+          yield* sql`INSERT INTO provider_sessions ${sql.insert({
+            id: sessionId,
+            projectId: opened.id,
+            threadId: tools.threadId,
+            agentId: 'codex',
+            state: 'active',
+            startedAt: '2026-01-01T00:00:00.000Z',
+          })}`
+          const coordinator: ToolAccess = { ...tools, sessionId }
+          const said = yield* ask(setup, coordinator, 'start_artifact', {
+            title: 'Spring mood board',
+            request: 'A mood board for the spring classes. [lead:wait]',
+            lead: { agent: 'codex' },
+          })
+          assert.include(said, 'Started the artifact Spring mood board')
+          assert.include(
+            yield* ask(setup, coordinator, 'start_artifact', { title: 'Spring mood board', request: 'Again', lead: { agent: 'codex' } }),
+            'already',
+          )
+          const drawing = yield* client.ListArtifactsDrawing({ projectId: opened.id })
+          assert.deepStrictEqual(
+            drawing.map((one) => one.title),
+            ['Spring mood board'],
+          )
+          // At work while its lead's turn waits.
+          assert.isTrue(
+            (yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === true))[0]?.working,
+          )
+          const [one] = drawing
+          if (one === undefined) return
+          // Its chat is on the board while it is open, said to be an artifact's, with no canvas yet.
+          const board = yield* client.GetBoard({ projectId: opened.id })
+          assert.deepStrictEqual(board.tasks.find((task) => task.taskId === one.taskId)?.artifact, { canvasId: null })
+
+          // The coordinator's thread shows it, once, by its chat: what it shows is read from there.
+          const shown = (yield* client.GetCoordinator({ projectId: opened.id })).items.filter((item) => item.kind === 'artifact')
+          assert.deepStrictEqual(
+            shown.map((item) => item.content),
+            [{ taskId: one.taskId, threadId: one.threadId, projectId: opened.id, title: 'Spring mood board', version: null }],
+          )
+          // Of the agent that started it, so it stands in that agent's turn, under what it says.
+          assert.deepStrictEqual(
+            shown.map((item) => item.agentId),
+            ['codex'],
+          )
+
+          // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
+          const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
+          // Stopped before publishing, it is still listed, and no longer at work.
+          yield* client.StopTask({ commandId: commandId(), taskId: one.taskId })
+          const stopped = yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === false)
+          assert.strictEqual(stopped[0]?.working, false)
+          draw(folder?.path ?? '', 'spring', { 'README.md': '# Spring\n' })
+          const access: ToolAccess = {
+            role: 'lead',
+            projectId: opened.id,
+            threadId: one.threadId,
+            sessionId: 'session',
+            taskId: one.taskId,
+          }
+          yield* ask(setup, access, 'canvas_publish', { name: 'spring' })
+          assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
+          const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
+          assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
+          assert.strictEqual(spring?.latest.by.role, 'chat')
+          const after = yield* client.GetBoard({ projectId: opened.id })
+          assert.deepStrictEqual(after.tasks.find((task) => task.taskId === one.taskId)?.artifact, { canvasId: spring?.id ?? '' })
+          // Its first version is the started item's to show: nothing new arrives in the coordinator's thread for it.
+          const items = () =>
+            Effect.map(client.GetCoordinator({ projectId: opened.id }), (thread) => thread.items.filter((item) => item.kind === 'artifact'))
+          assert.lengthOf(yield* items(), 1)
+
+          // A later version arrives there as an item of its own, saying which.
+          writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'spring', 'README.md'), '# Spring\n\nBlossom and clay.\n')
+          assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'spring' }), 'Published spring v2 on v1')
+          const arrived = yield* items()
+          assert.deepStrictEqual(
+            arrived.map((item) => (item.kind === 'artifact' ? item.content.version : undefined)),
+            [null, 2],
+          )
+
+          // Deleted, its chat is abandoned with it: nothing is left drawing it, and it leaves the board.
+          yield* client.DeleteCanvas({ commandId: commandId(), canvasId: spring?.id ?? '' })
+          assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
+          const [abandoned] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${one.taskId}`
+          assert.strictEqual(abandoned?.state, 'abandoned')
+          const closed = yield* client.GetBoard({ projectId: opened.id })
+          assert.isFalse(closed.tasks.some((task) => task.taskId === one.taskId))
+        }),
+      ),
+  )
+
+  it.live('looks at a board of its canvas at the board’s size, headless, from files served for that one picture', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const shots: Array<{ shot: Shot; page: string; tokens: number; style: string; folder: string }> = []
+        // Althar's own screenshot window, as the desktop app gives it: here it reads what it is pointed at, as a browser would.
+        const screenshot = (shot: Shot) =>
+          Effect.promise(async () => {
+            const page = await (await fetch(shot.url)).text()
+            const tokens = (await fetch(new URL('.althar/tokens.css', shot.url))).status
+            const style = await (await fetch(new URL('style.css', shot.url))).text()
+            const folder = await (await fetch(new URL('more', shot.url))).text()
+            shots.push({ shot, page, tokens, style, folder })
+            return { png: 'iVBORw0KGgo=', width: shot.width, height: shot.height, title: '' }
+          })
+        const setup = yield* connectedWith(undefined, undefined, { screenshot, canvasTokens: ':root { --tone: 1; }' })
+        const { first } = yield* project(setup)
+        draw(first.folder, 'checkout', {
+          'canvas.json': JSON.stringify({
+            pages: [
+              {
+                name: 'Checkout',
+                boards: [
+                  { name: 'Desktop', file: 'desktop.html', width: 1440, height: 900 },
+                  { name: 'Phone', file: 'phone.html', width: 390, height: 844 },
+                ],
+              },
+            ],
+          }),
+          'desktop.html': '<link rel="stylesheet" href="style.css"><h1>Desktop</h1>',
+          'phone.html': '<link rel="stylesheet" href=".althar/tokens.css"><h1>Phone</h1>',
+          'style.css': 'h1 { color: red }',
+          'more/index.html': '<h1>More</h1>',
+        })
+
+        // Unpublished, the copy as it stands: the board asked for, at its own size.
+        const seen = yield* callToolWhole(first.access, 'canvas_look', { name: 'checkout', board: 'Phone' }).pipe(
+          Effect.provideContext(setup.context),
+        )
+        assert.strictEqual(shots.length, 1)
+        assert.strictEqual(shots[0]?.shot.width, 390)
+        assert.strictEqual(shots[0]?.shot.height, 844)
+        // Drawn as a canvas, under the canvas view's guard, and fitted to a picture's size.
+        assert.isTrue(shots[0]?.shot.canvas)
+        assert.deepStrictEqual(shots[0]?.shot.fit, { width: 3840, height: 8000 })
+        assert.match(shots[0]?.shot.url ?? '', /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/phone\.html$/)
+        assert.include(shots[0]?.page ?? '', '<h1>Phone</h1>')
+        assert.strictEqual(shots[0]?.tokens, 200)
+        assert.strictEqual(shots[0]?.style, 'h1 { color: red }')
+        // A folder without its slash is its index, as the canvas view serves it.
+        assert.strictEqual(shots[0]?.folder, '<h1>More</h1>')
+        assert.include(JSON.stringify(seen), 'the board Phone on Checkout')
+        assert.include(JSON.stringify(seen), 'image/png')
+        // Served for that one picture: nothing answers there after.
+        const gone = yield* Effect.promise(() =>
+          fetch(shots[0]?.shot.url ?? '').then(
+            () => 'answered',
+            () => 'closed',
+          ),
+        )
+        assert.strictEqual(gone, 'closed')
+
+        // The first board where it names none; a board it hasn't is refused with the ones it has.
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout' })
+        assert.strictEqual(shots[1]?.shot.width, 1440)
+        assert.include(shots[1]?.page ?? '', '<h1>Desktop</h1>')
+        assert.include(yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Tablet' }), 'Phone (390×844)')
+
+        // Published, a version is drawn from the store, whatever the copy holds since.
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'checkout' })
+        writeFileSync(join(first.folder, CANVASES_FOLDER, 'checkout', 'phone.html'), '<h1>Phone, later</h1>')
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Phone', version: 1 })
+        assert.include(shots[2]?.page ?? '', '<h1>Phone</h1>')
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Phone' })
+        assert.include(shots[3]?.page ?? '', 'Phone, later')
+      }),
+    ),
+  )
+
+  it.live('says what it can’t draw, and why, and draws a page or picture at the size asked, scaled where too large', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let failing = false
+        const shots: Array<Shot> = []
+        // The screenshot window, fitting as it does (apps/desktop, screenshots.ts), or failing where told to.
+        const screenshot = (shot: Shot) =>
+          failing
+            ? Effect.fail('the page took longer than 30 seconds to draw')
+            : Effect.sync(() => {
+                shots.push(shot)
+                const scale = Math.min(1, (shot.fit?.width ?? shot.width) / shot.width, (shot.fit?.height ?? shot.height) / shot.height)
+                return { png: 'iVBORw0KGgo=', width: Math.floor(shot.width * scale), height: Math.floor(shot.height * scale), title: '' }
+              })
+        const setup = yield* connectedWith(undefined, undefined, { screenshot })
+        const { first } = yield* project(setup)
+        const look = (args: Record<string, unknown>) => ask(setup, first.access, 'canvas_look', args)
+        draw(first.folder, 'site', {
+          'index.html': '<h1>Site</h1>',
+          'wall.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+          'notes.md': '# Notes',
+        })
+
+        // A page or picture of the canvas, at the size asked, the whole page where asked.
+        assert.include(
+          yield* look({ name: 'site', file: './wall.svg', width: 800, height: 600, full_page: true }),
+          'wall.svg, drawn headless at 800×600, the whole page: 800×600 pixels, at 1×.',
+        )
+        assert.deepInclude(shots.at(-1), { width: 800, height: 600, fullPage: true, canvas: true })
+        // The entry by default, or the one given; one larger than a picture should be is laid out whole and scaled.
+        assert.include(
+          yield* look({ name: 'site', entry: 'index.html', width: 6000, height: 900 }),
+          'scaled down to fit (at most 3840×8000)',
+        )
+        assert.deepInclude(shots.at(-1), { width: 6000, height: 900 })
+        // What it doesn't draw, and what it can't read, said whole.
+        assert.include(yield* look({ name: 'site', entry: 'notes.md' }), "which Althar's window draws itself; read its words instead")
+        assert.include(yield* look({ name: 'site', file: 'gone.html' }), 'gone.html isn’t in the canvas.')
+        assert.include(yield* look({ name: 'site', width: 20 }), 'width should be whole pixels, from 120 to 10000')
+        assert.include(yield* look({ name: 'site', from: 'other' }), 'from names a copy of site')
+        assert.include(yield* look({ name: 'nothing' }), `${CANVASES_FOLDER}/nothing/ in your folder`)
+        assert.notInclude(yield* look({ name: 'nothing' }), 'Give version')
+        assert.include(yield* look({ name: 'nothing', version: 1 }), 'No canvas is called nothing in this project.')
+        // Published: a version it hasn't is said, and a copy gone can still be drawn from a version.
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'site', entry: 'index.html' })
+        assert.include(yield* look({ name: 'site', version: 4 }), 'site has no v4: its latest is v1.')
+        rmSync(join(first.folder, CANVASES_FOLDER, 'site'), { recursive: true })
+        assert.include(yield* look({ name: 'site' }), 'Give version to draw one published, or canvas_get it.')
+        assert.include(yield* look({ name: 'site', version: 1 }), 'v1 of site, index.html, drawn headless at 1280×800')
+        // Where the window can't draw it, why.
+        failing = true
+        assert.include(yield* look({ name: 'site', version: 1 }), 'Althar couldn’t draw it: the page took longer than 30 seconds to draw')
+      }),
+    ),
+  )
+
+  it.live('says where no window can draw a canvas, as on a home without the desktop app', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const setup = yield* connected
-        const { client, sql } = setup
-        const { project: opened, coordinator } = yield* project(setup)
-        const said = yield* ask(setup, coordinator, 'start_artifact', {
-          title: 'Spring mood board',
-          request: 'A mood board for the spring classes. [lead:wait]',
+        const { first } = yield* project(setup)
+        draw(first.folder, 'site', { 'index.html': '<h1>Site</h1>' })
+        assert.include(yield* ask(setup, first.access, 'canvas_look', { name: 'site' }), 'only the desktop app draws pages')
+      }),
+    ),
+  )
+
+  it.live('in a project of several repositories, is told the folder that holds their copies, where its first publish finds its files', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { client, grant, sql } = setup
+        // A folder holding two repositories, as the person's althar and althar-mobile.
+        const folder = mkdtempSync(join(tmpdir(), 'althar-several-'))
+        for (const name of ['app', 'mobile']) {
+          const path = join(folder, name)
+          mkdirSync(path)
+          execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path })
+          writeFileSync(join(path, 'README.md'), `# ${name}\n`)
+          execFileSync('git', ['add', '.'], { cwd: path })
+          execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'Start'], { cwd: path })
+        }
+        const opened = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })
+        const coordinator = yield* client.GetCoordinator({ projectId: opened.id })
+        const own: ToolAccess = {
+          role: 'coordinator',
+          projectId: opened.id,
+          threadId: coordinator.threadId,
+          sessionId: 'session',
+          taskId: null,
+        }
+        yield* ask(setup, own, 'start_artifact', {
+          title: 'Store screenshots',
+          request: 'Store screenshots. [lead:wait]',
           lead: { agent: 'codex' },
         })
-        assert.include(said, 'Started the artifact Spring mood board')
-        assert.include(
-          yield* ask(setup, coordinator, 'start_artifact', { title: 'Spring mood board', request: 'Again', lead: { agent: 'codex' } }),
-          'already',
+        const [one] = yield* client.ListArtifactsDrawing({ projectId: opened.id })
+        if (one === undefined) return assert.fail('no artifact is drawing')
+        const prompt = yield* until(
+          sql<{ prompt: string }>`SELECT prompt FROM turn_deliveries WHERE thread_id = ${one.threadId}`,
+          (rows) => rows.length > 0,
         )
-        const drawing = yield* client.ListArtifactsDrawing({ projectId: opened.id })
-        assert.deepStrictEqual(
-          drawing.map((one) => one.title),
-          ['Spring mood board'],
-        )
-        const [one] = drawing
-        if (one === undefined) return
-        const board = yield* client.GetBoard({ projectId: opened.id })
-        assert.isFalse(board.tasks.some((task) => task.taskId === one.taskId))
-
-        // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
-        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
-        draw(folder?.path ?? '', 'spring', { 'README.md': '# Spring\n' })
+        const worktrees = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId} ORDER BY rowid`
+        assert.lengthOf(worktrees, 2)
+        const holding = dirname(worktrees[0]?.path ?? '')
+        const brief = prompt[0]?.prompt ?? ''
+        // Its folder is the one holding the copies, each named, and its canvases go there, not in a copy inside it.
+        assert.include(brief, `Your folder is ${holding}, which holds copies of the project's repositories side by side`)
+        for (const worktree of worktrees) assert.include(brief, worktree.path)
+        assert.include(brief, `${join(holding, CANVASES_FOLDER)}/<name>/, that folder exactly, never in a repository's copy inside it`)
+        // Written there, its first publish finds them.
+        draw(holding, 'store-shots', { 'index.html': '<h1>Store</h1>' })
         const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: one.threadId, sessionId: 'session', taskId: one.taskId }
-        yield* ask(setup, access, 'canvas_publish', { name: 'spring' })
-        assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
-        const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
-        assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
-        assert.strictEqual(spring?.latest.by.role, 'chat')
+        assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'store-shots' }), 'Published store-shots v1')
       }),
     ),
   )

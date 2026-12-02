@@ -25,6 +25,28 @@ export const stillDraft = (taskId: string) =>
   })
 
 /**
+ * The drafts a coordinator made in a turn, as the store keeps them, for what follows its end after a restart: the tasks
+ * asked for in the words that turn read (`task_request_inputs`), made while it ran. Only a coordinator's turn: a lead's
+ * drafts record its own turn's words too, and are no news to it. A turn that read no words drafts none here, though every
+ * turn of a coordinator's reads some: the person's, Althar's news, or its brief. Read only for a turn given again after a
+ * restart: from the turn and its words by their keys, and `task_request_inputs`, a row for each word a task was asked in,
+ * whole, too few for an index of its own to pay for a migration.
+ */
+export const draftedIn = (turnId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    return yield* sql<{ taskId: string; slug: string }>`
+      SELECT k.id AS task_id, k.slug FROM turn_deliveries d
+      JOIN threads t ON t.id = d.thread_id AND t.kind = 'coordinator'
+      JOIN turn_delivery_inputs di ON di.delivery_id = d.id
+      JOIN task_request_inputs r ON r.user_input_id = di.user_input_id
+      JOIN tasks k ON k.id = r.task_id AND k.created_at >= d.requested_at AND k.created_at <= coalesce(d.ended_at, '9999')
+      WHERE d.id = ${turnId}
+      GROUP BY k.id
+      ORDER BY k.created_at, k.rowid`
+  })
+
+/**
  * Whether a plan was ever made for the task, whatever became of it since: a task discarded with its plan has one, and one
  * discarded before its plan came has none, though neither is a draft any more.
  */

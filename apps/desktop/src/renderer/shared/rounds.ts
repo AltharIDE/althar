@@ -1,5 +1,5 @@
 import type { CheckLogShown, ThreadItem, TurnTime } from '@althar/contracts'
-import { ToolKind, ToolState } from '@althar/ui'
+import { ToolKind, ToolState } from '@althar/ui/foundations'
 
 import { type Handed, handedBy, type OutputSoFar } from './handed'
 import {
@@ -75,7 +75,8 @@ export interface Work {
 export type Shown = Extract<Part, { kind: 'pictures' }>
 
 /** A canvas the lead drew or opened in the round (ADR-104): a line under its work, that opens it. */
-export type Drawn = Extract<Part, { kind: 'canvas' }>
+/** A canvas it drew or opened, or an artifact it started (ADR-104): open under its work. */
+export type Drawn = Extract<Part, { kind: 'canvas' | 'artifact' }>
 
 export interface Round {
   readonly kind: 'round'
@@ -129,7 +130,7 @@ export type RoundBlock =
   /** Its folder went, or came back: a line across the thread, a change of scene (ADR-056). */
   | { readonly kind: 'folder'; readonly id: string; readonly text: string }
   /** A step of the work: a change started, a stamped row of its own (a task is a conversation plus parts). */
-  | { readonly kind: 'work_step'; readonly id: string; readonly step: NonNullable<NoticeContent['step']> }
+  | { readonly kind: 'work_step'; readonly id: string; readonly step: KnownStep }
   /**
    * A reviewer's verdict and findings, in its own voice, on the model its review ran; with the lead's round settling them,
    * where a later round of the lead's handed the work over since.
@@ -146,6 +147,10 @@ export type RoundBlock =
   | { readonly kind: 'published'; readonly id: string; readonly at: string; readonly result: StepResult }
 
 type NoticeContent = Extract<ThreadItem, { kind: 'notice' }>['content']
+type NoticeStep = NonNullable<NoticeContent['step']>
+/** A step of the work of a kind this window knows: one a newer home says that it doesn't is drawn as Althar's own line. */
+type KnownStep = NoticeStep & { readonly kind: Exclude<NoticeStep['kind'], 'unknown'> }
+const knownStep = (step: NoticeStep | undefined): step is KnownStep => step !== undefined && step.kind !== 'unknown'
 
 /** Althar's housekeeping, by its role; before roles, by what it said. */
 const ASIDES = [
@@ -228,6 +233,8 @@ export interface RoundSource {
   readonly turnStarted?: string | null
   readonly openedAt?: string | null
   readonly reading?: boolean
+  /** The person just sent again what wasn't sent (`ThreadSource`). */
+  readonly resending?: boolean
   readonly readingLocally?: boolean
   readonly turnEnded?: string | null
   /** Where each turn's time went, by its id (`turnsById`). */
@@ -279,6 +286,7 @@ export const roundsOf = (
         // What opens the thread is answered in its first stretch, when that is all there is yet.
         ...(last && index === 0 && source.openedAt !== undefined ? { openedAt: source.openedAt } : {}),
         ...(last && source.reading !== undefined ? { reading: source.reading } : {}),
+        ...(source.resending === undefined ? {} : { resending: source.resending }),
         ...(last && source.readingLocally !== undefined ? { readingLocally: source.readingLocally } : {}),
         ...(last && source.turnEnded !== undefined ? { turnEnded: source.turnEnded } : {}),
         ...(last && index > 0 ? { earlierAt } : {}),
@@ -389,7 +397,7 @@ export const roundsOf = (
       case 'divider': {
         const content = noticeOf(block)
         // A step of the work is a row of its own, between rounds.
-        if (content.step !== undefined) {
+        if (knownStep(content.step)) {
           close()
           out.push({ kind: 'work_step', id: block.id, step: content.step })
           return
@@ -492,9 +500,9 @@ const roundOf = (
   // Pictures it showed the person stand open in the round, not in its work.
   const pictures = open.steps.flatMap((step) => (step.kind === 'pictures' ? [step] : []))
   // The canvases it drew stand open too, under its work.
-  const drawn = open.steps.flatMap((step) => (step.kind === 'canvas' ? [step] : []))
+  const drawn = open.steps.flatMap((step) => (step.kind === 'canvas' || step.kind === 'artifact' ? [step] : []))
   const steps: ReadonlyArray<WorkStep> = open.steps.flatMap((step) =>
-    step === failed || step.kind === 'pictures' || step.kind === 'canvas'
+    step === failed || step.kind === 'pictures' || step.kind === 'canvas' || step.kind === 'artifact'
       ? []
       : step.kind === 'notice'
         ? [{ kind: 'aside' as const, id: step.id, text: step.text }]

@@ -24,18 +24,23 @@ export interface ArtifactHeadText {
   others: string
   /** One its chat is still drawing the first version of. */
   drawing: string
+  /** One whose chat stopped before publishing a first version. */
+  undrawn: string
 }
 
 export const artifactHeadText: ArtifactHeadText = {
   back: 'Artifacts',
   others: 'The project’s artifacts',
   drawing: 'Drawing',
+  undrawn: 'Not drawn yet',
 }
 
 export interface ArtifactHeadArtifact {
   readonly id: string
   readonly title: string
   readonly drawing?: boolean
+  /** With drawing: its chat isn't at it. */
+  readonly stalled?: boolean
 }
 
 export interface ArtifactHeadProps {
@@ -76,7 +81,11 @@ export function ArtifactHead({ current, title, by, artifacts, onPick, onBack, kb
       >
         <MenuRadioGroup label={t.others} value={current} onChange={onPick}>
           {artifacts.map((one) => (
-            <MenuRadioItem key={one.id} value={one.id} {...(one.drawing === true ? { description: t.drawing } : {})}>
+            <MenuRadioItem
+              key={one.id}
+              value={one.id}
+              {...(one.drawing === true ? { description: one.stalled === true ? t.undrawn : t.drawing } : {})}
+            >
               {one.title}
             </MenuRadioItem>
           ))}

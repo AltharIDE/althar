@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus, BoardTask, PlanStep, TaskEnd as End } from '@althar/contracts'
-import { IconButton, Menu, MenuItem, TeamDialog } from '@althar/ui'
+import { TeamDialog } from '@althar/ui/coordinator'
+import { IconButton, Menu, MenuItem, MenuSeparator } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
@@ -34,6 +35,8 @@ export const text = {
   start: 'Start',
   hold: 'Hold',
   change: 'Change the team…',
+  /** Gives up a row's task, asked first: last in its menu, grey until pointed at, as in a task's own ⋯. */
+  abandon: 'Abandon',
   /** The team in a line, at the head of a row's menu: Opus 5.5 · High, GPT-6.1 Sol reviews. */
   team: (lead: string, review: string | null) => (review === null ? lead : `${lead}, ${review}`),
   reviews: (name: string) => `${name} reviews`,
@@ -148,18 +151,21 @@ const useTeamLine = (plan: Plan) => {
   )
 }
 
-/** A row's menu, up next: who's on it, then Start where it starts now, Hold where it can be held, and Change the team…. */
+/** A row's menu, up next: who's on it, then Start where it starts now, Hold where it can be held, Change the team…, and Abandon. */
 export function TeamMenu({
   task,
   onStart,
   onHold,
   onChange,
+  onAbandon,
 }: {
   projectId: string
   task: Teamed
   onStart?: () => void
   onHold?: () => void
   onChange: () => void
+  /** Abandons it: the consumer asks first, since it settles the task. */
+  onAbandon?: () => void
 }) {
   const line = useTeamLine(task.plan!)
   return (
@@ -183,6 +189,12 @@ export function TeamMenu({
       <MenuItem icon="agents" onSelect={onChange}>
         {text.change}
       </MenuItem>
+      {onAbandon !== undefined && <MenuSeparator />}
+      {onAbandon !== undefined && (
+        <MenuItem icon="close" tone="danger" quiet onSelect={onAbandon}>
+          {text.abandon}
+        </MenuItem>
+      )}
     </Menu>
   )
 }
@@ -233,7 +245,7 @@ export function ChangeTeam({
     // Its countdown stops while its team is changed, and a small change's wait for a free agent or its checkout with it: held, it
     // starts when the person says. Where the hold finds it begun already, its team changes as a running task's does.
     if (first !== null && firstPlan !== null && holdsFor(first) && holding.current === null) {
-      holding.current = client.holdPlan(firstPlan.id).then((held) => {
+      holding.current = client.holdPlan({ planId: firstPlan.id }).then((held) => {
         lost.current = held === false
         setHold(held === false ? 'lost' : 'held')
       })
@@ -293,12 +305,12 @@ export function ChangeTeam({
         // A live session may have moved since this dialog opened. Only the steps the person touched are a new choice.
         const changed = steps.filter((step) => edits[step.key] !== undefined)
         if (changed.length > 0) {
-          await client.changeTeam(now.taskId, changed)
+          await client.changeTeam({ taskId: now.taskId, steps: changed })
           onSaved?.(changed)
         }
       } else {
-        await client.changePlan(plan.id, steps, ending)
-        if (andStart) await client.startPlan(plan.id)
+        await client.changePlan({ planId: plan.id, steps, end: ending })
+        if (andStart) await client.startPlan({ planId: plan.id })
       }
       void cache.invalidateQueries({ queryKey: keys.board(projectId) })
       onClose()

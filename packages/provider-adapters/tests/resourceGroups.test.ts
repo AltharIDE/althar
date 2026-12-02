@@ -155,6 +155,54 @@ describe('work-conserving resource groups', () => {
     assert.strictEqual(fs.writes.length, 0)
   })
 
+  it('reuses a healthy parent after a worker allocation fails and retries removal while the kernel reaps the worker', async () => {
+    const fs = filesystem()
+    const { write, remove } = fs.files
+    let refuseWeight = true
+    let removalAttempts = 0
+    fs.files.write = async (path, value) => {
+      if (path.endsWith('/retry/cpu.weight') && refuseWeight) {
+        refuseWeight = false
+        throw new Error('worker weight denied')
+      }
+      if (path.endsWith('/retry/cgroup.kill')) throw new Error('no children to kill')
+      await write(path, value)
+    }
+    fs.files.remove = async (path) => {
+      if (path.endsWith('/retry') && removalAttempts++ === 0) throw new Error('kernel still reaping')
+      await remove(path)
+    }
+    const groups = linuxGroups({ parent: '/delegated', files: fs.files })
+    const other = await groups.acquire('other')
+    assert.isDefined(other)
+    assert.isUndefined(await groups.acquire('retry'))
+    assert.deepStrictEqual([...fs.dirs].sort(), ['/delegated', dirname(other!.path), other!.path])
+
+    const worker = await groups.acquire('retry')
+    assert.strictEqual(dirname(worker!.path), dirname(other!.path))
+    await worker!.release()
+    assert.strictEqual(removalAttempts, 3)
+    assert.isFalse(fs.dirs.has(worker!.path))
+    assert.isTrue(fs.dirs.has(other!.path))
+    await other!.release()
+    assert.deepStrictEqual([...fs.dirs], ['/delegated'])
+  })
+
+  it('remembers that this process has no cgroup v2 delegation', async () => {
+    const fs = filesystem({ member: '2:cpu:/session' })
+    let reads = 0
+    const read = fs.files.read
+    fs.files.read = async (path) => {
+      reads++
+      return read(path)
+    }
+    const groups = linuxGroups({ mount: '/sys/fs/cgroup', membership: '/membership', files: fs.files })
+    assert.isUndefined(await groups.acquire('first'))
+    assert.isUndefined(await groups.acquire('second'))
+    assert.strictEqual(reads, 1)
+    assert.deepStrictEqual(fs.writes, [])
+  })
+
   it('uses a stable identity across native commands without sharing unrelated workers or anonymous launches', () => {
     assert.strictEqual(workerOwner({ ALTHAR_WORKER: 'a' }), workerOwner({ ALTHAR_WORKER: 'a' }))
     assert.notStrictEqual(workerOwner({ ALTHAR_WORKER: 'a' }), workerOwner({ ALTHAR_WORKER: 'b' }))

@@ -5,6 +5,7 @@ import { ApiError, type AlwaysScope, type BoardTask } from '@althar/contracts'
 import { messageOf, type OnePress, type StuckAnswer } from '../../data/client'
 import { useMerge, useMerging } from '../../data/merges'
 import { useServices } from '../../data/services'
+import { unmovedWhy } from '../../shared/calls'
 import { headsOf } from '../../shared/mergeHere'
 import { planIt } from '../../shared/planIt'
 
@@ -58,6 +59,8 @@ export interface WorkActions {
   readonly resolveNow: (taskId: string) => Promise<boolean>
   /** Settles a finished task that isn't a change as Done; whether it went through. */
   readonly markDone: (taskId: string) => Promise<boolean>
+  /** Abandons a task, asked first by the caller: a plan up next that hasn't begun, from its row's menu; whether it went through. */
+  readonly abandon: (taskId: string) => Promise<boolean>
   /** Takes a finished task that isn't a change out of Needs you, kept for later; whether it went through. */
   readonly keep: (taskId: string) => Promise<boolean>
   /** Merges a ready task's pull request at the head the person saw; whether it went through. */
@@ -79,6 +82,7 @@ export interface WorkActions {
   /** Answers a call; with `always`, kept in the project's rules by that scope. Whether it went through. */
   readonly answer: (attentionId: string, decision: 'allow' | 'reject', reason?: string, always?: AlwaysScope) => Promise<boolean>
   readonly answerStuck: (attentionId: string, answer: StuckAnswer) => Promise<void>
+  readonly fixWithCoordinator: (attentionId: string) => Promise<boolean>
   /** Says what went wrong reading what the actions act on. */
   readonly fail: (failure: unknown) => void
   readonly dismissError: () => void
@@ -93,9 +97,10 @@ const READ_NOTHING = () => Promise.resolve(undefined)
 /** Where Done and Keep for later move a card: settled, or kept for later, as the runtime's card then says. */
 type Settling = Extract<BoardTask['phase'], 'settled' | 'kept'>
 
-/** What the window says where the runtime answered Done or Keep for later but the task didn't move. */
-export const workText = {
-  stillOpen: 'Something of it opened meanwhile, so it stays as it was.',
+/** Where a press moved a card, and, abandoned, that it was: Settled says so, not Done. */
+interface Moved {
+  readonly to: Settling
+  readonly state?: 'abandoned'
 }
 
 /**
@@ -109,13 +114,18 @@ export const useWorkActions = (
 ): WorkActions => {
   const { client } = useServices()
   // The cards moved by Done or Keep for later, by task, until a read of each says so.
-  const [moved, setMoved] = useState<ReadonlyMap<string, Settling>>(new Map())
+  const [moved, setMoved] = useState<ReadonlyMap<string, Moved>>(new Map())
   const agreed =
-    tasks === null ? [] : [...moved].filter(([taskId, to]) => (tasks.find((task) => task.taskId === taskId)?.phase ?? to) === to)
+    tasks === null ? [] : [...moved].filter(([taskId, { to }]) => (tasks.find((task) => task.taskId === taskId)?.phase ?? to) === to)
   if (agreed.length > 0) setMoved((now) => new Map([...now].filter(([taskId]) => !agreed.some(([one]) => one === taskId))))
   const over = useCallback(
     <T extends BoardTask>(shown: ReadonlyArray<T>): ReadonlyArray<T> =>
-      moved.size === 0 ? shown : shown.map((task) => (moved.has(task.taskId) ? { ...task, phase: moved.get(task.taskId)! } : task)),
+      moved.size === 0
+        ? shown
+        : shown.map((task) => {
+            const one = moved.get(task.taskId)
+            return one === undefined ? task : { ...task, phase: one.to, ...(one.state === undefined ? {} : { state: one.state }) }
+          }),
     [moved],
   )
   // The tasks read again from after a press's answer: what failed to read is the feed's to catch up on.
@@ -168,7 +178,7 @@ export const useWorkActions = (
       taskId: string,
       act: () => Promise<unknown>,
       action: 'push' | 'merge' | 'ship' | 'other' = 'other',
-      to?: Settling,
+      to?: Moved,
     ) => {
       const set = (on: boolean) =>
         mark((now) => {
@@ -194,7 +204,8 @@ export const useWorkActions = (
         if (to !== undefined) {
           // Read afresh after the answer, as an aside's Clear is: one the runtime answered without moving comes back, saying so.
           const now = after?.find((task) => task.taskId === taskId)
-          if (now !== undefined && now.phase !== to) throw new ApiError({ reason: 'Unchanged', message: workText.stillOpen })
+          if (now !== undefined && now.phase !== to.to)
+            throw new ApiError({ reason: 'Unchanged', message: unmovedWhy({ phase: now.phase, pullOpen: now.change?.state === 'open' }) })
         }
         return true
       } catch (failure) {
@@ -209,9 +220,10 @@ export const useWorkActions = (
     [fail, readAfter],
   )
 
-  /** Done or Keep for later: the card moved from the press, until a read says so. */
+  /** Done, Keep for later or Abandon: the card moved from the press, until a read says so. */
   const settle = useCallback(
-    (taskId: string, to: Settling, act: () => Promise<unknown>) => busy(setSettling, taskId, act, 'other', to),
+    (taskId: string, to: Settling, act: () => Promise<unknown>, state?: Moved['state']) =>
+      busy(setSettling, taskId, act, 'other', state === undefined ? { to } : { to, state }),
     [busy],
   )
 
@@ -228,58 +240,74 @@ export const useWorkActions = (
     answeringAfterMerge,
     settling,
     resolving,
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
     resolveNow: useCallback(
       async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setResolving, taskId, () => client.resolveConflictsNow(taskId)), { taskId, action: 'resolve' }),
-      [busy, client, pressed, inNeeds],
-    ),
-    markDone: useCallback(
-      async (taskId) => {
-        const from = inNeeds(taskId)
-        return pressed(from, await settle(taskId, 'settled', () => client.markTaskDone(taskId)), { taskId, action: 'done' })
-      },
-      [settle, client, pressed, inNeeds],
-    ),
-    keep: useCallback(
-      async (taskId) => {
-        const from = inNeeds(taskId)
-        return pressed(from, await settle(taskId, 'kept', () => client.keepTaskForLater(taskId)), { taskId, action: 'keep' })
-      },
-      [settle, client, pressed, inNeeds],
-    ),
-    mergeHere: useCallback(
-      (task) => busy(setMerging, task.taskId, () => client.mergeHere(task.taskId, headsOf(task.here))),
-      [busy, client],
-    ),
-    push: useCallback(
-      async (taskId, head, url) =>
-        pressed(inNeeds(taskId), await busy(setPushing, taskId, () => client.push(taskId, head, url), 'push'), { taskId, action: 'push' }),
-      [busy, client, pressed, inNeeds],
-    ),
-    // Ship is the push the person's tweaks wait for: kept as one, as Push is.
-    ship: useCallback(
-      async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setShipping, taskId, () => client.ship(taskId), 'ship'), { taskId, action: 'push' }),
-      [busy, client, pressed, inNeeds],
-    ),
-    // What a review after a merge found: the person's Fix it or Leave it, each the one decision it waited on.
-    fixAfterMerge: useCallback(
-      async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, () => client.fixAfterMerge(taskId)), {
+        pressed(inNeeds(taskId), await busy(setResolving, taskId, () => client.resolveConflictsNow({ taskId })), {
           taskId,
           action: 'resolve',
         }),
       [busy, client, pressed, inNeeds],
     ),
+    markDone: useCallback(
+      async (taskId) => {
+        const from = inNeeds(taskId)
+        return pressed(from, await settle(taskId, 'settled', () => client.markTaskDone({ taskId })), { taskId, action: 'done' })
+      },
+      [settle, client, pressed, inNeeds],
+    ),
+    // Asked first by the caller, it moves at once; not a card of Needs you, so not a press kept as one.
+    abandon: useCallback((taskId) => settle(taskId, 'settled', () => client.abandonTask({ taskId }), 'abandoned'), [settle, client]),
+    keep: useCallback(
+      async (taskId) => {
+        const from = inNeeds(taskId)
+        return pressed(from, await settle(taskId, 'kept', () => client.keepTaskForLater({ taskId })), { taskId, action: 'keep' })
+      },
+      [settle, client, pressed, inNeeds],
+    ),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
+    mergeHere: useCallback(
+      (task) => busy(setMerging, task.taskId, () => client.mergeHere({ taskId: task.taskId, heads: headsOf(task.here) })),
+      [busy, client],
+    ),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
+    push: useCallback(
+      async (taskId, head, url) =>
+        pressed(
+          inNeeds(taskId),
+          await busy(setPushing, taskId, () => client.push({ taskId, head, ...(url === undefined ? {} : { url }) }), 'push'),
+          { taskId, action: 'push' },
+        ),
+      [busy, client, pressed, inNeeds],
+    ),
+    // Ship is the push the person's tweaks wait for: kept as one, as Push is.
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
+    ship: useCallback(
+      async (taskId) =>
+        pressed(inNeeds(taskId), await busy(setShipping, taskId, () => client.ship({ taskId }), 'ship'), { taskId, action: 'push' }),
+      [busy, client, pressed, inNeeds],
+    ),
+    // What a review after a merge found: the person's Fix it or Leave it, each the one decision it waited on.
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
+    fixAfterMerge: useCallback(
+      async (taskId) =>
+        pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, () => client.fixAfterMerge({ taskId })), {
+          taskId,
+          action: 'resolve',
+        }),
+      [busy, client, pressed, inNeeds],
+    ),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
     leaveAfterMerge: useCallback(
       async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, () => client.leaveAfterMerge(taskId)), {
+        pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, () => client.leaveAfterMerge({ taskId })), {
           taskId,
           action: 'done',
         }),
       [busy, client, pressed, inNeeds],
     ),
     // Its card says why it didn't merge (`failures`), as the window keeps it.
+    // oxlint-disable-next-line althar/press-at-once -- The window's record of the merge shows it Merging from the press, wherever it was pressed (data/merges.ts).
     merge: useCallback(
       async (taskId, head, url, bypassQueue) => {
         setError(null)
@@ -295,17 +323,18 @@ export const useWorkActions = (
       },
       [merge, fail, pressed, inNeeds],
     ),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
     sendBack: useCallback(
       async (task, note, onePress = false) => {
         const from = inNeeds(task.taskId)
         const through = await busy(setSending, task.taskId, async () => {
-          const head = await client.getThread(task.threadId, { limit: 0 })
+          const head = await client.getThread({ threadId: task.threadId, limit: 0 })
           const restarting = head.session === null || !head.session.held
           // The lead as the thread has it now, not as the card was read: it may have changed since.
           const lead = head.task.lead?.agentId ?? null
           // A draft whose plan never came has no lead to carry on, and nothing to start: the coordinator is asked to plan it.
           if (head.task.state === 'draft' && head.task.planId === null && lead === null) {
-            const coordinator = await client.getCoordinator(head.project.id, { limit: 0 })
+            const coordinator = await client.getCoordinator({ projectId: head.project.id, limit: 0 })
             await client.send({ threadId: coordinator.threadId, body: planIt(head.task), disposition: 'after_current' })
             return
           }
@@ -332,7 +361,9 @@ export const useWorkActions = (
       },
       [busy, client, pressed, inNeeds],
     ),
-    openChange: useCallback((taskId) => busy(setOpening, taskId, () => client.openChange(taskId)), [busy, client]),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
+    openChange: useCallback((taskId) => busy(setOpening, taskId, () => client.openChange({ taskId })), [busy, client]),
+    // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this says whether it went through.
     answer: useCallback(
       (attentionId, decision, reason, always) =>
         client
@@ -348,6 +379,17 @@ export const useWorkActions = (
       [client, fail, pressed],
     ),
     answerStuck: useCallback((attentionId, answer) => client.answerStuck({ attentionId, answer }).catch(fail), [client, fail]),
+    fixWithCoordinator: useCallback(
+      (attentionId) =>
+        client.fixWithCoordinator({ attentionId }).then(
+          () => true,
+          (failure: unknown) => {
+            fail(failure)
+            return false
+          },
+        ),
+      [client, fail],
+    ),
     fail,
     dismissError: useCallback(() => setError(null), []),
   }

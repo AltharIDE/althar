@@ -7,6 +7,7 @@ import {
   AgentHomeFrameSchema,
   AgentHomeHelloSchema,
   AgentRunReconcileSchema,
+  AgentRunResumeSchema,
   AgentRunBytesSchema,
   AgentRunOutcome,
   AgentRunStartSchema,
@@ -17,40 +18,125 @@ import {
   AgentWorkerHeartbeatSchema,
   type AgentWorkerCapacity,
   AgentWorkspaceSetupSchema,
+  AgentWorkerRemovedSchema,
+  AgentWorkerUpdateOutcome,
+  AgentWorkerUpdateSchema,
   WorkerControlService,
   type AgentHomeFrame,
   type AgentRunExit,
+  type AgentRunReady,
   type AgentWorkerCapability,
+  type AgentWorkerReadiness,
   type AgentWorkspaceSetupResult,
 } from './gen/althar/worker/v1/control_pb.ts'
 import { validWorkerProtocolId, WORKER_PROTOCOL_VERSION } from './handshake.ts'
-import { MAX_WORKER_BUNDLE_BYTES, gitObjectId as objectId, sourceOf, validCheckout, type WorkerCheckout } from './agentCheckout.ts'
-import { makeWorkerFiles, type WorkerFile } from './agentFiles.ts'
-import { makeManagedCommands, type WorkerHelperRequest, type WorkerManagedCommand, type WorkerManagedProcess } from './agentManaged.ts'
+import {
+  MAX_WORKER_BUNDLE_BYTES,
+  MAX_WORKER_HISTORIES,
+  MAX_WORKER_HISTORY_COMMITS,
+  gitObjectId as objectId,
+  sendLimitOf,
+  sendSizeWords,
+  sourceOf,
+  transferMsOf,
+  validCheckout,
+  type WorkerCheckout,
+} from './agentCheckout.ts'
+import { makeWorkerFiles, type WorkerFile, type WorkerListedFile } from './agentFiles.ts'
+import { receiveParts, type ReceivingParts, type WorkerBytes } from './agentReceived.ts'
+import {
+  makeManagedCommands,
+  OLDER_WORKER_COMMANDS,
+  type WorkerHelperRequest,
+  type WorkerManagedCommand,
+  type WorkerManagedProcess,
+  type WorkerTerminalProcess,
+  type WorkerTerminalRequest,
+} from './agentManaged.ts'
 import { makePreviewTunnels } from './agentPreviews.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { deferred, type Deferred } from './deferred.ts'
+import { framesInOrder, LEDGER_BUSY, recordWhenFree } from './ledgerFrames.ts'
 
-export type { WorkerFile } from './agentFiles.ts'
-export type { WorkerManagedCommand, WorkerManagedProcess } from './agentManaged.ts'
+export {
+  MAX_WORKER_FILE_BYTES,
+  MAX_WORKER_LISTED_FILES,
+  validWorkerFilePath,
+  validWorkerPutPath,
+  type WorkerFile,
+  type WorkerListedFile,
+} from './agentFiles.ts'
+export { readBytes, sizeOfBytes, type ReceivedFile, type WorkerBytes } from './agentReceived.ts'
+export {
+  OLDER_WORKER_COMMANDS,
+  type WorkerManagedCommand,
+  type WorkerManagedProcess,
+  type WorkerTerminalProcess,
+  type WorkerTerminalRequest,
+} from './agentManaged.ts'
 export { MAX_WORKER_SKILL_BYTES, MAX_WORKER_SKILL_FILES, type WorkerSkillFile } from './agentSkillFiles.ts'
 
 export const MAX_AGENT_CHUNK = 2_048
 export const AGENT_WORKER_LEASE_MS = 8_000
+/**
+ * How a worker's update is timed on its home: how long one told to update has to come back on its new release before it
+ * counts as failed; how long one that ended stays said (done or nothing newer for a short while, failed longer); and how
+ * soon one that said it waits for its own work is asked again on the same stream, doubling up to the last.
+ */
+export const workerUpdateTiming = {
+  returnMs: 15 * 60_000,
+  shownMs: 2 * 60_000,
+  failedShownMs: 60 * 60_000,
+  retryMs: 60_000,
+  retryMaxMs: 15 * 60_000,
+}
+/** For tests: the timing, in part, for the rest of the test; puts it back when called. */
+export const withWorkerUpdateTiming = (given: Partial<typeof workerUpdateTiming>) => {
+  const was = { ...workerUpdateTiming }
+  Object.assign(workerUpdateTiming, given)
+  return () => void Object.assign(workerUpdateTiming, was)
+}
+const MAX_UPDATE_MESSAGE = 512
+
+/**
+ * Where an update the person asked for stands, by worker, on its home: asked (until the worker is between runs and the
+ * home holds it for no task, or connects); started (told to the worker: it can't be taken back then); waiting (the
+ * worker said something of its own runs: asked again soon, on the same stream); or how it ended: on a new release,
+ * with nothing newer, or failed, and why.
+ */
+export type WorkerUpdate =
+  | { readonly state: 'asked' }
+  | { readonly state: 'started' }
+  | { readonly state: 'waiting' }
+  | { readonly state: 'done'; readonly version: string }
+  | { readonly state: 'current'; readonly version?: string }
+  | { readonly state: 'failed'; readonly message: string }
+
+/** Asked of a worker that can't be asked: an older one, or one set up by hand, which updates on its own timer, if it has one. */
+export const WORKER_UPDATE_UNSUPPORTED =
+  'This worker can’t be asked to update: it updates on its own within the hour, or the way it was set up.'
+export const WORKER_UPDATE_LOST = 'It began updating and hasn’t come back since.'
 const MAX_CAPABILITIES = 32
 const MAX_BUFFERED_BYTES = 64 * 1024
 const START_TIMEOUT_MS = 30_000
+/** How long a start waits for a worker that runs tasks side by side to open its next waiting stream. */
+const NEXT_STREAM_MS = 10_000
 const STOP_TIMEOUT_MS = 6_000
 const CHECKOUT_TIMEOUT_MS = 180_000
 const SNAPSHOT_TIMEOUT_MS = 60_000
-const MAX_PATCH_BYTES = 16 * 1024 * 1024
-const MAX_COMMIT_BUNDLE_BYTES = 64 * 1024 * 1024
+/** What a worker on an older release sends back at once, as its checkpoint's patch and its new commits. */
+const OLDER_WORKER_PATCH_BYTES = 16 * 1024 * 1024
+const OLDER_WORKER_COMMIT_BYTES = 64 * 1024 * 1024
 const MAX_SETUP_BYTES = 128 * 1024
 const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
-export { MAX_WORKER_BUNDLE_BYTES, type WorkerCheckout } from './agentCheckout.ts'
+export { MAX_WORKER_BUNDLE_BYTES, MAX_WORKER_HISTORY_BYTES, sendLimitOf, sendSizeWords, type WorkerCheckout } from './agentCheckout.ts'
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
+// eslint-disable-next-line no-control-regex -- Why a worker couldn't send its changes is shown, on one line.
+const SHOWN_PROBLEM = /^[^\x00-\x1f\x7f]{1,600}$/u
 const MCP_COMMAND_NAME = /^[a-zA-Z0-9_.-]{1,64}$/
 const MAX_MCP_COMMANDS = 16
+/** The most kept runs a worker's hello names. */
+const MAX_KEPT_NAMED = 64
 
 const identity = (value: Buffer): Buffer => value
 export const runAgentMethod: MethodDefinition<Buffer, Buffer> = {
@@ -65,6 +151,7 @@ export const runAgentMethod: MethodDefinition<Buffer, Buffer> = {
 
 export interface AgentPlacement {
   readonly projectId: string
+  /** The agent the run starts there; none (empty) for a task's folder opened with no agent of its own. */
   readonly providerId: string
   readonly workspaceId: string
 }
@@ -75,11 +162,37 @@ export interface AgentRunAssignment extends AgentPlacement {
 
 interface AgentRunOptions {
   readonly signal?: AbortSignal
+  /**
+   * The run goes only to a slot whose own check, as it said it last, found its agents' sandbox starts and this provider
+   * started there: the slot that receives it, not one the home looked at before.
+   */
+  readonly requireReady?: boolean
   readonly checkout?: WorkerCheckout
   readonly toolPort?: number
   readonly setup?: WorkerSetup
   readonly repositories?: ReadonlyArray<WorkerRepository>
   readonly skills?: ReadonlyArray<WorkerSkillFile>
+  /**
+   * Kept going on the worker, with its folder, through its home's stream ending (a restart, a connection that drops), for
+   * the home to take up again (`AgentKeptRuns`): only for a folder opened with no agent of its own.
+   */
+  readonly keep?: boolean
+}
+
+/**
+ * Runs a worker kept going after the home's stream for them ended, as a new stream's hello names them: the home says
+ * which it takes up again, and is given each it took up, as a start gives one. One it doesn't take up is reconciled:
+ * stopped, and its end recorded.
+ */
+export interface AgentKeptRuns {
+  /** Whether the home takes up this run, with its tools' port here and its repositories where it has several; none where it doesn't. */
+  readonly wants: (
+    workerId: string,
+    run: AgentRunAssignment,
+  ) => { readonly toolPort?: number; readonly repositories?: ReadonlyArray<string> } | 'wait' | undefined
+  readonly taken: (workerId: string, run: AgentRunAssignment, process: WorkerAgentProcess) => void
+  /** One it wanted that couldn't be taken up: it ended meanwhile, or its stream was lost before it was. */
+  readonly lost: (workerId: string, runId: string) => void
 }
 
 export interface WorkerSetupCommands {
@@ -87,9 +200,84 @@ export interface WorkerSetupCommands {
   readonly commands: ReadonlyArray<string>
 }
 
-export type WorkerSetup =
+/** A program on a worker's PATH, or one a run asks it to install first: `bun`, `node`, `pnpm` or `uv`, at a version or `latest`. */
+export interface WorkerTool {
+  readonly name: string
+  readonly version: string
+}
+
+export type WorkerSetup = (
   | WorkerSetupCommands
   | { readonly repositories: ReadonlyArray<WorkerSetupCommands & { readonly workspaceId: string }> }
+) & {
+  /** What the worker installs into its own folder, without root, before the commands run. */
+  readonly tools?: ReadonlyArray<WorkerTool>
+}
+
+/**
+ * What a worker's own check found (`althar-host worker check`): whether Claude Code's sandbox starts there, and where not
+ * why (`NoUserNamespaces`, `NoBubblewrap`, `NoSocat`, `Failed`) with the command an administrator runs to let it; the
+ * tools on its PATH; and the models each of its signed-in agents offers.
+ */
+export interface WorkerReadiness {
+  readonly sandbox: { readonly starts: true } | { readonly starts: false; readonly problem: string; readonly fix?: string }
+  readonly tools: ReadonlyArray<WorkerTool>
+  readonly models: ReadonlyArray<{
+    readonly providerId: string
+    readonly models: ReadonlyArray<{ readonly id: string; readonly name: string }>
+  }>
+  /** Each signed-in agent, started once as a run starts it: whether it did, and where not, why. */
+  readonly agents: ReadonlyArray<{ readonly providerId: string; readonly starts: boolean; readonly problem?: string }>
+}
+
+const SANDBOX_PROBLEMS = new Set(['NoUserNamespaces', 'NoBubblewrap', 'NoSocat', 'Failed'])
+const TOOL_NAME = /^[a-z0-9][a-z0-9._+-]{0,47}$/u
+const TOOL_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/u
+// eslint-disable-next-line no-control-regex -- A name a worker reports is shown: no control characters.
+const SHOWN = /^[^\x00-\x1f\x7f]{1,200}$/u
+// eslint-disable-next-line no-control-regex -- Why an agent couldn't start is shown, on one line.
+const SHOWN_LONG = /^[^\x00-\x1f\x7f]{1,400}$/u
+// eslint-disable-next-line no-control-regex -- The command is shown to copy, on one line.
+const FIX = /^[^\x00-\x1f\x7f]{1,4096}$/u
+
+/** Why a worker's own check, as it reported it, keeps a provider's run from it; none where it found both start. */
+export const unreadyOf = (readiness: WorkerReadiness | undefined, providerId: string): string | undefined => {
+  if (readiness === undefined) return 'The worker hasn’t checked it can run a task yet.'
+  if (!readiness.sandbox.starts) return 'The worker’s agents’ sandbox can’t start there.'
+  const started = readiness.agents.find((agent) => agent.providerId === providerId)
+  return started?.starts === true ? undefined : 'The worker hasn’t started this agent there, or it couldn’t.'
+}
+
+/** A worker's check as it reported it, kept to what can be shown and trusted. */
+export const readinessOf = (reported: AgentWorkerReadiness): WorkerReadiness => {
+  const problem = SANDBOX_PROBLEMS.has(reported.sandboxProblem) ? reported.sandboxProblem : 'Failed'
+  const fix = FIX.test(reported.sandboxFix)
+  return {
+    sandbox: reported.sandboxStarts ? { starts: true } : { starts: false, problem, ...(fix ? { fix: reported.sandboxFix } : {}) },
+    tools: reported.tools
+      .filter((tool) => TOOL_NAME.test(tool.name) && TOOL_VERSION.test(tool.version))
+      .slice(0, 64)
+      .map(({ name, version }) => ({ name, version })),
+    models: reported.models
+      .filter((entry) => PROVIDER_ID.test(entry.providerId))
+      .slice(0, MAX_CAPABILITIES)
+      .map((entry) => ({
+        providerId: entry.providerId,
+        models: entry.models
+          .filter((model) => SHOWN.test(model.id) && SHOWN.test(model.name))
+          .slice(0, 96)
+          .map(({ id, name }) => ({ id, name })),
+      })),
+    agents: reported.agents
+      .filter((agent) => PROVIDER_ID.test(agent.providerId))
+      .slice(0, MAX_CAPABILITIES)
+      .map(({ providerId, starts, problem }) => ({
+        providerId,
+        starts,
+        ...(starts || !SHOWN_LONG.test(problem) ? {} : { problem }),
+      })),
+  }
+}
 
 export interface WorkerRepository {
   readonly workspaceId: string
@@ -102,17 +290,25 @@ export interface AgentRunLedger {
   readonly bind: (workerId: string, journalId: string) => boolean
   readonly permits: (workerId: string, projectId: string) => boolean
   readonly permitsRun: (workerId: string, runId: string) => boolean
-  readonly outstanding: (workerId: string) => AgentRunAssignment | undefined
+  /** Each run the worker may still be at, from its start until it says it ended, in the order they began. */
+  readonly outstanding: (workerId: string) => ReadonlyArray<AgentRunAssignment>
   readonly begin: (workerId: string, run: AgentRunAssignment) => boolean
   readonly finish: (workerId: string, result: AgentRunExit) => boolean
+  /**
+   * Whether a call failed only because another connection held the ledger for a moment, as an operator's command does
+   * from its own process: a frame is taken again shortly, and a stream that ends for it says so (`LEDGER_BUSY`).
+   */
+  readonly busy?: (error: unknown) => boolean
 }
 
 export interface WorkerPatch {
   readonly tree: string
   readonly head: string
-  readonly patch: Uint8Array
-  readonly commits: Uint8Array
-  readonly index?: { readonly tree: string; readonly patch: Uint8Array }
+  readonly patch: WorkerBytes
+  readonly commits: WorkerBytes
+  readonly index?: { readonly tree: string; readonly patch: WorkerBytes }
+  /** Lets the files it was received into go, once taken in or not wanted: none where it holds none. */
+  readonly release?: () => void
 }
 
 export interface WorkerLocalMcpCommand {
@@ -121,6 +317,10 @@ export interface WorkerLocalMcpCommand {
 }
 
 export interface WorkerAgentProcess {
+  /** The run on its worker, as its home's ledger keeps it. */
+  readonly runId: string
+  /** Its worker sends what is staged there with its changes (`readPatch`'s `captureIndex`). */
+  readonly copiesStaging?: boolean
   readonly workspacePath: string
   readonly toolPort?: number
   readonly setup?: AgentWorkspaceSetupResult
@@ -128,6 +328,10 @@ export interface WorkerAgentProcess {
   readonly localMcp?: ReadonlyArray<WorkerLocalMcpCommand>
   readonly startCommand: (input: WorkerManagedCommand) => Promise<WorkerManagedProcess>
   readonly startHelper?: (input: WorkerHelperRequest) => Promise<WorkerManagedProcess>
+  /** A terminal in the run's folder, where the worker opens them. */
+  readonly startTerminal?: (input: WorkerTerminalRequest) => Promise<WorkerTerminalProcess>
+  /** The files beneath a folder of a repository's checkout, or of a repository set's own folder (no workspace), where it lists them. */
+  readonly listFiles?: (relativePath: string, workspaceId?: string) => Promise<ReadonlyArray<WorkerListedFile>>
   readonly output: PassThrough
   /** Settles only when the worker confirms the outcome or this stream is lost. */
   readonly exit: Promise<AgentRunExit>
@@ -135,6 +339,8 @@ export interface WorkerAgentProcess {
   readonly stop: () => Promise<AgentRunExit>
   readonly ownsRun: () => boolean
   readonly readFile?: (relativePath: string, workspaceId?: string) => Promise<WorkerFile>
+  /** Puts a file beneath its checkout's .althar folder, as a canvas's version, where the worker takes such files. */
+  readonly writeFile?: (relativePath: string, bytes: Uint8Array, workspaceId?: string) => Promise<void>
   readonly readPatch: (baseTree: string, baseHead: string, workspaceId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
 }
 
@@ -144,11 +350,13 @@ export interface WorkerCapacity {
   readonly cpuCores: number
   readonly freeMemoryMib: number
   readonly freeDiskMib: number
+  /** All the memory its runs may use, free or not; none from an older worker, which doesn't say. */
+  readonly totalMemoryMib?: number
 }
 
 const capacityOf = (reported: AgentWorkerCapacity | undefined): WorkerCapacity | undefined => {
   if (reported === undefined) return undefined
-  const { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib } = reported
+  const { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, totalMemoryMib } = reported
   if (
     (platform !== 'linux' && platform !== 'macos' && platform !== 'windows') ||
     (architecture !== 'x64' && architecture !== 'arm64') ||
@@ -156,41 +364,103 @@ const capacityOf = (reported: AgentWorkerCapacity | undefined): WorkerCapacity |
     cpuCores > 65_535
   )
     return undefined
-  return { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib }
+  return { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, ...(totalMemoryMib > 0 ? { totalMemoryMib } : {}) }
 }
 
 export interface AvailableAgentWorker {
   readonly workerId: string
   readonly capacity?: WorkerCapacity
+  /** Of its providers, those signed in on it, where it says. */
+  readonly signedIn?: ReadonlyArray<string>
+  /** The Althar release it runs, where it says. */
+  readonly release?: string
+  /** It updates when its home asks, where it says. */
+  readonly updatesOnRequest?: boolean
+  /** What its own check found, where it has checked. */
+  readonly readiness?: WorkerReadiness
+  /** It offers its agents for any project the home grants it. */
+  readonly anyProject?: boolean
   readonly capabilities: ReadonlyArray<
-    Pick<AgentWorkerCapability, 'projectId' | 'providerId'> & Partial<Pick<AgentWorkerCapability, 'workspaceSets'>>
+    Pick<AgentWorkerCapability, 'projectId' | 'providerId'> &
+      Partial<
+        Pick<
+          AgentWorkerCapability,
+          | 'workspaceSets'
+          | 'helperAgents'
+          | 'helperSkillFiles'
+          | 'managedCommands'
+          | 'fileWrites'
+          | 'manyCommands'
+          | 'terminals'
+          | 'folderFiles'
+          | 'folderRuns'
+        >
+      >
   >
+  /** It can't take a task now: on an older release, one runs there; or it is updating. */
   readonly busy: boolean
+  /** It runs tasks side by side, as many at once as the home starts there. */
+  readonly sideBySide?: boolean
+  /** How many runs of this home it serves now. */
+  readonly running?: number
+}
+
+/**
+ * What a worker holds of a project's Git history, as it said it last: whether it keeps a copy at all, and the commits that
+ * copy holds with all their history. A send to it need carry only what those lack, up to `maxBytes`.
+ */
+export interface WorkerHistory {
+  readonly keeps: boolean
+  readonly commits: ReadonlyArray<string>
+  readonly maxBytes: number
 }
 
 interface Slot {
   readonly workerId: string
+  /** Its worker runs tasks side by side, a stream each. */
+  readonly sideBySide: boolean
+  /** Whether it keeps each project's history, and the commits it holds of each (`WorkerHistory`). */
+  readonly history: { readonly keeps: boolean; readonly commits: ReadonlyMap<string, ReadonlyArray<string>> }
+  /** What it said of itself; who is signed in, again with its heartbeats. */
+  said: Pick<AvailableAgentWorker, 'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest'>
   readonly capacity: () => WorkerCapacity | undefined
   readonly capabilities: ReadonlyArray<AgentWorkerCapability>
   readonly start: (placement: AgentPlacement, options: AgentRunOptions) => Promise<WorkerAgentProcess>
   readonly openTools: (runId: string, invalidate: () => void) => { port: number; active: () => boolean; release: () => void } | undefined
   readonly busy: () => boolean
-}
-
-interface SnapshotPart {
-  readonly hash: Uint8Array
-  readonly bytes: Buffer
-  written: number
+  /** It waits for work: it runs, reconciles or takes up nothing, and its worker isn't updating. */
+  readonly idle: () => boolean
+  /** The run it serves, reconciles or takes up now, by id. */
+  readonly holding: () => string | undefined
+  /** Tells it the person removed it, so it takes itself off its computer, and ends its stream: where it is idle. */
+  readonly remove: () => boolean
+  /** Ends its stream, as its worker goes. */
+  readonly end: (error: Error) => void
+  /** Reconciles a run its worker may still be at: it stops it, and says how it ended. Only while it waits for work. */
+  readonly reconcile: (run: AgentRunAssignment) => void
+  /** Takes up a run its worker kept going, as `AgentKeptRuns` wants it. Only while it waits for work. */
+  readonly takeUp: (run: AgentRunAssignment, wanted: { readonly toolPort?: number; readonly repositories?: ReadonlyArray<string> }) => void
+  /**
+   * Tells it to update now, where it is idle, says it can, and its home holds it for no task: busy until it says how that
+   * went, or restarts. The update counts as started from then: it can't be taken back.
+   */
+  readonly update: () => boolean
+  /**
+   * Stops the run it holds, where the home holds it no longer: confirmed stopped, the slot frees; unconfirmed, the stream
+   * ends and the run stays outstanding, for the worker to reconcile when it reconnects. False where it holds none now.
+   */
+  readonly stopRun: () => boolean
 }
 
 interface PendingSnapshot {
   readonly result: Deferred<WorkerPatch>
-  readonly timer: NodeJS.Timeout
+  timer: NodeJS.Timeout
   readonly baseHead: string
   readonly baseTree: string
   readonly workspaceId: string
   readonly captureIndex: boolean
-  transfer?: { tree: string; head: string; patch: SnapshotPart; commits: SnapshotPart; index?: SnapshotPart & { readonly tree: string } }
+  /** Its patch, commits and, where asked, staged patch, as parts 0, 1 and 2, each received into a file of its own. */
+  transfer?: { readonly tree: string; readonly head: string; readonly indexTree?: string; readonly parts: ReceivingParts; finishing?: true }
 }
 
 interface Run {
@@ -209,6 +479,13 @@ interface Run {
   readonly managed: ReturnType<typeof makeManagedCommands>
   readonly files: ReturnType<typeof makeWorkerFiles>
   readonly fileReads: boolean
+  readonly fileWrites: boolean
+  /** It lists folders, and reads and writes at a repository set's own folder. */
+  readonly folderFiles: boolean
+  /** A kept run taken up on this stream: it is ready once the worker says it resumed it. */
+  readonly resumed: boolean
+  /** What its send carried into the worker's copy of the project's history, once it is ready there. */
+  readonly sent?: { readonly projectId: string; readonly commits: ReadonlyArray<string> }
   readonly tunnels: Set<() => void>
   stopping?: NodeJS.Timeout
   snapshot?: PendingSnapshot
@@ -218,15 +495,26 @@ interface Run {
 
 const encode = (payload: AgentHomeFrame['payload']): Buffer =>
   Buffer.from(toBinary(AgentHomeFrameSchema, create(AgentHomeFrameSchema, { payload })))
+/** What a worker the person removed hears from its home, between runs or in place of a hello. */
+export const removedFrame = (): Buffer => encode({ case: 'removed', value: create(AgentWorkerRemovedSchema) })
 
-const supports = (slot: Slot, projectId: string, providerId: string): boolean =>
-  slot.capabilities.some((item) => item.projectId === projectId && item.providerId === providerId)
+/** A capability for any project the home grants: a worker its home set up offers its agents so, and the grants decide. */
+export const ANY_PROJECT = '*'
+const covers = (capability: Pick<AgentWorkerCapability, 'projectId'>, projectId: string): boolean =>
+  capability.projectId === projectId || capability.projectId === ANY_PROJECT
+
+/** What a worker offers a run of this placement: its agent's, or, for a folder with no agent of its own, any agent's for the project that opens one. */
+const capabilitiesFor = (slot: Pick<Slot, 'capabilities'>, projectId: string, providerId: string): ReadonlyArray<AgentWorkerCapability> =>
+  slot.capabilities.filter((item) => covers(item, projectId) && (providerId === '' ? item.folderRuns : item.providerId === providerId))
+
+const supports = (slot: Slot, projectId: string, providerId: string): boolean => capabilitiesFor(slot, projectId, providerId).length > 0
 
 export const MAX_WORKER_REPOSITORIES = 8
+/** All of a repository set's sends together, to a worker that doesn't keep history. One that does takes each up to its limit. */
 export const MAX_WORKER_SET_BYTES = 2 * MAX_WORKER_BUNDLE_BYTES
 export const WORKER_REPOSITORY_FOLDER = /^[a-z0-9][a-z0-9._-]{0,63}$/
 
-const validRepositorySet = (entries: ReadonlyArray<WorkerRepository>, primary: string): boolean =>
+const validRepositorySet = (entries: ReadonlyArray<WorkerRepository>, primary: string, keepsHistory: boolean): boolean =>
   entries.length >= 2 &&
   entries.length <= MAX_WORKER_REPOSITORIES &&
   entries.some((entry) => entry.workspaceId === primary) &&
@@ -234,9 +522,11 @@ const validRepositorySet = (entries: ReadonlyArray<WorkerRepository>, primary: s
   new Set(entries.map((entry) => entry.directory)).size === entries.length &&
   entries.every(
     (entry) =>
-      validWorkerProtocolId(entry.workspaceId, 'ws_') && WORKER_REPOSITORY_FOLDER.test(entry.directory) && validCheckout(entry.checkout),
+      validWorkerProtocolId(entry.workspaceId, 'ws_') &&
+      WORKER_REPOSITORY_FOLDER.test(entry.directory) &&
+      validCheckout(entry.checkout, sendLimitOf(keepsHistory)),
   ) &&
-  entries.reduce((sum, entry) => sum + entry.checkout.size, 0) <= MAX_WORKER_SET_BYTES
+  (keepsHistory || entries.reduce((sum, entry) => sum + entry.checkout.size, 0) <= MAX_WORKER_SET_BYTES)
 
 const validPath = (path: string): boolean =>
   path.startsWith('/') &&
@@ -276,13 +566,123 @@ const validSetupResult = (current: Run, result: AgentWorkspaceSetupResult | unde
 
 export type AgentWorkerConnection = 'connected' | 'disconnected'
 
+/** A start a worker refused only because another run holds it: one to wait for, not a failure. */
+export const workerBusyError = (message: string): Error => Object.assign(new Error(message), { workerBusy: true as const })
+export const isWorkerBusy = (error: unknown): boolean =>
+  error instanceof Error && (error as Error & { readonly workerBusy?: boolean }).workerBusy === true
+
+/** A worker's streams first opened or all closed, by the worker: what the home keeps of when each was last connected. */
+export type AgentWorkerConnectionChanged = (outcome: AgentWorkerConnection, workerId: string) => void
+
 /** The home routes by a verified certificate and the worker's operator-granted project and provider. */
-export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: (outcome: AgentWorkerConnection) => void) => {
-  const slots = new Map<string, Slot>()
-  const previews = makePreviewTunnels()
-  const reportConnection = (outcome: AgentWorkerConnection): void => {
+export const makeAgentWorkerPool = (
+  ledger: AgentRunLedger,
+  connectionChanged?: AgentWorkerConnectionChanged,
+  /**
+   * A home that takes up the runs its workers kept (`keepRuns`): it reconciles nothing a worker may still be at until what
+   * takes them up is given, as it starts.
+   */
+  options: { readonly takesKeptRuns?: boolean } = {},
+) => {
+  /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
+  const slots = new Map<string, Set<Slot>>()
+  const streamsOf = (workerId: string): ReadonlyArray<Slot> => [...(slots.get(workerId) ?? [])]
+  /** The stream that said last what its worker is: each says the same, the latest most recently. */
+  const latest = (workerId: string): Slot | undefined => streamsOf(workerId).at(-1)
+  const holdingAny = (workerId: string) => streamsOf(workerId).some((one) => one.holding() !== undefined)
+  /** Workers told to update and not yet said how that went: nothing starts on any of their streams meanwhile. */
+  const updating = new Set<string>()
+  /** Starts waiting for a worker's next stream, by worker: told as one says hello. */
+  const waiters = new Map<string, Set<() => void>>()
+  const wake = (workerId: string) => {
+    // Each takes itself out of the set as it is told: a set goes on past what is taken out of it.
+    for (const waiter of waiters.get(workerId) ?? []) waiter()
+  }
+  const busy = (error: unknown): boolean => ledger.busy?.(error) === true
+  /** What takes up the runs workers kept going after their streams ended. */
+  let kept: AgentKeptRuns | undefined
+  /**
+   * Tells what takes up kept runs that one was lost, which it records in the ledger, from the listener, timer or promise's
+   * handler that finds it so: a busy ledger waits as a frame does, then each second, and nothing is thrown.
+   */
+  const lose = (workerId: string, runId: string): void => recordWhenFree(() => kept?.lost(workerId, runId), busy)
+  /**
+   * The commits each worker took into its copy of each project's history since its streams last said so: a stream that
+   * waits beside one at work said its history before that one's send, so the next send leaves out what that one sent too.
+   */
+  const sentTo = new Map<string, Map<string, ReadonlyArray<string>>>()
+  const MAX_SENT_KNOWN = 16
+  const noteSent = (workerId: string, projectId: string, commits: ReadonlyArray<string>) => {
+    const byProject = sentTo.get(workerId) ?? new Map<string, ReadonlyArray<string>>()
+    byProject.set(projectId, [...new Set([...commits, ...(byProject.get(projectId) ?? [])])].slice(0, MAX_SENT_KNOWN))
+    sentTo.set(workerId, byProject)
+  }
+  /** The runs each worker kept going, as its latest stream said them, and whether it keeps more than it said. */
+  const keptBy = new Map<string, ReadonlySet<string>>()
+  const keepsMore = new Set<string>()
+  /**
+   * Gives what a worker may still be at, and no stream of it holds, to its streams waiting for work: a run it kept going
+   * and the home wants, taken up; any other, reconciled. One it kept waits while nothing here takes kept runs yet.
+   */
+  const offerOwed = (workerId: string) => {
+    const streams = streamsOf(workerId)
+    const theirs = new Set(streams.map((one) => one.holding()))
+    const keptThere = keptBy.get(workerId) ?? new Set()
+    if (kept === undefined && options.takesKeptRuns === true) return
+    for (const owed of ledger.outstanding(workerId)) {
+      if (theirs.has(owed.runId)) continue
+      const waiting = streams.find((one) => one.idle())
+      if (waiting === undefined) return
+      if (keptThere.has(owed.runId)) {
+        if (kept === undefined) continue
+        const wanted = kept.wants(workerId, owed)
+        if (wanted === 'wait') continue
+        if (wanted !== undefined) {
+          waiting.takeUp(owed, wanted)
+          theirs.add(owed.runId)
+          continue
+        }
+      } else {
+        // It keeps more than it named: one it didn't may be kept, for a later hello to name.
+        if (keepsMore.has(workerId)) continue
+        // Not before the home can say what its copy lacks of it, where it kept anything of it: then said, as it stops.
+        if (kept?.wants(workerId, owed) === 'wait') continue
+        lose(workerId, owed.runId)
+      }
+      waiting.reconcile(owed)
+      theirs.add(owed.runId)
+    }
+  }
+  /**
+   * Updates asked for, by worker, outliving its streams (one a run, and the restart an update makes): what it ran when
+   * asked, to tell its new release by, and when the update last moved.
+   */
+  const updates = new Map<string, { update: WorkerUpdate; from: string | undefined; at: number; waits: number }>()
+  /** Moves a worker's update on, keeping what it ran when asked, and how many times it said it waits unless given. */
+  const setUpdate = (workerId: string, update: WorkerUpdate, waits?: number): void => {
+    const was = updates.get(workerId)
+    updates.set(workerId, { update, from: was?.from, at: performance.now(), waits: waits ?? was?.waits ?? 0 })
+  }
+  /** Asking again one that waits for its own work, by worker. */
+  const retries = new Map<string, NodeJS.Timeout>()
+  const stopRetry = (workerId: string): void => {
+    clearTimeout(retries.get(workerId))
+    retries.delete(workerId)
+  }
+  /** Whether the home holds a worker for a task it is readying there (reserved, or preparing): an update waits for it. */
+  let held: (workerId: string) => boolean = () => false
+  /** Tells a worker asked to update, where it can be told now; else it's told on its next stream, its home's hold lifted, or on retry. */
+  const dispatch = (workerId: string): void => {
+    const state = updates.get(workerId)?.update.state
+    if ((state === 'asked' || state === 'waiting') && !holdingAny(workerId))
+      streamsOf(workerId)
+        .find((one) => one.idle())
+        ?.update()
+  }
+  const previews = makePreviewTunnels(busy)
+  const reportConnection = (outcome: AgentWorkerConnection, workerId: string): void => {
     try {
-      connectionChanged?.(outcome)
+      connectionChanged?.(outcome, workerId)
     } catch {
       // Reporting must never interrupt worker execution or cleanup.
     }
@@ -296,6 +696,11 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
     let reserveBeforeTransfer = false
     let run: Run | undefined
     let recovering: AgentRunAssignment | undefined
+    /** A run the worker kept going that this stream takes up: its process goes to `kept` once the worker says so. */
+    let resuming: AgentRunAssignment | undefined
+    // Asked to update on this stream, and not yet said how it went: no run starts on its worker meanwhile.
+    let updatingHere = false
+    let sideBySide = false
     let closed = false
     let sequence = 0
     let timer: NodeJS.Timeout
@@ -329,10 +734,18 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
       if (closed) return
       closed = true
       clearTimeout(timer)
-      if (slot !== undefined && slots.get(slot.workerId) === slot) {
-        slots.delete(slot.workerId)
-        reportConnection('disconnected')
+      frames.close()
+      if (slot !== undefined && slots.get(slot.workerId)?.has(slot) === true) {
+        const streams = slots.get(slot.workerId)
+        streams?.delete(slot)
+        if (updatingHere) updating.delete(slot.workerId)
+        if (streams?.size === 0) {
+          slots.delete(slot.workerId)
+          reportConnection('disconnected', slot.workerId)
+        }
       }
+      if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting')
+        lose(slot.workerId, resuming.runId)
       if (run !== undefined) {
         clearTimeout(run.starting)
         clearTimeout(run.stopping)
@@ -388,6 +801,7 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
       if (pending === undefined) return
       delete current.snapshot
       clearTimeout(pending.timer)
+      pending.transfer?.parts.discard()
       pending.result.reject(error)
     }
     const readPatch = (current: Run, baseTree: string, baseHead: string, workspaceId = '', captureIndex = false): Promise<WorkerPatch> => {
@@ -411,24 +825,36 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
     }
     const finishSnapshot = (current: Run, pending: PendingSnapshot): void => {
       const transfer = pending.transfer
-      if (transfer === undefined) return
-      const parts = transfer.index === undefined ? [transfer.patch, transfer.commits] : [transfer.patch, transfer.commits, transfer.index]
-      if (parts.some((part) => part.written !== part.bytes.length)) return
-      if (parts.some((part) => !createHash('sha256').update(part.bytes).digest().equals(part.hash)))
-        return fail(status.INVALID_ARGUMENT, 'The worker returned the wrong workspace transfer digest.')
-      clearTimeout(pending.timer)
-      delete current.snapshot
-      pending.result.resolve({
-        tree: transfer.tree,
-        head: transfer.head,
-        patch: transfer.patch.bytes,
-        commits: transfer.commits.bytes,
-        ...(transfer.index === undefined ? {} : { index: { tree: transfer.index.tree, patch: transfer.index.bytes } }),
-      })
+      if (transfer === undefined || transfer.finishing === true || !transfer.parts.complete()) return
+      transfer.finishing = true
+      void transfer.parts.finish().then(
+        ([patch = new Uint8Array(), commits = new Uint8Array(), index]) => {
+          if (current.snapshot !== pending) return transfer.parts.discard()
+          clearTimeout(pending.timer)
+          delete current.snapshot
+          pending.result.resolve({
+            tree: transfer.tree,
+            head: transfer.head,
+            patch,
+            commits,
+            ...(transfer.indexTree === undefined || index === undefined ? {} : { index: { tree: transfer.indexTree, patch: index } }),
+            release: transfer.parts.discard,
+          })
+        },
+        (error: unknown) => {
+          if (current.snapshot !== pending) return transfer.parts.discard()
+          const digest = error instanceof Error && error.message.includes('digest')
+          if (digest) return fail(status.INVALID_ARGUMENT, 'The worker returned the wrong workspace transfer digest.')
+          interruptSnapshot(current, error instanceof Error ? error : new Error('The home couldn’t keep the worker’s changes.'))
+        },
+      )
     }
-    const start: Slot['start'] = (placement, { checkout, repositories, signal, toolPort, setup, skills }) => {
-      if (closed || run !== undefined || recovering !== undefined)
-        return Promise.reject(new Error('The worker is already running an agent.'))
+    const start: Slot['start'] = (placement, { checkout, repositories, signal, toolPort, setup, skills, keep }) => {
+      if (closed || run !== undefined || recovering !== undefined || resuming !== undefined)
+        return Promise.reject(workerBusyError('The worker is already running an agent.'))
+      // Told to update, it runs nothing until it says how that went: the task waits for it, as for a busy worker.
+      if (slot !== undefined && updating.has(slot.workerId))
+        return Promise.reject(workerBusyError('The worker is updating. Its task starts once that’s done.'))
       if (signal?.aborted === true) return Promise.reject(new Error('The agent start was cancelled.'))
       const group = setup !== undefined && 'repositories' in setup ? setup.repositories : undefined
       if (
@@ -446,8 +872,11 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
               create(
                 AgentWorkspaceSetupSchema,
                 'repositories' in setup
-                  ? { repositories: setup.repositories.map((one) => ({ ...one, commands: [...one.commands] })) }
-                  : { directory: setup.directory, commands: [...setup.commands] },
+                  ? {
+                      repositories: setup.repositories.map((one) => ({ ...one, commands: [...one.commands] })),
+                      tools: [...(setup.tools ?? [])],
+                    }
+                  : { directory: setup.directory, commands: [...setup.commands], tools: [...(setup.tools ?? [])] },
               ),
             )
       if (plan !== undefined && (plan.byteLength === 0 || plan.byteLength > MAX_SETUP_BYTES))
@@ -461,10 +890,13 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
       output.on('error', () => undefined)
       const exit = deferred<AgentRunExit>()
       void exit.promise.catch(() => undefined)
+      // A large send, such as a project's whole history the first time, has longer to arrive.
+      const sending = (checkout?.size ?? 0) + (repositories ?? []).reduce((sum, one) => sum + one.checkout.size, 0)
       const starting = setTimeout(
         () => fail(status.DEADLINE_EXCEEDED, 'The worker did not start the agent in time.'),
-        (checkout === undefined && repositories === undefined && assets === undefined ? START_TIMEOUT_MS : CHECKOUT_TIMEOUT_MS) +
-          (plan === undefined ? 0 : SETUP_TIMEOUT_MS),
+        (checkout === undefined && repositories === undefined && assets === undefined
+          ? START_TIMEOUT_MS
+          : CHECKOUT_TIMEOUT_MS + transferMsOf(sending)) + (plan === undefined ? 0 : SETUP_TIMEOUT_MS),
       )
       starting.unref()
       const transfer = new AbortController()
@@ -479,67 +911,28 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
         transfer.abort()
         accept?.resolve(false)
       }
-      const capability = slot.capabilities.find((cap) => cap.projectId === placement.projectId && cap.providerId === placement.providerId)
-      const workerId = slot.workerId
-      const managed = makeManagedCommands(
-        id,
-        capability?.managedCommands === true,
-        () => run?.id === id && ownsRun(run),
-        send,
-        (message) => fail(status.INVALID_ARGUMENT, message),
-        (providerId, withSkills, withCheckout) => {
-          const cap = slot?.capabilities.find((each) => each.projectId === placement.projectId && each.providerId === providerId)
-          if (cap === undefined) return 'agent'
-          // What it lacks is what a newer worker reports it can do.
-          return cap.helperAgents && (!withSkills || cap.helperSkillFiles) && (!withCheckout || cap.helperCheckouts) ? undefined : 'update'
-        },
-        capability?.managedPreview === true
-          ? {
-              open: (commandId, port, active, signal) =>
-                previews.open(
-                  workerId,
-                  commandId,
-                  active,
-                  (tunnelId) => {
-                    sendControl({
-                      case: 'previewOpen',
-                      value: create(AgentPreviewOpenSchema, { tunnelId, port, managed: { runId: id, commandId } }),
-                    })
-                  },
-                  signal,
-                ),
-              close: (commandId) => previews.close(workerId, commandId),
-            }
-          : undefined,
-      )
-      const files = makeWorkerFiles(
-        id,
-        () => run?.id === id && ownsRun(run),
-        sendControl,
-        (message) => fail(status.INVALID_ARGUMENT, message),
-      )
-      run = {
-        id,
+      const capability = capabilitiesFor(slot, placement.projectId, placement.providerId)[0]
+      const current = newRun(id, capability, {
         starting,
         output,
-        ready: deferred<WorkerAgentProcess>(),
         exit,
         cleanup,
         toolPort,
         requiresSetup: plan !== undefined,
         requiresSkills: assets !== undefined,
-        workspaceIndex: capability?.workspaceIndex === true,
         setupRepositories: new Set(group?.map((entry) => entry.workspaceId)),
         repositories: new Set(repositories?.map((entry) => entry.workspaceId)),
-        managed,
-        files,
-        fileReads: capability?.fileReads === true,
-        tunnels: new Set(),
-        phase: 'starting',
+        resumed: false,
+        sent: {
+          projectId: placement.projectId,
+          commits: [checkout, ...(repositories ?? []).map((one) => one.checkout)].flatMap((sent) =>
+            sent === undefined ? [] : [sent.head, ...(sent.basis === undefined ? [] : [sent.basis])],
+          ),
+        },
         ...(accept === undefined ? {} : { accept }),
-      }
+      })
+      run = current
       signal?.addEventListener('abort', abort, { once: true })
-      const current = run
       const source = checkout === undefined ? undefined : sourceOf(checkout)
       const entries = repositories?.map((one) => ({
         workspaceId: one.workspaceId,
@@ -552,6 +945,7 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           ...placement,
           runId: id,
           tools: toolPort !== undefined,
+          ...(keep === true ? { keep: true } : {}),
           ...(source === undefined ? {} : { source }),
           ...(entries === undefined ? {} : { repositories: entries }),
           ...(plan === undefined ? {} : { setup: { size: plan.byteLength, sha256: createHash('sha256').update(plan).digest() } }),
@@ -578,6 +972,194 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           if (!transfer.signal.aborted) fail(status.UNAVAILABLE, 'Could not send the project workspace to the worker.')
         })
       return current.ready.promise
+    }
+    /** A run of this stream, its commands, files and tools as its worker's release offers them for its project. */
+    const newRun = (
+      id: string,
+      capability: AgentWorkerCapability | undefined,
+      given: Pick<
+        Run,
+        | 'starting'
+        | 'output'
+        | 'exit'
+        | 'cleanup'
+        | 'toolPort'
+        | 'requiresSetup'
+        | 'requiresSkills'
+        | 'setupRepositories'
+        | 'repositories'
+        | 'resumed'
+        | 'accept'
+        | 'sent'
+      >,
+    ): Run => {
+      if (slot === undefined) throw new Error('The worker stream has no hello yet.')
+      const workerId = slot.workerId
+      const projectOf = capability?.projectId
+      const managed = makeManagedCommands(
+        id,
+        capability?.managedCommands === true,
+        () => run?.id === id && ownsRun(run),
+        send,
+        (message, cause) => (busy(cause) ? fail(status.UNAVAILABLE, LEDGER_BUSY) : fail(status.INVALID_ARGUMENT, message)),
+        (providerId, withSkills, withCheckout) => {
+          const cap = slot?.capabilities.find(
+            (each) => projectOf !== undefined && covers(each, projectOf) && each.providerId === providerId,
+          )
+          if (cap === undefined) return 'agent'
+          // What it lacks is what a newer worker reports it can do.
+          return cap.helperAgents && (!withSkills || cap.helperSkillFiles) && (!withCheckout || cap.helperCheckouts) ? undefined : 'update'
+        },
+        capability?.managedPreview === true
+          ? {
+              open: (commandId, port, active, signal) =>
+                previews.open(
+                  workerId,
+                  commandId,
+                  active,
+                  (tunnelId) => {
+                    sendControl({
+                      case: 'previewOpen',
+                      value: create(AgentPreviewOpenSchema, { tunnelId, port, managed: { runId: id, commandId } }),
+                    })
+                  },
+                  signal,
+                ),
+              close: (commandId) => previews.close(workerId, commandId),
+            }
+          : undefined,
+        sendLimitOf(slot.history.keeps),
+        capability?.manyCommands === true
+          ? { terminals: capability.terminals }
+          : { terminals: capability?.terminals === true, most: OLDER_WORKER_COMMANDS },
+        busy,
+      )
+      const files = makeWorkerFiles(
+        id,
+        () => run?.id === id && ownsRun(run),
+        sendControl,
+        (message) => fail(status.INVALID_ARGUMENT, message),
+      )
+      return {
+        id,
+        ...given,
+        ready: deferred<WorkerAgentProcess>(),
+        workspaceIndex: capability?.workspaceIndex === true,
+        managed,
+        files,
+        fileReads: capability?.fileReads === true,
+        fileWrites: capability?.fileWrites === true,
+        folderFiles: capability?.folderFiles === true,
+        tunnels: new Set(),
+        phase: 'starting',
+      }
+    }
+    /** Takes up on this stream a run its worker kept going, as `kept` asked: ready once the worker says it resumed it. */
+    const resume = (
+      assignment: AgentRunAssignment,
+      wanted: { readonly toolPort?: number; readonly repositories?: ReadonlyArray<string> },
+    ) => {
+      if (slot === undefined) return
+      const output = new PassThrough({ highWaterMark: MAX_BUFFERED_BYTES })
+      output.on('error', () => undefined)
+      const exit = deferred<AgentRunExit>()
+      void exit.promise.catch(() => undefined)
+      const starting = setTimeout(
+        () => fail(status.DEADLINE_EXCEEDED, 'The worker did not take up its kept run in time.'),
+        START_TIMEOUT_MS,
+      )
+      starting.unref()
+      const capability = capabilitiesFor(slot, assignment.projectId, assignment.providerId)[0]
+      const current = newRun(assignment.runId, capability, {
+        starting,
+        output,
+        exit,
+        cleanup: () => undefined,
+        toolPort: wanted.toolPort,
+        requiresSetup: false,
+        requiresSkills: false,
+        setupRepositories: new Set(),
+        repositories: new Set(wanted.repositories ?? []),
+        resumed: true,
+      })
+      run = current
+      const workerId = slot.workerId
+      void current.ready.promise.then(
+        // One the home can't take up, for anything but a busy ledger, is stopped: nothing here holds it.
+        (process) =>
+          recordWhenFree(
+            () => kept?.taken(workerId, assignment, process),
+            busy,
+            () => void process.stop().catch(() => undefined),
+          ),
+        () => lose(workerId, assignment.runId),
+      )
+      sendControl({ case: 'resume', value: create(AgentRunResumeSchema, { runId: assignment.runId }) })
+    }
+    /** What a run ready on this stream does, as a start or a take-up gives it. */
+    const processOf = (current: Run, ready: AgentRunReady): WorkerAgentProcess => {
+      const { setup, skillsPath, workspacePath, mcpCommands } = ready
+      const hasPort = ready.toolsPort > 0 && ready.toolsPort <= 65_535
+      /** A repository of the run's by its workspace, or, where it lists and reads its folder, a set's own folder (none). */
+      const owns = (workspaceId: string, root: boolean) =>
+        current.repositories.size === 0
+          ? workspaceId === ''
+          : current.repositories.has(workspaceId) || (root && current.folderFiles && workspaceId === '')
+      return {
+        runId: current.id,
+        copiesStaging: current.workspaceIndex,
+        workspacePath,
+        ...(hasPort ? { toolPort: ready.toolsPort } : {}),
+        ...(setup === undefined ? {} : { setup }),
+        ...(skillsPath === '' ? {} : { skillsPath }),
+        ...(mcpCommands.length === 0 ? {} : { localMcp: mcpCommands.map(({ name, executable }) => ({ name, executable })) }),
+        startCommand: current.managed.start,
+        startHelper: async (requested) => {
+          const process = await current.managed.start(requested)
+          if (requested.skills === undefined && requested.checkout === undefined) return process
+          const folder = workspacePath.slice(0, workspacePath.lastIndexOf('/'))
+          const scope = `${current.id}-${requested.id}`
+          return {
+            ...process,
+            ...(requested.skills === undefined ? {} : { skillsPath: `${folder}/.${scope}.skills` }),
+            ...(requested.checkout === undefined ? {} : { checkoutPath: `${folder}/${scope}` }),
+          }
+        },
+        output: current.output,
+        exit: current.exit.promise,
+        write: (chunk) => write(current, chunk),
+        stop: () => stop(current),
+        ownsRun: () => ownsRun(current),
+        ...(current.fileWrites
+          ? {
+              writeFile: (path: string, bytes: Uint8Array, workspaceId = '') => {
+                if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.write(workspaceId, path, bytes)
+              },
+            }
+          : {}),
+        ...(current.fileReads
+          ? {
+              readFile: (path: string, workspaceId = '') => {
+                if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.read(workspaceId, path)
+              },
+            }
+          : {}),
+        ...(current.folderFiles
+          ? {
+              listFiles: (path: string, workspaceId = '') => {
+                if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.list(workspaceId, path)
+              },
+            }
+          : {}),
+        startTerminal: (input) => current.managed.terminal(input),
+        readPatch: (baseTree, baseHead, workspaceId, captureIndex) => {
+          if (captureIndex && !current.workspaceIndex) return Promise.reject(new Error('Update this worker to copy its staged files.'))
+          return readPatch(current, baseTree, baseHead, workspaceId, captureIndex)
+        },
+      }
     }
     const write = async (current: Run, bytes: Uint8Array): Promise<void> => {
       for (let offset = 0; offset < bytes.byteLength; offset += MAX_AGENT_CHUNK) {
@@ -611,13 +1193,12 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
     call.once('cancelled', lost)
     call.once('close', lost)
     call.once('error', lost)
-    call.once('end', () => fail(status.CANCELLED, 'The worker closed its agent stream.'))
-    call.on('data', (bytes: Buffer) => {
+    const receive = (bytes: Buffer): void => {
       if (closed) return
-      const workerId = enrolledWorker()
-      if (workerId === undefined || (slot !== undefined && slot.workerId !== workerId))
-        return fail(status.UNAUTHENTICATED, 'The worker certificate is not enrolled.')
       try {
+        const workerId = frames.before(enrolledWorker)
+        if (workerId === undefined || (slot !== undefined && slot.workerId !== workerId))
+          return fail(status.UNAUTHENTICATED, 'The worker certificate is not enrolled.')
         const { payload } = fromBinary(AgentWorkerFrameSchema, bytes, { readUnknownFields: false })
         if (slot === undefined) {
           if (payload.case !== 'hello' || payload.value.workerId !== workerId || payload.value.version !== WORKER_PROTOCOL_VERSION)
@@ -629,29 +1210,124 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
             capabilities.length === 0 ||
             capabilities.length > MAX_CAPABILITIES ||
             distinct.size !== capabilities.length ||
-            capabilities.some(({ projectId, providerId }) => !validWorkerProtocolId(projectId, 'proj_') || !PROVIDER_ID.test(providerId))
+            capabilities.some(
+              ({ projectId, providerId }) =>
+                !(validWorkerProtocolId(projectId, 'proj_') || (payload.value.anyProject && projectId === ANY_PROJECT)) ||
+                !PROVIDER_ID.test(providerId),
+            ) ||
+            payload.value.signedIn.length > MAX_CAPABILITIES ||
+            payload.value.signedIn.some((providerId) => !PROVIDER_ID.test(providerId)) ||
+            payload.value.release.length > 64 ||
+            payload.value.histories.length > MAX_WORKER_HISTORIES ||
+            new Set(payload.value.histories.map(({ projectId }) => projectId)).size !== payload.value.histories.length ||
+            payload.value.histories.some(
+              ({ projectId, commits }) =>
+                !validWorkerProtocolId(projectId, 'proj_') ||
+                commits.length > MAX_WORKER_HISTORY_COMMITS ||
+                commits.some((commit) => !objectId.test(commit)),
+            ) ||
+            payload.value.detachedRuns.length > MAX_KEPT_NAMED ||
+            payload.value.detachedRuns.some((runId) => !validWorkerProtocolId(runId, 'war_'))
           )
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid agent capabilities.')
-          if (slots.has(workerId)) return fail(status.ALREADY_EXISTS, 'This worker already has an agent stream.')
-          if (!validWorkerProtocolId(payload.value.journalId, 'wjn_') || !ledger.bind(workerId, payload.value.journalId))
+          sideBySide = payload.value.sideBySide
+          const others = streamsOf(workerId)
+          // An older release has one stream; one that runs tasks side by side opens one beside each at work.
+          if (others.length > 0 && !(sideBySide && others.every((one) => one.sideBySide)))
+            return fail(status.ALREADY_EXISTS, 'This worker already has an agent stream.')
+          const { journalId } = payload.value
+          if (!validWorkerProtocolId(journalId, 'wjn_') || !frames.before(() => ledger.bind(workerId, journalId)))
             return fail(status.PERMISSION_DENIED, 'The worker does not have its enrolled execution journal.')
-          recovering = ledger.outstanding(workerId)
+          keptBy.set(workerId, new Set(payload.value.detachedRuns))
+          if (payload.value.moreDetached) keepsMore.add(workerId)
+          else keepsMore.delete(workerId)
           capacity = capacityOf(payload.value.capacity)
           accountReserved = payload.value.capacity?.accountReserved ?? false
           reserveBeforeTransfer = payload.value.reserveBeforeTransfer
           sampledAt = performance.now()
+          const hello = payload.value
           slot = {
             workerId,
+            sideBySide,
+            said: {
+              ...(hello.reportsSignIn ? { signedIn: [...new Set(hello.signedIn)] } : {}),
+              ...(hello.release === '' ? {} : { release: hello.release }),
+              ...(hello.anyProject ? { anyProject: true } : {}),
+              ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
+              ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
+            },
             capabilities,
+            history: {
+              keeps: hello.keepsHistory,
+              commits: new Map(hello.keepsHistory ? hello.histories.map(({ projectId, commits }) => [projectId, [...commits]]) : []),
+            },
             start,
             openTools,
             busy: () =>
-              run !== undefined || recovering !== undefined || (accountReserved && performance.now() - sampledAt <= AGENT_WORKER_LEASE_MS),
+              run !== undefined ||
+              recovering !== undefined ||
+              resuming !== undefined ||
+              updating.has(workerId) ||
+              (!sideBySide && accountReserved && performance.now() - sampledAt <= AGENT_WORKER_LEASE_MS),
+            idle: () => !closed && run === undefined && recovering === undefined && resuming === undefined && !updating.has(workerId),
+            holding: () => run?.id ?? recovering?.runId ?? resuming?.runId,
             capacity: () => (performance.now() - sampledAt > AGENT_WORKER_LEASE_MS ? undefined : capacity),
+            stopRun: () => {
+              if (closed || run === undefined) return false
+              void stop(run).catch(() => undefined)
+              return true
+            },
+            remove: () => {
+              // A run, or one to reconcile, holds its workspace: the home doesn't remove a worker then.
+              if (closed || run !== undefined || recovering !== undefined || resuming !== undefined) return false
+              const told = send({ case: 'removed', value: create(AgentWorkerRemovedSchema) })
+              release(new Error('The person removed this worker.'))
+              void told.then(
+                () => call.end(),
+                () => undefined,
+              )
+              return true
+            },
+            end: (error) => {
+              if (closed) return
+              release(error)
+              call.end()
+            },
+            reconcile: (owed) => {
+              recovering = owed
+              sendControl({ case: 'reconcile', value: create(AgentRunReconcileSchema, owed) })
+            },
+            takeUp: (owed, wanted) => {
+              resuming = owed
+              resume(owed, wanted)
+            },
+            update: () => {
+              if (
+                closed ||
+                slot === undefined ||
+                run !== undefined ||
+                recovering !== undefined ||
+                resuming !== undefined ||
+                updating.has(slot.workerId) ||
+                holdingAny(slot.workerId) ||
+                slot.said.updatesOnRequest !== true ||
+                held(slot.workerId)
+              )
+                return false
+              updating.add(slot.workerId)
+              updatingHere = true
+              stopRetry(slot.workerId)
+              // Told now: started, from the home's side, and no longer the person's to take back.
+              setUpdate(slot.workerId, { state: 'started' })
+              sendControl({ case: 'update', value: create(AgentWorkerUpdateSchema) })
+              return true
+            },
           }
-          slots.set(workerId, slot)
+          const streams = slots.get(workerId) ?? new Set<Slot>()
+          streams.add(slot)
+          slots.set(workerId, streams)
           renew(AGENT_WORKER_LEASE_MS)
-          reportConnection('connected')
+          if (streams.size === 1) reportConnection('connected', workerId)
           sendControl({
             case: 'hello',
             value: create(AgentHomeHelloSchema, {
@@ -660,20 +1336,74 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
               version: WORKER_PROTOCOL_VERSION,
               leaseMs: AGENT_WORKER_LEASE_MS,
               reserveBeforeTransfer,
+              // What comes back goes through its disk (agentReceived.ts): each part up to the protocol's 4 GiB.
+              takesLargeCheckpoints: true,
             }),
           })
-          if (recovering !== undefined) sendControl({ case: 'reconcile', value: create(AgentRunReconcileSchema, recovering) })
+          // What its worker may still be at, and no stream of it holds: taken up, or reconciled, on this stream.
+          offerOwed(workerId)
+          // A start waiting for a stream of this worker has one now.
+          if (slot.idle()) wake(workerId)
+          // An update asked for: back on a new release, it's done; otherwise asked again here, where it can be.
+          const asked = updates.get(workerId)
+          if (
+            asked !== undefined &&
+            (asked.update.state === 'asked' || asked.update.state === 'started' || asked.update.state === 'waiting')
+          ) {
+            if (hello.release !== '' && asked.from !== undefined && hello.release !== asked.from)
+              setUpdate(workerId, { state: 'done', version: hello.release })
+            else if (!hello.updatesOnRequest) setUpdate(workerId, { state: 'failed', message: WORKER_UPDATE_UNSUPPORTED })
+            else if (recovering === undefined && resuming === undefined) slot.update()
+          }
+          return
+        }
+        if (payload.case === 'updateState') {
+          // Only as an answer to the home asking, on this stream.
+          if (!updatingHere) return fail(status.FAILED_PRECONDITION, 'The worker said how an update went that wasn’t asked for.')
+          const { outcome, version, message } = payload.value
+          if (version.length > 64) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid update version.')
+          if (outcome === AgentWorkerUpdateOutcome.STARTED) setUpdate(workerId, { state: 'started' })
+          else if (outcome === AgentWorkerUpdateOutcome.CURRENT) {
+            updatingHere = false
+            updating.delete(workerId)
+            setUpdate(workerId, { state: 'current', ...(version === '' ? {} : { version }) })
+          } else if (outcome === AgentWorkerUpdateOutcome.WAITING) {
+            // Something of its own runs: asked again here before long, sooner the first times, and on any new stream.
+            updatingHere = false
+            updating.delete(workerId)
+            const waits = updates.get(workerId)?.waits ?? 0
+            setUpdate(workerId, { state: 'waiting' }, waits + 1)
+            stopRetry(workerId)
+            const again = setTimeout(
+              () => {
+                retries.delete(workerId)
+                dispatch(workerId)
+              },
+              Math.min(workerUpdateTiming.retryMaxMs, workerUpdateTiming.retryMs * 2 ** waits),
+            )
+            again.unref()
+            retries.set(workerId, again)
+          } else if (outcome === AgentWorkerUpdateOutcome.FAILED) {
+            updatingHere = false
+            updating.delete(workerId)
+            const said = message.trim().slice(0, MAX_UPDATE_MESSAGE)
+            setUpdate(workerId, { state: 'failed', message: said === '' ? 'Its updater stopped without saying why.' : said })
+          } else return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid update outcome.')
           return
         }
         // A project grant can end independently of the worker certificate. Let the same
         // stream confirm stop, while rejecting any further effect from its withdrawn run.
-        if (run !== undefined && !ledger.permitsRun(workerId, run.id)) {
-          void stop(run).catch(() => undefined)
+        const ongoing = run
+        if (ongoing !== undefined && !frames.before(() => ledger.permitsRun(workerId, ongoing.id))) {
+          void stop(ongoing).catch(() => undefined)
           if (payload.case !== 'heartbeat' && payload.case !== 'exit') return
         }
         if (payload.case === 'heartbeat') {
           if (payload.value.sequence !== sequence + 1) return fail(status.INVALID_ARGUMENT, 'The worker heartbeat was out of order.')
           sequence = payload.value.sequence
+          if (payload.value.reportsSignIn && payload.value.signedIn.every((providerId) => PROVIDER_ID.test(providerId)))
+            slot.said = { ...slot.said, signedIn: [...new Set(payload.value.signedIn)].slice(0, MAX_CAPABILITIES) }
+          if (payload.value.readiness !== undefined) slot.said = { ...slot.said, readiness: readinessOf(payload.value.readiness) }
           if (payload.value.capacity !== undefined) {
             capacity = capacityOf(payload.value.capacity)
             accountReserved = payload.value.capacity.accountReserved
@@ -688,7 +1418,8 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
             return fail(status.PERMISSION_DENIED, 'The worker has not reconciled its previous agent run.')
           if (payload.value.outcome === AgentRunOutcome.UNCONFIRMED)
             return fail(status.FAILED_PRECONDITION, 'The previous agent run has not stopped.')
-          if (!ledger.finish(workerId, payload.value))
+          const exit = payload.value
+          if (!frames.before(() => ledger.finish(workerId, exit)))
             return fail(status.FAILED_PRECONDITION, 'The previous agent run is no longer current.')
           recovering = undefined
           lost()
@@ -696,21 +1427,41 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           return
         }
         const current = run
+        if (payload.case === 'filePutResult') {
+          if (current === undefined || !current.fileWrites)
+            return fail(status.FAILED_PRECONDITION, 'The worker answered a file the home didn’t put.')
+          // Each answer asks the ledger whether the run still owns its files before it does anything.
+          if (current.phase !== 'stopping') frames.before(() => current.files.written(payload))
+          return
+        }
+        if (payload.case === 'fileListing') {
+          if (current === undefined || !current.folderFiles)
+            return fail(status.PERMISSION_DENIED, 'There is no active workspace for this folder.')
+          if (current.phase !== 'stopping') frames.before(() => current.files.listed(payload))
+          return
+        }
         if (payload.case === 'fileResult' || payload.case === 'fileChunk') {
           if (current === undefined || !current.fileReads)
             return fail(status.PERMISSION_DENIED, 'There is no active workspace for this file.')
-          if (current.phase !== 'stopping') current.files.receive(payload)
+          if (current.phase !== 'stopping') frames.before(() => current.files.receive(payload))
           return
         }
-        if (payload.case === 'managedReady' || payload.case === 'managedOutput' || payload.case === 'managedExit') {
+        if (
+          payload.case === 'managedReady' ||
+          payload.case === 'managedOutput' ||
+          payload.case === 'managedExit' ||
+          payload.case === 'terminalFront'
+        ) {
           if (current === undefined) return fail(status.PERMISSION_DENIED, 'There is no active worker workspace for this command.')
-          if (current.phase !== 'stopping') current.managed.receive(payload)
+          // As a file's: whether the run still owns its commands is asked first.
+          if (current.phase !== 'stopping') frames.before(() => current.managed.receive(payload))
           return
         }
         if (
           current === undefined ||
           (payload.case !== 'accepted' &&
             payload.case !== 'ready' &&
+            payload.case !== 'resumed' &&
             payload.case !== 'output' &&
             payload.case !== 'exit' &&
             payload.case !== 'snapshot' &&
@@ -728,8 +1479,10 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           delete current.accept
           return
         }
-        if (payload.case === 'ready') {
+        if (payload.case === 'ready' || payload.case === 'resumed') {
           if (current.phase === 'stopping' && validPath(payload.value.workspacePath)) return
+          if ((payload.case === 'resumed') !== current.resumed)
+            return fail(status.INVALID_ARGUMENT, 'The worker said it resumed a run it wasn’t asked to take up.')
           const hasPort = payload.value.toolsPort > 0 && payload.value.toolsPort <= 65_535
           const { setup, skillsPath, workspacePath, mcpCommands } = payload.value
           const names = new Set(mcpCommands.map(({ name }) => name))
@@ -746,7 +1499,7 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
             current.phase !== 'starting' ||
             current.accept !== undefined ||
             !validPath(workspacePath) ||
-            !validSetupResult(current, setup) ||
+            (current.resumed ? setup !== undefined : !validSetupResult(current, setup)) ||
             invalidMcp ||
             names.size > MAX_MCP_COMMANDS ||
             names.size !== mcpCommands.length ||
@@ -757,43 +1510,9 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           clearTimeout(current.starting)
           current.cleanup()
           current.phase = 'running'
-          current.ready.resolve({
-            workspacePath: payload.value.workspacePath,
-            ...(hasPort ? { toolPort: payload.value.toolsPort } : {}),
-            ...(setup === undefined ? {} : { setup }),
-            ...(skillsPath === '' ? {} : { skillsPath }),
-            ...(mcpCommands.length === 0 ? {} : { localMcp: mcpCommands.map(({ name, executable }) => ({ name, executable })) }),
-            startCommand: current.managed.start,
-            startHelper: async (requested) => {
-              const process = await current.managed.start(requested)
-              if (requested.skills === undefined && requested.checkout === undefined) return process
-              const folder = workspacePath.slice(0, workspacePath.lastIndexOf('/'))
-              const scope = `${current.id}-${requested.id}`
-              return {
-                ...process,
-                ...(requested.skills === undefined ? {} : { skillsPath: `${folder}/.${scope}.skills` }),
-                ...(requested.checkout === undefined ? {} : { checkoutPath: `${folder}/${scope}` }),
-              }
-            },
-            output: current.output,
-            exit: current.exit.promise,
-            write: (chunk) => write(current, chunk),
-            stop: () => stop(current),
-            ownsRun: () => ownsRun(current),
-            ...(current.fileReads
-              ? {
-                  readFile: (path: string, workspaceId = '') => {
-                    if (current.repositories.size === 0 ? workspaceId !== '' : !current.repositories.has(workspaceId))
-                      return Promise.reject(new Error('This run does not own that repository.'))
-                    return current.files.read(workspaceId, path)
-                  },
-                }
-              : {}),
-            readPatch: (baseTree, baseHead, workspaceId, captureIndex) => {
-              if (captureIndex && !current.workspaceIndex) return Promise.reject(new Error('Update this worker to copy its staged files.'))
-              return readPatch(current, baseTree, baseHead, workspaceId, captureIndex)
-            },
-          })
+          // Taken into its copy of the history: the next send to it leaves that out, whatever its waiting stream said.
+          if (current.sent !== undefined && slot !== undefined) noteSent(slot.workerId, current.sent.projectId, current.sent.commits)
+          current.ready.resolve(processOf(current, payload.value))
           return
         }
         if (payload.case === 'output') {
@@ -813,14 +1532,22 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           const pending = current.snapshot
           if (pending === undefined) return fail(status.FAILED_PRECONDITION, 'There is no request for workspace changes.')
           if (payload.case === 'snapshot') {
-            const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index } = payload.value
+            const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, problem } = payload.value
             if (pending.transfer !== undefined) return fail(status.INVALID_ARGUMENT, 'The worker already sent its patch metadata.')
             if (payload.value.workspaceId !== pending.workspaceId)
               return fail(status.INVALID_ARGUMENT, 'The worker returned changes for a different repository.')
-            if (unavailable) return interruptSnapshot(current, new Error('The worker could not read its workspace changes.'))
+            if (unavailable)
+              return interruptSnapshot(
+                current,
+                new Error(
+                  SHOWN_PROBLEM.test(problem)
+                    ? problem
+                    : slot?.history.keeps === true
+                      ? 'The worker could not read its workspace changes.'
+                      : `The worker could not read its workspace changes. Where they’re large, update the worker: on its older release it sends back at most ${sendSizeWords(OLDER_WORKER_COMMIT_BYTES)} of new commits and ${sendSizeWords(OLDER_WORKER_PATCH_BYTES)} of other changes at once.`,
+                ),
+              )
             if (
-              size > MAX_PATCH_BYTES ||
-              commitsSize > MAX_COMMIT_BUNDLE_BYTES ||
               !objectId.test(tree) ||
               !objectId.test(head) ||
               sha256.byteLength !== 32 ||
@@ -830,54 +1557,66 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
               (index !== undefined &&
                 (!objectId.test(index.tree) ||
                   index.tree.length !== pending.baseTree.length ||
-                  index.size > MAX_PATCH_BYTES ||
                   index.sha256.byteLength !== 32 ||
                   (index.tree === pending.baseTree) !== (index.size === 0)))
             )
               return fail(status.INVALID_ARGUMENT, 'The worker sent invalid workspace transfer metadata.')
-            pending.transfer = {
-              tree,
-              head,
-              patch: { bytes: Buffer.alloc(size), hash: sha256, written: 0 },
-              commits: { bytes: Buffer.alloc(commitsSize), hash: commitsSha256, written: 0 },
-              ...(index === undefined
-                ? {}
-                : { index: { tree: index.tree, bytes: Buffer.alloc(index.size), hash: index.sha256, written: 0 } }),
+            let parts: ReceivingParts
+            try {
+              parts = receiveParts([
+                { size, sha256 },
+                { size: commitsSize, sha256: commitsSha256 },
+                ...(index === undefined ? [] : [{ size: index.size, sha256: index.sha256 }]),
+              ])
+            } catch (error) {
+              // No room for them here: said so, and the changes stay on the worker.
+              return interruptSnapshot(current, error instanceof Error ? error : new Error('The home couldn’t keep the worker’s changes.'))
             }
+            pending.transfer = { tree, head, parts, ...(index === undefined ? {} : { indexTree: index.tree }) }
+            // Large changes have longer to arrive, at a slow link's pace.
+            clearTimeout(pending.timer)
+            pending.timer = setTimeout(
+              () => fail(status.DEADLINE_EXCEEDED, 'The worker did not return its workspace changes.'),
+              SNAPSHOT_TIMEOUT_MS + transferMsOf(size + commitsSize + (index?.size ?? 0)),
+            )
+            pending.timer.unref()
             finishSnapshot(current, pending)
             return
           }
-          const part =
-            payload.case === 'patch'
-              ? pending.transfer?.patch
-              : payload.case === 'indexPatch'
-                ? pending.transfer?.index
-                : pending.transfer?.commits
+          const at = payload.case === 'patch' ? 0 : payload.case === 'commits' ? 1 : 2
           const { data } = payload.value
-          if (
-            part === undefined ||
-            data.byteLength === 0 ||
-            data.byteLength > MAX_AGENT_CHUNK ||
-            part.written + data.byteLength > part.bytes.length
-          )
-            return fail(status.INVALID_ARGUMENT, 'The worker sent invalid workspace transfer bytes.')
-          part.bytes.set(data, part.written)
-          part.written += data.byteLength
+          const transfer = pending.transfer
+          const written =
+            transfer === undefined || data.byteLength > MAX_AGENT_CHUNK || (at === 2 && transfer.indexTree === undefined)
+              ? 'invalid'
+              : transfer.parts.write(at, data)
+          if (written === 'invalid') return fail(status.INVALID_ARGUMENT, 'The worker sent invalid workspace transfer bytes.')
+          if (written === 'wait' && transfer !== undefined) {
+            // Its disk is slower than the worker: the worker waits for it.
+            call.pause()
+            void transfer.parts.drained(at).then(() => {
+              if (!closed) call.resume()
+            })
+          }
           finishSnapshot(current, pending)
           return
         }
         if (!validOutcome(payload.value)) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent outcome.')
-        if (payload.value.outcome !== AgentRunOutcome.UNCONFIRMED && !ledger.finish(workerId, payload.value))
+        const exit = payload.value
+        if (exit.outcome !== AgentRunOutcome.UNCONFIRMED && !frames.before(() => ledger.finish(workerId, exit)))
           return fail(status.FAILED_PRECONDITION, 'The agent run is no longer current.')
         clearTimeout(current.starting)
         clearTimeout(current.stopping)
         current.cleanup()
         current.ready.reject(
-          new Error(
-            payload.value.workerBusy
-              ? 'This worker account is busy. Wait for its current task to finish.'
-              : 'The worker could not start the agent. Check the worker log and provider setup.',
-          ),
+          payload.value.workerBusy
+            ? workerBusyError('This worker account is busy. Wait for its current task to finish.')
+            : new Error(
+                // Its own words where it gave them, such as the disk the task's checkout needs there.
+                SHOWN_PROBLEM.test(payload.value.problem)
+                  ? payload.value.problem
+                  : 'The worker could not start the agent. Check the worker log and provider setup.',
+              ),
         )
         current.files.close(new Error('The worker workspace ended.'))
         current.managed.close(new Error('The worker workspace ended.'))
@@ -886,81 +1625,253 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
         current.output.end()
         current.exit.resolve(payload.value)
         run = undefined
+        resuming = undefined
         lost()
         call.end()
-      } catch {
+      } catch (error) {
+        if (frames.again(error)) return
+        if (busy(error)) return fail(status.UNAVAILABLE, LEDGER_BUSY)
         fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent frame.')
       }
-    })
+    }
+    // Each frame asks the ledger before it changes anything (`frames.before`), but a hello's look at the runs owed.
+    const frames = framesInOrder(receive, () => fail(status.CANCELLED, 'The worker closed its agent stream.'), busy, call)
+    call.on('data', frames.push)
+    call.once('end', frames.end)
+  }
+
+  /** A worker as its streams say it: the latest's words, and whether it can take a task now. */
+  const workerOf = (workerId: string) => {
+    const streams = streamsOf(workerId)
+    const last = streams.at(-1)
+    if (last === undefined) return undefined
+    const sideBySide = streams.every((one) => one.sideBySide)
+    return {
+      last,
+      sideBySide,
+      // Side by side, it takes another whenever it isn't updating; otherwise while its one stream is free.
+      busy: sideBySide ? updating.has(workerId) : streams.some((one) => one.busy()),
+      running: streams.filter((one) => one.holding() !== undefined).length,
+    }
+  }
+  /** A stream of the worker waiting for work: the one there now, or, on a worker that opens one beside each at work, its next. */
+  const waitingStream = async (workerId: string, signal?: AbortSignal): Promise<Slot | undefined> => {
+    const deadline = performance.now() + NEXT_STREAM_MS
+    for (;;) {
+      const streams = streamsOf(workerId)
+      const free = streams.find((one) => one.idle())
+      if (free !== undefined) return free
+      // An older release has one stream: its start says it's busy.
+      if (streams.length === 0 || !streams.every((one) => one.sideBySide) || updating.has(workerId)) return streams[0]
+      const left = deadline - performance.now()
+      if (left <= 0 || signal?.aborted === true) return undefined
+      await new Promise<void>((resolve) => {
+        const waiting = waiters.get(workerId) ?? new Set()
+        waiters.set(workerId, waiting)
+        const done = () => {
+          clearTimeout(timer)
+          waiting.delete(done)
+          signal?.removeEventListener('abort', done)
+          if (waiting.size === 0) waiters.delete(workerId)
+          resolve()
+        }
+        const timer = setTimeout(done, left)
+        timer.unref()
+        waiting.add(done)
+        signal?.addEventListener('abort', done, { once: true })
+      })
+    }
   }
 
   return {
     connect,
     connectPreview: previews.connect,
+    /** What takes up the runs workers kept going after their streams ended (`AgentKeptRuns`). */
+    keepRuns: (handlers: AgentKeptRuns): void => {
+      kept = handlers
+      for (const workerId of slots.keys()) offerOwed(workerId)
+    },
     list: (projectId: string): ReadonlyArray<AvailableAgentWorker> =>
-      [...slots.values()]
-        .filter(({ workerId }) => ledger.permits(workerId, projectId))
-        .map(({ workerId, capabilities, busy, capacity }) => {
+      [...slots.keys()]
+        .filter((workerId) => ledger.permits(workerId, projectId))
+        .flatMap((workerId) => {
+          const worker = workerOf(workerId)
+          if (worker === undefined) return []
+          const { capabilities, capacity, said } = worker.last
           const reported = capacity()
-          return {
-            workerId,
-            capabilities: capabilities.filter((item) => item.projectId === projectId),
-            busy: busy(),
-            ...(reported === undefined ? {} : { capacity: reported }),
-          }
+          return [
+            {
+              workerId,
+              ...(said.signedIn === undefined ? {} : { signedIn: said.signedIn }),
+              ...(said.readiness === undefined ? {} : { readiness: said.readiness }),
+              // One for any project is, here, for this one.
+              capabilities: capabilities.filter((item) => covers(item, projectId)).map((item) => ({ ...item, projectId })),
+              busy: worker.busy,
+              ...(worker.sideBySide ? { sideBySide: true } : {}),
+              running: worker.running,
+              ...(reported === undefined ? {} : { capacity: reported }),
+            },
+          ]
         })
         .filter((item) => item.capabilities.length > 0),
     /** Every worker connected now, whatever it may work on: for the home's own list of its workers, not for placing work. */
     connected: (): ReadonlyArray<AvailableAgentWorker> =>
-      [...slots.values()].map(({ workerId, capabilities, busy, capacity }) => {
+      [...slots.keys()].flatMap((workerId) => {
+        const worker = workerOf(workerId)
+        if (worker === undefined) return []
+        const { capabilities, capacity, said } = worker.last
         const reported = capacity()
-        return {
-          workerId,
-          capabilities: capabilities.map(({ projectId, providerId }) => ({ projectId, providerId })),
-          busy: busy(),
-          ...(reported === undefined ? {} : { capacity: reported }),
-        }
+        return [
+          {
+            workerId,
+            ...said,
+            capabilities: capabilities.map(({ projectId, providerId }) => ({ projectId, providerId })),
+            busy: worker.busy,
+            ...(worker.sideBySide ? { sideBySide: true } : {}),
+            running: worker.running,
+            ...(reported === undefined ? {} : { capacity: reported }),
+          },
+        ]
       }),
-    openTools: (workerId: string, runId: string, invalidate: () => void) => slots.get(workerId)?.openTools(runId, invalidate),
+    openTools: (workerId: string, runId: string, invalidate: () => void) => {
+      for (const stream of streamsOf(workerId)) {
+        if (stream.holding() !== runId) continue
+        const opened = stream.openTools(runId, invalidate)
+        if (opened !== undefined) return opened
+      }
+      return undefined
+    },
+    /**
+     * What a connected worker holds of a project's history, as its stream said: what a send to it for that project may leave
+     * out, and how large it may be. None where it isn't connected.
+     */
+    history: (workerId: string, projectId: string): WorkerHistory | undefined => {
+      const slot = latest(workerId)
+      if (slot === undefined) return undefined
+      const said = slot.history.commits.get(projectId) ?? []
+      const sent = slot.history.keeps ? (sentTo.get(workerId)?.get(projectId) ?? []) : []
+      return {
+        keeps: slot.history.keeps,
+        commits: [...new Set([...said, ...sent])],
+        maxBytes: sendLimitOf(slot.history.keeps),
+      }
+    },
+    /**
+     * Stops the run a connected worker of an older release holds that the home has no use for any more (`Slot.stopRun`).
+     * One that runs tasks side by side holds nothing a start waits for.
+     */
+    stopRun: (workerId: string): boolean => {
+      const worker = workerOf(workerId)
+      if (worker === undefined || worker.sideBySide) return false
+      return worker.last.stopRun()
+    },
+    /** Tells a worker connected now that the person removed it: whether it was there, idle, to hear it. */
+    remove: (workerId: string): boolean => {
+      const streams = streamsOf(workerId)
+      if (streams.length === 0 || holdingAny(workerId)) return false
+      const [told, ...others] = streams
+      if (told === undefined || !told.remove()) return false
+      for (const other of others) other.end(new Error('The person removed this worker.'))
+      return true
+    },
+    /**
+     * Asks a worker to update now: at once where it is connected and idle, else as soon as it is (its next stream, after
+     * its run or once it connects). Refused for one connected that can't be asked. What it ran when asked tells its new
+     * release by; `release` is what the home last knew of one that isn't connected.
+     */
+    update: (workerId: string, release?: string, isHeld?: (workerId: string) => boolean): boolean => {
+      if (isHeld !== undefined) held = isHeld
+      const slot = latest(workerId)
+      if (slot !== undefined && slot.said.updatesOnRequest !== true) return false
+      const was = updates.get(workerId)?.update.state
+      if (was !== 'asked' && was !== 'started' && was !== 'waiting')
+        updates.set(workerId, { update: { state: 'asked' }, from: slot?.said.release ?? release, at: performance.now(), waits: 0 })
+      // Asked again while it waits: now, not at its retry.
+      stopRetry(workerId)
+      dispatch(workerId)
+      return true
+    },
+    /** Tells a worker asked to update, now that its home holds it no longer (`update`'s `isHeld`), where it can be told. */
+    retryUpdate: (workerId: string): void => dispatch(workerId),
+    /** Takes back an update asked for that the worker hasn't been told of yet: whether there was one. */
+    cancelUpdate: (workerId: string): boolean => {
+      const state = updates.get(workerId)?.update.state
+      if (state !== 'asked' && state !== 'waiting') return false
+      stopRetry(workerId)
+      updates.delete(workerId)
+      return true
+    },
+    /**
+     * Where a worker's update stands, where one was asked for: one that ended is said for a while, then forgotten; one
+     * that began and never came back on a new release, failed.
+     */
+    updateOf: (workerId: string): WorkerUpdate | undefined => {
+      const entry = updates.get(workerId)
+      if (entry === undefined) return undefined
+      const age = performance.now() - entry.at
+      const { update } = entry
+      if (update.state === 'started' && age > workerUpdateTiming.returnMs && !slots.has(workerId)) {
+        setUpdate(workerId, { state: 'failed', message: WORKER_UPDATE_LOST })
+        return updates.get(workerId)?.update
+      }
+      const shown = update.state === 'failed' ? workerUpdateTiming.failedShownMs : workerUpdateTiming.shownMs
+      if ((update.state === 'done' || update.state === 'current' || update.state === 'failed') && age > shown) {
+        updates.delete(workerId)
+        return undefined
+      }
+      return update
+    },
     start: async (workerId: string, placement: AgentPlacement, options: AgentRunOptions = {}): Promise<WorkerAgentProcess> => {
       const { checkout, repositories, toolPort, skills } = options
       if (toolPort !== undefined && (!Number.isInteger(toolPort) || toolPort < 1 || toolPort > 65_535))
         throw new Error('The worker needs a valid local tool server port.')
-      const slot = slots.get(workerId)
+      const known = latest(workerId)
       if (
-        slot === undefined ||
+        known === undefined ||
         !ledger.permits(workerId, placement.projectId) ||
-        !supports(slot, placement.projectId, placement.providerId)
+        !supports(known, placement.projectId, placement.providerId)
       )
-        return Promise.reject(new Error('This worker is unavailable for that project and provider.'))
+        return Promise.reject(
+          new Error(
+            placement.providerId === '' && known !== undefined && supports(known, placement.projectId, placement.providerId) === false
+              ? 'Update this worker to open a task’s folder there with no agent of its own.'
+              : 'This worker is unavailable for that project and provider.',
+          ),
+        )
       if (!validWorkerProtocolId(placement.workspaceId, 'ws_')) return Promise.reject(new Error('The worker needs a valid workspace ID.'))
-      if (checkout !== undefined && !validCheckout(checkout)) throw new Error('The worker needs a valid, bounded Git bundle.')
+      if (options.keep === true && placement.providerId !== '') throw new Error('Only a task’s folder is kept through the home’s absence.')
+      if (options.requireReady === true && placement.providerId !== '') {
+        const unready = unreadyOf(known.said.readiness, placement.providerId)
+        if (unready !== undefined) return Promise.reject(new Error(unready))
+      }
+      const offered = capabilitiesFor(known, placement.projectId, placement.providerId)
+      const limit = sendLimitOf(known.history.keeps)
+      if (checkout !== undefined && !validCheckout(checkout, limit)) throw new Error('The worker needs a valid, bounded Git bundle.')
       if (repositories !== undefined) {
-        if (checkout !== undefined || !validRepositorySet(repositories, placement.workspaceId))
+        const together = repositories.reduce((sum, one) => sum + one.checkout.size, 0)
+        // Each fits, but not all at once: an older worker takes a set only up to its own limit.
+        if (checkout === undefined && !known.history.keeps && together > MAX_WORKER_SET_BYTES)
+          throw new Error(
+            `The task’s repositories come to ${sendSizeWords(together)} together; this worker takes at most ${sendSizeWords(MAX_WORKER_SET_BYTES)} at once on its release. Update the worker, or run this task on the home.`,
+          )
+        if (checkout !== undefined || !validRepositorySet(repositories, placement.workspaceId, known.history.keeps))
           throw new Error('The worker needs a valid, bounded set of Git repositories.')
-        if (
-          !slot.capabilities.some(
-            (cap) => cap.projectId === placement.projectId && cap.providerId === placement.providerId && cap.workspaceSets,
-          )
-        )
-          throw new Error('Update this worker to run a task with several repositories.')
+        if (!offered.some((cap) => cap.workspaceSets)) throw new Error('Update this worker to run a task with several repositories.')
       }
-      if (skills !== undefined) {
-        if (
-          !slot.capabilities.some(
-            (cap) => cap.projectId === placement.projectId && cap.providerId === placement.providerId && cap.skillFiles,
-          )
-        )
-          throw new Error('Update this worker to load the selected skills.')
-      }
-      if (
-        options.setup !== undefined &&
-        !slot.capabilities.some(
-          (entry) => entry.projectId === placement.projectId && entry.providerId === placement.providerId && entry.workspaceSetup,
-        )
-      )
+      if (skills !== undefined && !offered.some((cap) => cap.skillFiles)) throw new Error('Update this worker to load the selected skills.')
+      if (options.setup !== undefined && !offered.some((entry) => entry.workspaceSetup))
         throw new Error('Update this worker to run the project’s setup in its task checkout.')
-      return slot.start(placement, options)
+      // A worker that runs tasks side by side opens a stream beside each at work: one taken just now, the next.
+      for (;;) {
+        const slot = await waitingStream(workerId, options.signal)
+        if (slot === undefined)
+          throw new Error(
+            options.signal?.aborted === true ? 'The agent start was cancelled.' : 'The worker didn’t open its next stream in time.',
+          )
+        // Taken by another start as both waited: the next one.
+        if (slot.sideBySide && !slot.idle() && !updating.has(workerId)) continue
+        return slot.start(placement, options)
+      }
     },
   }
 }

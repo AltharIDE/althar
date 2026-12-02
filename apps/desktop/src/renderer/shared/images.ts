@@ -1,5 +1,6 @@
 import { MESSAGE_IMAGES, type Picture, pictureSize, pictureType, type PictureType, type SentImage } from '@althar/contracts'
-import { AttachmentKind, type MessageAttachment } from '@althar/ui'
+import { AttachmentKind } from '@althar/ui/foundations'
+import { type MessageAttachment } from '@althar/ui/thread'
 
 import { pictureUrl } from '../../main/pictureAddress'
 import { bytesText } from './handed'
