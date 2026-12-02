@@ -822,7 +822,7 @@ exactly those pixels, and tells the ground how it went.
 ### A person's word back: comments and picks
 
 **Comments on a canvas are Point and comment's,** gathered by the same code
-(`renderer/shared/comments.ts`, the kit's `CommentChip` and `CommentCard`),
+(`renderer/shared/composer/comments.ts`, the kit's `CommentChip` and `CommentCard`),
 which was meant for every comment made beside a conversation.
 
 | Kind | Point at | The anchor kept |

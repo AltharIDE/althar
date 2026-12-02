@@ -868,12 +868,12 @@ process (3.7).
 
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
-  tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
+  tells main, 25 main tells it), is one entry in `apps/desktop/src/channels/channels.ts`
   with what it carries and what it answers. Main's end of them and the
   preload's are the only code that touches Electron's IPC; a handler reads
   what it is sent as `unknown`, as main did, and must answer its channel's
   shape; the preload's bridge satisfies the window's `Host`; and
-  `tests/channels.test.ts` refuses a channel either side uses that isn't
+  `tests/channels/channels.test.ts` refuses a channel either side uses that isn't
   named, or one named that isn't used on both. No channel's name, arguments
   or answer changed. `main.ts` went from 1,831 lines to 457 that put the
   parts together in the order they started before, each part a module that

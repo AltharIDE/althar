@@ -11,7 +11,7 @@ import type { ChangeSummary, ChecksSummary } from '../api/shared'
  * commits on their own (ADR-072), commits here are the person's to push only
  * where Althar held them; the others are on their way, and nothing is
  * accepted until they're on it. The window says it in its words
- * (`shared/standing.ts`); every place, the runtime's notifications too, reads
+ * (`shared/tasks/standing.ts`); every place, the runtime's notifications too, reads
  * where a change stands from here (`waiting.ts`).
  */
 

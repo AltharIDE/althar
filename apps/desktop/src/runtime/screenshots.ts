@@ -11,7 +11,7 @@ export interface Taken {
 
 /**
  * Screenshots the main process takes for the runtime, by request
- * (main/screenshots.ts): `ask` posts one to it and waits, `answer` takes
+ * (main/browser/screenshots.ts): `ask` posts one to it and waits, `answer` takes
  * what it sends back. Main gives up on a page itself well before this does.
  */
 export const screenshotsWith = (

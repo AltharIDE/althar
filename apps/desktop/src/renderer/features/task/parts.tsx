@@ -14,11 +14,11 @@ import { device } from '@althar/ui/device'
 import { Button, Field, mergeButtonText, Segmented } from '@althar/ui/primitives'
 
 import type { MergeStanding } from '../../data/merges'
-import { outcomeOf } from '../../shared/outcome'
-import { productBrand } from '../../shared/products'
-import { addressOf } from '../../shared/running'
+import { outcomeOf } from '../../shared/tasks/outcome'
+import { productBrand } from '../../shared/words/products'
+import { addressOf } from '../../shared/tasks/running'
 import s from './parts.module.css'
-import { startedPart, type StartedEntry, type StartedReading } from './Started'
+import { startedPart, type StartedEntry, type StartedReading } from './thread/Started'
 
 /*
  * A task's parts, as its bar shows them (ADR-097, the 6 November direction

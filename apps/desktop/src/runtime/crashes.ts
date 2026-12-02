@@ -5,7 +5,7 @@ import type { Failure } from '@althar/runtime'
  * exception nobody caught, a rejection nobody handled, and the defect its
  * program stopped on. Each goes over the parent port as a `crash` message,
  * its name, message and stack and nothing else, and main sends it as a
- * crash report while the person allows it (main/crashReports.ts). They are
+ * crash report while the person allows it (main/diagnostics/crashReports.ts). They are
  * watched, not handled: an uncaught exception still ends the process, as
  * before. A rejection nobody handled never did, in Electron's utility
  * process; it is written to stderr, for runtime.log, as Node would have

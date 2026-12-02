@@ -6,7 +6,7 @@ import { type AgentStatus, ApiError, type ProjectSummary, type Status } from '@a
 import { messageOf } from '../../data/client'
 import { readModelsAgain } from '../../data/models'
 import { reads, recheckStatus } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * The start screen's view model: the agents on this Mac, each with its

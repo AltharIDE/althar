@@ -11,7 +11,7 @@ import { SignIns } from '../../agents/accounts/signIns'
 /*
  * Usage observations about setup, tasks, asks and integrations, read from
  * the record. The desktop's main process checks the fields and the person's
- * switch before sending them (apps/desktop/src/main/usageData.ts).
+ * switch before sending them (apps/desktop/src/main/diagnostics/usageData.ts).
  *
  * Read from the record as it grows, the way the facts were recorded, so no
  * workflow says it itself; what was recorded before this launch is never

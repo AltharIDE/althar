@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { NotBroughtIn } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
-import { useServices } from '../../data/services'
-import type { Offer } from '../../shared/thread'
+import { useServices } from '../../data/Services'
+import type { Offer } from '../../shared/thread/thread'
 
 /*
  * What was picked to bring in from other tools and didn't come in, as the project's conversation says it (tasks/elsewhere.ts): each

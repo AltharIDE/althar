@@ -7,7 +7,7 @@ import { refusedOr } from '../records/records'
  * what it belongs to: one agent's check, not every agent's; one call, not
  * the runtime. It is still told: written to the log, and said to the
  * desktop app's main process, which sends it as a crash report while the
- * person allows it (apps/desktop/src/main/crashReports.ts), masked there.
+ * person allows it (apps/desktop/src/main/diagnostics/crashReports.ts), masked there.
  * What the person caused or can put right is theirs to see, never reported.
  *
  * `where` is Althar's own name for the place it failed (a call such as

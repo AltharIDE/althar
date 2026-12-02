@@ -108,8 +108,8 @@ jobs:
           bun -e '
             const paths = (await Bun.file(`${process.env.RUNNER_TEMP}/changed`).text()).split("\n").filter(Boolean)
             const globs = [
-              "apps/desktop/src/main/homes/**", "apps/desktop/src/main/{main,homeBridge}.ts",
-              "apps/desktop/src/connection/**", "apps/desktop/src/homes.ts", "apps/desktop/src/preload/**",
+              "apps/desktop/src/main/homes/**", "apps/desktop/src/main/{main,homeBridge,ipc/policy}.ts",
+              "apps/desktop/src/connection/**", "apps/desktop/src/homes/homes.ts", "apps/desktop/src/preload/**",
               "apps/desktop/src/renderer/features/homes/**", "apps/desktop/e2e/{pairing.spec,support,networkHost,networkHost.config}.ts",
               "apps/desktop/{package.json,vite.node.config.ts}", "packages/transport-node/**", "packages/contracts/**",
               "packages/runtime/src/api/clients/{networkApi,devicePairings,identities}.ts",
@@ -123,8 +123,8 @@ jobs:
             const paths = (await Bun.file(`${process.env.RUNNER_TEMP}/changed`).text()).split("\n").filter(Boolean)
             const globs = [
               "apps/desktop/src/{computer,main/computer}/**", "apps/desktop/src/main/main.ts",
-              "apps/desktop/src/{preload,runtime}/**", "apps/desktop/src/renderer/features/task/ComputerUse*",
-              "apps/desktop/e2e/{computerUse.spec,support}.ts", "apps/desktop/e2e/fixtures/computer-app/**",
+              "apps/desktop/src/{preload,runtime}/**", "apps/desktop/src/renderer/features/task/thread/ComputerUse*",
+              "apps/desktop/e2e/{computerUse.spec,support}.ts", "apps/desktop/e2e/fixtures/computerApp/**",
               "apps/desktop/{package.json,vite.node.config.ts}", "packages/runtime/**",
               "packages/provider-adapters/src/testing/fakeAgent.ts",
               ".github/{actions/electron/**,workflows/desktop.yml}", "{bun.lock,.bun-version,.node-version}"

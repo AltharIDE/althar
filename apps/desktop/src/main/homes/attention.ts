@@ -1,6 +1,6 @@
 import { type AttentionEvent, emitterPort } from '@althar/contracts'
 
-import { watchRuntimeAttention } from '../runtimeAttention'
+import { watchRuntimeAttention } from '../runtimeProcess/runtimeAttention'
 import type { HomePort } from './pictures'
 
 /*

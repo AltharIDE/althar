@@ -3,8 +3,8 @@ import type { PairedPhone, PairPhoneState } from '@althar/ui/setup'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { useServices } from '../../data/services'
-import { useNow } from '../../shared/time'
+import { useServices } from '../../data/Services'
+import { useNow } from '../../shared/words/time'
 
 /*
  * Pairing a phone with the window's home, wherever the window offers it (the

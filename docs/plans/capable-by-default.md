@@ -225,7 +225,7 @@ lasted of it).
   `keep_note`, `set_run_command`, `keep_run` and the automation tools
   (`launches/launches.ts:1151-1183`, `coordinator/coordinator.ts`), which stay.
   - **What it covers:** every section the screens list (`SECTIONS` in
-    `settings/sections.ts`, `PROJECT_SECTIONS` in
+    `settings/setting/sections.ts`, `PROJECT_SECTIONS` in
     `projectSettings/sections.ts`), the agent's own project and Althar's,
     through the call each screen makes: `RenameProject`,
     `SetProjectRules` against the revision read, `SetUsageLimit`,

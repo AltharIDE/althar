@@ -18,7 +18,7 @@ export type ByItself = 'pushing' | 'checks_running'
 
 /**
  * What the open pull request goes on to by itself, before anything is the
- * person's, as the desktop's standing reads it (shared/standing.ts): null
+ * person's, as the desktop's standing reads it (shared/tasks/standing.ts): null
  * where the first thing in its way is theirs, or nothing is. Commits Althar
  * pushes on its own, unheld (ADR-072), are on their way, whatever is behind
  * them; checks running are, only with no parted branch, commits of the

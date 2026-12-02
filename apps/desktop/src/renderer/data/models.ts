@@ -3,7 +3,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import type { AgentModels } from '@althar/contracts'
 
 import type { Client } from './client'
-import { useServices } from './services'
+import { useServices } from './Services'
 
 /*
  * The models each agent offers, read once for the window and shared by

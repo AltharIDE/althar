@@ -14,7 +14,7 @@ import { AUTOMATION_DEFAULTS } from '@althar/contracts'
 import { canCall, messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { FIRST_SCHEDULE, needsYou, type Starter } from './words'
 
 /*

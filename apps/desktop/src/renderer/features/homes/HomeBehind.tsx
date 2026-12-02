@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { homeWelcomeText, UpdateHome } from '@althar/ui/screens'
 
-import { LAST_WITHOUT_SETTING_UP } from '../../../homes'
+import { LAST_WITHOUT_SETTING_UP } from '../../../homes/homes'
 import { useHomeName, useHomeUpdating } from './useHomes'
 
 /*

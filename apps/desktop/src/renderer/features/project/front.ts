@@ -12,7 +12,7 @@ import { PermissionPolicy, permissionPolicyText, RuleKind } from '@althar/ui/fou
 import { type MarkGlance } from '@althar/ui/setup'
 import { projectRulesText } from '@althar/ui/screens'
 
-import { productBrand, productName } from '../../shared/products'
+import { productBrand, productName } from '../../shared/words/products'
 import type { Lanes } from '../board/lanes'
 
 /*

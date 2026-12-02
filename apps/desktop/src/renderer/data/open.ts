@@ -1,4 +1,4 @@
-import type { HomeState } from '../../homes'
+import type { HomeState } from '../../homes/homes'
 import { API_VERSION_MISMATCH, ApiError, type DomMessagePort, errorWords } from '@althar/contracts'
 
 import { checkedPosition } from './checkedWatch'
@@ -9,7 +9,7 @@ import { foldersOnHome } from './homeConnection'
 import { follow } from './feed'
 import { readModelsAhead } from './models'
 import { makeQueryClient, reads } from './reads'
-import type { Host, Services } from './services'
+import type { Host, Services } from './Services'
 
 /*
  * The window opening: it connects to the runtime, reads the projects and

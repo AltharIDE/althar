@@ -15,7 +15,7 @@ import {
   Spinner,
 } from '@althar/ui/primitives'
 
-import { device } from '../../shared/device'
+import { device } from '../../shared/words/device'
 import { OptionFields } from './ConnectHome'
 import { HOST_README } from './SetUp'
 import type { Flow } from './useFlow'

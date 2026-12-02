@@ -13,7 +13,7 @@ import {
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { type StepKind, tokenWay, type Way, waysOf } from './ways'
 
 /*
