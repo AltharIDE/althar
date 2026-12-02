@@ -1,6 +1,6 @@
 import { AggregateType, Ids, newId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Effect, Exit, Fiber, Layer } from 'effect'
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Queue } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -56,10 +56,13 @@ describe('Ledger', () => {
       Effect.gen(function* () {
         const ledger = yield* Ledger
         const { actorId, projectId } = yield* seed
-        const grown = yield* ledger.listen
+        const feed = yield* ledger.listen
+        const grown = Queue.take(feed)
         // Nothing yet: the wait doesn't return.
         assert.isTrue(Exit.isFailure(yield* Effect.exit(Effect.timeout(grown, '10 millis'))))
         yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 1 })
+        // The wake waits in the listener's queue from the step that commits it, before anything else runs.
+        assert.strictEqual(Queue.sizeUnsafe(feed), 1)
         yield* grown
         yield* ledger.record({
           aggregateType: 'project',
@@ -83,7 +86,7 @@ describe('Ledger', () => {
         const ledger = yield* Ledger
         const sql = yield* SqlClient.SqlClient
         const { projectId } = yield* seed
-        const grown = yield* ledger.listen
+        const grown = Queue.take(yield* ledger.listen)
         const asleep = Effect.map(Effect.exit(Effect.timeout(grown, '10 millis')), Exit.isFailure)
         yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -111,7 +114,7 @@ describe('Ledger', () => {
         const ledger = yield* Ledger
         const sql = yield* SqlClient.SqlClient
         const { projectId } = yield* seed
-        const grown = yield* ledger.listen
+        const grown = Queue.take(yield* ledger.listen)
         const ended = yield* Deferred.make<void>()
         const change = ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 1 })
         const outside = (context: Context.Context<never>) => Context.omit(sql.transactionService)(context)

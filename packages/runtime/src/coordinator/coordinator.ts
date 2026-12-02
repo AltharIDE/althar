@@ -15,7 +15,7 @@ import {
   workerNameOf,
 } from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
-import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore, Stream } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
@@ -1304,10 +1304,8 @@ export class Coordinator extends Context.Service<
             if (taskId !== null && (yield* planMade(taskId))) yield* redraft(threadId, (drafts) => plannedAnyway(drafts, taskId))
           }
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not follow a task as it was drafted', cause)))
-      const followed = yield* live.subscribe
-      yield* background.run('Coordinator.drafts', (loop) =>
-        Stream.runForEach(followed, (event) => loop.round(provide(followDrafts(event)))),
-      )
+      const followed = yield* live.listen
+      yield* background.run('Coordinator.drafts', (loop) => loop.stream(followed, (event) => provide(followDrafts(event))))
 
       /*
        * A task discarded while it is drafted, by the person or by an agent, from anywhere: its draft says so at once, rather
@@ -1325,7 +1323,7 @@ export class Coordinator extends Context.Service<
       const grown = yield* (yield* Ledger).listen
       yield* background.run('Coordinator.discarded', (loop) =>
         Effect.forever(
-          Effect.andThen(grown, loop.round(Effect.suspend(() => (draftsBy.size === 0 ? Effect.void : provide(discardedNow))))),
+          Effect.andThen(loop.listen(grown), loop.round(Effect.suspend(() => (draftsBy.size === 0 ? Effect.void : provide(discardedNow))))),
         ),
       )
 

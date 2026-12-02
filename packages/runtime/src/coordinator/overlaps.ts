@@ -1,6 +1,6 @@
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, Effect, Layer, Semaphore, Stream } from 'effect'
+import { Context, Effect, Layer, Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
@@ -62,6 +62,7 @@ export class Overlaps extends Context.Service<
       const sessions = yield* Sessions
       const live = yield* Live
       const scope = yield* Effect.scope
+      const background = yield* Background
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const one = Semaphore.makeUnsafe(1)
       /** The tasks waiting for a look: one asking again meanwhile is looked at once. */
@@ -155,12 +156,13 @@ export class Overlaps extends Context.Service<
           Effect.catchCause((cause) => Effect.logWarning('Could not look at whether a lead’s change meets another task’s', cause)),
         )
 
-      /** Looks at a task once its turn comes; asked again while it waits, still once. */
+      /** Looks at a task once its turn comes; asked again while it waits, still once. By name: what heard it waits for it. */
       const ask = (taskId: string) =>
         Effect.gen(function* () {
           if (waiting.has(taskId)) return
           waiting.add(taskId)
-          yield* Effect.forkIn(
+          yield* background.fork(
+            'Overlaps.look',
             one.withPermits(1)(
               Effect.suspend(() => {
                 waiting.delete(taskId)
@@ -205,8 +207,8 @@ export class Overlaps extends Context.Service<
           if (taskId !== null) yield* ask(taskId)
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at whether a lead’s change meets another task’s', cause)))
 
-      const events = yield* live.subscribe
-      yield* (yield* Background).run('Overlaps.heard', (loop) => provide(Stream.runForEach(events, (event) => loop.round(onLive(event)))))
+      const events = yield* live.listen
+      yield* background.run('Overlaps.heard', (loop) => provide(loop.stream(events, onLive)))
 
       return Overlaps.of({ look: (taskId) => one.withPermits(1)(looked(taskId)) })
     }),

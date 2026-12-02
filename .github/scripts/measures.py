@@ -78,7 +78,7 @@ CODES_FILE = 'packages/runtime/src/kit/errors/errorCodes.ts'
 FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
 REGISTRY = 'packages/runtime/src/kit/background/background.ts'
 # A listener on what happens now, in the runtime: Live's own file apart, which makes it.
-LISTENS = re.compile(r'\b[lL]ive\)?\.(?:subscribe|events)\b')
+LISTENS = re.compile(r'\b[lL]ive\)?\.(?:listen|subscribe|events)\b')
 LIVE = 'packages/runtime/src/store/instance/live.ts'
 # A read of the queries' that runs on the store's writer: `run(…)`, not given `onReaders(…)` at once (queries/kit.ts).
 WRITER_READ = re.compile(r'(?<![\w.$])run\((?!\s*onReaders\()')

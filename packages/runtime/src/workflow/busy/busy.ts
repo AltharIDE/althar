@@ -2,7 +2,7 @@ import { cpus, totalmem } from 'node:os'
 
 import type { Places, PlacesWhy } from '@althar/contracts'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Semaphore, Stream } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type AtOnceDefault, atOnceFor, clamp } from '../../kit/machine/atOnce'
@@ -1327,27 +1327,25 @@ export class Busy extends Context.Service<
         ended(end, afterRestart).pipe(Effect.ensuring(wake)),
       )
 
-      const events = yield* live.subscribe
+      const events = yield* live.listen
       yield* background.run('Busy.heard', (loop) =>
-        Stream.runForEach(events, (event) =>
-          loop.round(
-            event._tag === 'Background'
-              ? Effect.suspend(() => {
-                  // Nothing left running: whatever it leaves running next starts afresh, counted until it has been quiet.
-                  if (event.background.every((left) => left.ended !== null)) sampled.delete(event.threadId)
-                  // What a task keeps a place by is on the cards of those that wait: read them again.
-                  said = ''
-                  return wake
-                })
-              : event._tag === 'SessionStarted' ||
-                  event._tag === 'TurnStarted' ||
-                  event._tag === 'TurnEnded' ||
-                  event._tag === 'AttentionNeeded' ||
-                  event._tag === 'AttentionClosed' ||
-                  event._tag === 'Connection'
-                ? wake
-                : Effect.void,
-          ),
+        loop.stream(events, (event) =>
+          event._tag === 'Background'
+            ? Effect.suspend(() => {
+                // Nothing left running: whatever it leaves running next starts afresh, counted until it has been quiet.
+                if (event.background.every((left) => left.ended !== null)) sampled.delete(event.threadId)
+                // What a task keeps a place by is on the cards of those that wait: read them again.
+                said = ''
+                return wake
+              })
+            : event._tag === 'SessionStarted' ||
+                event._tag === 'TurnStarted' ||
+                event._tag === 'TurnEnded' ||
+                event._tag === 'AttentionNeeded' ||
+                event._tag === 'AttentionClosed' ||
+                event._tag === 'Connection'
+              ? wake
+              : Effect.void,
         ),
       )
 

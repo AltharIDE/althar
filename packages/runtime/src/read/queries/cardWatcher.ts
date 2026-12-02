@@ -1,5 +1,5 @@
 import type { BoardSnapshot } from '@althar/contracts'
-import { Cause, Clock, Deferred, Duration, Effect } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect, type Queue } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { Database, Ledger } from '@althar/persistence-sqlite'
 
@@ -193,8 +193,10 @@ export const watchCards = (
           const at = Math.min(...[...failing.values()].map((failure) => failure.at))
           yield* loop.sleep(Duration.millis(Math.max(0, at - (yield* Clock.currentTimeMillis))))
         })
+        // Woken by the record growing or a card asked for, each taken through the registry: the loop's work from then.
+        const woken = (wake: Queue.Dequeue<void>) => Effect.raceFirst(loop.listen(grown), loop.take(wake))
         const round = Effect.gen(function* () {
-          yield* failing.size === 0 ? projections.wait(grown) : Effect.raceFirst(projections.wait(grown), due)
+          yield* failing.size === 0 ? projections.wait(woken) : Effect.raceFirst(projections.wait(woken), due)
           at = yield* loop.round(
             Effect.andThen(
               loop.sleep(CARDS_GATHER),

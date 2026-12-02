@@ -5,7 +5,9 @@ import type { Draft } from '../threads/drafts'
 import type { ShownLaunch } from '../../workspace/launches/launches'
 import type { ShownTerminal } from '../../workspace/launches/terminals'
 import type { ShownLeftRunning } from '../../workspace/launches/leftRunning'
-import { Context, Effect, Layer, PubSub, Queue, type Scope, Stream } from 'effect'
+import { Context, Effect, Layer, Queue, type Scope, Stream } from 'effect'
+
+import { listeners } from '../../kit/background/listeners'
 
 /*
  * What is happening now, for clients that watch: every event an agent
@@ -220,32 +222,36 @@ export class Live extends Context.Service<
     /** Events from the moment this returns, for as long as the scope lasts: nothing published after it is missed. */
     readonly subscribe: Effect.Effect<Stream.Stream<LiveEvent>, never, Scope.Scope>
     /**
+     * Events from the moment this returns, for as long as the scope lasts, in a queue of the listener's own, each offered
+     * in the step that publishes it: for a loop, which takes them through the registry (`loop.stream`), so from the moment
+     * one is published the loop isn't settled until it has handled it (kit/background/listeners.ts).
+     */
+    readonly listen: Effect.Effect<Queue.Dequeue<LiveEvent>, never, Scope.Scope>
+    /**
      * What is being drafted now, each thread's latest `Drafting` that still has drafts: a window that starts watching in the
      * middle of a turn is told them at once, rather than only at the next change, which may be long in coming.
      */
     readonly drafting: Effect.Effect<ReadonlyArray<LiveEvent>>
   }
 >()('@althar/runtime/Live') {
-  static readonly layer: Layer.Layer<Live> = Layer.effect(
-    Live,
-    Effect.gen(function* () {
-      // Unbounded: the runtime's own subscribers must never miss a turn's end or a call for the person, and each takes what
-      // comes as it comes. A client's watch, which may stall, takes from it as events come too, and holds the newest of each
-      // thing for the client (`newestOf`), so a window that stops reading doesn't make this grow.
-      const pubsub = yield* PubSub.unbounded<LiveEvent>()
-      const drafting = new Map<string, LiveEvent>()
-      return Live.of({
-        publish: (event) =>
-          Effect.suspend(() => {
-            if (event._tag === 'Drafting')
-              if (event.drafts.length === 0) drafting.delete(event.threadId)
-              else drafting.set(event.threadId, event)
-            return Effect.asVoid(PubSub.publish(pubsub, event))
-          }),
-        drafting: Effect.sync(() => [...drafting.values()]),
-        events: Stream.fromPubSub(pubsub),
-        subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),
-      })
-    }),
-  )
+  static readonly layer: Layer.Layer<Live> = Layer.sync(Live, () => {
+    // Unbounded: the runtime's own listeners must never miss a turn's end or a call for the person, and each takes what
+    // comes as it comes. A client's watch, which may stall, takes from it as events come too, and holds the newest of each
+    // thing for the client (`newestOf`), so a window that stops reading doesn't make this grow.
+    const heard = listeners<LiveEvent>()
+    const drafting = new Map<string, LiveEvent>()
+    return Live.of({
+      publish: (event) =>
+        Effect.suspend(() => {
+          if (event._tag === 'Drafting')
+            if (event.drafts.length === 0) drafting.delete(event.threadId)
+            else drafting.set(event.threadId, event)
+          return heard.tell(event)
+        }),
+      drafting: Effect.sync(() => [...drafting.values()]),
+      events: Stream.unwrap(Effect.map(heard.listen, Stream.fromQueue)),
+      subscribe: Effect.map(heard.listen, Stream.fromQueue),
+      listen: heard.listen,
+    })
+  })
 }

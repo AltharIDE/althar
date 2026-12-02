@@ -76,13 +76,16 @@ RUNTIME = {
         "yield* background.every('Sweep', every, sweep)",
     ]),
     'packages/runtime/src/kit/background/background.ts': "return Effect.forkIn(work(loop), scope)",
-    # Two listen on Live, one through the service itself; Live's own file, and a module that only says, don't count.
+    # Three listen on Live, one through the service itself and one a loop's queue; Live's own file, and a module that only
+    # says, don't count.
     'packages/runtime/src/heard.ts': "\n".join([
         "const events = yield* live.subscribe",
         "yield* Stream.runForEach((yield* Live).events, heard)",
+        "const listened = yield* live.listen",
+        "yield* background.run('Heard', (loop) => loop.stream(listened, heard))",
         "yield* live.publish({ _tag: 'Connection', online })",
     ]),
-    'packages/runtime/src/store/instance/live.ts': "subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),\nevents: live.events",
+    'packages/runtime/src/store/instance/live.ts': "subscribe: Effect.map(heard.listen, Stream.fromQueue),\nevents: live.events\nlisten: live.listen",
     # Two reads on the writer; one given to the readers, a loop started by name, and a read outside the queries don't count.
     'packages/runtime/src/read/queries/feed.ts': "\n".join([
         "changesSince: (after, limit) => run(changesSince(after, limit)),",
@@ -172,7 +175,7 @@ class Counts(unittest.TestCase):
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,
             'runtime-unnamed-forks': 2,
-            'runtime-live-listeners': 2,
+            'runtime-live-listeners': 3,
             'runtime-writer-reads': 2,
             'runtime-uncoded-errors': 0,
             'fake-agent-reads': 0,

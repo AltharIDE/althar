@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Ids, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { type AgentDefinition, type AgentSession, cleanUp, type ConfigOption, connect } from '@althar/provider-adapters'
-import { Cause, Clock, Context, Duration, Effect, Exit, Layer, Stream } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Exit, Layer } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
@@ -444,16 +444,15 @@ export class Models extends Context.Service<
         })
       // Found signed in: an account asked before its sign-in was done said nothing, and is asked again at the next read; one
       // signed in again may be someone else's sign-in now, offered other models, and is asked afresh.
+      const signedIn = yield* signIns.signedIn
       yield* (yield* Background).run(
         'Models.signedIn',
         (loop) =>
-          Stream.runForEach(signIns.signedIn, ({ agentId, accountId, how }) =>
-            loop.round(
-              Effect.sync(() => {
-                if (accountId !== undefined && how === 'signed_in') forgetOne(accountId)
-                else for (const one of accountsOf(agentId)) forgetFailure(one)
-              }),
-            ),
+          loop.stream(signedIn, ({ agentId, accountId, how }) =>
+            Effect.sync(() => {
+              if (accountId !== undefined && how === 'signed_in') forgetOne(accountId)
+              else for (const one of accountsOf(agentId)) forgetFailure(one)
+            }),
           ),
         scope,
       )
