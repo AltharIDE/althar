@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 import type { CommandOutput as Kept } from '@althar/contracts'
-import { Terminal } from '@althar/ui'
+import { Terminal } from '@althar/ui/thread'
 
 import { messageOf } from '../data/client'
 import { reads } from '../data/reads'

@@ -10,11 +10,12 @@ import {
   ClientName,
   ClientPublicKey,
   ClientSignature,
-  RegisteredClient,
+  type RegisteredClient,
   clientChallengeMessage,
 } from '@althar/contracts'
 import { Ids, newId, now } from '@althar/domain'
-import { Clock, Context, Crypto, Deferred, Effect, Layer, PubSub, Schema, Stream, type Scope } from 'effect'
+import { Clock, Context, Deferred, Effect, Layer, PubSub, Schema, Stream, type Scope } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Instance } from './Instance'
@@ -24,7 +25,10 @@ const MAX_CHALLENGES = 512
 const MAX_CHALLENGES_PER_DEVICE = 8
 const MAX_CLIENTS = 100
 const authenticationFailed = () =>
-  new ApiError({ reason: 'AuthenticationFailed', message: 'This device could not authenticate. Pair it again from a trusted client.' })
+  new ApiError({
+    reason: 'AuthenticationFailed',
+    message: 'This device could not authenticate. Pair it again with a new code from the home.',
+  })
 const storageFailed = () => new ApiError({ reason: 'IdentityUnavailable', message: 'Althar could not read its device identities.' })
 
 interface Registration {
@@ -52,7 +56,7 @@ export class ClientIdentities extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const instance = yield* Instance
-      const crypto = yield* Crypto.Crypto
+      const crypto = yield* SecureRandom.SecureRandom
       const revoked = yield* PubSub.sliding<string>(MAX_CLIENTS)
       const watchers = new Map<string, Set<Deferred.Deferred<void>>>()
       const challenges = new Map<string, { readonly challenge: ClientChallenge; readonly revision: number }>()
@@ -98,7 +102,7 @@ export class ClientIdentities extends Context.Service<
             const [count] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM client_devices WHERE revoked_at IS NULL`
             if ((count?.count ?? 0) >= MAX_CLIENTS)
               return yield* new ApiError({ reason: 'ClientLimit', message: 'Revoke an unused device before pairing another.' })
-            const deviceId = yield* newId(Ids.device).pipe(Effect.provideService(Crypto.Crypto, crypto))
+            const deviceId = yield* newId(Ids.device).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto))
             const createdAt = yield* now
             yield* sql`INSERT INTO devices ${sql.insert({ id: deviceId, name, createdAt })}`
             yield* sql`INSERT INTO client_devices ${sql.insert({ deviceId, actorId: instance.personId, publicKey, role: input.role, revision: 1, createdAt })}`
@@ -184,7 +188,7 @@ export class ClientIdentities extends Context.Service<
           if (client === undefined || client.revokedAt !== null || client.actorId !== identity.actorId || client.role !== identity.role)
             return yield* new ApiError({
               reason: 'ClientRevoked',
-              message: 'This device no longer has access. Pair it again from a trusted client.',
+              message: 'This device no longer has access. Pair it again with a new code from the home.',
             })
         }).pipe(Effect.mapError((error) => (error instanceof ApiError ? error : storageFailed())))
 

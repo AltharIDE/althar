@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql'
 import { Busy } from '../src/Busy'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
+import { commandId, refusal, served, socketClient } from './socket'
 import { notices, runtime, task, turns, until } from './support'
 
 const over = (row: { readonly state: string }) => row.state !== 'pending' && row.state !== 'delivered'
@@ -88,6 +89,46 @@ it.live('keeps a failed turn held when the same message command is retried', () 
     assert.strictEqual(resumed[2]?.state, 'completed')
     assert.isTrue(resumed[2]?.prompt?.includes(body))
   }).pipe(Effect.provide(runtime(':memory:', { connection: () => service.down })))
+})
+
+describe('Try again from a socket, which gives none of the person’s word', () => {
+  it.live('tries again the latest turn, which failed, with nothing said since; nothing older, nor more', () => {
+    const service: { down: 'offline' | undefined } = { down: undefined }
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const sql = yield* SqlClient.SqlClient
+        const client = yield* socketClient
+        const { task: created } = yield* task()
+        const { threadId } = created
+        yield* sessions.start({ threadId, agentId: 'codex' })
+        yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+        // Its session lost, with no turn of it failed: starting it again from the thread's record is the person's to say.
+        yield* sessions.stop(threadId)
+        assert.isTrue(yield* sessions.retryable(threadId))
+        assert.strictEqual(yield* refusal(client.TryAgain({ commandId: commandId(), threadId })), 'PersonRequired')
+        // Its latest turn failed, with nothing said since: what the person said in it goes again, from a socket too.
+        yield* sessions.start({ threadId, agentId: 'codex' })
+        service.down = 'offline'
+        const asked = yield* say(threadId, 'Check the refund path.')
+        const failed = yield* until(turns(threadId), (rows) => rows.at(-1)?.state === 'failed')
+        // Something the person said waiting beside it: that isn't the failed turn alone.
+        const deliveryId = failed.at(-1)?.id ?? ''
+        const [linked] = yield* sql<{ projectId: string; position: number }>`
+          SELECT project_id, position FROM turn_delivery_inputs WHERE delivery_id = ${deliveryId} AND user_input_id = ${asked.inputId}`
+        yield* sql`DELETE FROM turn_delivery_inputs WHERE delivery_id = ${deliveryId} AND user_input_id = ${asked.inputId}`
+        assert.isFalse(yield* sessions.retriesLastFailedAlone(threadId))
+        assert.strictEqual(yield* refusal(client.TryAgain({ commandId: commandId(), threadId })), 'PersonRequired')
+        yield* sql`INSERT INTO turn_delivery_inputs (project_id, delivery_id, user_input_id, position)
+          VALUES (${linked?.projectId ?? ''}, ${deliveryId}, ${asked.inputId}, ${linked?.position ?? 1})`
+        assert.isTrue(yield* sessions.retriesLastFailedAlone(threadId))
+        service.down = undefined
+        assert.isUndefined(yield* refusal(client.TryAgain({ commandId: commandId(), threadId })))
+        const rows = yield* until(turns(threadId), (all) => all.at(-1)?.state === 'completed' && all.length > failed.length)
+        assert.isTrue(rows.at(-1)?.prompt?.includes('Check the refund path.'))
+      }),
+    ).pipe(Effect.provide(served(runtime(':memory:', { connection: () => service.down }))))
+  })
 })
 
 describe('replacement ownership', () => {

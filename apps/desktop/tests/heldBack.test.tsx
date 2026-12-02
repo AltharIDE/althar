@@ -137,7 +137,7 @@ describe('Up next while tasks are held back', () => {
     const { client } = fakeClient({ getBoard: vi.fn(async () => board()), startAnyway })
     withServices(<Board />, client)
     await userEvent.click(within(await waitFor(() => rowOf('Waiting b'))).getByRole('button', { name: 'Start anyway' }))
-    expect(startAnyway).toHaveBeenCalledWith('b')
+    expect(startAnyway).toHaveBeenCalledWith({ taskId: 'b' })
     // Before the runtime answers, it is at work and out of the line.
     expect(region('Running').getByText('Waiting b')).toBeTruthy()
     expect(region('Up next').queryByText('Waiting b')).toBeNull()
@@ -174,7 +174,7 @@ describe('a held task’s own view', () => {
     const chip = screen.getByRole('button', { name: /^Held back, until memory frees up, First in Up next/ })
     await userEvent.click(chip)
     await userEvent.click(await screen.findByRole('button', { name: 'Start anyway' }))
-    expect(startAnyway).toHaveBeenCalledWith('t1')
+    expect(startAnyway).toHaveBeenCalledWith({ taskId: 't1' })
     // At once, it no longer says it is held back, nor offers to start.
     await waitFor(() => expect(screen.queryByText(/Held back/)).toBeNull())
     expect(screen.queryByRole('button', { name: 'Start anyway' })).toBeNull()

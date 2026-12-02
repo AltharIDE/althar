@@ -5,8 +5,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError, type BoardTask } from '@althar/contracts'
 
 import { ServicesProvider } from '../src/renderer/data/services'
-import { useWorkActions, workText } from '../src/renderer/features/board/useWorkActions'
-import { card, fakeClient } from './fixtures'
+import { useWorkActions } from '../src/renderer/features/board/useWorkActions'
+import { unmovedText } from '../src/renderer/shared/calls'
+import { card, change, fakeClient } from './fixtures'
 import { servicesFor } from './render'
 
 /*
@@ -87,7 +88,37 @@ describe('Done and Keep for later, from a card', () => {
     })
     expect(went).toBe(false)
     expect(view.phase()).toBe('ready')
-    expect(view.result.current.failed['t1']?.message).toBe(workText.stillOpen)
+    expect(view.result.current.failed['t1']?.message).toBe(unmovedText.other)
+  })
+
+  it('brings a card back that reads under way, saying only that it stays: under way says nothing of why', async () => {
+    const view = actions(async () => [{ ...ready, phase: 'running' }])
+    await act(() => view.result.current.keep('t1'))
+    expect(view.result.current.failed['t1']?.message).toBe(unmovedText.other)
+  })
+
+  it('brings a kept card back where its pull request is open, saying so rather than that something opened', async () => {
+    const view = actions(async () => [{ ...ready, change: change() }])
+    await act(() => view.result.current.keep('t1'))
+    expect(view.phase()).toBe('ready')
+    expect(view.result.current.failed['t1']?.message).toBe(unmovedText.pullOpen)
+  })
+
+  it('brings a stale card back where its pull request opened before Keep, with the runtime’s refusal, its row as read', async () => {
+    // Pressed on a card read before its pull request opened: the runtime refuses, and the read after says it is open.
+    const view = actions(async () => [{ ...ready, change: change() }])
+    view.read([ready])
+    vi.mocked(view.client.keepTaskForLater).mockRejectedValue(
+      new ApiError({ reason: 'TaskRefused', why: 'pull_open', message: unmovedText.pullOpen }),
+    )
+    let went = true
+    await act(async () => {
+      went = await view.result.current.keep('t1')
+    })
+    expect(went).toBe(false)
+    expect(view.phase()).toBe('ready')
+    expect(view.result.current.settling.has('t1')).toBe(false)
+    expect(view.result.current.failed['t1']?.message).toBe(unmovedText.pullOpen)
   })
 
   it('brings the card back where the runtime refused, saying why on it', async () => {
@@ -108,7 +139,7 @@ describe('Done and Keep for later, from a card', () => {
     vi.mocked(view.client.abandonTask).mockReturnValue(answer.promise)
     let went: Promise<boolean> = Promise.resolve(true)
     act(() => void (went = view.result.current.abandon('t1')))
-    expect(view.client.abandonTask).toHaveBeenCalledWith('t1')
+    expect(view.client.abandonTask).toHaveBeenCalledWith({ taskId: 't1' })
     expect(view.result.current.over([planned])[0]).toMatchObject({ phase: 'settled', state: 'abandoned' })
     await act(async () => answer.reject(new ApiError({ reason: 'NotFound', message: 'Gone.' })))
     expect(await went).toBe(false)
@@ -143,7 +174,7 @@ describe('a card’s other presses', () => {
     let went: Promise<boolean> = Promise.resolve(false)
     act(() => void (went = view.result.current.push('t1', 'abc')))
     expect(view.result.current.pushing.has('t1')).toBe(true)
-    await waitFor(() => expect(view.client.push).toHaveBeenCalledWith('t1', 'abc', undefined))
+    await waitFor(() => expect(view.client.push).toHaveBeenCalledWith({ taskId: 't1', head: 'abc' }))
     await act(async () => {})
     expect(view.result.current.pushing.has('t1')).toBe(true)
     await act(async () => readAfter.resolve([ready]))

@@ -38,6 +38,22 @@ describe('ACP registry discovery', () => {
     expect(registryCommand(agent, 'darwin', 'arm64')).toEqual({ command: 'example', args: ['acp'], env: {} })
     expect(registryCommand(agent, 'win32', 'x64')).toEqual({ command: 'example.exe', args: [], env: {} })
     expect(registryCommand(agent, 'linux', 'x64')).toBeNull()
+    expect(registryCommand(read({ uvx: { package: 'example@1.2.3', env: { UV_CACHE_DIR: '/tmp/uv' } } }))).toEqual({
+      command: 'uvx',
+      args: ['example@1.2.3'],
+      env: { UV_CACHE_DIR: '/tmp/uv' },
+    })
+    expect(() => registryCommand(read({ uvx: { package: 'example@latest' } }))).toThrow('exact version')
+    expect(registryCommand(read({ npx: { package: 'example@1.2.3', env: { npm_config_cache: '/tmp/npm' } } }))).toEqual({
+      command: 'npx',
+      args: ['--yes', 'example@1.2.3'],
+      env: { npm_config_cache: '/tmp/npm' },
+    })
+    const other = read({ binary: { 'freebsd-riscv64': { cmd: '/opt/bin/example', args: ['--acp'], env: { X: '1' } } } })
+    expect(registryCommand(other, 'freebsd', 'riscv64')).toEqual({ command: 'example', args: ['--acp'], env: { X: '1' } })
+    expect(() => registryCommand(read({ binary: { 'darwin-aarch64': { cmd: 'bin/has space' } } }), 'darwin', 'arm64')).toThrow(
+      'executable is invalid',
+    )
   })
 })
 
@@ -49,6 +65,11 @@ describe('external ACP connections', () => {
     expect(acpBlocker({ ...spec, command: 'npx', args: ['--yes', '@augmentcode/auggie@0.37.0', '--acp'] })).toContain('licensing')
     expect(acpBlocker({ ...spec, command: 'renamed', registryId: 'factory-droid' })).toContain('Script')
     expect(acpBlocker({ ...spec, command: 'goose' })).toBeUndefined()
+    expect(acpBlocker({ ...spec, command: 'C:\\Tools\\devin.cmd' })).toContain('edits')
+    expect(acpBlocker({ ...spec, command: 'bunx', args: ['droid@1.2.3'] })).toContain('Script')
+    expect(acpBlocker({ ...spec, command: 'uvx', args: ['devin==1.0.0'] })).toContain('edits')
+    expect(acpBlocker({ ...spec, command: 'npx', args: ['--yes', 'left-pad'] })).toBeUndefined()
+    expect(acpBlocker({ registryId: 'unknown', command: 'goose', args: [] })).toBeUndefined()
   })
   const connection: AcpConnection = {
     id: 'acp-example',
@@ -75,6 +96,8 @@ describe('external ACP connections', () => {
     expect(agent.skills).toBeNull()
     expect(agent.commands).toBe('althar')
     expect(externalDefinition({ ...connection, effortOption: null }).options.effort).toBeUndefined()
+    expect(externalDefinition({ ...connection, env: { TOKEN: 'kept' } }).launch('node')).toMatchObject({ env: { TOKEN: 'kept' } })
+    expect(externalDefinition({ ...connection, registryId: 'goose' }).cli?.guide).toContain('goose')
   })
 
   it('has setup profiles for every harness in the two requested groups', () => {

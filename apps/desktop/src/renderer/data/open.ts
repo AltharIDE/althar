@@ -1,5 +1,5 @@
 import type { HomeState } from '../../homes'
-import { API_VERSION_MISMATCH, ApiError, type DomMessagePort } from '@althar/contracts'
+import { API_VERSION_MISMATCH, ApiError, type DomMessagePort, errorWords } from '@althar/contracts'
 
 import { checkedPosition } from './checkedWatch'
 import { tabsStoreOf } from '../features/tabs/store'
@@ -20,6 +20,10 @@ import type { Host, Services } from './services'
  * agent is asked again, once a launch, without holding up the window. Models
  * are read ahead for a home with projects, and otherwise on demand.
  */
+
+/** Why the window didn't open, in words: a refusal by its code in the window's words, else as it was said. */
+export const failedOpenWords = (failure: unknown): string =>
+  failure instanceof ApiError ? errorWords(failure) : failure instanceof Error && failure.message !== '' ? failure.message : String(failure)
 
 export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeState) => {
   host.startup?.('open-window-start')

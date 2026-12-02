@@ -3,7 +3,9 @@ import { useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { CanvasAnchor, CanvasBoards, CanvasDetail, CanvasVersionFacts } from '@althar/contracts'
-import { CanvasPagePlace, CanvasPanel, type CanvasPanelComment, CanvasPicture, CommentBox, Markdown, Room } from '@althar/ui'
+import { CommentBox } from '@althar/ui/browser'
+import { Room } from '@althar/ui/foundations'
+import { CanvasPagePlace, CanvasPanel, type CanvasPanelComment, CanvasPicture, Markdown } from '@althar/ui/thread'
 
 import { sized } from '../../../main/browser/elementWords'
 import type { CanvasPointed } from '../../../main/canvases/boards'
@@ -16,6 +18,7 @@ import { useCovered } from '../browser/cover'
 import { boardsOfText, pinsOf, useGround } from './boards'
 import { DownloadCanvas } from './DownloadCanvas'
 import { askToOpen } from './opening'
+import { useSeeCanvas } from './seen'
 import { SaveCanvas } from './SaveCanvas'
 
 /*
@@ -41,6 +44,8 @@ export interface OpenCanvas {
   readonly canvasId: string
   readonly version: number | null
   readonly follow: boolean
+  /** Opened to be saved to a repository or downloaded: what does it is open as it shows. */
+  readonly then?: 'save' | 'download'
 }
 
 export interface CanvasHostProps {
@@ -151,6 +156,28 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
   }, [step])
 
   const summary = detail.data?.summary
+  // The version its own view says it has loaded, and the picture drawn: what shows those kinds.
+  const [loaded, setLoaded] = useState<number | null>(null)
+  const [pictured, setPictured] = useState<number | null>(null)
+  useEffect(
+    () =>
+      host.canvases?.onGround?.((key, news) => {
+        if (key === threadId && news.kind === 'shown' && news.canvasId === open.canvasId) setLoaded(news.version)
+      }),
+    [host.canvases, threadId, open.canvasId],
+  )
+  // Seen once what it holds is there to be looked at, never while it is still on its way or where it couldn't be read.
+  const there =
+    version !== null &&
+    (kind === 'html' || kind === 'boards'
+      ? loaded === version.number
+      : kind === 'picture' || kind === 'svg'
+        ? pictured === version.number
+        : text.data !== undefined)
+  const see = useSeeCanvas()
+  useEffect(() => {
+    if (there && summary !== undefined && version !== null) see(summary, version.number)
+  }, [there, summary, version, see])
   const sent = useMemo(() => (detail.data === undefined ? [] : commentsShown(detail.data)), [detail.data])
   const boards = useMemo(() => (kind === 'boards' && text.data !== undefined ? boardsOfText(text.data.text) : null), [kind, text.data])
   const drafts = useComments(draft ?? '')
@@ -302,8 +329,9 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
         : {
             extra: (
               <>
-                <SaveCanvas summary={summary} version={latest} />
+                <SaveCanvas summary={summary} version={latest} startOpen={open.then === 'save'} />
                 <DownloadCanvas
+                  startOpen={open.then === 'download'}
                   projectId={summary.projectId}
                   canvasId={summary.id}
                   name={summary.name}
@@ -391,7 +419,14 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
               )}
             </CanvasPage>
           ) : (
-            <Drawn threadId={threadId} projectId={summary.projectId} canvasId={summary.id} version={version} text={text.data?.text ?? ''} />
+            <Drawn
+              threadId={threadId}
+              projectId={summary.projectId}
+              canvasId={summary.id}
+              version={version}
+              text={text.data?.text ?? ''}
+              onPicture={() => setPictured(version.number)}
+            />
           )}
         </div>
       )}
@@ -525,12 +560,15 @@ function Drawn({
   canvasId,
   version,
   text,
+  onPicture,
 }: {
   threadId: string
   projectId: string
   canvasId: string
   version: CanvasVersionFacts
   text: string
+  /** A picture has drawn. */
+  onPicture: () => void
 }) {
   switch (version.kind) {
     case 'markdown':
@@ -538,9 +576,9 @@ function Drawn({
     case 'mermaid':
       return <Markdown source={`\`\`\`mermaid\n${text}\n\`\`\``} size="panel" />
     case 'svg':
-      return <CanvasPicture src={svgAddress(text)} alt={version.title} />
+      return <CanvasPicture src={svgAddress(text)} alt={version.title} onLoad={onPicture} />
     case 'picture':
-      return <CanvasPicture src={pictureUrl(version.entrySha256)} alt={version.title} />
+      return <CanvasPicture src={pictureUrl(version.entrySha256)} alt={version.title} onLoad={onPicture} />
     case 'html':
       return <CanvasPage threadId={threadId} target={{ projectId, canvasId, version: version.number, manifest: version.manifest }} />
   }

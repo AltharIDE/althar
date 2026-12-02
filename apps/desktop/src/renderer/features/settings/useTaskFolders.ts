@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 
 import { ApiError, type AppSettings, type FinishedFolder, type FolderWait } from '@althar/contracts'
-import type { FinishedFolder as FolderRow, HeldFolder } from '@althar/ui'
+import type { FinishedFolder as FolderRow, HeldFolder } from '@althar/ui/setup'
 
+import { canCall, messageOf } from '../../data/client'
+import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
 import { ago } from '../../shared/time'
@@ -29,8 +31,11 @@ export interface TaskFoldersModel {
   /** These stay, each with why, until removed by hand. */
   readonly held: ReadonlyArray<HeldFolder>
   readonly measuring: boolean
-  readonly cleanUp: () => void
-  readonly remove: (taskId: string) => void
+  /** Whether the folders are known: a home on another computer that doesn't list them to this window leaves only when they go. */
+  readonly listed: boolean
+  /** Absent where the window's home leaves removing folders, and what they hold, to the person. */
+  readonly cleanUp?: () => void
+  readonly remove?: (taskId: string) => void
   /** Opens a folder's task; absent where nothing opens one. */
   readonly open?: (taskId: string) => void
   /** What the last Clean up or Remove freed, in bytes. */
@@ -59,28 +64,31 @@ const rowOf = (folder: FinishedFolder, now: Date): FolderRow => ({
 export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFoldersModel | null => {
   const { client, cache } = useServices()
   const settings = useQuery(reads(client).settings()).data
-  const folders = useQuery(reads(client).folders()).data
+  // What the window's home lets it: list them, and remove them; its own runtime, all of it.
+  const lists = canCall(client, 'GetTaskFolders')
+  const removes = canCall(client, 'RemoveTaskFolder') && canCall(client, 'CleanUpFolders')
+  const folders = useQuery({ ...reads(client).folders(), enabled: lists }).data
   const [freed, setFreed] = useState<number | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // Choices in the order they were made: only the latest failing reads again.
-  const made = useRef(0)
+  // Choices in the order they were made: only the latest failing reads again, and says so in the line Clean up and Remove share.
+  const press = usePress({ latest: true })
 
   const setWait = useCallback(
-    (wait: FolderWait) => {
-      const at = ++made.current
-      cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, folderWait: wait }))
-      setError(null)
-      client.setFolderWait(wait).then(
-        () => void cache.invalidateQueries({ queryKey: keys.folders }),
-        () => {
-          if (at !== made.current) return
+    (wait: FolderWait) =>
+      void press({
+        show: () => {
+          cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, folderWait: wait }))
+          setError(null)
+        },
+        send: () => client.setFolderWait({ wait }),
+        kept: () => void cache.invalidateQueries({ queryKey: keys.folders }),
+        back: () => {
           void cache.refetchQueries({ queryKey: keys.settings })
           setError(text.waitFailed)
         },
-      )
-    },
-    [cache, client],
+      }),
+    [cache, client, press],
   )
 
   const removing = useCallback(
@@ -103,7 +111,7 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
           sizeChanged('worktrees')
           setError(
             failure instanceof ApiError && (failure.reason === 'ChangedSinceSeen' || failure.reason === 'TaskRefused')
-              ? failure.message
+              ? messageOf(failure)
               : text.failed,
           )
           void cache.invalidateQueries({ queryKey: keys.folders })
@@ -113,20 +121,34 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
     [cache],
   )
 
-  if (settings === undefined || folders === undefined) return null
+  if (settings === undefined) return null
+  if (folders === undefined) {
+    if (lists) return null
+    // Only when they go, as the home's settings say it.
+    return { wait: settings.folderWait, setWait, disk: null, goes: [], held: [], measuring: false, listed: false, freed, busy, error }
+  }
   const now = new Date()
   return {
     wait: settings.folderWait,
     setWait,
+    listed: true,
     disk: folders.disk,
     goes: folders.folders.filter((one) => one.held === null).map((one) => rowOf(one, now)),
     held: folders.folders.flatMap((one) =>
       one.held === null ? [] : [{ ...rowOf(one, now), why: one.held.why, ...(one.held.count === null ? {} : { count: one.held.count }) }],
     ),
     measuring: folders.measuring,
-    cleanUp: () => removing('clean', () => client.cleanUpFolders()),
-    remove: (taskId) =>
-      removing(taskId, () => client.removeTaskFolder(taskId, folders.folders.find((one) => one.taskId === taskId)?.held ?? null)),
+    ...(removes
+      ? {
+          /* oxlint-disable althar/press-at-once -- Not instant yet: busy from the press, the folders go once the runtime has removed them and they are read again. */
+          cleanUp: () => removing('clean', () => client.cleanUpFolders()),
+          remove: (taskId: string) =>
+            removing(taskId, () =>
+              client.removeTaskFolder({ taskId, seen: folders.folders.find((one) => one.taskId === taskId)?.held ?? null }),
+            ),
+          /* oxlint-enable althar/press-at-once */
+        }
+      : {}),
     ...(onTask === undefined
       ? {}
       : {

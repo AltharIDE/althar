@@ -1,4 +1,5 @@
 import { assert, describe, it } from '@effect/vitest'
+import type { Product } from '@althar/connectors'
 import { afterEach } from 'vitest'
 
 import { addressLike, baseBranch, forgetTold, forkOf, fromParent, onRemote, tell, tellOf, toldOf } from '../src/forks'
@@ -170,6 +171,13 @@ describe('telling a fork', () => {
     const https = { name: 'base', url: 'https://host/scm/prj/api.git' }
     assert.isTrue(tellOf(center.url, { path: ['~dana', 'api'], parent: { path: ['PRJ', 'api'] } }, 1, 'bitbucket_dc'))
     assert.strictEqual(forkOf([center, https])?.upstream.remote, 'base')
+  })
+
+  it('takes no scm/ on a host this build doesn’t know, as a newer Althar’s store can name', () => {
+    const away = { name: 'origin', url: 'git@forge.example:alice/api.git' }
+    const scm = { name: 'scm', url: 'git@forge.example:scm/group/repo.git' }
+    assert.isTrue(tellOf(away.url, { path: ['alice', 'api'], parent: { path: ['group', 'repo'] } }, 1, 'gitea' as Product))
+    assert.isNull(forkOf([away, scm])?.upstream.remote)
   })
 
   it('as a fork of a fork, by the remote that has the root of its forks where none has its parent', () => {

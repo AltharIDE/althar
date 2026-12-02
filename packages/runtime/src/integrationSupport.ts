@@ -8,10 +8,22 @@ import { Errands, type FreshAction } from './Errands'
 import type { Instance } from './Instance'
 import { Issues } from './Issues'
 import type { Reviews } from './Reviews'
-import { ActionNotPerformed, type ToolAccess, ToolRefused } from './ToolServer'
+import { POOL } from './toolDefinition'
+import { ActionNotPerformed, ToolRefused } from './toolErrors'
+import type { ToolAccess } from './ToolServer'
 
 export type Needs = Connections | Issues | Reviews | Errands | SqlClient.SqlClient | Instance | RuntimeConfig
 export const refused = (message: string) => new ToolRefused({ message })
+
+/**
+ * What every integration tool's definition says alike: it is the coordinator's and every lead's (ADR-097), an input it
+ * can't read is said as not matching, and a call that fails says the service's own message.
+ */
+export const integration = {
+  roles: POOL,
+  unreadable: () => 'The arguments do not match this tool’s input.',
+  failed: (error: unknown) => (error instanceof Error ? error.message : 'The integration call failed.'),
+}
 export const Record = Schema.Record(Schema.String, Schema.Unknown)
 export const Word = {
   message: Schema.optional(Schema.String),
@@ -27,8 +39,6 @@ export const connectionInput = {
   type: 'string',
   description: 'Connection ID from list_integrations; a unique product or workspace name also works.',
 }
-export const decode = <S extends Schema.Top>(schema: S, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(Effect.mapError(() => refused('The arguments do not match this tool’s input.')))
 export const serialize = (answer: ApiResponse) => JSON.stringify(answer)
 
 /** Resolve ambiguity explicitly: two workspaces never silently share an operation. */
@@ -120,12 +130,8 @@ export const readyAccount = (api: ServiceApi, product: Product, account?: Effect
     api.request(
       product === 'linear'
         ? { query: 'query { viewer { id } }' }
-        : product === 'github'
-          ? { path: '/user' }
-          : product === 'gitlab'
-            ? { path: '/user' }
-            : product === 'trello'
-              ? { path: '/members/me' }
-              : { path: product.startsWith('jira') ? '/myself' : '/user' },
+        : product === 'trello'
+          ? { path: '/members/me' }
+          : { path: product.startsWith('jira') ? '/myself' : '/user' },
     )
   ).pipe(Effect.as({ state: 'ready' as const }))

@@ -263,6 +263,11 @@ export const CLICKUP_TRACKING: TrackerCapabilities = {
     updatedSince: 'search',
     keys: 'search',
   },
+  repositories: false,
+  gaps: {
+    project: 'a ClickUp task’s project is its list',
+    cycle: 'ClickUp’s sprints are lists of their own: Althar can’t set one yet',
+  },
 }
 const CAPABILITIES = CLICKUP_TRACKING
 

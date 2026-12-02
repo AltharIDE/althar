@@ -26,17 +26,25 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 fn refused() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        "Only a loopback port listening in this command’s process group can be previewed",
+        "Only a port this command’s process group listens on, on loopback or on every address, can be previewed",
     )
 }
 
-fn listeners(table: &Path, ip: &str, port: u16) -> io::Result<HashSet<String>> {
-    let address = format!("{ip}:{port:04X}");
+/// The sockets listening on `port` at any of `ips`, as `/proc/net/tcp{,6}` writes their local address.
+fn listeners(table: &Path, ips: &[&str], port: u16) -> io::Result<HashSet<String>> {
+    let addresses = ips
+        .iter()
+        .map(|ip| format!("{ip}:{port:04X}"))
+        .collect::<Vec<_>>();
     let mut owned = HashSet::new();
     for line in io::BufReader::new(fs::File::open(table)?).lines().skip(1) {
         let line = line?;
         let mut columns = line.split_ascii_whitespace();
-        if columns.nth(1) != Some(address.as_str()) || columns.nth(1) != Some("0A") {
+        if !columns
+            .nth(1)
+            .is_some_and(|local| addresses.iter().any(|address| address == local))
+            || columns.nth(1) != Some("0A")
+        {
             continue;
         }
         if let Some(inode) = columns.nth(5).filter(|inode| *inode != "0") {
@@ -46,16 +54,22 @@ fn listeners(table: &Path, ip: &str, port: u16) -> io::Result<HashSet<String>> {
     Ok(owned)
 }
 
+/// Where to reach the run's server on `port`: loopback, in the family it listens in. A server bound to every address
+/// (`0.0.0.0` or `::`, as one reached over a tailnet is) answers there too. Every socket listening there must be the
+/// process group's own, so a port something else holds is never previewed.
 fn listening_in(group: &Path, port: u16) -> io::Result<SocketAddr> {
-    let tables = [
+    let tables: [(&str, [&str; 2], SocketAddr); 2] = [
         (
             "/proc/net/tcp",
-            "0100007F",
+            ["0100007F", "00000000"],
             SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
         ),
         (
             "/proc/net/tcp6",
-            "00000000000000000000000001000000",
+            [
+                "00000000000000000000000001000000",
+                "00000000000000000000000000000000",
+            ],
             SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
         ),
     ];
@@ -63,8 +77,8 @@ fn listening_in(group: &Path, port: u16) -> io::Result<SocketAddr> {
         .lines()
         .take(4_096)
         .collect::<Result<Vec<_>, _>>()?;
-    for (table, ip, address) in tables {
-        let mut sockets = match listeners(Path::new(table), ip, port) {
+    for (table, ips, address) in tables {
+        let mut sockets = match listeners(Path::new(table), &ips, port) {
             Ok(list) => list,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
@@ -157,18 +171,48 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    /// A group of just this test's process, or of none.
+    fn group(own: bool) -> io::Result<tempfile::TempDir> {
+        let group = tempfile::tempdir()?;
+        let member = if own { std::process::id() } else { 0 };
+        fs::write(group.path().join("cgroup.procs"), format!("{member}\n"))?;
+        Ok(group)
+    }
+
     #[test]
     fn preview_requires_its_own_loopback_listener() -> io::Result<()> {
-        let group = tempfile::tempdir()?;
-        let membership = group.path().join("cgroup.procs");
         let loopback = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let public = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         let address = loopback.local_addr()?;
-        fs::write(&membership, "0\n")?;
-        assert!(listening_in(group.path(), address.port()).is_err());
-        fs::write(membership, format!("{}\n", std::process::id()))?;
-        assert_eq!(listening_in(group.path(), address.port())?, address);
-        assert!(listening_in(group.path(), public.local_addr()?.port()).is_err());
+        assert!(listening_in(group(false)?.path(), address.port()).is_err());
+        assert_eq!(listening_in(group(true)?.path(), address.port())?, address);
+        Ok(())
+    }
+
+    #[test]
+    fn preview_opens_a_server_listening_on_every_ipv4_address() -> io::Result<()> {
+        let everywhere = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        let port = everywhere.local_addr()?.port();
+        assert!(listening_in(group(false)?.path(), port).is_err());
+        assert_eq!(
+            listening_in(group(true)?.path(), port)?,
+            SocketAddr::from((Ipv4Addr::LOCALHOST, port))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn preview_opens_a_server_listening_on_every_ipv6_address() -> io::Result<()> {
+        // A kernel without IPv6 has no `::` to listen on, nor its table.
+        if !Path::new("/proc/net/tcp6").exists() {
+            return Ok(());
+        }
+        let everywhere = TcpListener::bind((Ipv6Addr::UNSPECIFIED, 0))?;
+        let port = everywhere.local_addr()?.port();
+        assert!(listening_in(group(false)?.path(), port).is_err());
+        assert_eq!(
+            listening_in(group(true)?.path(), port)?,
+            SocketAddr::from((Ipv6Addr::LOCALHOST, port))
+        );
         Ok(())
     }
 }

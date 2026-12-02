@@ -179,6 +179,8 @@ export const settled = (item: ThreadItem): boolean => {
     case 'arrival':
     case 'pictures':
     case 'canvas':
+    // An artifact's picture is read from the artifact, kept current; it never waits open.
+    case 'artifact':
     // A small change's card and Auto's line are read from the task or kept current; neither waits open.
     case 'small_change':
     case 'model_move':

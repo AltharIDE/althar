@@ -1,5 +1,5 @@
 import { screenshotNote, screenshotsNow, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
-import type { EvidencePiece, GalleryShot } from '@althar/ui'
+import type { EvidencePiece, GalleryShot } from '@althar/ui/thread'
 
 import { pieceOf, piecesOf } from './evidence'
 

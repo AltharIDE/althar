@@ -2,7 +2,7 @@ import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { itemOf } from '../src/Queries'
+import { itemOf } from '../src/queries/items'
 import { Sessions } from '../src/Sessions'
 import { recorder } from '../src/threads'
 import { items, runtime, task, turns, until } from './support'

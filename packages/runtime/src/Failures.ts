@@ -1,5 +1,7 @@
 import { Cause, Clock, Context, Duration, Effect, Layer, PubSub, Stream } from 'effect'
 
+import { refusedOr } from './records'
+
 /*
  * What failed that Althar didn't expect (ADR-047). Each failure is kept to
  * what it belongs to: one agent's check, not every agent's; one call, not
@@ -31,6 +33,12 @@ export interface FailuresService {
 export const Failures = Context.Reference<FailuresService>('@althar/runtime/Failures', {
   defaultValue: () => ({ report: () => Effect.void, events: Stream.empty }),
 })
+
+/**
+ * The log's line for a client's call that failed in a way the person can't put right, with its whole cause: the client is
+ * told it in words as the call's answer, so a host that shows its client's answers may leave the line out where it shows them.
+ */
+export const CALL_FAILED = 'A call from the window did not succeed'
 
 /** How many unsaid failures are kept for a listener that is behind: the newest, as a storm's first ones say enough. */
 const KEPT = 64
@@ -77,13 +85,16 @@ export const contained =
     Effect.catchCause(effect, (cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt
-        : Effect.gen(function* () {
-            yield* Effect.logWarning('Kept to where it failed', cause).pipe(
-              Effect.annotateLogs(agent === undefined ? { where } : { where, agent }),
-            )
-            yield* (yield* Failures).report(cause, where, agent)
-            return fallback(cause)
-          }),
+        : refusedOr(
+            cause,
+            Effect.gen(function* () {
+              yield* Effect.logWarning('Kept to where it failed', cause).pipe(
+                Effect.annotateLogs(agent === undefined ? { where } : { where, agent }),
+              )
+              yield* (yield* Failures).report(cause, where, agent)
+              return fallback(cause)
+            }),
+          ),
     )
 
 /**

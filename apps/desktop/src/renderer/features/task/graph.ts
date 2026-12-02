@@ -1,5 +1,6 @@
 import type { AttentionRequest, GraphRound, GraphStep, ThreadItem, ThreadSnapshot } from '@althar/contracts'
-import { GraphNodeState, type StepGraphLane, type StepGraphRound, type StepGraphStep, unreachable } from '@althar/ui'
+import { GraphNodeState, unreachable } from '@althar/ui/foundations'
+import { type StepGraphLane, type StepGraphRound, type StepGraphStep } from '@althar/ui/thread'
 
 import type { NameModel } from '../../shared/modelNames'
 import { stepText } from '../../shared/steps'

@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback } from 'react'
 
 import type { AgentStatus, BoardSnapshot, BoardTask, ThreadSnapshot } from '@althar/contracts'
-import { StartedTask, TaskStatus, type TaskPartModel } from '@althar/ui'
+import { type TaskPartModel } from '@althar/ui/chrome'
+import { TaskStatus } from '@althar/ui/foundations'
+import { StartedTask } from '@althar/ui/thread'
 
 import { useServices } from '../../data/services'
 import { reads } from '../../data/reads'

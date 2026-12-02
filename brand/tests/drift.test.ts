@@ -48,7 +48,20 @@ describe('the pack and the repository', () => {
   })
 
   it("has the desktop app's icons", () => {
-    for (const name of ['cobalt', 'cobalt-dark', 'paper', 'ink', 'solid', 'solid-dark']) {
+    for (const name of [
+      'cobalt',
+      'cobalt-dark',
+      'paper',
+      'ink',
+      'solid',
+      'solid-dark',
+      'first-snow',
+      'silent-night',
+      'jumper',
+      'fireside',
+      'gingerbread',
+      'cocoa',
+    ]) {
       expect(read(`brand/export/app-icon/${name}.svg`), name).toBe(read(`apps/desktop/resources/icons/${name}.svg`))
     }
   })

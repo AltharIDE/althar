@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import type { AgentStatus } from '@althar/contracts'
-import { MoveTaskDialog } from '@althar/ui'
+import { MoveTaskDialog } from '@althar/ui/chrome'
 
 import { ModelChoice } from '../../shared/ModelChoice'
 import type { Choice, PickOn } from '../../shared/models'

@@ -1,9 +1,11 @@
-import { ShipRoute, shipsToOpen } from '@althar/contracts'
+import { codedError, type ShipRoute, shipsToOpen } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, type Crypto, Deferred, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import { Cause, Deferred, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
+import { moveAttention } from './attentionRequests'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
 import type { Agents } from './Config'
@@ -11,6 +13,8 @@ import { envelope } from './envelope'
 import { type GitFailed, NotFound, ShipRefused, TaskRefused } from './errors'
 import type { Instance, InstanceInfo } from './Instance'
 import type { MergeReviews } from './MergeReviews'
+import { moveAttempt } from './nodeAttempts'
+import { PlanParameters, type PlanStep, reviewOffTakesWord, type TaskEnd, endingOf } from './planParameters'
 import { roundsNow } from './plansAndReviews'
 import { touchQuestion } from './Questions'
 import { change, fact, timestamp } from './records'
@@ -19,15 +23,11 @@ import {
   AFTER_TURN_WAIT,
   NEXT_SHIP_EVERY,
   NEXT_SHIP_TRIES,
-  PlanParameters,
-  PlanStep,
   type ReviewerChange,
   type RunRow,
   type ShipOptions,
   type Store,
-  TaskEnd,
   type TeamChanged,
-  endingOf,
   reviewerChange,
   roundOf,
 } from './runRecords'
@@ -41,7 +41,7 @@ import { summarize } from './words'
 interface RunPlanChangesDependencies {
   readonly agentsHere: Agents['Service']
   readonly changes: Changes['Service']
-  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly fromItsStart: (
     taskId: string,
@@ -55,14 +55,16 @@ interface RunPlanChangesDependencies {
   readonly mergeReviews: MergeReviews['Service']
   readonly mergeWakes: Map<string, Queue.Queue<void, never>>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
-  readonly publish: (taskId: string) => Effect.Effect<undefined, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  readonly publish: (
+    taskId: string,
+  ) => Effect.Effect<undefined, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly scope: Scope.Scope
   readonly sessions: Sessions['Service']
   readonly ship: (
     taskId: string,
     actorId: ActorId,
     options?: ShipOptions,
-  ) => Effect.Effect<RunRow | undefined, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger | Artifacts>
+  ) => Effect.Effect<RunRow | undefined, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
   readonly shipHeads: (
     taskId: string,
     only?: ReadonlyArray<string>,
@@ -419,6 +421,9 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
             review !== undefined &&
             (!alike(review, wantedReview) || (before.reviewAfterMerge === true && wantedReview.skipped !== true))))
       if (!leadChanges && !reviewChanges) return {} as TeamChanged
+      // Without the person's word (a socket's), refused before anything changes where its review comes off as only their word takes it.
+      if (input.word === false && reviewChanges && !reviews && reviewOffTakesWord({ state: plan.state, parameters: before }, true))
+        return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
       const reviewAt: ReviewerChange = !reviewChanges ? 'now' : merged ? 'next_ship' : yield* reviewerChange(input.taskId)
       // Removing it ends the current round now; choosing another reviewer takes effect at the next round.
       const reviewWhen: ReviewerChange = !reviews && reviewAt === 'next_round' ? 'now' : reviewAt
@@ -618,11 +623,10 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
                   AND a.state IN ('admitted', 'running', 'waiting_attention', 'held')`
           const at = yield* timestamp
           for (const attempt of reviews) {
-            const ended = yield* change('node_attempts', attempt.id, {
-              state: 'cancelled',
-              holdReason: null,
-              output: JSON.stringify({ skipped: true }),
-              endedAt: at,
+            const ended = yield* moveAttempt(attempt.id, {
+              to: 'cancelled',
+              set: { holdReason: null, output: JSON.stringify({ skipped: true }), endedAt: at },
+              by: 'runPlanChanges.skipReview',
             })
             yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* fact({
@@ -643,13 +647,14 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
           if (reviews.length > 0 || called !== undefined) yield* unstuck(current)
           // And what its reviewer asked the person: there is no review left to answer it for.
           const asked = yield* sql<{ id: string; payload: string }>`
-                SELECT a.id, a.payload FROM attention_requests a JOIN threads t ON t.id = json_extract(a.payload, '$.threadId')
+                SELECT a.id, a.payload FROM attention_requests a JOIN threads t ON t.id = a.thread_id
                 WHERE a.task_id = ${input.taskId} AND a.kind = 'question' AND a.state = 'open' AND t.kind = 'step' AND t.node_key = 'review'`
           for (const question of asked) {
             // Said as the agent going on without an answer: the task goes on.
-            const revision = yield* change('attention_requests', question.id, {
-              state: 'withdrawn',
-              payload: JSON.stringify({ ...(JSON.parse(question.payload) as object), withdrawn: 'turn' }),
+            const revision = yield* moveAttention(question.id, {
+              to: 'withdrawn',
+              set: { payload: JSON.stringify({ ...(JSON.parse(question.payload) as object), withdrawn: 'turn' }) },
+              by: 'runPlanChanges.skipReview',
             })
             yield* fact({
               projectId: current.projectId,

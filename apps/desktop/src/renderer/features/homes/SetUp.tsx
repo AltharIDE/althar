@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { device } from '../../shared/device'
-import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Icon, Problem, Snippet, Spinner } from '@althar/ui'
+import { Icon } from '@althar/ui/foundations'
+import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Problem, Spinner } from '@althar/ui/primitives'
+import { Snippet } from '@althar/ui/thread'
 
 import { SETUP_STEPS, type HomeSetup, type HomesHost, type SetupAction } from '../../../homes'
 import { optionsOf, targetOf } from './ConnectHome'

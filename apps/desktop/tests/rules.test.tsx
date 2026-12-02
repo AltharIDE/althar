@@ -369,7 +369,7 @@ describe('a project’s rules', () => {
       revision: projectId === 'p1' ? 11 : 1,
       never: projectId === 'p1' ? ['deploy'] : [],
     })
-    const { client } = fakeClient({ getProjectRules: vi.fn(async (projectId: string) => rulesFor(projectId)) })
+    const { client } = fakeClient({ getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => rulesFor(projectId)) })
     vi.mocked(client.setProjectRules).mockImplementation(async ({ projectId, expectedRevision, ...change }) => {
       // Each against its own project's rules.
       expect(expectedRevision).toBe(rulesFor(projectId).revision)

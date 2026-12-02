@@ -1,3 +1,8 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { ConnectorFailed } from '@althar/connectors'
+import type { FakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -28,6 +33,84 @@ import {
 } from './conflictsSupport'
 
 describe('a conflict its pull request’s host reports, and the checks on its merge', () => {
+  for (const state of ['failed', 'cancelled'] as const) {
+    it.live(`waits for both ${state} merge checks to rerun while the host still shows their original results`, () => {
+      const { working, bare } = hosted()
+      let results: Checks = RUNNING
+      const github = hostOf(bare, (sha) => (holdsMain(bare, sha) ? results : PASSED))
+      const reruns: Array<string> = []
+      const slow: FakeService = {
+        ...github,
+        rerun: (_repository, check) => Effect.sync(() => (reruns.push(check.name), true)),
+      }
+      return Effect.gen(function* () {
+        const { taskId, threadId } = yield* opened(working, '[lead:resolve] [lead:fix]')
+        moveHostMainOn(working, bare)
+        yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt, and pushed the merge to PR #1.')
+        results = [
+          { name: 'unit', state },
+          { name: 'lint', state },
+        ]
+        yield* titled(threadId, `Running 2 ${state} checks on PR #1 again.`)
+        yield* (yield* Changes).refresh(taskId)
+        assert.deepStrictEqual(reruns, ['unit', 'lint'])
+        assert.strictEqual((yield* rounds(taskId))[0]?.state, 'checking')
+        assert.isFalse((yield* asked(threadId)).some((body) => body.startsWith('Checks failed on the merge')))
+        results = PASSED
+        yield* titled(threadId, 'The checks passed on PR #1.')
+        assert.strictEqual((yield* rounds(taskId))[0]?.state, 'resolved')
+      }).pipe(Effect.provide(runtimeWith({ github: slow })))
+    })
+  }
+
+  it.live('gives a merge to the person when its checks become unreadable', () => {
+    const { working, bare } = hosted()
+    let readable = true
+    const github = hostOf(bare, (sha) => (holdsMain(bare, sha) ? RUNNING : PASSED))
+    const restricted: FakeService = {
+      ...github,
+      checks: (repository, sha) =>
+        readable
+          ? github.checks(repository, sha)
+          : Effect.fail(new ConnectorFailed({ product: 'github', reason: 'not_found', status: 404, message: 'Checks are private' })),
+    }
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* opened(working, '[lead:resolve]')
+      moveHostMainOn(working, bare)
+      yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt, and pushed the merge to PR #1.')
+      assert.strictEqual((yield* rounds(taskId))[0]?.state, 'checking')
+      readable = false
+      yield* (yield* Changes).refresh(taskId)
+      yield* titled(threadId, "Can't read the checks on what was pushed to PR #1.")
+      assert.strictEqual((yield* rounds(taskId))[0]?.state, 'resolved')
+      assert.isFalse((yield* asked(threadId)).some((body) => body.startsWith('Checks failed on the merge')))
+    }).pipe(Effect.provide(runtimeWith({ github: restricted })))
+  })
+
+  it.live('ends a round when the host reports new commits on the resolved branch', () => {
+    const { working, bare } = hosted()
+    const github = hostOf(bare, (sha) => (holdsMain(bare, sha) ? RUNNING : PASSED))
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* opened(working, '[lead:resolve]')
+      moveHostMainOn(working, bare)
+      yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt, and pushed the merge to PR #1.')
+      const branch = 'althar/add-a-retry'
+      const merged = git(bare, 'rev-parse', branch)
+      git(working, 'fetch', bare, branch)
+      git(working, 'switch', '--detach', 'FETCH_HEAD')
+      writeFileSync(join(working, 'next.txt'), 'A contributor added this after the resolution was pushed.\n')
+      git(working, 'add', 'next.txt')
+      git(working, 'commit', '-q', '-m', 'Follow up on the resolution')
+      git(working, 'push', bare, `HEAD:refs/heads/${branch}`)
+      git(working, 'switch', 'main')
+      yield* (yield* Changes).refresh(taskId)
+      const [round] = yield* until(rounds(taskId), (all) => all[0]?.state === 'resolved')
+      assert.strictEqual(round?.pushedHead, merged)
+      assert.notStrictEqual(git(bare, 'rev-parse', branch), merged)
+      assert.lengthOf(yield* asked(threadId), 1)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
   for (const reruns of [true, false]) {
     it.live(`leaves cancelled merge checks to the person without asking for a code fix (reruns: ${reruns})`, () => {
       const { working, bare } = hosted()

@@ -1,0 +1,148 @@
+/* an artifact on the board: the board's card (Board.module.css), mostly the artifact itself */
+.tile {
+  padding: 6px;
+  gap: 8px;
+}
+/* asking: on paper with a violet edge, as what needs you is */
+.tile[data-asks] {
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1.5px var(--signal-line),
+    var(--lift-card);
+}
+/* its picture, its chip and its title's band stacked in one cell: nothing here is positioned, so the title's own press (its
+   ::after) reaches over the whole card, as every card's does */
+.art {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  background: var(--well);
+  overflow: hidden;
+}
+.art > * {
+  grid-area: 1 / 1;
+}
+.picture {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 10px 10px 44px;
+}
+.image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.glyph {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--tile);
+  color: var(--t-3);
+}
+.chip {
+  align-self: start;
+  justify-self: start;
+  margin: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--float);
+  box-shadow: 0 0 0 1px var(--line-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--live);
+}
+.chip[data-asks] {
+  background: var(--signal-paper);
+  box-shadow: 0 0 0 1px var(--signal-line);
+  color: var(--signal-ink);
+}
+.chip > svg {
+  flex: none;
+}
+/* its title on a band across the foot of the picture */
+.title {
+  align-self: end;
+  margin: 6px;
+  display: block;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  box-shadow: 0 0 0 1px var(--line);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  color: var(--t-1);
+}
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 6px 6px;
+}
+.question {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-1);
+}
+/* its choices, over the card's own press, which lies over the whole card */
+.choices {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.choice {
+  height: 24px;
+  min-width: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--signal-raised);
+  box-shadow: inset 0 0 0 1px var(--signal-line);
+  font: 600 12px/1 var(--font);
+  color: var(--signal-ink);
+  cursor: pointer;
+  transition:
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.choice:hover {
+  background: var(--signal-fill);
+  color: var(--on-signal);
+}
+.choice:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.doing {
+  margin: 0;
+  padding: 0 6px 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-3);
+}

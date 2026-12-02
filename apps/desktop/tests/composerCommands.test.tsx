@@ -2,6 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { API_CALLS, socketCallsOf } from '@althar/contracts'
+
 import type { Client } from '../src/renderer/data/client'
 import { useBoard } from '../src/renderer/features/board/useBoard'
 import { useConnections } from '../src/renderer/features/connections/useConnections'
@@ -9,7 +11,7 @@ import { ProjectView } from '../src/renderer/features/project/ProjectView'
 import { useProject } from '../src/renderer/features/project/useProject'
 import { TaskView } from '../src/renderer/features/task/TaskView'
 import { useTask } from '../src/renderer/features/task/useTask'
-import { coordinatorSnapshot, fakeClient, items, snapshot } from './fixtures'
+import { coordinatorSnapshot, fakeClient, items, remoteConnection, snapshot } from './fixtures'
 import { useSettingsOf, withServices } from './render'
 
 /*
@@ -70,7 +72,7 @@ describe('a task’s composer', () => {
     const client = mount()
     const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Tell Claude Code something' })
     await userEvent.type(composer, '/comp{Enter}')
-    await waitFor(() => expect(client.compact).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(client.compactContext).toHaveBeenCalledTimes(1))
     expect(composer.value).toBe('')
     expect(client.send).not.toHaveBeenCalled()
   })
@@ -79,7 +81,7 @@ describe('a task’s composer', () => {
     const client = mount()
     const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Tell Claude Code something' })
     await userEvent.type(composer, '/rename Retry the refund call{Enter}')
-    await waitFor(() => expect(client.renameTask).toHaveBeenCalledWith('t1', 'Retry the refund call'))
+    await waitFor(() => expect(client.renameTask).toHaveBeenCalledWith({ taskId: 't1', title: 'Retry the refund call' }))
     expect(client.send).not.toHaveBeenCalled()
   })
 
@@ -117,7 +119,7 @@ describe('a task’s composer', () => {
     withServices(<Task />, client)
     const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: /Claude Code|queue/ })
     await userEvent.type(composer, '/int{Enter}')
-    await waitFor(() => expect(client.interrupt).toHaveBeenCalledWith('th1'))
+    await waitFor(() => expect(client.interrupt).toHaveBeenCalledWith({ threadId: 'th1' }))
   })
 })
 
@@ -146,4 +148,55 @@ describe('the coordinator’s composer', () => {
     expect(composer.value).toBe('')
     expect(client.setThreadGoal).not.toHaveBeenCalled()
   })
+})
+
+describe('a composer in a window on another computer', () => {
+  // Over SSH, as its home's operator: every call a socket may make, a goal among them, on a home that says what it has.
+  const connection = remoteConnection(socketCallsOf(true), API_CALLS)
+  // A released home, as v0.11.0: it lists a goal for a socket, as its contract marked it, yet refuses it, and says no `has`.
+  const released = remoteConnection(socketCallsOf(true))
+  // One built between, which refused a socket's goal and didn't list it.
+  const between = remoteConnection(
+    socketCallsOf(true).filter((tag) => tag !== 'SetThreadGoal'),
+    API_CALLS,
+  )
+
+  it('offers /goal to a task’s lead where its home takes goals from it, and sets it as this computer’s window does', async () => {
+    const { client } = fakeClient({ getThread: vi.fn(async () => snapshot()), setThreadGoal: vi.fn(async () => null), connection })
+    withServices(<Task />, client)
+    const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: /Tell .* something/ })
+    await userEvent.type(composer, '/')
+    expect(names()).toContain('/goal')
+    await userEvent.type(composer, 'goal Get the spec passing')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(client.setThreadGoal).toHaveBeenCalledWith({ threadId: 'th1', control: { action: 'set', objective: 'Get the spec passing' } }),
+    )
+    expect(client.send).not.toHaveBeenCalled()
+  })
+
+  it('offers /goal to the coordinator where its home takes goals from it', async () => {
+    const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()), connection })
+    withServices(<Project />, client)
+    await userEvent.type(await screen.findByRole('textbox', { name: /Tell the coordinator something/ }), '/')
+    expect(names()).toContain('/goal')
+  })
+
+  for (const [which, older] of [
+    ['released', released],
+    ['built between', between],
+  ] as const)
+    it(`offers no /goal to a task’s lead or the coordinator where its home is older, ${which}`, async () => {
+      const task = fakeClient({ getThread: vi.fn(async () => snapshot()), connection: older })
+      const { unmount } = withServices(<Task />, task.client)
+      await userEvent.type(await screen.findByRole('textbox', { name: /Tell .* something/ }), '/')
+      expect(names()).not.toContain('/goal')
+      expect(names()).toContain('/model')
+      unmount()
+      const coordinator = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()), connection: older })
+      withServices(<Project />, coordinator.client)
+      await userEvent.type(await screen.findByRole('textbox', { name: /Tell the coordinator something/ }), '/')
+      expect(names()).not.toContain('/goal')
+      expect(names()).toContain('/aside')
+    })
 })

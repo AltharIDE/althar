@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  API_VERSION,
   apiLayer,
   type ApiHandlers,
+  type ClientIdentity,
+  type ConnectionInfo,
   BACKGROUND,
   LANE_HEADER,
   THREAD_ITEMS_AT_ONCE,
@@ -17,13 +20,13 @@ import {
   serverProtocol,
   type WatchEvent,
 } from '@althar/contracts'
-import { connection, Folders, services } from '@althar/runtime'
-import { Context, Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { startHost } from '@althar/runtime/host'
+import { Effect, Exit, Layer, Scope, Stream } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
 
-import { connect, messageOf, newCommandId, receivePort } from '../src/renderer/data/client'
+import { connect, messageOf, newCommandId, receivePort, refusedHere } from '../src/renderer/data/client'
 import { fakeAgents } from '../src/runtime/fakeAgents'
 import { items } from './fixtures'
 import { repository } from './repository'
@@ -46,13 +49,33 @@ const serving = async (server: Layer.Layer<never>) => {
   await Effect.runPromise(Effect.forkIn(Layer.launch(server), scope))
 }
 
+/** A stand-in runtime's handlers: the calls given, and for every other call, one that dies, as nothing here makes it. */
+const handling = (given: Partial<ApiHandlers>): ApiHandlers =>
+  new Proxy(given, {
+    get: (target, tag) =>
+      typeof tag === 'string' && Api.requests.has(tag) && !(tag in target) ? () => Effect.die('unused') : Reflect.get(target, tag),
+  }) as ApiHandlers
+
+/** The window's client of a stand-in runtime with the calls given: this computer's own, or with `identity`, a home's. */
+const standIn = async (given: Partial<ApiHandlers>, identity?: ClientIdentity) => {
+  const channel = new MessageChannel()
+  await serving(
+    RpcServer.layer(Api).pipe(
+      Layer.provide(Layer.succeed(ClientAuthority, (effect) => effect)),
+      Layer.provide(apiLayer(Effect.succeed(handling(given)))),
+      Layer.provide(serverProtocol(emitterPort(channel.port1 as never, (data) => data))),
+    ),
+  )
+  return connect(channel.port2 as unknown as DomMessagePort, identity)
+}
+
 const connected = async () => {
   const channel = new MessageChannel()
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
-  const context = await Effect.runPromise(
-    Layer.buildWithScope(
-      services({
+  const host = await Effect.runPromise(
+    Scope.provide(
+      startHost({
         database: ':memory:',
         worktreeRoot: mkdtempSync(join(tmpdir(), 'althar-worktrees-')),
         appVersion: '0.0.0-test',
@@ -62,15 +85,18 @@ const connected = async () => {
       scope,
     ),
   )
-  await serving(
-    connection(
-      emitterPort(channel.port1 as never, (data) => data),
-      { kind: 'window' },
-    ).pipe(Layer.provide(Layer.succeedContext(context))),
+  await Effect.runPromise(
+    Effect.forkIn(
+      host.serve(
+        emitterPort(channel.port1 as never, (data) => data),
+        'window',
+      ),
+      scope,
+    ),
   )
   const client = await connect(channel.port2 as unknown as DomMessagePort)
   /** A folder the person chose, as the main process allows it. */
-  const grant = (path: string) => Effect.runPromise(Context.get(context, Folders).allow(path))
+  const grant = (path: string) => Effect.runPromise(host.allowFolder(path))
   return { client, grant }
 }
 
@@ -82,30 +108,30 @@ describe('the client', () => {
       ['Codex', 'signed_in'],
     ])
     expect((await client.status({ recheck: true })).agents).toHaveLength(2)
-    const project = await client.openProject(await grant(repository()))
+    const project = await client.openProject({ grant: await grant(repository()) })
     const listed = await client.listProjects()
     expect(listed.projects).toHaveLength(1)
     const events: Array<WatchEvent> = []
     const unwatch = client.watch((event) => events.push(event), listed.cursor)
 
     const task = await client.createTask({ projectId: project.id, title: 'Say hello' })
-    expect((await client.listTasks(project.id)).tasks.map((each) => each.title)).toEqual(['Say hello'])
+    expect((await client.listTasks({ projectId: project.id })).tasks.map((each) => each.title)).toEqual(['Say hello'])
     // Found by a word begun, in its project and across every one.
     expect((await client.searchTasks({ projectId: project.id, text: 'hel' })).tasks.map((each) => each.title)).toEqual(['Say hello'])
     expect((await client.searchTasks({ text: 'goodbye' })).tasks).toEqual([])
     await client.startSession({ threadId: task.threadId, agentId: 'claude-code' })
     await waitFor(
-      () => client.getThread(task.threadId),
+      () => client.getThread({ threadId: task.threadId }),
       (thread) => thread.session?.turnRunning === false && thread.items.length > 0,
     )
     await client.send({ threadId: task.threadId, body: 'hello', disposition: 'after_current' })
     const thread = await waitFor(
-      () => client.getThread(task.threadId),
+      () => client.getThread({ threadId: task.threadId }),
       (snapshot) => snapshot.items.some((item) => 'text' in item.content && item.content.text === 'Hello'),
     )
     expect(thread.session?.agentName).toBe('Claude Code')
     const reply = thread.items.at(-1)
-    expect(await client.getThreadItem(task.threadId, reply?.id ?? '')).toEqual(reply)
+    expect(await client.getThreadItem({ threadId: task.threadId, itemId: reply?.id ?? '' })).toEqual(reply)
     await waitFor(
       async () => events,
       (seen) => seen.some((event) => event._tag === 'Changed' && event.threadId === task.threadId),
@@ -119,17 +145,17 @@ describe('the client', () => {
       (agents) => agents.some((agent) => agent.agentId === 'claude-code' && agent.model === 'large' && agent.effort === 'high'),
     )
     expect(offered.find((agent) => agent.agentId === 'claude-code')).toMatchObject({ model: 'large', effort: 'high' })
-    await client.interrupt(task.threadId)
+    await client.interrupt({ threadId: task.threadId })
     await client.switchAgent({ threadId: task.threadId, agentId: 'codex', model: 'small', effort: 'low' })
     // Stopped as a task: every agent on it stops, and nothing is left to stop.
-    await client.stopTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).session).toBeNull()
-    await client.renameTask(task.id, 'A better title')
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.title).toBe('A better title')
-    await client.abandonTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.actions).toEqual(['reopen'])
-    await client.reopenTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.actions).toEqual(['abandon'])
+    await client.stopTask({ taskId: task.id })
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).session).toBeNull()
+    await client.renameTask({ taskId: task.id, title: 'A better title' })
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.title).toBe('A better title')
+    await client.abandonTask({ taskId: task.id })
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.actions).toEqual(['reopen'])
+    await client.reopenTask({ taskId: task.id })
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.actions).toEqual(['abandon'])
     unwatch()
     await client.close()
   })
@@ -140,39 +166,39 @@ describe('the client', () => {
     const folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-folder-')))
     const root = repository(folder)
     const chosen = await grant(folder)
-    const reading = await client.readFolder(chosen)
+    const reading = await client.readFolder({ grant: chosen })
     expect([reading.kind, reading.repositories.map((found) => found.path)]).toEqual(['folder', [root]])
-    const project = await client.openProject(chosen, { name: 'Meridian', repositories: [{ grant: chosen, path: root }] })
+    const project = await client.openProject({ grant: chosen, name: 'Meridian', repositories: [{ grant: chosen, path: root }] })
     expect([project.name, project.repositories]).toEqual(['Meridian', ['meridian']])
     // Each action on a pull request can name which; a task without one hears there's none.
     const task = await client.createTask({ projectId: project.id, title: 'Nothing' })
     const elsewhere = 'https://github.com/meridian/web/pull/4'
-    await expect(client.markReady(task.id, elsewhere)).rejects.toThrow()
-    await expect(client.push(task.id, 'abc', elsewhere)).rejects.toThrow()
-    await expect(client.merge(task.id, 'abc', elsewhere)).rejects.toThrow()
+    await expect(client.markReady({ taskId: task.id, url: elsewhere })).rejects.toThrow()
+    await expect(client.push({ taskId: task.id, head: 'abc', url: elsewhere })).rejects.toThrow()
+    await expect(client.merge({ taskId: task.id, head: 'abc', url: elsewhere })).rejects.toThrow()
     await client.close()
   })
 
   it('asks the coordinator for a task, holds, changes and starts its plan, and starts one the person planned', async () => {
     const { client, grant } = await connected()
-    const project = await client.openProject(await grant(repository()))
-    const coordinator = await client.getCoordinator(project.id)
+    const project = await client.openProject({ grant: await grant(repository()) })
+    const coordinator = await client.getCoordinator({ projectId: project.id })
     expect(coordinator.suggested?.agentId).toBe('claude-code')
     await client.send({ threadId: coordinator.threadId, body: 'Add a retry. [coordinator:plan]', disposition: 'after_current' })
     const planned = await waitFor(
-      () => client.getCoordinator(project.id, { limit: 50 }),
+      () => client.getCoordinator({ projectId: project.id, limit: 50 }),
       // Its plan, not only its card: the card is there from when the task is drafted, before its plan comes.
       (snapshot) => snapshot.items.some((item) => item.kind === 'task' && item.content.plan != null),
     )
     const card = planned.items.find((item) => item.kind === 'task')
     const planId = card?.kind === 'task' ? (card.content.plan?.id ?? '') : ''
-    await client.holdPlan(planId)
-    await client.changePlan(planId, [{ key: 'implement', agentId: 'codex', model: null, skipped: false }])
-    const held = await client.getThreadItem(coordinator.threadId, card?.id ?? '')
+    await client.holdPlan({ planId })
+    await client.changePlan({ planId, steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }] })
+    const held = await client.getThreadItem({ threadId: coordinator.threadId, itemId: card?.id ?? '' })
     expect(held?.kind === 'task' && [held.content.phase, held.content.plan?.steps.map((step) => step.agentId)]).toEqual(['held', ['codex']])
-    await client.startPlan(planId)
+    await client.startPlan({ planId })
     await waitFor(
-      () => client.getThreadItem(coordinator.threadId, card?.id ?? ''),
+      () => client.getThreadItem({ threadId: coordinator.threadId, itemId: card?.id ?? '' }),
       (item) => item?.kind === 'task' && item.content.phase === 'running',
     )
 
@@ -187,399 +213,92 @@ describe('the client', () => {
 
   it('holds a drafted task by its task where the home has let its draft go, and hears one it never had turned down', async () => {
     const { client, grant } = await connected()
-    const project = await client.openProject(await grant(repository()))
-    const coordinator = await client.getCoordinator(project.id)
+    const project = await client.openProject({ grant: await grant(repository()) })
+    const coordinator = await client.getCoordinator({ projectId: project.id })
     await client.send({ threadId: coordinator.threadId, body: 'Add a retry. [coordinator:plan]', disposition: 'after_current' })
     const planned = await waitFor(
-      () => client.getCoordinator(project.id, { limit: 50 }),
+      () => client.getCoordinator({ projectId: project.id, limit: 50 }),
       (snapshot) => snapshot.items.some((item) => item.kind === 'task' && item.content.plan != null),
     )
     const card = planned.items.find((item) => item.kind === 'task')
     // A key the home no longer knows, as after the turn that drafted it ended: its task is held all the same.
-    await client.holdDraft(coordinator.threadId, 'gone', card?.kind === 'task' ? card.content.taskId : undefined)
-    const held = await client.getThreadItem(coordinator.threadId, card?.id ?? '')
+    const taskId = card?.kind === 'task' ? card.content.taskId : undefined
+    await client.holdDraft({ threadId: coordinator.threadId, key: 'gone', ...(taskId === undefined ? {} : { taskId }) })
+    const held = await client.getThreadItem({ threadId: coordinator.threadId, itemId: card?.id ?? '' })
     expect(held?.kind === 'task' && held.content.phase).toBe('held')
     // Neither a draft it has nor a task: turned down, so the card shows as it was.
-    await expect(client.holdDraft(coordinator.threadId, 'never')).rejects.toThrow()
+    await expect(client.holdDraft({ threadId: coordinator.threadId, key: 'never' })).rejects.toThrow()
     await client.close()
   })
 
   it('rejects with what went wrong, in words', async () => {
     const { client } = await connected()
-    const failure = await client.openProject('grant_nobody_gave').catch((error: unknown) => error)
+    const failure = await client.openProject({ grant: 'grant_nobody_gave' }).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ApiError)
     expect(messageOf(failure)).toBe("That folder isn't there any more.")
     await expect(client.answer({ attentionId: 'nothing', decision: 'allow' })).rejects.toBeInstanceOf(ApiError)
-    expect(messageOf(await client.openChange('task_none').catch((error: unknown) => error))).toBe("That task isn't there any more.")
+    expect(messageOf(await client.openChange({ taskId: 'task_none' }).catch((error: unknown) => error))).toBe(
+      "That task isn't there any more.",
+    )
     await client.close()
   })
 
   it('asks what connecting starts from, and is told what it can’t do, in words', async () => {
     const { client } = await connected()
-    const guide = await client.getConnectGuide('linear')
+    const guide = await client.getConnectGuide({ service: 'linear' })
     expect([guide.places, guide.clis, guide.tokenPages.map((page) => page.product)]).toEqual([[], [], ['linear']])
-    expect(await client.findServer('jira', 'not a host')).toMatchObject({ product: null, reason: 'invalid' })
+    expect(await client.findServer({ service: 'jira', webUrl: 'not a host' })).toMatchObject({ product: null, reason: 'invalid' })
     // gh's sign-in goes nowhere but over HTTPS to an instance Althar knows.
-    expect(messageOf(await client.connectCli('github', 'http://github.com').catch((error: unknown) => error))).toBe(
+    expect(messageOf(await client.connectCli({ product: 'github', webUrl: 'http://github.com' }).catch((error: unknown) => error))).toBe(
       "Althar only gives gh's sign-in to a server it knows, over HTTPS. http://github.com isn't one.",
     )
     // A connection to sign in again, or to check, that isn't there.
     await Promise.all(
       [
-        client.connectCli('github', 'https://github.com', 'conn_gone'),
-        client.startSignIn('github', 'https://github.com', 'conn_gone'),
-        client.checkConnection('conn_gone'),
+        client.connectCli({ product: 'github', webUrl: 'https://github.com', connectionId: 'conn_gone' }),
+        client.startSignIn({ product: 'github', webUrl: 'https://github.com', connectionId: 'conn_gone' }),
+        client.checkConnection({ connectionId: 'conn_gone' }),
         client.connectToken({ product: 'linear', token: 'lin_api_x', connectionId: 'conn_gone' }),
       ].map((call) => expect(call).rejects.toBeInstanceOf(ApiError)),
     )
-    await expect(client.startSignIn('trello')).rejects.toBeInstanceOf(ApiError)
+    await expect(client.startSignIn({ product: 'trello' })).rejects.toBeInstanceOf(ApiError)
     await client.close()
   })
 
   it('tries a command once more, under the same id, when the runtime gave no answer; and watches again from the last change', async () => {
-    const channel = new MessageChannel()
     const commands: Array<string> = []
     const watches: Array<number | undefined> = []
     const refuse = (): Effect.Effect<never, ApiError> =>
       Effect.fail(new ApiError({ reason: 'NoSession', message: 'No agent is working on this task.' }))
-    const handlers = apiLayer(
-      Effect.succeed(
-        Api.of({
-          ListProjectWorkers: () => Effect.succeed([]),
-          ReadLaunchPreview: () => Effect.die('unused'),
-          OpenLaunchPreviewSocket: () => Effect.die('unused'),
-          ReadLaunchPreviewSocket: () => Stream.die('unused'),
-          WriteLaunchPreviewSocket: () => Effect.die('unused'),
-          CloseLaunchPreviewSocket: () => Effect.die('unused'),
-          PrepareWorkerSnapshot: () => Effect.die('unused'),
-          ReadWorkerFile: () => Effect.die('unused'),
-          ReadWorkerSnapshotChunk: () => Effect.die('unused'),
-          ReleaseWorkerSnapshot: () => Effect.die('unused'),
-          WatchAttention: () => Stream.die('unused'),
-          GetConnectionInfo: () => Effect.die('unused'),
-          ListClientDevices: () => Effect.die('unused'),
-          IssueDevicePairing: () => Effect.die('unused'),
-          CreatePairingCode: () => Effect.die('unused'),
-          GetPairingStatus: () => Effect.die('unused'),
-          GetPhoneAccess: () => Effect.die('unused'),
-          SetPhoneAccess: () => Effect.die('unused'),
-          RevokeConnectionDevice: () => Effect.die('unused'),
-          RegisterClientDevice: () => Effect.die('unused'),
-          RevokeClientDevice: () => Effect.die('unused'),
-          WatchFrom: () => Stream.die('unused'),
-          Status: () => Effect.die('unused'),
-          GetFileDiff: () => Effect.die('unused'),
-          TrustBot: () => Effect.die('unused'),
-          GetTaskFindings: () => Effect.die('unused'),
-          GetLineComments: () => Effect.die('unused'),
-          GetBoard: () => Effect.die('unused'),
-          GetOlderSettled: () => Effect.die('unused'),
-          GetHome: () => Effect.die('unused'),
-          LeftHome: () => Effect.die('unused'),
-          SeeTask: () => Effect.die('unused'),
-          Merge: () => Effect.die('unused'),
-          ReadFolder: () => Effect.die('unused'),
-          FindHomeFolders: () => Effect.die('unused'),
-          GetMachine: () => Effect.die('unused'),
-          LookElsewhere: () => Effect.die('unused'),
-          BringIn: () => Effect.die('unused'),
-          PlaceRepository: () => Effect.die('unused'),
-          MakeRepository: () => Effect.die('unused'),
-          PrepareFolder: () => Effect.die('unused'),
-          ListHostRepositories: () => Effect.die('unused'),
-          ListRepositoryOwners: () => Effect.die('unused'),
-          CloneRepository: () => Effect.die('unused'),
-          PublishRepository: () => Effect.die('unused'),
-          Push: () => Effect.die('unused'),
-          ReplacePullRequest: () => Effect.die('unused'),
-          MergeNote: () => Effect.die('unused'),
-          MergeHere: () => Effect.die('unused'),
-          PushHere: () => Effect.die('unused'),
-          PushBranch: () => Effect.die('unused'),
-          ListEditors: () => Effect.die('unused'),
-          GetLoad: () => Effect.die('unused'),
-          GetPlaces: () => Effect.die('unused'),
-          GetWorkers: () => Effect.die('unused'),
-          RemoveWorker: () => Effect.die('unused'),
-          AddWorker: () => Effect.die('unused'),
-          CreateWorkerCode: () => Effect.die('unused'),
-          SetWorkerProjects: () => Effect.die('unused'),
-          GetPlanUsage: () => Effect.die('unused'),
-          DismissSignInEnding: () => Effect.die('unused'),
-          GetModelRooms: () => Effect.die('unused'),
-          GetMissedReports: () => Effect.die('unused'),
-          InstallAgent: () => Effect.die('unused'),
-          GetAgentCatalog: () => Effect.succeed({ revision: 0, items: [], connections: [], problem: null, refreshing: false }),
-          SaveAcpConnection: () => Effect.succeed(1),
-          CheckAcpConnection: () => Effect.succeed(1),
-          RemoveAcpConnection: () => Effect.succeed(1),
-          OpenInEditor: () => Effect.die('unused'),
-          ListProjects: () => Effect.die('unused'),
-          OpenProject: () => Effect.die('unused'),
-          ListTasks: () => Effect.die('unused'),
-          GetSearchDocuments: () => Effect.succeed({ documents: [], next: null }),
-          GetSearchFiles: () => Effect.succeed({ files: [] }),
-          SearchTasks: () => Effect.die('unused'),
-          CreateTask: () => Effect.die('unused'),
-          GetThread: () => Effect.die('unused'),
-          GetThreadItem: () => Effect.die('unused'),
-          GetThreadItems: () => Effect.die('unused'),
-          ReadOutput: () => Effect.die('unused'),
-          ReadBackgroundOutput: () => Effect.die('unused'),
-          ReadDocument: () => Effect.die('unused'),
-          ListCanvases: () => Effect.die('unused'),
-          ListArtifactsDrawing: () => Effect.die('unused'),
-          GetCanvas: () => Effect.die('unused'),
-          ReadCanvasText: () => Effect.die('unused'),
-          FindCode: () => Effect.die('unused'),
-          ReadCode: () => Effect.die('unused'),
-          OpenCode: () => Effect.die('unused'),
-          // The first try gets no answer the client can read; the second works.
-          StartSession: ({ commandId }) => {
-            commands.push(commandId)
-            return commands.length === 1 ? Effect.die('lost on the way') : Effect.succeed('s1')
-          },
-          SwitchAgent: () => Effect.die('unused'),
-          SetModel: () => Effect.die('unused'),
-          SetEffort: () => Effect.die('unused'),
-          SetAgent: () => Effect.die('unused'),
-          GetModels: () => Effect.die('unused'),
-          SetDefaultEffort: () => Effect.die('unused'),
-          SetModelBlocked: () => Effect.die('unused'),
-          GetSettings: () => Effect.die('unused'),
-          GetAgentTools: () => Effect.die('unused'),
-          SetToolRoles: () => Effect.die('unused'),
-          SetToolInProject: () => Effect.die('unused'),
-          GetServerDetail: () => Effect.die('unused'),
-          CheckServers: () => Effect.die('unused'),
-          AddServer: () => Effect.die('unused'),
-          RemoveServer: () => Effect.die('unused'),
-          SetToolSync: () => Effect.die('unused'),
-          SetToolKeptOut: () => Effect.die('unused'),
-          PickToolWay: () => Effect.die('unused'),
-          UndoToolSync: () => Effect.die('unused'),
-          SignInToolServer: () => Effect.die('unused'),
-          SetCoAuthor: () => Effect.die('unused'),
-          SetPostTeamReviews: () => Effect.die('unused'),
-          SetSendMidTurn: () => Effect.die('unused'),
-          SetShipRoute: () => Effect.die('unused'),
-          SetReviewSeal: () => Effect.die('unused'),
-          SetReviewSealStyle: () => Effect.die('unused'),
-          GetAutomations: () => Effect.die('unused'),
-          GetAutomation: () => Effect.die('unused'),
-          MakeAutomation: () => Effect.die('unused'),
-          ChangeAutomation: () => Effect.die('unused'),
-          TurnOnAutomation: () => Effect.die('unused'),
-          PauseAutomation: () => Effect.die('unused'),
-          RunAutomationNow: () => Effect.die('unused'),
-          DeleteAutomation: () => Effect.die('unused'),
-          AnswerTaskAsk: () => Effect.die('unused'),
-          MakeItAFullTask: () => Effect.die('unused'),
-          KeepTheModel: () => Effect.die('unused'),
-          UndoTheModelMove: () => Effect.die('unused'),
-          UndoAutomationChange: () => Effect.die('unused'),
-          AnswerSettingChange: () => Effect.die('unused'),
-          UndoSettingChange: () => Effect.die('unused'),
-          GetSettingChanges: () => Effect.die('unused'),
-          SetAutomationPostsReviews: () => Effect.die('unused'),
-          SetAutomationsPaused: () => Effect.die('unused'),
-          SetAgentsAtOnce: () => Effect.die('unused'),
-          SetFolderWait: () => Effect.die('unused'),
-          SetPlansAndReviews: () => Effect.die('unused'),
-          SetNewProjectDefaults: () => Effect.die('unused'),
-          GetTaskFolders: () => Effect.die('unused'),
-          GetStorageSize: () => Effect.die('unused'),
-          CleanUpFolders: () => Effect.die('unused'),
-          RemoveTaskFolder: () => Effect.die('unused'),
-          MoveInLine: () => Effect.die('unused'),
-          LineOldestFirst: () => Effect.die('unused'),
-          StartAnyway: () => Effect.die('unused'),
-          StartAccountSignIn: () => Effect.die('unused'),
-          GetAccountSignIn: () => Effect.die('unused'),
-          PasteAccountSignInCode: () => Effect.die('unused'),
-          CancelAccountSignIn: () => Effect.die('unused'),
-          // A refusal is an answer: it isn't tried again.
-          CompactContext: () => Effect.die('unused'),
-          ClearView: () => Effect.die('unused'),
-          ShowEarlier: () => Effect.die('unused'),
-          UndoClearView: () => Effect.die('unused'),
-          ForgetConversation: () => Effect.die('unused'),
-          Interrupt: ({ commandId }) => {
-            commands.push(commandId)
-            return refuse()
-          },
-          TryAgain: () => Effect.die('unused'),
-          StopSession: () => Effect.die('unused'),
-          StopTask: () => Effect.die('unused'),
-          SetTaskResolveConflicts: () => Effect.die('unused'),
-          ResolveConflictsNow: () => Effect.die('unused'),
-          LookForConflicts: () => Effect.die('unused'),
-          SetTaskAllowEverything: () => Effect.die('unused'),
-          ResumeTask: () => Effect.die('unused'),
-          LeaveOutCommits: () => Effect.die('unused'),
-          AbandonTask: () => Effect.die('unused'),
-          MarkTaskDone: () => Effect.die('unused'),
-          KeepTaskForLater: () => Effect.die('unused'),
-          SettledWithOnePress: () => Effect.die('unused'),
-          RenameTask: () => Effect.die('unused'),
-          ReopenTask: () => Effect.die('unused'),
-          GetArtifactsPlace: () => Effect.die('unused'),
-          ListRepositoryFolders: () => Effect.die('unused'),
-          SetArtifactsHome: () => Effect.die('unused'),
-          SaveCanvas: () => Effect.die('unused'),
-          StopSavingCanvas: () => Effect.die('unused'),
-          SetThreadGoal: () => Effect.die('unused'),
-          Send: () => Effect.die('unused'),
-          TakeBack: () => Effect.die('unused'),
-          UndoTurn: () => Effect.die('unused'),
-          Answer: () => Effect.die('unused'),
-          AnswerQuestion: () => Effect.die('unused'),
-          GetCoordinator: () => Effect.die('unused'),
-          StartTask: () => Effect.die('unused'),
-          StartPlan: () => Effect.die('unused'),
-          StopWaiting: () => Effect.die('unused'),
-          HoldPlan: () => Effect.die('unused'),
-          PlacePlan: () => Effect.die('unused'),
-          HoldDraft: () => Effect.die('unused'),
-          ChangePlan: () => Effect.die('unused'),
-          ChangeTeam: () => Effect.die('unused'),
-          DeclineReview: () => Effect.die('unused'),
-          ChangeIssueDraft: () => Effect.die('unused'),
-          FileIssueDraft: () => Effect.die('unused'),
-          DiscardIssueDraft: () => Effect.die('unused'),
-          ApplyIssueChanges: () => Effect.die('unused'),
-          DiscardIssueChanges: () => Effect.die('unused'),
-          PreferIssueCards: () => Effect.die('unused'),
-          SetTaskIssuePart: () => Effect.die('unused'),
-          ChangeReviewDraft: () => Effect.die('unused'),
-          PostReviewDraft: () => Effect.die('unused'),
-          DiscardReviewDraft: () => Effect.die('unused'),
-          AnswerStuck: () => Effect.die('unused'),
-          ListSkills: () => Effect.die('unused'),
-          FindSkills: () => Effect.die('unused'),
-          StageSkill: () => Effect.die('unused'),
-          ApproveSkill: () => Effect.die('unused'),
-          CheckSkillUpdates: () => Effect.die('unused'),
-          RollBackSkill: () => Effect.die('unused'),
-          UninstallSkill: () => Effect.die('unused'),
-          AnswerCheckout: () => Effect.die('unused'),
-          MoveTask: () => Effect.die('unused'),
-          DropMove: () => Effect.die('unused'),
-          MoveTaskTo: () => Effect.die('unused'),
-          WorkToward: () => Effect.die('unused'),
-          ShelveTask: () => Effect.die('unused'),
-          StopHelper: () => Effect.die('unused'),
-          JoinChanges: () => Effect.die('unused'),
-          DropChange: () => Effect.die('unused'),
-          ListPresets: () => Effect.die('unused'),
-          SavePreset: () => Effect.die('unused'),
-          RemovePreset: () => Effect.die('unused'),
-          TunePreset: () => Effect.die('unused'),
-          ResetPreset: () => Effect.die('unused'),
-          DeclinePresetOffer: () => Effect.die('unused'),
-          RunIt: () => Effect.die('unused'),
-          StopRunning: () => Effect.die('unused'),
-          ApplyPreset: () => Effect.die('unused'),
-          EditPreset: () => Effect.die('unused'),
-          SetRunOutside: () => Effect.die('unused'),
-          HandOverHeld: () => Effect.die('unused'),
-          ListConnections: () => Effect.die('unused'),
-          StartSignIn: () => Effect.die('unused'),
-          GetSignIn: () => Effect.die('unused'),
-          CancelSignIn: () => Effect.die('unused'),
-          ConnectToken: () => Effect.die('unused'),
-          GetConnectGuide: () => Effect.die('unused'),
-          FindServer: () => Effect.die('unused'),
-          ConnectCli: () => Effect.die('unused'),
-          CheckConnection: () => Effect.die('unused'),
-          Disconnect: () => Effect.die('unused'),
-          ListIssues: () => Effect.die('unused'),
-          MarkReady: () => Effect.die('unused'),
-          PostScreenshots: () => Effect.die('unused'),
-          SetUsageLimit: () => Effect.die('unused'),
-          GetProjectRules: () => Effect.die('unused'),
-          GetProjectNotes: () => Effect.die('unused'),
-          DropProjectNote: () => Effect.die('unused'),
-          EditProjectNote: () => Effect.die('unused'),
-          GetVocabulary: () => Effect.die('unused'),
-          RenameProject: () => Effect.die('unused'),
-          SetProjectInk: () => Effect.die('unused'),
-          GetProjectTracker: () => Effect.die('unused'),
-          SetProjectTracker: () => Effect.die('unused'),
-          ListContainers: () => Effect.die('unused'),
-          RemoveProject: () => Effect.die('unused'),
-          GetRepositories: () => Effect.die('unused'),
-          AddRepositories: () => Effect.die('unused'),
-          LeaveOutRepository: () => Effect.die('unused'),
-          AddParentRemote: () => Effect.die('unused'),
-          SetRepository: () => Effect.die('unused'),
-          CreateBranch: () => Effect.die('unused'),
-          SetProjectRules: () => Effect.die('unused'),
-          SetProjectAccounts: () => Effect.die('unused'),
-          RenameAccount: () => Effect.die('unused'),
-          RemoveAccount: () => Effect.die('unused'),
-          SignOutAccount: () => Effect.die('unused'),
-          OrderAccounts: () => Effect.die('unused'),
-          AddAccount: () => Effect.die('unused'),
-          FindAccounts: () => Effect.die('unused'),
-          SignInAccount: () => Effect.die('unused'),
-          OpenChange: () => Effect.die('unused'),
-          SkipReview: () => Effect.die('unused'),
-          ShapeTask: () => Effect.die('unused'),
-          SetReviewAfterMerge: () => Effect.die('unused'),
-          Ship: () => Effect.die('unused'),
-          RouteShip: () => Effect.die('unused'),
-          FixAfterMerge: () => Effect.die('unused'),
-          LeaveAfterMerge: () => Effect.die('unused'),
-          RefreshTask: () => Effect.die('unused'),
-          StopListening: () => Effect.die('unused'),
-          AttachPullRequest: () => Effect.die('unused'),
-          ClosePullRequest: () => Effect.die('unused'),
-          StopBackground: () => Effect.die('unused'),
-          ClearBackground: () => Effect.die('unused'),
-          RunProject: () => Effect.die('unused'),
-          StopLaunch: () => Effect.die('unused'),
-          ReadLaunchOutput: () => Effect.die('unused'),
-          ListLaunches: () => Effect.die('unused'),
-          OpenTerminal: () => Effect.die('unused'),
-          ListTerminals: () => Effect.die('unused'),
-          AttachTerminal: () => Stream.die('unused'),
-          WriteTerminal: () => Effect.die('unused'),
-          ResizeTerminal: () => Effect.die('unused'),
-          CloseTerminal: () => Effect.die('unused'),
-          KeepRunnable: () => Effect.die('unused'),
-          DropRunnable: () => Effect.die('unused'),
-          OrderRunnables: () => Effect.die('unused'),
-          GetRepositoryScripts: () => Effect.die('unused'),
-          GetRunnableRefs: () => Effect.die('unused'),
-          ClearLaunch: () => Effect.die('unused'),
-          Watch: ({ since }) => {
-            watches.push(since)
-            return Stream.make({
-              _tag: 'Changed' as const,
-              cursor: (since ?? 0) + 5,
-              aggregateType: 'task',
-              aggregateId: 't1',
-              projectId: 'p1',
-              threadId: 'th1',
-            })
-          },
-        }),
-      ),
-    )
-    await serving(
-      RpcServer.layer(Api).pipe(
-        Layer.provide(Layer.succeed(ClientAuthority, (effect) => effect)),
-        Layer.provide(handlers),
-        Layer.provide(serverProtocol(emitterPort(channel.port1 as never, (data) => data))),
-      ),
-    )
-    const client = await connect(channel.port2 as unknown as DomMessagePort)
+    const client = await standIn({
+      // The first try gets no answer the client can read; the second works.
+      StartSession: ({ commandId }) => {
+        commands.push(commandId)
+        return commands.length === 1 ? Effect.die('lost on the way') : Effect.succeed('s1')
+      },
+      // A refusal is an answer: it isn't tried again.
+      Interrupt: ({ commandId }) => {
+        commands.push(commandId)
+        return refuse()
+      },
+      Watch: ({ since }) => {
+        watches.push(since)
+        return Stream.make({
+          _tag: 'Changed' as const,
+          cursor: (since ?? 0) + 5,
+          aggregateType: 'task',
+          aggregateId: 't1',
+          projectId: 'p1',
+          threadId: 'th1',
+        })
+      },
+    })
 
+    // Made from the contract, as `interrupt` is written by hand: tried again alike.
     expect(await client.startSession({ threadId: 'th1', agentId: 'codex' })).toBe('s1')
     expect(commands).toHaveLength(2)
     expect(commands[0]).toBe(commands[1])
-    await expect(client.interrupt('th1')).rejects.toBeInstanceOf(ApiError)
+    await expect(client.interrupt({ threadId: 'th1' })).rejects.toBeInstanceOf(ApiError)
     expect(commands).toHaveLength(3)
 
     const heard: Array<WatchEvent> = []
@@ -600,6 +319,93 @@ describe('the client', () => {
     expect(watches.slice(0, 2)).toEqual([10, 15])
     expect(heard[0]?._tag === 'Changed' && heard[0].cursor).toBe(15)
     await client.close()
+  })
+
+  it('makes a call nothing here writes as the contract has it: a query settles, a command goes under an id of its own', async () => {
+    const stopped: Array<string> = []
+    const left: Array<ReadonlyArray<string>> = []
+    const client = await standIn({
+      ListProjects: () => Effect.succeed({ projects: [], cursor: 0 }),
+      LeftHome: (payload) => {
+        left.push(Object.keys(payload))
+        return Effect.void
+      },
+      ListEditors: () => Effect.succeed([{ id: 'code', name: 'Visual Studio Code' }]),
+      GetLoad: () => Effect.fail(new ApiError({ reason: 'NoLoad', message: 'This computer didn’t say how hard it works.' })),
+      // No answer the client can read the first time: tried once more, under the same id.
+      StopSession: ({ commandId, threadId }) => {
+        stopped.push(`${threadId} ${commandId}`)
+        return stopped.length === 1 ? Effect.die('lost on the way') : Effect.void
+      },
+    })
+    expect(await client.listEditors()).toEqual([{ id: 'code', name: 'Visual Studio Code' }])
+    // The runtime's own refusal, not Effect's wrapper around it.
+    const refused = await client.getLoad().catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(ApiError)
+    expect(messageOf(refused)).toBe('This computer didn’t say how hard it works.')
+    await client.stopSession({ threadId: 'th1' })
+    expect(stopped).toHaveLength(2)
+    expect(stopped[0]).toMatch(/^th1 cmd_[0-9a-f]{32}$/)
+    expect(stopped[1]).toBe(stopped[0])
+    // A call that takes nothing is given nothing, whatever it is called with: a click's event, say, which can't be sent.
+    const click = { type: 'click', preventDefault: () => undefined }
+    const given = client as unknown as Record<'listProjects' | 'leftHome', (event: unknown) => Promise<unknown>>
+    expect(await given.listProjects(click)).toEqual({ projects: [], cursor: 0 })
+    await given.leftHome(click)
+    expect(left).toEqual([['commandId']])
+    // What the window never calls isn't its client's: what a worker serves, a picture main reads, a pairing, a stream.
+    expect(
+      ['readWorkerFile', 'readLaunchPreview', 'readPicture', 'issueDevicePairing', 'watchAttention', 'watchFrom'].filter(
+        (name) => name in client,
+      ),
+    ).toEqual([])
+    await client.close()
+  })
+
+  it('refuses on a home a call made from the contract that its connection may not make, before it goes', async () => {
+    const identity: ClientIdentity = {
+      homeId: `home_${'1'.repeat(32)}`,
+      actorId: `act_${'2'.repeat(32)}`,
+      deviceId: `dev_${'3'.repeat(32)}`,
+      role: 'socket',
+    }
+    const info: ConnectionInfo = {
+      identity,
+      hostDeviceId: identity.deviceId,
+      apiVersion: API_VERSION,
+      appVersion: 'fixture',
+      position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+    }
+    const machine = { system: 'Ubuntu 24.04.1 LTS', cores: 8, memory: 32 * 1024 ** 3, disk: null, git: '2.43.0' }
+    const heard: Array<string> = []
+    const answering = (says: ConnectionInfo) =>
+      standIn(
+        {
+          GetConnectionInfo: () => Effect.succeed(says),
+          GetMachine: () =>
+            Effect.sync(() => {
+              heard.push('GetMachine')
+              return machine
+            }),
+          ListEditors: () =>
+            Effect.sync(() => {
+              heard.push('ListEditors')
+              return []
+            }),
+        },
+        identity,
+      )
+    // What this app's contract lets a socket make, where the home doesn't say.
+    const home = await answering(info)
+    await expect(home.listEditors()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'ListEditors' })
+    expect((await home.getMachine()).cores).toBe(8)
+    await home.close()
+    // What the home says, where it does.
+    const saying = await answering({ ...info, calls: ['ListEditors'] })
+    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'GetMachine' })
+    expect(await saying.listEditors()).toEqual([])
+    await saying.close()
+    expect(heard).toEqual(['GetMachine', 'ListEditors'])
   })
 })
 
@@ -689,24 +495,24 @@ describe('the client’s calls', () => {
       GetModelRooms: [],
       GetRunnableRefs: [],
     })
-    expect(await client.listCanvases('p1')).toEqual([])
-    await client.listCanvases('p1', true)
-    expect(await client.listArtifactsDrawing('p1')).toEqual([])
+    expect(await client.listCanvases({ projectId: 'p1' })).toEqual([])
+    await client.listCanvases({ projectId: 'p1', archived: true })
+    expect(await client.listArtifactsDrawing({ projectId: 'p1' })).toEqual([])
     await client.listPresets()
-    await client.listPresets('p1')
-    await client.getTaskFindings('t1')
-    await client.getTaskFindings('t1', 'review1')
-    expect((await client.readCode('th1', 'src/retry.ts')).text).toBe('const tries = 3')
-    await client.readCode('th1', 'src/retry.ts', { commit: 'abc123', line: 7 })
-    await client.readCode('th1', 'docs/flow.png', { image: true })
-    await client.getFileDiff('t1', 'src/retry.ts')
-    await client.getFileDiff('t1', 'src/retry.ts', true)
+    await client.listPresets({ projectId: 'p1' })
+    await client.getTaskFindings({ taskId: 't1' })
+    await client.getTaskFindings({ taskId: 't1', review: 'review1' })
+    expect((await client.readCode({ threadId: 'th1', path: 'src/retry.ts' })).text).toBe('const tries = 3')
+    await client.readCode({ threadId: 'th1', path: 'src/retry.ts', commit: 'abc123', line: 7 })
+    await client.readCode({ threadId: 'th1', path: 'docs/flow.png', image: true })
+    await client.getFileDiff({ taskId: 't1', path: 'src/retry.ts' })
+    await client.getFileDiff({ taskId: 't1', path: 'src/retry.ts', untouched: true })
     await client.getPlanUsage()
     await client.getPlanUsage({ refresh: true })
-    await client.getModelRooms(null)
-    await client.getModelRooms('p1')
-    await client.getRunnableRefs('p1')
-    await client.getRunnableRefs('p1', 'retry')
+    await client.getModelRooms()
+    await client.getModelRooms({ projectId: 'p1' })
+    await client.getRunnableRefs({ projectId: 'p1' })
+    await client.getRunnableRefs({ projectId: 'p1', text: 'retry' })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['ListCanvases', { projectId: 'p1' }],
       ['ListCanvases', { projectId: 'p1', archived: true }],
@@ -732,19 +538,19 @@ describe('the client’s calls', () => {
 
   it('targets Ship, findings, tool roles and joined changes, with a distinct receipt id for each action', async () => {
     const { client, sent } = await recording({ RunIt: { kind: 'asks' } })
-    await client.ship('t1')
-    await client.ship('t1', 'API')
-    await client.fixAfterMerge('t1')
-    await client.fixAfterMerge('t1', 'https://github.com/meridian/api/pull/12')
-    await client.leaveAfterMerge('t1')
-    await client.leaveAfterMerge('t1', 'https://github.com/meridian/api/pull/12')
-    await client.joinChanges('t1', 'API')
-    await client.joinChanges('t1', 'API', 'Web')
-    await client.setToolRoles('skill', 'release-notes', ['lead'], null)
-    await client.setToolRoles('skill', 'release-notes', ['reviewer'], 'p1', 'api')
-    expect(await client.runIt('t1')).toEqual({ kind: 'asks' })
-    await client.runIt('t1', 'safe')
-    await client.merge('t1', 'abc123', undefined, 'review')
+    await client.ship({ taskId: 't1' })
+    await client.ship({ taskId: 't1', change: 'API' })
+    await client.fixAfterMerge({ taskId: 't1' })
+    await client.fixAfterMerge({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    await client.leaveAfterMerge({ taskId: 't1' })
+    await client.leaveAfterMerge({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    await client.joinChanges({ taskId: 't1', change: 'API' })
+    await client.joinChanges({ taskId: 't1', change: 'API', into: 'Web' })
+    await client.setToolRoles({ kind: 'skill', name: 'release-notes', roles: ['lead'], projectId: null })
+    await client.setToolRoles({ kind: 'skill', name: 'release-notes', roles: ['reviewer'], projectId: 'p1', repository: 'api' })
+    expect(await client.runIt({ taskId: 't1' })).toEqual({ kind: 'asks' })
+    await client.runIt({ taskId: 't1', how: 'safe' })
+    await client.merge({ taskId: 't1', head: 'abc123', how: 'review' })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['Ship', { taskId: 't1' }],
       ['Ship', { taskId: 't1', change: 'API' }],
@@ -769,16 +575,17 @@ describe('the client’s calls', () => {
   it('says a read nobody waits on goes behind, while what it starts runs; and nothing else', async () => {
     const { client, lanes } = await recording({
       ListProjects: { cursor: 1, projects: [] },
-      GetBoard: { cursor: 1, tasks: [], calls: [], settledTotal: 0 },
+      GetThreadItems: [],
     })
     await client.listProjects()
-    const reading = client.behind(() => Promise.all([client.getBoard('p1'), client.listProjects()]))
+    // `getThreadItems` written by hand and `listProjects` made from the contract, alike.
+    const reading = client.behind(() => Promise.all([client.getThreadItems('th1', ['i1']), client.listProjects()]))
     // Started after it returns, a read is the person's again.
-    await client.getBoard('p1')
+    await client.getThreadItems('th1', ['i1'])
     await reading
     expect(lanes.toSorted(([a], [b]) => a.localeCompare(b))).toEqual([
-      ['GetBoard', BACKGROUND],
-      ['GetBoard', undefined],
+      ['GetThreadItems', BACKGROUND],
+      ['GetThreadItems', undefined],
       ['ListProjects', undefined],
       ['ListProjects', BACKGROUND],
     ])
@@ -789,8 +596,8 @@ describe('the client’s calls', () => {
         throw new Error('no')
       }),
     ).toThrow('no')
-    await client.getBoard('p1')
-    expect(lanes.at(-1)).toEqual(['GetBoard', undefined])
+    await client.getThreadItems('th1', ['i1'])
+    expect(lanes.at(-1)).toEqual(['GetThreadItems', undefined])
     await client.close()
   })
 
@@ -861,20 +668,20 @@ describe('the client’s calls', () => {
 
   it('reads a project’s automations and one of them, and sends each change by its id, with the card’s item where one asks', async () => {
     const { client, sent, definition } = await recording()
-    expect((await client.getAutomations('p1')).automations.map((one) => one.name)).toEqual(['Morning review'])
-    expect((await client.getAutomation('auto1')).automation.definition.zone).toBe('Europe/London')
+    expect((await client.getAutomations({ projectId: 'p1' })).automations.map((one) => one.name)).toEqual(['Morning review'])
+    expect((await client.getAutomation({ automationId: 'auto1' })).automation.definition.zone).toBe('Europe/London')
     expect(await client.makeAutomation({ projectId: 'p1', definition })).toBe('auto2')
     expect(await client.makeAutomation({ projectId: 'p1', definition, on: true })).toBe('auto2')
-    await client.changeAutomation('auto1', { ...definition, minutes: 30 })
-    await client.turnOnAutomation('auto1')
-    await client.turnOnAutomation('auto1', 'item1')
-    await client.pauseAutomation('auto1')
-    await client.runAutomationNow('auto1')
-    await client.runAutomationNow('auto1', 'item2')
-    await client.deleteAutomation('auto1')
-    await client.undoAutomationChange('item3')
-    await client.setAutomationPostsReviews('auto1', true)
-    await client.setAutomationsPaused(true)
+    await client.changeAutomation({ automationId: 'auto1', definition: { ...definition, minutes: 30 } })
+    await client.turnOnAutomation({ automationId: 'auto1' })
+    await client.turnOnAutomation({ automationId: 'auto1', itemId: 'item1' })
+    await client.pauseAutomation({ automationId: 'auto1' })
+    await client.runAutomationNow({ automationId: 'auto1' })
+    await client.runAutomationNow({ automationId: 'auto1', itemId: 'item2' })
+    await client.deleteAutomation({ automationId: 'auto1' })
+    await client.undoAutomationChange({ itemId: 'item3' })
+    await client.setAutomationPostsReviews({ automationId: 'auto1', on: true })
+    await client.setAutomationsPaused({ paused: true })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['GetAutomations', { projectId: 'p1' }],
       ['GetAutomation', { automationId: 'auto1' }],
@@ -907,6 +714,35 @@ describe('messages', () => {
     expect(messageOf(new Error('RpcClientError: the port closed'))).toBe(
       "Althar's runtime didn't answer. If it keeps happening, restart Althar.",
     )
+  })
+
+  it('says a code in the window’s own words, whatever its home said, and one it has none for as the home said it', () => {
+    // A home of another release said it its own way: the window says what this release says of the code.
+    const merged = new ApiError({ reason: 'TaskRefused', message: 'Task merged', code: { _tag: 'TaskRefused', why: 'merged' } })
+    expect(messageOf(merged)).toBe('The task is merged.')
+    // A code a newer home added, or a fact of one this window doesn't know: the home's words.
+    expect(messageOf(new ApiError({ reason: 'PollClosed', message: 'That poll is closed.', code: { _tag: 'Unknown' } }))).toBe(
+      'That poll is closed.',
+    )
+    expect(
+      messageOf(new ApiError({ reason: 'TaskRefused', message: 'It’s archived.', code: { _tag: 'TaskRefused', why: 'unknown' } })),
+    ).toBe('It’s archived.')
+    // Never nothing.
+    expect(messageOf(new ApiError({ reason: 'Other', message: '' }))).toBe('Althar couldn’t do that.')
+    // Refused here before it went: its code, and the words it had before codes.
+    expect(refusedHere('ListEditors')).toMatchObject({
+      reason: 'HomeKeeps',
+      detail: 'ListEditors',
+      message: 'This home doesn’t take that from a window on another computer yet.',
+      code: { _tag: 'HomeKeeps', call: 'ListEditors' },
+    })
+    // One only the person's own clients make, which no home takes from a window on another computer: where it's made.
+    expect(refusedHere('GetPhoneAccess')).toMatchObject({
+      reason: 'Forbidden',
+      detail: 'GetPhoneAccess',
+      message: 'Pair and remove devices from a window over SSH, or on the home itself.',
+      code: { _tag: 'Forbidden', why: 'admin' },
+    })
   })
 
   it('makes command ids as the contract has them', () => {

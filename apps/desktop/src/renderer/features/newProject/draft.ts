@@ -26,8 +26,8 @@ import { remoteOf } from '../../shared/remotes'
  * chosen is lost on leaving it; a read that ends after its tab closed
  * changes nothing.
  *
- * Its code comes in one of three ways: a repository cloned from a code host,
- * folders on this computer, or a new repository, placed in a folder the
+ * Its code comes in one of three ways: repositories cloned from a code
+ * host, one or several, folders on this computer, or a new repository, placed in a folder the
  * person chose and named after the project. A folder needn't be a
  * repository yet: one with no git gets it as the project is made, and one
  * with no commit its first. Where its code lives, a repository only here can
@@ -65,6 +65,8 @@ export interface DraftFolder {
   readonly empty: boolean
   /** Cloned, or made new, as the project was being made: what that way brought, kept for Create again. */
   readonly came?: 'clone' | 'new'
+  /** Cloned: the choice it was cloned for, by its id, so Create again clones only those it hasn't yet. */
+  readonly clone?: string
 }
 
 /** A new repository, placed but not made: in the folder the person chose, by its grant. */
@@ -143,7 +145,8 @@ export interface Draft {
   /** A new repository it starts with, made as it is; one at most, as it is named after the project. */
   readonly fresh: FreshRepository | null
   readonly reading: ReadonlyArray<Reading>
-  readonly clone: DraftClone | null
+  /** The repositories chosen to clone, in the order chosen: each cloned as the project is made, into one place. */
+  readonly clones: ReadonlyArray<DraftClone>
   /** What finds a repository to clone, as typed. */
   readonly query: string
   /** Where a clone goes, chosen by the person; null for the usual place. */
@@ -206,6 +209,34 @@ export interface DraftActions {
 
 const IDLE: DraftSteps = { source: 'idle', home: 'idle', issues: 'idle' }
 
+/** A repository's own name, as a clone of it is named: api for org/api.git. */
+const nameOf = (remote: string) => (remote.split('/').at(-1) ?? remote).replace(/\.git$/, '')
+
+/**
+ * The folder each repository chosen is cloned into, by its id, no two the
+ * same: one cloned already keeps the folder it has; the rest, in the order
+ * chosen, take their own name where it is free, else their owner's and
+ * their own (org-b-api beside api), else that with a number, the first free.
+ */
+export const cloneFolders = (clones: ReadonlyArray<DraftClone>, kept: ReadonlyArray<DraftFolder> = []): ReadonlyMap<string, string> => {
+  const folders = new Map<string, string>()
+  for (const folder of kept)
+    if (folder.came === 'clone' && folder.clone !== undefined && clones.some((clone) => clone.id === folder.clone))
+      folders.set(folder.clone, folder.path.split(/[\\/]/).at(-1) ?? folder.name)
+  const taken = new Set([...folders.values()].map((name) => name.toLowerCase()))
+  for (const clone of clones) {
+    if (folders.has(clone.id)) continue
+    const name = nameOf(clone.remote)
+    const owner = clone.remote.split('/').slice(0, -1).join('-')
+    const prefixed = owner === '' ? name : `${owner}-${name}`
+    const candidates = [name, prefixed, ...Array.from({ length: 98 }, (_, at) => `${prefixed}-${at + 2}`)]
+    const folder = candidates.find((one) => !taken.has(one.toLowerCase())) ?? `${prefixed}-${clones.length + 100}`
+    taken.add(folder.toLowerCase())
+    folders.set(clone.id, folder)
+  }
+  return folders
+}
+
 /** Kept here too, where the new project's own code and tests have it. */
 export { sameRepository }
 
@@ -226,7 +257,7 @@ export const freshDraft = (): Draft => ({
   folders: [],
   fresh: null,
   reading: [],
-  clone: null,
+  clones: [],
   query: '',
   cloneInto: null,
   home: null,
@@ -354,7 +385,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
   /** Reads a granted folder into the draft `id`: its repository, each one directly inside it, or the folder, to get git. */
   const read = async (id: string, key: string, grant: string, shown: Omit<Reading, 'key'>) => {
     try {
-      const reading = await client.readFolder(grant)
+      const reading = await client.readFolder({ grant })
       const read = foldersOf(reading, grant, shown)
       if ('error' in read) return finish(id, key, (now) => ({ ...now, error: { said: read.error } }))
       finish(id, key, (now) => ({
@@ -388,7 +419,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
     if (clone.here === null) return null
     const grant = await host.grantFound(clone.here.found).catch(() => null)
     if (grant === null) return null
-    const reading = await client.readFolder(grant).catch(() => null)
+    const reading = await client.readFolder({ grant }).catch(() => null)
     const [found] = reading?.kind === 'repository' ? reading.repositories : []
     const ref = found?.remote === null || found === undefined ? null : remoteOf(found.remote)
     // The same repository, on the same host: one of its name on another host is another repository.
@@ -423,7 +454,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         const grant = await host.pickPlace(name)
         // Cancelled: nothing to say.
         if (grant === null) return finish(at.id, key)
-        const placed = await client.placeRepository(grant, name)
+        const placed = await client.placeRepository({ grant, name })
         finish(at.id, key, (now) => ({
           ...now,
           fresh: { grant, name: placed.name, path: placed.path, where: shortFolder(placed.path) },
@@ -459,7 +490,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
       if (at === null || at.creating || at.reading.length > 0 || name === '') return null
       const way = at.way ?? 'clone'
       const folders = at.folders.filter((folder) => (folder.came ?? 'folder') === way)
-      const cloning = way === 'clone' && at.clone !== null && folders.length === 0
+      const cloning = way === 'clone' && at.clones.length > 0
       const making = way === 'new' && at.fresh !== null && folders.length === 0
       if (!cloning && !making && folders.length === 0) return null
       // A folder that is a project already opens that project; it isn't made into a second one here.
@@ -513,37 +544,52 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
       try {
         // Where its code comes from: cloned, made, or made ready, each kept as it is done.
         let kept: ReadonlyArray<DraftFolder> = folders
-        if (cloning && at.clone !== null) {
-          const clone = at.clone
-          const here = await foundClone(clone)
-          let folder = here
-          if (folder === null) {
-            const place = await placeFor(at)
-            if (place === null) {
-              stop({})
-              return null
+        if (cloning) {
+          // Each chosen in turn, those cloned already kept: into one place, asked for once, where one isn't here already.
+          let place: { readonly grant: string; readonly where: string } | null | undefined
+          let cloned: ReadonlyArray<DraftFolder> = []
+          const named = cloneFolders(at.clones, folders)
+          for (const clone of at.clones) {
+            const done = folders.find((folder) => folder.clone === clone.id)
+            if (done !== undefined) {
+              cloned = [...cloned, done]
+              continue
             }
-            const cloned = await client.cloneRepository(place.grant, clone.from)
-            // An empty repository clones too, with no commit to branch from: it gets its first, as a folder with no commit does.
-            const prepared = await client.prepareFolder(cloned.grant, cloned.path)
-            folder = {
-              path: prepared.path,
-              grant: cloned.grant,
-              name: cloned.path.split(/[\\/]/).at(-1) ?? clone.remote,
-              where: shortFolder(cloned.path),
-              remote: clone.remote,
-              project: null,
-              found: null,
-              git: 'ready',
-              empty: false,
+            let folder = await foundClone(clone)
+            if (folder === null) {
+              place ??= await placeFor(at)
+              if (place === null) {
+                stop({})
+                return null
+              }
+              // Into a folder of its own name, or its owner's and its own where another chosen has that name.
+              const folderName = named.get(clone.id)
+              const made =
+                folderName === undefined || folderName === nameOf(clone.remote)
+                  ? await client.cloneRepository({ grant: place.grant, from: clone.from })
+                  : await client.cloneRepository({ grant: place.grant, from: clone.from, folder: folderName })
+              // Kept as it lands, before it is made ready: Create again makes it ready, never clones it again. An empty repository
+              // clones too, with no commit to branch from: it gets its first, as a folder with no commit does.
+              folder = {
+                path: made.path,
+                grant: made.grant,
+                name: made.path.split(/[\\/]/).at(-1) ?? clone.remote,
+                where: shortFolder(made.path),
+                remote: clone.remote,
+                project: null,
+                found: null,
+                git: 'unborn',
+                empty: false,
+              }
             }
+            const made = { ...folder, came: 'clone' as const, clone: clone.id }
+            cloned = [...cloned, made]
+            store.change(at.id, (now) => ({ ...now, folders: [...now.folders.filter((one) => one.clone !== clone.id), made] }))
           }
-          const made = { ...folder, came: 'clone' as const }
-          kept = [made]
-          store.change(at.id, (now) => ({ ...now, folders: [...now.folders.filter((one) => one.came !== 'clone'), made] }))
+          kept = cloned
         } else if (making && at.fresh !== null) {
           const fresh = at.fresh
-          const made = await client.makeRepository(fresh.grant, fresh.name)
+          const made = await client.makeRepository({ grant: fresh.grant, name: fresh.name })
           const folder: DraftFolder = {
             path: made.path,
             grant: made.grant,
@@ -562,7 +608,10 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         for (const folder of kept) {
           if (folder.git === 'ready') continue
           // A folder not read for its path (an older runtime's reading) is the grant's own.
-          const prepared = await client.prepareFolder(folder.grant, folder.path.startsWith('grant_') ? undefined : folder.path)
+          const prepared = await client.prepareFolder({
+            grant: folder.grant,
+            ...(folder.path.startsWith('grant_') ? {} : { path: folder.path }),
+          })
           const ready = { ...folder, path: prepared.path, git: 'ready' as const }
           kept = kept.map((one) => (one.path === folder.path ? ready : one))
           store.change(at.id, (now) => ({ ...now, folders: now.folders.map((one) => (one.path === folder.path ? ready : one)) }))
@@ -585,7 +634,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           } catch (failure) {
             // A name the host has already is said at the name.
             if (failure instanceof ApiError && failure.reason === 'PublishRefused' && failure.why === 'taken') {
-              stop({ homeError: failure.message })
+              stop({ homeError: messageOf(failure) })
               return null
             }
             throw failure
@@ -599,7 +648,8 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           stop({})
           return null
         }
-        const made = await client.openProject(first.grant, {
+        const made = await client.openProject({
+          grant: first.grant,
           name,
           projectId: at.id,
           ink,
@@ -609,7 +659,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         // Where its issues go: the project is made, so a tracker that can't be set is said in its settings, not here.
         if (plan.tracker !== null) {
           step('issues', 'doing')
-          await client.setProjectTracker(made.id, plan.tracker).catch(() => undefined)
+          await client.setProjectTracker({ projectId: made.id, tracker: plan.tracker }).catch(() => undefined)
           step('issues', 'done')
         }
         // The projects read again, so the project is in them as its tab opens.

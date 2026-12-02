@@ -139,6 +139,40 @@ describe('durable API command admission', () => {
     }).pipe(Effect.provide(environment())),
   )
 
+  it.effect('keeps and sends a refusal whose code it can’t send without the code, as a newer runtime’s kept one', () =>
+    Effect.gen(function* () {
+      const commands = yield* ApiCommands
+      const sql = yield* SqlClient.SqlClient
+      const request = {
+        identity: yield* identity,
+        commandId: yield* newId(Ids.command),
+        method: 'Refuse',
+        payload: {},
+        result: Schema.String,
+        // As a refusal read from elsewhere is, with a code this runtime didn't know.
+        handle: Effect.fail(new ApiError({ reason: 'PollClosed', message: 'That poll is closed.', code: { _tag: 'Unknown' } })),
+      }
+      const refused = yield* Effect.flip(commands.execute(request))
+      assert.deepStrictEqual([refused.reason, refused.message, refused.code], ['PollClosed', 'That poll is closed.', undefined])
+      const [kept] = yield* sql<{ state: string }>`SELECT state FROM api_commands WHERE command_id = ${request.commandId}`
+      assert.strictEqual(kept?.state, 'failed')
+      // A receipt a newer runtime kept, with a code this one doesn't know, as after going back a release: replayed, it can go.
+      const newer = JSON.stringify({
+        _tag: 'ApiError',
+        reason: 'PollClosed',
+        message: 'That poll is closed.',
+        code: { _tag: 'PollClosed', poll: 'p1' },
+      })
+      yield* sql`UPDATE api_commands SET error = ${newer} WHERE command_id = ${request.commandId}`
+      const replayed = yield* Effect.flip(commands.execute({ ...request, handle: Effect.die('retried a refusal') }))
+      assert.deepStrictEqual(Schema.encodeSync(ApiError)(replayed), {
+        _tag: 'ApiError',
+        reason: 'PollClosed',
+        message: 'That poll is closed.',
+      })
+    }).pipe(Effect.provide(environment())),
+  )
+
   it.effect('retains typed refusals and releases capacity after commands complete', () =>
     Effect.gen(function* () {
       const commands = yield* ApiCommands

@@ -31,12 +31,17 @@ const MAKERS: Readonly<Record<string, string>> = {
   'meta-llama': 'Meta',
 }
 
-/** An agent's own maker, for a model the list doesn't know. */
-const AGENT_MAKERS: Readonly<Record<string, string>> = { 'claude-code': 'Anthropic', codex: 'OpenAI' }
-
-export const makerOf = (fact: ModelFact | null, agentId: string, model?: { readonly id: string; readonly name: string }): string | null => {
+/**
+ * Who makes a model: the maker the list's id names, else, for a model the list doesn't know, its agent's own (`strategy.maker`,
+ * where the agent runs one maker's models alone) or what its name says.
+ */
+export const makerOf = (
+  fact: ModelFact | null,
+  agent: { readonly strategy: { readonly maker?: string } } | undefined,
+  model?: { readonly id: string; readonly name: string },
+): string | null => {
   if (fact === null) {
-    const own = AGENT_MAKERS[agentId]
+    const own = agent?.strategy.maker
     if (own !== undefined) return own
     // Maker identity still matters when the score cache has no entry for a
     // newly offered model. Provider prefixes (opencode-go) aren't makers.

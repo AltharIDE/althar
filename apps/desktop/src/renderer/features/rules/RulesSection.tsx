@@ -12,19 +12,9 @@ import {
   type SandboxEdits,
   type TallyKind,
 } from '@althar/contracts'
-import {
-  CommandMatch,
-  LimitPolicy,
-  PermissionPolicy,
-  RuleKind,
-  RulePlace,
-  SettingGroup,
-  SettingList,
-  SettingSwitch,
-  TaskEnd,
-  unreachable,
-  Problem,
-} from '@althar/ui'
+import { CommandMatch, LimitPolicy, PermissionPolicy, RuleKind, RulePlace, TaskEnd, unreachable } from '@althar/ui/foundations'
+import { Problem } from '@althar/ui/primitives'
+import { SettingGroup, SettingList, SettingSwitch } from '@althar/ui/setup'
 import {
   type CommandPlace,
   type AskKind,
@@ -203,6 +193,8 @@ export const endOf = (end: ProjectRulesView['end']): TaskEnd => {
       return TaskEnd.ReadyPr
     case 'none':
       return TaskEnd.PushOnly
+    case 'here':
+      return TaskEnd.KeepHere
   }
 }
 const endsAs = (end: TaskEnd): NonNullable<ProjectRulesView['end']> => {
@@ -213,6 +205,8 @@ const endsAs = (end: TaskEnd): NonNullable<ProjectRulesView['end']> => {
       return 'ready'
     case TaskEnd.PushOnly:
       return 'none'
+    case TaskEnd.KeepHere:
+      return 'here'
     default:
       return unreachable(end)
   }

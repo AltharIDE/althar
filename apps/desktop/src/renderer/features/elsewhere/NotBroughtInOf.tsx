@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { NotBroughtIn } from '@althar/ui'
+import { NotBroughtIn } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'

@@ -19,19 +19,19 @@
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.112.0",
-    "@agentclientprotocol/codex-acp": "2.12.0",
+    "@agentclientprotocol/claude-agent-acp": "0.113.0",
+    "@agentclientprotocol/codex-acp": "2.12.1",
     "@agentclientprotocol/sdk": "1.5.1",
     "@althar/domain": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "effect": "4.0.7",
+    "effect": "4.1.7",
     "smol-toml": "1.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@althar/skills": "workspace:*",
     "@althar/testing": "workspace:*",
-    "@effect/vitest": "4.0.7",
+    "@effect/vitest": "4.1.7",
     "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "5.1.0",
     "typescript": "^7.0.2",

@@ -1,4 +1,4 @@
-import { TaskStatus } from '@althar/ui'
+import { TaskStatus } from '@althar/ui/foundations'
 import { describe, expect, it } from 'vitest'
 
 import { elapsedOf, statusOf, text } from '../src/renderer/features/task/TaskView'

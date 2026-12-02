@@ -1,4 +1,4 @@
-import { Logo } from '@althar/ui'
+import { Logo } from '@althar/ui/foundations'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { AGENTS } from '../content/agents'

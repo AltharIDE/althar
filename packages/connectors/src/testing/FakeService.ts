@@ -16,12 +16,14 @@ import type {
   CodeHost,
   Comment,
   Container,
+  Hosting,
   Issue,
   IssueChange,
   IssueComment,
   IssueField,
   ListedChange,
   ListedRepository,
+  RepositoryReach,
   MergeMethod,
   MergeRules,
   NewHostRepository,
@@ -53,6 +55,7 @@ import {
   unfindable,
   unstarted,
 } from '../model'
+import { products } from '../products'
 import { trackerCapabilities } from '../trackers'
 
 /** What a fake of a product without a tracker of its own finds by: as GitHub. */
@@ -210,6 +213,8 @@ export interface FakeControls {
   ): Repository
   /** Where the account can make a repository, in place of itself alone, as `owners` says. */
   setOwners(owners: ReadonlyArray<RepositoryOwner>): void
+  /** Lists fewer than the account has, as a token made for some of them does, or all again (`null`): all unless said. */
+  limitReach(limited: RepositoryReach['limited']): void
   /** Every repository `createRepository` made, in order, as it was asked for. */
   readonly repositoriesMade: ReadonlyArray<NewHostRepository>
   /** Lets the account push to a repository, or no longer, as its owners would: it can until it is told otherwise. */
@@ -287,8 +292,11 @@ export interface FakeControls {
   mergeQueue(): void
   /** Someone puts a change in the merge queue outside Althar, as on the host's site. */
   enqueueByHand(number: number): void
-  /** The merge-group commit the queue built for a change, whose checks the queue judged: read with `queue`. */
-  queueCommit(number: number, sha: string): void
+  /**
+   * The merge-group commit the queue built for a change, whose checks the queue judged: read with `queue`. `unconfirmed`, it
+   * is only the host's word, as GitHub's removal commit is while it doesn't answer the question that would confirm it.
+   */
+  queueCommit(number: number, sha: string, unconfirmed?: boolean): void
   /** The merge queue takes a change out unmerged, saying why. */
   dequeue(number: number, why: NonNullable<ChangeRequest['leftQueue']>): void
   /** Someone else writes to a branch of a repository (its first unless said), outside Althar: its new head. */
@@ -394,6 +402,18 @@ export type FakeService = CodeHost & Tracker & FakeControls & FakeReleaseControl
 
 const START = Date.parse('2026-10-01T09:00:00.000Z')
 
+/**
+ * A tracker's fake read as a code host: it has no hosting, so whatever of it is read fails, saying so, rather than act as
+ * some host would. Nothing is read in spreading or printing it.
+ */
+const noHosting = (product: Product): Hosting =>
+  new Proxy({} as Hosting, {
+    get: (_, key) => {
+      if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return undefined
+      throw new Error(`${products[product].name} is a tracker, with no hosting: its fake read ${key} as a code host's`)
+    },
+  })
+
 export const makeFakeService = (options: FakeServiceOptions = {}): FakeService => {
   const product = options.product ?? 'github'
   const account: Account = options.account ?? { id: '1', login: 'you', name: 'You' }
@@ -404,6 +424,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   /** How `repositories` lists each, by its path in lower case. */
   const listings = new Map<string, Pick<ListedRepository, 'description' | 'private' | 'pushedAt' | 'archived'>>()
   /** Where the account can make a repository: itself, as its product has it, unless a test says. */
+  let reach: RepositoryReach = { limited: null }
   let owners: ReadonlyArray<RepositoryOwner> = [
     product === 'bitbucket_cloud'
       ? { id: account.login, name: account.name ?? account.login, kind: 'workspace' }
@@ -449,6 +470,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const issueChanges: Array<{ readonly ref: string; readonly change: IssueChange }> = []
   const changesHere = options.changes ?? CHANGES_OF(product)
   const createsHere = (options.creates ?? CREATES_OF(product)).filter((field) => changesHere.includes(field))
+  const gaps = trackerCapabilities(product)?.gaps
   const capabilitiesHere = {
     links: true,
     starts: true,
@@ -457,6 +479,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     assignees: product === 'linear' || product === 'jira_cloud' || product === 'jira_dc' ? ('one' as const) : ('many' as const),
     // It finds by what its product's adapter does, unless a test says: a code host without issues as GitHub.
     finds: options.finds ?? trackerCapabilities(product)?.finds ?? GITHUB_FINDS,
+    // Its issues are a repository's, and its gaps said, as its product's adapter says.
+    repositories: trackerCapabilities(product)?.repositories ?? false,
+    ...(gaps === undefined ? {} : { gaps }),
   }
   /** Its statuses: a repository's issue is open or closed; any other has a team's. */
   const statusesOf = (issue: Issue) => (issue.ref.includes('#') ? OPEN_CLOSED : STATUSES)
@@ -480,6 +505,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const leftQueue = new Map<number, NonNullable<ChangeRequest['leftQueue']>>()
   /** The merge-group commit the queue built for each change, read with `queue`. */
   const queueShas = new Map<number, string>()
+  const unconfirmedQueue = new Set<number>()
   /** Changes set to merge by themselves, as GitLab's and Data Center's auto-merge, until `mergeByHand` lands one. */
   const autoMerging = new Set<number>()
   const autoMerges = options.autoMerge ?? (product === 'gitlab' || product === 'bitbucket_dc')
@@ -682,6 +708,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       rerun: product !== 'bitbucket_dc',
       ...capabilitiesHere,
     },
+    // What its product does its own way, as its adapter says; a tracker's alone has none, so a test of one never acts as a host.
+    hosting: products[product].hosting ?? noHosting(product),
     account: Effect.andThen(called('account'), Effect.succeed(account)),
     repository: (path) =>
       Effect.andThen(called('repository'), () => {
@@ -721,7 +749,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           draft: change.draft,
           source: change.source,
           target: change.target,
-          headSha: `head-${number}`,
+          // As GitHub answers it: the head of the branch it was opened from, where the test says what that is, as every read after does.
+          headSha: options.headOf?.(number) ?? `head-${number}`,
           author: me,
           additions: 12,
           deletions: 3,
@@ -748,7 +777,12 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           ...(options.saysHead === false ? {} : { headRepository: fork === undefined ? null : fork === '' ? [] : fork.split('/') }),
           ...(fork === undefined ? {} : { maintainerEdits: pushable.has(number) }),
           ...(ask?.queue === true && queues && found.state === 'open'
-            ? { queued: inQueue.has(number), leftQueue: leftQueue.get(number) ?? null, queueSha: queueShas.get(number) ?? null }
+            ? {
+                queued: inQueue.has(number),
+                leftQueue: leftQueue.get(number) ?? null,
+                queueSha: queueShas.get(number) ?? null,
+                ...(unconfirmedQueue.has(number) ? { queueUnconfirmed: true } : {}),
+              }
             : {}),
           // GitLab says it on every read, Data Center when asked.
           ...(autoMerges && (product === 'gitlab' || ask?.queue === true) ? { autoMerge: autoMerging.has(number) } : {}),
@@ -1145,6 +1179,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
             .toSorted((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? '')),
         ),
       ),
+    reach: () => Effect.andThen(called('reach'), () => Effect.succeed(reach)),
     owners: () => Effect.andThen(called('owners'), () => Effect.succeed(owners)),
     // As a host: in one of its owners alone, and never over one of that path already, whatever the case.
     createRepository: (asked) =>
@@ -1332,6 +1367,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       return repository
     },
     setOwners: (set) => void (owners = [...set]),
+    limitReach: (limited) => void (reach = { limited }),
     get repositoriesMade() {
       return [...made]
     },
@@ -1436,7 +1472,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       leftQueue.delete(number)
       queueShas.delete(number)
     },
-    queueCommit: (number, sha) => void queueShas.set(number, sha),
+    queueCommit: (number, sha, unconfirmed) => {
+      queueShas.set(number, sha)
+      if (unconfirmed === true) unconfirmedQueue.add(number)
+      else unconfirmedQueue.delete(number)
+    },
     dequeue: (number, why) => {
       inQueue.delete(number)
       autoMerging.delete(number)

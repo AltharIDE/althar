@@ -1,8 +1,10 @@
-import { type CheckoutAnswer, type CheckoutAsk, type CheckoutWait, WorksIn } from '@althar/contracts'
+import type { CheckoutAnswer, CheckoutAsk, CheckoutWait, WorksIn } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { type Crypto, Duration, Effect, Option, Queue, type Schema } from 'effect'
+import { Duration, Effect, Option, Queue, type Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { moveAttention } from './attentionRequests'
 import type { Busy } from './Busy'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
@@ -25,18 +27,10 @@ import {
   settledHolding,
   waitMove,
 } from './local'
+import { moveAttempt } from './nodeAttempts'
+import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { change, fact, timestamp } from './records'
-import {
-  type CheckoutHold,
-  type Place,
-  type PlanParameters,
-  type PlanStep,
-  type RunRow,
-  type Store,
-  type StuckInfo,
-  type TaskEnd,
-  waitingOf,
-} from './runRecords'
+import { type CheckoutHold, type Place, type RunRow, type Store, type StuckInfo, waitingOf } from './runRecords'
 import type { Sessions } from './Sessions'
 import { Setups } from './Setups'
 import { makeTaskPlaces, placesWaiting } from './taskPlaces'
@@ -67,7 +61,7 @@ interface RunCheckoutsDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly waitForPlace: (
     run: Pick<RunRow, 'projectId'>,
@@ -104,10 +98,10 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
     /** Holds a first step for its checkout, with what it waits for: inside the caller's transaction. */
     const holdForCheckout = (run: RunRow, attemptId: string, hold: CheckoutHold) =>
       Effect.gen(function* () {
-        const revision = yield* change('node_attempts', attemptId, {
-          state: 'held',
-          holdReason: 'checkout',
-          output: JSON.stringify(hold),
+        const revision = yield* moveAttempt(attemptId, {
+          to: 'held',
+          set: { holdReason: 'checkout', output: JSON.stringify(hold) },
+          by: 'runCheckouts.holdForCheckout',
         })
         yield* fact({
           projectId: run.projectId,
@@ -394,10 +388,10 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
             // Only what fits what was asked: waiting is for changes not committed, the branch's two answers for a branch.
             const fits = answer === 'worktree' || (answer === 'wait' ? ask.holdup === 'changes' : ask.holdup === 'branch')
             if (!fits) return yield* new NothingToWaitFor({ attentionId: input.attentionId })
-            const revision = yield* change('attention_requests', input.attentionId, {
-              state: 'answered',
-              answeredAt: yield* timestamp,
-              payload: JSON.stringify({ ...ask, answer }),
+            const revision = yield* moveAttention(input.attentionId, {
+              to: 'answered',
+              set: { answeredAt: yield* timestamp, payload: JSON.stringify({ ...ask, answer }) },
+              by: 'runCheckouts.answerCheckout',
             })
             yield* fact({
               projectId: row.projectId,

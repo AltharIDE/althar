@@ -1,4 +1,5 @@
-import type { PlanStep, ProjectWorker, ToolNeed, WorkerPlanRequirements, WorksIn } from './Api'
+import type { PlanStep, WorkerPlanRequirements, WorksIn } from './api/shared'
+import type { ProjectWorker, ToolNeed } from './api/workers'
 
 type Lead = Pick<PlanStep, 'key' | 'agentId' | 'skipped'> & Partial<Pick<PlanStep, 'model'>>
 
@@ -74,9 +75,19 @@ export const workerPlanUnfit = (
   return repositoriesUnfit(requirements.repositoryCount) ?? (workerLead(steps) === undefined ? { kind: 'lead' } : undefined)
 }
 
-export const workerUnfit = (worker: ProjectWorker | undefined, steps: ReadonlyArray<Lead>, repositories = 1): WorkerUnfit | undefined => {
-  if (worker === undefined) return { kind: 'gone' }
-  if (worker.busy) return { kind: 'busy' }
+/**
+ * Why this worker can't take the task, or undefined where it can. `chosen`, the person picked it by name: one with no
+ * room now (as many at work there as its own number, or an older release's one task) takes it anyway, the task waiting in
+ * Up next for it; only a pick of any free worker passes over it.
+ */
+export const workerUnfit = (
+  worker: ProjectWorker | undefined,
+  steps: ReadonlyArray<Lead>,
+  repositories = 1,
+  chosen = false,
+): WorkerUnfit | undefined => {
+  if (worker === undefined || worker.offline === true) return { kind: 'gone' }
+  if (worker.busy && !chosen) return { kind: 'busy' }
   if (worker.capacity?.freeDiskMib === 0 || worker.capacity?.freeMemoryMib === 0) return { kind: 'full' }
   // What its own check found: work goes only where it found the sandbox starts, which every agent there runs in.
   const readiness = worker.readiness
@@ -176,7 +187,7 @@ export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
     case 'gone':
       return `${name} isn’t connected to this project now.`
     case 'busy':
-      return `${name} is at work on another task.`
+      return `${name} has no room for another task now.`
     case 'full':
       return `${name} is out of disk space or memory.`
     case 'lead':
@@ -213,8 +224,13 @@ export const workerPlanProblem = (
   return unfit === undefined ? undefined : planUnfitWords(unfit)
 }
 
-export const workerProblem = (worker: ProjectWorker | undefined, steps: ReadonlyArray<Lead>, repositories = 1): string | undefined => {
-  const unfit = workerUnfit(worker, steps, repositories)
+export const workerProblem = (
+  worker: ProjectWorker | undefined,
+  steps: ReadonlyArray<Lead>,
+  repositories = 1,
+  chosen = false,
+): string | undefined => {
+  const unfit = workerUnfit(worker, steps, repositories, chosen)
   return unfit === undefined ? undefined : workerUnfitWords(unfit, worker === undefined ? 'That worker' : workerName(worker))
 }
 

@@ -1,5 +1,16 @@
 import { createHash, generateKeyPairSync, sign, X509Certificate } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 
@@ -13,7 +24,12 @@ import { HOST_VERSION } from '../src/home'
 import type { CheckSystem } from '../src/workerCheck'
 import { releaseIdentity } from '../src/updates/release'
 import {
+  bringAgent,
   enroll,
+  homeSaid,
+  prepareRelease,
+  shipped,
+  signedInAs,
   install,
   join_,
   listAgents,
@@ -74,6 +90,9 @@ beforeEach(() => {
     check: checking,
     shipped: () => ({}),
     sudo: async () => false,
+    // Nothing downloaded or run of a release's own in these tests, unless one says.
+    bring: async () => Promise.reject(new Error('No network in tests')),
+    prepare: async () => undefined,
   })
 })
 afterEach(() => {
@@ -155,7 +174,16 @@ describe('enrolling a worker with what its home gave', () => {
     const unit = readFileSync(join(config, 'systemd', 'user', 'althar-worker.service'), 'utf8')
     expect(unit).toContain(`ExecStart=${join(data, 'althar-worker-program', 'current', 'althar-worker')} serve ${folder}`)
     expect(unit).toContain('Restart=always')
+    // Each start runs its check again beside it, so a fix made since is heard within seconds.
+    expect(unit).toContain('ExecStartPost=-systemctl --user --no-block start althar-worker-check.service\n')
+    expect(readFileSync(join(config, 'systemd', 'user', 'althar-worker-check.service'), 'utf8')).toContain(
+      `Type=oneshot\nExecStart=${join(data, 'althar-worker-program', 'current', 'node', 'bin', 'node')} ${join(data, 'althar-worker-program', 'current', 'dist', 'althar-host.js')} worker check\n`,
+    )
     expect(existsSync(join(config, 'systemd', 'user', 'althar-worker-update.timer'))).toBe(true)
+    // A release with no worker entry of its own is a home's: its update runs as `althar-host worker update`.
+    expect(readFileSync(join(config, 'systemd', 'user', 'althar-worker-update.service'), 'utf8')).toContain(
+      `${join(data, 'althar-worker-program', 'current', 'dist', 'althar-host.js')} worker update\n`,
+    )
     expect(calls).toEqual([
       ['daemon-reload'],
       ['enable', 'althar-worker.service', 'althar-worker-update.timer'],
@@ -179,8 +207,9 @@ describe('enrolling a worker with what its home gave', () => {
         { id: 'claude-code', signedIn: false, models: 0 },
       ],
     })
-    expect(readFileSync(join(folder, 'readiness'), 'utf8')).toBe(
-      'sandbox\tstarts\ntool\tgit\t2.43.0\nmodel\tcodex\tgpt-6.2-sol\tGPT-6.2 Sol\nagent\tcodex\tstarts\n',
+    // Stamped with when it saw its sandbox, so a slower check beside it never writes an older sight over it.
+    expect(readFileSync(join(folder, 'readiness'), 'utf8')).toMatch(
+      /^observed\t\d+\nsandbox\tstarts\ntool\tgit\t2\.43\.0\nmodel\tcodex\tgpt-6\.2-sol\tGPT-6\.2 Sol\nagent\tcodex\tstarts\n$/u,
     )
   })
 
@@ -229,6 +258,43 @@ describe('its agents, checked again', () => {
 })
 
 describe('a code’s way', () => {
+  it('says where it joined its home but can’t connect on its worker port, as a firewall letting one through would', async () => {
+    const root = temporary()
+    const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
+    mkdirSync(paths.profile, { mode: 0o700 })
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const home = yield* openWorkers(paths, homeId)
+          const { code } = yield* Effect.promise(() => home.managed!.code('laptop'))
+          // Its enrollment port answers; its worker port, as its own connection makes it, doesn't.
+          const stop = withWorkerSystem({
+            dial: async () => Promise.reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })),
+            network: () => ({ addresses: ['10.0.4.17'], tailscale: false }),
+          })
+          try {
+            yield* Effect.promise(async () => {
+              await install(release(), out)
+              await expect(join_(code, 'build-box', out)).rejects.toMatchObject({
+                code: 'JoinedUnreachable',
+                message: expect.stringMatching(
+                  new RegExp(
+                    `^Joined the home, but can’t connect to it: .*:${home.port} didn’t answer.* Let Althar take incoming connections on port ${home.port} in the home’s firewall, or run Tailscale on both\\. The worker keeps trying`,
+                    'u',
+                  ),
+                ),
+              })
+            })
+          } finally {
+            stop()
+          }
+          // The home took it all the same: it is enrolled, and its service keeps trying.
+          expect(home.workers()).toEqual([expect.objectContaining({ name: 'build-box' })])
+        }),
+      ),
+    )
+  })
+
   it('asks the home at the addresses the code gives, trusting only its authority, and enrolls', async () => {
     const root = temporary()
     const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
@@ -244,9 +310,10 @@ describe('a code’s way', () => {
           })
           expect(home.workers()).toEqual([expect.objectContaining({ name: 'build-box' })])
           expect(said.findLast((one) => one.step === 'start')).toMatchObject({ step: 'start', state: 'done' })
-          // The address that answered goes first, on the home's worker port.
+          // The address that answered goes first, on the home's worker port; and its own connection was made there.
           const lines = readFileSync(join(data, 'althar-worker', 'enrollment'), 'utf8').split('\n')
           expect(lines[3]).toMatch(new RegExp(`:${home.port}$`, 'u'))
+          expect(said.at(-1)).toMatchObject({ step: 'connect', state: 'done' })
         }),
       ),
     )
@@ -301,10 +368,16 @@ describe('updating itself', () => {
     writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://updates.example/manifest.json', { mode: 0o600 })
     await update(out, answer(installed.envelope))
     expect(said.findLast((one) => one.step === 'update')).toMatchObject({ step: 'update', state: 'current', version: HOST_VERSION })
+    // While a task runs, not even its check: that starts its agents.
+    const checked = said.filter((one) => one.step === 'check').length
+    busy = 'althar-agent-war_1.service loaded active running'
+    await update(out, answer(installed.envelope))
+    expect(said.filter((one) => one.step === 'check')).toHaveLength(checked)
+    busy = ''
     // A newer one, signed by the same key, while a task runs: it waits for the next check.
     const [major, minor, patch] = HOST_VERSION.split('.').map(Number)
     const newer = JSON.parse(Buffer.from(JSON.parse(installed.envelope).payload, 'base64url').toString('utf8')) as Record<string, unknown>
-    const body = Buffer.from(JSON.stringify({ ...newer, version: `${major}.${minor}.${(patch ?? 0) + 1}`, sequence: 2 }))
+    const body = Buffer.from(JSON.stringify({ ...newer, version: `${major}.${minor}.${(patch ?? 0) + 1}`, sequence: 2, product: 'worker' }))
     const envelope = JSON.stringify({
       format: 1,
       keyId: releaseIdentity(installed.publicKey),
@@ -346,11 +419,18 @@ describe('a code’s way, where it doesn’t get through', () => {
             // Not installed yet: it has no key to enroll.
             await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'NoKey' })
             await install(release(), out)
-            // Nobody answers at the addresses it gives.
-            await expect(join_(codeOf({ ...read, addresses: ['127.0.0.1:1', '[::1]:1'] }), 'box', out)).rejects.toMatchObject({
-              code: 'Unreachable',
-              message: 'Couldn’t reach the home at [::1]:1.',
-            })
+            // Nobody answers at the addresses it gives: each said with what came back, this machine's network, and what to do.
+            const stop = withWorkerSystem({ network: () => ({ addresses: ['10.0.4.17'], tailscale: false }) })
+            try {
+              await expect(join_(codeOf({ ...read, addresses: ['127.0.0.1:1', '[::1]:1'] }), 'box', out)).rejects.toMatchObject({
+                code: 'Unreachable',
+                message: expect.stringMatching(
+                  /^Can’t reach the home: 127\.0\.0\.1:1 refused the connection and \[::1\]:1 [^.]+\. This machine is on 10\.0\.4\.17, and isn’t on Tailscale\. /u,
+                ),
+              })
+            } finally {
+              stop()
+            }
             // The home answers, and refuses a token it never made.
             await expect(join_(codeOf({ ...read, token: 'not-its-token' }), 'box', out)).rejects.toMatchObject({ code: 'Refused' })
           })
@@ -362,7 +442,7 @@ describe('a code’s way, where it doesn’t get through', () => {
 })
 
 describe('finding the newest release, with no feed of its own', () => {
-  const asset = `althar-host-linux-${process.arch === 'arm64' ? 'arm64' : 'x64'}.json`
+  const asset = `althar-worker-linux-${process.arch === 'arm64' ? 'arm64' : 'x64'}.json`
   const listing = (releases: ReadonlyArray<Record<string, unknown>>, manifest = '') =>
     (async (input: string) =>
       new URL(input).hostname === 'api.github.com'
@@ -412,7 +492,7 @@ describe('finding the newest release, with no feed of its own', () => {
       {},
     ]
     await expect(update(out, listing(passed))).rejects.toMatchObject({ code: 'NoRelease' })
-    // The newest that is the host's, with its asset: here, the one it runs already.
+    // The newest that is the host's, with the worker's asset: here, the one it runs already.
     const found = [...passed, { tag_name: 'host-v1.0.0', assets: [{ name: asset, browser_download_url: 'https://x/host' }] }]
     await update(out, listing(found, installed.envelope))
     expect(said.findLast((one) => one.step === 'update')).toMatchObject({ step: 'update', state: 'current', version: HOST_VERSION })
@@ -448,6 +528,71 @@ describe('its command line, at work', () => {
 })
 
 describe('its command line, at its edges', () => {
+  it('asks to be set up again where it has no key to enroll with', async () => {
+    const someone = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .publicKey.export({ type: 'spki', format: 'der' })
+      .toString('base64url')
+    expect(await workerMain(['enroll', '--grant', Buffer.from(JSON.stringify(await grantFor(someone))).toString('base64url')], out)).toBe(1)
+    expect(said.at(-1)).toMatchObject({ step: 'enroll', state: 'failed', code: 'NoKey' })
+  })
+
+  it('says it couldn’t be set up where its service manager fails without words, and goes on where only its check can’t run', async () => {
+    const machine = (systemctl: () => Promise<string>, run: CheckSystem['run']) => {
+      restore()
+      restore = withWorkerSystem({
+        systemctl,
+        signedIn: async () => false,
+        agents: () => [],
+        check: { ...checking, run },
+        shipped: () => ({}),
+        sudo: async () => false,
+      })
+    }
+    machine(async () => Promise.reject('dbus is gone'), checking.run)
+    await install(release(), out)
+    const grant = Buffer.from(JSON.stringify(await grantFor(keyOf()))).toString('base64url')
+    expect(await workerMain(['enroll', '--grant', grant], out)).toBe(1)
+    expect(said.at(-1)).toMatchObject({ step: 'enroll', state: 'failed', code: 'Failed', message: 'The worker couldn’t be set up.' })
+    machine(
+      async () => '',
+      async () => Promise.reject('no processes left'),
+    )
+    said = []
+    expect(await workerMain(['enroll', '--grant', grant], out)).toBe(0)
+    expect(said.at(-1)).toMatchObject({ step: 'check', state: 'failed', code: 'Failed', message: 'The check couldn’t run.' })
+  })
+
+  it('says why a signed-in agent didn’t start in its check, in its words', async () => {
+    restore()
+    restore = withWorkerSystem({
+      systemctl: async () => '',
+      signedIn: async () => true,
+      agents: () => [{ id: 'codex', definition: agents.codex, program: '/opt/codex' }],
+      check: { ...checking, startAgent: async () => Promise.reject(new Error('Codex’s program crashed')) },
+      shipped: () => ({}),
+      sudo: async () => false,
+    })
+    await install(release(), out)
+    expect(await workerMain(['check'], out)).toBe(0)
+    expect(said.at(-1)).toMatchObject({
+      step: 'check',
+      state: 'done',
+      agents: [{ id: 'codex', signedIn: true, started: false, message: expect.any(String) }],
+    })
+  })
+
+  it('says the release it is and the system it’s for, and refuses an enrollment with no grant', async () => {
+    expect(await workerMain(['version'], out)).toBe(0)
+    expect(said.at(-1)).toMatchObject({
+      step: 'version',
+      state: 'done',
+      version: HOST_VERSION,
+      arch: process.arch === 'arm64' ? 'arm64' : 'x64',
+    })
+    expect(await workerMain(['enroll'], out)).toBe(1)
+    expect(said.at(-1)).toMatchObject({ step: 'enroll', state: 'failed' })
+  })
+
   it('reads a missing flag as nothing, and says a failure that has no code of its own', async () => {
     expect(await workerMain(['install'], out)).toBe(1)
     expect(await workerMain(['join'], out)).toBe(1)
@@ -480,7 +625,7 @@ describe('its command line, at its edges', () => {
     await expect(enroll({ ...grant, serverName: 'Not A Name' }, out)).rejects.toMatchObject({ code: 'InvalidRequest' })
   })
 
-  it('says an agent doesn’t sign in that way here, then what it has', async () => {
+  it('gives an agent’s own sign-in command to run on the worker, says one with none can’t, then what it has', async () => {
     restore()
     const { inApp: _none, ...rest } = agents.codex.signIn
     const plain: AgentDefinition = { ...agents.codex, signIn: rest }
@@ -493,10 +638,20 @@ describe('its command line, at its edges', () => {
       shipped: () => ({}),
     })
     await install(release(), out)
+    // Its sign-in is its own command: what to run on the worker.
     await signIn('codex', 'device', out)
     expect(said).toEqual(
+      expect.arrayContaining([expect.objectContaining({ step: 'sign-in', kind: 'terminal', command: agents.codex.signIn.login })]),
+    )
+    // Without one either, it says it can't.
+    const none: AgentDefinition = { ...plain, signIn: { ...rest, login: '' } }
+    const back = withWorkerSystem({ agents: () => [{ id: 'codex', definition: none, program: '/opt/codex' }] })
+    said = []
+    await signIn('codex', 'device', out)
+    back()
+    expect(said).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ step: 'sign-in', kind: 'failed', message: 'This agent doesn’t sign in that way here.' }),
+        expect.objectContaining({ step: 'sign-in', kind: 'failed', message: 'This agent doesn’t sign in that way on a worker.' }),
       ]),
     )
     expect(said.findLast((one) => one.step === 'agents')).toMatchObject({ step: 'agents', state: 'done' })
@@ -551,7 +706,7 @@ describe('updating itself to a newer release', () => {
     const root = temporary()
     const source = join(root, 'source')
     mkdirSync(join(source, 'dist'), { recursive: true })
-    writeFileSync(join(source, 'dist', 'althar-host.js'), 'host')
+    writeFileSync(join(source, 'dist', 'althar-worker.js'), 'host')
     writeFileSync(join(source, 'althar-worker'), 'worker', { mode: 0o700 })
     const archive = join(root, 'release.tar.gz')
     await c({ file: archive, cwd: source, gzip: true, portable: true, noMtime: true }, ['dist', 'althar-worker'])
@@ -565,6 +720,7 @@ describe('updating itself to a newer release', () => {
       archive: { url: 'https://updates.example/release.tar.gz', sha256, bytes: bytes.length },
       files: 2,
       unpackedBytes: 'host'.length + 'worker'.length,
+      product: 'worker',
     })
     writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://updates.example/manifest.json', { mode: 0o600 })
     const fetcher = (async (input: string) =>
@@ -577,6 +733,79 @@ describe('updating itself to a newer release', () => {
     expect(calls).toEqual(expect.arrayContaining([['daemon-reload'], ['restart', 'althar-worker.service']]))
     expect(existsSync(join(program, 'bundle-abc'))).toBe(true)
     expect(existsSync(join(program, 'bundle-older'))).toBe(false)
+    // A worker's own release runs its update by its own entry, through `current`.
+    expect(readFileSync(join(config, 'systemd', 'user', 'althar-worker-update.service'), 'utf8')).toContain(
+      `ExecStart=${join(program, 'current', 'node', 'bin', 'node')} ${join(program, 'current', 'dist', 'althar-worker.js')} update\n`,
+    )
+  })
+
+  it('moves a worker installed from a home’s release to the worker’s own of the same release, and only then', async () => {
+    const pair = generateKeyPairSync('ed25519')
+    const publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+    const envelopeOf = (fields: Record<string, unknown>) => {
+      const payload = Buffer.from(
+        JSON.stringify({
+          format: 1,
+          version: HOST_VERSION,
+          sequence: 7,
+          publishedAt: new Date(Date.now() - 1000).toISOString(),
+          expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+          platform: 'linux',
+          arch,
+          updaterProtocol: 1,
+          apiVersion: 1,
+          storage: 'a'.repeat(64),
+          files: 2,
+          ...fields,
+        }),
+      )
+      return JSON.stringify({
+        format: 1,
+        keyId: releaseIdentity(publicKey),
+        payload: payload.toString('base64url'),
+        signature: sign(null, payload, pair.privateKey).toString('base64url'),
+      })
+    }
+    // Installed from a home's release, which runs its commands as `althar-host worker …`.
+    const folder = release()
+    mkdirSync(join(folder, 'dist'))
+    writeFileSync(join(folder, 'dist', 'althar-host.js'), 'host')
+    await install(folder, out)
+    const home = envelopeOf({
+      archive: { url: 'https://updates.example/host.tar.gz', sha256: 'b'.repeat(64), bytes: 100 },
+      unpackedBytes: 1,
+    })
+    writeFileSync(join(folder, '.manifest'), home, { mode: 0o600 })
+    writeFileSync(join(folder, '.release-key'), publicKey, { mode: 0o600 })
+    const source = join(temporary(), 'source')
+    mkdirSync(join(source, 'dist'), { recursive: true })
+    writeFileSync(join(source, 'dist', 'althar-worker.js'), 'worker commands')
+    writeFileSync(join(source, 'althar-worker'), 'worker', { mode: 0o700 })
+    const archive = join(source, '..', 'worker.tar.gz')
+    await c({ file: archive, cwd: source, gzip: true, portable: true, noMtime: true }, ['dist', 'althar-worker'])
+    const bytes = readFileSync(archive)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    // The same release, as the worker's own: same version, same sequence.
+    const own = envelopeOf({
+      archive: { url: 'https://updates.example/worker.tar.gz', sha256, bytes: bytes.length },
+      unpackedBytes: 'worker commands'.length + 'worker'.length,
+      product: 'worker',
+    })
+    writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://updates.example/manifest.json', { mode: 0o600 })
+    const serving = (manifest: string) =>
+      (async (input: string) => (input.endsWith('.tar.gz') ? new Response(bytes) : new Response(manifest))) as unknown as typeof fetch
+    // A home's release in the worker's feed is never taken.
+    await update(out, serving(home))
+    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'current' })
+    await update(out, serving(own))
+    expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version: HOST_VERSION })
+    const program = join(data, 'althar-worker-program')
+    expect(readlinkSync(join(program, 'current'))).toContain(`bundle-${sha256}`)
+    expect(readFileSync(join(config, 'systemd', 'user', 'althar-worker-update.service'), 'utf8')).toContain('dist/althar-worker.js update')
+    // On its own release now, the same one again is no update.
+    await update(out, serving(own))
+    expect(said.findLast((one) => one.step === 'update')).toMatchObject({ state: 'current' })
   })
 })
 
@@ -640,7 +869,11 @@ describe('a home that answers a code oddly', () => {
       await install(release(), out)
       await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'Refused', message: 'The home refused this worker.' })
       answer = { status: 200, body: '{}' }
-      await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'Unreachable' })
+      // It answered, with nothing a worker can join with: said as that, not as a home it couldn't reach.
+      await expect(join_(code, 'box', out)).rejects.toMatchObject({
+        code: 'Unreachable',
+        message: `The home answered at 127.0.0.1:${port}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run its line.`,
+      })
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
@@ -699,6 +932,14 @@ describe('its check, and letting its sandbox start', () => {
     expect(await workerMain(['check'], out)).toBe(0)
     const found = said.at(-1) as { sandbox: { starts: boolean; problem: string; fix: string } }
     expect(found).toMatchObject({ step: 'check', state: 'done', sandbox: { starts: false, problem: 'NoUserNamespaces' } })
+    // Its sandbox is said as soon as it is seen, before the check's end, for Check again.
+    expect(said).toContainEqual(
+      expect.objectContaining({
+        step: 'sandbox',
+        state: 'seen',
+        sandbox: { starts: false, problem: 'NoUserNamespaces', fix: found.sandbox.fix },
+      }),
+    )
     expect(found.sandbox.fix).toMatch(/^sudo sh -c '.*apparmor_parser -r \/etc\/apparmor\.d\/althar-worker-bwrap'$/u)
     expect(found.sandbox.fix).toContain(`profile althar-worker-bwrap ${join(data, 'althar-worker-program')}/bundle-*/**/bwrap`)
     expect(readFileSync(join(data, 'althar-worker', 'readiness'), 'utf8')).toContain('sandbox\tfails\tNoUserNamespaces\nfix\tsudo sh -c')
@@ -707,7 +948,7 @@ describe('its check, and letting its sandbox start', () => {
     // What went to sudo is the check's own script, without its `sudo sh -c` and quotes.
     expect(sudo).toEqual([found.sandbox.fix.slice("sudo sh -c '".length, -1)])
     expect(said.at(-1)).toMatchObject({ step: 'check', state: 'done', sandbox: { starts: true } })
-    expect(readFileSync(join(data, 'althar-worker', 'readiness'), 'utf8')).toMatch(/^sandbox\tstarts\n/u)
+    expect(readFileSync(join(data, 'althar-worker', 'readiness'), 'utf8')).toMatch(/^observed\t\d+\nsandbox\tstarts\n/u)
   })
 
   it('says so where its login can’t use sudo without a password, and leaves the command for an administrator', async () => {
@@ -780,5 +1021,445 @@ describe('its check, and letting its sandbox start', () => {
     const lines: string[] = []
     expect(await workerMain(['tools', 'cargo@1'], (text) => lines.push(text))).toBe(1)
     expect(lines.join('')).toBe('cargo@1 isn’t a tool a worker installs.\n')
+  })
+})
+
+describe('its agents, every one Althar runs', () => {
+  /** Codex not on the worker yet, which Althar downloads; Junie not either, which it can't; Claude Code there already. */
+  const agentsHere = (codex: { installed: boolean }) => ({
+    agents: () => [
+      {
+        id: 'codex' as const,
+        definition: agents.codex,
+        program: '/home/w/.local/share/althar-worker/programs/codex/current/vendor/x/bin/codex',
+        installed: codex.installed,
+        downloadable: true,
+      },
+      {
+        id: 'junie' as const,
+        definition: agents.junie,
+        program: 'junie',
+        installed: false,
+        downloadable: false,
+        guide: 'https://junie.example/install',
+      },
+      { id: 'claude-code' as const, definition: agents['claude-code'], program: '/opt/claude', installed: true, downloadable: true },
+    ],
+  })
+
+  it('launches each, there or not yet, so the home sees every one, and says which it has', async () => {
+    const back = withWorkerSystem(agentsHere({ installed: false }))
+    try {
+      await install(release(), out)
+      await enroll(await grantFor(keyOf()), out)
+      const conf = readFileSync(join(data, 'althar-worker', 'agents.conf'), 'utf8')
+      for (const id of ['codex', 'junie', 'claude-code']) expect(conf).toContain(`\t${id}\t`)
+      await listAgents(out)
+      expect(said.at(-1)).toMatchObject({
+        step: 'agents',
+        agents: [
+          { id: 'codex', installed: false, downloadable: true, signedIn: false },
+          { id: 'junie', installed: false, downloadable: false, signedIn: false },
+          { id: 'claude-code', installed: true, downloadable: true },
+        ],
+      })
+    } finally {
+      back()
+    }
+  })
+
+  it('counts one that can’t say whether it’s signed in as signed in once its check started it, and not once it doesn’t', async () => {
+    let starts = true
+    const back = withWorkerSystem({
+      agents: () => [{ id: 'copilot' as const, definition: agents.copilot, program: '/opt/copilot', installed: true, downloadable: true }],
+      signedIn: async () => 'unknown',
+      check: {
+        ...checking,
+        startAgent: async () => (starts ? [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }] : Promise.reject(new Error('Not signed in'))),
+      },
+    })
+    try {
+      await install(release(), out)
+      await listAgents(out)
+      expect(said.at(-1)).toMatchObject({ agents: [{ id: 'copilot', signedIn: false }] })
+      // Its sign-in is its own command, which the window gives to run on the worker.
+      expect(said.at(-1)).toMatchObject({ agents: [{ login: agents.copilot.signIn.login }] })
+      expect(await workerMain(['check'], out)).toBe(0)
+      expect(said.at(-1)).toMatchObject({ step: 'check', agents: [{ id: 'copilot', signedIn: true, started: true, models: 1 }] })
+      expect(readFileSync(join(data, 'althar-worker', 'signed-in'), 'utf8')).toBe('copilot\n')
+      await listAgents(out)
+      expect(said.at(-1)).toMatchObject({ agents: [{ id: 'copilot', signedIn: true }] })
+      starts = false
+      await workerMain(['check'], out)
+      expect(said.at(-1)).toMatchObject({ step: 'check', agents: [{ id: 'copilot', signedIn: false, started: false }] })
+      expect(readFileSync(join(data, 'althar-worker', 'signed-in'), 'utf8')).toBe('')
+    } finally {
+      back()
+    }
+  })
+
+  it('brings an agent’s program with its sign-in, saying the download, and launches it there', async () => {
+    const codex = { installed: false }
+    const brought: Array<{ id: string; releases: ReadonlyArray<string> }> = []
+    const back = withWorkerSystem({
+      ...agentsHere(codex),
+      bring: async (id, releases, progress) => {
+        brought.push({ id, releases })
+        progress?.(50, 100)
+        codex.installed = true
+        return 'downloaded'
+      },
+    })
+    try {
+      const folder = release()
+      await install(folder, out)
+      said = []
+      await bringAgent('codex', out)
+      // From the releases here, the one it runs first.
+      expect(brought).toEqual([{ id: 'codex', releases: [realpathSync(folder)] }])
+      expect(said.filter((one) => one.step === 'sign-in').map((one) => one.kind)).toEqual(['getting', 'getting', 'got'])
+      expect(said.find((one) => one.kind === 'getting' && one.bytes === 50)).toMatchObject({ name: 'Codex', totalBytes: 100 })
+      expect(readFileSync(join(data, 'althar-worker', 'agents.conf'), 'utf8')).toContain('\tcodex\t')
+      // There now: nothing brought again.
+      await bringAgent('codex', out)
+      expect(brought).toHaveLength(1)
+    } finally {
+      back()
+    }
+  })
+
+  it('says one Althar can’t download is the person’s to install there, and what stopped a download in its words', async () => {
+    const back = withWorkerSystem({
+      ...agentsHere({ installed: false }),
+      bring: async () =>
+        Promise.reject(Object.assign(new Error('raw'), { summary: 'Codex needs 700 MB free on this computer to download.' })),
+    })
+    try {
+      await install(release(), out)
+      await expect(bringAgent('junie', out)).rejects.toMatchObject({
+        code: 'NotInstalled',
+        step: 'sign-in',
+        message: expect.stringContaining('https://junie.example/install'),
+      })
+      await expect(bringAgent('codex', out)).rejects.toMatchObject({
+        code: 'CannotDownload',
+        step: 'sign-in',
+        message: 'Codex needs 700 MB free on this computer to download.',
+      })
+      // Through the command line, said in the sign-in.
+      expect(await workerMain(['sign-in', '--agent', 'codex', '--way', 'device'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({ step: 'sign-in', state: 'failed', code: 'CannotDownload' })
+      // No agent of that name: nothing to bring.
+      said = []
+      await bringAgent('gemini', out)
+      expect(said).toEqual([])
+    } finally {
+      back()
+    }
+  })
+
+  it('lists every agent Althar runs as the worker has them, with its maker’s page where Althar can’t bring it', () => {
+    const listed = shipped(release('bundle-plain'))
+    expect(listed.map((agent) => agent.id)).toEqual(expect.arrayContaining(['claude-code', 'codex', 'opencode', 'junie']))
+    const junie = listed.find((agent) => agent.id === 'junie')
+    expect(junie).toMatchObject({ downloadable: false, guide: expect.stringMatching(/^https:\/\//u) })
+    // Where it isn't there yet, its program is named as its launch names it.
+    expect(junie?.program).toBe('junie')
+    expect(listed.find((agent) => agent.id === 'codex')).toMatchObject({ downloadable: true })
+  })
+
+  it('reads a sign-in check as signed in, out, or unknown, and gives a command with its home said as ~', () => {
+    expect([signedInAs('signed_in'), signedInAs('signed_out'), signedInAs('unknown'), signedInAs('error')]).toEqual([
+      true,
+      false,
+      'unknown',
+      false,
+    ])
+    expect(homeSaid('/home/w/.local/share/althar-worker/programs/opencode/current/opencode auth login', '/home/w')).toBe(
+      '~/.local/share/althar-worker/programs/opencode/current/opencode auth login',
+    )
+    expect(homeSaid('opencode auth login', '/home/w')).toBe('opencode auth login')
+    expect(homeSaid('/home/wx/opencode', '/home/w')).toBe('/home/wx/opencode')
+  })
+
+  it('readies a release by its own commands and Node, and a release from before as it is', async () => {
+    const before = temporary()
+    await prepareRelease(before)
+    const ready = temporary()
+    mkdirSync(join(ready, 'dist'), { recursive: true })
+    mkdirSync(join(ready, 'node', 'bin'), { recursive: true })
+    writeFileSync(join(ready, 'dist', 'althar-worker.js'), '')
+    const asked = join(ready, 'asked')
+    writeFileSync(join(ready, 'node', 'bin', 'node'), `#!/bin/sh\nprintf '%s' "$2" > '${asked}'\n`, { mode: 0o700 })
+    await prepareRelease(ready)
+    expect(readFileSync(asked, 'utf8')).toBe('prepare')
+    writeFileSync(join(ready, 'node', 'bin', 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+    await expect(prepareRelease(ready)).rejects.toThrow()
+  })
+
+  it('says a download’s progress at most once a second, and a failure without words of its own plainly', async () => {
+    const steps: number[] = []
+    const back = withWorkerSystem({
+      agents: () => [
+        { id: 'codex' as const, definition: agents.codex, program: '/x/codex', installed: false, downloadable: true },
+        { id: 'junie' as const, definition: agents.junie, program: 'junie', installed: false, downloadable: false },
+      ],
+      bring: async (_id, _releases, progress) => {
+        progress?.(10, 100)
+        progress?.(20, 100)
+        progress?.(30, undefined)
+        throw 'npm went away'
+      },
+    })
+    try {
+      await install(release(), out)
+      said = []
+      await expect(bringAgent('codex', out)).rejects.toMatchObject({ message: 'Its program couldn’t be brought onto this worker.' })
+      for (const one of said) if (one.kind === 'getting' && typeof one.bytes === 'number') steps.push(one.bytes)
+      // The start, then the first of those within a second.
+      expect(steps).toEqual([0, 10])
+      // One with no maker's page to give.
+      await expect(bringAgent('junie', out)).rejects.toMatchObject({ code: 'NotInstalled', message: expect.not.stringContaining('(') })
+      const plain = withWorkerSystem({ bring: async () => Promise.reject(new Error('socket hang up')) })
+      await expect(bringAgent('codex', out)).rejects.toMatchObject({ message: 'socket hang up' })
+      plain()
+    } finally {
+      back()
+    }
+  })
+
+  it('brings a program with no release here to lend it, where none is current yet', async () => {
+    const asked: Array<ReadonlyArray<string>> = []
+    const back = withWorkerSystem({
+      agents: () => [{ id: 'codex' as const, definition: agents.codex, program: '/x/codex', installed: false, downloadable: true }],
+      bring: async (_id, releases) => {
+        asked.push(releases)
+        return 'downloaded'
+      },
+    })
+    try {
+      await bringAgent('codex', out)
+      expect(asked).toEqual([[]])
+    } finally {
+      back()
+    }
+  })
+
+  it('readies the programs of the agents signed in here, and says one it couldn’t', async () => {
+    const codex = { installed: false }
+    let fails = false
+    const back = withWorkerSystem({
+      ...agentsHere(codex),
+      bring: async (id) => {
+        if (fails) throw Object.assign(new Error('raw'), { summary: 'npm couldn’t be reached.' })
+        codex.installed = id === 'codex'
+        return 'adopted'
+      },
+    })
+    try {
+      await install(release(), out)
+      writeFileSync(join(data, 'althar-worker', 'signed-in'), 'codex\njunie\nclaude-code\n', { mode: 0o600 })
+      expect(await workerMain(['prepare'], out)).toBe(0)
+      // Codex brought; Junie isn't Althar's to bring; Claude Code is there.
+      expect(said.filter((one) => one.step === 'prepare')).toEqual([
+        { protocol: 1, step: 'prepare', state: 'started', agent: 'codex' },
+        { protocol: 1, step: 'prepare', state: 'done', agent: 'codex', how: 'adopted' },
+      ])
+      codex.installed = false
+      fails = true
+      said = []
+      expect(await workerMain(['prepare'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({ step: 'prepare', state: 'failed', agent: 'codex', message: 'npm couldn’t be reached.' })
+    } finally {
+      back()
+    }
+  })
+
+  it('moves to a release by its base once its own commands readied the agents signed in here, and stays where they couldn’t', async () => {
+    const pair = generateKeyPairSync('ed25519')
+    const publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    const signedBy = (fields: Record<string, unknown>) => {
+      const payload = Buffer.from(
+        JSON.stringify({
+          format: 1,
+          publishedAt: new Date(Date.now() - 1000).toISOString(),
+          expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+          platform: 'linux',
+          arch: process.arch === 'arm64' ? 'arm64' : 'x64',
+          updaterProtocol: 1,
+          apiVersion: 1,
+          storage: 'a'.repeat(64),
+          ...fields,
+        }),
+      )
+      return JSON.stringify({
+        format: 1,
+        keyId: releaseIdentity(publicKey),
+        payload: payload.toString('base64url'),
+        signature: sign(null, payload, pair.privateKey).toString('base64url'),
+      })
+    }
+    const folder = release()
+    await install(folder, out)
+    writeFileSync(
+      join(folder, '.manifest'),
+      signedBy({
+        version: HOST_VERSION,
+        sequence: 1,
+        archive: { url: 'https://u.example/old.tar.gz', sha256: 'b'.repeat(64), bytes: 9 },
+        files: 1,
+        unpackedBytes: 1,
+      }),
+      { mode: 0o600 },
+    )
+    writeFileSync(join(folder, '.release-key'), publicKey, { mode: 0o600 })
+    // The newer release's base: its commands and native program, no agent's.
+    const source = join(temporary(), 'source')
+    mkdirSync(join(source, 'dist'), { recursive: true })
+    writeFileSync(join(source, 'dist', 'althar-worker.js'), 'worker commands')
+    writeFileSync(join(source, 'althar-worker'), 'worker', { mode: 0o700 })
+    const archive = join(source, '..', 'base.tar.gz')
+    await c({ file: archive, cwd: source, gzip: true, portable: true, noMtime: true }, ['dist', 'althar-worker'])
+    const bytes = readFileSync(archive)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const [major, minor, patch] = HOST_VERSION.split('.').map(Number)
+    const version = `${major}.${minor}.${(patch ?? 0) + 1}`
+    const manifest = signedBy({
+      version,
+      sequence: 2,
+      product: 'worker',
+      base: {
+        url: 'https://u.example/base.tar.gz',
+        sha256,
+        bytes: bytes.length,
+        files: 2,
+        unpackedBytes: 'worker commands'.length + 'worker'.length,
+      },
+      archive: { url: 'https://u.example/whole.tar.gz', sha256: 'c'.repeat(64), bytes: 1000 },
+      files: 9,
+      unpackedBytes: 1000,
+    })
+    writeFileSync(join(data, 'althar-worker', 'update-feed'), 'https://u.example/manifest.json', { mode: 0o600 })
+    const asked: string[] = []
+    const fetcher = (async (input: string) => {
+      asked.push(input)
+      return input.endsWith('base.tar.gz') ? new Response(bytes) : new Response(manifest)
+    }) as unknown as typeof fetch
+    const readied: string[] = []
+    let ready = false
+    const back = withWorkerSystem({
+      prepare: async (unpacked) => {
+        readied.push(readFileSync(join(unpacked, 'dist', 'althar-worker.js'), 'utf8'))
+        if (!ready) throw new Error('npm couldn’t be reached')
+      },
+    })
+    try {
+      await update(out, fetcher)
+      expect(said.at(-1)).toMatchObject({ step: 'update', state: 'failed', code: 'NotReady', version })
+      // Not moved: it runs on as it was, with nothing of the new one left.
+      expect(readlinkSync(join(data, 'althar-worker-program', 'current'))).toBe(folder)
+      expect(readdirSync(join(data, 'althar-worker-program')).filter((name) => name.startsWith('.'))).toEqual([])
+      ready = true
+      await update(out, fetcher)
+      expect(said.at(-1)).toMatchObject({ step: 'update', state: 'done', version })
+      expect(readlinkSync(join(data, 'althar-worker-program', 'current'))).toBe(join(data, 'althar-worker-program', `bundle-${sha256}`))
+      // The new release's own commands readied it, and the whole archive was never asked for.
+      expect(readied).toEqual(['worker commands', 'worker commands'])
+      expect(asked).not.toContain('https://u.example/whole.tar.gz')
+    } finally {
+      back()
+    }
+  })
+})
+
+describe('whether it reaches its home', () => {
+  const enrolledAt = (addresses: ReadonlyArray<string>) => {
+    const folder = join(data, 'althar-worker')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'enrollment'), [homeId, workerId, 'home.althar.invalid', ...addresses, ''].join('\n'), { mode: 0o600 })
+  }
+
+  it('tries each address it was given and says what came back, with its own network', async () => {
+    enrolledAt(['192.168.1.24:6770', '100.88.12.7:6770'])
+    const stop = withWorkerSystem({
+      dial: async (host) => {
+        if (host === '192.168.1.24') throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })
+      },
+      network: () => ({ addresses: ['10.0.4.17'], tailscale: true }),
+    })
+    try {
+      expect(await workerMain(['reach'], out)).toBe(0)
+    } finally {
+      stop()
+    }
+    expect(said.at(-1)).toEqual({
+      protocol: 1,
+      step: 'reach',
+      state: 'done',
+      tried: [
+        { address: '192.168.1.24:6770', result: 'no-answer' },
+        { address: '100.88.12.7:6770', result: 'answered' },
+      ],
+      own: { addresses: ['10.0.4.17'], tailscale: true },
+    })
+  })
+
+  it('gives it the addresses its home has now first, and starts its service again on them where that changed them', async () => {
+    enrolledAt(['192.168.1.24:6770'])
+    const stop = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: ['10.0.4.17'], tailscale: true }) })
+    try {
+      expect(await workerMain(['reach', '--add', '100.88.12.7:6770', '192.168.1.24:6770', 'bad;one'], out)).toBe(0)
+    } finally {
+      stop()
+    }
+    const lines = readFileSync(join(data, 'althar-worker', 'enrollment'), 'utf8').split('\n')
+    expect(lines.slice(3, 5)).toEqual(['100.88.12.7:6770', '192.168.1.24:6770'])
+    expect(said.at(-1)).toMatchObject({ step: 'reach', refreshed: true, tried: [{ result: 'answered' }, { result: 'answered' }] })
+    expect(calls).toContainEqual(['restart', 'althar-worker.service'])
+    // The same again changes nothing, and starts nothing.
+    calls = []
+    const again = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: [], tailscale: false }) })
+    try {
+      expect(await workerMain(['reach', '--add', '100.88.12.7:6770'], out)).toBe(0)
+    } finally {
+      again()
+    }
+    expect(said.at(-1)).not.toHaveProperty('refreshed')
+    expect(calls).toEqual([])
+  })
+
+  it('tries, writes and restarts nothing where it is enrolled as another worker now, as with another home', async () => {
+    enrolledAt(['10.9.9.9:6770'])
+    const stop = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: [], tailscale: false }) })
+    try {
+      const other = `wrk_${'e'.repeat(32)}`
+      expect(await workerMain(['reach', '--worker', other, '--add', '192.168.1.24:6770'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({ step: 'reach', state: 'failed', code: 'OtherEnrollment' })
+      expect(
+        readFileSync(join(data, 'althar-worker', 'enrollment'), 'utf8')
+          .split('\n')
+          .slice(3, 4),
+      ).toEqual(['10.9.9.9:6770'])
+      expect(calls).toEqual([])
+      // Asked about the worker it is, it goes on.
+      expect(await workerMain(['reach', '--worker', workerId], out)).toBe(0)
+      expect(await workerMain(['reach', '--worker', 'not-a-worker'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({ code: 'InvalidRequest' })
+    } finally {
+      stop()
+    }
+  })
+
+  it('says it isn’t enrolled where it has no home to reach', async () => {
+    expect(await workerMain(['reach'], out)).toBe(1)
+    expect(said.at(-1)).toMatchObject({ step: 'reach', state: 'failed', code: 'NotEnrolled' })
+  })
+
+  it('says a code’s failure as a plain line too, for the terminal it runs in', async () => {
+    const plain: string[] = []
+    expect(await workerMain(['join', '--code', 'nonsense'], out, (text) => plain.push(text))).toBe(1)
+    expect(plain).toEqual(['\nThat isn’t a worker code. Copy it again from Settings › Computers.\n'])
+    expect(await workerMain(['reach'], out, (text) => plain.push(text))).toBe(1)
+    expect(plain).toHaveLength(1)
   })
 })

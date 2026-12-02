@@ -31,7 +31,20 @@ if (only === undefined || only === 'drawings') {
 
   /* The app icons are the desktop app's: copied, never redrawn, so the pack can't differ from the Dock. */
   const icons = resolve(repo, 'apps/desktop/resources')
-  for (const name of ['cobalt', 'cobalt-dark', 'paper', 'ink', 'solid', 'solid-dark']) {
+  for (const name of [
+    'cobalt',
+    'cobalt-dark',
+    'paper',
+    'ink',
+    'solid',
+    'solid-dark',
+    'first-snow',
+    'silent-night',
+    'jumper',
+    'fireside',
+    'gingerbread',
+    'cocoa',
+  ]) {
     const svg = await readFile(resolve(icons, `icons/${name}.svg`), 'utf8')
     await write(`app-icon/${name}.svg`, svg)
     await write(`app-icon/${name}-1024.png`, await png(svg, 1024))

@@ -1,5 +1,6 @@
 import type { IssueChangeState as State } from '@althar/contracts'
-import { IssueChanges, IssueChangesState } from '@althar/ui'
+import { IssueChanges } from '@althar/ui/coordinator'
+import { IssueChangesState } from '@althar/ui/foundations'
 
 import { productBrand } from './products'
 import type { IssueChangesContent } from './thread'

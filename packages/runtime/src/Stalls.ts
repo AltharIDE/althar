@@ -2,6 +2,7 @@ import type { ProjectId } from '@althar/domain'
 import { Cause, Clock, Duration, Effect, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { Agents, RuntimeConfig } from './Config'
 import { envelope } from './envelope'
 import { Instance } from './Instance'
@@ -186,34 +187,36 @@ export const watchStalls = <R>(onGiveUp: (giveUp: GiveUp) => Effect.Effect<boole
         }
       }).pipe(Effect.catchCause((cause) => Effect.logWarning(`Could not act on a stalled turn (${action._tag})`, Cause.pretty(cause))))
 
+    const background = yield* Background
     const events = yield* live.subscribe
-    yield* Effect.forkScoped(
+    yield* background.run('Stalls.observe', (loop) =>
       Stream.runForEach(events, (event) =>
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis
-          for (const action of watch.observe(event, now)) yield* Effect.forkScoped(act(action))
-        }),
+        loop.round(
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis
+            for (const action of watch.observe(event, now)) yield* background.fork('Stalls.act', act(action))
+          }),
+        ),
       ),
     )
-    yield* Effect.forkScoped(
-      Effect.forever(
-        Effect.gen(function* () {
-          yield* Effect.sleep(every)
-          // Each turn's agent process, and what they've all used, from one listing.
-          const pids = new Map<string, number>()
-          for (const threadId of watch.turning()) {
-            const running = yield* sessions.running(threadId)
-            if (Option.isSome(running) && running.value.pid !== null) pids.set(threadId, running.value.pid)
-          }
-          const used = yield* cpuOf([...pids.values()])
-          const now = yield* Clock.currentTimeMillis
-          const cpu = (threadId: string) => {
-            const pid = pids.get(threadId)
-            return pid === undefined ? null : (used.get(pid) ?? null)
-          }
-          for (const action of watch.look(now, cpu)) yield* Effect.forkScoped(act(action))
-        }),
-      ),
+    yield* background.every(
+      'Stalls.look',
+      every,
+      Effect.gen(function* () {
+        // Each turn's agent process, and what they've all used, from one listing.
+        const pids = new Map<string, number>()
+        for (const threadId of watch.turning()) {
+          const running = yield* sessions.running(threadId)
+          if (Option.isSome(running) && running.value.pid !== null) pids.set(threadId, running.value.pid)
+        }
+        const used = yield* cpuOf([...pids.values()])
+        const now = yield* Clock.currentTimeMillis
+        const cpu = (threadId: string) => {
+          const pid = pids.get(threadId)
+          return pid === undefined ? null : (used.get(pid) ?? null)
+        }
+        for (const action of watch.look(now, cpu)) yield* background.fork('Stalls.act', act(action))
+      }),
     )
     return {
       /** Work on the thread starts afresh, as a step does: its budget is whole again. */

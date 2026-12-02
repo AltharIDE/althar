@@ -148,6 +148,8 @@ export const ThreadItemKind = Schema.Literals([
   'canvas',
   /** The merge line for a branch, in the thread of whoever asked for the merges: one card listing each pull request with where it stands. Althar posts it and keeps it current. */
   'merge_line',
+  /** An artifact in the thread that started it (ADR-104): a picture of it, drawing, then its latest; a later version arriving as one of its own. Althar posts it. */
+  'artifact',
 ])
 export type ThreadItemKind = typeof ThreadItemKind.Type
 
@@ -279,12 +281,13 @@ export const ExternalKind = Schema.Literals(['issue', 'change', 'review'])
 export type ExternalKind = typeof ExternalKind.Type
 
 /**
- * Where an issue the coordinator drafted stands: waiting on the person, being
- * filed, filed, not filed for a reason the tracker gave, perhaps filed (its
- * answer was lost, so the tracker is looked at before filing it again), or
- * discarded.
+ * Where an issue the coordinator drafted stands: waiting on the person,
+ * filed by them and waiting its turn on its tracker's account or for the
+ * tracker's limit to reset (nothing of it sent yet), being filed, filed, not
+ * filed for a reason the tracker gave, perhaps filed (its answer was lost,
+ * so the tracker is looked at before filing it again), or discarded.
  */
-export const IssueDraftState = Schema.Literals(['pending', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
+export const IssueDraftState = Schema.Literals(['pending', 'waiting', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
 export type IssueDraftState = typeof IssueDraftState.Type
 
 /**

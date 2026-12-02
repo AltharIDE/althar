@@ -1,5 +1,7 @@
 import type { ProjectRepository, Runnable, WorksIn } from '@althar/contracts'
-import { Button, Code, Icon, RepositorySetups, RunnableList, SettingGroup, SettingList, SettingRow } from '@althar/ui'
+import { Icon } from '@althar/ui/foundations'
+import { Button, Code } from '@althar/ui/primitives'
+import { RepositorySetups, RunnableList, SettingGroup, SettingList, SettingRow } from '@althar/ui/setup'
 
 import { shortFolder } from '../../shared/folders'
 import { listedOf, RunDialogs, useRunDialogs } from '../runs/Runs'

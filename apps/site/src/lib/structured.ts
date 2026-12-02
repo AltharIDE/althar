@@ -1,4 +1,5 @@
-import { RELEASES, releaseUrl } from '../content/changelog'
+import { CURRENT, isOut, RELEASES, releaseUrl } from '../content/changelog'
+import type { DocPath } from '../content/docs'
 import { LINKS } from '../content/facts'
 import { PAGE_META, type PagePath } from '../content/pages'
 import { SHIFTS } from '../content/shifts'
@@ -126,7 +127,7 @@ function changelog(origin: string): object[] {
       name: page.name,
       description: page.description,
       image: urlOf(origin, page.image),
-      dateModified: RELEASES[0]?.date,
+      dateModified: CURRENT.date,
       about: { '@id': ids(origin).app },
       isPartOf: { '@id': ids(origin).site },
       mainEntity: {
@@ -142,8 +143,8 @@ function changelog(origin: string): object[] {
             url: `${url}#v${release.version}`,
             name: `${release.version}: ${release.title}`,
             version: release.version,
-            datePublished: release.date,
-            sameAs: releaseUrl(release.version),
+            // A release not out yet has no day it went out, and no GitHub release to point at.
+            ...(isOut(release) ? { datePublished: release.date, sameAs: releaseUrl(release.version) } : {}),
           },
         })),
       },
@@ -177,7 +178,7 @@ function thesis(origin: string): object[] {
 
 /** A plain page: its name, description and preview, and its place in the site. */
 const webPage =
-  (path: '/wallpaper' | '/office-hours' | '/privacy') =>
+  (path: '/wallpaper' | '/office-hours' | '/privacy' | DocPath) =>
   (origin: string): object[] => {
     const page = PAGE_META[path]
     const url = urlOf(origin, page.path)
@@ -204,6 +205,11 @@ const BY_PATH: Partial<Record<PagePath, (origin: string) => object[]>> = {
   '/wallpaper': webPage('/wallpaper'),
   '/office-hours': webPage('/office-hours'),
   '/privacy': webPage('/privacy'),
+  '/docs': webPage('/docs'),
+  '/docs/agents': webPage('/docs/agents'),
+  '/docs/projects': webPage('/docs/projects'),
+  '/docs/coordinator': webPage('/docs/coordinator'),
+  '/docs/tasks': webPage('/docs/tasks'),
 }
 
 /** A page's schema.org data, with absolute addresses from `origin`. None for a page kept out of search. */

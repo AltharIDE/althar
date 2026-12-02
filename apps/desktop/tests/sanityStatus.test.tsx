@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { HomeTask } from '@althar/contracts'
-import { TaskStatus } from '@althar/ui'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import { lanesOf, yoursByProject } from '../src/renderer/features/board/lanes'
 import { needsOf as barNeedsOf } from '../src/renderer/features/board/needs'

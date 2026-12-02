@@ -393,22 +393,28 @@ describe('the process transport', () => {
     }),
   )
 
-  it.live('hands on what the process writes to stderr as it comes, with its pid, for the app’s log', () =>
+  it.live('hands on what the process writes to stderr as it comes, with its pid, for the app’s log, and says when it ends', () =>
     Effect.gen(function* () {
-      const heard: Array<readonly [string, number]> = []
+      const heard: Array<readonly [string, number, boolean]> = []
       const scope = yield* Scope.make()
       const owned = yield* Scope.provide(scope)(
-        spawnOwned(onNode("process.stderr.write('one\\n'); process.stderr.write('two\\n')"), here, {
-          stderr: (chunk, pid) => heard.push([chunk, pid]),
+        spawnOwned(onNode("process.stderr.write('one\\n'); process.stderr.write('two')"), here, {
+          stderr: (chunk, pid, ended) => heard.push([chunk, pid, ended === true]),
         }),
       )
       yield* Deferred.await(owned.exited)
       yield* Effect.sleep('50 millis')
       yield* Scope.close(scope, Exit.void)
-      assert.strictEqual(heard.map(([chunk]) => chunk).join(''), 'one\ntwo\n')
+      assert.strictEqual(heard.map(([chunk]) => chunk).join(''), 'one\ntwo')
       assert.isTrue(heard.every(([, pid]) => pid === owned.pid))
+      // Once, last, with nothing: its last words, with no newline after them, can go.
+      assert.deepStrictEqual(
+        heard.filter(([, , ended]) => ended),
+        [['', owned.pid, true]],
+      )
+      assert.isTrue(heard.at(-1)?.[2])
       // It is still kept for an error, too.
-      assert.strictEqual(owned.stderrTail(), 'one\ntwo\n')
+      assert.strictEqual(owned.stderrTail(), 'one\ntwo')
     }),
   )
 
