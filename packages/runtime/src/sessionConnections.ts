@@ -57,6 +57,7 @@ import {
   offSwitchedOff,
   onlyReads,
   optionValue,
+  ownFoldersOf,
   settleEffort,
   skillsSaid,
   toolRoleOf,
@@ -596,7 +597,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                   role: 'task',
                   context: {
                     worktree: thread.cwd,
-                    worktrees: thread.repositories.map((repository) => repository.worktree),
+                    worktrees: ownFoldersOf(thread),
                     // Local, the person's own checkouts: what isn't committed there is theirs too (ADR-091).
                     shared: thread.repositories.filter((repository) => repository.local === 1).map((repository) => repository.worktree),
                     defaultBranch: thread.defaultBranch,

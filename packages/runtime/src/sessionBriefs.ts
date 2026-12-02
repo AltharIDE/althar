@@ -1,6 +1,5 @@
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 
-import { CANVASES_FOLDER } from '@althar/contracts'
 import type { ProjectId, WorksIn } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -39,6 +38,7 @@ import {
   type Why,
   alongside,
   askedFor,
+  canvasesFolderOf,
   localBrief,
 } from './sessionState'
 import { transcript } from './threads'
@@ -55,19 +55,6 @@ interface SessionBriefsDependencies {
   readonly instance: InstanceInfo
   readonly policies: Policies['Service']
   readonly threads: Map<string, Running>
-}
-
-/**
- * Where a task's agent writes its canvases' files, as canvas_publish and canvas_look read them (sentFiles.ts,
- * agentFolderOf): in its one repository's copy, whatever folder in it the project is about; with several, in the folder
- * that holds them, never in one of them.
- */
-export const canvasesFolderOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'>) => {
-  const [first] = thread.repositories
-  return join(
-    first === undefined ? thread.cwd : thread.repositories.length === 1 ? first.worktree : dirname(first.worktree),
-    CANVASES_FOLDER,
-  )
 }
 
 export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
