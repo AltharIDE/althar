@@ -23,23 +23,26 @@ export const suggestedCoordinator = (projectId: string) =>
     const [anywhere] = yield* sql<{ agentId: string; model: string | null; effort: string | null }>`
       SELECT agent_id, model, effort FROM provider_sessions ORDER BY started_at DESC, rowid DESC LIMIT 1`
     const last = here ?? anywhere
-    // Never one the person turned off. Where the last is off, or can't run here (not installed, signed out, no account), the
-    // first of the rest that can, in the agents' order; with none, the first not off, which says it isn't available.
+    // Never one the person turned off. Where the last is off, the first of the rest that can run here (installed, where that
+    // is known, and not signed out), in the agents' order; with none, the first not off, which says it isn't available. One
+    // the person left on is kept as it was, available or not, as the judge then asks the person rather than another model.
     const off = yield* agentsOff
-    // Where installs are known here: one not on this computer can't run.
     const installs = yield* Effect.serviceOption(Installs)
     const on = agents.list.filter((candidate) => !off.includes(candidate.definition.id))
     const runs = (candidate: (typeof on)[number]) =>
       Option.isNone(installs) || isInstalled(installs.value, candidate.definition)
         ? Effect.map(signIns.of(candidate.definition.id), (status) => status !== 'signed_out')
         : Effect.succeed(false)
-    const lastOne = on.find((candidate) => candidate.definition.id === last?.agentId)
-    let entry = lastOne !== undefined && (yield* runs(lastOne)) ? lastOne : undefined
-    for (const candidate of on) {
-      if (entry !== undefined) break
-      if (yield* runs(candidate)) entry = candidate
-    }
-    entry ??= lastOne ?? on[0]
+    const lastOff = last !== undefined && off.includes(last.agentId)
+    let entry = on.find((candidate) => candidate.definition.id === last?.agentId)
+    if (lastOff)
+      for (const candidate of on) {
+        if (yield* runs(candidate)) {
+          entry = candidate
+          break
+        }
+      }
+    entry ??= on[0]
     if (entry === undefined) return null
     const agentId = entry.definition.id
     const status = yield* signIns.of(agentId)
