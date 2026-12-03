@@ -935,6 +935,11 @@ describe('an agent the person turned off as a whole', () => {
       const choice = yield* suggestedCoordinator(project.projectId)
       assert.strictEqual(choice?.agentId, 'codex')
       assert.isTrue(choice?.available)
+      // None of the rest can run: the one named is said to be unavailable, so the judge asks the person at once.
+      yield* models.setAgentOff({ agentId: 'codex', off: true })
+      const none = yield* suggestedCoordinator(project.projectId)
+      assert.strictEqual(none?.agentId, 'claude-code')
+      assert.isFalse(none?.available)
     }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }, [], false, { signedOut: ['claude-code'] }))),
   )
 

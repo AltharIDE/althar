@@ -452,6 +452,11 @@ export interface Running {
    * there, handed the work so far, as a handover's would, since an agent's session can't follow its folder.
    */
   moved: boolean
+  /**
+   * Its agent turned off with work waiting, where to hand it on was looked for once (`leaveOff`): found nowhere, or its
+   * handover failed, what waits stays queued rather than go to the agent. Cleared once the agent is on again.
+   */
+  offTried?: boolean
   /** The model and effort its lead starts on where it moved, as the person picked them for where it went. */
   movedLead?: { readonly model?: string; readonly effort?: string }
   /**

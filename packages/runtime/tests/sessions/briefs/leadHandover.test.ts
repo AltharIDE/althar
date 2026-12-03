@@ -352,6 +352,35 @@ describe('a live lead whose agent the person turns off', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('keeps what the person says queued where nothing else can take it, and says so once, never sending it to that agent', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const task = yield* started(projectId, 'Do it. [lead:finish]')
+      yield* finished(task.threadId)
+      // Every other agent off first: nothing can take Codex's work.
+      for (const agentId of ['claude-code', 'opencode']) yield* (yield* Models).setAgentOff({ agentId, off: true })
+      yield* turnAgentOff('codex', true)
+      yield* say(task.threadId, 'Carry on.')
+      yield* until(titles(task.threadId), (said) =>
+        said.some((title) => title?.startsWith('Fake codex is turned off, and no other agent has room') === true),
+      )
+      yield* say(task.threadId, 'And this.')
+      yield* Effect.sleep(Duration.millis(300))
+      // Neither went to Codex: both wait, and the thread said it once.
+      assert.lengthOf(yield* prompts(task.threadId), 1)
+      const queued = yield* sql<{ state: string }>`SELECT state FROM user_inputs WHERE thread_id = ${task.threadId} ORDER BY sequence`
+      assert.deepStrictEqual(
+        queued.slice(-2).map((row) => row.state),
+        ['queued', 'queued'],
+      )
+      assert.lengthOf(
+        (yield* titles(task.threadId)).filter((title) => title?.startsWith('Fake codex is turned off') === true),
+        1,
+      )
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('starts a lost session afresh where its work goes now, not on the agent turned off', () =>
     Effect.gen(function* () {
       const projectId = yield* opened

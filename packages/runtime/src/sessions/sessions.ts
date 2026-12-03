@@ -1553,6 +1553,7 @@ export class Sessions extends Context.Service<
         settleLead,
         setups,
         shownWhereRead,
+        leaveOff: (running) => leaveOne(running, true),
         takeOver,
         get taskBrief(): SessionTurnsDependencies['taskBrief'] {
           return taskBrief
@@ -2699,32 +2700,38 @@ export class Sessions extends Context.Service<
       const leaveAgent = (agentId: string) =>
         Effect.forEach(
           [...threads.values()].filter((running) => running.entry.definition.id === agentId && !running.stopping),
-          (running) =>
-            Effect.gen(function* () {
-              const sql = yield* SqlClient.SqlClient
-              const [now] = yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${running.sessionId}`
-              const { input, said } = yield* routed(
-                { threadId: running.thread.threadId, agentId, ...(now?.model == null ? {} : { model: now.model }) },
-                true,
-              )
-              if (input.agentId === agentId) return
-              const next = { agentId: input.agentId, ...(input.model === undefined ? {} : { model: input.model }) }
-              const queued = yield* setLeadChoice(running, next, {
-                choice: { agentId: input.agentId, model: input.model ?? null, effort: null },
-              })
-              if (!queued || said === undefined) return
-              yield* addItem(
-                { projectId: running.thread.projectId, threadId: running.thread.threadId, sessionId: running.sessionId },
-                'notice',
-                {
-                  source: 'runtime',
-                  severity: 'info',
-                  title: said,
-                  handover: true,
-                },
-              )
-            }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not move a session off an agent turned off', cause))),
+          (running) => leaveOne(running, false),
           { discard: true },
+        )
+
+      /**
+       * One live session on an agent turned off: its thread handed on from its next turn to where its work goes now, saying so;
+       * whether it was. Where nothing can take it and `saying`, as a turn waits on it, the thread says that once instead.
+       */
+      const leaveOne = (running: Running, saying: boolean) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const agentId = running.entry.definition.id
+          const at = { projectId: running.thread.projectId, threadId: running.thread.threadId, sessionId: running.sessionId }
+          const [now] = yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${running.sessionId}`
+          const { input, said, refused } = yield* routed(
+            { threadId: running.thread.threadId, agentId, ...(now?.model == null ? {} : { model: now.model }) },
+            true,
+          )
+          if (input.agentId === agentId) {
+            if (saying && refused !== undefined)
+              yield* addItem(at, 'notice', { source: 'runtime', severity: 'warning', title: refused, handover: true })
+            return false
+          }
+          const next = { agentId: input.agentId, ...(input.model === undefined ? {} : { model: input.model }) }
+          const queued = yield* setLeadChoice(running, next, {
+            choice: { agentId: input.agentId, model: input.model ?? null, effort: null },
+          })
+          if (queued && said !== undefined)
+            yield* addItem(at, 'notice', { source: 'runtime', severity: 'info', title: said, handover: true })
+          return queued
+        }).pipe(
+          Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not move a session off an agent turned off', cause), false)),
         )
 
       /**

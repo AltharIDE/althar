@@ -465,6 +465,14 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
             said,
           )
         }
+        // Off, with nothing free to take it: never a hold for its reset nor a question about its usage. The step goes on as
+        // a start on it would, which doesn't start and says plainly that the agent is off and nothing else has room.
+        if (off) {
+          yield* holdForLimit(on, agentId, accountId, out)
+          const handing = yield* envelope('thread.send', { threadId: on.run.threadId, usageLimit: on.attemptId })
+          const info: StuckInfo = { step: on.step, why: 'usage_limit', detail: null, agentId, round: on.iteration, open: 0 }
+          return yield* dependencies.carryOn(on.run, on.attemptId, info, { kind: 'retry', agentId }, handing, currentModel)
+        }
       }
       yield* waitOrAsk(on, agentId, accountId, out)
     })

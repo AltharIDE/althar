@@ -12,6 +12,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
 import { Agents } from '../../../src/store/instance/config'
+import { turnAgentOff } from '../../../src/sessions/turningOff'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { NotFound } from '../../../src/kit/errors/errors'
 import { type Failure, failureOf, Failures } from '../../../src/store/instance/failures'
@@ -686,6 +687,30 @@ describe('an agent out of usage', () => {
       const [answer] = yield* until(replies(threadId), (all) => all.length > 0)
       assert.strictEqual(answer?.agentId, 'claude-code')
     }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })), onTestClock)
+  })
+})
+
+describe('a message waiting for the reset of an agent turned off', () => {
+  it.live('goes on at once to the next agent, without waiting for that reset', () => {
+    const back = Date.now() + HOUR
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const coordinator = yield* Coordinator
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      yield* waits(project.projectId)
+      const threadId = yield* coordinator.thread(project.projectId)
+      yield* coordinator.say({
+        envelope: yield* Runtime.envelope('thread.send', {}),
+        threadId,
+        body: 'Is the checkout slow?',
+        disposition: 'after_current',
+      })
+      yield* until(said(threadId), (lines) => lines.some((line) => line.includes('Your message waits until')))
+      // Turned off as Settings' switch does: the live session held for its reset hands the thread on, and what waited goes.
+      yield* turnAgentOff('claude-code', true)
+      const answered = yield* until(replies(threadId), (all) => all.length > 0)
+      assert.notStrictEqual(answered[0]?.agentId, 'claude-code')
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })))
   })
 })
 
