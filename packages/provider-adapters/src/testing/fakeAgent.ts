@@ -580,8 +580,9 @@ const leaveRunning = async (
     // Begun again for each: the folder is shared, and a session's name comes again in the next run.
     writeFileSync(seen, '')
     const note = (what: Record<string, unknown>) => appendFileSync(seen, `${JSON.stringify({ at: Date.now(), ...what })}\n`)
-    const listen = `const s = require('net').createServer(); s.on('error', (e) => require('fs').appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ at: Date.now(), server: 'error', message: String(e) }) + '\\n')); s.listen(0, '127.0.0.1', () => require('fs').appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ at: Date.now(), server: 'listening', pid: process.pid, port: s.address().port }) + '\\n'))`
-    server = spawn(process.execPath, ['-e', listen], { stdio: ['ignore', out, out] })
+    // The file is the server's argument, never written into its code.
+    const listen = `const seen = process.argv[1]; const s = require('net').createServer(); s.on('error', (e) => require('fs').appendFileSync(seen, JSON.stringify({ at: Date.now(), server: 'error', message: String(e) }) + '\\n')); s.listen(0, '127.0.0.1', () => require('fs').appendFileSync(seen, JSON.stringify({ at: Date.now(), server: 'listening', pid: process.pid, port: s.address().port }) + '\\n'))`
+    server = spawn(process.execPath, ['-e', listen, seen], { stdio: ['ignore', out, out] })
     closeSync(out)
     note({ agent: 'spawned', pid: server.pid ?? null, agentPid: process.pid })
     server.on('error', (error) => note({ agent: 'spawn failed', message: String(error) }))

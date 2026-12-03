@@ -5,13 +5,14 @@ import type { Duplex } from 'node:stream'
 
 import {
   API_VERSION,
-  ApiError,
+  type ApiError,
   ClientChallenge,
   ClientDeviceId,
   type ClientIdentity,
   ClientSignature,
   HomeId,
   PairingRegistration,
+  codedError,
 } from '@althar/contracts'
 import { httpsOrigin, tlsPublicKeyPin, untilPortCloses, webSocketServer, webSocketPort, webSocketHeartbeat } from '@althar/transport-node'
 import { Clock, Effect, Layer, Schema, type Scope } from 'effect'
@@ -28,7 +29,7 @@ const MAX_CONNECTIONS = 32
 export const MAX_BODY = 16 * 1024
 const ChallengeRequest = Schema.Struct({ homeId: HomeId, deviceId: ClientDeviceId })
 const Proof = Schema.Struct({ challenge: ClientChallenge, signature: ClientSignature })
-export const rejected = () => new ApiError({ reason: 'ConnectionRefused', message: 'The home refused this connection request.' })
+export const rejected = () => codedError({ _tag: 'ConnectionRefused', why: 'refused' })
 export type Services = Layer.Services<ReturnType<typeof connection>> | DevicePairings
 
 export interface NetworkApiOptions {

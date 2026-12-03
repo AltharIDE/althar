@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, type posix, relative, resolve, sep } from 'node:path'
 
-import { type ApiHandlers, ApiError } from '@althar/contracts'
+import { type ApiHandlers, codedError } from '@althar/contracts'
 import { Effect, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -168,7 +168,7 @@ export const launchesHandlers = ({ actorId, api, holdingFolder }: ApiKit) =>
       ListTerminals: ({ projectId }) => api(terminals.ofProject(projectId)),
       ListLaunches: ({ projectId }) => api(launches.ofProject(projectId)),
       AttachTerminal: ({ id }) =>
-        Stream.mapError(terminals.attach(id), (error) => new ApiError({ reason: 'NotFound', message: `No terminal ${error.id}.` })),
+        Stream.mapError(terminals.attach(id), (error) => codedError({ _tag: 'NotFound', what: 'terminal', name: error.id })),
       // Each key as it is pressed: straight to the shell, not through the call log a command keeps.
       WriteTerminal: ({ id, data }) => api(terminals.write(id, data)),
       ResizeTerminal: ({ id, cols, rows }) => api(terminals.resize(id, cols, rows)),

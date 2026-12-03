@@ -475,6 +475,8 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           ref: kind === 'branch' || kind === 'pull_request' ? { kind, which: ref?.which ?? '' } : null,
           command: content.command ?? '',
           url: content.url || null,
+          // A run on a worker: where it answers there, as the person reads it.
+          ...(content.shown ? { shown: content.shown } : {}),
           startedAt: content.startedAt ?? '',
           ended:
             ended === undefined || ended === null

@@ -7,7 +7,7 @@ import type { ProjectId } from '@althar/domain'
 import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { Ledger } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Fiber, Layer, Stream } from 'effect'
+import { Duration, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Instance } from '../../../src/store/instance/instance'
@@ -21,7 +21,7 @@ import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { waitFor } from '../../../src/workspace/tasks/waits'
 import * as Runtime from '../../../src/runtime'
-import { repository, runtime, until } from '../../support/support'
+import { late, repository, roundsOf, runtime, settle, until } from '../../support/support'
 
 /*
  * What reaches the person outside the window: a nudge as something comes to
@@ -37,6 +37,51 @@ const heard = Effect.gen(function* () {
   const events: Array<NudgeEvent> = []
   const fiber = yield* Effect.forkChild(Stream.runForEach(nudges.events, (event) => Effect.sync(() => void events.push(event))))
   return { events, stop: Fiber.interrupt(fiber) }
+})
+
+describe('nudges, settled for', () => {
+  it.live('count what the record says by the time the runtime settles after it grew, however late their round begins', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const instance = yield* Instance
+      const nudges = yield* Nudges
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const draft = (title: string) =>
+        Effect.flatMap(Runtime.envelope('task.create', {}), (envelope) =>
+          projects.createTask({ envelope, projectId: project.projectId, title, draft: true }),
+        )
+      const sealing = yield* draft('Seal secrets')
+      const ssh = yield* draft('SSH setup')
+      yield* waitFor({ taskId: ssh.taskId, on: [sealing.taskId], actorId: instance.coordinatorId })
+      yield* (yield* Plans).propose({
+        projectId: project.projectId as ProjectId,
+        taskId: ssh.taskId,
+        steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }],
+        reason: null,
+        actorId: instance.coordinatorId,
+        end: null,
+        startsIn: Duration.hours(1),
+      })
+      // The task it waits for is abandoned, past the record: nothing is read until it grows.
+      const sql = yield* SqlClient.SqlClient
+      const [gone] = yield* sql<{ revision: number }>`
+        UPDATE tasks SET state = 'abandoned', revision = revision + 1 WHERE id = ${sealing.taskId} RETURNING revision`
+      yield* settle()
+      const before = yield* roundsOf('Nudges.read')
+      yield* late()
+      // The record grows once with it: the plan is the person's.
+      yield* (yield* Ledger).notify({
+        projectId: project.projectId as ProjectId,
+        aggregateType: 'task',
+        aggregateId: sealing.taskId,
+        aggregateRevision: gone!.revision,
+      })
+      yield* settle()
+      assert.strictEqual((yield* roundsOf('Nudges.read')) - before, 1)
+      // Where things stand, as one that starts listening now is told first.
+      assert.deepStrictEqual(Option.getOrUndefined(yield* Stream.runHead(nudges.events)), { _tag: 'Waiting', count: 1 })
+    }).pipe(Effect.scoped, Effect.provide(withNudges())),
+  )
 })
 
 /**

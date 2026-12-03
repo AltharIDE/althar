@@ -14,7 +14,14 @@ const KW = new Set(
     ' ',
   ),
 )
-const RE = /(\/\/.*$)|('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)|(\s+)|([^\sA-Za-z_$\d'"`]+)/g
+/*
+ * A comment runs to the line's end, whatever ends the line, and a quote not
+ * closed on its line is a string to its end, as an editor colours one. Each
+ * once had to close, and on a line where it never did was looked for again
+ * from each quote or slash, and the quote itself left out of the line.
+ */
+const RE =
+  /(\/\/[\s\S]*)|('(?:[^'\\]|\\.)*'?|"(?:[^"\\]|\\.)*"?|`[^`]*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)|(\s+)|([^\sA-Za-z_$\d'"`]+)/g
 
 type Kind = 'keyword' | 'string' | 'number' | 'fn' | 'key' | 'comment' | 'punct' | null
 

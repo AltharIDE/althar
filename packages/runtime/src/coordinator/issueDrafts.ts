@@ -28,6 +28,7 @@ import { IssuePacing, makeIssuePace } from '../connections/issues/pace'
 import { anything, readFields, type Wanted } from '../connections/issues/fields'
 import { projectRepository } from '../connections/issues/issues'
 import { projectTracker } from '../connections/issues/projectTracker'
+import { newIssueDraft, moveIssueDraftFrom } from '../store/records/issueDraftStates'
 import { change, fact, timestamp } from '../store/records/records'
 import { Sessions } from '../sessions/sessions'
 import { addItem, updateItem } from '../store/threads/threads'
@@ -380,13 +381,15 @@ export class IssueDrafts extends Context.Service<
 
       /**
        * Changes a draft if it stands as `when` needs, checked and changed in
-       * one transaction with its card, so two presses can't both file it.
-       * The draft as it now is, or undefined where it didn't stand so.
+       * one transaction with its card, so two presses can't both file it: its
+       * state, where `set` moves it, from where it was read
+       * (`moveIssueDraftFrom`). The draft as it now is, or undefined where it
+       * didn't stand so.
        */
       const transition = (
         draftId: string,
         when: (row: Row) => boolean,
-        set: (row: Row, at: string) => Readonly<Record<string, unknown>>,
+        set: (row: Row, at: string) => Readonly<Record<string, unknown>> & { readonly state?: IssueDraftState },
         type: string | ((row: Row) => string),
         actorId: ActorId,
         payload?: (row: Row) => unknown,
@@ -398,14 +401,25 @@ export class IssueDrafts extends Context.Service<
               const row = yield* load(draftId)
               if (!when(row)) return { changed: false as const, row }
               const at = yield* timestamp
-              const revision = yield* change('issue_drafts', draftId, { ...set(row, at), updatedAt: at })
+              const { state, ...rest } = set(row, at)
+              const named = typeof type === 'string' ? type : type(row)
+              const revision =
+                state === undefined
+                  ? yield* change('issue_drafts', draftId, { ...rest, updatedAt: at })
+                  : yield* moveIssueDraftFrom(draftId, {
+                      from: row.state,
+                      to: state,
+                      set: { ...rest, updatedAt: at },
+                      by: `IssueDrafts.${named}`,
+                    })
+              if (revision === undefined) return { changed: false as const, row }
               const after = yield* load(draftId)
               yield* fact({
                 projectId: row.projectId,
                 aggregateType: 'issue_draft',
                 aggregateId: draftId,
                 revision,
-                type: typeof type === 'string' ? type : type(row),
+                type: named,
                 ...(payload === undefined ? {} : { payload: payload(after) }),
                 actorId,
               })
@@ -671,26 +685,28 @@ export class IssueDrafts extends Context.Service<
               yield* sql.withTransaction(
                 Effect.gen(function* () {
                   const at = yield* timestamp
-                  yield* sql`INSERT INTO issue_drafts ${sql.insert({
-                    id: draftId,
-                    projectId: input.projectId,
-                    threadId: input.threadId,
-                    connectionId: where.connectionId,
-                    product: where.product,
-                    trackerName: where.label,
-                    container: where.container.id,
-                    containerName: where.container.name,
-                    title,
-                    body: input.body.trim(),
-                    labels: JSON.stringify(labels),
-                    priority,
-                    fields: JSON.stringify(read.change),
-                    direct: input.direct === true ? 1 : 0,
-                    state: 'pending',
-                    draftedByActorId: input.actorId,
-                    createdAt: at,
-                    updatedAt: at,
-                  })}`
+                  yield* newIssueDraft(
+                    {
+                      id: draftId,
+                      projectId: input.projectId,
+                      threadId: input.threadId,
+                      connectionId: where.connectionId,
+                      product: where.product,
+                      trackerName: where.label,
+                      container: where.container.id,
+                      containerName: where.container.name,
+                      title,
+                      body: input.body.trim(),
+                      labels: JSON.stringify(labels),
+                      priority,
+                      fields: JSON.stringify(read.change),
+                      direct: input.direct === true ? 1 : 0,
+                      draftedByActorId: input.actorId,
+                      createdAt: at,
+                      updatedAt: at,
+                    },
+                    'IssueDrafts.draft',
+                  )
                   yield* fact({
                     projectId: input.projectId,
                     aggregateType: 'issue_draft',

@@ -9,7 +9,7 @@ import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBr
 
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../../main/preferences/appPreferences'
 import type { Viewport } from '../../main/browser/devices'
-import type { PageKey, PageMove, PagePin, PageState, Pointed } from '../../main/browser/page'
+import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../../overlay/ground'
 import type { DesktopChrome } from '../../main/windows/desktop'
@@ -396,8 +396,11 @@ export interface CanvasesHost {
  * conversation it is beside, in that owner's own session.
  */
 export interface PagesHost {
-  /** Opens an address beside the owner's conversation (typed, a link, a run's); how the page then stands, or null for an owner that can't have one. */
-  readonly open: (owner: string, address: string) => Promise<PageState | null>
+  /**
+   * Opens an address beside the owner's conversation (typed, a link, a run's); how the page then stands, or null for an
+   * owner that can't have one. A run on a worker comes with what the window knows of it, which main keeps beside the page.
+   */
+  readonly open: (owner: string, address: string, run?: Omit<PageRun, 'projectId'>) => Promise<PageState | null>
   /** How each page open stands, for a window that opened after them. */
   readonly states: () => Promise<ReadonlyArray<PageState>>
   /**

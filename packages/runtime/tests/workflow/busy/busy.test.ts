@@ -24,7 +24,8 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, repository, runtime, settle, until, withWork } from '../../support/support'
+import { Live } from '../../../src/store/instance/live'
+import { callTool, late, repository, roundsOf, runtime, settle, until, withWork } from '../../support/support'
 
 /*
  * How many tasks are at work at once on this machine (workflow/busy/busy.ts, ADR-032).
@@ -890,6 +891,23 @@ const busyAt = (n: number) =>
       (rows) => rows[0] === n,
     ),
   )
+
+describe('Agents at once, settled for', () => {
+  it.live('have looked at what waits again by the time the runtime settles after what may free a place, however late it looks', () =>
+    Effect.gen(function* () {
+      yield* opened
+      yield* settle()
+      const heard = yield* roundsOf('Busy.heard')
+      const looked = yield* roundsOf('Busy.look')
+      yield* late()
+      // The computer came back online, as Live says: what waits for a place is looked at again.
+      yield* (yield* Live).publish({ _tag: 'Connection', online: true })
+      yield* settle()
+      assert.strictEqual((yield* roundsOf('Busy.heard')) - heard, 1)
+      assert.strictEqual((yield* roundsOf('Busy.look')) - looked, 1)
+    }).pipe(Effect.scoped, Effect.provide(machine(1))),
+  )
+})
 
 describe('Agent places belong to work, not previews', () => {
   it.live('a finished task leaves its preview up without holding a place', () =>

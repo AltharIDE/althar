@@ -7,6 +7,8 @@ import {
   type WorkerSnapshotChunk,
   type WorkerSnapshotChunkRequest,
   type WorkerSnapshotRequest,
+  codedError,
+  type CodeOf,
 } from '@althar/contracts'
 import {
   MAX_WORKER_BUNDLE_BYTES,
@@ -32,8 +34,10 @@ interface Exported {
 const MAX_EXPORTS = 4
 const MAX_DEVICE_EXPORTS = 2
 const ownerOf = (identity: ClientIdentity) => `${identity.homeId}/${identity.actorId}/${identity.deviceId}`
-const noSnapshot = () => new ApiError({ reason: 'NotFound', message: 'This workspace snapshot is unavailable.' })
-const blocked = (message: string) => new ApiError({ reason: 'WorkerUnavailable', message })
+const noSnapshot = () => codedError({ _tag: 'NotFound', what: 'snapshot' })
+/** A snapshot not made, by why; the home's copy behind, or the worker's refusal, in their own words. */
+const blocked = (why: Exclude<CodeOf<'WorkspaceSnapshotRefused'>['why'], 'unknown'>, said?: string) =>
+  codedError({ _tag: 'WorkspaceSnapshotRefused', why }, { reason: 'WorkerUnavailable', ...(said === undefined ? {} : { said }) })
 
 /** A short-lived copy of a verified checkpoint can be downloaded again by the same device after reconnecting. */
 export class WorkerSnapshots extends Context.Service<
@@ -71,7 +75,7 @@ export class WorkerSnapshots extends Context.Service<
               active + exports.size >= MAX_EXPORTS ||
               pending + [...exports.values()].filter((record) => record.owner === owner).length >= MAX_DEVICE_EXPORTS
             )
-              return yield* blocked('Finish downloading an earlier workspace snapshot first.')
+              return yield* blocked('downloading')
             reservations.set(owner, pending + 1)
             active++
             const scope = yield* Scope.fork(root, 'sequential')
@@ -103,21 +107,19 @@ export class WorkerSnapshots extends Context.Service<
                     open || input.source !== 'worker'
                       ? undefined
                       : workspaces.map(({ path }) => workers?.behind?.(path)).find((one) => one !== undefined)
-                  if (behind !== undefined) return yield* blocked(behind)
+                  if (behind !== undefined) return yield* blocked('behind', behind)
                   if (input.source === 'worker' && open) {
                     const capture = workers?.captureCheckouts
-                    if (capture === undefined)
-                      return yield* blocked('The worker is unavailable. You can still make a snapshot of the home’s copy.')
+                    if (capture === undefined) return yield* blocked('unavailable')
                     captures = yield* capture({ projectId: input.projectId, workerId, worktree: first.path }).pipe(
-                      Effect.mapError((error) => blocked(error.message)),
+                      Effect.mapError((error) => blocked('worker_said', error.message)),
                     )
                   }
                   const bundles = new Map<string, Bundle>()
                   let remaining = MAX_WORKER_SET_BYTES
                   for (const workspace of workspaces) {
                     const captured = captures?.get(workspace.path)
-                    if (captures !== undefined && captured === undefined)
-                      return yield* blocked('The worker did not return staged files for every repository.')
+                    if (captures !== undefined && captured === undefined) return yield* blocked('unstaged')
                     const bundle = yield* prepareWorkerWorkspace(
                       workspace.path,
                       { maxBytes: Math.min(MAX_WORKER_BUNDLE_BYTES, remaining) },
@@ -137,7 +139,7 @@ export class WorkerSnapshots extends Context.Service<
                       (captured !== undefined && (bundle.head !== captured.head || bundle.tree !== captured.tree)) ||
                       bundle.index !== (captured?.index ?? (yield* git(workspace.path, 'write-tree')))
                     )
-                      return yield* blocked('The task checkout changed while the snapshot was being made. Try again when work settles.')
+                      return yield* blocked('moved')
                   }
                   return {
                     bundles,
@@ -172,7 +174,7 @@ export class WorkerSnapshots extends Context.Service<
           }),
         ).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
-          Effect.mapError((error) => (error instanceof ApiError ? error : blocked('Althar could not make a verified workspace snapshot.'))),
+          Effect.mapError((error) => (error instanceof ApiError ? error : blocked('unverified'))),
         )
       return WorkerSnapshots.of({
         prepare,

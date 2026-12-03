@@ -56,7 +56,10 @@ export const boardProjections = Effect.gen(function* () {
         return yield* fromFacts
       }),
     pending: (maximum: number) => [...requested].slice(0, maximum),
-    wait: (feed: Effect.Effect<void>) => (requested.size === 0 ? Effect.raceFirst(feed, Queue.take(wake)) : Effect.void),
+    /** What a card asked for wakes, besides the record growing. */
+    wakes: wake as Queue.Dequeue<void>,
+    /** Over at once while a card asked for waits; else as `woken` is. */
+    wait: (woken: Effect.Effect<void>) => (requested.size === 0 ? woken : Effect.void),
     forget: (id: string) => decoded.delete(id),
     checked: (id: string) =>
       Effect.gen(function* () {

@@ -1,7 +1,7 @@
 import { useQueries, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { ApiError, LINE_COMMENTS, type FileDiff, type LineComment, type LineCommentNow } from '@althar/contracts'
+import { LINE_COMMENTS, type FileDiff, type LineComment, type LineCommentNow, refusedAs } from '@althar/contracts'
 import type { NewComment, ViewedComment } from '@althar/ui/outputs'
 
 import { useServices } from '../../../data/Services'
@@ -88,12 +88,7 @@ export const useLineComments = (
     const earlier = new Map<string, boolean>()
     for (const one of diffDrafts) {
       const read = diffs[paths.indexOf(one.on.line.path)]
-      const state =
-        read?.data !== undefined
-          ? lineIsEarlier(one.on.line, read.data)
-          : read?.error instanceof ApiError && read.error.reason === 'NotFound'
-            ? true
-            : undefined
+      const state = read?.data !== undefined ? lineIsEarlier(one.on.line, read.data) : refusedAs(read?.error, 'NotFound') ? true : undefined
       if (state !== undefined) earlier.set(one.id, state)
     }
     if (earlier.size > 0) markEarlier(key, earlier)

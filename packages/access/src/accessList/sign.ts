@@ -1,52 +1,32 @@
-import { createPrivateKey, createPublicKey, sign as signBytes, verify as verifyBytes } from 'node:crypto'
-
-import { Schema } from 'effect'
-
-import { CATALOG_VERSION } from '../permissions/catalog'
-import { type AccessList, AccessList as AccessListSchema } from './list'
+import { call } from '../rules/rules'
+import type { AccessList } from './list'
 
 /**
  * The cloud signs each access list with an Ed25519 key; a home verifies it with the public keys it was given at
  * enrolment, by key id, so a key can be rotated with the old one still accepted for a while. The signature covers a
- * canonical encoding of the list (keys sorted, no spaces), so the same list always signs to the same bytes.
+ * canonical encoding of the list (keys sorted, no spaces), so the same list always signs to the same bytes. Both are
+ * the Rust's (core/src/sign.rs), which the cloud signs with.
  */
 
-export const KeyId = Schema.String.check(Schema.isPattern(/^key_[0-9a-f]{32}$/))
-
-export const SignedAccessList = Schema.Struct({
-  keyId: KeyId,
+export interface SignedAccessList {
+  /** `key_` and 32 lowercase hex digits. */
+  readonly keyId: string
   /** Unpadded base64url Ed25519 signature over `canonical(list)`, domain-separated. */
-  signature: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{86}$/)),
-  list: AccessListSchema,
-})
-export type SignedAccessList = typeof SignedAccessList.Type
-
-/** A JSON value with object keys sorted at every depth. Arrays keep their order. */
-export const canonical = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
-  if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, inner]) => inner !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    return `{${entries.map(([key, inner]) => `${JSON.stringify(key)}:${canonical(inner)}`).join(',')}}`
-  }
-  return JSON.stringify(value)
+  readonly signature: string
+  readonly list: AccessList
 }
 
-const DOMAIN = 'althar.access-list.v1\n'
+/** A JSON value with object keys sorted at every depth, byte for byte as `JSON.stringify` writes it. Arrays keep their order. */
+export const canonical = (value: unknown): string => call<string>('canonical', { value })
 
-const signingInput = (list: AccessList): Buffer => Buffer.from(DOMAIN + canonical(list), 'utf8')
-
-/** Ed25519 keys as their raw 32 bytes, unpadded base64url, the way client keys already travel. */
-const publicKeyFrom = (raw: string) => createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: raw }, format: 'jwk' })
-
+/**
+ * Ed25519 keys as their raw 32 bytes, unpadded base64url, the way client keys already travel. Throws for a key that
+ * isn't one, or a public key that isn't the private key's own.
+ */
 export const signAccessList = (
   list: AccessList,
   key: { readonly id: string; readonly privateKey: string; readonly publicKey: string },
-): SignedAccessList => {
-  const privateKey = createPrivateKey({ key: { kty: 'OKP', crv: 'Ed25519', d: key.privateKey, x: key.publicKey }, format: 'jwk' })
-  return { keyId: key.id, signature: signBytes(null, signingInput(list), privateKey).toString('base64url'), list }
-}
+): SignedAccessList => call<SignedAccessList>('sign', { list, key })
 
 export type ListRefusal =
   | 'malformed'
@@ -73,22 +53,12 @@ export interface Expected {
 
 /** What a home runs before keeping a list: the signature, then that it is for this home, newer, unexpired and readable. */
 export const verifyAccessList = (input: unknown, expected: Expected): ListCheck => {
-  const decoded = Schema.decodeUnknownOption(SignedAccessList)(input)
-  if (decoded._tag === 'None') return { ok: false, reason: 'malformed' }
-  const { keyId, signature, list } = decoded.value
-  const key = expected.keys.get(keyId)
-  if (key === undefined) return { ok: false, reason: 'unknown_key' }
-  let valid: boolean
+  // What JSON can't carry (a cycle, a bigint, nothing at all) is no signed list.
+  let readable: unknown
   try {
-    valid = verifyBytes(null, signingInput(list), publicKeyFrom(key), Buffer.from(signature, 'base64url'))
+    readable = JSON.parse(JSON.stringify(input) ?? 'null')
   } catch {
-    valid = false
+    return { ok: false, reason: 'malformed' }
   }
-  if (!valid) return { ok: false, reason: 'bad_signature' }
-  if (list.home !== expected.home) return { ok: false, reason: 'other_home' }
-  if (expected.organization !== undefined && list.organization !== expected.organization) return { ok: false, reason: 'other_organization' }
-  if (expected.revision !== undefined && list.revision <= expected.revision) return { ok: false, reason: 'older' }
-  if (Date.parse(list.expiresAt) <= expected.now) return { ok: false, reason: 'expired' }
-  if (list.catalog > CATALOG_VERSION) return { ok: false, reason: 'newer_catalog' }
-  return { ok: true, list }
+  return call<ListCheck>('verify', { input: readable, expected: { ...expected, keys: [...expected.keys] } })
 }

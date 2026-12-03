@@ -92,10 +92,14 @@ describe('what runs, and what waits', () => {
     expect(runIdOf('bg-1')).toBeNull()
   })
 
-  it('says a run on a worker opens its preview, and names the worker as where it runs', () => {
+  it('says where a run on a worker answers there, its port by the worker’s name, and names the worker as where it runs', () => {
     const workerId = 'wrk_' + '3'.repeat(32)
-    const [row] = pillOf([], [{ ...run, url: workerPreviewAddress('proj_' + 'a'.repeat(32), 'proc_' + 'b'.repeat(32)), workerId }], NOW)
-    expect(row).toMatchObject({ url: 'preview', on: 'Linux worker 333333' })
+    const url = workerPreviewAddress('proj_' + 'a'.repeat(32), 'proc_' + 'b'.repeat(32))
+    const [row] = pillOf([], [{ ...run, url, workerId, shown: 'hermes-box:5173' }], NOW)
+    expect(row).toMatchObject({ url: 'hermes-box:5173', on: 'Linux worker 333333' })
+    // An older home doesn't say: its link says it is a preview.
+    const [older] = pillOf([], [{ ...run, url, workerId }], NOW)
+    expect(older).toMatchObject({ url: 'preview' })
   })
 
   it('keeps a lead’s row and a run’s apart when they say one address, each stopping its own', () => {
@@ -130,6 +134,13 @@ describe('what runs, and what waits', () => {
       't2',
     )
     expect(card).toEqual({ where: 'main', command: 'bun test' })
+  })
+
+  it('draws a run on a worker’s card at where it answers there, its port by the worker’s name', () => {
+    const url = workerPreviewAddress('proj_' + 'a'.repeat(32), 'proc_' + 'b'.repeat(32))
+    const run = { launchId: 'proc_1', taskId: 't1', where: 'main', command: 'bun dev', url, startedAt: NOW, ended: null }
+    expect(runCardOf({ ...run, shown: 'hermes-box:5173' })).toMatchObject({ url: 'hermes-box:5173' })
+    expect(runCardOf(run)).toMatchObject({ url: 'preview' })
   })
 
   it('leaves out where a run runs in its own task’s thread, whose header says it', () => {

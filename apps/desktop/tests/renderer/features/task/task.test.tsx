@@ -1789,9 +1789,9 @@ describe('a task', () => {
 
   it('offers a goal’s controls where its home takes goals from a window on another computer', async () => {
     // Over SSH as its operator: its home lists every call a socket may make, a goal among them, and says what it has.
-    let now = thread({ task: { ...thread().task, goal: nextGoal(null, { action: 'set', objective: 'Verify staging' }) } })
+    let now = thread({ task: { ...thread().task, goal: nextGoal(null, { action: 'set', objective: 'Verify staging' }, 'person') } })
     const setThreadGoal = vi.fn<Client['setThreadGoal']>(async ({ control }) => {
-      const goal = nextGoal(now.task.goal ?? null, control)
+      const goal = nextGoal(now.task.goal ?? null, control, 'anotherConnection')
       now = { ...now, task: { ...now.task, goal } }
       return goal
     })
@@ -1802,14 +1802,59 @@ describe('a task', () => {
     })
     withServices(<Task />, client)
     const shown = within(await screen.findByRole('region', { name: 'Goal' }))
+    expect(shown.queryByText('Set from another connection')).toBeNull()
+    // Paused from here, it goes on as another connection's, as its home keeps it, and says so at once.
     await userEvent.click(shown.getByRole('button', { name: 'Pause' }))
     expect(shown.getByRole('status').textContent).toBe('Paused')
+    expect(shown.getByText('Set from another connection')).toBeTruthy()
     expect(setThreadGoal).toHaveBeenLastCalledWith({ threadId: 'th1', control: { action: 'pause' } })
     const composer = (await screen.findByRole('textbox', { name: 'Tell Claude Code something' })) as HTMLTextAreaElement
     await userEvent.type(composer, '/goal resume{Enter}')
     await waitFor(() => expect(setThreadGoal).toHaveBeenLastCalledWith(expect.objectContaining({ control: { action: 'resume' } })))
     expect(screen.queryByText('Set goals from Althar’s window on the home itself.')).toBeNull()
     expect(client.send).not.toHaveBeenCalled()
+  })
+
+  it('says a goal was set from another connection beside it, and nothing more once the person changes it', async () => {
+    const set = nextGoal(null, { action: 'set', objective: 'Verify staging' }, 'anotherConnection')
+    let now = thread({ task: { ...thread().task, goal: set } })
+    let accept: () => void = () => undefined
+    const accepted = new Promise<void>((resolve) => (accept = resolve))
+    const setThreadGoal = vi.fn<Client['setThreadGoal']>(async ({ control }) => {
+      if (control.action === 'edit') await accepted
+      const goal = nextGoal(now.task.goal ?? null, control, 'person')
+      now = { ...now, task: { ...now.task, goal } }
+      return goal
+    })
+    const { client } = fakeClient({ getThread: vi.fn(async () => now), setThreadGoal })
+    withServices(<Task />, client)
+    const shown = within(await screen.findByRole('region', { name: 'Goal' }))
+    expect(shown.getByText('Set from another connection')).toBeTruthy()
+    // The person's own pause leaves it another connection's.
+    await userEvent.click(shown.getByRole('button', { name: 'Pause' }))
+    expect(shown.getByRole('status').textContent).toBe('Paused')
+    expect(shown.getByText('Set from another connection')).toBeTruthy()
+    // Their own objective makes it theirs, at once, before the runtime answers.
+    await userEvent.click(shown.getByRole('button', { expanded: false }))
+    await userEvent.click(shown.getByRole('button', { name: 'Edit' }))
+    const objective = shown.getByRole('textbox', { name: 'Objective' })
+    await userEvent.clear(objective)
+    await userEvent.type(objective, 'Verify staging and production')
+    await userEvent.click(shown.getByRole('button', { name: 'Save' }))
+    expect(shown.queryByText('Set from another connection')).toBeNull()
+    await act(async () => accept())
+    await waitFor(() => expect(now.task.goal?.objective).toBe('Verify staging and production'))
+    expect(shown.queryByText('Set from another connection')).toBeNull()
+  })
+
+  it('says nothing of who set a goal where its home says none, as one of an older release', async () => {
+    const goal = nextGoal(null, { action: 'set', objective: 'Verify staging' })
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread({ task: { ...thread().task, goal } })) })
+    withServices(<Task />, client)
+    const shown = within(await screen.findByRole('region', { name: 'Goal' }))
+    expect(goal?.setBy).toBeUndefined()
+    expect(shown.getByRole('status').textContent).toBe('Active')
+    expect(shown.queryByText('Set from another connection')).toBeNull()
   })
 
   it('offers no goal where its home is too old to take one from this window, shows the one there is, and says where they’re set', async () => {

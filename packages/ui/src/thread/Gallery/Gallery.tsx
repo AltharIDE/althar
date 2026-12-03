@@ -27,8 +27,12 @@ export interface GalleryShot extends ImageRef {
   readonly note?: string
 }
 
-/** "A1 · One quiet line: the first message lands", or "T1 Today: …": the picture's name, A1, where its caption starts with one. */
-const NAMED = /^([A-Z])(\d*)\s*[·:]\s*(.+)$|^([A-Z])(\d+)\s+(.+)$/s
+/**
+ * "A1 · One quiet line: the first message lands", or "T1 Today: …": the
+ * picture's name, A1, where its caption starts with one. What follows the
+ * name starts where its spaces end, so no two parts take the same spaces.
+ */
+const NAMED = /^([A-Z])(\d*)\s*[·:]\s*(\S.*)$|^([A-Z])(\d+)\s+(\S.*)$/s
 
 const named = (caption: string) => {
   const found = NAMED.exec(caption)

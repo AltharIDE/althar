@@ -1,4 +1,4 @@
-import { clientProtocol, emitterPort, PictureApi, untraced } from '@althar/contracts'
+import { clientProtocol, emitterPort, PictureApi, untraced, refusedAs } from '@althar/contracts'
 import { Effect, Exit, Layer, Scope } from 'effect'
 import { RpcClient, type RpcClientError } from 'effect/rpc'
 
@@ -67,7 +67,7 @@ export const homePictures = (port: HomePort) => {
       return Buffer.from(read.bodyBase64, 'base64')
     } catch (error) {
       // The home has no such picture: nothing to try again.
-      if (typeof error === 'object' && error !== null && 'reason' in error && error.reason === 'NotFound') return null
+      if (refusedAs(error, 'NotFound')) return null
       // A connection that went (the home restarted, the network moved) is opened once more.
       close(homeId, one)
       return again ? ask(homeId, digest, false) : null

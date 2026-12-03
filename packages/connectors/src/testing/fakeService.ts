@@ -74,7 +74,7 @@ const GITHUB_FINDS = trackerCapabilities('github')?.finds ?? {}
  */
 
 /** A check as a fake host runs it: its log, or the refusal reading it meets, and its page. */
-export type FakeCheck = Pick<Check, 'name' | 'state'> & {
+export type FakeCheck = Pick<Check, 'name' | 'state' | 'startedAt' | 'completedAt'> & {
   readonly log?: string | ConnectorFailed
   readonly url?: string
   /** Whether it runs again when asked: it does, unless the service says none do; false for one another CI service reported, or why the host refuses. */
@@ -1063,7 +1063,15 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
             else fixed.set(id, check.rerun)
             // Run again, a check shows as running for a reading, as a host's does once it has started it again.
             const again = starting.delete(id)
-            return { id, name: check.name, state: again ? 'running' : check.state, url: check.url ?? null, summary: null }
+            return {
+              id,
+              name: check.name,
+              state: again ? 'running' : check.state,
+              url: check.url ?? null,
+              summary: null,
+              ...(check.startedAt === undefined ? {} : { startedAt: check.startedAt }),
+              ...(check.completedAt === undefined ? {} : { completedAt: check.completedAt }),
+            }
           }),
         )
       }),

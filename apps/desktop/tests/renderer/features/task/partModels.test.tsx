@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ChecksSummary, ThreadSnapshot } from '@althar/contracts'
+import { type ChecksSummary, type ThreadSnapshot, workerPreviewAddress } from '@althar/contracts'
 
 import { kindsOf, partsOf, partsText, type PartsActions } from '../../../../src/renderer/features/task/parts'
 import { change, snapshot } from '../../../fixtures'
@@ -13,6 +13,7 @@ const actions = (): PartsActions => ({
   postReview: vi.fn(),
   stopLaunch: vi.fn(),
   openUrl: vi.fn(),
+  openRun: vi.fn(),
   toOutputs: vi.fn(),
   askLead: vi.fn(),
 })
@@ -155,9 +156,30 @@ describe('a task’s parts where it has little or several kinds of work', () => 
     parts[0]?.actions?.find((one) => one.label === 'Stop')?.onClick?.()
     expect(act.stopLaunch).toHaveBeenCalledExactlyOnceWith('r1')
     if (url !== null) {
+      // Beside the conversation, as a run's address opens.
       parts[0]?.actions?.find((one) => one.label === 'Open')?.onClick?.()
-      expect(act.openUrl).toHaveBeenCalledWith(url)
+      expect(act.openRun).toHaveBeenCalledWith(url)
     }
+  })
+  it('names a run on a worker by where it answers there, and opens it beside', () => {
+    const act = actions()
+    const url = workerPreviewAddress('proj_' + 'a'.repeat(32), 'proc_' + 'b'.repeat(32))
+    const launch = {
+      id: 'r1',
+      runnableId: null,
+      taskId: 't1',
+      where: 'This task',
+      command: 'bun dev',
+      url,
+      shown: 'hermes-box:5173',
+      workerId: 'wrk_' + '3'.repeat(32),
+      startedAt: '2026-11-12T10:00:00Z',
+      ended: null,
+    }
+    const [part] = partsOf(thread({ worktree: null, launches: [launch] }), act)
+    expect(part?.name).toBe('hermes-box:5173')
+    part?.actions?.find((one) => one.label === 'Open')?.onClick?.()
+    expect(act.openRun).toHaveBeenCalledWith(url)
   })
   it.each([
     { state: 'merged', draft: false, checks: null, word: 'Merged' },

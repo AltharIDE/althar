@@ -1,11 +1,4 @@
-import {
-  type ApiHandlers,
-  ApiError,
-  workerProblem,
-  automaticWorker,
-  automaticWorkerUnavailable,
-  workerRepositoryLimit,
-} from '@althar/contracts'
+import { type ApiHandlers, workerProblem, automaticWorker, workerRepositoryLimit } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { Duration, Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -16,6 +9,7 @@ import { NotFound } from '../kit/errors/errors'
 import { Busy } from '../workflow/busy/busy'
 import { RuntimeConfig } from '../store/instance/config'
 import { withLoads } from '../workspace/workers/homeWorkers'
+import { placementRefused, workerRefusalOf, type Placement } from '../workspace/workers/taskPlaces'
 import { Instance } from '../store/instance/instance'
 import { Issues } from '../connections/issues/issues'
 import { Projects } from '../workspace/projects/projects'
@@ -94,13 +88,13 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
               // Judged as Runs on judges them: a side-by-side worker at its number takes no pick of any free worker.
               const available = withLoads(config.workers?.list(projectId) ?? [], yield* busy.workers.pipe(Effect.orDie))
               const worker = workerId === 'auto' ? automaticWorker(available, steps) : available.find((one) => one.workerId === workerId)
-              const message = aside
-                ? 'An aside runs on the home.'
+              const refusal: Placement | undefined = aside
+                ? { why: 'aside' }
                 : workerId === 'auto' && worker === undefined
-                  ? automaticWorkerUnavailable
+                  ? { why: 'none_free' }
                   : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
-                    workerProblem(worker, steps, 1, workerId !== 'auto')
-              if (message !== undefined) return yield* new ApiError({ reason: 'Invalid', message })
+                    workerRefusalOf(worker, steps, 1, workerId !== 'auto')
+              if (refusal !== undefined) return yield* placementRefused(refusal)
               repositoryLimit =
                 workerId === 'auto'
                   ? Math.max(

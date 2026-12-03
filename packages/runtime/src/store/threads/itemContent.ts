@@ -271,6 +271,7 @@ const Run = Schema.Struct({
   ref: kept(Schema.NullOr(Kept({ kind: Text, which: Text }))),
   command: Text,
   url: Words,
+  shown: Text,
   startedAt: Text,
   ended: kept(Schema.NullOr(Kept(Ended))),
 })
