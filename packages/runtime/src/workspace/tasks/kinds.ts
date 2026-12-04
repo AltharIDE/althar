@@ -71,12 +71,19 @@ export const asideIn = (task: string) => `coalesce(${task}.shelf, '') = 'scratch
 
 /**
  * Whether the task `task` (a table alias) is an aside the coordinator started at once with start_task, where it left it, as SQL:
- * work, which becomes a task by itself as it needs an install or a run. One put on Scratch since, by anyone, stays there.
+ * work, which becomes a task by itself as it needs an install or a run. One put on Scratch since, by anyone, stays there. It is
+ * marked as it starts; one from before that was (4 Dec 2026) is the one the coordinator made on Scratch, which nothing else is
+ * but an artifact's chat.
  */
-export const startedAtOnceIn = (task: string) =>
-  `(${asideIn(task)} AND EXISTS (SELECT 1 FROM record_events se WHERE se.aggregate_type = 'task' AND se.aggregate_id = ${task}.id
-      AND se.type = 'task.started_at_once' AND se.sequence > coalesce((SELECT max(sh.sequence) FROM record_events sh
-        WHERE sh.aggregate_type = 'task' AND sh.aggregate_id = ${task}.id AND sh.type = 'task.shelved'), 0)))`
+export const startedAtOnceIn = (task: string) => {
+  const shelved = `SELECT max(sh.sequence) FROM record_events sh
+    WHERE sh.aggregate_type = 'task' AND sh.aggregate_id = ${task}.id AND sh.type = 'task.shelved'`
+  return `(${asideIn(task)} AND ${task}.artifact_chat = 0 AND (EXISTS (SELECT 1 FROM record_events se
+      WHERE se.aggregate_type = 'task' AND se.aggregate_id = ${task}.id AND se.type = 'task.started_at_once'
+        AND se.sequence > coalesce((${shelved}), 0))
+    OR EXISTS (SELECT 1 FROM record_events sm JOIN actors sa ON sa.id = sm.actor_id AND sa.agent_id = 'coordinator'
+      WHERE sm.sequence = (${shelved}) AND sm.aggregate_revision = 1)))`
+}
 
 /**
  * Whether the task `task` (a table alias) has a pull request of its own open, as SQL: it waits on the person there, to accept

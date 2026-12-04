@@ -84,7 +84,7 @@ import {
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
 import { type Placed, makeRunRecovery } from './recovery'
-import { callsToBeTask, MADE } from './toBeTask'
+import { callsToBeTask, oweMade } from './toBeTask'
 import { makeRunShipping } from './runShipping'
 import { moveRun, newRun } from '../../store/records/runStates'
 import { makeRunTools } from './runTools'
@@ -1874,6 +1874,7 @@ export class Runs extends Context.Service<
               releaseExternalOn(said.threadId, 'person'),
             )
 
+      const followUps = yield* FollowUps
       /** A task off Scratch whose lead's open call asked only for that: the call is answered, and its lead carries on. */
       const carryOnAsTask = (threadId: string) =>
         Effect.gen(function* () {
@@ -1881,16 +1882,7 @@ export class Runs extends Context.Service<
           const [task] = yield* sql<{ taskId: string }>`SELECT task_id FROM threads WHERE id = ${threadId} AND kind = 'task'`
           const [call] = task === undefined ? [] : yield* callsToBeTask('board', task.taskId)
           if (call === undefined) return false
-          yield* answerStuck({
-            envelope: yield* envelope('thread.send', { threadId, made: call.id }, undefined, instance.systemId),
-            attentionId: call.id,
-            answer: { kind: 'tell', note: MADE, quiet: true },
-          }).pipe(
-            Effect.catchIf(
-              (error) => (error as { _tag?: string })._tag === 'AttentionClosed',
-              () => Effect.void,
-            ),
-          )
+          yield* oweMade(followUps, call)
           return true
         })
 
@@ -3045,7 +3037,7 @@ export class Runs extends Context.Service<
       // on something outside, the turn they start carries its step on, and an end is checked for the report its step needs.
       // After a restart, which carries a step on itself (recovery.ts), an end has only a quick task's first write looked
       // for again, which is safe twice: it branches only a worktree with no branch yet.
-      yield* (yield* FollowUps).after(
+      yield* followUps.after(
         'Runs.followUp',
         ['PersonSaid', 'TurnStarted', 'TurnEnded', 'SessionEnded'],
         // Left to fail there, where what failed is kept with what followed.

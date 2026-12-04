@@ -11,12 +11,13 @@ import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import * as Runtime from '../../../src/runtime'
 import { Instance } from '../../../src/store/instance/instance'
 import { moveAttention } from '../../../src/store/records/attentionRequests'
+import { moveAttempt } from '../../../src/store/records/nodeAttempts'
 import { FollowUps } from '../../../src/store/records/followUps'
 import { fact } from '../../../src/store/records/records'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Shelves } from '../../../src/workflow/tasks/shelves'
 import { Projects } from '../../../src/workspace/projects/projects'
-import { shelve } from '../../../src/workspace/tasks/scratch'
+import { buildsAs, shelve } from '../../../src/workspace/tasks/scratch'
 import { callTool, repository, runtime, settle, until, withWork } from '../../support/support'
 
 /*
@@ -175,6 +176,26 @@ describe('an aside made a task while its lead waits for that', () => {
     })
   })
 
+  it.live('knows work start_task began before it was marked so, and not one put back on Scratch since', () =>
+    Effect.gen(function* () {
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const made = (actorId: typeof instance.personId, title: string) =>
+        Effect.gen(function* () {
+          const envelope = yield* Runtime.envelope('task.create', { title }, undefined, actorId)
+          return yield* projects.createTask({ envelope, projectId: project.projectId, title, draft: true, plain: true, shelf: 'scratch' })
+        })
+      const started = yield* made(instance.coordinatorId, 'Take the screenshots')
+      const chat = yield* made(instance.personId, 'Which file holds the retry?')
+      assert.strictEqual(yield* buildsAs(started.taskId), 'becomes')
+      assert.strictEqual(yield* buildsAs(chat.taskId), 'never')
+      yield* shelve(started.taskId, null, instance.personId)
+      yield* shelve(started.taskId, 'scratch', instance.coordinatorId)
+      assert.strictEqual(yield* buildsAs(started.taskId), 'never')
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('closes by the coordinator’s change_part as by the press', () =>
     Effect.gen(function* () {
       const { projectId, taskId, threadId, lead } = yield* aside('Take the screenshots')
@@ -190,8 +211,8 @@ describe('an aside made a task while its lead waits for that', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
-  for (const answered of [false, true])
-    it.live(`carries on after a restart where Althar stopped ${answered ? 'with the call answered' : 'as the task was made'}`, () => {
+  for (const stopped of ['as the task was made', 'with the call answered', 'with its step going on, before it was told'] as const)
+    it.live(`carries on, told once, after a restart where Althar stopped ${stopped}`, () => {
       const file = join(mkdtempSync(join(tmpdir(), 'althar-shelves-')), 'althar.sqlite')
       return Effect.gen(function* () {
         const { taskId, threadId } = yield* Effect.gen(function* () {
@@ -214,7 +235,7 @@ describe('an aside made a task while its lead waits for that', () => {
             }),
           )
           yield* followUps.drop(owed)
-          if (answered) {
+          if (stopped !== 'as the task was made') {
             const revision = yield* moveAttention(call?.id ?? '', {
               to: 'answered',
               set: { answeredAt: new Date().toISOString() },
@@ -229,6 +250,10 @@ describe('an aside made a task while its lead waits for that', () => {
               actorId: instance.personId,
               commandId,
             })
+          }
+          if (stopped === 'with its step going on, before it was told') {
+            const [step] = yield* sql<{ id: string }>`SELECT node_attempt_id AS id FROM attention_requests WHERE task_id = ${made.taskId}`
+            yield* moveAttempt(step?.id ?? '', { to: 'running', by: 'shelves.test' })
           }
           return made
         }).pipe(Effect.provide(runtime(file)))

@@ -12,7 +12,7 @@ import { envelope } from '../../store/records/envelope'
 import { type AsideMade, FollowUps, type Owed } from '../../store/records/followUps'
 import { shelve } from '../../workspace/tasks/scratch'
 import { Runs } from '../runs/runs'
-import { callsToBeTask, MADE } from '../runs/toBeTask'
+import { callsToBeTask, MADE, oweMade } from '../runs/toBeTask'
 
 /*
  * A task put on Scratch, or on the board, on the person's word. An aside whose lead waited only to be made a task
@@ -82,11 +82,18 @@ export class Shelves extends Context.Service<
           if (attentionId !== null)
             return yield* runs
               .answerStuck({ envelope: said, attentionId, answer: { kind: 'tell', note: MADE, quiet: true }, afterRestart })
-              // Answered meanwhile, by the person's own words or before a restart: it goes on with that.
               .pipe(
                 Effect.catchIf(
                   (error) => (error as { _tag?: string })._tag === 'AttentionClosed',
-                  () => Effect.void,
+                  () =>
+                    Effect.gen(function* () {
+                      // Answered by the person's own words, it goes on with those. Answered by this, its step went on as Althar
+                      // stopped, maybe before it was told: told now, by the same command, so once.
+                      const sql = yield* SqlClient.SqlClient
+                      const own = yield* sql`SELECT 1 FROM record_events WHERE aggregate_type = 'attention_request'
+                        AND aggregate_id = ${attentionId} AND type = 'attention_request.answered' AND command_id = ${commandId}`
+                      if (afterRestart && own.length > 0) yield* sessions.send({ envelope: said, threadId, body: MADE, quiet: true })
+                    }),
                 ),
               )
           if (Option.isNone(yield* sessions.running(threadId))) return yield* runs.answered({ envelope: said, threadId, body: MADE })
@@ -97,14 +104,7 @@ export class Shelves extends Context.Service<
       const background = yield* Background
       const scope = yield* Effect.scope
       const catchUp = Effect.gen(function* () {
-        for (const call of yield* callsToBeTask('board'))
-          yield* runs
-            .answerStuck({
-              envelope: yield* envelope('attention.answer_stuck', { made: call.id }, undefined, instance.systemId),
-              attentionId: call.id,
-              answer: { kind: 'tell', note: MADE, quiet: true },
-            })
-            .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not carry on a lead whose aside is a task already', cause)))
+        for (const call of yield* callsToBeTask('board')) yield* oweMade(followUps, call)
       }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look for leads whose aside is a task already', cause)))
 
       return Shelves.of({
