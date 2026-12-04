@@ -1295,6 +1295,16 @@
           },
           "type": "array"
         },
+        "off": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "probing": {
           "type": "boolean"
         }
@@ -8512,6 +8522,39 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["NoRoom"],
+              "type": "string"
+            },
+            "free": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "needed": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "free", "needed"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SessionRunning"],
               "type": "string"
             }
@@ -11209,6 +11252,7 @@
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
                       "DraftChanged",
+                      "NoRoom",
                       "SessionRunning",
                       "NoSession",
                       "RetryRefused",
@@ -36521,6 +36565,34 @@
           }
         },
         "required": ["commandId", "threadId", "agentId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "SetAgentOff": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "off": {
+            "type": "boolean"
+          }
+        },
+        "required": ["commandId", "agentId", "off"],
         "type": "object"
       },
       "socket": true,

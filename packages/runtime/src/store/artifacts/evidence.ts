@@ -301,22 +301,39 @@ export const evidenceFiles = (read: ReadonlyArray<{ readonly found: Found | null
   })
 
 /**
+ * The pictures a task's lead handed as evidence, or showed in its thread, by
+ * their paths in their worktrees, and whether Althar keeps a copy of each in
+ * its artifact store: one too large, of a kind it doesn't keep, or that
+ * couldn't be written has none.
+ */
+const handedPictures = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const rows = yield* sql<{ path: string | null; worktree: string | null; artifactId: string | null }>`
+      SELECT DISTINCT json_extract(e.value, '$.path') AS path, json_extract(e.value, '$.worktree') AS worktree,
+        json_extract(e.value, '$.picture.artifactId') AS artifact_id
+      FROM thread_items i JOIN threads t ON t.id = i.thread_id AND t.kind = 'task',
+        json_each(i.content, CASE i.kind WHEN 'pictures' THEN '$.pictures' ELSE '$.evidence' END) e
+      WHERE t.task_id = ${taskId} AND i.kind IN ('step_result', 'pictures')`
+    return rows.flatMap((row) => (row.path === null ? [] : [{ path: row.path, worktree: row.worktree, kept: row.artifactId !== null }]))
+  })
+
+/** Whether a file, by its path in a worktree, is among `handed` from that worktree. */
+const among = (handed: ReadonlyArray<{ readonly path: string; readonly worktree: string | null }>) => (worktree: string, file: string) =>
+  handed.some((row) => row.path === file && (row.worktree === null || row.worktree === worktree))
+
+/**
  * The pictures a task's lead handed as evidence, by their paths in their
  * worktrees: not committed, they are left out of what the task changed and
  * of what it left uncommitted.
  */
-export const evidencePaths = (taskId: string) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    // And those it showed in the thread along the way.
-    const rows = yield* sql<{ path: string; worktree: string | null }>`
-      SELECT DISTINCT json_extract(e.value, '$.path') AS path, json_extract(e.value, '$.worktree') AS worktree
-      FROM thread_items i JOIN threads t ON t.id = i.thread_id AND t.kind = 'task',
-        json_each(i.content, CASE i.kind WHEN 'pictures' THEN '$.pictures' ELSE '$.evidence' END) e
-      WHERE t.task_id = ${taskId} AND i.kind IN ('step_result', 'pictures') AND json_extract(e.value, '$.path') IS NOT NULL`
-    /** Whether a file, by its path in a worktree, is a picture handed as evidence from that worktree. */
-    return (worktree: string, file: string) => rows.some((row) => row.path === file && (row.worktree === null || row.worktree === worktree))
-  })
+export const evidencePaths = (taskId: string) => Effect.map(handedPictures(taskId), among)
+
+/**
+ * Of those, the pictures Althar keeps its own copy of: a finished task's folder can go without them
+ * (workflow/tasks/folderCleanup.ts). One with no copy is still only in its folder.
+ */
+export const keptEvidencePaths = (taskId: string) => Effect.map(handedPictures(taskId), (handed) => among(handed.filter((one) => one.kept)))
 
 /** Keeps evidence read: its pictures in the artifact store, for the item they belong to; its texts to their ends. */
 export const keepEvidence = (place: HandedPlace, read: ReadonlyArray<{ readonly given: EvidenceGiven; readonly found: Found | null }>) =>

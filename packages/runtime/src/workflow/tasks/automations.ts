@@ -542,16 +542,20 @@ export class Automations extends Context.Service<
 
       /** What stops an agent, as the line says it. */
       const reasonOf = (found: Unable) =>
-        found.why === 'signed_out'
-          ? `${found.agent} is signed out`
-          : found.why === 'out'
-            ? `${found.agent} is out of usage until ${whenWords(found.until ?? '', nowOf())}`
-            : `${found.provider ?? found.agent} refused its sign-in`
+        found.why === 'off'
+          ? `${found.agent} is turned off`
+          : found.why === 'signed_out'
+            ? `${found.agent} is signed out`
+            : found.why === 'out'
+              ? `${found.agent} is out of usage until ${whenWords(found.until ?? '', nowOf())}`
+              : `${found.provider ?? found.agent} refused its sign-in`
 
-      /** What a skipped run says when no plan could take it: why, and what would make it run. */
+      /** What a skipped run says when no plan could take it: why, and what would make it run. Never to sign in to an agent turned off. */
       const unableWords = (found: Unable) =>
         `${reasonOf(found)}, and ${NO_OTHER}. ${
-          found.why === 'out' ? 'It runs again once a plan has room.' : `Sign in to ${found.provider ?? found.agent} in Settings.`
+          found.why === 'out' || found.why === 'off'
+            ? 'It runs again once a plan has room.'
+            : `Sign in to ${found.provider ?? found.agent} in Settings.`
         }`
 
       /** A run's step: where it stands, and the step as it runs, on another plan where its own agent can't take it. */
@@ -1053,7 +1057,7 @@ export class Automations extends Context.Service<
             SELECT id FROM threads WHERE project_id = ${row.projectId} AND kind = 'coordinator' AND owner_actor_id = ${instance.personId}`
           if (thread === undefined) return
           const question =
-            unable.why === 'out'
+            unable.why === 'out' || unable.why === 'off'
               ? `“${definition.name}” skipped its last two runs: ${reasonOf(unable)}. Run it again?`
               : `Sign in to ${unable.provider ?? unable.agent}, then run “${definition.name}” again?`
           const field = {

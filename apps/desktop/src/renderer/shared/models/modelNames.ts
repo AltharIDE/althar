@@ -30,7 +30,7 @@ const useNamingCatalog = () => {
   const { client } = useServices()
   const known = useModels()
   const agents = useQuery(reads(client).status()).data?.agents
-  return useMemo(() => catalogOf(known ?? [], agents ?? [], { withBlocked: true, apart: false }), [known, agents])
+  return useMemo(() => catalogOf(known ?? [], agents ?? [], { withBlocked: true, withOff: true, apart: false }), [known, agents])
 }
 
 export const useEffortNames = (): NameEffort => {

@@ -9,6 +9,7 @@ import { TaskRefused } from '../../kit/errors/errors'
 import { makeScratch } from './firstWrite'
 import { branchExists, commitOf, git, restoreDetachedWorktree, restoreWorktree } from '../../kit/git/git'
 import { RuntimeConfig } from '../../store/instance/config'
+import { roomFor } from './room'
 import { Instance } from '../../store/instance/instance'
 import { change, fact, timestamp } from '../../store/records/records'
 import { copyReviewed, reviewOf } from '../../connections/codeHosts/reviewing'
@@ -126,6 +127,8 @@ const bringingBack = (taskId: string, actorId: ActorId) =>
             one.cleaned === 1 || found.madeBy !== null
               ? yield* commitOf(one.repository, `${KEPT}${one.id}`).pipe(Effect.orElseSucceed(() => null))
               : null
+          // Said before git starts, where the disk hasn't the room to put it back: never git's own words from halfway through.
+          yield* roomFor(one.path, one.repository, one.branched === 1 ? one.branch : (kept ?? one.baseCommit ?? 'HEAD'))
           if (one.branched === 1 && (yield* branchExists(one.repository, one.branch)))
             yield* restoreWorktree(one.repository, one.path, one.branch)
           // Deleted by hand, nothing kept its last commit: with its branch gone too, its work is.

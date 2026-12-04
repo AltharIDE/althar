@@ -7,11 +7,13 @@ import { clock } from '../../shared/words/time'
 import { useHomeName } from '../homes/useHomes'
 import type { StartModel } from '../start/useStart'
 import type { AccountSignInModel } from './useAccountSignIn'
+import { useAccountRemoval } from './useAccountRemoval'
 
 /*
  * An agent's accounts, drawn by the kit: one quiet line each, in the order
- * work tries them, each to sign in again, rename, move and remove, the usual
- * folder's to sign out, as it can't be removed. Adding one
+ * work tries them, each to sign in again, rename, move and remove, with a
+ * moment to take a removal back (useAccountRemoval); the usual folder's to
+ * sign out too, where its agent has a command that does. Adding one
  * or signing one in happens in the list, in the line it is for, by the ways
  * the agent offers: the browser and a one-time code where Althar runs its
  * login, Terminal for any with a command of its own, or a folder another
@@ -134,8 +136,10 @@ export function AgentAccounts({
   readOnly?: boolean
 }) {
   const flow = signIn.signingIn?.agentId === agent.id ? signIn.signingIn : null
-  // The account made for a sign-in under way is that sign-in's line until it is named.
-  const accounts = agent.accounts.filter((account) => account.id !== flow?.made)
+  const removal = useAccountRemoval(start.removeAccount)
+  const removing = removal.removing?.agentId === agent.id ? removal.removing : null
+  // The account made for a sign-in under way is that sign-in's line until it is named; one being removed is gone already.
+  const accounts = agent.accounts.filter((account) => account.id !== flow?.made && account.id !== removing?.accountId)
   const again = flow?.again == null ? undefined : accounts.find((account) => account.id === flow.again)
   // Shown only, it has no sign-in to show either.
   const node =
@@ -160,16 +164,24 @@ export function AgentAccounts({
       {...(readOnly
         ? {}
         : {
-            // An agent whose sign-in every folder shares has its one account (the registry's `home.accounts`).
-            ...(agent.addsAccounts ? { onAdd: () => signIn.add(agent.id) } : {}),
+            // An agent whose sign-in every folder shares has its one account (the registry's `home.accounts`): added only where
+            // the person removed it, which brings it back.
+            ...(agent.addsAccounts || agent.accounts.length === 0 ? { onAdd: () => signIn.add(agent.id) } : {}),
             onSignIn: (accountId: string) => signIn.again(agent.id, accountId),
             onRename: (accountId: string, name: string) => void start.renameAccount(accountId, name),
             onMove: (accountId: string, to: 'up' | 'down') => void start.moveAccount(agent.id, accountId, to),
-            onRemove: (accountId: string) => void start.removeAccount(accountId),
+            onRemove: (accountId: string) =>
+              removal.remove({
+                accountId,
+                agentId: agent.id,
+                name: accounts.find((account) => account.id === accountId)?.name ?? '',
+                at: accounts.findIndex((account) => account.id === accountId),
+              }),
             // The usual folder's account, signed out with the agent's own command, where it has one that does.
             ...(agent.signsOut === true ? { onSignOut: (accountId: string) => void start.signOutAccount(accountId) } : {}),
           })}
       {...(flow === null || node === null ? {} : { signIn: { account: flow.again, at: accounts.length, node } })}
+      {...(removing === null ? {} : { removed: { name: removing.name, at: removing.at, onUndo: removal.undo } })}
     />
   )
 }

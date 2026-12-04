@@ -10,7 +10,8 @@ import { useServices } from './Services'
  * every picker in it: read again when a picker appears, shortly after while
  * an agent is still being asked, when the agents' sign-ins are checked
  * again (one found signed in is asked its models afresh), and after the
- * person sets a default effort or switches a model off or on.
+ * person sets a default effort, switches a model off or on, or turns a whole
+ * agent off or on.
  *
  * What the person changes shows in every picker at once, ahead of the
  * runtime (docs/decisions/foundations.md, "The UI is instant"): it is held
@@ -24,8 +25,14 @@ import { useServices } from './Services'
 /** How soon an agent still being asked is read again. */
 const AGAIN = 2000
 
-/** What the person can change of a model: its default effort, and whether it is switched off. */
-type Setting = { readonly kind: 'effort'; readonly effort: string } | { readonly kind: 'blocked'; readonly blocked: boolean }
+/** What the person can change of a model: its default effort, and whether it is switched off; and of an agent, whether it is off. */
+type Setting =
+  | { readonly kind: 'effort'; readonly effort: string }
+  | { readonly kind: 'blocked'; readonly blocked: boolean }
+  | { readonly kind: 'off'; readonly off: boolean }
+
+/** The model an agent's own switch is kept under, as no model of the agent's has an empty id. */
+const WHOLE = ''
 
 /* One model's setting the person changed, held until a read confirms it. */
 interface Change {
@@ -114,12 +121,13 @@ const held = (read: ReadonlyArray<AgentModels>, changes: ReadonlyMap<string, Cha
   return read.map((offered) => {
     const mine = [...changes.values()].filter((change) => change.agentId === offered.agentId)
     if (mine.length === 0) return offered
-    let { defaults, blocked } = offered
+    let { defaults, blocked, off } = offered
     for (const { model, wanted } of mine) {
       if (wanted.kind === 'effort') defaults = [...defaults.filter((one) => one.model !== model), { model, effort: wanted.effort }]
+      else if (wanted.kind === 'off') off = wanted.off
       else blocked = wanted.blocked ? (blocked.includes(model) ? blocked : [...blocked, model]) : blocked.filter((one) => one !== model)
     }
-    return { ...offered, defaults, blocked }
+    return { ...offered, defaults, blocked, ...(off === undefined ? {} : { off }) }
   })
 }
 
@@ -134,7 +142,9 @@ const keyOf = (agentId: string, model: string, kind: Setting['kind']) => JSON.st
 const send = (client: Client, change: Change) =>
   change.wanted.kind === 'effort'
     ? client.setDefaultEffort({ agentId: change.agentId, model: change.model, effort: change.wanted.effort })
-    : client.setModelBlocked({ agentId: change.agentId, model: change.model, blocked: change.wanted.blocked })
+    : change.wanted.kind === 'off'
+      ? client.setAgentOff({ agentId: change.agentId, off: change.wanted.off })
+      : client.setModelBlocked({ agentId: change.agentId, model: change.model, blocked: change.wanted.blocked })
 
 /* Writes what the person wants of one model's setting; once it is answered, a later change is written next. */
 const write = (client: Client, store: Store, key: string, change: Change) => {
@@ -232,6 +242,19 @@ export const useSetModelBlocked = () => {
   return useCallback(
     (input: { readonly agentId: string; readonly model: string; readonly blocked: boolean }, failed: () => void = quiet) =>
       change(client, input.agentId, input.model, { kind: 'blocked', blocked: input.blocked }, failed),
+    [client],
+  )
+}
+
+/**
+ * Turns an agent off as a whole, or on again: every picker leaves its models out or offers them at once, and the switch
+ * goes back, telling `failed`, if the runtime doesn't take it. Its models' own switches stay as they were.
+ */
+export const useSetAgentOff = () => {
+  const { client } = useServices()
+  return useCallback(
+    (input: { readonly agentId: string; readonly off: boolean }, failed: () => void = quiet) =>
+      change(client, input.agentId, WHOLE, { kind: 'off', off: input.off }, failed),
     [client],
   )
 }

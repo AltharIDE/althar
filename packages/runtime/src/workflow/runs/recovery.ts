@@ -17,6 +17,7 @@ import { causeGone, causeKnown } from '../../agents/installs/startCause'
 import {
   AttentionClosed,
   type GitFailed,
+  type NoRoom,
   NotFound,
   NotHeld,
   NothingToWaitFor,
@@ -27,6 +28,7 @@ import {
 } from '../../kit/errors/errors'
 import { type ExternalWait, type Observation, externalWaitOf, observeExternal, waitOutcome, waitTime } from './externalWaits'
 import { backoff, contained } from '../../store/instance/failures'
+import { isAgentOff } from '../../agents/models/preferences'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
 import { moveAttempt, reopenAttempt } from '../../store/records/nodeAttempts'
@@ -143,6 +145,7 @@ interface RunRecoveryDependencies {
     | UnknownAgent
     | SessionFailed
     | GitFailed
+    | NoRoom
     | TaskRefused
     | SqlError.SqlError
     | Schema.SchemaError
@@ -1372,7 +1375,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             { review: held.nodeKey === 'review', order: 'underway' },
           )
           if (!resumed) return yield* touchCard(held.taskId)
-          const unavailable = worker?.refuses(held)
+          // Its agent turned off since, it starts where its work goes now, whatever the worker says of that agent.
+          const unavailable = (yield* isAgentOff(held.agentId)) ? undefined : worker?.refuses(held)
           if (unavailable !== undefined)
             return yield* new SessionFailed({ agentId: held.agentId, reason: unavailable, summary: unavailable })
           const resuming = yield* envelope('thread.send', { threadId: current.threadId, resumed: held.attemptId })
@@ -1807,15 +1811,19 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           if (connection && !online) continue
           // Waiting for a reset, it goes on at once if its agent's account is not out of usage any more: the person reset it,
           // or a fresh reading shows room (Limits). A new step held for being nearly out, or handed over, waits for its time.
+          // Held for an agent the person turned off since, it goes on at once, where its work goes now (`route`).
           const back =
-            !connection &&
-            hold.why !== undefined &&
-            hold.left === undefined &&
-            Option.isNone(
-              yield* (hold.account != null ? limits.outAccount(hold.account) : limits.out(hold.heldFor, step.projectId)).pipe(
-                contained('Runs.held', () => Option.some<Out>({ agentId: hold.heldFor, accountId: '', resetsAt: null, until: hold.until })),
-              ),
-            )
+            (!connection && (yield* isAgentOff(hold.heldFor).pipe(contained('Runs.held', () => false)))) ||
+            (!connection &&
+              hold.why !== undefined &&
+              hold.left === undefined &&
+              Option.isNone(
+                yield* (hold.account != null ? limits.outAccount(hold.account) : limits.out(hold.heldFor, step.projectId)).pipe(
+                  contained('Runs.held', () =>
+                    Option.some<Out>({ agentId: hold.heldFor, accountId: '', resetsAt: null, until: hold.until }),
+                  ),
+                ),
+              ))
           due.push({
             key: step.attemptId,
             at: back ? 0 : Date.parse(hold.until),
@@ -1831,9 +1839,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             contained('Runs.held', () => undefined),
           )
           if (out === undefined) continue
+          // Waiting on an agent the person turned off since, it goes now: its start goes where its work goes (`route`).
+          const off = yield* isAgentOff(message.agentId).pipe(contained('Runs.held', () => false))
           due.push({
             key: message.turnId,
-            at: Option.isSome(out) ? Date.parse(out.value.until) : 0,
+            at: Option.isSome(out) && !off ? Date.parse(out.value.until) : 0,
             run: Effect.andThen(
               Effect.sync(() => given.add(message.turnId)),
               deliverWaiting(message),

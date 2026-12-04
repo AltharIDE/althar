@@ -21,6 +21,7 @@ import type { PlanUsage } from '../../agents/accounts/planUsage'
 import { presetModels } from '../../agents/models/presetModels'
 import type { SignIns } from '../../agents/accounts/signIns'
 import { usableModels } from '../../agents/models/usableModels'
+import { agentsOff } from '../../agents/models/preferences'
 import { countdownNow } from '../../policy/plansAndReviews'
 import { Reviews } from '../reviews/reviews'
 import { Instance } from '../../store/instance/instance'
@@ -781,7 +782,7 @@ export class Plans extends Context.Service<
                   why: before.reads === true ? 'review_stays' : 'review_from_pull_request',
                 })
               // The models as the agents list them, for a lead and a reviewer the preset names, and a reviewer it lacks.
-              const models = presetModels(yield* usableModels(plan.projectId).pipe(Effect.orElseSucceed(() => [])))
+              const models = presetModels(yield* usableModels(plan.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
               // Its review is what the preset promises: with no model but the lead's own to give it, nothing changes.
               if (preset.parts.checked !== 'none' && reviewerOfPreset(before, preset.parts, models) === null)
                 return yield* ChangeRefused.of({

@@ -24,6 +24,7 @@ import {
   whoWords,
 } from '../../agents/accounts/limits'
 import type { AutoModels } from '../../agents/models/modelMoves'
+import { isAgentOff } from '../../agents/models/preferences'
 import { moveAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
 import { type Policies, type UsageLimit, usageLimitOf } from '../../policy/policies'
@@ -245,6 +246,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
     Effect.gen(function* () {
       const worker = yield* workerChoice(run, step)
       if (startFailed && worker === undefined) return false
+      // Turned off, its step goes elsewhere as it starts (Limits' `route`): never held for its reset, on a worker either.
+      if (yield* isAgentOff(planned.agentId)) return false
       const moveOn = (yield* usageLimitOfRun(run)) === 'move'
       const out = moveOn && worker !== undefined ? Option.getOrNull(yield* limits.out(planned.agentId, run.projectId)) : null
       const low =
@@ -384,6 +387,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const lowAtStart = (run: RunRow, planned: PlanStep) =>
     Effect.gen(function* () {
       if ((yield* usageLimitOfRun(run)) === 'move') return Option.none<Room>()
+      // Turned off, its step goes elsewhere as it starts (Limits' `route`): never held for its reset.
+      if (yield* isAgentOff(planned.agentId)) return Option.none<Room>()
       if (Option.isSome(yield* limits.out(planned.agentId, run.projectId))) return Option.none<Room>()
       return yield* limits.nearlyOut(planned.agentId, run.projectId, planned.model ?? undefined)
     })
@@ -468,16 +473,19 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
     Effect.gen(function* () {
       const currentModel = yield* modelOnStep(on.run.taskId, on.step, agentId)
       const out = Option.getOrNull(yield* accountId === null ? limits.out(agentId, on.run.projectId) : limits.outAccount(accountId))
-      if ((yield* usageLimitOfRun(on.run)) === 'move') {
+      // An agent the person turned off is never waited for, nor asked about: its work moves on whatever the project's rule says.
+      const off = yield* isAgentOff(agentId)
+      if (off || (yield* usageLimitOfRun(on.run)) === 'move') {
         const { implement, review: plannedReview } = yield* stepsOf(on.run)
         const planned = on.step === 'review' ? plannedReview : implement
         const other = yield* otherStepOf(on.run, on.step === 'review' ? 'review' : 'implement')
-        // The same agent's next account first, on the same model, where the project turned that on; then the next free agent.
+        // The same agent's next account first, on the same model, where the project turned that on, unless the agent is off;
+        // then the next free agent.
         const tried: ModelChoice[] = []
         for (;;) {
           const worker = yield* workerChoice(on.run, on.step)
           const next =
-            worker === undefined && (yield* nextAccount(agentId, on.run.projectId))
+            !off && worker === undefined && (yield* nextAccount(agentId, on.run.projectId))
               ? { agentId, model: currentModel, ownWork: false }
               : yield* limits.free({
                   besides: [agentId],
@@ -537,6 +545,14 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
             )
           if (started || !(yield* going(on.run))) return
           tried.push({ agentId: next.agentId, model })
+        }
+        // Off, with nothing free to take it: never a hold for its reset nor a question about its usage. The step goes on as
+        // a start on it would, which doesn't start and says plainly that the agent is off and nothing else has room.
+        if (off) {
+          if (tried.length === 0) yield* holdForLimit(on, agentId, accountId, out)
+          const handing = yield* envelope('thread.send', { threadId: on.run.threadId, usageLimit: on.attemptId })
+          const info: StuckInfo = { step: on.step, why: 'usage_limit', detail: null, agentId, round: on.iteration, open: 0 }
+          return yield* dependencies.carryOn(on.run, on.attemptId, info, { kind: 'retry', agentId }, handing, currentModel)
         }
       }
       yield* waitOrAsk(on, agentId, accountId, out)
@@ -649,13 +665,14 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const resetsAt = out?.resetsAt ?? null
       const fromNamed = yield* limits.named(agentId, currentModel, accountId)
       const from = whoWords(fromNamed)
-      if (usageLimitOf((yield* policies.current(thread.projectId)).rules) === 'move') {
-        // The same agent's next account first, where the project turned that on; then the next free agent.
+      const off = yield* isAgentOff(agentId)
+      if (off || usageLimitOf((yield* policies.current(thread.projectId)).rules) === 'move') {
+        // The same agent's next account first, where the project turned that on, unless the agent is off; then the next free agent.
         const tried: ModelChoice[] = []
         for (;;) {
           const worker = thread.taskId === null ? undefined : yield* workerChoiceFor(dependencies.workers, thread.projectId, thread.taskId)
           const next =
-            worker === undefined && (yield* nextAccount(agentId, thread.projectId))
+            !off && worker === undefined && (yield* nextAccount(agentId, thread.projectId))
               ? { agentId, model: currentModel }
               : yield* limits.free({
                   besides: [agentId],

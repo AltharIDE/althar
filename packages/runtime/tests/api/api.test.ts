@@ -1516,8 +1516,11 @@ describe('accounts, through the API', () => {
           assert.deepStrictEqual([listed?.rotateAccounts, listed?.onlyAccounts], [true, { codex: [work.id] }])
           yield* client.SetProjectAccounts({ commandId: commandId(), projectId: project.id, rotate: true, only: null })
           assert.isNull((yield* client.ListProjects()).projects.find((each) => each.id === project.id)?.onlyAccounts)
-          const refused = yield* Effect.flip(client.RemoveAccount({ commandId: commandId(), accountId: codex?.accounts[0]?.id ?? '' }))
-          assert.deepStrictEqual([refused.reason, refused.message], ['AccountRefused', "That's the agent's usual sign-in: it stays."])
+          // The usual folder's account is removed too; an agent left with none is signed out, as routing and the pickers read it.
+          const opencode = (yield* client.Status({})).agents.find((agent) => agent.id === 'opencode')
+          for (const account of opencode?.accounts ?? []) yield* client.RemoveAccount({ commandId: commandId(), accountId: account.id })
+          const left = (yield* client.Status({ recheck: true })).agents.find((agent) => agent.id === 'opencode')
+          assert.deepStrictEqual([left?.accounts.length, left?.signIn], [0, 'signed_out'])
           // Where nothing can open Terminal, the person is given the line to run.
           const { client: plain } = yield* connected({ noTerminal: true })
           const [main] = (yield* plain.Status({})).agents.find((agent) => agent.id === 'codex')?.accounts ?? []
