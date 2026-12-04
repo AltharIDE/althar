@@ -222,6 +222,11 @@ export const ErrorCode = OpenUnion(
      * window shows it as it is now, for them to press again.
      */
     Schema.Struct({ _tag: Schema.Literal('DraftChanged'), what: OpenLiterals(['review', 'issue', 'automation'], 'unknown') }),
+    /**
+     * A task's folder that wasn't made, or put back, as the disk it goes on hasn't the room for it: what is free there,
+     * and about what the folder needs with room to set it up and work in it, in bytes.
+     */
+    Schema.Struct({ _tag: Schema.Literal('NoRoom'), free: Schema.Number, needed: Schema.Number }),
     /** An agent is at work on the task already. */
     bare('SessionRunning'),
     /** The task has no agent at work to stop or tell. */

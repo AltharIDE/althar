@@ -31,6 +31,7 @@ import {
   PublishRefused,
   PushRefused,
   DraftChanged,
+  NoRoom,
   NoChangeToOpen,
   NoSession,
   NotFound,
@@ -203,6 +204,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
       return [new RulesChanged({ projectId: 'p', revision: 2, expected: 1 })]
     case 'DraftChanged':
       return [new DraftChanged({ draftId: 'd', what: code.what })]
+    case 'NoRoom':
+      return [new NoRoom({ path: '/tasks/a', free: code.free, needed: code.needed })]
     case 'NotARepository':
       return [{ _tag: code._tag, path: code.path }]
     case 'FolderRefused':

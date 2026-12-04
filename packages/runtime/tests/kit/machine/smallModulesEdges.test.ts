@@ -973,9 +973,16 @@ const cleanedOf = (workspaceId: string) =>
 const LOW_DISK = { total: 1_000_000, free: 50_000, used: 950_000 }
 
 describe('finished tasks’ folders when the disk runs low', () => {
+  /** A wait of a week, as the person may choose: what the disk running low cuts short. Smart's folders went as they finished. */
+  const aWeek = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`INSERT INTO settings (key, value, updated_at) VALUES ('folder_wait', 'week', ${new Date().toISOString()})`
+  })
+
   it.live('removes a task whose wait is not up, on the same disk, and says it ran low on space', () =>
     Effect.gen(function* () {
       const one = yield* settled('done', 1, 'Low on space')
+      yield* aWeek
       const cleanup = yield* FolderCleanup
       yield* cleanup.sweep
       assert.strictEqual(yield* cleanedOf(one.workspaceId), 'cleaned')
@@ -986,6 +993,7 @@ describe('finished tasks’ folders when the disk runs low', () => {
   it.live('leaves one alone where the disk’s device cannot be told', () =>
     Effect.gen(function* () {
       const one = yield* settled('done', 1, 'Unknown device')
+      yield* aWeek
       yield* (yield* FolderCleanup).sweep
       assert.strictEqual(yield* cleanedOf(one.workspaceId), 'ready')
     }).pipe(Effect.provide(runtime(':memory:', {}, { disk: () => Effect.succeed(LOW_DISK), device: () => Effect.succeed(null) }))),
@@ -994,6 +1002,7 @@ describe('finished tasks’ folders when the disk runs low', () => {
   it.live('leaves one on another disk than the folders new tasks go to', () =>
     Effect.gen(function* () {
       const one = yield* settled('done', 1, 'Other disk')
+      yield* aWeek
       yield* (yield* FolderCleanup).sweep
       assert.strictEqual(yield* cleanedOf(one.workspaceId), 'ready')
     }).pipe(
@@ -1052,10 +1061,10 @@ describe('what finished tasks’ folders say', () => {
     assert.strictEqual(goneWords('hand', 0, 20 * 1024 ** 3), 'You removed its folder · 20 GB')
   })
 
-  it('waits as long as each choice says, smart by how the task ended', () => {
+  it('waits as long as each choice says, smart not at all, however the task ended', () => {
     assert.deepStrictEqual(
       (['review', 'merged', 'done', 'abandoned'] as const).map((kind) => waitDays('smart', kind)),
-      [0, 3, 7, 14],
+      [0, 0, 0, 0],
     )
     assert.deepStrictEqual(
       (['day', 'week', 'month', 'never'] as const).map((wait) => waitDays(wait, 'merged')),

@@ -301,6 +301,11 @@ export interface WorkflowConfig {
   readonly leftEvery?: Duration.Duration
   /** How full the disk a folder is on is read, in bytes: the system's own figures unless a test says, so none depends on the Mac it runs on. */
   readonly disk?: (path: string) => Effect.Effect<{ readonly total: number; readonly free: number; readonly used: number } | null>
+  /**
+   * How much is free, in bytes, on the disk a new task's folder goes on, asked before it is made
+   * (workspace/worktrees/room.ts): the system's own figure unless a test says; null where unreadable.
+   */
+  readonly room?: (path: string) => Effect.Effect<number | null>
   /** Which device a path is on, so a clean-up for one disk takes only folders on it: the system's own unless a test says; null where unreadable. */
   readonly device?: (path: string) => Effect.Effect<number | null>
   /** How many tasks are at work at once here, and how what waits for a place is looked at (`workflow/busy/busy.ts`). */

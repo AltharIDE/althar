@@ -76,6 +76,14 @@ export const versionWords = (homeVersion: number, clientVersion: number): string
       ? 'This home runs a newer Althar than this one. Update this one, then connect again.'
       : 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'
 
+/** A size as the interface says it: 2.3 GB, 14 GB, 640 MB, under 1 MB. */
+const bytesWords = (bytes: number) => {
+  const gb = bytes / 1024 ** 3
+  if (bytes < 1024 ** 2) return bytes <= 0 ? 'no space' : 'under 1 MB'
+  if (gb < 1) return `${Math.round(bytes / 1024 ** 2)} MB`
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`
+}
+
 /** What isn't there any more, by the noun the interface says. */
 const gone = {
   project: 'project',
@@ -241,6 +249,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
           : code.what === 'automation'
             ? 'The automation changed since you looked. Look at it again first.'
             : undefined
+    case 'NoRoom':
+      return `The disk where task folders go has ${bytesWords(code.free)} free, and this task’s folder needs about ${bytesWords(code.needed)}. Free some space there, then try again.`
     case 'SessionRunning':
       return 'An agent is already working on this task.'
     case 'NoSession':

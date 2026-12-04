@@ -8522,6 +8522,39 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["NoRoom"],
+              "type": "string"
+            },
+            "free": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            },
+            "needed": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": ["Infinity", "-Infinity", "NaN"],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "free", "needed"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SessionRunning"],
               "type": "string"
             }
@@ -11219,6 +11252,7 @@
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
                       "DraftChanged",
+                      "NoRoom",
                       "SessionRunning",
                       "NoSession",
                       "RetryRefused",

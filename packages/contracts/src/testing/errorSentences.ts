@@ -1121,6 +1121,11 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'DraftChanged', what: 'review' }, said: 'The review draft changed since you looked. Look again, then post it.' },
   { code: { _tag: 'DraftChanged', what: 'issue' }, said: 'The issue draft changed since you looked. Look again, then file it.' },
   { code: { _tag: 'DraftChanged', what: 'automation' }, said: 'The automation changed since you looked. Look at it again first.' },
+  // New with it: a client released before it reads the same sentence as the home's message.
+  {
+    code: { _tag: 'NoRoom', free: 127 * 1024 ** 2, needed: 1.2 * 1024 ** 3 },
+    said: 'The disk where task folders go has 127 MB free, and this task’s folder needs about 1.2 GB. Free some space there, then try again.',
+  },
   ...(Object.keys(BARE) as Array<keyof typeof BARE>).map((tag): PinnedSentence => ({ code: { _tag: tag }, said: BARE[tag] })),
   ...PROJECTS,
   ...HOSTS,

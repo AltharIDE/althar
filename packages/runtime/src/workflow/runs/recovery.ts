@@ -17,6 +17,7 @@ import { causeGone, causeKnown } from '../../agents/installs/startCause'
 import {
   AttentionClosed,
   type GitFailed,
+  type NoRoom,
   NotFound,
   NotHeld,
   NothingToWaitFor,
@@ -141,6 +142,7 @@ interface RunRecoveryDependencies {
     | UnknownAgent
     | SessionFailed
     | GitFailed
+    | NoRoom
     | TaskRefused
     | SqlError.SqlError
     | Schema.SchemaError

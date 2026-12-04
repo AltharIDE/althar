@@ -40,6 +40,7 @@ import {
   BranchNotFound,
   type ChangedSinceSeen,
   type GitFailed,
+  type NoRoom,
   NoChangeToOpen,
   NotFound,
   type OutwardUncertain,
@@ -174,6 +175,7 @@ export interface ChangePublishingDependencies {
     boolean,
     | UnknownAgent
     | GitFailed
+    | NoRoom
     | NotFound
     | SessionRunning
     | SessionFailed

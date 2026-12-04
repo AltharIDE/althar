@@ -36,6 +36,7 @@ import {
   ChangeRefused,
   FolderRefused,
   type GitFailed,
+  type NoRoom,
   NotARepository,
   NotFound,
   ProjectRefused,
@@ -44,6 +45,7 @@ import {
 import { forkOf, onRemote } from '../../kit/git/forks'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { makeScratch } from '../worktrees/firstWrite'
+import { roomFor } from '../worktrees/room'
 import {
   addDetachedWorktree,
   addWorktree,
@@ -376,7 +378,8 @@ export const startCommitOf = (repository: string, base: string, from = 'origin',
  * another project on the same repository or an earlier profile, gets the next
  * free name instead of failing. A plain task's has no branch: it is detached
  * at that commit, with a scratch folder git ignores, and its branch's name
- * is kept for when its lead first changes the repository.
+ * is kept for when its lead first changes the repository. A disk without the
+ * room for it refuses it first (`NoRoom`, workspace/worktrees/room.ts).
  */
 export const prepareWorktree = (
   repository: string,
@@ -395,6 +398,8 @@ export const prepareWorktree = (
       branch = `${planned.branch}-${n}`
       worktree = `${planned.worktree}-${n}`
     }
+    // Said before git starts, where the disk hasn't the room: never git's own words from halfway through.
+    yield* roomFor(worktree, repository, baseCommit)
     if (plain) {
       yield* addDetachedWorktree(repository, worktree, baseCommit)
       yield* makeScratch(worktree)
@@ -505,7 +510,7 @@ export class Projects extends Context.Service<
       readonly shelf?: 'scratch'
       /** With `shelf`, an artifact's own chat rather than an aside: about the canvas by its id, or one it draws first with null. */
       readonly artifact?: { readonly canvasId: string | null }
-    }): Effect.Effect<CreatedTask, NotFound | RepositoriesNeeded | BranchNotFound | GitFailed | Failure | ChangeRefused>
+    }): Effect.Effect<CreatedTask, NotFound | RepositoriesNeeded | BranchNotFound | GitFailed | NoRoom | Failure | ChangeRefused>
     /**
      * Starts another change in a task (a task is a conversation plus parts,
      * "A task holds as many changes as it needs"): a branch of its own, in a
@@ -526,7 +531,7 @@ export class Projects extends Context.Service<
       /** Another change of the task's this one waits for to merge, without building on its code: both go into the same branch. */
       readonly waitsFor?: string
       readonly actorId: ActorId
-    }): Effect.Effect<StartedChange, NotFound | ChangeRefused | BranchNotFound | GitFailed | Failure>
+    }): Effect.Effect<StartedChange, NotFound | ChangeRefused | BranchNotFound | GitFailed | NoRoom | Failure>
     /** A project's repositories, as this device has them: each one's branch, remote, role, and the fork it is. */
     repositories(projectId: string): Effect.Effect<ReadonlyArray<ProjectRepository>, NotFound | Failure>
     /** Renames a project. Its slug, and so its worktrees' folders, stay as they were made; its mark stays too. */

@@ -245,36 +245,47 @@ over it.
 ## Finished tasks' folders
 
 A worktree of a JavaScript project can take 2 GB or more, so finished
-tasks' folders go after a wait, and come back when the task needs them.
+tasks' folders go as their tasks finish, and come back when the task needs
+them.
 
-- **A task is finished once it is in Settled:** done or abandoned. A merged
-  task with commits after its pull request isn't.
-- **The wait is the person's choice** (`folder_wait`), in Settings › Work on
-  this computer, "Remove finished tasks' folders". **Smart** is the default:
-
-  | Task | Wait |
-  | --- | --- |
-  | A review | Right away |
-  | A merged change | 3 days |
-  | A done quick task | A week |
-  | An abandoned one | 2 weeks |
-  | Any, below 10% of the disk free | Sooner, oldest first, until 15% is free |
-
-  Or one wait for all (a day, a week, a month), or only on Clean up. The wait
-  runs from the latest of: when it settled, when its screen was last opened,
-  and when its folder was last opened from Althar. A sweep runs two minutes
-  after Althar starts and every hour.
+- **A task is finished once it is in Settled:** merged, done or abandoned. A
+  merged task with commits after its pull request isn't.
+- **When is the person's choice** (`folder_wait`), in Settings › Work on this
+  computer, "Remove finished tasks' folders". **Smart** is the default: each
+  folder goes as its task finishes, unless something still needs it (below).
+  Or one wait for all (a day, a week, a month), sooner, oldest first, while
+  less than 10% of the disk is free, until 15% is; or only on Clean up. A
+  wait runs from the latest of: when it settled, when its screen was last
+  opened, and when its folder was last opened from Althar. A sweep runs two
+  minutes after Althar starts and every five minutes after, so a folder goes
+  within minutes of its task's agents stopping.
 - **What goes:** the folder, its review copy (`.review/<task>`), and the
-  task's folder once empty. The branch stays, and the folder's last commit is
-  kept under `refs/althar/kept/<workspace>`. The thread says so in a line
-  ("Folder removed 3 days after the task finished · 2.3 GB").
+  task's folder once nothing is left in it but what agents' tools keep there
+  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like).
+  The branch stays, and the folder's last commit is kept under
+  `refs/althar/kept/<workspace>`. The thread says so in a line ("Folder
+  removed as the task finished · 2.3 GB"); a folder someone deleted by hand
+  is only marked gone, with no line. Task folders left behind before, holding
+  only what tools kept, go at the next sweep, as do the records of folders
+  deleted by hand.
 - **A folder another tool made never goes** ([bringing in other tools'
   work](#bringing-in-other-tools-work)): it is that tool's to remove.
-- **What holds a folder back:** uncommitted changes; an abandoned change
-  whose commits were pushed nowhere; something running from it or setting it
-  up; being opened from Althar today; or git not being able to say what's in
-  it. This is asked again just before it goes, under the same lock that
-  bringing it back, opening it and running take.
+- **What holds a folder back:** uncommitted changes that never left it (a
+  picture its lead handed as evidence, or showed, did: Althar keeps its own
+  copy); something running from it or setting it up; being opened from
+  Althar today; or git not being able to say what's in it. Its commits never
+  do: they stay on its branch, and the last under its kept ref. An
+  artifact's own chat keeps its folder while the artifact is there, as its
+  canvas's files are drawn there. This is asked again just before it goes,
+  under the same lock that bringing it back, opening it and running take.
+- **Room first.** Before a task's folder is made or put back, the disk it
+  goes on is asked for room: the commit's files and 1 GB beside them for its
+  setup, builds and agent. Without it, the task isn't made, and the person
+  reads what is free and about what it needs (`NoRoom`), never git's "No
+  space left on device" from halfway through a checkout. A worker asks the
+  same before it takes in a run's files from its home, and before it checks
+  them out, and says so in its own words; a run's checkout there goes once
+  the run's end is recorded.
 - **Coming back.** A task whose folder went still shows its diff, commits and
   committed documents from the kept commit, and its screenshots from the
   artifact store. Its folder comes back at the same path before anything
@@ -295,9 +306,12 @@ tasks' folders go after a wait, and come back when the task needs them.
   Remove. Clean up takes what nothing holds, and says what it freed.
 - **It is housekeeping:** nothing in Needs you, no notifications.
 
-Off by default was turned down because nobody would turn it on.
-Right-away removal was turned down because a merged task is often run or
-followed up in the next days.
+Off by default was turned down because nobody would turn it on. Waiting
+days by how a task ended was the first default, as a merged task is often
+run or followed up in the next days; it filled a disk of 460 GB (2 December
+2026), mostly with folders held back for their commits or screenshots, and
+gave way to removal as each task finishes, since a folder comes back by
+itself in about a minute when it is needed.
 
 ## A worktree whose link broke
 
