@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect } from 'effect'
+import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Secrets } from '../../../src/connections/secrets'
@@ -15,7 +15,7 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Plans } from '../../../src/workflow/plans/plans'
 import { Shelves } from '../../../src/workflow/tasks/shelves'
 import { Projects } from '../../../src/workspace/projects/projects'
-import { fakeConnectors, repository } from '../../support/support'
+import { fakeConnectors, repository, until } from '../../support/support'
 
 /*
  * An aside asked for what needs an install, on a real lead (docs/decisions/tasks.md, "Asides"): it says it becomes a task, waits
@@ -91,21 +91,10 @@ describe('an aside that needs an install, on a real lead', () => {
         yield* plans.start(planId, instance.personId)
         const items = sql<{ kind: string; content: string }>`
           SELECT kind, content FROM thread_items WHERE thread_id = ${task.threadId} ORDER BY sequence`
-        /** Until `done`, then the thread as it stands. */
-        const until = (what: string, done: Effect.Effect<boolean, unknown>) =>
-          Effect.gen(function* () {
-            const started = Date.now()
-            while (!(yield* done)) {
-              if (Date.now() - started > 4 * 60_000) {
-                for (const item of yield* items) say(`${item.kind}: ${item.content.slice(0, 600)}`)
-                assert.fail(`${what} took over four minutes`)
-              }
-              yield* Effect.sleep(Duration.seconds(1))
-            }
-          })
         const turns = sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${task.threadId}`
-        const over = (n: number) => Effect.map(turns, (rows) => rows.filter((row) => row.state === 'completed').length >= n)
-        yield* until('its first turn', over(1))
+        /** Until that many of its turns are over. */
+        const over = (n: number) => until(turns, (rows) => rows.filter((row) => row.state === 'completed').length >= n, `turn ${n}`)
+        yield* over(1)
         const [call] = yield* sql<{ payload: string }>`
           SELECT payload FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck' AND state = 'open'`
         say(`It waits: ${call?.payload ?? 'no call'}`)
@@ -117,7 +106,7 @@ describe('an aside that needs an install, on a real lead', () => {
           shelf: null,
           envelope: yield* Runtime.envelope('task.shelve', { taskId: task.taskId, shelf: null }),
         })
-        yield* until('the turn after the press', over(2))
+        yield* over(2)
         const after = yield* items
         for (const item of after) if (item.kind !== 'agent_thought') say(`${item.kind}: ${item.content.slice(0, 400)}`)
         assert.isTrue(
