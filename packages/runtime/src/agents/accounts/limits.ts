@@ -17,7 +17,8 @@ import { NotFound } from '../../kit/errors/errors'
 import { accountsOf, accountStrategyOf, Policies, usageLimitOf } from '../../policy/policies'
 import { timestamp } from '../../store/records/records'
 import { SignIns } from './signIns'
-import { type AgentModels, Models } from '../models/models'
+import { type AgentModels, Models, takesWork } from '../models/models'
+import { isAgentOff } from '../models/preferences'
 import { ModelFacts } from '../models/modelFacts'
 import { makerOf, modelKey } from '../models/modelMaker'
 import { Installs, isInstalled } from '../installs/installs'
@@ -49,7 +50,8 @@ import { Installs, isInstalled } from '../installs/installs'
 export interface Unable {
   /** The agent's name. */
   readonly agent: string
-  readonly why: 'signed_out' | 'out' | 'refused'
+  /** `off`: the person turned the agent off as a whole, so its work goes to the next fallback, never to a sign-in. */
+  readonly why: 'off' | 'signed_out' | 'out' | 'refused'
   /** For `out`: when it is tried again. */
   readonly until?: string
   /** For `refused`: the provider whose sign-in the agent was refused, as the person knows it. */
@@ -244,7 +246,18 @@ export const routeWords = (input: {
   readonly from: { readonly agent: string; readonly model: string | null }
   /** Where it carries on: the same model through another agent, or (`otherModel`) another model where none has it. */
   readonly to?: { readonly agent: string; readonly model: string | null; readonly otherModel?: boolean }
+  /**
+   * The agent itself can't take work, not only its model: turned off (`true`), or left with no account (`no_account`). The
+   * work goes to the next that can take it.
+   */
+  readonly agentOff?: boolean | 'no_account'
 }): string => {
+  if (input.agentOff !== undefined && input.agentOff !== false) {
+    const off = input.agentOff === 'no_account' ? `${input.from.agent} has no account here` : `${input.from.agent} is turned off`
+    if (input.to === undefined) return `${off}, and no other agent has room to take the work.`
+    if (input.to.otherModel !== true && input.to.model !== null) return `${off}: ${input.to.model} carries on through ${input.to.agent}.`
+    return `${off}, so ${whoWords(input.to)} takes the work over.`
+  }
   const off = `${input.from.model ?? 'Its model'} is turned off for ${input.from.agent}`
   if (input.to === undefined) return `${off}, and no other agent with room offers it.`
   if (input.to.otherModel !== true) return `${off}: it carries on through ${input.to.agent}.`
@@ -382,7 +395,9 @@ export class Limits extends Context.Service<
     canTakeOver(choices: ReadonlyArray<{ readonly agentId: string; readonly accountId: string }>): Effect.Effect<boolean, Failure>
     /**
      * Where work on the agent's model can run: there, unless the person turned the model off for the agent; then the same
-     * model through another agent with room (`elsewhere`), or, where none has it, `none`.
+     * model through another agent with room (`elsewhere`), or, where none has it, `none`. Where they turned the agent off
+     * as a whole, the same model through another agent, else the next free model, as a usage fallback takes it
+     * (`elsewhere`, `off`), or, where none is free, `off`: never the agent itself, on any model.
      */
     route(input: {
       readonly agentId: string
@@ -395,7 +410,10 @@ export class Limits extends Context.Service<
       /** Other agents it doesn't go to, as ones that stopped listing it too. */
       readonly besides?: ReadonlyArray<string>
     }): Effect.Effect<
-      { readonly kind: 'here' } | { readonly kind: 'elsewhere'; readonly to: Takeover } | { readonly kind: 'none' },
+      | { readonly kind: 'here' }
+      | { readonly kind: 'elsewhere'; readonly to: Takeover; readonly off?: 'off' | 'no_account' }
+      | { readonly kind: 'none' }
+      | { readonly kind: 'off'; readonly why: 'off' | 'no_account' },
       Failure
     >
     /**
@@ -530,6 +548,9 @@ export class Limits extends Context.Service<
 
       const nearly = (room: Option.Option<Room>) => Option.isSome(room) && room.value.leftPercent < NEARLY_OUT
 
+      /** Whether the person turned the agent off as a whole: none of its work goes to it (`takesWork`). */
+      const agentOff = (agentId: string) => isAgentOff(agentId).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+
       /** New conversations follow the project's strategy; signed-out and exhausted accounts are skipped by the caller. */
       const byStrategy = (list: ReadonlyArray<Account>, model?: string, projectId?: string, reserve?: number) =>
         Effect.gen(function* () {
@@ -630,7 +651,7 @@ export class Limits extends Context.Service<
           if (last === undefined) return null
           // History includes automatic picks too. Reuse one only while the agent still offers it; otherwise use its own default.
           const offered = (yield* models.catalog).find((one) => one.agentId === input.agentId)
-          return offered?.models.some((one) => one.id === last.model && !isAgentDefault(one)) && !offered.blocked.includes(last.model)
+          return offered?.models.some((one) => one.id === last.model && !isAgentDefault(one)) && takesWork(offered, last.model)
             ? last.model
             : null
         })
@@ -689,13 +710,15 @@ export class Limits extends Context.Service<
           > = []
           for (const entry of agents.list) {
             const agentId = entry.definition.id
+            const offered = catalog.find((one) => one.agentId === agentId)
             if (
               input.besides?.includes(agentId) ||
               (input.only !== undefined && input.only !== agentId) ||
-              !isInstalled(installs, entry.definition)
+              !isInstalled(installs, entry.definition) ||
+              // Turned off as a whole, it takes no work, on any model: not even as the last way there is.
+              offered?.off === true
             )
               continue
-            const offered = catalog.find((one) => one.agentId === agentId)
             const preferred =
               input.projectId === undefined
                 ? null
@@ -704,7 +727,7 @@ export class Limits extends Context.Service<
                     projectId: input.projectId,
                     ...(input.planned === undefined ? {} : { planned: input.planned }),
                   })
-            const available = (offered?.models ?? []).filter((one) => !offered?.blocked.includes(one.id))
+            const available = (offered?.models ?? []).filter((one) => takesWork(offered, one.id))
             const known = available.filter((one) => !isAgentDefault(one))
             // A default-only agent can still take work; blocking every offered model cannot.
             const candidates =
@@ -848,7 +871,9 @@ export class Limits extends Context.Service<
         readonly planned?: { readonly agentId: string; readonly model: string | null }
       }) =>
         Effect.gen(function* () {
-          const ids = agents.list.map((entry) => entry.definition.id)
+          // Turned off, an agent is none of the person's choices either.
+          const off = new Set((yield* models.catalog).filter((one) => one.off).map((one) => one.agentId))
+          const ids = agents.list.map((entry) => entry.definition.id).filter((id) => !off.has(id))
           const rather = input.rather ?? []
           const found: Array<{ readonly agentId: string; readonly accountId: string; readonly model: string | null }> = []
           for (const agentId of [...ids.filter((id) => !rather.includes(id)), ...ids.filter((id) => rather.includes(id))]) {
@@ -869,6 +894,7 @@ export class Limits extends Context.Service<
       const canTakeOver = (list: ReadonlyArray<{ readonly agentId: string; readonly accountId: string }>) =>
         Effect.gen(function* () {
           for (const choice of list) {
+            if (yield* agentOff(choice.agentId)) continue
             const account = (yield* accounts.of(choice.agentId)).find((each) => each.id === choice.accountId)
             if (account === undefined || (yield* signIns.account(account)).status === 'signed_out') continue
             if (Option.isNone(yield* outOf(account))) return true
@@ -881,7 +907,10 @@ export class Limits extends Context.Service<
         Effect.gen(function* () {
           const definition = agents.list.find((entry) => entry.definition.id === agentId)?.definition
           const agent = definition?.name ?? agentId
-          if ((yield* allowed(agentId, projectId)).length === 0) return undefined
+          // Off, it can't take work whatever its accounts say, and the person is never asked to sign in to it.
+          if (yield* agentOff(agentId)) return { agent, why: 'off' } as Unable
+          // With no account at all, as when the person removed its last, nothing of it can run.
+          if ((yield* allowed(agentId, projectId)).length === 0) return { agent, why: 'signed_out' } as Unable
           const open = yield* runnable(agentId, projectId)
           if (open.length === 0) return { agent, why: 'signed_out' } as Unable
           const found = yield* out(agentId, projectId)
@@ -1050,6 +1079,35 @@ export class Limits extends Context.Service<
           }),
         route: (input) =>
           Effect.gen(function* () {
+            // Turned off, or left with no account to run on: nothing of it can take the work.
+            const why = (yield* agentOff(input.agentId))
+              ? ('off' as const)
+              : (yield* accounts.of(input.agentId)).length === 0
+                ? ('no_account' as const)
+                : undefined
+            if (why !== undefined) {
+              // Turned off as a whole: the same model through another agent first, else the next free model, as a fallback
+              // for usage takes it; never back to the agent itself.
+              const list = yield* ranked({
+                projectId: input.projectId,
+                from: { agentId: input.agentId, model: input.model },
+                besides: [input.agentId, ...(input.besides ?? [])],
+                ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
+              })
+              const next = list.find((one) => one.sameModel) ?? list[0]
+              if (next === undefined) return { kind: 'off' as const, why }
+              return {
+                kind: 'elsewhere' as const,
+                off: why,
+                to: {
+                  agentId: next.agentId,
+                  model: next.model,
+                  ownWork: next.ownWork,
+                  accountId: next.accountId,
+                  ...(next.sameModel ? {} : { otherModel: true }),
+                },
+              }
+            }
             if (input.model === null) return { kind: 'here' as const }
             // Read as it is kept, not from the agent's models: asking the agent isn't started for it, and a list a moment
             // stale (as Codex's can be) never moves a lead that is fine where it is. One its agent stopped listing, asked

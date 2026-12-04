@@ -145,6 +145,29 @@ describe('the words a limit is said in', () => {
     )
   })
 
+  it('says where the work of an agent turned off goes: its model elsewhere, the next fallback, or nowhere, never a sign-in', () => {
+    assert.strictEqual(
+      routeWords({ from: { agent: 'OpenCode', model: 'GPT-6.2 Sol' }, to: { agent: 'Codex', model: 'GPT-6.2 Sol' }, agentOff: true }),
+      'OpenCode is turned off: GPT-6.2 Sol carries on through Codex.',
+    )
+    assert.strictEqual(
+      routeWords({
+        from: { agent: 'OpenCode', model: 'Qwen4 Max' },
+        to: { agent: 'Codex', model: 'GPT-6.2 Sol', otherModel: true },
+        agentOff: true,
+      }),
+      'OpenCode is turned off, so GPT-6.2 Sol on Codex takes the work over.',
+    )
+    assert.strictEqual(
+      routeWords({ from: { agent: 'OpenCode', model: null }, to: { agent: 'Codex', model: null }, agentOff: true }),
+      'OpenCode is turned off, so Codex takes the work over.',
+    )
+    assert.strictEqual(
+      routeWords({ from: { agent: 'OpenCode', model: 'Qwen4 Max' }, agentOff: true }),
+      'OpenCode is turned off, and no other agent has room to take the work.',
+    )
+  })
+
   it('names the model an agent stopped listing, or “its model” where it had none', () => {
     assert.strictEqual(
       goneWords({ from: { agent: 'codex', model: 'gpt' }, to: { agent: 'opencode' } }),

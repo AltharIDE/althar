@@ -18,7 +18,8 @@ import type { FollowUps, Owed, TurnEnd, TurnStart } from '../../store/records/fo
 import { git } from '../../kit/git/git'
 import type { makeInputBatches } from '../input/inputBatches'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
-import type { Limits } from '../../agents/accounts/limits'
+import type { Limits, Out } from '../../agents/accounts/limits'
+import { isAgentOff } from '../../agents/models/preferences'
 import type { Live } from '../../store/instance/live'
 import { timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
 import { change, fact, timestamp } from '../../store/records/records'
@@ -178,6 +179,11 @@ export interface SessionTurnsDependencies {
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
     SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
+  /**
+   * Its agent turned off: its thread handed on from its next turn to where its work goes now, as `leaveAgent` does, whether
+   * it was; where nothing can take it, the thread says so once.
+   */
+  readonly leaveOff: (running: Running) => Effect.Effect<boolean, never, Store>
   readonly takeOver: (
     previous: Running,
     next: { readonly agentId: string; readonly model?: string; readonly effort?: string },
@@ -341,6 +347,16 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             }
           }),
         )
+      }
+      // Its agent turned off: no turn goes to it. What waits is handed on, as a lead the person changed is; where nothing can
+      // take it, or its handover failed, it stays queued, for the agent turned on again or another the person hands it to.
+      if (running.handover === 'none' && (yield* hasWork())) {
+        if (yield* isAgentOff(running.entry.definition.id)) {
+          if (running.offTried === true) return false
+          running.offTried = true
+          return yield* dependencies.leaveOff(running)
+        }
+        running.offTried = false
       }
       // Its folder moved: a fresh session there takes up what is said now, handed the work so far.
       if (running.moved && running.handover === 'none' && (yield* hasWork())) {
@@ -1263,7 +1279,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           running.deliveryHeld = null
         }
         if (running.deliveryHeld === 'usage_limit') {
-          const out = yield* run(limits.outAccount(running.account.id))
+          // Its agent turned off since, it waits for no reset of its: delivery goes on, to the handover to where its work goes.
+          const off = yield* run(isAgentOff(running.entry.definition.id))
+          const out = off ? Option.none<Out>() : yield* run(limits.outAccount(running.account.id))
           if (Option.isSome(out)) {
             yield* heldForUsage(running, out.value)
             yield* Effect.sleep(
@@ -1326,7 +1344,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             )
           }),
         )
-        const out = inWorkflow ? Option.none() : yield* run(limits.outAccount(running.account.id))
+        const out =
+          inWorkflow || (yield* run(isAgentOff(running.entry.definition.id)))
+            ? Option.none()
+            : yield* run(limits.outAccount(running.account.id))
         if (Option.isSome(out)) {
           running.deliveryHeld = 'usage_limit'
           yield* heldForUsage(running, out.value)

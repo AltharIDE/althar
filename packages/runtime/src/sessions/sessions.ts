@@ -51,6 +51,8 @@ import {
   uncoloured,
 } from '../workspace/launches/leftRunning'
 import { Limits, backWords, goneWords, routeWords } from '../agents/accounts/limits'
+import { isAgentOff } from '../agents/models/preferences'
+import { freshRoute, OFF_WAITS, routedWords } from '../agents/accounts/offRoute'
 import { type KeptLineComment, withLineComments } from '../connections/codeHosts/lineComments'
 import { Live } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
@@ -289,6 +291,12 @@ export class Sessions extends Context.Service<
      * and stands in, and nothing was chosen for it since: whether it was queued.
      */
     giveBack(input: { readonly threadId: string; readonly sessionId: string }): Effect.Effect<boolean>
+    /**
+     * The person turned the agent off: every live session on it hands its thread, from its next turn, to where its work goes
+     * now (Limits' `route`), as a lead the person changed does (`changeLead`), and the thread says so. A turn under way
+     * finishes; none after it goes to the agent. Where nothing else can take the work, the session is left as it is.
+     */
+    leaveAgent(agentId: string): Effect.Effect<void>
     /** Hands the thread to another agent: a new session, briefed with the thread so far (ADR-005). */
     switchAgent(input: {
       readonly threadId: string
@@ -1543,6 +1551,7 @@ export class Sessions extends Context.Service<
         settleLead,
         setups,
         shownWhereRead,
+        leaveOff: (running) => leaveOne(running, true),
         takeOver,
         get taskBrief(): SessionTurnsDependencies['taskBrief'] {
           return taskBrief
@@ -2594,19 +2603,31 @@ export class Sessions extends Context.Service<
               thread.role === 'coordinator'
                 ? yield* handoverBrief(thread)
                 : yield* briefFor(thread, { kind: 'handover', lost: reason !== 'moved' })
+            // Its agent turned off since, the fresh session starts where its work goes now, never on that agent again.
+            const away = yield* freshRoute(previous.entry.definition.id, model, thread.projectId)
+            if (away !== undefined && 'refused' in away) return yield* cannotCarryOn(previous, away.refused)
+            const fresh =
+              away === undefined
+                ? { entry: previous.entry, account: previous.account, model, effort, said: undefined }
+                : {
+                    ...away,
+                    entry: yield* (yield* Agents).get(away.agentId),
+                    account: yield* accounts.get(away.accountId),
+                    effort: undefined,
+                  }
             // Started afresh, a stand-in still stands in for the lead it was given.
             const standsIn = Option.getOrUndefined(yield* standInOf(previous.sessionId, limits.sameModel))
             // A model or effort the person picks while it starts is the fresh session's, as is one picked as this began.
             const to = handing(
               previous.thread.threadId,
               previous,
-              { agentId: previous.entry.definition.id, model, effort },
+              { agentId: fresh.entry.definition.id, model: fresh.model, effort: fresh.effort },
               previous.nextLead,
             )
             holder = to
-            const sessionId = yield* createSession(thread, previous.entry.definition.id, previous.account, model, standsIn)
+            const sessionId = yield* createSession(thread, fresh.entry.definition.id, fresh.account, fresh.model, standsIn)
             const since = stopsOf(previous.thread.threadId)
-            const connected = yield* connectSession(thread, sessionId, previous.entry, previous.account, model, effort, () =>
+            const connected = yield* connectSession(thread, sessionId, fresh.entry, fresh.account, fresh.model, fresh.effort, () =>
               stoppedSince(previous.thread.threadId, since),
             ).pipe(Effect.catchTag('WorkerTaken', takenWords))
             yield* Effect.andThen(
@@ -2615,9 +2636,10 @@ export class Sessions extends Context.Service<
                 source: 'runtime',
                 severity: 'info',
                 title:
-                  reason === 'moved'
+                  fresh.said ??
+                  (reason === 'moved'
                     ? `Started ${previous.entry.definition.name} afresh in its new folder.`
-                    : startedAfreshWords(previous.entry.definition.name),
+                    : startedAfreshWords(previous.entry.definition.name)),
               }),
             ).pipe(beforeTakingOver(connected))
             yield* activate(
@@ -2654,6 +2676,47 @@ export class Sessions extends Context.Service<
           ),
         )
       }
+
+      /**
+       * The person turned the agent off: each live session on it hands its thread to where its work goes now, from its next
+       * turn (`changeLead`'s way), saying so. One with nowhere to go is left as it is.
+       */
+      const leaveAgent = (agentId: string) =>
+        Effect.forEach(
+          [...threads.values()].filter((running) => running.entry.definition.id === agentId && !running.stopping),
+          (running) => leaveOne(running, false),
+          { discard: true },
+        )
+
+      /**
+       * One live session on an agent turned off: its thread handed on from its next turn to where its work goes now, saying so;
+       * whether it was. Where nothing can take it and `saying`, as a turn waits on it, the thread says that once instead.
+       */
+      const leaveOne = (running: Running, saying: boolean) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const agentId = running.entry.definition.id
+          const at = { projectId: running.thread.projectId, threadId: running.thread.threadId, sessionId: running.sessionId }
+          const [now] = yield* sql<{ model: string | null }>`SELECT model FROM provider_sessions WHERE id = ${running.sessionId}`
+          const { input, said, refused } = yield* routed(
+            { threadId: running.thread.threadId, agentId, ...(now?.model == null ? {} : { model: now.model }) },
+            true,
+          )
+          if (input.agentId === agentId) {
+            if (saying && refused !== undefined)
+              yield* addItem(at, 'notice', { source: 'runtime', severity: 'warning', title: refused, handover: true })
+            return false
+          }
+          const next = { agentId: input.agentId, ...(input.model === undefined ? {} : { model: input.model }) }
+          const queued = yield* setLeadChoice(running, next, {
+            choice: { agentId: input.agentId, model: input.model ?? null, effort: null },
+          })
+          if (queued && said !== undefined)
+            yield* addItem(at, 'notice', { source: 'runtime', severity: 'info', title: said, handover: true })
+          return queued
+        }).pipe(
+          Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not move a session off an agent turned off', cause), false)),
+        )
 
       /**
        * A lost session that isn't started afresh: the turn's failure, said
@@ -2714,15 +2777,16 @@ export class Sessions extends Context.Service<
           const from = yield* limits.named(input.agentId, input.model ?? null)
           const { model: _model, accountId: _account, ...rest } = input
           if (way.kind === 'elsewhere') {
-            const to = yield* limits.named(way.to.agentId, way.to.model)
             const moved = {
               ...rest,
               agentId: way.to.agentId,
               accountId: way.to.accountId,
               ...(way.to.model === null ? {} : { model: way.to.model }),
             } as I
-            return { input: moved, said: routeWords({ from, to }) }
+            return { input: moved, said: (yield* routedWords(limits, from, way)).said }
           }
+          // Off, and no other free to take the work: it doesn't start, saying so, and never asks to sign in to it.
+          if (way.kind === 'off') return { input, said: undefined, refused: (yield* routedWords(limits, from, way)).refused ?? OFF_WAITS }
           const instead = yield* limits.modelFor({
             agentId: input.agentId,
             projectId: thread.projectId,
@@ -3681,7 +3745,10 @@ export class Sessions extends Context.Service<
                 asked !== undefined && asked.agentId === running.entry.definition.id && asked.model !== null
                   ? yield* limits.route({ agentId: asked.agentId, model: asked.model, projectId: running.thread.projectId })
                   : ({ kind: 'here' } as const)
-              if (way.kind === 'none') return false
+              if (way.kind === 'none' || way.kind === 'off') return false
+              // The lead given turned off since, as a whole: the stand-in carries on, rather than hand the thread to a third.
+              if ((way.kind === 'elsewhere' && way.off !== undefined) || (asked !== undefined && (yield* isAgentOff(asked.agentId))))
+                return false
               // One transaction: the stand-in still the lead, still standing in, and nothing chosen for it since, as the lead given
               // back is queued; a choice made meanwhile (chooseLead, changeLead) is never overwritten. No `choice` is recorded, so
               // the stand-in stays one until the given lead has started (`takeOver`), and a stop or restart before still gives it back.
@@ -3734,6 +3801,7 @@ export class Sessions extends Context.Service<
             }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not give a lead back', cause), false))),
           ),
         switchAgent: (input) => run(switchAgent(input)),
+        leaveAgent: (agentId) => run(leaveAgent(agentId)),
         moved: (threadId, lead) =>
           Effect.sync(() => {
             const running = threads.get(threadId)

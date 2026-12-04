@@ -21,6 +21,10 @@ import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import * as Runtime from '../../src/runtime'
 import { Sessions } from '../../src/sessions/sessions'
+import { SignIns } from '../../src/agents/accounts/signIns'
+import { Coordinator } from '../../src/coordinator/coordinator'
+import { suggestedCoordinator } from '../../src/agents/models/coordinatorChoice'
+import { turnAgentOff } from '../../src/sessions/turningOff'
 import { isBack, type StandIn, standInOf } from '../../src/sessions/standIn'
 import { atReset, fakeAgents, items, later, onTestClock, repository, runtime, turns, until, withWork } from '../support/support'
 
@@ -790,6 +794,176 @@ describe('a lead whose model the person turned off for its agent', () => {
         yield* lines(task.threadId),
         'GPT Strong is turned off for Fake opencode, and no other agent with room offers it, so DeepSeek Strong on Fake opencode, a different model, takes the work over.',
       )
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+})
+
+describe('an agent the person turned off as a whole', () => {
+  it.live('takes no lead planned on it: the same model goes through another agent, and the thread says so', () =>
+    Effect.gen(function* () {
+      const task = yield* startTask(undefined, undefined, { agentId: 'opencode', model: goSol.id })
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      yield* task.start
+      const [on] = yield* until(agentsOn(task.threadId), (rows) => rows.length > 0)
+      assert.deepStrictEqual(on, { agentId: 'codex', model: sol.id })
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('is turned off')))
+      assert.include(said, 'Fake opencode is turned off: GPT Strong carries on through Fake codex.')
+      // Never a word of signing in to it.
+      assert.notInclude(said.join('\n'), 'signed out')
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+
+  it.live('hands work on a model only it offers to the next fallback, another model, and says so', () =>
+    Effect.gen(function* () {
+      const task = yield* startTask(undefined, undefined, { agentId: 'opencode', model: third.id })
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      yield* task.start
+      const [on] = yield* until(agentsOn(task.threadId), (rows) => rows.length > 0)
+      assert.notStrictEqual(on?.agentId, 'opencode')
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('is turned off')))
+      assert.match(said.find((line) => line.includes('is turned off')) ?? '', /^Fake opencode is turned off, so .+ takes the work over\.$/)
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+
+  it.live('is no usage fallback: a lead out of usage goes to Codex, never to it', () => {
+    const back = Date.now() + 3_600_000
+    return Effect.gen(function* () {
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      const task = yield* startTask()
+      yield* task.start
+      yield* ready(task.projectId)
+      // OpenCode Go offers the lead's own model, as tonight, but it is off: GPT Strong on Codex takes the work.
+      assert.deepStrictEqual(yield* agentsOn(task.threadId), [
+        { agentId: 'claude-code', model: claude.id },
+        { agentId: 'codex', model: sol.id },
+      ])
+      yield* noCall
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back, message: 'Half done.' } } })))
+  })
+
+  it.live('is no reviewer either: a review whose agent runs out waits rather than go to it', () => {
+    const back = Date.now() + 3_600_000
+    return Effect.gen(function* () {
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      const task = yield* startTask('Review independently [lead:finish] [review:pass]', 'codex')
+      yield* task.start
+      // Nothing else is free: Claude Strong on Claude Code is the lead it reviews. The review waits for Codex's reset.
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('No other model is free')))
+      assert.isTrue(said.some((line) => line.includes('the review waits until')))
+      const sql = yield* SqlClient.SqlClient
+      const reviews = yield* sql<{ agentId: string }>`
+        SELECT s.agent_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id WHERE t.task_id = ${task.taskId} AND t.kind = 'step'`
+      assert.deepStrictEqual(
+        reviews.map((one) => one.agentId),
+        ['codex'],
+      )
+    }).pipe(Effect.provide(withAgents({ codex: { outOfUsage: { until: back, message: 'I checked the first file; the rest remains.' } } })))
+  })
+
+  it.live('takes no further review round on a reviewer kept live: the check of the fixes goes to another', () =>
+    Effect.gen(function* () {
+      const task = yield* startTask('Review twice [lead:finish] [review:findings]', 'opencode')
+      yield* task.start
+      const sql = yield* SqlClient.SqlClient
+      const reviews = sql<{ agentId: string }>`
+        SELECT s.agent_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
+        WHERE t.task_id = ${task.taskId} AND t.kind = 'step' ORDER BY s.started_at, s.rowid`
+      // Its first round on OpenCode; then the person turns it off, its record alone, the live reviewer not moved first.
+      yield* until(reviews, (rows) => rows.length > 0)
+      yield* (yield* Models).setAgentOff({ agentId: 'opencode', off: true })
+      yield* ready(task.projectId)
+      const all = (yield* reviews).map((row) => row.agentId)
+      assert.strictEqual(all[0], 'opencode')
+      assert.isAbove(all.length, 1)
+      assert.notStrictEqual(all.at(-1), 'opencode')
+    }).pipe(Effect.provide(withAgents({}))),
+  )
+
+  it.live('ends a hold for its reset at once when it is turned off: the step goes where its work goes now', () => {
+    const back = Date.now() + 3_600_000
+    return Effect.gen(function* () {
+      const task = yield* startTask('Review independently [lead:finish] [review:pass]', 'codex')
+      // The project waits for resets: Codex running out holds the review until its reset.
+      yield* (yield* Policies).setUsageLimit(task.projectId as ProjectId, 'wait', (yield* Instance).personId)
+      yield* task.start
+      const sql = yield* SqlClient.SqlClient
+      const held = sql<{ id: string }>`SELECT id FROM node_attempts WHERE state = 'held' AND hold_reason = 'usage_limit'`
+      yield* until(held, (rows) => rows.length > 0)
+      // Turned off as Settings' switch does: what waited on its reset goes on now, elsewhere.
+      yield* turnAgentOff('codex', true)
+      yield* ready(task.projectId)
+      const reviews = yield* sql<{ agentId: string }>`
+        SELECT s.agent_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
+        WHERE t.task_id = ${task.taskId} AND t.kind = 'step' ORDER BY s.started_at, s.rowid`
+      assert.deepStrictEqual(
+        reviews.map((one) => one.agentId),
+        ['codex', 'opencode'],
+      )
+      assert.lengthOf(yield* held, 0)
+    }).pipe(Effect.provide(withAgents({ codex: { outOfUsage: { until: back, message: 'I checked the first file; the rest remains.' } } })))
+  })
+
+  it.live('is no way to work once its last account is removed: work planned on it goes to the next agent', () =>
+    Effect.gen(function* () {
+      const task = yield* startTask(undefined, undefined, { agentId: 'opencode', model: goSol.id })
+      const accounts = yield* Accounts
+      for (const account of yield* accounts.of('opencode')) yield* accounts.remove(account.id)
+      assert.lengthOf(yield* accounts.of('opencode'), 0)
+      // Signed out with nothing to run on: no picker offers it, and where planned work stands says so.
+      assert.strictEqual(yield* (yield* SignIns).of('opencode'), 'signed_out')
+      const stands = yield* (yield* Limits).standing({ agentId: 'opencode', model: goSol.id, projectId: task.projectId })
+      assert.strictEqual(stands.kind === 'instead' ? stands.because.why : stands.kind, 'signed_out')
+      yield* task.start
+      const [on] = yield* until(agentsOn(task.threadId), (rows) => rows.length > 0)
+      assert.deepStrictEqual(on, { agentId: 'codex', model: sol.id })
+      const said = yield* until(lines(task.threadId), (all) => all.some((line) => line.includes('has no account here')))
+      assert.include(said, 'Fake opencode has no account here: GPT Strong carries on through Fake codex.')
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
+  )
+
+  it.live('is never the coordinator’s agent: the next that can run here is, where the last is off', () =>
+    Effect.gen(function* () {
+      const models = yield* Models
+      yield* until(models.catalog, (catalog) => catalog.every((agent) => !agent.probing))
+      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      yield* (yield* Coordinator).thread(project.projectId)
+      // Last used: OpenCode, turned off since; Claude Code, first in the agents' order, is signed out here.
+      const task = yield* startTask(undefined, undefined, { agentId: 'opencode', model: goSol.id })
+      yield* task.start
+      yield* until(agentsOn(task.threadId), (rows) => rows.length > 0)
+      yield* models.setAgentOff({ agentId: 'opencode', off: true })
+      const choice = yield* suggestedCoordinator(project.projectId)
+      assert.strictEqual(choice?.agentId, 'codex')
+      assert.isTrue(choice?.available)
+      // None of the rest can run: the one named is said to be unavailable, so the judge asks the person at once.
+      yield* models.setAgentOff({ agentId: 'codex', off: true })
+      const none = yield* suggestedCoordinator(project.projectId)
+      assert.strictEqual(none?.agentId, 'claude-code')
+      assert.isFalse(none?.available)
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }, [], false, { signedOut: ['claude-code'] }))),
+  )
+
+  it.live('is left out of where planned work stands, of the person’s choices, and of what could take over', () =>
+    Effect.gen(function* () {
+      const models = yield* Models
+      yield* until(models.catalog, (catalog) => catalog.every((agent) => !agent.probing))
+      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const projectId = project.projectId as ProjectId
+      const limits = yield* Limits
+      yield* models.setAgentOff({ agentId: 'opencode', off: true })
+      const moving = yield* limits.standing({ agentId: 'opencode', model: goSol.id, projectId })
+      assert.strictEqual(moving.kind, 'instead')
+      assert.strictEqual(moving.kind === 'instead' ? moving.because.why : undefined, 'off')
+      assert.strictEqual(moving.kind === 'instead' ? moving.agentId : undefined, 'codex')
+      const choices = yield* limits.choices({ accountId: null, projectId })
+      assert.isFalse(choices.some((one) => one.agentId === 'opencode'))
+      const [account] = yield* (yield* Accounts).of('opencode')
+      assert.isFalse(yield* limits.canTakeOver([{ agentId: 'opencode', accountId: account!.id }]))
+      assert.notStrictEqual((yield* limits.free({ besides: ['claude-code', 'codex'], projectId }))?.agentId, 'opencode')
+      // On again, it is one of them as before.
+      yield* models.setAgentOff({ agentId: 'opencode', off: false })
+      assert.deepStrictEqual(yield* limits.standing({ agentId: 'opencode', model: goSol.id, projectId }), { kind: 'ok' })
+      assert.strictEqual((yield* limits.free({ besides: ['claude-code', 'codex'], projectId }))?.agentId, 'opencode')
     }).pipe(Effect.provide(withAgents({ opencode: { models: [goSol, third] } }))),
   )
 })

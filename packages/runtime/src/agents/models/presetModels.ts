@@ -4,7 +4,7 @@ import type { Route, UsableModel } from './usableModels'
 /*
  * The models a preset's plan takes (`planFromPreset`): the agent's own id for a model the preset names, and a reviewer where it
  * needs one and names none, picked as the coordinator picks one (another maker's than the lead's, the strongest that can be
- * used), never the lead's own model.
+ * used), never the lead's own model, nor an agent the person turned off.
  */
 
 /** An agent and a model there, as a step names them; a null model is the agent's own. */
@@ -52,8 +52,17 @@ const modelOf = (usable: ReadonlyArray<UsableModel>, pick: ModelPick): UsableMod
 
 const nearlyOut = (route: Route | undefined) => route?.room != null && route.room.leftPercent < NEARLY_OUT
 
-export const presetModels = (usable: ReadonlyArray<UsableModel>): PresetModels => {
+/**
+ * `off`: the agents the person turned off as a whole. None of their models is usable, so a preset that names one takes the
+ * same model another way where one has it, and a plan's reviewer on one is never kept.
+ */
+export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyArray<string> = []): PresetModels => {
   const named = (pick: ModelPick): ModelPick => {
+    if (off.includes(pick.agentId)) {
+      const model = pick.model
+      const elsewhere = model === null ? undefined : usable.find((one) => goesBy(one, model))?.routes[0]
+      return elsewhere === undefined ? pick : { agentId: elsewhere.agentId, model: elsewhere.model }
+    }
     const route = modelOf(usable, pick)?.routes.find((one) => one.agentId === pick.agentId)
     return route === undefined ? pick : { agentId: route.agentId, model: route.model }
   }
@@ -72,7 +81,8 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>): PresetModels =
         const kept = modelOf(usable, planned)
         if (kept !== undefined && apart(kept)) return routeOf(kept, planned.agentId)
         // A model the list doesn't offer can't be told from the lead's by its maker: it stays unless it is the lead's own.
-        if (kept === undefined && (planned.agentId !== lead.agentId || planned.model !== lead.model)) return planned
+        if (kept === undefined && !off.includes(planned.agentId) && (planned.agentId !== lead.agentId || planned.model !== lead.model))
+          return planned
       }
       const strongest = (models: ReadonlyArray<UsableModel>) =>
         models

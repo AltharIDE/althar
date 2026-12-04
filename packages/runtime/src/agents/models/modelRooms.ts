@@ -5,7 +5,7 @@ import { Accounts } from '../accounts/accounts'
 import { Agents } from '../../store/instance/config'
 import { Installs, isInstalled } from '../installs/installs'
 import { Limits } from '../accounts/limits'
-import { Models } from './models'
+import { Models, takesWork } from './models'
 import { SignIns } from '../accounts/signIns'
 import { onPlanProvider } from './usableModels'
 
@@ -29,12 +29,13 @@ export const modelRooms = (projectId?: string) =>
     const rooms: ModelRoom[] = []
     for (const entry of agents.list) {
       const agentId = entry.definition.id
-      if (!isInstalled(installs, entry.definition) || (yield* signIns.of(agentId)) === 'signed_out') continue
       const offered = catalog.find((one) => one.agentId === agentId)
-      if (offered === undefined) continue
+      // Turned off, no picker offers its models, so none has room to show.
+      if (offered === undefined || offered.off) continue
+      if (!isInstalled(installs, entry.definition) || (yield* signIns.of(agentId)) === 'signed_out') continue
       const several = (yield* accounts.of(agentId)).length > 1
       for (const model of offered.models) {
-        if (isAgentDefault(model) || offered.blocked.includes(model.id)) continue
+        if (isAgentDefault(model) || !takesWork(offered, model.id)) continue
         // A model's own window counts beside the plan's, by its id or its name, as Limits ranks it.
         const named = `${model.id} ${knownModelName({ id: agentId, name: entry.definition.name }, model)}`
         const starts = yield* limits.pick({ agentId, model: named, ...(projectId === undefined ? {} : { projectId }) }).pipe(Effect.option)

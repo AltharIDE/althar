@@ -16,6 +16,7 @@ import { Changes } from '../changes/changes'
 import type { Published } from '../changes/changeRecords'
 import { Accounts } from '../../agents/accounts/accounts'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
+import { isAgentOff } from '../../agents/models/preferences'
 import { NotConnected } from '../../connections/connections'
 import { Connectivity } from '../../connections/connectivity'
 import { envelope } from '../../store/records/envelope'
@@ -2390,7 +2391,10 @@ export class Runs extends Context.Service<
           // Handed to another agent, the round starts that one afresh; one being stopped isn't carried on with.
           const running = Option.filter(yield* sessions.running(threadId), (session) => !session.stopping)
           // Handed to another agent or account, or its account out of usage, the round starts afresh, on another account where it is.
-          const spent = Option.isSome(running) && Option.isSome(yield* limits.outAccount(running.value.accountId))
+          // Its agent turned off since counts as spent: the round starts afresh where its work goes now (`route`).
+          const spent =
+            Option.isSome(running) &&
+            (Option.isSome(yield* limits.outAccount(running.value.accountId)) || (yield* isAgentOff(running.value.agentId)))
           const elsewhere = (session: { readonly agentId: string; readonly accountId: string }) =>
             session.agentId !== step.agentId || (accountId !== undefined && session.accountId !== accountId)
           if (Option.isSome(running) && (spent || elsewhere(running.value))) yield* Effect.ignore(sessions.stop(threadId))
@@ -2579,7 +2583,10 @@ export class Runs extends Context.Service<
           // One being stopped isn't carried on with: a new one starts once it has gone.
           const live = Option.filter(yield* sessions.running(run.threadId), (session) => !session.stopping)
           // One on an account that is out of usage hands over, to the same agent's next account where it has one (ADR-012).
-          const spent = Option.isSome(live) && Option.isSome(yield* limits.outAccount(live.value.accountId))
+          // So does one on an agent the person turned off since: it hands over, through `route`, to where its work goes now.
+          const spent =
+            Option.isSome(live) &&
+            (Option.isSome(yield* limits.outAccount(live.value.accountId)) || (yield* isAgentOff(live.value.agentId)))
           // Auto weighs a lead kept on its step's model too, not only one starting afresh: the plan's usage may cross over while it runs.
           const planModel = agentId === undefined && implement !== undefined ? (implement.model ?? null) : null
           const moved =

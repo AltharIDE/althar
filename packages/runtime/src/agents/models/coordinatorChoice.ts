@@ -1,13 +1,14 @@
-import { Effect } from 'effect'
+import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Agents } from '../../store/instance/config'
 import { NotFound } from '../../kit/errors/errors'
 import { Instance } from '../../store/instance/instance'
-import { blockedModelsOf } from './preferences'
+import { agentsOff, blockedModelsOf } from './preferences'
 import { SignIns } from '../accounts/signIns'
+import { Installs, isInstalled } from '../installs/installs'
 
-/** The same coordinator for conversation and permission judgments: its last choice here, else the last agent used. */
+/** The same coordinator for conversation and permission judgments: its last choice here, else the last agent used, of those not turned off. */
 export const suggestedCoordinator = (projectId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -22,7 +23,31 @@ export const suggestedCoordinator = (projectId: string) =>
     const [anywhere] = yield* sql<{ agentId: string; model: string | null; effort: string | null }>`
       SELECT agent_id, model, effort FROM provider_sessions ORDER BY started_at DESC, rowid DESC LIMIT 1`
     const last = here ?? anywhere
-    const entry = agents.list.find((candidate) => candidate.definition.id === last?.agentId) ?? agents.list[0]
+    // Never one the person turned off. Where the last is off, the first of the rest that can run here (installed, where that
+    // is known, and not signed out), in the agents' order; with none, the first not off, which says it isn't available. One
+    // the person left on is kept as it was, available or not, as the judge then asks the person rather than another model.
+    const off = yield* agentsOff
+    const installs = yield* Effect.serviceOption(Installs)
+    const on = agents.list.filter((candidate) => !off.includes(candidate.definition.id))
+    const runs = (candidate: (typeof on)[number]) =>
+      Option.isNone(installs) || isInstalled(installs.value, candidate.definition)
+        ? Effect.map(signIns.of(candidate.definition.id), (status) => status !== 'signed_out')
+        : Effect.succeed(false)
+    const lastOff = last !== undefined && off.includes(last.agentId)
+    let entry = on.find((candidate) => candidate.definition.id === last?.agentId)
+    // Where none of the rest can run, the one named is a fallback that failed those checks: never said to be available.
+    let failed = false
+    if (lastOff) {
+      entry = undefined
+      for (const candidate of on) {
+        if (yield* runs(candidate)) {
+          entry = candidate
+          break
+        }
+      }
+      failed = entry === undefined
+    }
+    entry ??= on[0]
     if (entry === undefined) return null
     const agentId = entry.definition.id
     const status = yield* signIns.of(agentId)
@@ -34,6 +59,6 @@ export const suggestedCoordinator = (projectId: string) =>
       agentName: entry.definition.name,
       model: again?.model ?? null,
       effort: again?.effort ?? null,
-      available: status !== 'signed_out',
+      available: !failed && status !== 'signed_out',
     }
   })

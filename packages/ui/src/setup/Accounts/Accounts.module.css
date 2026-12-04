@@ -53,6 +53,18 @@
 .row {
   transition: background var(--fast) var(--ease);
 }
+/* one just removed, in its place for a moment: which, where its name was, and Undo where its state was */
+.removed:hover {
+  background: none;
+}
+.removedName {
+  grid-column: 2 / 4;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--t-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .row:hover {
   background: var(--sunk);
 }

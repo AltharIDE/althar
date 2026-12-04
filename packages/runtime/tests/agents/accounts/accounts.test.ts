@@ -239,11 +239,10 @@ describe('accounts', () => {
             yield* refusal(accounts.add({ agentId: 'codex', name: 'Nowhere', folder: join(tmpdir(), 'althar-no-such-folder') })),
             yield* refusal(accounts.add({ agentId: 'codex', name: '  ' })),
             yield* refusal(accounts.add({ agentId: 'nobody', name: 'x' })),
-            yield* refusal(accounts.remove(usual?.id ?? '')),
             yield* refusal(accounts.rename(work.id, '')),
             yield* refusal(accounts.get('acc_missing')),
           ],
-          ['taken', 'usual', 'not_a_folder', 'no_name', 'UnknownAgent', 'usual', 'no_name', 'NotFound'],
+          ['taken', 'usual', 'not_a_folder', 'no_name', 'UnknownAgent', 'no_name', 'NotFound'],
         )
 
         yield* accounts.rename(work.id, 'Work plan')
@@ -331,6 +330,54 @@ describe('accounts', () => {
           ],
         )
       }).pipe(Effect.provide(withAccounts())),
+  )
+
+  it.effect('drop the usual folder’s account when the person removes it, leave its folder, and take it back from there', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const usualFolder = (yield* (yield* Agents).get('codex')).definition.home.usual({}, '')
+      mkdirSync(usualFolder, { recursive: true })
+      writeFileSync(join(usualFolder, 'auth.json'), '{}')
+      const [usual] = yield* accounts.of('codex')
+      if (usual === undefined) return assert.fail('Codex has its usual account')
+      const work = yield* accounts.add({ agentId: 'codex', name: 'work' })
+      yield* accounts.remove(usual.id)
+      // Gone from Althar, and not made again behind the person; the agent's own sign-in stays where its own command reads it.
+      assert.deepStrictEqual(
+        (yield* accounts.of('codex')).map((account) => account.id),
+        [work.id],
+      )
+      assert.deepStrictEqual(
+        (yield* accounts.of('codex')).map((account) => account.id),
+        [work.id],
+      )
+      assert.isTrue(existsSync(join(usualFolder, 'auth.json')))
+      // Its folder is one to add back, and added, it is the same account, after the others.
+      assert.deepInclude(yield* accounts.found('codex'), { path: usualFolder, name: 'main', tool: 'Fake codex' })
+      const back = yield* accounts.add({ agentId: 'codex', name: 'whatever', folder: usualFolder })
+      assert.deepStrictEqual([back.id, back.name, back.home], [usual.id, 'main', null])
+      assert.deepStrictEqual(
+        (yield* accounts.of('codex')).map((account) => account.id),
+        [work.id, usual.id],
+      )
+      assert.notDeepInclude(yield* accounts.found('codex'), { path: usualFolder, name: 'main', tool: 'Fake codex' })
+      // Back in use, it is the usual folder again: adding it a second time is refused as before.
+      assert.strictEqual(yield* refusal(accounts.add({ agentId: 'codex', name: 'Usual', folder: usualFolder })), 'usual')
+    }).pipe(Effect.provide(withAccounts())),
+  )
+
+  it.effect('take back the one account of an agent whose sign-in every folder shares, once it was removed', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const [usual] = yield* accounts.of('opencode')
+      if (usual === undefined) return assert.fail('OpenCode has its usual account')
+      yield* accounts.remove(usual.id)
+      assert.lengthOf(yield* accounts.of('opencode'), 0)
+      const back = yield* accounts.add({ agentId: 'opencode', name: 'main' })
+      assert.strictEqual(back.id, usual.id)
+      // With it back, a second is refused as ever.
+      assert.deepInclude(yield* Effect.flip(accounts.add({ agentId: 'opencode', name: 'Work' })), { _tag: 'AccountRefused', reason: 'one' })
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { oneAccount: ['opencode'] }))))),
   )
 
   it.effect('share with a home Althar made what isn’t the account’s own, brought up to date as a session starts', () =>
