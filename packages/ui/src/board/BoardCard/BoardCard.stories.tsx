@@ -219,14 +219,15 @@ const readyFoot = (
   ),
 })
 /**
- * The follow-up pull request a fix opened after the first merged, its checks running: the card says so, as a first pull request's does,
- * not "Ready to accept". One row for the pull request, and none for the branch that holds the same lines.
+ * The follow-up pull request a fix opened after the first merged, its checks running: under way, as a first pull request's is,
+ * never in Needs you nor "Ready to accept" while they run. One row for the pull request, and none for the branch that holds
+ * the same lines.
  */
 const followUp = (running: boolean) => ({
   render: () => (
     <div style={{ width: 360 }}>
       <BoardCard
-        status={TaskStatus.Yours}
+        status={running ? TaskStatus.Running : TaskStatus.Yours}
         word={running ? 'Checks running' : 'Ready to accept'}
         kind={TaskKind.Change}
         at="2m"
@@ -266,6 +267,58 @@ export const FollowUpChecksRunning: Story = {
   },
 }
 export const FollowUpChecksRunningDark: Story = { ...FollowUpChecksRunning, globals: { theme: 'dark' } }
+/**
+ * Its merge asked for, Althar merges it once its checks pass: under way however long they run, its errand saying what it waits
+ * on, never in Needs you (#1381).
+ */
+export const MergesOnceChecksPass: Story = {
+  render: () => (
+    <div style={{ width: 360 }}>
+      <BoardCard
+        status={TaskStatus.Running}
+        word="Checks running"
+        kind={TaskKind.Change}
+        at="52m"
+        title="A worker run's preview opens beside, with its link"
+        object={<PullChip host={GITHUB} repo="althar" number={1381} add={927} del={81} />}
+        errands={['Merges once checks pass']}
+        foot={
+          <FactLine>
+            <Fact tone="live">Checks running, 41 of 43 passed</Fact>
+          </FactLine>
+        }
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement)
+    await expect(card.getByText('Merges once checks pass')).toBeInTheDocument()
+    await expect(card.queryByText('Ready to accept')).not.toBeInTheDocument()
+  },
+}
+/** Its checks ran too long for Althar to see them through, and no merge was asked for: the person's, asked to look at them. */
+export const ChecksRanTooLong: Story = {
+  render: () => (
+    <div style={{ width: 360 }}>
+      <BoardCard
+        status={TaskStatus.Yours}
+        word="Look at its checks"
+        kind={TaskKind.Change}
+        at="52m"
+        title="A worker run's preview opens beside, with its link"
+        object={<PullChip host={GITHUB} repo="althar" number={1381} add={927} del={81} />}
+        foot={
+          <FactLine>
+            <Fact tone="live">Checks running, 41 of 43 passed</Fact>
+          </FactLine>
+        }
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Look at its checks')).toBeInTheDocument()
+  },
+}
 export const FollowUpChecksPassed: Story = {
   ...followUp(false),
   play: async ({ canvasElement }) => {

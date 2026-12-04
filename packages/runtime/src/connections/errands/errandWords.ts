@@ -13,6 +13,8 @@
  * person's.
  */
 
+import { type ChangeSummary, standingOf } from '@althar/contracts'
+
 /** One open or paused errand's waiting step, as its records keep it. */
 export interface ErrandRecord {
   readonly tool: string
@@ -193,6 +195,30 @@ const mergeLine = (errand: ErrandRecord, change: CardChange | undefined, named: 
     return way === 'merge_queue' || way === 'merge_train' ? `Going into the ${queue}${of === '' ? '' : `:${of}`}` : `Merges${of} next`
   return `Merges${of} once checks pass`
 }
+
+/** Where the merge line stands on a merge it carries on its own: waiting on checks, the queue, its turn, or merging. */
+const CARRIED = new Set(['queued', 'checks', 'automerge', 'merging', 'merge', 'auto', 'enqueue', 'update', 'behind', 'ahead', 'wait'])
+
+/**
+ * Whether Althar carries a merge the person asked for of the card's own open pull request, with nothing in it theirs: not
+ * on hold, its line waiting on checks, the queue or its turn, or merging, or not read yet; and nothing on the pull request
+ * itself before the person, whatever the line last read (it reads again only on its next sweep): its checks only running,
+ * or its lead's commits going up on their own, or nothing at all. A conflict, a failed or cancelled check, a branch that
+ * parted, or commits only the person pushes keep it theirs, as a pressed merge is held to the head they saw. Such a task is
+ * under way, never in Needs you: nothing there asks the person anything.
+ */
+export const carriesMerge = (errands: ReadonlyArray<ErrandRecord>, change: ChangeSummary | null): boolean =>
+  change !== null &&
+  change.state === 'open' &&
+  standingOf(change).blockers.every((one) => one.kind === 'running' || one.kind === 'going') &&
+  errands.some(
+    (errand) =>
+      errand.tool === MERGE_TOOL &&
+      !errand.paused &&
+      // Its own pull request, by its address, or the task's, which is the card's (`task:<slug>`).
+      (sameUrl(errand.target, change.url) || errand.target.startsWith('task:')) &&
+      (errand.stands == null || CARRIED.has(errand.stands)),
+  )
 
 /**
  * The card's line for each errand, from its records and the pull request the

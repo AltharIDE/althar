@@ -6,6 +6,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { readyText, readyWordOf, waitingOn } from '@althar/contracts'
+
+import { Errands } from '../../../src/connections/errands/errands'
 import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { FIX_ROUNDS } from '../../../src/workflow/changes/changeRecords'
@@ -1100,6 +1103,48 @@ describe('what failed, in full', () => {
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       const said = yield* until(notices(ready?.threadId ?? ''), (all) => all.some((title) => title.includes('still running after')))
       assert.isTrue(said.some((title) => /^The checks on PR #1 are still running after (a minute|\d+ minutes)\.$/.test(title)))
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(
+            runtime(
+              ':memory:',
+              {},
+              { connectors: fakeConnectors({ github }), listenEvery: Duration.millis(100), checksStuck: Duration.millis(300) },
+            ),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it.live('is under way, never the person’s, when its checks run too long while Althar carries the merge they asked for', () => {
+    // #1381: its checks ran long, so it came to the person, while Merge when checks pass waited on them: in Needs you as
+    // "Checks running · Merges once checks pass", with nothing there to do.
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare), checksFor: () => [{ name: 'test', state: 'running' }] })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      // Given up on as running too long, and nothing asked: the person's, asked to look at them, never told they run.
+      assert.strictEqual(readyWordOf({ ...ready!, change: ready!.change }), readyText.checksStuck)
+      assert.lengthOf(waitingOn([ready!], []).ready, 1)
+      yield* (yield* Errands).keepPressed(projectId, ready!.threadId, 'merge-when-green', 'Merge when checks pass', [
+        {
+          key: 'merge',
+          tool: 'merge_pull_request',
+          taskId: ready!.taskId,
+          target: `task:${ready!.slug}`,
+          request: {},
+          waits: [{ kind: 'task_pull_request', target: ready!.slug }],
+        },
+      ])
+      const [carried] = yield* until(cards(projectId), (all) => all[0]?.phase === 'running')
+      assert.strictEqual(carried?.step, 'checks_running')
+      assert.include(carried?.errands ?? [], 'Merges once checks pass')
+      assert.lengthOf(waitingOn([carried!], []).ready, 0)
     }).pipe(
       Effect.provide(
         Queries.layer.pipe(
