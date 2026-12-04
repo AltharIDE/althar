@@ -81,12 +81,12 @@ const boardOf = (tasks: ReadonlyArray<BoardTask>, cursor = 1) => ({ cursor, task
 const LEAD: PlanStep = { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'high', skipped: false }
 
 /** The pane's asides as the project's screen has them: the person's moves over the board, and the asides drawn from that. */
-const useScreen = (client: Client, props: { board: BoardSnapshot; lead: PlanStep }) => {
+const useScreen = (client: Client, props: { board: BoardSnapshot; lead: PlanStep; onTask?: (threadId: string) => void }) => {
   const [cache] = useState(makeQueryClient)
   const moves = useAsideMoves(client, props.board, 'p1')
   const tasks = moves.over?.tasks ?? []
   const scratch = tasks.filter((task) => task.scratch === true && task.phase !== 'settled')
-  const asides = useAsides({ client, cache, projectId: 'p1', lead: props.lead, scratch, tasks, moves })
+  const asides = useAsides({ client, cache, projectId: 'p1', lead: props.lead, scratch, tasks, moves, onTask: props.onTask ?? (() => {}) })
   return {
     moves,
     asides,
@@ -216,6 +216,50 @@ describe('moves on asides', () => {
     expect(result.current.pills).toEqual([])
     expect(result.current.asides.open.kind).toBe('coordinator')
     expect(result.current.moves.over?.tasks.find((task) => task.taskId === 'a1')).not.toHaveProperty('scratch')
+  })
+
+  // The board lists one waiting on the person under Needs you, not on Scratch, so the moves can't look for it there alone.
+  it.each(['waiting', 'running', 'ready'] as const)('makes one a task and opens it, and clears one, while it is %s', (phase) => {
+    for (const move of ['task', 'clear'] as const) {
+      const { client } = fakeClient()
+      const onTask = vi.fn()
+      const { result } = renderHook(() => {
+        const moves = useAsideMoves(client, boardOf([{ ...said, phase }]), 'p1')
+        const [cache] = useState(makeQueryClient)
+        const tasks = moves.over?.tasks ?? []
+        return useAsides({
+          client,
+          cache,
+          projectId: 'p1',
+          lead: LEAD,
+          scratch: phase === 'waiting' ? [] : tasks.filter((task) => task.scratch === true),
+          tasks,
+          moves,
+          onTask,
+        })
+      })
+      act(() => result.current.pick('a1'))
+      expect(result.current.open.kind).toBe('aside')
+      act(() => (move === 'task' ? result.current.makeTask('a1') : result.current.clear(['a1'])))
+      expect(result.current.open.kind).toBe('coordinator')
+      if (move === 'task') {
+        expect(client.shelveTask).toHaveBeenCalledWith({ taskId: 'a1', shelf: null })
+        expect(onTask).toHaveBeenCalledWith('th-a1')
+      } else expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a1' })
+    }
+  })
+
+  it('makes the open one a task though the board’s read no longer has it', () => {
+    const { client } = fakeClient()
+    const onTask = vi.fn()
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD, onTask }), {
+      initialProps: { board: boardOf([said]) },
+    })
+    act(() => result.current.asides.pick('a1'))
+    rerender({ board: boardOf([], 2) })
+    act(() => result.current.asides.makeTask('a1'))
+    expect(client.shelveTask).toHaveBeenCalledWith({ taskId: 'a1', shelf: null })
+    expect(onTask).toHaveBeenCalledWith('th-a1')
   })
 
   it('never brings back a blank pill for the one just sent, once it is cleared or made a task', async () => {

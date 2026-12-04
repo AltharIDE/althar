@@ -19,7 +19,7 @@ import { printedMore, uncoloured } from './leftRunning'
 import { type Recorded, recordedOf } from './recordedSetup'
 import { change, fact, timestamp } from '../../store/records/records'
 import { installIn } from '../../kit/machine/runCommand'
-import { ASIDE_BUILDS, onScratch } from '../tasks/scratch'
+import { ASIDE_BUILDS, mayBuild } from '../tasks/scratch'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { Questions } from '../../policy/permissions/questions'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
@@ -745,7 +745,7 @@ export class Setups extends Context.Service<
               return copies.map((one, at) => saidOf(one.name, copies.length > 1, ran[at], 'copy')).join('\n\n')
             }
             if (taskId === null) return yield* new ToolRefused({ message: 'This tool is for a task’s lead or the coordinator.' })
-            if (yield* provide(onScratch(taskId))) return yield* new ToolRefused({ message: ASIDE_BUILDS })
+            if (!(yield* provide(mayBuild(taskId)))) return yield* new ToolRefused({ message: ASIDE_BUILDS })
             if ((yield* provide(taskWorker(taskId))) !== null)
               return yield* new ToolRefused({ message: 'This task’s setup runs on its worker before the agent starts.' })
             const again = yield* provide(againOf(taskId, named))

@@ -40,7 +40,7 @@ import { shortCommand } from '../../policy/rules/shellCommands'
 import { lineOf, type RunCommand, runOf, type Script, scriptsIn, setupIn } from '../../kit/machine/runCommand'
 import { endedHow, installedAsLocked, runSpec } from './runProcess'
 import { originsOf, shotOf, shotWords, VIEWPORT } from '../../store/artifacts/screenshots'
-import { ASIDE_BUILDS, onScratch } from '../tasks/scratch'
+import { ASIDE_BUILDS, mayBuild } from '../tasks/scratch'
 import { Setups } from './setups'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../../agents/tools/toolServer'
@@ -655,7 +655,7 @@ export class Launches extends Context.Service<
                   Effect.gen(function* () {
                     const sql = yield* SqlClient.SqlClient
                     // An aside's copy is never set up, so nothing of the project runs from it: running it makes it a task (store/threads/cards.ts).
-                    if (input.taskId !== null && (yield* onScratch(input.taskId))) return yield* launchRefused({ why: 'aside' })
+                    if (input.taskId !== null && !(yield* mayBuild(input.taskId))) return yield* launchRefused({ why: 'aside' })
                     // A task's folder is set up before anything runs from it, however it came back: here, or as it opened, or before (ADR-056).
                     const workerId = input.taskId === null ? null : yield* taskWorker(input.taskId)
                     const platform = workerId === null ? process.platform : 'linux'
@@ -1680,7 +1680,7 @@ export class Launches extends Context.Service<
             provide(
               Effect.gen(function* () {
                 // An aside's lead runs nothing, its own copy, a task's worktree or a branch's: each is set up to run (an install).
-                if (access.role === 'lead' && access.taskId !== null && (yield* onScratch(access.taskId)))
+                if (access.role === 'lead' && access.taskId !== null && !(yield* mayBuild(access.taskId)))
                   return yield* new ToolRefused({ message: ASIDE_BUILDS })
                 if ([asked.task, asked.branch, asked.pull_request].filter((one) => one !== undefined).length > 1)
                   return yield* new ToolRefused({ message: 'Give one of task, branch or pull_request.' })

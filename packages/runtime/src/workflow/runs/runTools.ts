@@ -35,6 +35,7 @@ import {
 import { evidenceGallery, galleryEditProblem } from './evidenceGallery'
 import { observeExternal, prepareExternalWait, WAIT_FOR_UNREAD, WaitFor } from './externalWaits'
 import { branchOnFirstWrite, unbranched } from '../../workspace/worktrees/firstWrite'
+import { mayBuild, waitToBeTask } from '../../workspace/tasks/scratch'
 import { commitsAhead, uncommittedFiles } from '../../kit/git/git'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { MergeReviews } from '../reviews/mergeReviews'
@@ -312,7 +313,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
      * person's answer starts the lead again where it stopped. Never a step
      * done, so no review runs and the task isn't ready.
      */
-    const waitForPerson = (access: ToolAccess, { question }: typeof WaitingForPerson.Type) =>
+    const waitForPerson = (access: ToolAccess, { question, make_it_a_task: toBeTask }: typeof WaitingForPerson.Type) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const asked = question.replace(/\s+/g, ' ').trim()
@@ -324,7 +325,15 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           return yield* new ToolRefused({
             message: 'Only a task’s lead waits on the person: the coordinator talks with them in its thread.',
           })
+        if (toBeTask === true) {
+          // Made one already, or work that becomes one by itself: there is nothing to wait for.
+          if (yield* mayBuild(access.taskId))
+            return 'This is a task already, so there is nothing to wait for: carry on, with install_dependencies or run_project where the work needs them.'
+          yield* waitToBeTask(access.taskId)
+        }
         const current = yield* currentRun(access.taskId)
+        if (current === undefined && toBeTask === true)
+          return 'Say in your answer that they make it a task with Make it a task over the composer, and end your turn: once they press it, you carry on by yourself.'
         // After its plan, a turn is a conversation (a task is a conversation plus parts): its question is its answer, and the
         // person's reply is the next turn.
         if (current === undefined)
@@ -1062,6 +1071,11 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
                 type: 'string',
                 description:
                   'The question, in one line, the decision in a few words, with the options where there are any. Put the background in what you write just before it, which stays in the thread.',
+              },
+              make_it_a_task: {
+                type: 'boolean',
+                description:
+                  'True in an aside that waits only for the person to press Make it a task, as where the work needs an install, a build or a run: their press then starts you again, with no answer to write.',
               },
             },
             required: ['question'],

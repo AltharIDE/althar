@@ -184,7 +184,11 @@ export const Finished = Schema.Struct({
 })
 
 /** A lead stopping to wait for the person: the question it needs answered before it can go on. */
-export const WaitingForPerson = Schema.Struct({ question: Schema.String })
+export const WaitingForPerson = Schema.Struct({
+  question: Schema.String,
+  /** An aside's lead that waits only for the person to make it a task: their doing so is its answer. */
+  make_it_a_task: Schema.optional(Schema.Boolean),
+})
 
 export const Shown = Schema.Struct({ pictures: Schema.Array(PictureGiven) })
 

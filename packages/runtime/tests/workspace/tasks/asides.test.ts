@@ -329,6 +329,140 @@ describe('an aside opened with +', () => {
       ),
   )
 
+  const recordSetup = (projectId: string) =>
+    sqlOf(
+      (sql) =>
+        sql`UPDATE repository_bindings SET recorded_setup = ${JSON.stringify({ copy: [], commands: ['echo installed > installed.txt'], at: '2026-11-12T00:00:00.000Z', taskId: null })} WHERE project_id = ${projectId}`,
+    )
+
+  const leadOn = (projectId: string, taskId: string, threadId: string) =>
+    Effect.map(
+      sqlOf((sql) => sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC LIMIT 1`),
+      ([session]): ToolAccess => ({ role: 'lead', projectId, threadId, sessionId: session?.id ?? '', taskId }),
+    )
+
+  const prompts = (threadId: string) =>
+    sqlOf((sql) => sql<{ prompt: string }>`SELECT prompt FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at`)
+
+  const callsOf = (taskId: string) =>
+    sqlOf((sql) => sql<{ state: string }>`SELECT state FROM attention_requests WHERE task_id = ${taskId} AND kind = 'stuck'`)
+
+  it.live('made a task, carries on by itself where its lead waited only for that, and still waits where it asked something else', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, store, project } = yield* connected
+        // Its lead still in its first turn as it asks, and as the person presses: the press is heard all the same.
+        const asking = (title: string, question: Record<string, unknown>) =>
+          Effect.gen(function* () {
+            const aside = yield* client.StartTask({
+              commandId: commandId(),
+              projectId: project.id,
+              title,
+              description: `${title} [lead:wait]`,
+              steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+              chat: true,
+            })
+            yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.session?.turnRunning === true)
+            const lead = yield* store(leadOn(project.id, aside.id, aside.threadId))
+            yield* store(callTool(lead, 'wait_for_person', { question: 'Can you?', ...question }))
+            assert.deepStrictEqual(
+              (yield* store(callsOf(aside.id))).map((call) => call.state),
+              ['open'],
+            )
+            yield* client.ShelveTask({ commandId: commandId(), taskId: aside.id, shelf: null })
+            // Its turn ends only after the press.
+            yield* client.Interrupt({ commandId: commandId(), threadId: aside.threadId })
+            return aside
+          })
+        const waited = yield* asking('Take the screenshots', { make_it_a_task: true })
+        yield* until(store(prompts(waited.threadId)), (rows) => rows.some((row) => row.prompt.includes('The person made this a task')))
+        assert.deepStrictEqual(
+          (yield* store(callsOf(waited.id))).map((call) => call.state),
+          ['answered'],
+        )
+        const other = yield* asking('Pick a colour', {})
+        assert.deepStrictEqual(
+          (yield* store(callsOf(other.id))).map((call) => call.state),
+          ['open'],
+        )
+        assert.lengthOf(yield* store(prompts(other.threadId)), 1)
+      }),
+    ),
+  )
+
+  it.live(
+    'carries on once made a task where its lead said so after its first answer, with no step open, unless the person wrote since',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client, store, project } = yield* connected
+          const answered = (title: string) =>
+            Effect.gen(function* () {
+              const aside = yield* client.StartTask({
+                commandId: commandId(),
+                projectId: project.id,
+                title,
+                description: title,
+                steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+                chat: true,
+              })
+              yield* until(store(sqlOf((sql) => sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${aside.id}`)), (runs) =>
+                runs.some((run) => run.state === 'succeeded'),
+              )
+              const lead = yield* store(leadOn(project.id, aside.id, aside.threadId))
+              const said = yield* store(callTool(lead, 'wait_for_person', { question: 'Make it a task?', make_it_a_task: true }))
+              assert.include(said, 'once they press it, you carry on')
+              return aside
+            })
+          const waited = yield* answered('Where is the retry?')
+          yield* client.ShelveTask({ commandId: commandId(), taskId: waited.id, shelf: null })
+          yield* until(store(prompts(waited.threadId)), (rows) => rows.some((row) => row.prompt.includes('The person made this a task')))
+
+          const wrote = yield* answered('Where is the backoff?')
+          yield* client.Send({ commandId: commandId(), threadId: wrote.threadId, body: 'Never mind.', disposition: 'after_current' })
+          yield* until(store(prompts(wrote.threadId)), (rows) => rows.length === 2)
+          yield* client.ShelveTask({ commandId: commandId(), taskId: wrote.id, shelf: null })
+          assert.isEmpty(
+            yield* store(
+              sqlOf(
+                (sql) => sql`SELECT id FROM user_inputs WHERE thread_id = ${wrote.threadId} AND body LIKE 'The person made this a task%'`,
+              ),
+            ),
+          )
+        }),
+      ),
+  )
+
+  it.live('started with start_task, becomes a task by itself as its lead installs, and is set up', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, store, project } = yield* connected
+        yield* store(recordSetup(project.id))
+        const coordinator = { role: 'coordinator' as const, projectId: project.id, threadId: 'none', sessionId: 'none', taskId: null }
+        yield* store(
+          callTool(coordinator, 'start_task', { title: 'Take screenshots', description: 'Look. [lead:wait]', lead: { agent: 'codex' } }),
+        )
+        const card = Effect.map(client.GetBoard({ projectId: project.id }), (board) =>
+          board.tasks.find((one) => one.title === 'Take screenshots'),
+        )
+        const task = yield* until(card, (one) => one?.threadId !== undefined)
+        assert.isTrue(task?.scratch)
+        const taskId = task?.taskId ?? ''
+        const lead = yield* store(leadOn(project.id, taskId, task?.threadId ?? ''))
+        const said = yield* store(callTool(lead, 'install_dependencies', {}))
+        assert.include(said, 'it went through')
+        assert.isUndefined((yield* card)?.scratch)
+        const [copy] = yield* store(sqlOf((sql) => sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`))
+        assert.isTrue(existsSync(join(copy?.path ?? '', 'installed.txt')))
+        // A task now, it has nothing to ask the person to press.
+        assert.include(
+          yield* store(callTool(lead, 'wait_for_person', { question: 'Make it a task?', make_it_a_task: true })),
+          'This is a task already',
+        )
+      }),
+    ),
+  )
+
   it.live(
     'carries on lightly after a lost session or in-place compaction, then reads the full lead brief and sandbox once it becomes a task',
     () =>

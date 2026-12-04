@@ -94,8 +94,9 @@ test('asides: started beside the coordinator, opened in its place with a compose
     await expect(page.getByRole('article', { name: 'Coordinator' }).filter({ visible: true }).first()).toBeVisible()
     await shoot(page, pills, 'open')
 
-    // Made a task: it leaves the pills for the board, and the coordinator's conversation keeps a line of it.
+    // Made a task: it opens as one. Back, it left the pills for the board, and the coordinator's conversation keeps a line of it.
     await makeTask.click()
+    await page.getByRole('button', { name: /^Back to / }).click()
     await expect(aside).toHaveCount(0)
     await expect(coordinator).toHaveAttribute('aria-selected', 'true')
     const line = shown(page, 'An aside became a task: Which file holds the retry?')
@@ -219,7 +220,7 @@ test('an aside answers while the task slot is occupied and another task waits in
   }
 })
 
-test('an aside’s × clears it in the frame it is pressed, for good, and Make it a task puts its card on the board in that frame', async () => {
+test('an aside’s × clears it in the frame it is pressed, for good, and Make it a task opens the task, its card on the board', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -277,23 +278,28 @@ test('an aside’s × clears it in the frame it is pressed, for good, and Make i
     expect(await clearedBack(), await details()).toBe(false)
     await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0)
 
-    // Make it a task: its pill goes and its card is on the board in the frame it is pressed.
-    await startAside(page, 'Shorten the retry wait\n[lead:finish] [lead:answered]')
+    // Make it a task: its pill goes in the frame it is pressed, and the person is taken to the task, waiting on them as it is.
+    await startAside(page, 'Shorten the retry wait\n[lead:wait-for-person]')
     const work = pills.getByRole('tab', { name: 'Shorten the retry wait' })
     await expect(work).toHaveAttribute('aria-selected', 'true')
     const makeTask = page.getByRole('button', { name: 'Make it a task' })
     await expect(makeTask).toBeVisible()
+    // Its lead waits on the person, so the board lists it under Needs you rather than among the asides.
+    await expect(shown(page, 'Which ADRs should the compaction keep?').first()).toBeVisible()
+    await page.screenshot({ path: 'test-results/aside-waiting.png', scale: 'css' })
     const workId = (await work.getAttribute('data-aside')) ?? ''
-    const moved = await makeTask.evaluate(async (button: HTMLButtonElement, taskId) => {
+    const gonePill = await makeTask.evaluate(async (button: HTMLButtonElement, taskId) => {
       button.click()
       await new Promise((painted) => requestAnimationFrame(painted))
-      const showing = (selector: string) => [...document.querySelectorAll(selector)].some((one) => one.checkVisibility())
-      return {
-        pill: !showing(`[data-aside="${CSS.escape(taskId)}"]`),
-        card: showing(`[data-move="${CSS.escape(taskId)}"]`),
-      }
+      return ![...document.querySelectorAll(`[data-aside="${CSS.escape(taskId)}"]`)].some((one) => one.checkVisibility())
     }, workId)
-    expect(moved).toEqual({ pill: true, card: true })
+    expect(gonePill).toBe(true)
+    const back = page.getByRole('button', { name: /^Back to / })
+    await expect(back).toBeVisible()
+    await expect(page).toHaveURL(/threads/)
+    await page.screenshot({ path: 'test-results/aside-made-a-task.png', scale: 'css' })
+    await back.click()
+    await expect(page.locator(`[data-move="${workId}"]`).filter({ visible: true })).toBeVisible()
     await expect(shown(page, 'An aside became a task: Shorten the retry wait')).toBeVisible()
     await expect(work).toHaveCount(0)
     // Through every read of the board since, the cleared one never came back.

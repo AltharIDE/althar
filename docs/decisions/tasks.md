@@ -202,9 +202,13 @@ leaves its conversation as it was.
 - **Made a task,** it moves to the board: by the person's Make it a task,
   from its menu, or by itself once it takes a worktree or an output (a
   branch of its own, a pull request, a drafted review) after it was put
-  there, said in its thread. Its pill flies to its card on the board, and
-  the coordinator's conversation keeps a line of it ("An aside became a
-  task: …"). Nothing moves back by itself; the person can from its menu.
+  there, said in its thread. The person's press works whatever the aside is
+  doing, waiting on them included, and takes them to the task. One that
+  leaves by itself flies to its card on the board. The coordinator's
+  conversation keeps a line of either ("An aside became a task: …"). A lead
+  that waited only to be made a task (`wait_for_person` with
+  `make_it_a_task`) carries on by itself; one that asked something else
+  still waits for the answer. Nothing moves back by itself; the person can from its menu.
 - **Cleared,** by its pill's × (Delete on the pill too), it settles as Done,
   leaves the pills, and ⌘K finds it, whatever it stands at: its lead at
   work, stuck, or waiting on the person, whose question is withdrawn. Those
@@ -240,6 +244,10 @@ made, and that is how it answers in seconds. Its copy is never set up while
 it is on Scratch, whatever its agent runs; `install_dependencies` and
 `run_project` tell its agent so, and that work needing a build, tests or the
 project running becomes a task, which the person makes with Make it a task.
+One the coordinator started with `start_task` is work, not a chat of the
+person's: either tool makes it a task there and then, and its lead carries
+on (`mayBuild`). A start_task aside used to be refused as the person's are,
+and could only ask them to press the button (4 Dec 2026).
 The person's own Run of its copy says the same. Made a task, by the person
 or its agent's work, its copy is set up as any task's, behind the press and
 before its next turn. Until 12 Nov 2026 the first command its agent ran

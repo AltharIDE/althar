@@ -607,6 +607,7 @@ export function ProjectView({
     scratch: lanes?.scratch ?? NO_TASKS,
     tasks: seen?.tasks ?? NO_TASKS,
     moves: asideMoves,
+    onTask,
   })
   const aside = asides.open
   // Its prompts (a computer-use permission) show here while the conversation does, so the window need not go to the thread.
@@ -1113,6 +1114,7 @@ export function ProjectView({
                             onNew={() => asides.begin(null)}
                             onClear={asides.clear}
                             board={seen?.tasks ?? []}
+                            moving={asideMoves.moving}
                             now={Date.parse(now)}
                             passages={passages}
                             onSearch={setAsideSearch}

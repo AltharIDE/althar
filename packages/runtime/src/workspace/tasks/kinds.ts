@@ -70,6 +70,16 @@ export const undraftedIn = (task: string) =>
 export const asideIn = (task: string) => `coalesce(${task}.shelf, '') = 'scratch'`
 
 /**
+ * Whether the task `task` (a table alias) is a chat of the person's own, as SQL: one they started with + (`PlanParameters.aside`),
+ * or a conversation brought in from another tool (workflow/tasks/elsewhere.ts), which has no plan of its own. On Scratch, its
+ * lead is briefed lightly and never builds; one the coordinator started with start_task is work, which may.
+ */
+export const personsChatIn = (task: string) =>
+  `(EXISTS (SELECT 1 FROM task_plans cp WHERE cp.task_id = ${task}.id AND cp.state != 'replaced'
+      AND json_extract(cp.parameters, '$.aside') = 1)
+    OR EXISTS (SELECT 1 FROM brought_in cb WHERE cb.task_id = ${task}.id AND cb.kind = 'conversation'))`
+
+/**
  * Whether the task `task` (a table alias) has a pull request of its own open, as SQL: it waits on the person there, to accept
  * on its host, which a kept row doesn't show, so such a task isn't kept for later, nor read as kept. Commits held for Ship
  * don't stop it: kept, they stay held on its branch, and Accept or Ship are there when it is opened.
