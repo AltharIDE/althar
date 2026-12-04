@@ -92,7 +92,8 @@ export class Accounts extends Context.Service<
     /**
      * Stops using an account. One in a folder Althar made is signed out
      * with the agent's own tool and its folder deleted; one another tool made
-     * stays as it is, signed in, that tool's.
+     * stays as it is, signed in, that tool's; the usual folder's stays the agent's own, signed in for its own command, and
+     * isn't made again until the person adds it back from its folder.
      */
     remove(
       accountId: string,
@@ -209,6 +210,8 @@ export class Accounts extends Context.Service<
           }
           if (known.some((account) => account.home === null)) return known
           const sql = yield* SqlClient.SqlClient
+          // Its usual folder's account removed by the person stays removed: Althar doesn't make it again behind them.
+          if (yield* usualRemoved(agentId)) return known
           // The agent's usual folder is its first account; who it was seen as before accounts were kept goes with it.
           yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -219,6 +222,38 @@ export class Accounts extends Context.Service<
           )
           return yield* rows(agentId)
         })
+
+      /** The agent's usual folder's account, where the person removed it; none where it is in use, or was never made. */
+      const removedUsual = (agentId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<Account & { host: string | null }>`
+            SELECT a.id, a.agent_id, a.name, a.home, a.position, a.adopted_from, NULL AS host FROM agent_accounts a
+            WHERE a.device_id = ${instance.deviceId} AND a.agent_id = ${agentId} AND a.home IS NULL AND a.removed_at IS NOT NULL
+            ORDER BY a.removed_at DESC LIMIT 1`
+          return row === undefined ? undefined : withHost(row)
+        })
+      const usualRemoved = (agentId: string) => Effect.map(removedUsual(agentId), (row) => row !== undefined)
+
+      /** Takes the usual folder's account the person removed back into use, as it was, with its name; none where there is none. */
+      const restoreUsual = (agentId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const usual = yield* removedUsual(agentId)
+          if (usual === undefined) return undefined
+          // Last in the person's order, as an account added is.
+          const [last] = yield* sql<{ position: number | null }>`
+            SELECT max(position) AS position FROM agent_accounts
+            WHERE device_id = ${instance.deviceId} AND agent_id = ${agentId} AND removed_at IS NULL`
+          const position = last?.position == null ? 0 : last.position + 1
+          return yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const revision = yield* change('agent_accounts', usual.id, { removedAt: null, position })
+              yield* record(usual, 'agent_account.restored', revision, { usual: true })
+              return { ...usual, position }
+            }),
+          )
+        }).pipe(Effect.catchTags({ RowNotFound: Effect.die, RevisionConflict: Effect.die }))
 
       const get = (accountId: string) =>
         Effect.gen(function* () {
@@ -288,11 +323,14 @@ export class Accounts extends Context.Service<
         Effect.gen(function* () {
           const definition = definitionOf(agentId)
           if (definition === undefined) return []
+          const removed = yield* usualRemoved(agentId)
           const taken = new Set([
-            real(usualOf(definition)),
+            ...(removed ? [] : [real(usualOf(definition))]),
             ...(yield* of(agentId)).flatMap((account) => (account.home === null ? [] : [real(account.home)])),
           ])
           const seen: Array<Found> = []
+          // Its usual folder's account, removed, is one to add back: the agent's own sign-in, as its own command uses it.
+          if (removed && isFolder(usualOf(definition))) seen.push({ path: usualOf(definition), name: USUAL, tool: definition.name })
           // Where switchers people use keep the agent's accounts, by its strategy: read by name only. Swapping switchers keep
           // no such folders, and rotating ones work inside a single home (docs/architecture/03).
           for (const place of definition.strategy.switchers?.(process.env, homedir()) ?? []) {
@@ -321,14 +359,21 @@ export class Accounts extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const definition = definitionOf(input.agentId)
           if (definition === undefined) return yield* new UnknownAgent({ agentId: input.agentId })
+          const accounts = yield* of(input.agentId)
+          const folder = input.folder
+          // The usual folder's account the person removed comes back as it was: chosen by its folder, or added to an agent
+          // whose sign-in isn't kept in a folder of its own, which has that one account or none.
+          const usual = folder !== undefined && real(folder) === real(usualOf(definition))
+          if (usual || (definition.home.accounts === 'one' && accounts.length === 0)) {
+            const back = yield* restoreUsual(input.agentId)
+            if (back !== undefined) return back
+          }
           // Its sign-in isn't kept in a folder, so a second account would sign the first out (the registry's `home.accounts`).
           if (definition.home.accounts === 'one') return yield* new AccountRefused({ reason: 'one' })
           const name = yield* named(input.name)
-          const accounts = yield* of(input.agentId)
-          const folder = input.folder
           if (folder !== undefined) {
             if (!isFolder(folder)) return yield* new AccountRefused({ reason: 'not_a_folder' })
-            if (real(folder) === real(usualOf(definition))) return yield* new AccountRefused({ reason: 'usual' })
+            if (usual) return yield* new AccountRefused({ reason: 'usual' })
             if (accounts.some((account) => account.home !== null && real(account.home) === real(folder)))
               return yield* new AccountRefused({ reason: 'taken' })
             const known = (yield* found(input.agentId)).find((place) => real(place.path) === real(folder))
@@ -407,7 +452,18 @@ export class Accounts extends Context.Service<
                 yield* of(account.agentId)
                 account = yield* get(accountId)
               }
-              if (account.home === null) return yield* new AccountRefused({ reason: 'usual' })
+              if (account.home === null) {
+                // The usual folder is the agent's own, which its own command signs in with too: Althar stops using it, and
+                // leaves the folder and its sign-in as they are. It isn't made again (`of`); chosen from its folder, it is back.
+                yield* sql.withTransaction(
+                  Effect.gen(function* () {
+                    const revision = yield* change('agent_accounts', account.id, { removedAt: yield* timestamp })
+                    yield* record(account, 'agent_account.removed', revision, { signedOutAndDeleted: false, usual: true })
+                    yield* sql`DELETE FROM settings WHERE key = ${warnedKey(account.id)}`
+                  }),
+                )
+                return
+              }
               if (definitionOf(account.agentId)?.native !== undefined)
                 yield* copilot
                   .forget(account.id)

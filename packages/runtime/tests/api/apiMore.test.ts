@@ -1473,6 +1473,10 @@ describe('a normal task assigned to a worker', () => {
           view.task.launches.some((one) => one.url !== null),
         )
         assert.match(runView.task.launches[0]?.url ?? '', /^althar-preview:\/\//)
+        // Where it answers there, as the person reads it: its port on the worker, by the worker's name.
+        assert.match(runView.task.launches[0]?.shown ?? '', /^.+:\d+$/)
+        const runCard = runView.items.find((item) => item.kind === 'run')
+        assert.strictEqual(runCard?.kind === 'run' ? runCard.content.shown : undefined, runView.task.launches[0]?.shown)
         const readPreview = { projectId: project.id, id: launch.id, method: 'GET' as const, path: '/page' }
         const preview = yield* client.ReadLaunchPreview(readPreview)
         assert.strictEqual(Buffer.from(preview.bodyBase64, 'base64').toString(), 'worker')

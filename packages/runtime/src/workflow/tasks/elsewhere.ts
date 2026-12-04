@@ -30,6 +30,7 @@ import { indexTask } from '../../store/threads/searchRows'
 import type { SignIns } from '../../agents/accounts/signIns'
 import { addItem } from '../../store/threads/threads'
 import { type ItemContent, storedOf } from '../../store/threads/itemContent'
+import { newTask } from '../../store/records/taskStates'
 
 /*
  * Bringing in other tools' work (docs/decisions/workspaces-and-runs.md,
@@ -445,18 +446,21 @@ export class Elsewhere extends Context.Service<
                 slugify(input.title, 'task'),
                 taken.map((row) => row.slug),
               )
-              yield* sql`INSERT INTO tasks ${sql.insert({
-                id: taskId,
-                projectId: input.projectId,
-                title: input.title,
-                description: input.description,
-                ...(input.request === null ? {} : { request: input.request }),
-                slug,
-                state: 'open',
-                ...(input.shelf === null ? {} : { shelf: input.shelf }),
-                createdByActorId: input.actorId,
-                createdAt: at,
-              })}`
+              yield* newTask(
+                'open',
+                {
+                  id: taskId,
+                  projectId: input.projectId,
+                  title: input.title,
+                  description: input.description,
+                  ...(input.request === null ? {} : { request: input.request }),
+                  slug,
+                  ...(input.shelf === null ? {} : { shelf: input.shelf }),
+                  createdByActorId: input.actorId,
+                  createdAt: at,
+                },
+                'Elsewhere.makeTask',
+              )
               yield* sql`INSERT INTO threads ${sql.insert({ id: threadId, projectId: input.projectId, kind: 'task', taskId, createdAt: at })}`
               yield* sql`INSERT INTO task_repository_requirements ${sql.insert({
                 id: yield* newId(Ids.taskRequirement),

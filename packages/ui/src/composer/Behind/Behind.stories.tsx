@@ -154,6 +154,27 @@ export const ARun: Story = {
     await expect(args.onStop).toHaveBeenCalledWith('run:proc_1')
   },
 }
+/** A run on a worker: where it answers there, its port by the worker's name, and the worker it runs on. */
+export const ARunOnAWorker: Story = {
+  args: {
+    processes: [
+      {
+        id: 'run:proc_1',
+        name: 'Worker row prototype',
+        command: 'bun run dev',
+        url: 'hermes-box:5173',
+        on: 'hermes-box',
+        since: '12m',
+        output: false,
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Worker row prototype, hermes-box:5173' }))
+    await expect(within(document.body).getByText('hermes-box:5173')).toBeVisible()
+  },
+}
+export const ARunOnAWorkerDark: Story = { ...ARunOnAWorker, globals: { theme: 'dark' } }
 /** What its lead left running and a run, in one list, drawn the same. */
 export const ALeadProcessAndARun: Story = {
   args: {

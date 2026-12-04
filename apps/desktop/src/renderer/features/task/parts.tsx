@@ -178,6 +178,8 @@ export interface PartsActions {
   readonly postReview: (draftId: string, revision?: number) => void
   readonly stopLaunch: (id: string) => void
   readonly openUrl: (url: string) => void
+  /** Opens where a run answers: beside the conversation. */
+  readonly openRun: (url: string) => void
   readonly toOutputs: () => void
   readonly askLead: (words: string) => void
   readonly openChange?: () => void
@@ -524,17 +526,18 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
   }
   for (const launch of task.launches.filter((one) => one.ended === null)) {
     const address = launch.url
-    // One on a worker answers through the home, at an address of Althar's own: it goes by what it runs, and where.
+    // One on a worker answers through the home, at an address of Althar's own: it says its port by the worker's name, where its home does.
     const on = launch.workerId === undefined ? null : workerNameOf(launch.workerId)
+    const shown = address === null || (on !== null && launch.shown === undefined) ? null : addressOf(address, launch.shown)
     parts.push({
       id: `run:${launch.id}`,
       icon: address === null ? 'play' : 'globe',
-      name: launch.name ?? (address === null || on !== null ? (launch.label ?? launch.command) : addressOf(address)),
+      name: launch.name ?? (shown === null ? (launch.label ?? launch.command) : shown),
       detail: on === null ? t.running : t.runningOn(on),
       tone: 'live',
-      facts: address === null || on !== null ? [] : [[t.answersAt, <code key="a">{address}</code>]],
+      facts: shown === null ? [] : [[t.answersAt, <code key="a">{on === null ? address : shown}</code>]],
       actions: [
-        ...(address === null ? [] : [{ label: t.open, onClick: () => act.openUrl(address), icon: 'external' as const }]),
+        ...(address === null ? [] : [{ label: t.open, onClick: () => act.openRun(address), icon: 'external' as const }]),
         { label: t.stop, onClick: () => act.stopLaunch(launch.id), variant: 'quiet' as const, end: true },
       ],
     })

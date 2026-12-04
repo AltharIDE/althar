@@ -1,7 +1,5 @@
-import { basename, dirname } from 'node:path'
-
-import { codeWords, MESSAGE_FILES, MESSAGE_IMAGES, NOTE_LENGTH } from '@althar/contracts'
-import { productInfo, products } from '@althar/connectors'
+import { codeWords } from '@althar/contracts'
+import { productInfo } from '@althar/connectors'
 import {
   closingErrorLine,
   closingFailureOf,
@@ -15,13 +13,9 @@ import { Cause, Option } from 'effect'
 
 import { thisDevice } from './device'
 import { redact } from '../artifacts/diagnostics'
-import { codeOf } from '../../kit/errors/errorCodes'
+import { codeOf, lastLine } from '../../kit/errors/errorCodes'
 import { type GitFailure, gitLine, gitSummary, redacted, subcommandOf } from '../../kit/git/gitSaid'
-import type { AccountRefused } from '../../agents/accounts/accounts'
-import type { DocumentRefused, FileRefused, ImageRefused, ProjectRefused } from '../../kit/errors/errors'
-import { type NoteRefused, NOTES_KEPT } from '../threads/notes'
 import { pushDetailOf, secondsOf } from './pushFailure'
-import type { ReviewDraftIncomplete } from '../../workflow/reviews/reviews'
 
 /*
  * What went wrong, in words a person reads in the window. The runtime's
@@ -40,25 +34,10 @@ const tagOf = (error: unknown): string =>
 const fieldOf = (error: unknown, key: string): unknown =>
   typeof error === 'object' && error !== null && key in error ? (error as Record<string, unknown>)[key] : undefined
 
-/** The project's Repository files switches, as its settings name them. */
-const repositorySwitches = {
-  writeSkills: 'Write Althar-managed skills',
-  writeOpenSpec: 'Write OpenSpec artifacts',
-  pushProtected: 'Push skill/OpenSpec files',
-} as const
-
 const text = (error: unknown, key: string): string => {
   const value = fieldOf(error, key)
   return typeof value === 'string' ? value : ''
 }
-
-/** The last line of an agent's error output, which usually says why. */
-const lastLine = (output: string): string =>
-  output
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
-    .at(-1) ?? ''
 
 /**
  * What to do when the sandbox cannot reach the device (a Flatpak's host):
@@ -267,10 +246,12 @@ export const agentSaid = (error: unknown, whose?: Whose): string | undefined => 
           return classed(message, '', false, whose) ?? sentence(own(firstErrorLine(message)))
       }
     }
+    // In the words of their codes, which a step's call and the log say too.
     case 'OptionUnavailable':
-      return `The agent doesn't offer ${text(error, 'value')}.`
-    case 'TurnInProgress':
-      return 'The lead is still on its last turn.'
+    case 'TurnInProgress': {
+      const code = codeOf(error)
+      return code === undefined ? undefined : codeWords(code)
+    }
     // An agent that couldn't start: the sentence Althar wrote when it failed, or nothing where there was none to say.
     case 'SessionFailed':
       return text(error, 'summary')
@@ -291,11 +272,17 @@ const pushFailed = (error: unknown): string | undefined => (tagOf(error) === 'Pu
 const gitFailed = (error: unknown): string | undefined =>
   tagOf(error) === 'GitFailed' ? sentence(gitSummary(error as GitFailure)) : undefined
 
+/** A disk without room for a task's folder, in the words a client says it by. */
+const noRoom = (error: unknown): string | undefined => {
+  const code = tagOf(error) === 'NoRoom' ? codeOf(error) : undefined
+  return code === undefined ? undefined : codeWords(code)
+}
+
 /** A cause, summed up for a person: what the agent said, what the host said no to, or the first line of what went wrong. */
 export const summarize = (cause: Cause.Cause<unknown>, whose?: Whose): string => {
   const error = Cause.findErrorOption(cause)
   const said = Option.isSome(error)
-    ? (agentSaid(error.value, whose) ?? hostFailed(error.value) ?? pushFailed(error.value) ?? gitFailed(error.value))
+    ? (agentSaid(error.value, whose) ?? hostFailed(error.value) ?? pushFailed(error.value) ?? gitFailed(error.value) ?? noRoom(error.value))
     : undefined
   if (said !== undefined) return said
   const first = lastLine(Cause.pretty(cause).split('\n')[0] ?? '').replace(/^\w*Error: /, '')
@@ -315,94 +302,24 @@ export const words = (
       if (coded !== undefined) return coded
     }
     switch (reason) {
-      case 'NotARepository':
-        return `${text(error, 'path')} isn't a git repository. Choose another folder.`
-      case 'FolderRefused': {
-        const folder = basename(text(error, 'path'))
-        switch (text(error, 'reason')) {
-          case 'unreadable':
-            return `Althar can’t read ${folder}. Give it access to the folder, then choose it again.`
-          case 'too_wide':
-            return `${folder} holds too much to be one project. Choose the folder its code is in.`
-          case 'too_many': {
-            const count = fieldOf(error, 'count')
-            return `${folder} has ${typeof count === 'number' ? count.toLocaleString('en') : 'too many'} files, too many to start a repository with. Choose the folder its code is in.`
-          }
-          case 'broken_repository':
-            return `${folder} has a .git that git can’t read. Mend it, or choose another folder.`
-          case 'repositories_inside': {
-            const names = fieldOf(error, 'names')
-            const listed = Array.isArray(names) ? names.filter((one): one is string => typeof one === 'string') : []
-            return listed.length === 0
-              ? `${folder} has git repositories inside it. Choose one of them instead.`
-              : `${folder} has git repositories inside it: ${listed.slice(0, 3).join(', ')}${listed.length > 3 ? ` and ${listed.length - 3} more` : ''}. Choose one of them, or the folder each is in.`
-          }
-          default:
-            return `There’s a folder named ${folder} in ${basename(dirname(text(error, 'path')))} already, with something in it. Choose another place.`
-        }
-      }
-      case 'CloneRefused': {
-        const remote = text(error, 'remote')
-        const host = text(error, 'host')
-        switch (text(error, 'reason')) {
-          case 'sso':
-            return `${host} wants you signed in to its organization’s single sign-on before ${remote} can be cloned.`
-          case 'not_found':
-            return host === '' ? `${remote} isn’t a repository’s address.` : `${host} has no ${remote} that Althar can see.`
-          default:
-            return `${remote} couldn’t be cloned from ${host}.`
-        }
-      }
-      case 'PublishRefused': {
-        const remote = text(error, 'remote')
-        const host = text(error, 'host')
-        switch (text(error, 'reason')) {
-          case 'has_remote':
-            return `Its repository is on ${remote} already.`
-          case 'taken':
-            return `There’s a ${remote} on ${host} already. Choose another name.`
-          default:
-            return `${remote} is made on ${host}, but pushing to it didn’t work. Try again.`
-        }
-      }
-      case 'RepositoryRefused':
-        return text(error, 'reason') === 'taken'
-          ? `There’s a folder named ${text(error, 'name')} in ${basename(text(error, 'parent'))} already. Choose another place, or rename the project.`
-          : 'Name the project first: its repository is named after it.'
-      case 'RepositoriesNeeded': {
-        const unknown = (error as { readonly unknown?: ReadonlyArray<string> }).unknown ?? []
-        const choices = ((error as { readonly choices?: ReadonlyArray<string> }).choices ?? []).join(', ')
-        return unknown.length > 0
-          ? `The project has no repository called ${unknown.join(' or ')}. It has ${choices}.`
-          : `Say which of the project's repositories the task changes: ${choices}.`
-      }
-      case 'BranchNotFound':
-        return `${text(error, 'repository')} has no branch ${text(error, 'branch')}, on its remote or here.`
       case 'BranchRefused':
         return text(error, 'message')
+      // Said by their codes, but for a why the contract doesn't list: as one of their kind.
       case 'ProjectRefused':
-        return projectRefused[text(error, 'reason') as ProjectRefused['reason']] ?? "Althar can't change the project that way."
-      case 'UnknownAgent':
-        return `Althar has no agent called ${text(error, 'agentId')}.`
+        return "Althar can't change the project that way."
       case 'DocumentRefused':
-        return documentRefused[text(error, 'reason') as DocumentRefused['reason']] ?? 'Althar can’t show that file here.'
-      case 'ImageRefused': {
-        const name = text(error, 'name')
-        return (
-          imageRefused[text(error, 'reason') as ImageRefused['reason']]?.(name === '' ? 'An image' : name) ??
-          "Althar can't send that image."
-        )
-      }
-      case 'FileRefused': {
-        const name = text(error, 'name')
-        return (
-          fileRefused[text(error, 'reason') as FileRefused['reason']]?.(name === '' ? 'A file' : name) ?? "Althar can't send that file."
-        )
-      }
+        return 'Althar can’t show that file here.'
+      case 'ImageRefused':
+        return "Althar can't send that image."
+      case 'FileRefused':
+        return "Althar can't send that file."
       case 'NoteRefused':
-        return noteRefused[text(error, 'why') as NoteRefused['why']] ?? 'Althar can’t keep that note.'
+        return 'Althar can’t keep that note.'
+      // One that carries its code has its files in its words already; one kept from before codes, its sentence alone.
       case 'UndoRefused':
-        return `${text(error, 'message')}${Array.isArray(fieldOf(error, 'files')) ? ` ${(fieldOf(error, 'files') as unknown[]).join(', ')}` : ''}`.trim()
+        return fieldOf(error, 'code') !== undefined
+          ? text(error, 'message')
+          : `${text(error, 'message')}${Array.isArray(fieldOf(error, 'files')) ? ` ${(fieldOf(error, 'files') as unknown[]).join(', ')}` : ''}`.trim()
       case 'InstallFailed':
         return text(error, 'summary')
       case 'SessionFailed': {
@@ -416,13 +333,6 @@ export const words = (
       case 'ModelUnchanged': {
         const summary = text(error, 'summary')
         return `${agentName(text(error, 'agentId'))}’s model didn't change.${summary === '' ? '' : ` ${summary}`}`
-      }
-      case 'CoordinatorUnavailable':
-        return `${text(error, 'agentName')} isn't signed in. Sign it in, or pick another agent for the coordinator.`
-      case 'RuleOnAnotherList': {
-        const words = fieldOf(error, 'exact') === true ? `“${text(error, 'pattern')}”` : `Commands starting “${text(error, 'pattern')}”`
-        const list = text(error, 'list') === 'never' ? '“Never”' : '“Always ask me”'
-        return `${words} ${fieldOf(error, 'exact') === true ? 'is' : 'are'} on ${list}. Take ${fieldOf(error, 'exact') === true ? 'it' : 'them'} off ${list} first.`
       }
       case 'GitFailed': {
         const args = fieldOf(error, 'args')
@@ -441,77 +351,27 @@ export const words = (
         const code = fieldOf(error, 'code')
         return typeof code === 'number' ? `${command} failed with code ${code}, without saying why.` : `${command} didn't work.`
       }
-      case 'CommandIdReused':
-        return 'Something went wrong. Try again.'
-      case 'DatabaseInUse':
-        return 'Another copy of Althar is using this profile.'
+      // Said by its code, but where a connection's sign-in pushed: whose, and what the host's tokens need, which its adapter says.
       case 'PushRefused': {
-        // Every field shown is redacted here, for a refusal kept before Althar hid secrets in what git said.
-        const remote = redacted(text(error, 'remote'))
-        const said = redacted(text(error, 'said'))
         const why = text(error, 'why')
-        if (why === 'behind')
-          return `${remote} has commits that aren’t here yet, so it didn’t take the push. Bring them in, then push again.`
-        if (why === 'moved')
-          return `${remote} has commits pushed since you looked, so nothing was replaced. Look again before replacing them.`
-        if (why === 'never')
-          return `The project’s rules never allow force pushes, so ${remote}’s commits stay. Ask the lead to merge instead.`
-        if (why === 'contributor_force_push')
-          return `Althar never force-pushes to a contributor’s branch. Ask the lead to bring in ${remote}’s commits, then push again.`
-        if (why === 'maintainer_edits_disabled')
-          return `Maintainer edits are disabled on ${remote}. Ask the author to allow maintainer edits, then push again.`
-        if (why === 'protected') {
-          const needs = fieldOf(error, 'needs')
-          if (Array.isArray(needs)) {
-            const held = said
-            const many = held.includes(',')
-            const named = needs
-              .map((setting) => repositorySwitches[setting as keyof typeof repositorySwitches])
-              .filter((name) => name !== undefined)
-              .map((name) => `“${name}”`)
-            const turnOn =
-              named.length === 0 ? 'what it needs' : named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
-            return `Nothing was pushed: ${held} ${many ? 'are skill or OpenSpec files, which stay' : 'is a skill or OpenSpec file, which stays'} on this computer. To push ${many ? 'them' : 'it'}, turn on ${turnOn} in the project’s Settings, under Repository files.`
-          }
-        }
-        if (why === 'fork_gone')
-          return `${remote}’s branch was on a fork that is gone, so nothing was pushed. Close it, and what’s here goes in a new pull request.`
-        if (why === 'unplaced')
-          return `The host doesn’t say where ${remote}’s branch is, and this project’s remotes don’t settle it, so nothing was pushed.`
-        if (why === 'no_push_address')
-          return `This clone’s push address for ${remote} is ‘${said}’, which isn’t a repository, so nothing was pushed. Set another with git remote set-url --push.`
-        if (why === 'refused') return sentence(`${remote} refused the push${said === '' ? '' : `: ${said}`}`)
-        // Pushed with a connection's sign-in: whose, for which repository, and what puts it right.
         const signIn = fieldOf(error, 'signIn')
         if ((why === 'forbidden' || why === 'denied') && typeof signIn === 'object' && signIn !== null) {
           const { account, kind, product, repository, cause } = signIn as Record<string, unknown>
-          const service = redacted(text(error, 'host')) || 'The code host'
           return refusedSignIn(why, {
-            service,
+            service: redacted(text(error, 'host')) || 'The code host',
             product: typeof product === 'string' ? product : '',
             account: typeof account === 'string' ? account : '',
             kind: kind === 'app' ? 'app' : 'token',
             repository: typeof repository === 'string' ? repository : '',
             cause: cause === 'role' || cause === 'token' ? cause : null,
-            said,
+            said: redacted(text(error, 'said')),
           })
         }
-        // Where the person's own git pushed, the host by name: GitLab, not origin/a-long-branch-name.
+        // A why the contract doesn't list: as git's sign-in, as before codes.
         const host = redacted(text(error, 'host'))
-        const where = host === '' ? remote : host
-        if (why === 'forbidden')
-          return `Your account can’t push to this repository on ${where}, so nothing was pushed. Push to a fork of it, or ask its owners for access.`
-        if (why === 'protected')
-          return `${host === '' ? `The branch is protected, so ${remote} didn’t take the push.` : `The branch is protected on ${host}, so it didn’t take the push.`} Push to another branch or a fork, or ask its owners to let you push to it.`
-        if (why === 'unreachable')
-          return `Althar couldn’t reach ${where}, so nothing was pushed. Check this computer’s connection, then try again.`
-        if (why === 'unanswered')
-          return `${where} didn’t answer in time, so Althar stopped waiting for the push. git may have been waiting for a sign-in it couldn’t ask for here: sign git in to ${where} from a terminal, then try again.`
-        if (why === 'failed') return `Althar couldn’t push to ${where}. What git said is under Details.`
-        // The person's own git pushed: signing git in is what puts it right, as connecting doesn't change how it pushes.
-        if (host !== '')
-          return `${host} didn’t accept your sign-in, so nothing was pushed. Sign git in to ${host} from a terminal, then try again.`
-        return `git couldn’t sign in to push to ${remote}. Push once from a terminal so your sign-in is kept, then push again here.`
+        return (
+          codeWords({ _tag: 'PushRefused', why: 'denied', remote: redacted(text(error, 'remote')), ...(host === '' ? {} : { host }) }) ?? ''
+        )
       }
       // Said by its code, but where this computer has no branch to merge into, which only the runtime here can name.
       case 'CantMerge':
@@ -539,30 +399,11 @@ export const words = (
         return text(error, 'message')
       case 'TaskRefused':
         return "Althar can't change the task that way."
+      // Said by its code, but where it is about to be removed, naming this computer, where its sign-in may stay.
       case 'SignOutFailed':
-        return fieldOf(error, 'staying') === true
-          ? `Couldn't sign this account out. Try again, or run ${text(error, 'line')} in Terminal.`
-          : `Couldn't sign this account out. Try again, or remove it anyway: its sign-in may stay on ${thisDevice()}.`
+        return `Couldn't sign this account out. Try again, or remove it anyway: its sign-in may stay on ${thisDevice()}.`
       case 'AccountRefused':
-        return accountRefused[text(error, 'reason') as AccountRefused['reason']] ?? "Althar can't add that account."
-      case 'NotConnected':
-        return `Althar isn't connected to ${productOf(text(error, 'product'))}. Connect it, then try again.`
-      case 'NotAnIssue':
-        return `That link is to a ${text(error, 'what')}, not an issue.`
-      case 'DraftClosed':
-        return draftClosed[text(error, 'state')] ?? 'That issue draft can’t change now.'
-      case 'DraftUntitled':
-        return 'An issue needs a title.'
-      case 'ChangesClosed':
-        return changesClosed[text(error, 'state')] ?? 'Those issue changes can’t change now.'
-      case 'ReviewDraftClosed':
-        return reviewClosed[text(error, 'state')] ?? 'That review draft can’t change now.'
-      case 'ReviewDraftIncomplete':
-        return reviewIncomplete[text(error, 'missing') as ReviewDraftIncomplete['missing']]
-      case 'OutwardUncertain':
-        return 'That may have gone through. Check on the host before trying again.'
-      case 'ConnectorFailed':
-        return hostSaid(productOf(text(error, 'product')), text(error, 'reason'), text(error, 'message'))
+        return "Althar can't add that account."
       // The keychain's own words, where main marked its refusal; anything else of its own — a file that won't write, a bad name, an empty reason — gets the generic sentence.
       case 'SecretsUnavailable': {
         const reason = text(error, 'reason')
@@ -571,14 +412,9 @@ export const words = (
       case 'SkillRefused':
       case 'ServerRefused':
         return sentence(text(error, 'message'))
+      // Said by its code, but naming this computer, as only the runtime here can.
       case 'CliSignedOut':
         return `${text(error, 'tool')} isn't signed in to ${text(error, 'host')} on ${thisDevice()}.`
-      case 'CliUnanswered':
-        return `${text(error, 'tool')} didn't answer in time. Try again in a moment.`
-      case 'CliElsewhere':
-        return `Althar only gives ${text(error, 'tool')}'s sign-in to a server it knows, over HTTPS. ${text(error, 'address')} isn't one.`
-      case 'OtherAccount':
-        return `This token is ${text(error, 'login')}'s. Make one as ${text(error, 'expected')}, or connect ${text(error, 'login')} as well from the list.`
       // Worded already, for the window (`@althar/contracts`' ApiError): the runtime's own sentence, as the window shows it.
       case 'ApiError':
         return text(error, 'message') === '' ? "Althar's runtime couldn't do that. Its log has the details." : text(error, 'message')
@@ -634,7 +470,6 @@ export const words = (
   return { reason, message }
 }
 
-/** What a code host or tracker said no to, when that is what the error is: in the person's words, not the error's name. */
 /**
  * A push with a connection's sign-in, refused: whose sign-in, for which repository, and what to do about it, in a line. A
  * sign-in the host didn't take is connected again; one it took but that may not write there is given write access, or swapped
@@ -678,62 +513,11 @@ export const refusedSignIn = (
   return `${service} refused a push to ${repository} with ${whose}.${words} ${fix}, then try again.`
 }
 
-const hostFailed = (error: unknown): string | undefined =>
-  tagOf(error) === 'ConnectorFailed'
-    ? hostSaid(productOf(text(error, 'product')), text(error, 'reason'), text(error, 'message'))
-    : undefined
-
-/** A product's name, by its id: GitHub, Linear. */
-const productOf = (product: string) => Object.values(products).find((info) => info.product === product)?.name ?? 'The service'
-
-/** What a code host or tracker said no to, or why it couldn't be asked, in the person's words. */
-const hostSaid = (host: string, reason: string, said: string) => {
-  const what = said === '' ? '' : `: ${lastLine(said)}`
-  switch (reason) {
-    case 'unauthorized':
-      return `${host} no longer takes Althar's sign-in. Sign in to it again.`
-    case 'forbidden':
-      return sentence(`${host} won't let this account do that${what}`)
-    case 'not_found':
-      return `${host} can't find it any more.`
-    case 'rate_limited':
-      return `${host} is rate limiting. Try again in a little while.`
-    case 'unreachable':
-      return `Althar couldn't reach ${host}. Try again in a moment.`
-    case 'invalid_response':
-      return `${host} answered in a way Althar didn't understand.`
-    default:
-      return sentence(`${host} said no${what}`)
-  }
+/** What a code host or tracker said no to, when that is what the error is: in the person's words, not the error's name. */
+const hostFailed = (error: unknown): string | undefined => {
+  const code = tagOf(error) === 'ConnectorFailed' ? codeOf(error) : undefined
+  return code === undefined ? undefined : codeWords(code)
 }
-
-/** Why an issue draft can't change, by where it stands. */
-const draftClosed: Readonly<Record<string, string>> = {
-  filed: 'That issue is filed already. Change it on its tracker.',
-  discarded: 'That issue draft was discarded.',
-  filing: 'That issue is being filed now.',
-}
-
-/** Why a review draft can't change, by where it stands. */
-const reviewClosed: Readonly<Record<string, string>> = {
-  posted: 'That review is posted already. Change it on GitHub.',
-  discarded: 'That review draft was discarded.',
-  posting: 'That review is being posted now.',
-}
-
-/** Why changes to issues can't be applied or discarded now, by where they stand. */
-const changesClosed: Readonly<Record<string, string>> = {
-  applied: 'Those changes are applied already.',
-  discarded: 'Those changes were discarded.',
-  applying: 'Those changes are being applied.',
-}
-
-/** What a review draft lacks to be kept or posted. */
-const reviewIncomplete = {
-  verdict: 'Choose a verdict before you post the review.',
-  summary: 'A review needs a summary.',
-  comment: 'Write the comment, or drop it.',
-} as const satisfies Record<ReviewDraftIncomplete['missing'], string>
 
 /** Errors the person caused or can put right; anything else is worth the log. */
 export const expected = new Set([
@@ -756,6 +540,7 @@ export const expected = new Set([
   'ReviewRefused',
   'ChangedSinceSeen',
   'DraftChanged',
+  'NoRoom',
   'CantMerge',
   'NoChangeToOpen',
   'TaskRefused',
@@ -792,63 +577,3 @@ export const expected = new Set([
   'AlreadyDelivered',
   'CommandIdReused',
 ])
-
-/** Why a note can't be kept as it is said, by reason. */
-const noteRefused: Readonly<Record<NoteRefused['why'], string>> = {
-  empty: 'A note needs some words.',
-  long: `A note is at most ${NOTE_LENGTH} characters.`,
-  full: `A project keeps at most ${NOTES_KEPT} notes. Remove one first.`,
-}
-
-/** Why a document isn't shown, by reason. */
-const documentRefused: Readonly<Record<DocumentRefused['reason'], string>> = {
-  not_markdown: 'Only markdown documents open here. Open the file in your editor.',
-  outside: 'This file isn’t in the task’s worktree.',
-  too_large: 'This document is too large to show here. Open it in your editor.',
-}
-
-/** Why an image sent with a message isn't sent, by reason, of the image by its name. */
-const imageRefused = {
-  unsupported: (name) => `${name} isn't a PNG, JPEG, GIF or WebP image.`,
-  too_large: (name) => `${name} is over ${MESSAGE_IMAGES.bytes / (1024 * 1024)} MB.`,
-  too_many: () => `A message can carry at most ${MESSAGE_IMAGES.count} images.`,
-  missing: (name) => `${name} isn't kept any more. Add it again.`,
-  unkept: () => 'Images can’t be sent here.',
-} as const satisfies Record<ImageRefused['reason'], (name: string) => string>
-
-/** Why a file or folder sent with a message isn't sent, by reason, of it by its name. */
-const fileRefused = {
-  too_large: (name) => `${name} is over ${MESSAGE_FILES.bytes / (1024 * 1024)} MB.`,
-  too_many_files: (name) => `${name} holds over ${MESSAGE_FILES.entries.toLocaleString('en')} files.`,
-  too_many: () => `A message can carry at most ${MESSAGE_FILES.count} files and folders.`,
-  too_much: () => `A message's files come to at most ${MESSAGE_FILES.total / (1024 * 1024)} MB together.`,
-  unreadable: (name) => `Althar couldn't read ${name}.`,
-  missing: (name) => `${name} isn't there any more. Add it again.`,
-  nowhere: () => "The task's folder isn't ready yet.",
-  gone: () => 'The task’s worktree and branch are gone, so there is nowhere to put the file.',
-  in_way: () => 'Something else is where the task’s folder goes. Move it away, then send the file again.',
-} as const satisfies Record<FileRefused['reason'], (name: string) => string>
-
-/** Why a project can't be changed so, by reason. */
-const projectRefused = {
-  no_name: 'Give the project a name.',
-  last_repository: 'A project needs a repository. Add another first.',
-  no_role: "That isn't a role a repository can have.",
-  not_a_fork: "That repository isn't a fork.",
-  no_upstream_access: "You can't push to the repository it was forked from yet. Its owners can give you access.",
-  id_taken: "Couldn't make the project. Close the tab and start again.",
-  bad_setup: 'Name each file from the repository’s root, inside it and not in .git, and give at most 20 commands.',
-} as const satisfies Record<ProjectRefused['reason'], string>
-
-/** Why an account can't be added, renamed or removed, by reason. */
-const accountRefused = {
-  no_room: "Althar has nowhere to keep a new account's folder here. Choose a folder the agent signed in with instead.",
-  not_a_folder: "That isn't a folder. Choose the folder the agent keeps the account's sign-in in.",
-  usual: "That's the agent's usual sign-in: it stays.",
-  taken: 'That folder is an account already.',
-  no_name: 'Give the account a name.',
-  one: "This agent can't have a second account yet.",
-  no_terminal: 'This agent signs in only inside Althar: sign in with the browser.',
-  host: 'Enter a GitHub Enterprise hostname or HTTPS address for GitHub Copilot CLI.',
-  no_sign_out: 'This agent has no command that signs it out. Sign in again to switch accounts.',
-} as const satisfies Record<AccountRefused['reason'], string>

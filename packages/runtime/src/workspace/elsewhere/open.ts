@@ -6,7 +6,7 @@ import { Duration, Effect, Option } from 'effect'
 import { BROUGHT_TOOLS, broughtTool } from '../../store/tools/broughtTools'
 import { startApart } from '../../kit/machine/spawner'
 import type { Agent } from './conversations'
-import { type Places, toolNames } from './places'
+import type { Places } from './places'
 
 /*
  * Whether another process has a conversation brought in from Claude Code or
@@ -208,7 +208,3 @@ export const openElsewhere = (
     }
     return null
   })
-
-/** What the composer says while a send waits for `agent` to let its conversation go. */
-export const openWords = (agent: Agent) =>
-  `${toolNames[agent]} still has this conversation open in another window. Close it there and send again.`

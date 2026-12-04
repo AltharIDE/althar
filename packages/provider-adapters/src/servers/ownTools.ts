@@ -66,11 +66,42 @@ export const codexServers = (toml: string): ReadonlyMap<string, CodexTransport |
   )
 }
 
+/**
+ * JSON without its comments, its strings as they are, in one pass: a pattern
+ * for them went over the rest of the text again from each quote or comment
+ * that never closed. A comment that never closes is kept, so it is no JSON.
+ */
+const withoutComments = (text: string): string => {
+  let out = ''
+  let from = 0
+  let at = 0
+  /** Leaves out the text from here to `end`. */
+  const skip = (end: number) => {
+    out += text.slice(from, at)
+    at = end
+    from = end
+  }
+  while (at < text.length) {
+    if (text[at] === '"') {
+      // A string, to the quote that closes it: an escaped one doesn't.
+      at += 1
+      while (at < text.length && text[at] !== '"') at += text[at] === '\\' ? 2 : 1
+      at += 1
+    } else if (text.startsWith('//', at)) {
+      const end = text.indexOf('\n', at)
+      skip(end === -1 ? text.length : end)
+    } else if (text.startsWith('/*', at)) {
+      const end = text.indexOf('*/', at + 2)
+      if (end === -1) break
+      skip(end + 2)
+    } else at += 1
+  }
+  return out + text.slice(from)
+}
+
 /** JSON with comments and trailing commas, as OpenCode's `.jsonc` allows; nothing where it isn't JSON after all. */
 const jsonc = (text: string): unknown => {
-  const stripped = text
-    .replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, quoted: string | undefined) => quoted ?? '')
-    .replace(/,(\s*[}\]])/g, '$1')
+  const stripped = withoutComments(text).replace(/,(\s*[}\]])/g, '$1')
   try {
     return JSON.parse(stripped)
   } catch {

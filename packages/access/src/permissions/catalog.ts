@@ -1,6 +1,9 @@
+// Generated from core/src/catalog.rs by `bun run build:rules`. Change the Rust, then run it.
+
 /**
  * Every permission Althar checks, by name. Code checks permissions, never a role's name, so a custom role later is a
- * row, not a rewrite. A new feature adds its permission here in the same change, and the API's table of calls names it.
+ * row, not a rewrite. A new feature adds its permission to the Rust in the same change, and the API's table of calls
+ * names it.
  */
 
 /** Where a permission is held: on the whole organization, on one team (and the teams inside it), or on one project. */
@@ -38,26 +41,20 @@ export const catalog = {
   'homes.manage': { scope: 'organization', about: 'Hosted homes: create, region, maintenance window, restart, export, delete' },
   'pools.manage': { scope: 'organization', about: 'Pools: private workers, managed capacity, which projects may use them' },
   'functions.manage': { scope: 'organization', about: 'The organization’s list of functions' },
-
   'team.view': { scope: 'team', about: 'See the team, its members and its projects' },
   'team.manage': { scope: 'team', about: 'Rename the team, make teams inside it, set its default access' },
   'team.members.manage': { scope: 'team', about: 'Add and remove the team’s members and admins' },
   'team.setup.manage': { scope: 'team', about: 'The team’s presets, skills and MCP servers, and marking them required' },
   'team.spend.manage': { scope: 'team', about: 'Pass part of the team’s budget to the teams inside it' },
   'projects.create': { scope: 'team', about: 'Make projects owned by the team' },
-
   'project.view': { scope: 'project', about: 'See the board, tasks, threads, diffs, canvases, notes and rules' },
   'project.comment': { scope: 'project', about: 'Comment on canvases, findings and tasks' },
   'coordinator.talk': { scope: 'project', about: 'Talk to the coordinator, start, hold or change its plans' },
   'tasks.run': { scope: 'project', about: 'Make and start tasks', writes: true },
-  'tasks.steer': {
-    scope: 'project',
-    about: 'Message, interrupt, switch model or agent, stop, reopen, take back, undo',
-    qualified: true,
-  },
+  'tasks.steer': { scope: 'project', about: 'Message, interrupt, switch model or agent, stop, reopen, take back, undo', qualified: true },
   'asks.answer': { scope: 'project', about: 'Answer permission requests and questions', qualified: true, word: true },
   'changes.ship': { scope: 'project', about: 'Push branches, open pull requests, post screenshots', writes: true },
-  'changes.merge': { scope: 'project', about: 'Merge, and push to the default branch', writes: true, word: true },
+  'changes.merge': { scope: 'project', about: 'Merge, and push to the default branch', word: true, writes: true },
   'reviews.post': { scope: 'project', about: 'Post reviews on the code host' },
   'issues.manage': { scope: 'project', about: 'File and change issues in the tracker' },
   'notes.manage': { scope: 'project', about: 'Edit the project’s notes and decisions' },

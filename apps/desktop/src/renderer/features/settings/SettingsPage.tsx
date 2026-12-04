@@ -44,6 +44,7 @@ import altharFace from '../../../../resources/faces/althar-ai.svg'
 import type { AccentSource, Appearance } from '../../../main/preferences/appPreferences'
 import { SYSTEM_SOUND } from '../../../main/attention/notify'
 import { canCall } from '../../data/client'
+import { useModels, useSetAgentOff } from '../../data/models'
 import { type StoragePlace, useServices } from '../../data/Services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/models/agents'
 import { systemAccentState } from '../../shared/window/accent'
@@ -363,8 +364,8 @@ function CodeHostsSection({ model }: { model: ConnectionsModel }) {
 
 /* ---- the agents ------------------------------------------------------------------- */
 
-/** An agent as a tab: a dot on one with an account signed out. */
-const tabOf = (agent: AgentStatus): AgentTab => {
+/** An agent as a tab: a dot on one with an account signed out, unless the person turned it off, which its tab says. */
+const tabOf = (agent: AgentStatus, off: boolean): AgentTab => {
   const brand = brandOf(agent.id)
   const line = agentLineOf(agent)
   return {
@@ -372,7 +373,8 @@ const tabOf = (agent: AgentStatus): AgentTab => {
     name: agent.name,
     ...(brand === undefined ? {} : { brand }),
     ...(line === undefined ? {} : { line }),
-    ...(agent.accounts.some((account) => account.signIn === 'signed_out') ? { yours: true } : {}),
+    ...(off ? { off: true } : {}),
+    ...(!off && agent.accounts.some((account) => account.signIn === 'signed_out') ? { yours: true } : {}),
     // Not on this computer: its tab quieter, after those that are.
     ...(agent.installed || agent.id === 'copilot-direct' ? {} : { away: true }),
   }
@@ -387,6 +389,16 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
   const { client } = useServices()
   const signsIn = canCall(client, 'StartAccountSignIn')
   const installs = canCall(client, 'InstallAgent')
+  // Which agents the person turned off, as every picker shows them: a switch shows at once, and goes back with a line if it isn't kept.
+  const known = useModels()
+  const setAgentOff = useSetAgentOff()
+  const turns = canCall(client, 'SetAgentOff')
+  const [notTurned, setNotTurned] = useState<{ readonly agentId: string; readonly off: boolean } | null>(null)
+  const isOff = (agentId: string) => known?.find((offered) => offered.agentId === agentId)?.off === true
+  const turn = (agent: AgentStatus, on: boolean) => {
+    setNotTurned(null)
+    setAgentOff({ agentId: agent.id, off: !on }, () => setNotTurned({ agentId: agent.id, off: !on }))
+  }
   // Looking for an agent again, after the person installed it themselves: the agents are read afresh, sign-ins too.
   const [checking, setChecking] = useState(false)
   const checkAgain = () => {
@@ -401,7 +413,7 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
     agents.find((agent) => agent.id === agentId) ??
     agents.find((agent) => agent.id === accounts.signingIn?.agentId) ??
     agents.find((agent) => agent.id === asked) ??
-    agents.find((agent) => agent.accounts.some((account) => account.signIn === 'signed_out')) ??
+    agents.find((agent) => !isOff(agent.id) && agent.accounts.some((account) => account.signIn === 'signed_out')) ??
     agents[0]
   if (chosen === undefined)
     return (
@@ -416,14 +428,20 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
       {/* Once, over every agent: an older home's agents show here, and sign in once it's updated. */}
       {!signsIn && <HomeBehind line={behindText.agents} />}
       <AgentTabs value={chosen.id} onValueChange={setAgentId} className={s.agents}>
-        <AgentTabList label={text.agents} agents={agents.map(tabOf)} text={{ away: `not on ${where}` }} />
+        <AgentTabList
+          label={text.agents}
+          agents={agents.map((agent) => tabOf(agent, isOff(agent.id)))}
+          text={{ away: `not on ${where}` }}
+        />
         <StartError model={start} />
-        {/* What its work may use, beside its accounts, once it is on this computer and can say. */}
+        {/* What its work may use, beside its accounts, once it is on this computer and can say; and whether Althar uses it at all. */}
         <AgentTabPanel
-          agent={tabOf(chosen)}
+          agent={tabOf(chosen, isOff(chosen.id))}
           headingLevel={2}
           {...(chosen.installed ? { aside: <ModelsView key={chosen.id} agent={chosen} /> } : {})}
+          {...(turns && (chosen.installed || chosen.id === 'copilot-direct') ? { onUse: (on: boolean) => turn(chosen, on) } : {})}
         >
+          <Failed when={notTurned?.agentId === chosen.id}>{text.notTurned(chosen.name, notTurned?.off ?? true)}</Failed>
           {chosen.problem !== null ? (
             <AgentProblem why={chosen.problem} model={start} />
           ) : chosen.id === 'copilot-direct' || (chosen.installed && chosen.download?.installing !== true) ? (

@@ -49,6 +49,8 @@ export const sayNotes = (notes: ReadonlyArray<Note>) => notes.map((note) => `- $
 /** A note that can't be kept: too long, empty, or one too many. */
 export class NoteRefused extends Schema.TaggedError<NoteRefused>()('NoteRefused', {
   why: Schema.Literals(['empty', 'long', 'full']),
+  /** The limit it is over, for `long` and `full`: a note's characters, or the notes a project keeps. */
+  most: Schema.optional(Schema.Number),
 }) {}
 
 /** Keeps a note in the project, or finds the same words kept already. */
@@ -58,7 +60,7 @@ export const keepNote = (input: { readonly envelope: CommandEnvelope; readonly p
     const commands = yield* Commands
     const body = input.body.trim().replace(/\s+/g, ' ')
     if (body === '') return yield* new NoteRefused({ why: 'empty' })
-    if (body.length > NOTE_LENGTH) return yield* new NoteRefused({ why: 'long' })
+    if (body.length > NOTE_LENGTH) return yield* new NoteRefused({ why: 'long', most: NOTE_LENGTH })
     return yield* commands.execute({
       envelope: input.envelope,
       projectId: input.projectId,
@@ -69,7 +71,7 @@ export const keepNote = (input: { readonly envelope: CommandEnvelope; readonly p
         // The same decision, kept twice, is one note.
         const same = kept.find((note) => note.body.toLowerCase() === body.toLowerCase())
         if (same !== undefined) return { noteId: same.id, kept: false }
-        if (kept.length >= NOTES_KEPT) return yield* new NoteRefused({ why: 'full' })
+        if (kept.length >= NOTES_KEPT) return yield* new NoteRefused({ why: 'full', most: NOTES_KEPT })
         const noteId = yield* newId(Ids.projectNote)
         yield* sql`INSERT INTO project_notes ${sql.insert({
           id: noteId,
@@ -111,7 +113,7 @@ export const editNote = (input: {
     const commands = yield* Commands
     const body = input.body.trim().replace(/\s+/g, ' ')
     if (body === '') return yield* new NoteRefused({ why: 'empty' })
-    if (body.length > NOTE_LENGTH) return yield* new NoteRefused({ why: 'long' })
+    if (body.length > NOTE_LENGTH) return yield* new NoteRefused({ why: 'long', most: NOTE_LENGTH })
     // The note's row, read in the transaction, says whether the project is there before any receipt names it.
     const projectId = input.projectId as ProjectId
     yield* commands.execute({

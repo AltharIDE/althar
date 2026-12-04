@@ -38,11 +38,20 @@ describe.each([
     const folder = mkdtempSync(join(tmpdir(), 'althar-inherited-pipe-'))
     const mark = join(folder, 'pids')
     const gate = join(folder, 'open')
-    const held = `const fs = require('node:fs'); const timer = setInterval(() => fs.existsSync(${JSON.stringify(gate)}) && (clearInterval(timer), process.exit(0)), 20); process.send('ready')`
+    // Each reads what it needs from its arguments, never from its code.
+    const held =
+      "const fs = require('node:fs'); const gate = process.argv[1]; const timer = setInterval(() => fs.existsSync(gate) && (clearInterval(timer), process.exit(0)), 20); process.send('ready')"
     // A detached child can outlive its parent on Windows too. Its IPC receipt proves it really holds the inherited pipes.
-    const command = `const fs = require('node:fs'); const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', ${JSON.stringify(held)}], { detached: true, windowsHide: true, stdio: ['ignore', 1, 2, 'ipc'] }); child.once('message', () => { fs.writeFileSync(${JSON.stringify(mark)}, JSON.stringify({ root: process.pid, child: child.pid })); child.disconnect(); child.unref(); process.exit(0) }); child.once('error', error => { fs.writeFileSync(${JSON.stringify(mark)}, JSON.stringify({ error: error.message })); process.exit(1) })`
+    const command =
+      "const fs = require('node:fs'); const { spawn } = require('node:child_process'); const [, held, gate, mark] = process.argv; const child = spawn(process.execPath, ['-e', held, gate], { detached: true, windowsHide: true, stdio: ['ignore', 1, 2, 'ipc'] }); child.once('message', () => { fs.writeFileSync(mark, JSON.stringify({ root: process.pid, child: child.pid })); child.disconnect(); child.unref(); process.exit(0) }); child.once('error', error => { fs.writeFileSync(mark, JSON.stringify({ error: error.message })); process.exit(1) })"
     let child: number | undefined
-    const running = start({ command: process.execPath, args: ['-e', command], env: process.env, detached: false, max: 1_024 })
+    const running = start({
+      command: process.execPath,
+      args: ['-e', command, held, gate, mark],
+      env: process.env,
+      detached: false,
+      max: 1_024,
+    })
     try {
       await waitFor(() => existsSync(mark), Boolean)
       const pids = JSON.parse(readFileSync(mark, 'utf8')) as { root: number; child: number; error?: string }

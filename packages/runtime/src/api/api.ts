@@ -244,16 +244,9 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
                 const cursor = value.cursor
                 return Effect.gen(function* () {
                   const [entry] = yield* reads<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${cursor}`.pipe(
-                    Effect.mapError(
-                      () =>
-                        new ApiError({ reason: 'SnapshotRequired', message: 'Althar could not confirm this snapshot’s history position.' }),
-                    ),
+                    Effect.mapError(() => codedError({ _tag: 'SnapshotRequired', why: 'unconfirmed' })),
                   )
-                  if (cursor > 0 && entry === undefined)
-                    return yield* new ApiError({
-                      reason: 'SnapshotRequired',
-                      message: 'The change history moved while this snapshot was read. Read it again.',
-                    })
+                  if (cursor > 0 && entry === undefined) return yield* codedError({ _tag: 'SnapshotRequired', why: 'moved' })
                   return { ...value, position: { homeId: instance.homeId, cursor, checkpoint: entry?.checkpoint ?? null } }
                 })
               }).pipe(
@@ -268,13 +261,7 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
               // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
               const result = rpc.successSchema as Schema.Codec<RpcMiddleware.SuccessValue, unknown>
               const handle = Effect.andThen(identities.check(identity), positioned).pipe(
-                Effect.catch((error) =>
-                  Effect.fail(
-                    error instanceof ApiError
-                      ? error
-                      : new ApiError({ reason: 'RequestFailed', message: 'Althar could not complete this action.' }),
-                  ),
-                ),
+                Effect.catch((error) => Effect.fail(error instanceof ApiError ? error : codedError({ _tag: 'RequestFailed' }))),
               )
               return yield* commands.execute({ identity, commandId, method: rpc._tag, payload, result, handle })
             }),

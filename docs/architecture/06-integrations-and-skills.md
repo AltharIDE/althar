@@ -699,6 +699,31 @@ now. Nothing reaches the tracker on its word:
   among them, is never asked again. Linear's usage limit (`usage limit
   exceeded`, its plan's cap on issues) is a refusal of its own, not too many
   calls: the card says it, and waiting wouldn't help.
+- **A draft's lifecycle** is data in `@althar/domain`
+  (`issueDraftLifecycle`), its state written only by the runtime's
+  `issueDraftStates.ts`. A draft being filed is never discarded, and only one
+  the tracker was asked for may be perhaps filed:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: drafted
+    pending --> waiting: filed by the person, or at once
+    pending --> discarded
+    waiting --> filing: its turn on the account
+    waiting --> failed: never sent, as Althar closed or its connection went
+    waiting --> discarded: nothing sent
+    filing --> waiting: the tracker asks it to wait
+    filing --> filed
+    filing --> failed: the tracker refused it
+    filing --> uncertain: its answer lost, or Althar closed
+    failed --> waiting: filed again
+    failed --> discarded
+    uncertain --> waiting: filed again, once looked for
+    uncertain --> discarded
+    filed --> [*]
+    discarded --> [*]
+```
+
 - **The same title for the same place** in the same thread is the same
   draft, for a coordinator unsure its first call worked; for another place,
   it is another draft.
@@ -1102,7 +1127,27 @@ Althar narrows them itself. A listing refused for a scope says which
   to a line with the review's link, and the task is done, in the same
   transaction. From ADR-097's third phase the person's word in the thread
   posts it too, as an asked-for tool, with no card. Asked again once it is done, the coordinator starts a new
-  review; while it is open, the same one answers.
+  review; while it is open, the same one answers. A draft's lifecycle is
+  data in `@althar/domain` (`reviewDraftLifecycle`), its state written only
+  by the runtime's `reviewDraftStates.ts`:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: drafted
+    pending --> posting: Post
+    pending --> discarded
+    posting --> posted
+    posting --> failed: the host refused it
+    posting --> uncertain: its answer lost, or Althar closed
+    failed --> posting: Post again
+    failed --> pending: drafted again
+    failed --> discarded
+    uncertain --> posting: Post again, once looked for
+    uncertain --> discarded
+    posted --> [*]
+    discarded --> [*]
+```
+
 - **A setting of the person's own** posts a review of their team's pull
   request as soon as it is drafted, with the lead's verdict ("Post reviews of
   my team's pull requests without asking", off by default). A pull request

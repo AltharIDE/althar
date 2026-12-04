@@ -1,7 +1,10 @@
+import { call } from '../rules/rules'
+
 /**
  * The limits on agents messaging and waking each other across people. Between one person's own agents (their
  * coordinator and their leads) none of this applies. Across people a message can wake the other agent, which then runs
- * on its own person's plan, so these keep that from becoming a way to spend someone else's plan or to loop.
+ * on its own person's plan, so these keep that from becoming a way to spend someone else's plan or to loop. The rules
+ * are the Rust's (core/src/wakes.rs).
  *
  * A message is never lost to a limit: past one, it waits for the other agent's next run instead of waking it. Only a
  * duplicate, an over-long message or one past the hop limit is refused.
@@ -17,14 +20,6 @@ export interface WakeLimits {
   readonly maxLength: number
   /** The same text from the same agent to the same person within this is one message. */
   readonly duplicateWindowMs: number
-}
-
-export const defaultWakeLimits: WakeLimits = {
-  perPairPerHour: 6,
-  perPersonPerDay: 30,
-  maxHops: 3,
-  maxLength: 2_000,
-  duplicateWindowMs: 10 * 60_000,
 }
 
 export interface AgentRef {
@@ -62,34 +57,8 @@ export type WakeDecision =
   | { readonly deliver: 'wait'; readonly reason: 'pair_limit' | 'daily_limit' | 'muted' | 'cap_reached' }
   | { readonly deliver: 'refuse'; readonly reason: 'duplicate' | 'too_long' | 'too_many_hops' | 'empty' }
 
-const HOUR = 60 * 60_000
-const DAY = 24 * HOUR
-
-const same = (text: string): string => text.trim().replace(/\s+/g, ' ').toLowerCase()
-
-export const decideWake = (
-  message: Message,
-  history: ReadonlyArray<Delivered>,
-  receiver: Receiver,
-  limits: WakeLimits = defaultWakeLimits,
-): WakeDecision => {
-  if (message.text.trim() === '') return { deliver: 'refuse', reason: 'empty' }
-  if (message.from.person === message.to.person) return { deliver: 'wake' }
-  if (message.text.length > limits.maxLength) return { deliver: 'refuse', reason: 'too_long' }
-  if (message.hops >= limits.maxHops) return { deliver: 'refuse', reason: 'too_many_hops' }
-  const toPerson = history.filter((entry) => entry.toPerson === message.to.person)
-  const fromThis = toPerson.filter((entry) => entry.fromAgent === message.from.agent)
-  const text = same(message.text)
-  if (fromThis.some((entry) => message.at - entry.at < limits.duplicateWindowMs && same(entry.text) === text))
-    return { deliver: 'refuse', reason: 'duplicate' }
-  if (receiver.muted.has(message.from.person)) return { deliver: 'wait', reason: 'muted' }
-  if (receiver.capReached) return { deliver: 'wait', reason: 'cap_reached' }
-  if (fromThis.filter((entry) => message.at - entry.at < HOUR).length >= limits.perPairPerHour)
-    return { deliver: 'wait', reason: 'pair_limit' }
-  if (toPerson.filter((entry) => message.at - entry.at < DAY).length >= limits.perPersonPerDay)
-    return { deliver: 'wait', reason: 'daily_limit' }
-  return { deliver: 'wake' }
-}
+export const decideWake = (message: Message, history: ReadonlyArray<Delivered>, receiver: Receiver, limits?: WakeLimits): WakeDecision =>
+  call<WakeDecision>('decideWake', { message, history, receiver: { ...receiver, muted: [...receiver.muted] }, limits })
 
 /** What an agent woken by a teammate's agent may do on that request alone, without its own person's word. */
 export type OnRequest = 'answer' | 'share' | 'agree_order' | 'change_work'
@@ -99,4 +68,4 @@ export type OnRequest = 'answer' | 'share' | 'agree_order' | 'change_work'
  * allowed unless the person turned it off, because it is easy to undo. Changing the person's work never is.
  */
 export const mayOnRequest = (action: OnRequest, person: { readonly agentsAgreeOrder: boolean }): boolean =>
-  action === 'answer' || action === 'share' || (action === 'agree_order' && person.agentsAgreeOrder)
+  call<boolean>('mayOnRequest', { action, agentsAgreeOrder: person.agentsAgreeOrder })

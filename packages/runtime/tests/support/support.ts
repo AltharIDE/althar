@@ -430,6 +430,7 @@ export const runtime = (
     readonly zone?: RuntimeOptions['zone']
     /** The disk finished tasks' folders are on; a roomy one unless a test says, so no test removes them for the Mac it runs on being full. */
     readonly disk?: RuntimeOptions['disk']
+    readonly room?: RuntimeOptions['room']
     /** Which device a path is on; the system's own unless a test says. */
     readonly device?: RuntimeOptions['device']
     /** Whether agents' services answer, and how long a step waits to try one again; no service answers any test unless it says. */
@@ -501,6 +502,8 @@ export const runtime = (
     ...(more.automations === undefined ? {} : { automations: more.automations }),
     ...(more.zone === undefined ? {} : { zone: more.zone }),
     disk: more.disk ?? (() => Effect.succeed(ROOMY_DISK)),
+    // Room for every new folder unless a test says, whatever the Mac it runs on has free.
+    room: more.room ?? (() => Effect.succeed(ROOMY_DISK.free)),
     ...(more.device === undefined ? {} : { device: more.device }),
     // No test reaches a real service: one asked about answers, as it would online, unless the test says.
     connectivity: { answers: () => Effect.succeed(true), ...more.connectivity },
@@ -651,6 +654,20 @@ export const tick = (name: string) => {
     where,
   )
 }
+
+/**
+ * Until the test's scope closes, each round of the runtime's background work begins only some turns of the scheduler
+ * after it is asked for, as on a machine busy with other work. A loop that takes its wake through the registry
+ * (`loop.take`, `loop.listen`, `loop.stream`) holds it meanwhile, and `settle` waits for the round; one woken past it
+ * looks idle until then, so a test that settles reads before the round has run, every time rather than now and again.
+ */
+export const late = (turns = 12) => Effect.flatMap(Background, (background) => background.late(turns))
+
+/** How many rounds the runtime's background work of that name has been through, all of it alike. */
+export const roundsOf = (name: string) =>
+  Effect.flatMap(Background, (background) =>
+    Effect.map(background.running, (running) => running.reduce((sum, work) => (work.name === name ? sum + work.rounds : sum), 0)),
+  )
 
 /**
  * A turn's end no agent ran, as a session says one (sessions/turns/turns.ts): what follows from it owed in a transaction of its

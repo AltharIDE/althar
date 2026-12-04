@@ -1,7 +1,14 @@
 import { hashKey, type QueryKey, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { ApiError, type ConversationView, type FieldAnswer, type SessionSummary, type ThreadItem, type WatchEvent } from '@althar/contracts'
+import {
+  type ConversationView,
+  type FieldAnswer,
+  type SessionSummary,
+  type ThreadItem,
+  type WatchEvent,
+  refusedAs,
+} from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { type PressOrder, usePress } from '../../data/press'
@@ -366,7 +373,7 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
       try {
         await send()
       } catch (failure) {
-        if (failure instanceof ApiError && failure.reason === 'DraftChanged') {
+        if (refusedAs(failure, 'DraftChanged')) {
           const card = (held()?.items ?? NO_ITEMS).find(
             (item) => (item.kind === 'issue_draft' || item.kind === 'review_draft') && item.content.draftId === draftId,
           )

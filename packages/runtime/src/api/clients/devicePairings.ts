@@ -2,7 +2,7 @@ import { createHash, randomBytes, webcrypto } from 'node:crypto'
 
 import {
   API_VERSION,
-  ApiError,
+  type ApiError,
   pairingLinkOf,
   type PairingCodeMade,
   type PairingStatus,
@@ -12,6 +12,7 @@ import {
   pairingRegistrationMessage,
   type PairingInvitation,
   type RegisteredClient,
+  codedError,
 } from '@althar/contracts'
 import { encodePairingCode } from '@althar/transport-node'
 import { Clock, Context, Effect, Layer, Schema, Semaphore } from 'effect'
@@ -23,11 +24,7 @@ const LIFETIME = 5 * 60_000
 const MAX_INVITATIONS = 32
 /** How long past a code's five minutes the home still says which device used it. */
 const FOLLOW_UP = 10 * 60_000
-const refused = () =>
-  new ApiError({
-    reason: 'PairingRefused',
-    message: 'This pairing code is invalid, expired or already used. Create a new code on the host.',
-  })
+const refused = () => codedError({ _tag: 'PairingRefused', why: 'code' })
 
 interface Pending {
   readonly expiresAt: number
@@ -47,11 +44,7 @@ export interface PhoneReach {
 /** Turns This Mac's listener for phones on or off, where the home can (the desktop's own). The listener says where it answers (reachable). */
 export type PhoneSwitch = (on: boolean) => Effect.Effect<void, ApiError>
 
-const unreachable = () =>
-  new ApiError({
-    reason: 'PhonesCantReach',
-    message: 'Phones can’t reach this home yet. Let phones in, or configure its HTTPS access on the host, then make a code.',
-  })
+const unreachable = () => codedError({ _tag: 'PairingRefused', why: 'unreachable' }, { reason: 'PhonesCantReach' })
 
 /** Invitations deliberately expire on restart; registered device identities persist in the home. */
 export class DevicePairings extends Context.Service<
@@ -104,10 +97,7 @@ export class DevicePairings extends Context.Service<
           const existing = invitations.get(hash)
           if (existing !== undefined) return { homeId: instance.homeId, expiresAt: existing.expiresAt }
           if (invitations.size >= MAX_INVITATIONS)
-            return yield* new ApiError({
-              reason: 'PairingLimit',
-              message: 'Several pairing codes are active. Wait five minutes before creating another.',
-            })
+            return yield* codedError({ _tag: 'PairingRefused', why: 'too_many' }, { reason: 'PairingLimit' })
           const expiresAt = at + LIFETIME
           invitations.set(hash, { expiresAt })
           return { homeId: instance.homeId, expiresAt }
@@ -189,11 +179,7 @@ export class DevicePairings extends Context.Service<
         })
       const setAccess = (wanted: boolean) =>
         Effect.gen(function* () {
-          if (change === null)
-            return yield* new ApiError({
-              reason: 'Forbidden',
-              message: 'This home’s HTTPS access is set on its host: run althar-host configure-network there.',
-            })
+          if (change === null) return yield* codedError({ _tag: 'Forbidden', why: 'network' })
           yield* change(wanted)
           on = wanted
           if (!wanted) invitations.clear()
@@ -203,7 +189,7 @@ export class DevicePairings extends Context.Service<
         Effect.gen(function* () {
           const client = yield* identities.lookup(deviceId)
           if (client === undefined || client.role !== 'socket')
-            return yield* new ApiError({ reason: 'ClientNotFound', message: 'Choose a connection device registered on this home.' })
+            return yield* codedError({ _tag: 'DeviceRefused', why: 'not_a_connection' }, { reason: 'ClientNotFound' })
           yield* identities.revoke(deviceId)
         })
       return DevicePairings.of({

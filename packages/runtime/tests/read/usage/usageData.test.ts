@@ -15,7 +15,7 @@ import { Sessions } from '../../../src/sessions/sessions'
 import { SignIns } from '../../../src/agents/accounts/signIns'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { familyOf, tookBetween, UsageData, type UsageEvent } from '../../../src/read/usage/usageData'
-import { repository, runtime, until } from '../../support/support'
+import { late, repository, roundsOf, runtime, settle, until } from '../../support/support'
 
 /*
  * What anonymous usage data says happened, read from the record as it grows:
@@ -583,6 +583,46 @@ describe('usage data', () => {
       ])
       yield* stop
     }).pipe(Effect.provide(withUsage({ signedOut: away }))),
+  )
+})
+
+describe('usage data, settled for', () => {
+  it.live('has read the record by the time the runtime settles after it grew, however late its round begins', () =>
+    Effect.gen(function* () {
+      const project = yield* opened()
+      yield* settle()
+      const before = yield* roundsOf('UsageData.record')
+      yield* late()
+      // One fact: the record grows once.
+      yield* fact({
+        projectId: project.projectId as ProjectId,
+        aggregateType: 'project',
+        aggregateId: project.projectId,
+        revision: 2,
+        type: 'project.renamed',
+        actorId: (yield* Instance).personId,
+      })
+      yield* settle()
+      assert.strictEqual((yield* roundsOf('UsageData.record')) - before, 1)
+    }).pipe(Effect.scoped, Effect.provide(withUsage())),
+  )
+
+  const away: Array<string> = []
+  it.live('has said an agent signed in by the time the runtime settles after a check found it, however late its round begins', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const signIns = yield* SignIns
+      const [usual] = yield* accounts.of('codex')
+      away.push('codex')
+      yield* signIns.account(usual!, true)
+      away.splice(0)
+      yield* settle()
+      const before = yield* roundsOf('UsageData.signedIn')
+      yield* late()
+      yield* signIns.account(usual!, true)
+      yield* settle()
+      assert.strictEqual((yield* roundsOf('UsageData.signedIn')) - before, 1)
+    }).pipe(Effect.scoped, Effect.provide(withUsage({ signedOut: away }))),
   )
 })
 

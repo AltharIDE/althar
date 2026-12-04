@@ -15,7 +15,7 @@ import {
   workerNameOf,
 } from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
-import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore, Stream } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
@@ -137,6 +137,7 @@ import {
 } from '../store/threads/drafts'
 import { stepOf, StepPick } from '../workflow/plans/stepPick'
 import { describeModels, usableModels } from '../agents/models/usableModels'
+import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
 
 /**
@@ -1304,10 +1305,8 @@ export class Coordinator extends Context.Service<
             if (taskId !== null && (yield* planMade(taskId))) yield* redraft(threadId, (drafts) => plannedAnyway(drafts, taskId))
           }
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not follow a task as it was drafted', cause)))
-      const followed = yield* live.subscribe
-      yield* background.run('Coordinator.drafts', (loop) =>
-        Stream.runForEach(followed, (event) => loop.round(provide(followDrafts(event)))),
-      )
+      const followed = yield* live.listen
+      yield* background.run('Coordinator.drafts', (loop) => loop.stream(followed, (event) => provide(followDrafts(event))))
 
       /*
        * A task discarded while it is drafted, by the person or by an agent, from anywhere: its draft says so at once, rather
@@ -1325,7 +1324,7 @@ export class Coordinator extends Context.Service<
       const grown = yield* (yield* Ledger).listen
       yield* background.run('Coordinator.discarded', (loop) =>
         Effect.forever(
-          Effect.andThen(grown, loop.round(Effect.suspend(() => (draftsBy.size === 0 ? Effect.void : provide(discardedNow))))),
+          Effect.andThen(loop.listen(grown), loop.round(Effect.suspend(() => (draftsBy.size === 0 ? Effect.void : provide(discardedNow))))),
         ),
       )
 
@@ -3297,7 +3296,7 @@ export class Coordinator extends Context.Service<
             Effect.gen(function* () {
               const all = yield* presetsIn(access.projectId)
               // Its lead as list_models names it, not by the id a preset was written with.
-              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])))
+              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
               return all
                 .map(
                   (one) =>
@@ -3340,7 +3339,7 @@ export class Coordinator extends Context.Service<
                 return yield* new ToolRefused({
                   message: `“${asked.preset}” isn’t a built-in preset: Chat, Change, Small change, Review a PR or Prototype. The person changes their own in Settings.`,
                 })
-              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])))
+              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
               if (asked.reset === true) {
                 const back = yield* resetPreset(now.id)
                 return `${back.name} is back to the built-in: ${describePreset(back.parts, models)}.`

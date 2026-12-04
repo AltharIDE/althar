@@ -8,7 +8,7 @@ import type { FieldAnswer } from '@althar/provider-adapters'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
-import { moveAttention } from '../../store/records/attentionRequests'
+import { moveAttention, openAttention } from '../../store/records/attentionRequests'
 import { Background } from '../../kit/background/background'
 import { Busy, type Order } from '../busy/busy'
 import { touchCard } from '../../store/threads/cards'
@@ -16,6 +16,7 @@ import { Changes } from '../changes/changes'
 import type { Published } from '../changes/changeRecords'
 import { Accounts } from '../../agents/accounts/accounts'
 import { Agents, RuntimeConfig } from '../../store/instance/config'
+import { isAgentOff } from '../../agents/models/preferences'
 import { NotConnected } from '../../connections/connections'
 import { Connectivity } from '../../connections/connectivity'
 import { envelope } from '../../store/records/envelope'
@@ -85,7 +86,7 @@ import {
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from '../../store/plans/parameters'
 import { type Placed, makeRunRecovery } from './recovery'
 import { makeRunShipping } from './runShipping'
-import { moveRun } from '../../store/records/runStates'
+import { moveRun, newRun } from '../../store/records/runStates'
 import { makeRunTools } from './runTools'
 import { Sessions } from '../../sessions/sessions'
 import { type GiveUp, watchStalls } from '../../sessions/stalls/stalls'
@@ -1135,17 +1136,19 @@ export class Runs extends Context.Service<
                 })
               }
               const id = yield* newId(Ids.attentionRequest)
-              yield* sql`INSERT INTO attention_requests ${sql.insert({
-                id,
-                projectId: run.projectId,
-                taskId: run.taskId,
-                nodeAttemptId: attempt?.id ?? null,
-                kind: 'stuck',
-                addresseeActorId: instance.personId,
-                payload: JSON.stringify(info),
-                state: 'open',
-                createdAt: yield* timestamp,
-              })}`
+              yield* openAttention(
+                {
+                  id,
+                  projectId: run.projectId,
+                  taskId: run.taskId,
+                  nodeAttemptId: attempt?.id ?? null,
+                  kind: 'stuck',
+                  addresseeActorId: instance.personId,
+                  payload: JSON.stringify(info),
+                  createdAt: yield* timestamp,
+                },
+                'Runs.stuckAsked',
+              )
               yield* fact({
                 projectId: run.projectId,
                 aggregateType: 'attention_request',
@@ -2388,7 +2391,10 @@ export class Runs extends Context.Service<
           // Handed to another agent, the round starts that one afresh; one being stopped isn't carried on with.
           const running = Option.filter(yield* sessions.running(threadId), (session) => !session.stopping)
           // Handed to another agent or account, or its account out of usage, the round starts afresh, on another account where it is.
-          const spent = Option.isSome(running) && Option.isSome(yield* limits.outAccount(running.value.accountId))
+          // Its agent turned off since counts as spent: the round starts afresh where its work goes now (`route`).
+          const spent =
+            Option.isSome(running) &&
+            (Option.isSome(yield* limits.outAccount(running.value.accountId)) || (yield* isAgentOff(running.value.agentId)))
           const elsewhere = (session: { readonly agentId: string; readonly accountId: string }) =>
             session.agentId !== step.agentId || (accountId !== undefined && session.accountId !== accountId)
           if (Option.isSome(running) && (spent || elsewhere(running.value))) yield* Effect.ignore(sessions.stop(threadId))
@@ -2577,7 +2583,10 @@ export class Runs extends Context.Service<
           // One being stopped isn't carried on with: a new one starts once it has gone.
           const live = Option.filter(yield* sessions.running(run.threadId), (session) => !session.stopping)
           // One on an account that is out of usage hands over, to the same agent's next account where it has one (ADR-012).
-          const spent = Option.isSome(live) && Option.isSome(yield* limits.outAccount(live.value.accountId))
+          // So does one on an agent the person turned off since: it hands over, through `route`, to where its work goes now.
+          const spent =
+            Option.isSome(live) &&
+            (Option.isSome(yield* limits.outAccount(live.value.accountId)) || (yield* isAgentOff(live.value.agentId)))
           // Auto weighs a lead kept on its step's model too, not only one starting afresh: the plan's usage may cross over while it runs.
           const planModel = agentId === undefined && implement !== undefined ? (implement.model ?? null) : null
           const moved =
@@ -2739,10 +2748,14 @@ export class Runs extends Context.Service<
         provide(
           keptGoing(
             'Runs.checkouts',
-            // With no task Local here, nothing to look at until one is.
-            Effect.forever(
-              Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
-                waits ? loop.take(checkoutWakes, checkoutsEvery) : loop.take(checkoutWakes),
+            // With no task Local here, nothing to look at until one is. It looks first, then waits: what wakes it meanwhile
+            // is its work already.
+            Effect.andThen(
+              loop.claim(checkoutWakes),
+              Effect.forever(
+                Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
+                  waits ? loop.take(checkoutWakes, checkoutsEvery) : loop.take(checkoutWakes),
+                ),
               ),
             ),
           ),
@@ -2785,17 +2798,20 @@ export class Runs extends Context.Service<
                   actorId: instance.systemId,
                 })
               }
-              yield* sql`INSERT INTO runs ${sql.insert({
-                id: runId,
-                projectId: plan.projectId,
-                taskId: plan.taskId,
-                planId,
-                workflowVersionId: plan.workflowVersionId,
-                policyId: yield* policyOf(plan.projectId),
-                parameters: plan.parameters,
-                state: 'running',
-                createdAt: at,
-              })}`
+              yield* newRun(
+                'running',
+                {
+                  id: runId,
+                  projectId: plan.projectId,
+                  taskId: plan.taskId,
+                  planId,
+                  workflowVersionId: plan.workflowVersionId,
+                  policyId: yield* policyOf(plan.projectId),
+                  parameters: plan.parameters,
+                  createdAt: at,
+                },
+                'Runs.run',
+              )
               yield* sql`INSERT INTO run_attempts ${sql.insert({
                 id: runAttemptId,
                 projectId: plan.projectId,

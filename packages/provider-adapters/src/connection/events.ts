@@ -251,12 +251,11 @@ const locationsOf = (locations: ReadonlyArray<acp.ToolCallLocation> | null | und
 
 const textOf = (content: acp.ContentBlock): string | undefined => (content.type === 'text' ? content.text : undefined)
 
-/** A resource's name, from the end of where it is. */
-const nameOf = (uri: string) =>
-  uri
-    .replace(/[?#].*$/, '')
-    .split('/')
-    .findLast((part) => part !== '') ?? uri
+/** A resource's name, from the end of where it is, before any query or fragment. */
+const nameOf = (uri: string) => {
+  const end = uri.search(/[?#]/)
+  return (end === -1 ? uri : uri.slice(0, end)).split('/').findLast((part) => part !== '') ?? uri
+}
 
 /** What a content block carries beside words, or nothing for words and sound. */
 export const handedOf = (content: acp.ContentBlock): Handed | undefined => {

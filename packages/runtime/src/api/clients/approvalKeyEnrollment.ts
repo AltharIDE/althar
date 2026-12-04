@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 
-import { ApiError, type ClientIdentity } from '@althar/contracts'
+import { type ClientIdentity, codedError } from '@althar/contracts'
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/server'
 import { Schema } from 'effect'
 
@@ -14,7 +14,7 @@ const Registration = Schema.Struct({
   type: Schema.Literal('public-key'),
   response: Schema.Struct({ clientDataJSON: bounded(4096), attestationObject: bounded(8192) }),
 })
-const refused = () => new ApiError({ reason: 'ApprovalEnrollmentRefused', message: 'Althar could not register this security key.' })
+const refused = () => codedError({ _tag: 'ApprovalRefused', why: 'key_refused' }, { reason: 'ApprovalEnrollmentRefused' })
 
 interface Pending {
   readonly identity: ClientIdentity

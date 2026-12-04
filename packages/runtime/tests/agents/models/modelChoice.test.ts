@@ -12,7 +12,8 @@ import { Instance } from '../../../src/store/instance/instance'
 import { factFor, factsIn } from '../../../src/agents/models/modelFacts'
 import { Models } from '../../../src/agents/models/models'
 import { Plans } from '../../../src/workflow/plans/plans'
-import { setDefaultEffort, setModelBlocked } from '../../../src/agents/models/preferences'
+import { agentsOff, setDefaultEffort, setModelBlocked } from '../../../src/agents/models/preferences'
+import { presetModels } from '../../../src/agents/models/presetModels'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
@@ -20,7 +21,7 @@ import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import { stepOf } from '../../../src/workflow/plans/stepPick'
 import { ToolRefused } from '../../../src/kit/errors/toolErrors'
 import { whenWords } from '../../../src/agents/accounts/limits'
-import { bestFirst, describeModels, onPlanProvider, type Route, routeTo } from '../../../src/agents/models/usableModels'
+import { bestFirst, describeModels, onPlanProvider, type Route, routeTo, usableModels } from '../../../src/agents/models/usableModels'
 import { callTool, repository, runtime, until } from '../../support/support'
 
 /*
@@ -375,6 +376,53 @@ describe('the models the coordinator can use', () => {
       assert.isTrue((yield* models.catalog).find((agent) => agent.agentId === agentId)?.probing)
       yield* until(models.catalog, (all) => all.every((agent) => !agent.probing))
     }).pipe(Effect.provide(runtime(':memory:', {}))),
+  )
+})
+
+describe('an agent the person turned off as a whole', () => {
+  it.live('offers none of its models, isn’t started to ask them, and no plan, preset or hand-on goes to it', () =>
+    Effect.gen(function* () {
+      const { projectId, threadId } = yield* opened
+      yield* known
+      const models = yield* Models
+      const access: ToolAccess = { role: 'coordinator', projectId, threadId, sessionId: 'none', taskId: null }
+      yield* models.setAgentOff({ agentId: 'opencode', off: true })
+      // Asked afresh, it isn't started to say: it stays as it was last seen, said to be off, its own switches kept.
+      yield* models.forget('opencode')
+      const opencode = (yield* models.catalog).find((agent) => agent.agentId === 'opencode')
+      assert.isTrue(opencode?.off)
+      assert.isFalse(opencode?.probing)
+      assert.isFalse((yield* models.catalog).find((agent) => agent.agentId === 'codex')?.off)
+      // Its models are none of the coordinator's: Large is offered still, by the agents that are on.
+      const usable = yield* usableModels(projectId)
+      assert.isFalse(usable.some((model) => model.routes.some((route) => route.agentId === 'opencode')))
+      assert.isTrue(usable.some((model) => model.name.includes('Large')))
+      // A plan that names it takes the same model another way.
+      yield* callTool(access, 'draft_task', { title: 'Off agent' })
+      assert.match(yield* callTool(access, 'propose_plan', { task: 'off-agent', lead: { agent: 'opencode', model: 'large' } }), /^Planned/)
+      const [lead] = yield* stepsOf('off-agent')
+      assert.notStrictEqual(lead?.agentId, 'opencode')
+      // Handed on to it by name, the agent itself asked for, it is refused, with what can be used.
+      const refused = yield* Effect.flip(stepOf(projectId, { agent: 'opencode', model: 'large' }, undefined, true))
+      assert.match(refused.message, /^The person turned Fake opencode off: no work goes to it\. The models you can give work to now/)
+      // A preset's reviewer on it is never kept: the same model another way, or the next reviewer.
+      const off = yield* agentsOff
+      assert.deepStrictEqual(off, ['opencode'])
+      const preset = presetModels(usable, off)
+      assert.notStrictEqual(preset.named({ agentId: 'opencode', model: 'large' }).agentId, 'opencode')
+      assert.notStrictEqual(
+        preset.reviewerFor({ agentId: 'claude-code', model: 'large' }, { agentId: 'opencode', model: 'unlisted' })?.agentId,
+        'opencode',
+      )
+      // On again, it is offered as before, and a plan may name it.
+      yield* models.setAgentOff({ agentId: 'opencode', off: false })
+      yield* until(models.catalog, (all) => all.every((agent) => !agent.probing))
+      assert.isTrue((yield* usableModels(projectId)).some((model) => model.routes.some((route) => route.agentId === 'opencode')))
+      assert.deepStrictEqual(yield* stepOf(projectId, { agent: 'opencode', model: 'large' }, undefined, true), {
+        agentId: 'opencode',
+        model: 'large',
+      })
+    }).pipe(Effect.provide(runtime(':memory:', {}, { perUse: ['codex'] }))),
   )
 })
 

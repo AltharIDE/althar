@@ -650,10 +650,52 @@ const describe = (part: Part) =>
   `${part.dir}: ${part.check ? 'checks, ' : ''}${part.tests === 'all' ? 'all its tests' : `${part.tests.length} of its tests`}${part.shard === undefined ? '' : `, part ${part.shard}`}`
 
 /**
+ * How long the tests named on one command may run: Bun's runner of a package's script on Windows refuses a command
+ * much past 16 KiB, as one naming four hundred of the runtime's tests was.
+ */
+const COMMAND = 8_000
+
+/**
+ * A part's tests as Vitest is given them, which takes each as part of a path, on commands no longer than `limit`: a
+ * folder all of whose tests are chosen is named once for them all, and what is still too long goes on more commands.
+ * `all` is every test of the package, from its folder, which says where a folder holds a test not chosen.
+ */
+export const batches = (
+  chosen: ReadonlyArray<string>,
+  all: ReadonlyArray<string>,
+  limit = COMMAND,
+): ReadonlyArray<ReadonlyArray<string>> => {
+  const picked = new Set(chosen)
+  const whole = (folder: string) => all.every((file) => !file.includes(folder) || picked.has(file))
+  const named = (file: string) => {
+    const parts = file.split('/')
+    for (let end = 1; end < parts.length; end += 1) {
+      const folder = `${parts.slice(0, end).join('/')}/`
+      if (whole(folder)) return folder
+    }
+    return file
+  }
+  const found: Array<Array<string>> = []
+  let length = 0
+  for (const name of new Set(chosen.map(named))) {
+    const last = found.at(-1)
+    if (last === undefined || length + name.length + 1 > limit) {
+      found.push([name])
+      length = name.length + 1
+    } else {
+      last.push(name)
+      length += name.length + 1
+    }
+  }
+  return found
+}
+
+/**
  * Runs each part's checks and tests, every part even when one before it fails, so a run says all that broke. Tests
- * are named by file, and a part of a split package runs its share of them (`--shard`).
+ * are named by file or folder (`batches`), and a part of a split package runs its share of them (`--shard`).
  */
 const run = (jobs: ReadonlyArray<Job>) => {
+  const tests = repository().files.filter(isTest)
   const failed = jobs
     .flatMap((job) => job.parts)
     .filter((part) => {
@@ -663,9 +705,10 @@ const run = (jobs: ReadonlyArray<Job>) => {
         ...(part.check ? [['run', 'check']] : []),
         ...(part.tests === 'all'
           ? [['run', 'test', ...shard]]
-          : part.tests.length > 0
-            ? [['run', 'test', '--passWithNoTests', ...shard, ...part.tests]]
-            : []),
+          : batches(
+              part.tests,
+              tests.filter((file) => file.startsWith(`${part.dir}/`)).map((file) => file.slice(part.dir.length + 1)),
+            ).map((batch) => ['run', 'test', '--passWithNoTests', ...shard, ...batch])),
       ]
       const statuses = steps.map((args) => spawnSync('bun', args, { cwd: part.dir, stdio: 'inherit' }).status)
       process.stdout.write('::endgroup::\n')

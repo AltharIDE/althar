@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 # Stress first: it is the one a ready pull request most often still waits for.
-WORKFLOWS = ('stress', 'desktop', 'harness', 'ui', 'windows', 'host', 'worker', 'relay', 'site', 'brand', 'report')
+WORKFLOWS = ('stress', 'desktop', 'harness', 'ui', 'windows', 'host', 'worker', 'relay', 'access', 'site', 'brand', 'report')
 
 
 class Gate:

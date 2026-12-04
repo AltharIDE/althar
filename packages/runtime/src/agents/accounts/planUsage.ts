@@ -32,6 +32,7 @@ import {
 } from '@althar/provider-adapters'
 import { Clock, Context, Duration, Effect, Layer, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { agentsOff } from '../models/preferences'
 
 import { type Account, Accounts } from './accounts'
 import { Background } from '../../kit/background/background'
@@ -709,6 +710,11 @@ export class PlanUsage extends Context.Service<
           const list: AccountUsage[] = []
           const endings: SignInEnding[] = []
           const warned = yield* warnedAll
+          // An agent the person turned off is never one to sign in to again: its sign-in ending warns of nothing.
+          const off = yield* agentsOff.pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          )
           for (const entry of agents.list) {
             const all = yield* accounts.of(entry.definition.id)
             for (const account of all) {
@@ -721,7 +727,7 @@ export class PlanUsage extends Context.Service<
               // A sign-in that ends within its last days, read with its account, warns once at each stage (signInEnding.ts); one
               // whose check already says signed out has ended, so the bar never says "ends by" beside a signed-out row.
               const stage = warning(check.endsAt, warned.get(warnedKey(account.id)), now, check.status === 'signed_out')
-              if (check.endsAt !== undefined && stage !== undefined)
+              if (check.endsAt !== undefined && stage !== undefined && !off.includes(entry.definition.id))
                 endings.push({
                   agentId: entry.definition.id,
                   agentName: entry.definition.name,

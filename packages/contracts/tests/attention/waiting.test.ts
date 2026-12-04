@@ -223,7 +223,7 @@ describe('a ready task, in a word', () => {
         kind: 'change',
         change: change({ checks: { outcome: 'running', passed: 0, failed: 0, running: 1, total: 1, failing: [], list: [] } }),
       }),
-    ).toBe(readyText.checksRunning)
+    ).toBe(readyText.checksStuck)
     expect(readyWordOf({ kind: 'change', change: change(), handedBack: 'Couldn’t resolve it.' })).toBe(readyText.mergeConflict)
   })
 
@@ -262,9 +262,13 @@ describe('a ready task, in a word', () => {
     expect(readyWordOf({ kind: 'change' })).toBe(kindWords.ready)
   })
 
-  it('keeps an open pull request’s facts ahead of an unread reply', () => {
+  it('keeps an open pull request’s facts ahead of an unread reply, but not checks that only run', () => {
     const open = change({ checks: { outcome: 'running', passed: 0, failed: 0, running: 1, total: 1, failing: [], list: [] } })
-    expect(readyWordOf({ kind: 'change', change: open, replied: '2026-11-12T09:00:00.000Z' })).toBe(readyText.checksRunning)
+    // Running checks ask nothing of the person: the reply is what is theirs to read.
+    expect(readyWordOf({ kind: 'change', change: open, replied: '2026-11-12T09:00:00.000Z' })).toBe(kindWords.replied)
+    const failing = change({ checks: { outcome: 'failed', passed: 0, failed: 1, running: 0, total: 1, failing: ['test'], list: [] } })
+    expect(readyWordOf({ kind: 'change', change: failing, replied: '2026-11-12T09:00:00.000Z' })).toBe(readyText.blocked)
+    expect(readyWordOf({ kind: 'change', change: change(), replied: '2026-11-12T09:00:00.000Z' })).toBe(kindWords.ready)
     expect(readyWordOf({ kind: 'change', conflictUnsent: 'The merge is held.' })).toBe(readyText.mergeConflict)
     expect(readyWordOf({ kind: 'change', change: change({ conflicts: true, localHead: 'new', unpushed: 1 }) })).toBe(readyText.readyOnPush)
   })

@@ -13,9 +13,10 @@ import { AT_ONCE, type Command, reachesRemote, runnersMade, startApart, startHer
  * error, a few at a time, the person's first.
  */
 
-const node = (code: string, more: Partial<Command> = {}): Command => ({
+/** Node running `code`, with `values` as its arguments (`process.argv[1]` on), so none is written into the code. */
+const node = (code: string, more: Partial<Command> = {}, values: ReadonlyArray<string> = []): Command => ({
   command: process.execPath,
-  args: ['-e', code],
+  args: ['-e', code, ...values],
   env: process.env,
   detached: process.platform !== 'win32',
   max: 1024 * 1024,
@@ -27,8 +28,11 @@ const FLOOD =
   "const chunk = 'x'.repeat(65536); const go = () => { while (process.stdout.write(chunk)); process.stdout.once('drain', go) }; go()"
 
 /** A command that runs until its gate, a file, is there. */
-const held = (gate: string) =>
-  node(`const fs = require('node:fs'); const look = setInterval(() => fs.existsSync(${JSON.stringify(gate)}) && clearInterval(look), 5)`)
+const HELD = "const fs = require('node:fs'); const look = setInterval(() => fs.existsSync(process.argv[1]) && clearInterval(look), 5)"
+const held = (gate: string) => node(HELD, {}, [gate])
+
+/** A command that leaves a mark, a file, once it starts. */
+const marking = (mark: string) => node("require('node:fs').writeFileSync(process.argv[1], '')", {}, [mark])
 
 describe('a command started apart', () => {
   it('comes back with what it printed, what it read and how it ended', async () => {
@@ -68,7 +72,7 @@ describe('a command started apart', () => {
     const gates = Array.from({ length: AT_ONCE }, (_, index) => join(folder, `gate-${index}`))
     const holding = gates.map((gate) => startApart(held(gate)))
     const mark = join(folder, 'background-started')
-    const background = startApart(node(`require('node:fs').writeFileSync(${JSON.stringify(mark)}, '')`))
+    const background = startApart(marking(mark))
     // The person's starts at once, in places of its own, while the background's waits for one of its own to come free.
     const person = startApart({ ...node("process.stdout.write('first')"), first: true })
     try {
@@ -106,7 +110,7 @@ describe('a command started apart', () => {
     const gates = Array.from({ length: AT_ONCE }, (_, index) => join(folder, `gate-${index}`))
     const holding = gates.map((gate) => startApart(held(gate)))
     const mark = join(folder, 'started')
-    const waiting = startApart(node(`require('node:fs').writeFileSync(${JSON.stringify(mark)}, '')`))
+    const waiting = startApart(marking(mark))
     waiting.stop()
     expect(await waiting.result).toMatchObject({ signal: 'SIGTERM', stdout: '' })
     for (const gate of gates) writeFileSync(gate, '')

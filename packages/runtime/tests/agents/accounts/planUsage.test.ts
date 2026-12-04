@@ -20,6 +20,7 @@ import { Limits } from '../../../src/agents/accounts/limits'
 import { Live } from '../../../src/store/instance/live'
 import { Models } from '../../../src/agents/models/models'
 import { PlanUsage } from '../../../src/agents/accounts/planUsage'
+import { setAgentOff } from '../../../src/agents/models/preferences'
 import { Queries } from '../../../src/read/queries/queries'
 import { SignIns } from '../../../src/agents/accounts/signIns'
 import { usableModels } from '../../../src/agents/models/usableModels'
@@ -1422,6 +1423,19 @@ describe('a sign-in that ends soon (DEV-196)', () => {
       assert.isUndefined(view.endings)
       const [account] = yield* (yield* Accounts).of('claude-code')
       assert.strictEqual((yield* (yield* SignIns).account(account!, true)).endsAt, at(24 * 10))
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(withUsage({})))),
+  )
+
+  it.effect('is never raised for an agent the person turned off: they aren’t asked to sign in to it', () =>
+    Effect.gen(function* () {
+      yield* ending(at(24 * 5))
+      const usage = yield* PlanUsage
+      const { run: then } = yield* readClock
+      assert.lengthOf((yield* then(usage.now(true))).endings ?? [], 1)
+      yield* setAgentOff('claude-code', true)
+      assert.isUndefined((yield* then(usage.now(true))).endings)
+      yield* setAgentOff('claude-code', false)
+      assert.lengthOf((yield* then(usage.now(true))).endings ?? [], 1)
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(withUsage({})))),
   )
 

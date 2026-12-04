@@ -460,12 +460,15 @@ describe('the API', () => {
         const send = (body: string) => client.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
         const accepted = yield* set
         assert.include(accepted, { status: 'active', objective })
+        // Whose it is, as a client reads it: a socket's another connection's, the window's and a paired device's the person's.
+        assert.strictEqual(accepted?.setBy, persons ? 'person' : 'anotherConnection')
         assert.deepStrictEqual(yield* set, accepted)
         const active = yield* client.SetThreadGoal({ commandId: commandId(), threadId, control: { action: 'resume' } })
         assert.strictEqual(active?.revision, accepted?.revision)
         yield* send('/goal')
         const thread = yield* until(client.GetThread({ threadId }), (snapshot) => snapshot.session?.turnRunning === true)
         assert.include(thread.session, { agentId: 'codex', model: 'small', effort: 'low' })
+        assert.strictEqual(thread.task.goal?.setBy, accepted?.setBy)
         assert.isTrue(thread.items.some((item) => item.kind === 'notice' && item.content.title === 'Goal · active'))
         const [round] = yield* until(
           store(
@@ -1513,8 +1516,11 @@ describe('accounts, through the API', () => {
           assert.deepStrictEqual([listed?.rotateAccounts, listed?.onlyAccounts], [true, { codex: [work.id] }])
           yield* client.SetProjectAccounts({ commandId: commandId(), projectId: project.id, rotate: true, only: null })
           assert.isNull((yield* client.ListProjects()).projects.find((each) => each.id === project.id)?.onlyAccounts)
-          const refused = yield* Effect.flip(client.RemoveAccount({ commandId: commandId(), accountId: codex?.accounts[0]?.id ?? '' }))
-          assert.deepStrictEqual([refused.reason, refused.message], ['AccountRefused', "That's the agent's usual sign-in: it stays."])
+          // The usual folder's account is removed too; an agent left with none is signed out, as routing and the pickers read it.
+          const opencode = (yield* client.Status({})).agents.find((agent) => agent.id === 'opencode')
+          for (const account of opencode?.accounts ?? []) yield* client.RemoveAccount({ commandId: commandId(), accountId: account.id })
+          const left = (yield* client.Status({ recheck: true })).agents.find((agent) => agent.id === 'opencode')
+          assert.deepStrictEqual([left?.accounts.length, left?.signIn], [0, 'signed_out'])
           // Where nothing can open Terminal, the person is given the line to run.
           const { client: plain } = yield* connected({ noTerminal: true })
           const [main] = (yield* plain.Status({})).agents.find((agent) => agent.id === 'codex')?.accounts ?? []

@@ -157,7 +157,17 @@ export default defineConfig({
     ],
   },
   fmt: {
-    ignorePatterns: ['**/dist/**', '**/.ssr/**', '**/coverage/**', '**/*.html', 'apps/**/*.css', '**/*.md', 'bun.lock'],
+    ignorePatterns: [
+      '**/dist/**',
+      '**/.ssr/**',
+      '**/coverage/**',
+      '**/*.html',
+      'apps/**/*.css',
+      '**/*.md',
+      'bun.lock',
+      // The old access rules' answers, written once on a single line; laid out, they would be several times the size.
+      'packages/access/core/tests/vectors.json',
+    ],
     semi: false,
     singleQuote: true,
     printWidth: 140,

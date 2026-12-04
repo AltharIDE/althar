@@ -226,6 +226,119 @@ describe('background work by name', () => {
     }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
   )
 
+  it.effect('holds a loop from the moment the record grows to the end of the round it starts, however late it begins', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      // A feed as the ledger gives a listener: one wake, however much grew since it was last taken.
+      const feed = yield* Queue.sliding<void>(1)
+      const unseen = yield* Queue.sliding<void>(1)
+      const seen: Array<string> = []
+      yield* background.run('Listening', (loop) =>
+        Effect.forever(Effect.andThen(loop.listen(feed), loop.round(Effect.sync(() => void seen.push('read'))))),
+      )
+      // Woken past the registry, as loops were: idle to it until the round begins.
+      yield* background.run('Past', (loop) =>
+        Effect.forever(Effect.andThen(Queue.take(unseen), loop.round(Effect.sync(() => void seen.push('past'))))),
+      )
+      yield* settle()
+      // Each round begins some turns of the scheduler after what woke it, as on a busy machine.
+      yield* background.late(12)
+      yield* Queue.offer(unseen, undefined)
+      yield* settle()
+      assert.deepStrictEqual(seen, [], 'settled before the round its wake started')
+      yield* turns
+      yield* settle()
+      assert.deepStrictEqual(seen, ['past'])
+      yield* Queue.offer(feed, undefined)
+      yield* settle()
+      assert.deepStrictEqual(seen, ['past', 'read'])
+      assert.strictEqual((yield* named('Listening'))?.rounds, 1)
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
+  it.effect('holds a loop whose first round comes before it listens, from what grows the record during that round', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      const feed = yield* Queue.sliding<void>(1)
+      let rounds = 0
+      yield* background.run('Reading', (loop) =>
+        Effect.gen(function* () {
+          yield* loop.claim(feed)
+          let first = true
+          yield* Effect.forever(
+            Effect.gen(function* () {
+              if (!first) yield* loop.listen(feed)
+              first = false
+              // The record grows while it reads, as a commit beside it does.
+              yield* loop.round(Effect.sync(() => (rounds += 1) === 1 && Queue.offerUnsafe(feed, undefined)))
+            }),
+          )
+        }),
+      )
+      yield* settle()
+      assert.strictEqual(rounds, 2)
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
+  it.effect('is settled while it waits out a back-off, though the record grows meanwhile, and goes on once a tick ends it', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      const feed = yield* Queue.sliding<void>(1)
+      let rounds = 0
+      yield* background.run('Backing off', (loop) =>
+        Effect.forever(
+          Effect.andThen(
+            loop.listen(feed),
+            loop
+              .round(Effect.suspend(() => ((rounds += 1) === 1 ? Effect.fail('unreadable') : Effect.void)))
+              .pipe(Effect.catch(() => loop.rest(Duration.hours(1)))),
+          ),
+        ),
+      )
+      yield* Queue.offer(feed, undefined)
+      yield* settle()
+      assert.strictEqual(rounds, 1)
+      // It grows while the loop waits out its back-off: nothing is under way until it is over.
+      yield* Queue.offer(feed, undefined)
+      const settled = yield* Effect.forkChild(settle())
+      yield* turns
+      assert.isDefined(settled.pollUnsafe(), 'settled while it rests')
+      yield* tick('Backing off')
+      assert.strictEqual(rounds, 2)
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
+  it.effect('handles each event it hears in a round of its own, in order, from the moment it is offered', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      const events = yield* Queue.unbounded<string>()
+      const seen: Array<string> = []
+      // A round takes some turns of the scheduler, as one that reads the store does: what is offered meanwhile waits.
+      const loop = yield* background.run('Hearing', (loop) =>
+        loop.stream(events, (event) =>
+          event === 'unreadable'
+            ? Effect.fail(event)
+            : Effect.andThen(
+                turns,
+                Effect.sync(() => void seen.push(event)),
+              ),
+        ),
+      )
+      yield* background.late(12)
+      yield* Queue.offerAll(events, ['a', 'b'])
+      yield* settle()
+      assert.deepStrictEqual(seen, ['a', 'b'])
+      yield* Queue.offer(events, 'c')
+      yield* settle()
+      assert.deepStrictEqual(seen, ['a', 'b', 'c'])
+      assert.strictEqual((yield* named('Hearing'))?.rounds, 3)
+      // One that fails ends the loop with its failure.
+      yield* Queue.offer(events, 'unreadable')
+      const exit = yield* Fiber.await(loop)
+      assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) === 'unreadable', 'failed as its round did')
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
   it.effect('waits for what a round hands to a fiber of its own through fork, and knows it no more once it ends', () =>
     Effect.gen(function* () {
       const background = yield* Background

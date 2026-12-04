@@ -210,6 +210,8 @@ const BY_PATH: Partial<Record<PagePath, (origin: string) => object[]>> = {
   '/docs/projects': webPage('/docs/projects'),
   '/docs/coordinator': webPage('/docs/coordinator'),
   '/docs/tasks': webPage('/docs/tasks'),
+  '/docs/homes': webPage('/docs/homes'),
+  '/docs/workers': webPage('/docs/workers'),
 }
 
 /** A page's schema.org data, with absolute addresses from `origin`. None for a page kept out of search. */

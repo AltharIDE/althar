@@ -1,5 +1,7 @@
 import { Schema } from 'effect'
 
+import { OpenLiterals } from '../versions/open'
+
 export const GOAL_LENGTH = 4_000
 export const GOAL_ROUNDS = 12
 
@@ -22,8 +24,17 @@ export const ThreadGoal = Schema.Struct({
   progress: Schema.NullOr(Schema.String),
   detail: Schema.NullOr(Schema.String),
   waiting: Schema.Boolean,
+  /**
+   * Who set it, as its home keeps it: the person, from their own window or a device paired to give their word (one set
+   * before the home kept who is theirs too), or another connection, a client on the home's socket, as a window on another
+   * computer, which gives none of their word (foundations, "Goals from a socket"). A home of an older release says none,
+   * and one a newer home says that this client doesn't know is `unknown`: either shows as the goal did before.
+   */
+  setBy: Schema.optional(OpenLiterals(['person', 'anotherConnection'], 'unknown')),
 })
 export type ThreadGoal = typeof ThreadGoal.Type
+/** Who set a goal, where its home says it: the person, or another connection. */
+export type GoalSetBy = Exclude<ThreadGoal['setBy'], 'unknown' | undefined>
 
 const commandArgument = (text: string, command: string): string | undefined => {
   const separator = text[command.length]
@@ -49,8 +60,18 @@ export const goalCommand = (body: string): GoalCommand | undefined => {
   return edit === undefined || edit === '' ? { action: 'set', objective: argument } : { action: 'edit', objective: edit }
 }
 
-/** The same transition is used by the runtime and by the window's optimistic controls. */
-export const nextGoal = (current: ThreadGoal | null, command: GoalControl): ThreadGoal | null => {
+/**
+ * The same transition is used by the runtime and by the window's optimistic controls. Given who makes it, it says who set
+ * the goal after, as its home keeps it: whoever sets or changes its objective, and another connection after anything it
+ * does to it; the person's own pause or resume leaves it as it was.
+ */
+export const nextGoal = (current: ThreadGoal | null, command: GoalControl, by?: GoalSetBy): ThreadGoal | null => {
+  const next = transition(current, command)
+  if (next === null || next === current || by === undefined) return next
+  return command.action === 'set' || command.action === 'edit' || by === 'anotherConnection' ? { ...next, setBy: by } : next
+}
+
+const transition = (current: ThreadGoal | null, command: GoalControl): ThreadGoal | null => {
   switch (command.action) {
     case 'clear':
       return null

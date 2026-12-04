@@ -83,7 +83,8 @@ describe('the status line and drawer', () => {
     const drawer = within(screen.getByRole('region', { name: 'Runs and terminals drawer' }))
     expect(drawer.getByText('preview')).toBeTruthy()
     await userEvent.click(drawer.getByRole('button', { name: 'Open localhost:4321' }))
-    expect(openRun).toHaveBeenCalledWith(url)
+    // With what it says of itself, which the page beside keeps.
+    expect(openRun).toHaveBeenCalledWith(url, { id: run.id, shown: null, taskId: run.taskId, runnableId: run.runnableId })
     await userEvent.click(drawer.getByRole('button', { name: 'Stop' }))
     expect(client.stopLaunch).toHaveBeenCalledWith({ id: run.id })
     expect(screen.queryByRole('region', { name: 'Runs and terminals drawer' })).toBeNull()

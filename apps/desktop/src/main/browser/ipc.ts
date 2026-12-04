@@ -3,7 +3,7 @@ import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, type WebCont
 import { answer, hear } from '../ipc/ipc'
 
 import { type Rect, isViewport } from './devices'
-import { isPageMove, type PagePin } from './page'
+import { isPageMove, type PagePin, runKnownOf } from './page'
 import type { Pages } from './pages'
 
 /*
@@ -56,11 +56,11 @@ export const handlePages = (pages: Pages, mine: (contents: WebContents) => boole
     return owner
   }
 
-  answer('althar:page-open', (event, owner: unknown, address: unknown) => {
+  answer('althar:page-open', (event, owner: unknown, address: unknown, run: unknown) => {
     from(event)
     const asked = textOf(address, LONGEST_ADDRESS)
     if (asked === null) throw new Error('That isn’t an address.')
-    return pages.open(ownerIn(owner), asked)
+    return pages.open(ownerIn(owner), asked, runKnownOf(run) ?? undefined)
   })
   answer('althar:pages-states', (event) => {
     from(event)

@@ -95,11 +95,11 @@ export const taskFoldersText: TaskFoldersText = {
   waits: {
     smart: {
       label: 'Smart',
-      note: 'Reviews right away, merged after 3 days, done after a week, abandoned after 2 weeks. Sooner when space runs low.',
+      note: 'As each task finishes, unless something still needs it. Its branch stays, and it comes back when needed.',
     },
-    day: { label: 'After a day', note: 'Their branches stay.' },
-    week: { label: 'After a week', note: 'Their branches stay.' },
-    month: { label: 'After a month', note: 'Their branches stay.' },
+    day: { label: 'After a day', note: 'Sooner when space runs low. Their branches stay.' },
+    week: { label: 'After a week', note: 'Sooner when space runs low. Their branches stay.' },
+    month: { label: 'After a month', note: 'Sooner when space runs low. Their branches stay.' },
     never: { label: 'Only when I clean up', note: 'Their branches stay.' },
   },
   canGo: 'Can go now',

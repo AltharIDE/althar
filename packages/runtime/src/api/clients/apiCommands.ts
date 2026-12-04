@@ -1,4 +1,4 @@
-import { ApiError, CommandId, decodeWire, encodeWire, sendable, type ClientIdentity } from '@althar/contracts'
+import { ApiError, CommandId, decodeWire, encodeWire, sendable, type ClientIdentity, codedError } from '@althar/contracts'
 import { canonicalJson, sha256Hex } from '@althar/persistence-sqlite'
 import { now } from '@althar/domain'
 import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from 'effect'
@@ -8,13 +8,8 @@ import { Instance } from '../../store/instance/instance'
 
 const MAX_IN_FLIGHT = 128
 const MAX_PER_DEVICE = 16
-const unknownOutcome = () =>
-  new ApiError({
-    reason: 'CommandOutcomeUnknown',
-    message: 'Althar stopped before it could confirm this action. Check what happened before starting it again with a new command.',
-  })
-const unavailable = () =>
-  new ApiError({ reason: 'CommandUnavailable', message: 'Althar could not record this action. Its outcome is not confirmed.' })
+const unknownOutcome = () => codedError({ _tag: 'CommandRefused', why: 'outcome_unknown' }, { reason: 'CommandOutcomeUnknown' })
+const unavailable = () => codedError({ _tag: 'CommandRefused', why: 'unrecorded' }, { reason: 'CommandUnavailable' })
 
 interface Request<A, I, R> {
   readonly identity: ClientIdentity
@@ -62,12 +57,12 @@ export class ApiCommands extends Context.Service<
       const execute = <A, I, R>(request: Request<A, I, R>): Effect.Effect<A, ApiError, R> =>
         Effect.gen(function* () {
           yield* Schema.decodeUnknownEffect(CommandId)(request.commandId).pipe(
-            Effect.mapError(() => new ApiError({ reason: 'InvalidCommand', message: 'This action has an invalid command id.' })),
+            Effect.mapError(() => codedError({ _tag: 'CommandRefused', why: 'bad_id' }, { reason: 'InvalidCommand' })),
           )
           const key = `${request.identity.actorId}:${request.commandId}`
           const digest = yield* Effect.try({
             try: () => sha256Hex(canonicalJson({ method: request.method, identity: request.identity, payload: request.payload })),
-            catch: () => new ApiError({ reason: 'InvalidCommand', message: 'This action could not be encoded.' }),
+            catch: () => codedError({ _tag: 'CommandRefused', why: 'unencodable' }, { reason: 'InvalidCommand' }),
           })
           // A command must not inherit the RPC request's resource scope after admission.
           const context = (yield* Effect.context<R>()).pipe(Context.omit(Scope.Scope))
@@ -77,10 +72,7 @@ export class ApiCommands extends Context.Service<
           WHERE actor_id = ${request.identity.actorId} AND command_id = ${request.commandId}`
               if (stored !== undefined) {
                 if (stored.requestDigest !== digest)
-                  return yield* new ApiError({
-                    reason: 'CommandIdReused',
-                    message: 'This command id was already used for a different action or device.',
-                  })
+                  return yield* codedError({ _tag: 'CommandRefused', why: 'id_reused' }, { reason: 'CommandIdReused' })
                 if (stored.state === 'succeeded') return { kind: 'stored' as const, value: stored.result }
                 if (stored.state === 'failed' || stored.state === 'uncertain') {
                   // One a newer runtime kept, as before going back a release, may have a code this one doesn't know.
@@ -93,10 +85,7 @@ export class ApiCommands extends Context.Service<
                 return yield* unknownOutcome()
               }
               if (pending.size >= MAX_IN_FLIGHT || (byDevice.get(request.identity.deviceId) ?? 0) >= MAX_PER_DEVICE) {
-                return yield* new ApiError({
-                  reason: 'CommandCapacity',
-                  message: 'Althar is handling too many actions from this device. Try again once they finish.',
-                })
+                return yield* codedError({ _tag: 'CommandRefused', why: 'too_many' }, { reason: 'CommandCapacity' })
               }
               const running = yield* Deferred.make<unknown, ApiError>()
               yield* sql`INSERT INTO api_commands ${sql.insert({

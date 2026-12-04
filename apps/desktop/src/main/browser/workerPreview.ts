@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, session } from 'electron'
+import { BrowserWindow, type MessagePortMain, session } from 'electron'
 import { Effect, Exit, Layer, Scope } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { clientProtocol, emitterPort, untraced, WorkerPreviewApi, workerPreviewTarget } from '@althar/contracts'
@@ -8,16 +8,50 @@ import { workerPreviewTransport } from './workerPreviewTransport'
 
 const LIMIT = 4
 
-/** A preview is a native, private browser surface. Its session knows exactly one live run. */
+export type PreviewTarget = NonNullable<ReturnType<typeof workerPreviewTarget>>
+
+/**
+ * A tunnel to one run on a worker: a loopback origin of its own on this computer, which answers only a request that
+ * carries its secret, and passes each on to the run through the home's connection. It goes with the signal.
+ */
+export const previewTunnel = async (
+  connect: (signal: AbortSignal) => Promise<MessagePortMain>,
+  target: Pick<PreviewTarget, 'projectId' | 'id'>,
+  signal: AbortSignal,
+) => {
+  const scope = Effect.runSync(Scope.make())
+  signal.addEventListener('abort', () => void Effect.runPromise(Scope.close(scope, Exit.void)).catch(() => undefined), { once: true })
+  const opened = Effect.runPromise(
+    Effect.gen(function* () {
+      const port = yield* Effect.tryPromise(() => connect(signal))
+      yield* Effect.addFinalizer(() => Effect.sync(() => port.close()))
+      const protocol = yield* Layer.build(clientProtocol(emitterPort(port)))
+      return yield* RpcClient.make(WorkerPreviewApi, untraced).pipe(Effect.provideContext(protocol))
+    }).pipe(Scope.provide(scope)),
+    { signal },
+  )
+  void opened.catch(() => undefined)
+  const run = { projectId: target.projectId, id: target.id }
+  return workerPreviewLoopback(
+    async (socketSignal) => workerPreviewTransport(await opened, run, socketSignal),
+    signal,
+    async (path, method, readSignal) =>
+      Effect.runPromise((await opened).ReadLaunchPreview({ ...run, path, method }), { signal: readSignal }),
+  )
+}
+
+/**
+ * A preview in a window of its own, for a window on another computer's home, which has no page beside its
+ * conversations. A native, private browser surface: its session knows exactly one live run.
+ */
 export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSignal) => Promise<Electron.MessagePortMain>) => {
   const windows = new Map<string, BrowserWindow>()
   /** Asked for, not yet open: a second press while it opens is the same preview. */
   const opening = new Set<string>()
   /** The preview of one run, in a window of its own: an ordinary one, not the Althar window's child. */
-  const open = (owner: BrowserWindow, target: NonNullable<ReturnType<typeof workerPreviewTarget>>, id: string) => {
+  const open = (owner: BrowserWindow, target: PreviewTarget, id: string) => {
     opening.delete(id)
     if (owner.isDestroyed()) return
-    const scope = Effect.runSync(Scope.make())
     const controller = new AbortController()
     const browser = session.fromPartition(`worker-preview:${randomUUID()}`)
     let local: Awaited<ReturnType<typeof workerPreviewLoopback>> | undefined
@@ -35,16 +69,6 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
         (url.protocol === 'http:' || url.protocol === 'ws:')
       )
     }
-    const opened = Effect.runPromise(
-      Effect.gen(function* () {
-        const port = yield* Effect.tryPromise(() => connect(owner, controller.signal))
-        yield* Effect.addFinalizer(() => Effect.sync(() => port.close()))
-        const protocol = yield* Layer.build(clientProtocol(emitterPort(port)))
-        return yield* RpcClient.make(WorkerPreviewApi, untraced).pipe(Effect.provideContext(protocol))
-      }).pipe(Scope.provide(scope)),
-      { signal: controller.signal },
-    )
-    void opened.catch(() => undefined)
     browser.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
     browser.setPermissionCheckHandler(() => false)
     browser.on('will-download', (event) => event.preventDefault())
@@ -88,15 +112,9 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
       controller.abort()
       owner.removeListener('closed', close)
       if (!owner.isDestroyed() && !owner.webContents.isDestroyed()) owner.webContents.removeListener('did-start-navigation', documentGone)
-      void Effect.runPromise(Scope.close(scope, Exit.void)).catch(() => undefined)
       void browser.clearStorageData().catch(() => undefined)
     })
-    void workerPreviewLoopback(
-      async (signal) => workerPreviewTransport(await opened, { projectId: target.projectId, id: target.id }, signal),
-      controller.signal,
-      async (path, method, signal) =>
-        Effect.runPromise((await opened).ReadLaunchPreview({ projectId: target.projectId, id: target.id, path, method }), { signal }),
-    )
+    void previewTunnel((signal) => connect(owner, signal), target, controller.signal)
       .then(async (loopback) => {
         local = loopback
         if (!preview.isDestroyed()) await preview.loadURL(loopback.origin + target.path)

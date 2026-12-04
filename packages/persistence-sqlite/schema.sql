@@ -104,6 +104,11 @@ CREATE INDEX agent_accounts_of_agent ON agent_accounts (device_id, agent_id) WHE
 
 CREATE UNIQUE INDEX agent_accounts_usual ON agent_accounts (device_id, agent_id) WHERE home IS NULL AND removed_at IS NULL;
 
+CREATE TABLE agent_blocks (
+  agent_id TEXT PRIMARY KEY,
+  updated_at TEXT NOT NULL CHECK (updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
+) STRICT;
+
 CREATE TABLE agent_installations (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'inst_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
   device_id TEXT NOT NULL REFERENCES devices (id),

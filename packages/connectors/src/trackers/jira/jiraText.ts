@@ -105,14 +105,33 @@ const quoted = (text: string) =>
     .map((line) => (line === '' ? '>' : `> ${line}`))
     .join('\n')
 
+/** How many backslashes end text. */
+const backslashesEnding = (text: string) => {
+  let count = 0
+  while (count < text.length && text[text.length - 1 - count] === '\\') count += 1
+  return count
+}
+
+/**
+ * Markdown with each `|` escaped where it isn't already, so it stays in its
+ * table cell and reads as it would outside one. A `|` after an odd run of
+ * backslashes is escaped already; after an even run, the backslashes escape
+ * each other, and the `|` would end the cell.
+ */
+const pipesEscaped = (markdown: string) => {
+  const parts = markdown.split('|')
+  return parts.map((part, index) => (index < parts.length - 1 && backslashesEnding(part) % 2 === 0 ? `${part}\\` : part)).join('|')
+}
+
 /** A table cell's text on one line. */
 const oneLine = (cell: string) =>
-  cell
-    .split('\n')
-    .map((part) => part.trim())
-    .filter((part) => part !== '')
-    .join(' ')
-    .replace(/\|/g, '\\|')
+  pipesEscaped(
+    cell
+      .split('\n')
+      .map((part) => part.trim())
+      .filter((part) => part !== '')
+      .join(' '),
+  )
 
 /** A table, its first row the header, as Markdown has to have one. */
 const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
@@ -819,24 +838,28 @@ const CODE_LANGUAGES: ReadonlyMap<string, string> = new Map([
  */
 const escapeWiki = (text: string) => text.replace(/[\\{}[\]*_\-+^~?]/g, '\\$&')
 
-const wikiInline = (nodes: ReadonlyArray<Inline>): string =>
+/** Text as it is in a link's label, where a `|` would end it, too. */
+const escapeLabel = (text: string) => text.replace(/[\\{}[\]*_\-+^~?|]/g, '\\$&')
+
+/** Inline nodes as wiki markup, their text escaped by `escape`. */
+const wikiInline = (nodes: ReadonlyArray<Inline>, escape = escapeWiki): string =>
   nodes
     .map((node) => {
       switch (node.kind) {
         case 'text':
-          return escapeWiki(node.text)
+          return escape(node.text)
         case 'code':
-          return `{{${escapeWiki(node.text)}}}`
+          return `{{${escape(node.text)}}}`
         case 'break':
           return '\n'
         case 'strong':
-          return `*${wikiInline(node.content)}*`
+          return `*${wikiInline(node.content, escape)}*`
         case 'em':
-          return `_${wikiInline(node.content)}_`
+          return `_${wikiInline(node.content, escape)}_`
         case 'strike':
-          return `-${wikiInline(node.content)}-`
+          return `-${wikiInline(node.content, escape)}-`
         case 'link': {
-          const label = wikiInline(node.content).replace(/\|/g, '\\|')
+          const label = wikiInline(node.content, escapeLabel)
           return label === escapeWiki(node.href) ? `[${node.href}]` : `[${label}|${node.href}]`
         }
       }
