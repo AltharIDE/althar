@@ -115,6 +115,7 @@ import { Tasks } from '../workflow/tasks/tasks'
 import { setToward } from '../workspace/projects/towards'
 import { addItem, transcript } from '../store/threads/threads'
 import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
+import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
@@ -418,7 +419,6 @@ const DiffAsked = Schema.Struct({
 })
 const Noted = Schema.Struct({ note: Schema.String })
 const Dropped = Schema.Struct({ id: Schema.String })
-const Passed = Schema.Struct({ task: Schema.String, message: Schema.String, now: Schema.optional(Schema.Boolean) })
 /** A why a move only says in the threads, passed over where it isn't text (saidOn), never refused. */
 const Why = { why: Schema.optional(Schema.Unknown) }
 const Relead = Schema.Struct({
@@ -2481,13 +2481,15 @@ export class Coordinator extends Context.Service<
           return `${task.slug} comes from ${added.key} too${part}: ${added.title}. Its card and thread show it, its pull request names it, and as it merges Althar ${asked.part_of === true ? 'comments on it with what landed and leaves it open' : 'closes it, where the project moves issues'}.${begun === undefined ? '' : ' Althar moves it to In Progress now, where the project moves issues.'}`
         })
 
-      const message = (access: ToolAccess, { task: reference, message: body, now }: typeof Passed.Type) =>
+      const message = (access: ToolAccess, { task: reference, message: body, now, answers_question: answers }: typeof Passed.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, reference)
           if (task.id === access.taskId)
             return yield* new ToolRefused({ message: `${task.slug} is your own task: there is nobody else to pass this to.` })
           // From a lead, signed with its task's title, so the other lead knows who asks.
           const from = yield* ownTitle(access)
+          const { answered, open } = yield* passAnswer(access, task, passedOn(body, from), answers === true)
+          if (answered) return `Passed the person's answer on to ${task.slug}'s lead: its question is closed, and it carries on.`
           const lead = yield* sessions.running(task.threadId)
           // Its thread says it once the lead has it: a lead mid-turn reads it only once that turn ends (sessions/sessions.ts).
           yield* sessions.send({
@@ -2499,7 +2501,7 @@ export class Coordinator extends Context.Service<
           })
           const started = Option.isNone(lead) && (yield* sessions.startLast(task.threadId))
           return Option.isSome(lead) || started
-            ? `Passed on to ${task.slug}'s lead.`
+            ? `Passed on to ${task.slug}'s lead.${open}`
             : `No lead is running on ${task.slug}, so nobody reads this yet; its lead will when one starts. Tell the person.`
         })
 
@@ -3685,11 +3687,7 @@ export class Coordinator extends Context.Service<
           roles: POOL,
           description:
             "Passes a message to a task's lead, starting it if it stopped: after its current turn, or at once with now. It waits for an agent place and available usage. From a task's lead, it is signed with your task's title, and its thread says it came from you: for what another task should know or change, such as a task you started.",
-          input: {
-            type: 'object',
-            properties: { task: { type: 'string' }, message: { type: 'string' }, now: { type: 'boolean' } },
-            required: ['task', 'message'],
-          },
+          input: PASSED_INPUT,
           decode: Passed,
           call: (asked, access) => message(access, asked),
         }),

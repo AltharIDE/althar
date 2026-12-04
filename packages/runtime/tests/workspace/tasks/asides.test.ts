@@ -375,7 +375,7 @@ describe('an aside opened with +', () => {
             return aside
           })
         const waited = yield* asking('Take the screenshots', { make_it_a_task: true })
-        yield* until(store(prompts(waited.threadId)), (rows) => rows.some((row) => row.prompt.includes('The person made this a task')))
+        yield* until(store(prompts(waited.threadId)), (rows) => rows.some((row) => row.prompt.includes('This is a task now, which is all')))
         assert.deepStrictEqual(
           (yield* store(callsOf(waited.id))).map((call) => call.state),
           ['answered'],
@@ -416,7 +416,9 @@ describe('an aside opened with +', () => {
             })
           const waited = yield* answered('Where is the retry?')
           yield* client.ShelveTask({ commandId: commandId(), taskId: waited.id, shelf: null })
-          yield* until(store(prompts(waited.threadId)), (rows) => rows.some((row) => row.prompt.includes('The person made this a task')))
+          yield* until(store(prompts(waited.threadId)), (rows) =>
+            rows.some((row) => row.prompt.includes('This is a task now, which is all')),
+          )
 
           const wrote = yield* answered('Where is the backoff?')
           yield* client.Send({ commandId: commandId(), threadId: wrote.threadId, body: 'Never mind.', disposition: 'after_current' })
@@ -425,7 +427,8 @@ describe('an aside opened with +', () => {
           assert.isEmpty(
             yield* store(
               sqlOf(
-                (sql) => sql`SELECT id FROM user_inputs WHERE thread_id = ${wrote.threadId} AND body LIKE 'The person made this a task%'`,
+                (sql) =>
+                  sql`SELECT id FROM user_inputs WHERE thread_id = ${wrote.threadId} AND body LIKE 'This is a task now, which is all%'`,
               ),
             ),
           )

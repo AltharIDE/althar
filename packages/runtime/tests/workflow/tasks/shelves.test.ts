@@ -24,7 +24,7 @@ import { callTool, repository, runtime, settle, until, withWork } from '../../su
  * wait, whenever it lands, and a restart between the two loses nothing.
  */
 
-const MADE = 'The person made this a task'
+const MADE = 'This is a task now, which is all'
 
 /** A task on Scratch whose lead is in its first turn, and that lead's tools. */
 const aside = (title: string) =>
@@ -120,6 +120,73 @@ describe('an aside made a task while its lead waits for that', () => {
       const open = (yield* calls(taskId)).filter((call) => call.state === 'open')
       assert.isEmpty(open)
       assert.isTrue(said.includes('This is a task already') || (yield* told(threadId)).length === 1, said)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('closes a question from before questions said what they wait for, and one asked still says otherwise', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { taskId, threadId, lead } = yield* aside('Take the screenshots')
+      yield* callTool(lead, 'wait_for_person', { question: 'Can you press Make it a task over the composer, so I can run Althar?' })
+      // As one kept before: nothing said whether it waits only for that.
+      yield* sql`UPDATE attention_requests SET payload = json_remove(payload, '$.toBeTask') WHERE task_id = ${taskId}`
+      yield* press(taskId, null)
+      yield* until(told(threadId), (rows) => rows.length === 1)
+      assert.deepStrictEqual(
+        (yield* calls(taskId)).map((call) => call.state),
+        ['answered'],
+      )
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('lets its lead finish where the task left Scratch some other way, its question withdrawn with the report', () =>
+    Effect.gen(function* () {
+      const instance = yield* Instance
+      const { taskId, lead } = yield* aside('Take the screenshots')
+      yield* waitToBeTask(lead)
+      // As its own work moves it (`offScratch`), with no press.
+      yield* shelve(taskId, null, instance.systemId)
+      const said = yield* callTool(lead, 'finish_step', { summary: 'Took them.', built: 'Four screenshots.' })
+      assert.notInclude(said, 'waiting on the person')
+      yield* settle()
+      assert.isEmpty((yield* calls(taskId)).filter((call) => call.state === 'open'))
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('carries on at launch where the task was made one before, its question left open', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-shelves-')), 'althar.sqlite')
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const made = yield* aside('Take the screenshots')
+        yield* callTool(made.lead, 'wait_for_person', { question: 'Can you press Make it a task over the composer?' })
+        yield* sql`UPDATE attention_requests SET payload = json_remove(payload, '$.toBeTask') WHERE task_id = ${made.taskId}`
+        yield* shelve(made.taskId, null, (yield* Instance).coordinatorId)
+        return made
+      }).pipe(Effect.provide(runtime(file)))
+      yield* Effect.gen(function* () {
+        yield* until(told(threadId), (rows) => rows.length === 1)
+        yield* until(attempt(taskId), (rows) => rows[0]?.state !== 'waiting_attention')
+        assert.deepStrictEqual(
+          (yield* calls(taskId)).map((call) => call.state),
+          ['answered'],
+        )
+      }).pipe(Effect.provide(runtime(file)))
+    })
+  })
+
+  it.live('closes by the coordinator’s change_part as by the press', () =>
+    Effect.gen(function* () {
+      const { projectId, taskId, threadId, lead } = yield* aside('Take the screenshots')
+      const coordinator: ToolAccess = { role: 'coordinator', projectId, threadId: 'none', sessionId: 'none', taskId: null }
+      yield* waitToBeTask(lead)
+      yield* callTool(coordinator, 'change_part', { task: taskId, part: 'shelf', shelf: 'board' })
+      yield* until(told(threadId), (rows) => rows.length === 1)
+      yield* until(attempt(taskId), (rows) => rows[0]?.state === 'running')
+      assert.deepStrictEqual(
+        (yield* calls(taskId)).map((call) => call.state),
+        ['answered'],
+      )
     }).pipe(Effect.provide(runtime())),
   )
 

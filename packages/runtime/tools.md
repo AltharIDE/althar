@@ -3952,6 +3952,10 @@ Passes a message to a task's lead, starting it if it stopped: after its current 
     },
     "now": {
       "type": "boolean"
+    },
+    "answers_question": {
+      "type": "boolean",
+      "description": "True where this is the person's answer, given in this turn, to what the task's lead waits on them for: its question closes, and it carries on."
     }
   },
   "required": [

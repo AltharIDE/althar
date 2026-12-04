@@ -5,13 +5,14 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Sessions } from '../../sessions/sessions'
+import { Background } from '../../kit/background/background'
 import { Instance } from '../../store/instance/instance'
 import { Live } from '../../store/instance/live'
 import { envelope } from '../../store/records/envelope'
 import { type AsideMade, FollowUps, type Owed } from '../../store/records/followUps'
 import { shelve } from '../../workspace/tasks/scratch'
-import type { StuckInfo } from '../runs/runRecords'
 import { Runs } from '../runs/runs'
+import { callsToBeTask, MADE } from '../runs/toBeTask'
 
 /*
  * A task put on Scratch, or on the board, on the person's word. An aside whose lead waited only to be made a task
@@ -21,9 +22,6 @@ import { Runs } from '../runs/runs'
  */
 
 type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
-
-const MADE =
-  'The person made this a task, which is all you waited for. Carry on with what needed it: your worktree is set up, and you may install, build and run.'
 
 /**
  * What an aside's lead has waiting only to be made a task: its open call, where that is what it asks; else, between steps, that
@@ -36,9 +34,11 @@ const waitOf = (taskId: string) =>
       SELECT t.id AS thread_id, k.project_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
       WHERE k.id = ${taskId} AND k.shelf = 'scratch' AND k.state = 'open'`
     if (task === undefined) return
-    const [call] = yield* sql<{ id: string; payload: string }>`
-      SELECT id, payload FROM attention_requests WHERE task_id = ${taskId} AND kind = 'stuck' AND state = 'open'`
-    if (call !== undefined) return (JSON.parse(call.payload) as StuckInfo).toBeTask === true ? { ...task, attentionId: call.id } : undefined
+    const [open] = yield* sql<{ id: string }>`
+      SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind = 'stuck' AND state = 'open'`
+    const [call] = yield* callsToBeTask('scratch', taskId)
+    if (call !== undefined) return { ...task, attentionId: call.id }
+    if (open !== undefined) return
     const [said] = yield* sql<{ sequence: number }>`
       SELECT e.sequence FROM record_events e
       WHERE e.aggregate_type = 'task' AND e.aggregate_id = ${taskId} AND e.type = 'task.waits_to_be_task'
@@ -60,6 +60,8 @@ export class Shelves extends Context.Service<
       readonly shelf: 'scratch' | null
       readonly envelope: CommandEnvelope
     }): Effect.Effect<void, unknown>
+    /** At launch: leads whose call asked only to be made a task, and whose task is one already, carry on. */
+    readonly catchUp: Effect.Effect<void>
   }
 >()('@althar/runtime/Shelves') {
   static readonly layer: Layer.Layer<Shelves, never, Store | Sessions | Runs | FollowUps | Live> = Layer.effect(
@@ -92,7 +94,21 @@ export class Shelves extends Context.Service<
         })
       yield* followUps.after('Shelves.carryOn', ['AsideMade'], (made, { afterRestart }) => provide(carryOn(made, afterRestart)))
 
+      const background = yield* Background
+      const scope = yield* Effect.scope
+      const catchUp = Effect.gen(function* () {
+        for (const call of yield* callsToBeTask('board'))
+          yield* runs
+            .answerStuck({
+              envelope: yield* envelope('attention.answer_stuck', { made: call.id }, undefined, instance.systemId),
+              attentionId: call.id,
+              answer: { kind: 'tell', note: MADE, quiet: true },
+            })
+            .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not carry on a lead whose aside is a task already', cause)))
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look for leads whose aside is a task already', cause)))
+
       return Shelves.of({
+        catchUp: Effect.asVoid(background.fork('Shelves.catchUp', provide(catchUp), scope)),
         shelve: ({ taskId, shelf, envelope: said }) =>
           provide(
             Effect.gen(function* () {

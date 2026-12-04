@@ -208,7 +208,10 @@ leaves its conversation as it was.
   conversation keeps a line of either ("An aside became a task: …"). A lead
   that waited only to be made a task (`wait_for_person` with
   `make_it_a_task`) carries on by itself, owed with the move (`Shelves`); one that asked something else
-  still waits for the answer. Nothing moves back by itself; the person can from its menu.
+  still waits for the answer. However it
+  left Scratch (the press, `change_part`, its own work), a question that
+  asked only that closes; and the person's answer the coordinator passes on
+  (`message_lead` with `answers_question`, in a turn of theirs) closes any. Nothing moves back by itself; the person can from its menu.
 - **Cleared,** by its pill's × (Delete on the pill too), it settles as Done,
   leaves the pills, and ⌘K finds it, whatever it stands at: its lead at
   work, stuck, or waiting on the person, whose question is withdrawn. Those

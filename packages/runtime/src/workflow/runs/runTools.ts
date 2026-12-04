@@ -34,6 +34,7 @@ import {
 } from '../../store/artifacts/evidence'
 import { evidenceGallery, galleryEditProblem } from './evidenceGallery'
 import { observeExternal, prepareExternalWait, WAIT_FOR_UNREAD, WaitFor } from './externalWaits'
+import { callsToBeTask } from './toBeTask'
 import { branchOnFirstWrite, unbranched } from '../../workspace/worktrees/firstWrite'
 import { asideFact, buildsAs } from '../../workspace/tasks/scratch'
 import { commitsAhead, uncommittedFiles } from '../../kit/git/git'
@@ -367,7 +368,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
             agentId: agent?.agentId ?? null,
             round: attempt.iteration,
             open: 0,
-            ...(toBeTask ? { toBeTask: true } : {}),
+            toBeTask,
           },
         )
         return `Althar has your question. Your step waits in the person’s Needs you; their answer starts you again. End your turn now.`
@@ -585,7 +586,8 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         const [waitingOnPerson] = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests WHERE task_id = ${current.taskId} AND kind = 'stuck' AND state = 'open'
               AND json_extract(payload, '$.why') = 'waiting_on_person' LIMIT 1`
-        if (waitingOnPerson !== undefined)
+        // One that asked only to be made a task, and is one, has its answer: its report withdraws the call.
+        if (waitingOnPerson !== undefined && (yield* callsToBeTask('board', current.taskId)).length === 0)
           return yield* new ToolRefused({
             message:
               'You are waiting on the person’s answer: end your turn. Their answer starts you again; don’t call finish_step until the work is done.',

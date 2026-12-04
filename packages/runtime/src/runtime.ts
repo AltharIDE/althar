@@ -296,7 +296,10 @@ export const layer = (options: RuntimeLayerOptions) => {
     Layer.tap((services) => {
       const sessions = Context.get(services, Sessions)
       // What an earlier launch owed after an end and didn't finish comes first, now every reaction to it listens.
-      return Effect.andThen(Context.get(services, FollowUps).resume, Effect.andThen(sessions.recoverQueued, sessions.recoverGoals))
+      return Effect.andThen(
+        Context.get(services, FollowUps).resume,
+        Effect.andThen(Effect.andThen(sessions.recoverQueued, sessions.recoverGoals), Context.get(services, Shelves).catchUp),
+      )
     }),
   )
 }
