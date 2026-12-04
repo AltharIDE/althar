@@ -65,6 +65,7 @@ const hello = (workerId: string, release: string, updatesOnRequest = true): Agen
       folderFiles: false,
       folderRuns: false,
       refPuts: false,
+      keptHelpers: false,
     },
   ],
 })

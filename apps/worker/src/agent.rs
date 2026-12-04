@@ -53,12 +53,12 @@ use crate::{
     relay::{WorkerRelay, relay_channel},
     update, valid_id,
     wire::{
-        AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes, AgentRunExit,
-        AgentRunOutcome, AgentRunReady, AgentRunStart, AgentSkillFiles, AgentSnapshotIndex,
-        AgentSnapshotRequest, AgentSnapshotResult, AgentWorkerCapability, AgentWorkerFrame,
-        AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness,
-        AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
-        AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
+        AgentHelperResume, AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes,
+        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunStart, AgentSkillFiles,
+        AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult, AgentWorkerCapability,
+        AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand,
+        AgentWorkerReadiness, AgentWorkerUpdateOutcome, AgentWorkerUpdateState,
+        AgentWorkspaceSetup, AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
         agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
 };
@@ -207,6 +207,7 @@ impl AgentConfig {
                     folder_files: true,
                     folder_runs: true,
                     ref_puts: true,
+                    kept_helpers: true,
                 },
                 executable,
                 args: fields.map(str::to_owned).collect(),
@@ -599,6 +600,8 @@ struct Slot {
     checkpoint_limits: CheckpointLimits,
     /// Why its last start failed, in words for the home, where it knows them.
     problem: Option<String>,
+    /// Its home takes up a kept run's helpers again (agent_said.rs): they go on through its stream ending.
+    keeps_helpers: bool,
     /// Where it keeps which agents are signed in, and the agents it has: said again with its capacity.
     sign_ins: Option<(PathBuf, Vec<String>)>,
     provisioning: Option<Provisioning>,
@@ -894,11 +897,12 @@ async fn wait_for_setup(
     }
 }
 
-/// How a run is being served: started on this stream, its setup to run first, or a kept run taken up on it again.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// How a run is being served: started on this stream, its setup to run first, or a kept run taken up on it again, with
+/// the helpers its home takes up with it.
+#[derive(PartialEq, Eq)]
 enum Serving {
     Started,
-    Resumed,
+    Resumed(Vec<AgentHelperResume>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -910,8 +914,8 @@ async fn serve_agent(
     workspace: &AgentWorkspace,
     tools_port: u16,
     skills_path: &str,
-    tools: &[String],
-    serving: Serving,
+    managed: &mut ManagedCommands,
+    serving: &Serving,
 ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
     let workspace_path = workspace
         .root
@@ -920,7 +924,7 @@ async fn serve_agent(
     // A kept run's lease is the worker's own, renewed each second whatever its home does: once its home is gone, it is
     // kept going (agent_slots.rs). Any other run's is its home's.
     let own_lease = || Instant::now() + MAX_LEASE;
-    let setup = if serving == Serving::Started {
+    let setup = if *serving == Serving::Started {
         let first = if run.keep { own_lease() } else { slot.until };
         timeout_at(slot.until, unit.input.write_u64_le(local_deadline(first))).await??;
         if run.setup.is_some() {
@@ -934,6 +938,11 @@ async fn serve_agent(
     } else {
         None
     };
+    // Taken up again: the helpers its home names go on here, from what it has of each; any other stops.
+    let helpers = match serving {
+        Serving::Resumed(wanted) => managed.resume(slot.outgoing.clone(), wanted),
+        Serving::Started => Vec::new(),
+    };
     let ready = AgentRunReady {
         run_id: run.run_id.clone(),
         workspace_path: workspace_path.into(),
@@ -941,6 +950,7 @@ async fn serve_agent(
         setup,
         skills_path: skills_path.into(),
         mcp_commands: config.mcp_for(&run.project_id),
+        helpers: helpers.clone(),
     };
     timeout_at(
         slot.until,
@@ -948,11 +958,13 @@ async fn serve_agent(
             &slot.outgoing,
             match serving {
                 Serving::Started => WorkerMessage::Ready(ready),
-                Serving::Resumed => WorkerMessage::Resumed(ready),
+                Serving::Resumed(_) => WorkerMessage::Resumed(ready),
             },
         ),
     )
     .await??;
+    // What each said meanwhile follows its taking up.
+    managed.attach(&helpers);
     let mut buffer = [0; CHUNK_BYTES];
     let mut checkpoints = JoinSet::new();
     let mut files = JoinSet::new();
@@ -960,14 +972,6 @@ async fn serve_agent(
     let mut putting: Option<FilePut> = None;
     // Refs the home is bringing into the checkout, as their bundle arrives: one bring at a time.
     let mut bringing: Option<RefsTransfer> = None;
-    let mut managed = ManagedCommands::new(
-        &run.run_id,
-        &workspace.root,
-        &unit.name,
-        tools,
-        slot.outgoing.clone(),
-        slot.until,
-    );
     loop {
         tokio::select! {
             biased;
@@ -975,6 +979,7 @@ async fn serve_agent(
             _ = slot.send_heartbeat.tick() => {
                 if run.keep {
                     update_unit_lease(&mut unit.input, own_lease()).await?;
+                    managed.renew(own_lease());
                 }
                 slot.heartbeat().await?;
             }
@@ -995,8 +1000,8 @@ async fn serve_agent(
                         slot.acknowledge(heartbeat)?;
                     } else {
                         renew_unit(slot, &mut unit.input, heartbeat).await?;
+                        managed.renew(slot.until);
                     }
-                    managed.renew(slot.until);
                 }
                 Some(HomeMessage::Input(input)) if input.run_id == run.run_id && !input.data.is_empty() && input.data.len() <= CHUNK_BYTES => {
                     timeout_at(slot.until, unit_write(&mut unit.input, &input.data)).await??;
@@ -1383,6 +1388,7 @@ pub async fn watch_agent_slot(
             reserve_before_transfer: hello.reserve_before_transfer,
             checkpoint_limits: CheckpointLimits::of(hello.takes_large_checkpoints),
             problem: None,
+            keeps_helpers: hello.keeps_helpers,
         }))
     })
     .await??
@@ -1422,11 +1428,24 @@ pub async fn watch_agent_slot(
             }
             HomeMessage::Resume(resume) => {
                 slots.took(took);
-                if !valid_id(&resume.run_id, "war_") {
+                if !valid_id(&resume.run_id, "war_")
+                    || resume.helpers.len() > 64
+                    || resume
+                        .helpers
+                        .iter()
+                        .any(|helper| !valid_id(&helper.command_id, "proc_"))
+                {
                     return Err(invalid("The home sent an invalid run to take up").into());
                 }
-                let (outcome, exit_code) =
-                    resume_run(&mut slot, config, journal, slots, &resume.run_id).await?;
+                let (outcome, exit_code) = resume_run(
+                    &mut slot,
+                    config,
+                    journal,
+                    slots,
+                    &resume.run_id,
+                    resume.helpers,
+                )
+                .await?;
                 AgentRunExit {
                     run_id: resume.run_id,
                     outcome: outcome.into(),
@@ -1685,6 +1704,8 @@ async fn execute(
             skills: skill_directory,
             tools,
             reservation,
+            managed: None,
+            listener: None,
         },
         Serving::Started,
     )
@@ -1699,6 +1720,10 @@ struct Running {
     skills: Option<SkillDirectory>,
     tools: Vec<String>,
     reservation: Reservation,
+    /// Its commands and helpers, where a kept run brings them back with it.
+    managed: Option<ManagedCommands>,
+    /// Where its agents reach the home's tools: the same port through its stream ending, as they were told it.
+    listener: Option<TcpListener>,
 }
 
 /// Serves a run on this stream until it ends: stopped, its agent gone, or its home's stream lost. A kept run whose home's
@@ -1721,23 +1746,42 @@ async fn serve_run(
         .transpose()?
         .unwrap_or_default()
         .to_owned();
+    // The listener stays on worker loopback. The home checks both the current run and the MCP session token.
+    if running.run.tools && running.listener.is_none() {
+        running.listener = Some(TcpListener::bind(("127.0.0.1", 0)).await?);
+    }
+    // A kept run's lease is its own (serve_agent): so are its commands'.
+    let first = if running.run.keep {
+        Instant::now() + MAX_LEASE
+    } else {
+        slot.until
+    };
+    let mut managed = match running.managed.take() {
+        Some(managed) => managed,
+        None => ManagedCommands::new(
+            &running.run.run_id,
+            &running.workspace.root,
+            &running.unit.name,
+            &running.tools,
+            slot.outgoing.clone(),
+            first,
+            running.run.keep && slot.keeps_helpers,
+        ),
+    };
     let run = &running.run;
-    let result = match run.tools {
-        true => {
-            // The listener stays on worker loopback. The home checks both
-            // the current run and the MCP session token.
-            let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let result = match &running.listener {
+        Some(listener) => {
             let tools_port = listener.local_addr()?.port();
             let channel = slot.channel.clone();
             tokio::select! {
-                result = serve_agent(slot, &mut running.unit, run, config, &running.workspace, tools_port, &skills_path, &running.tools, serving) => result,
+                result = serve_agent(slot, &mut running.unit, run, config, &running.workspace, tools_port, &skills_path, &mut managed, &serving) => result,
                 bridge = forward_tools(listener, channel, &run.run_id) => {
                     bridge?;
                     Err(invalid("The worker tool bridge stopped").into())
                 }
             }
         }
-        false => {
+        None => {
             serve_agent(
                 slot,
                 &mut running.unit,
@@ -1746,14 +1790,16 @@ async fn serve_run(
                 &running.workspace,
                 0,
                 &skills_path,
-                &running.tools,
-                serving,
+                &mut managed,
+                &serving,
             )
             .await
         }
     };
     let lost = matches!(result, Err(_) | Ok((AgentRunOutcome::Unconfirmed, _)));
     if running.run.keep && lost && !cgroup_empty(&running.unit.group) {
+        // Its helpers go on, where its home takes them up again; anything else of it stops.
+        managed.detach();
         let Running {
             run,
             unit,
@@ -1761,10 +1807,22 @@ async fn serve_run(
             skills,
             tools,
             reservation,
+            listener,
+            ..
         } = running;
-        slots.detach(run, unit, workspace, skills, tools, reservation);
+        slots.detach(
+            run,
+            unit,
+            workspace,
+            skills,
+            tools,
+            reservation,
+            managed,
+            listener,
+        );
         return result;
     }
+    drop(managed);
     if !stop_group(&running.unit.name, &running.unit.group).await {
         return Ok((AgentRunOutcome::Unconfirmed, None));
     }
@@ -1779,6 +1837,7 @@ async fn resume_run(
     journal: &DiagnosticJournal,
     slots: &AgentSlots,
     run_id: &str,
+    helpers: Vec<AgentHelperResume>,
 ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
     let Some(kept) = slots.take(run_id) else {
         if slots.serve(run_id).is_none() {
@@ -1817,8 +1876,10 @@ async fn resume_run(
             skills: kept.skills,
             tools: kept.tools,
             reservation: kept.reservation,
+            managed: kept.managed,
+            listener: kept.listener,
         },
-        Serving::Resumed,
+        Serving::Resumed(helpers),
     )
     .await
 }

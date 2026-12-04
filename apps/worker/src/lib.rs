@@ -23,6 +23,8 @@ mod agent_readiness;
 mod agent_refs;
 #[cfg(target_os = "linux")]
 mod agent_reservation;
+#[cfg(any(target_os = "linux", test))]
+mod agent_said;
 #[cfg(target_os = "linux")]
 mod agent_setup;
 #[cfg(target_os = "linux")]
