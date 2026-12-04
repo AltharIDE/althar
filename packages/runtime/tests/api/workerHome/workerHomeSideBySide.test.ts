@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
+import { KEPT_RUN_GONE } from '@althar/worker-protocol/agent-runs'
 import type {
   AgentKeptRuns,
   AgentRunAssignment,
@@ -53,6 +54,10 @@ const newerWorker = () => {
   const rootFiles = new Map<string, string>()
   /** How each run ends without its home asking, as when the worker drops out. */
   const ends = new Map<string, () => void>()
+  /** Runs whose connection dropped, held by the home for the worker to come back with them. */
+  const away = new Set<string>()
+  /** How each helper is lost without its home asking, as when its worker comes back without it. */
+  const helpersLost: Array<(error: Error) => void> = []
   const agentOf = (runId: string, workspacePath: string): WorkerAgentProcess => {
     let ended!: (exit: AgentRunExit) => void
     const exit = new Promise<AgentRunExit>((resolve) => {
@@ -83,7 +88,8 @@ const newerWorker = () => {
         ended(stopped)
         return stopped
       },
-      ownsRun: () => owns,
+      ownsRun: () => owns && !away.has(runId),
+      away: () => away.has(runId),
       readPatch: async (tree, head) => {
         asked.checkpoints += 1
         if (failing.patches) throw new Error('Worker disconnected.')
@@ -120,8 +126,9 @@ const newerWorker = () => {
       startHelper: async ({ providerId, directory }) => {
         asked.helpers.push({ providerId, directory })
         let done!: (exit: AgentManagedExit) => void
-        const exited = new Promise<AgentManagedExit>((resolve) => {
+        const exited = new Promise<AgentManagedExit>((resolve, reject) => {
           done = resolve
+          helpersLost.push(reject)
         })
         return {
           exit: exited,
@@ -181,7 +188,7 @@ const newerWorker = () => {
       return agentOf('war_' + counter.toString().repeat(32).slice(0, 32), `/worker/${placement.workspaceId}`)
     },
   }
-  return { pool, asked, rootFiles, agentOf, failing, ends, kept: () => kept }
+  return { pool, asked, rootFiles, agentOf, failing, ends, away, helpersLost, kept: () => kept }
 }
 
 /** The home's ledger as the worker port keeps it, the folders it keeps of each run included. */
@@ -956,6 +963,45 @@ it.live('opens a lead in a folder of its own beside a command’s, joins it agai
         yield* waitFor(() => service.behind!(worktree) !== undefined)
         assert.isFalse(service.holds!({ workerId, projectId, worktree }))
         assert.include(service.behind!(worktree), 'keeps the task’s folder there')
+      }),
+    )
+  }),
+)
+
+it.live('keeps a task’s folder its own while its worker’s connection is down, and says why a lead its worker came back without went', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger } = ledgerOf()
+    const worktree = repository()
+    const workspaceId = 'ws_' + 'f'.repeat(32)
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+    )
+    const lead = { workerId, projectId, workspaceId, providerId: 'codex', worktree, toolPort: 3200 }
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const first = yield* service.open(lead)
+        // The connection drops: the worker keeps the folder, and its lead in it, and the home holds them.
+        const [runId] = [...worker.ends.keys()]
+        worker.away.add(runId!)
+        assert.isTrue(service.holds!({ workerId, projectId, worktree }))
+        assert.isUndefined(service.behind!(worktree))
+        // Anything else of the task joins it as it is, rather than opening another there.
+        const again = yield* service.open(lead)
+        assert.isTrue(again.joined)
+        assert.strictEqual(worker.asked.runs.length, 1)
+        // The worker comes back without it, as after a restart: its lead went, and the thread is told why.
+        worker.helpersLost[0]!(new Error(KEPT_RUN_GONE))
+        if (first.transport._tag !== 'Remote') return assert.fail('Expected the lead to run on the worker.')
+        const exited = yield* first.transport.exited
+        assert.deepStrictEqual(exited, {
+          code: null,
+          signal: null,
+          reason: 'hermes-box came back without it after the connection dropped, as after a restart.',
+        })
       }),
     )
   }),

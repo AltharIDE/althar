@@ -71,7 +71,7 @@ async fn forward(
 }
 
 pub(crate) async fn forward_tools(
-    listener: TcpListener,
+    listener: &TcpListener,
     channel: Channel,
     run_id: &str,
 ) -> io::Result<()> {

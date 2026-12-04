@@ -337,7 +337,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           source: 'runtime',
           severity: 'error',
           failure: 'agent_exited',
-          title: `${running.entry.definition.name} stopped on its own.`,
+          // Where Althar knows why, as when its worker came back without it, it says so.
+          title:
+            Option.isSome(exit) && exit.value.reason !== undefined
+              ? `${running.entry.definition.name} stopped: ${exit.value.reason}`
+              : `${running.entry.definition.name} stopped on its own.`,
           description: {
             task: 'Start the lead again to carry on.',
             coordinator: 'Say something to start it again.',

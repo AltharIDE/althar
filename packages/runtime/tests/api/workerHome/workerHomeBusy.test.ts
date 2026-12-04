@@ -246,6 +246,7 @@ const agentHello = (workerId: string): AgentWorkerHello => ({
       folderFiles: false,
       folderRuns: false,
       refPuts: false,
+      keptHelpers: false,
     },
   ],
 })

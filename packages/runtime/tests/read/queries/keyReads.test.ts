@@ -8,6 +8,7 @@ import { SqlClient } from 'effect/sql'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { Instance } from '../../../src/store/instance/instance'
+import { MergeLine } from '../../../src/coordinator/mergeLine'
 import { Models } from '../../../src/agents/models/models'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
@@ -175,6 +176,24 @@ describe('the reads the person waits on', () => {
       ),
       Effect.provide(traced.layer),
     )
+  })
+})
+
+describe('the merge line', () => {
+  /*
+   * It looks at a project's line every 30 seconds on the runtime's one thread, while anything waits on it: a read of
+   * every thread item there held the thread for seconds on a large store, longer than a worker's lease.
+   */
+  it.live('finds its cards by an index, never by reading every thread item', () => {
+    const { working } = hosted()
+    const traced = statements()
+    return Effect.gen(function* () {
+      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const read = yield* traced.during((yield* MergeLine).tick(project.projectId))
+      const cards = read.filter((text) => text.includes(`'merge_line'`))
+      assert.isNotEmpty(cards)
+      assert.deepStrictEqual((yield* Effect.forEach(cards, (text) => scansIn(text))).flat(), [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { mergeLineEvery: Duration.infinity })), Effect.provide(traced.layer))
   })
 })
 

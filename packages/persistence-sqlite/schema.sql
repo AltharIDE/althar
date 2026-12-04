@@ -1795,6 +1795,8 @@ CREATE INDEX thread_items_gallery_reports ON thread_items (thread_id, sequence) 
 
 CREATE INDEX thread_items_home_events ON thread_items (created_at DESC, sequence DESC) WHERE kind = 'step_result' OR (kind = 'notice' AND json_extract(content, '$.about') = 'stall');
 
+CREATE INDEX thread_items_merge_lines ON thread_items (project_id) WHERE kind = 'merge_line';
+
 CREATE INDEX thread_items_questions ON thread_items (thread_id, provider_session_id, json_extract(content, '$.toolCallId')) WHERE kind = 'question';
 
 CREATE INDEX thread_items_runs ON thread_items (kind) WHERE kind = 'run';
