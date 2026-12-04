@@ -82,6 +82,7 @@ export const workersForProfile = (
     const notYet = (command: string) => new AgentStartFailed({ command, reason: 'This home has no workers yet.' })
     const unloaded = () => new AgentRequestFailed({ method: 'workspace', failure: 'transient', message: 'This home has no workers yet.' })
     const delegating: WorkerExecutionPlatform = {
+      wantAgents: (ids) => execution?.wantAgents?.(ids),
       list: (projectId) => execution?.list(projectId) ?? [],
       enrolled: () => execution?.enrolled?.() ?? null,
       addresses: () => execution?.addresses?.() ?? null,

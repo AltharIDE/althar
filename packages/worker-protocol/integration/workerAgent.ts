@@ -263,7 +263,7 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
     [{ workerId, busy: false }],
   )
   deepEqual(pool.list('proj_' + '9'.repeat(32)), [])
-  await rejects(pool.start(workerId, { ...placement, providerId: 'other' }), /unavailable/)
+  await rejects(pool.start(workerId, { ...placement, providerId: 'other' }), /isn’t available on the worker/)
 
   const pending = pool.start(workerId, placement)
   // A second start is turned away as one to wait for, not as a failure.
@@ -997,7 +997,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
   )
   worker.send({
     case: 'heartbeat',
-    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', wantedAgents: [], reportsSignIn: false, signedIn: [], sequence: 1 },
   })
   equal((await worker.read())?.case, 'stop')
   worker.send({
@@ -1047,7 +1047,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
   const unconfirmed = rejects(agent.exit, /not enrolled/)
   worker.send({
     case: 'heartbeat',
-    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', wantedAgents: [], reportsSignIn: false, signedIn: [], sequence: 1 },
   })
   await rejects(worker.read(), { code: status.UNAUTHENTICATED })
   await unconfirmed
@@ -1096,7 +1096,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
     pool.openTools(workerId, runId, () => undefined),
     undefined,
   )
-  await rejects(pool.start(workerId, placement), /unavailable/)
+  await rejects(pool.start(workerId, placement), /isn’t available on the worker/)
   reassign()
   equal(agent.ownsRun(), false)
   tunnel.send({ case: 'data', value: Buffer.from('withdrawn') })
@@ -1104,7 +1104,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
   deepEqual(received, ['granted'])
   worker.send({
     case: 'heartbeat',
-    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', reportsSignIn: false, signedIn: [], sequence: 1 },
+    value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', wantedAgents: [], reportsSignIn: false, signedIn: [], sequence: 1 },
   })
   equal((await worker.read())?.case, 'stop')
   worker.send({

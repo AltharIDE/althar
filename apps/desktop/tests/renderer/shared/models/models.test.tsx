@@ -653,6 +653,7 @@ describe('a worker’s models (ADR-103)', () => {
       readiness: {
         sandbox: { starts: true },
         tools: [],
+        agents: [{ providerId: 'claude-code', starts: true }],
         models: [
           {
             providerId: 'claude-code',
@@ -694,6 +695,10 @@ describe('a worker’s models (ADR-103)', () => {
       readiness: {
         sandbox: { starts: true },
         tools: [],
+        agents: [
+          { providerId: 'claude-code', starts: true },
+          { providerId: 'opencode', starts: true },
+        ],
         models: [
           { providerId: 'opencode', models: [{ id: 'opencode/gemini-4-carbon', name: 'Gemini 4 Carbon' }] },
           { providerId: 'claude-code', models: [{ id: 'opus', name: 'Opus' }] },
@@ -706,7 +711,7 @@ describe('a worker’s models (ADR-103)', () => {
     expect(shown.runtimes.map((runtime) => runtime.id)).toEqual(['claude-code'])
   })
 
-  it('offers what the worker said of an agent the home hasn’t read yet, and only an agent’s default where the worker hasn’t said', async () => {
+  it('offers models the home hasn’t seen and leaves out agents the worker hasn’t checked', async () => {
     const { onWorker } = await import('../../../../src/renderer/shared/models/models')
     const agents = [
       { id: 'claude-code', name: 'Claude Code' },
@@ -729,6 +734,7 @@ describe('a worker’s models (ADR-103)', () => {
       readiness: {
         sandbox: { starts: true },
         tools: [],
+        agents: [{ providerId: 'codex', starts: true }],
         models: [{ providerId: 'codex', models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }] }],
       },
     })
@@ -737,14 +743,15 @@ describe('a worker’s models (ADR-103)', () => {
       models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }],
       model: 'gpt-6.2-sol',
     })
-    // Claude Code, which the worker said nothing of: its own default only, never the home's Opus.
-    expect(there.known.find((one) => one.agentId === 'claude-code')).toMatchObject({ models: [], model: null })
+    // Claude Code has no startup check, so it isn't offered even as a default.
+    expect(there.known.find((one) => one.agentId === 'claude-code')).toBeUndefined()
     // Where the worker offers the model the home is on, it stays on it, at its effort.
     const same = onWorker([{ ...home[0]!, effort: 'high' }], agents, {
       providers: ['claude-code'],
       readiness: {
         sandbox: { starts: true },
         tools: [],
+        agents: [{ providerId: 'claude-code', starts: true }],
         models: [
           {
             providerId: 'claude-code',

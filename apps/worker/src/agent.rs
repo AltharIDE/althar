@@ -9,6 +9,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -37,7 +38,7 @@ use crate::{
     agent_refs::RefsTransfer,
     agent_reservation::{Reservation, agent_service, reserve},
     agent_setup::{
-        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup,
+        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_agents,
         install_given_tools, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
@@ -532,6 +533,58 @@ pub(crate) async fn send(sender: &Sender, payload: WorkerMessage) -> io::Result<
         .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
 }
 
+/// All the worker's streams share one check, even when a task opens another stream.
+#[derive(Clone, Default)]
+pub(crate) struct Provisioning(Arc<Mutex<ProvisioningState>>);
+
+#[derive(Default)]
+struct ProvisioningState {
+    checking: bool,
+    last: Option<(Vec<String>, Instant, bool)>,
+}
+
+impl Provisioning {
+    fn request(&self, mut agents: Vec<String>) {
+        if agents.is_empty()
+            || agents.len() > MAX_CAPABILITIES
+            || !agents.iter().all(|id| provider_id(id))
+        {
+            return;
+        }
+        agents.sort_unstable();
+        agents.dedup();
+        {
+            let mut state = self.0.lock().expect("provisioning state");
+            if state.checking
+                || state.last.as_ref().is_some_and(|(previous, at, success)| {
+                    let every = if *success {
+                        Duration::from_secs(3600)
+                    } else {
+                        Duration::from_secs(60)
+                    };
+                    previous == &agents && at.elapsed() < every
+                })
+            {
+                return;
+            }
+            state.checking = true;
+        }
+        let state = Arc::clone(&self.0);
+        tokio::spawn(async move {
+            let success = match check_agents(&agents).await {
+                Ok(ok) => ok,
+                Err(error) => {
+                    eprintln!("Could not check the home's agents: {error}");
+                    false
+                }
+            };
+            let mut state = state.lock().expect("provisioning state");
+            state.checking = false;
+            state.last = Some((agents, Instant::now(), success));
+        });
+    }
+}
+
 struct Slot {
     channel: Channel,
     incoming: Streaming<AgentHomeFrame>,
@@ -551,6 +604,7 @@ struct Slot {
     keeps_helpers: bool,
     /// Where it keeps which agents are signed in, and the agents it has: said again with its capacity.
     sign_ins: Option<(PathBuf, Vec<String>)>,
+    provisioning: Option<Provisioning>,
 }
 
 impl Slot {
@@ -579,6 +633,7 @@ impl Slot {
                         }
                         _ => Vec::new(),
                     },
+                    wanted_agents: Vec::new(),
                     readiness: match &self.sign_ins {
                         Some((path, providers)) if self.sequence.is_multiple_of(4) => {
                             readiness_from(&path.with_file_name("readiness"), providers)
@@ -600,6 +655,9 @@ impl Slot {
             return Err(invalid("The home sent an invalid agent heartbeat"));
         }
         self.until = sent + self.lease;
+        if let Some(provisioning) = &self.provisioning {
+            provisioning.request(heartbeat.wanted_agents);
+        }
         Ok(())
     }
 
@@ -1323,6 +1381,10 @@ pub async fn watch_agent_slot(
                         .collect(),
                 )
             }),
+            provisioning: config
+                .signed_in
+                .as_ref()
+                .map(|_| slots.provisioning.clone()),
             reserve_before_transfer: hello.reserve_before_transfer,
             checkpoint_limits: CheckpointLimits::of(hello.takes_large_checkpoints),
             problem: None,

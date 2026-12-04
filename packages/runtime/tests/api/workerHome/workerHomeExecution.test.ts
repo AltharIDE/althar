@@ -61,6 +61,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       const service = workerExecution(() => ({
         connect: () => assert.fail('No transport fixture needed'),
         connectPreview: () => assert.fail('No transport fixture needed'),
+        wantAgents: () => {},
         connected: () => [],
         openTools: () => undefined,
         history: () => undefined,
@@ -367,6 +368,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     const pool: AgentWorkerPool = {
       connect: () => assert.fail('No transport fixture needed'),
       connectPreview: () => assert.fail('No transport fixture needed'),
+      wantAgents: () => {},
       keepRuns: () => undefined,
       connected: () => [],
       openTools: () => undefined,

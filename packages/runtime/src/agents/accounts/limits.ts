@@ -365,6 +365,7 @@ export class Limits extends Context.Service<
     free(input: {
       readonly besides: ReadonlyArray<string>
       readonly projectId?: string
+      readonly accepts?: (choice: ModelChoice) => boolean
       readonly withRoom?: boolean
       readonly planned?: ModelChoice
       readonly from?: ModelChoice
@@ -384,6 +385,7 @@ export class Limits extends Context.Service<
     choices(input: {
       readonly accountId: string | null
       readonly projectId: string
+      readonly accepts?: (choice: ModelChoice) => boolean
       readonly rather?: ReadonlyArray<string>
       readonly planned?: { readonly agentId: string; readonly model: string | null }
     }): Effect.Effect<ReadonlyArray<{ readonly agentId: string; readonly accountId: string; readonly model: string | null }>, Failure>
@@ -403,6 +405,7 @@ export class Limits extends Context.Service<
       readonly agentId: string
       readonly model: string | null
       readonly projectId: string
+      readonly accepts?: (choice: ModelChoice) => boolean
       /** The other step's, where the work is a review of it: the review never goes to it (`standing`'s `reviewing`). */
       readonly reviewing?: ModelChoice
       /** The agent stopped listing the model: it goes elsewhere as one turned off there does. */
@@ -429,6 +432,7 @@ export class Limits extends Context.Service<
     modelFor(input: {
       readonly agentId: string
       readonly projectId: string
+      readonly accepts?: (choice: ModelChoice) => boolean
       readonly planned?: { readonly agentId: string; readonly model: string | null }
       /** The step a review reviews: never its agent and model (`standing`'s `reviewing`). */
       readonly reviewing?: ModelChoice
@@ -681,6 +685,7 @@ export class Limits extends Context.Service<
 
       const ranked = (input: {
         readonly projectId?: string
+        readonly accepts?: (choice: ModelChoice) => boolean
         readonly planned?: ModelChoice
         readonly from?: ModelChoice
         readonly other?: ModelChoice
@@ -739,6 +744,7 @@ export class Limits extends Context.Service<
                     ? []
                     : [{ id: preferred, name: preferred ?? entry.definition.name }]
             for (const model of candidates) {
+              if (input.accepts?.({ agentId, model: model.id }) === false) continue
               const fact = model.id === null ? null : facts.of(entry.definition, { id: model.id, name: model.name })
               const maker = makerOf(fact, entry.definition, model.id === null ? undefined : { id: model.id, name: model.name })
               const ownWork =
@@ -823,6 +829,7 @@ export class Limits extends Context.Service<
       const modelFor = (input: {
         readonly agentId: string
         readonly projectId: string
+        readonly accepts?: (choice: ModelChoice) => boolean
         readonly planned?: ModelChoice
         readonly reviewing?: ModelChoice
       }) =>
@@ -835,7 +842,7 @@ export class Limits extends Context.Service<
             only: input.agentId,
             ...(reviewing === undefined ? {} : { other: reviewing, reviewing: true }),
           })
-          return list[0]?.model ?? (reviewing === undefined ? yield* preferredModel(rest) : null)
+          return list[0]?.model ?? (reviewing === undefined && input.accepts === undefined ? yield* preferredModel(rest) : null)
         })
 
       const out = (agentId: string, projectId?: string) =>
@@ -867,6 +874,7 @@ export class Limits extends Context.Service<
       const choices = (input: {
         readonly accountId: string | null
         readonly projectId: string
+        readonly accepts?: (choice: ModelChoice) => boolean
         readonly rather?: ReadonlyArray<string>
         readonly planned?: { readonly agentId: string; readonly model: string | null }
       }) =>
@@ -885,8 +893,10 @@ export class Limits extends Context.Service<
             // An account known not to offer the model runs its own default instead: the pair the person picks always runs.
             const lacking = model === null ? [] : yield* models.lacking(agentId, model)
             for (const account of yield* allowed(agentId, input.projectId))
-              if (account.id !== input.accountId)
-                found.push({ agentId, accountId: account.id, model: lacking.includes(account.id) ? null : model })
+              if (account.id !== input.accountId) {
+                const choice = { agentId, accountId: account.id, model: lacking.includes(account.id) ? null : model }
+                if (input.accepts?.(choice) !== false) found.push(choice)
+              }
           }
           return found
         })
@@ -1091,6 +1101,7 @@ export class Limits extends Context.Service<
               const list = yield* ranked({
                 projectId: input.projectId,
                 from: { agentId: input.agentId, model: input.model },
+                ...(input.accepts === undefined ? {} : { accepts: input.accepts }),
                 besides: [input.agentId, ...(input.besides ?? [])],
                 ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
               })
@@ -1108,7 +1119,7 @@ export class Limits extends Context.Service<
                 },
               }
             }
-            if (input.model === null) return { kind: 'here' as const }
+            if (input.model === null) return { kind: input.accepts?.(input) === false ? ('none' as const) : ('here' as const) }
             // Read as it is kept, not from the agent's models: asking the agent isn't started for it, and a list a moment
             // stale (as Codex's can be) never moves a lead that is fine where it is. One its agent stopped listing, asked
             // again a while, goes as one turned off does.
@@ -1117,11 +1128,12 @@ export class Limits extends Context.Service<
                 ? [{ model: input.model }]
                 : yield* sql<{ model: string }>`
                     SELECT model FROM model_blocks WHERE agent_id = ${input.agentId} AND model = ${input.model}`
-            if (off === undefined) return { kind: 'here' as const }
+            if (off === undefined && input.accepts?.(input) !== false) return { kind: 'here' as const }
             // Turned off there: the same model through another agent with room, never another model unasked.
             const same = (yield* ranked({
               projectId: input.projectId,
               from: { agentId: input.agentId, model: input.model },
+              ...(input.accepts === undefined ? {} : { accepts: input.accepts }),
               besides: [input.agentId, ...(input.besides ?? [])],
               ...(input.reviewing === undefined ? {} : { other: input.reviewing, reviewing: true }),
             })).find((one) => one.sameModel)

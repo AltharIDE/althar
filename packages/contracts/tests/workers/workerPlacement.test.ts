@@ -104,7 +104,10 @@ describe('worker placement', () => {
     assert.deepStrictEqual(workerUnfit({ ...worker, signedIn: [] }, [lead]), { kind: 'signedOut', agentId: 'codex' })
     // Signed in, its sandbox fine, yet the agent itself couldn't start there: why, in its own words.
     const failing = { ...worker, readiness: { ...ready, agents: [{ providerId: 'codex', starts: false, problem: 'Not logged in.' }] } }
-    assert.strictEqual(workerProblem(failing, [lead]), 'The lead’s agent couldn’t start on Linux worker 111111: Not logged in.')
+    assert.strictEqual(
+      workerProblem(failing, [lead]),
+      'The agent couldn’t start on Linux worker 111111. See Settings › Computers for details.',
+    )
     assert.deepStrictEqual(workerUnfit({ ...worker, readiness: { ...ready, agents: [] } }, [lead]), {
       kind: 'agentStarts',
       agentId: 'codex',
@@ -192,7 +195,7 @@ describe('worker placement', () => {
     )
     assert.strictEqual(
       workerProblem({ ...buildBox, signedIn: [] }, [lead]),
-      'The lead’s agent isn’t signed in on Build box. Sign it in from its sheet in Settings › Computers.',
+      'The agent is signed out on Build box. See Settings › Computers.',
     )
     assert.strictEqual(
       workerProblem({ ...buildBox, capacity: { ...capacity, freeDiskMib: 1024 } }, [lead]),
@@ -204,7 +207,7 @@ describe('worker placement', () => {
     )
     assert.strictEqual(
       workerProblem({ ...buildBox, readiness: { sandbox: ready.sandbox, tools: ready.tools, models: [] } }, [lead]),
-      'Build box hasn’t started the lead’s agent once yet: it does as the agent signs in there.',
+      'This agent isn’t ready on Build box. See Settings › Computers.',
     )
     assert.isUndefined(workerProblem({ ...buildBox, signedIn: ['codex'] }, [lead]))
   })

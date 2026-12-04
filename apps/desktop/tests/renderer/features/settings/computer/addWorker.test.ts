@@ -225,6 +225,38 @@ describe('a worker, as the window lists it', () => {
     expect(computerWorkerOf({ ...worker, signedIn: [] }, (id) => id, true)).toMatchObject({ reachable: false })
   })
 
+  it('names home agents the worker cannot run and the provider sign-ins it needs', () => {
+    const homeAgents = [
+      { id: 'copilot-direct', installed: true, accounts: [] },
+      {
+        id: 'opencode',
+        installed: true,
+        accounts: [
+          {
+            id: 'a',
+            name: 'Default',
+            home: null,
+            signIn: 'signed_in' as const,
+            paidBy: 'plan' as const,
+            outUntil: null,
+            adoptedFrom: null,
+            providers: [{ id: 'opencode-go', name: 'OpenCode Go', refusedAt: null }],
+          },
+        ],
+      },
+    ]
+    const shown = computerWorkerOf(
+      { ...worker, connected: true, anyProject: true, providers: ['opencode'], signedIn: [] },
+      (id) => id,
+      false,
+      homeAgents,
+    )
+    expect(shown.agents).toEqual([
+      expect.objectContaining({ id: 'opencode', signedIn: false, providerNames: ['OpenCode Go'] }),
+      expect.objectContaining({ id: 'copilot-direct', unsupported: true }),
+    ])
+  })
+
   it('says why its agents’ sandbox can’t start, with the one command that lets it where its check found one', () => {
     const fails = (problem: string, fix?: string) =>
       computerWorkerOf(
