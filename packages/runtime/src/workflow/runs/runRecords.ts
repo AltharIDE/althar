@@ -415,6 +415,8 @@ export interface StuckInfo {
   readonly effort?: string
   readonly round: number
   readonly open: number
+  /** For a lead waiting on the person only to make its aside a task: their doing so answers this call (workflow/tasks/shelves.ts). */
+  readonly toBeTask?: true
   /** What Althar did about it before asking, where it did something. */
   readonly tried?: ReadonlyArray<Tried>
   /** For a usage limit: whose account, when it resets where it said, and who could take the step over. */

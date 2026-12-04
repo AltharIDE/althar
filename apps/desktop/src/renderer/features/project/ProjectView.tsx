@@ -312,6 +312,7 @@ export function ProjectView({
   board,
   connections,
   onTask,
+  onTaskRefused = () => {},
   settings,
   room: asked,
   onRoomChange,
@@ -324,6 +325,8 @@ export function ProjectView({
   board: BoardModel
   connections: ConnectionsModel
   onTask: (threadId: string) => void
+  /** The person was taken to a task that wasn't made after all: back to this project, where they are still on it. */
+  onTaskRefused?: (threadId: string) => void
   /** The project's settings: its name and colour, its code and issues, its rules, what it runs, its notes, removing it. */
   settings: ProjectSettingsActions
   /** The view it opens on: the one a task's bar chose, or the one the person was last on. */
@@ -608,6 +611,7 @@ export function ProjectView({
     tasks: seen?.tasks ?? NO_TASKS,
     moves: asideMoves,
     onTask,
+    onTaskRefused,
   })
   const aside = asides.open
   // Its prompts (a computer-use permission) show here while the conversation does, so the window need not go to the thread.

@@ -287,6 +287,7 @@ export const makeStallWatch = (limits: StallLimits) => {
         return []
       // What the person said is heard; the turn it reaches is what the watch follows.
       case 'PersonSaid':
+      case 'AsideMade':
         return []
       case 'AttentionNeeded':
         watch.asking.add(event.attentionId)

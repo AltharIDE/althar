@@ -90,7 +90,7 @@ import { localTakenFor, worksLocal } from '../workspace/worktrees/local'
 import { Projects } from '../workspace/projects/projects'
 import { Helpers } from './helpers'
 import { ReviewRefused, Reviews } from '../workflow/reviews/reviews'
-import { shelve } from '../workspace/tasks/scratch'
+import { asideFact, shelve } from '../workspace/tasks/scratch'
 import { asidesAmong, findTasks, foundWords } from '../workspace/tasks/search'
 import { changeOf, diffWords, touchedWords } from '../workspace/worktrees/otherTasks'
 import { taskFindingsOf } from '../workspace/worktrees/taskFindings'
@@ -1542,6 +1542,7 @@ export class Coordinator extends Context.Service<
           // A chat: it sits on Scratch, off the board's lanes, until it takes a worktree or an output (a task is a conversation plus
           // parts, "Asides"). Made there; one this session drafted before, under the same title, is put there now.
           yield* shelve(created.taskId, 'scratch', instance.coordinatorId)
+          yield* asideFact(created.taskId, 'task.started_at_once')
           // Placed where it can't start now, it stays held for the person, its card saying why.
           const problem = yield* placedProblem(planId, placing)
           if (problem !== undefined)

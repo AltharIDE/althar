@@ -134,6 +134,8 @@ export class Runs extends Context.Service<
       readonly attentionId: string
       readonly answer: StuckAnswer
       readonly sender?: MessageSender | undefined
+      /** Given again after a restart: one this command answered, whose step Althar stopped before carrying on, goes on. */
+      readonly afterRestart?: boolean
     }): Effect.Effect<void, unknown>
     /**
      * Carries on the run a task's stop suspended, from the step it was on:

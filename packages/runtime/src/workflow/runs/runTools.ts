@@ -35,7 +35,7 @@ import {
 import { evidenceGallery, galleryEditProblem } from './evidenceGallery'
 import { observeExternal, prepareExternalWait, WAIT_FOR_UNREAD, WaitFor } from './externalWaits'
 import { branchOnFirstWrite, unbranched } from '../../workspace/worktrees/firstWrite'
-import { mayBuild, waitToBeTask } from '../../workspace/tasks/scratch'
+import { asideFact, buildsAs } from '../../workspace/tasks/scratch'
 import { commitsAhead, uncommittedFiles } from '../../kit/git/git'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { MergeReviews } from '../reviews/mergeReviews'
@@ -325,15 +325,27 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           return yield* new ToolRefused({
             message: 'Only a task’s lead waits on the person: the coordinator talks with them in its thread.',
           })
-        if (toBeTask === true) {
-          // Made one already, or work that becomes one by itself: there is nothing to wait for.
-          if (yield* mayBuild(access.taskId))
-            return 'This is a task already, so there is nothing to wait for: carry on, with install_dependencies or run_project where the work needs them.'
-          yield* waitToBeTask(access.taskId)
+        const taskId = access.taskId
+        // One waiting to be made a task is kept in one transaction with the look at whether it still has to be: the person's press
+        // comes before it, and there is nothing to wait for, or after, and finds it (workflow/tasks/shelves.ts).
+        const hold = holdForPerson(access, taskId, asked, toBeTask === true)
+        return yield* toBeTask === true ? sql.withTransaction(hold) : hold
+      })
+
+    const holdForPerson = (access: ToolAccess, taskId: string, asked: string, toBeTask: boolean) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        if (toBeTask) {
+          const builds = yield* buildsAs(taskId)
+          if (builds === 'task') return 'This is a task already, so there is nothing to wait for: carry on.'
+          if (builds === 'becomes')
+            return 'There is nothing to wait for: call install_dependencies or run_project, and this becomes a task by itself.'
         }
-        const current = yield* currentRun(access.taskId)
-        if (current === undefined && toBeTask === true)
+        const current = yield* currentRun(taskId)
+        if (current === undefined && toBeTask) {
+          yield* asideFact(taskId, 'task.waits_to_be_task')
           return 'Say in your answer that they make it a task with Make it a task over the composer, and end your turn: once they press it, you carry on by yourself.'
+        }
         // After its plan, a turn is a conversation (a task is a conversation plus parts): its question is its answer, and the
         // person's reply is the next turn.
         if (current === undefined)
@@ -355,6 +367,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
             agentId: agent?.agentId ?? null,
             round: attempt.iteration,
             open: 0,
+            ...(toBeTask ? { toBeTask: true } : {}),
           },
         )
         return `Althar has your question. Your step waits in the person’s Needs you; their answer starts you again. End your turn now.`

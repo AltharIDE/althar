@@ -14,11 +14,10 @@ import { Queries } from '../read/queries/queries'
 import { Busy } from '../workflow/busy/busy'
 import { Setups } from '../workspace/launches/setups'
 import { TaskActions } from '../coordinator/taskActions'
-import { shelveOnWord } from '../workflow/tasks/shelveOnWord'
+import { Shelves } from '../workflow/tasks/shelves'
 import { FastLane } from '../workflow/reviews/fastLane'
 import { Plans } from '../workflow/plans/plans'
 import { Runs } from '../workflow/runs/runs'
-import { Sessions } from '../sessions/sessions'
 import { Tasks } from '../workflow/tasks/tasks'
 import { upNextMove } from '../workflow/busy/upNextMoves'
 import { issuesOf, requestOf, type ApiKit } from './kit'
@@ -35,7 +34,7 @@ export const tasksHandlers = ({ actorId, api, envelope, identity, issueFor }: Ap
     const plans = yield* Plans
     const fastLane = yield* FastLane
     const runs = yield* Runs
-    const sessions = yield* Sessions
+    const shelves = yield* Shelves
     const tasks = yield* Tasks
     const sql = yield* SqlClient.SqlClient
     // What bringing a task's removed folder back needs (ADR-056).
@@ -139,7 +138,7 @@ export const tasksHandlers = ({ actorId, api, envelope, identity, issueFor }: Ap
       ShelveTask: ({ commandId, taskId, shelf }) =>
         api(
           Effect.flatMap(envelope('task.shelve', { taskId, shelf }, commandId), (said) =>
-            Effect.provideContext(shelveOnWord({ runs, sessions }, { taskId, shelf, envelope: said }), folderStore).pipe(
+            shelves.shelve({ taskId, shelf, envelope: said }).pipe(
               // An aside made a task is work now: its copy, never set up as an aside, is set up behind, before its next turn.
               Effect.andThen(shelf === null ? setups.begin(taskId) : Effect.void),
             ),

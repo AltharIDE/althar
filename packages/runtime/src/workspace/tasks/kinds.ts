@@ -70,14 +70,13 @@ export const undraftedIn = (task: string) =>
 export const asideIn = (task: string) => `coalesce(${task}.shelf, '') = 'scratch'`
 
 /**
- * Whether the task `task` (a table alias) is a chat of the person's own, as SQL: one they started with + (`PlanParameters.aside`),
- * or a conversation brought in from another tool (workflow/tasks/elsewhere.ts), which has no plan of its own. On Scratch, its
- * lead is briefed lightly and never builds; one the coordinator started with start_task is work, which may.
+ * Whether the task `task` (a table alias) is an aside the coordinator started at once with start_task, where it left it, as SQL:
+ * work, which becomes a task by itself as it needs an install or a run. One put on Scratch since, by anyone, stays there.
  */
-export const personsChatIn = (task: string) =>
-  `(EXISTS (SELECT 1 FROM task_plans cp WHERE cp.task_id = ${task}.id AND cp.state != 'replaced'
-      AND json_extract(cp.parameters, '$.aside') = 1)
-    OR EXISTS (SELECT 1 FROM brought_in cb WHERE cb.task_id = ${task}.id AND cb.kind = 'conversation'))`
+export const startedAtOnceIn = (task: string) =>
+  `(${asideIn(task)} AND EXISTS (SELECT 1 FROM record_events se WHERE se.aggregate_type = 'task' AND se.aggregate_id = ${task}.id
+      AND se.type = 'task.started_at_once' AND se.sequence > coalesce((SELECT max(sh.sequence) FROM record_events sh
+        WHERE sh.aggregate_type = 'task' AND sh.aggregate_id = ${task}.id AND sh.type = 'task.shelved'), 0)))`
 
 /**
  * Whether the task `task` (a table alias) has a pull request of its own open, as SQL: it waits on the person there, to accept

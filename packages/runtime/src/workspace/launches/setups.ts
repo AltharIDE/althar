@@ -19,7 +19,7 @@ import { printedMore, uncoloured } from './leftRunning'
 import { type Recorded, recordedOf } from './recordedSetup'
 import { change, fact, timestamp } from '../../store/records/records'
 import { installIn } from '../../kit/machine/runCommand'
-import { ASIDE_BUILDS, mayBuild } from '../tasks/scratch'
+import { ASIDE_BUILDS, becomeTask, buildsAs } from '../tasks/scratch'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { Questions } from '../../policy/permissions/questions'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
@@ -745,7 +745,7 @@ export class Setups extends Context.Service<
               return copies.map((one, at) => saidOf(one.name, copies.length > 1, ran[at], 'copy')).join('\n\n')
             }
             if (taskId === null) return yield* new ToolRefused({ message: 'This tool is for a task’s lead or the coordinator.' })
-            if (!(yield* provide(mayBuild(taskId)))) return yield* new ToolRefused({ message: ASIDE_BUILDS })
+            if ((yield* provide(buildsAs(taskId))) === 'never') return yield* new ToolRefused({ message: ASIDE_BUILDS })
             if ((yield* provide(taskWorker(taskId))) !== null)
               return yield* new ToolRefused({ message: 'This task’s setup runs on its worker before the agent starts.' })
             const again = yield* provide(againOf(taskId, named))
@@ -753,6 +753,7 @@ export class Setups extends Context.Service<
               return yield* new ToolRefused({
                 message: "The task's worktree isn't on this computer, so Althar can't set it up. Tell the person.",
               })
+            yield* provide(becomeTask(taskId))
             // One at a time in a worktree: one being set up as it was made is waited for, then this runs after it. A Local
             // task's folder is the person's checkout, which Althar sets up only now, as asked, and keeps no record of.
             const ran = yield* Effect.forEach(again, (one) => locked(one.id, provide(setUp(one, one.local !== 1))))

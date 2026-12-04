@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
@@ -288,6 +289,18 @@ test('an aside’s × clears it in the frame it is pressed, for good, and Make i
     await expect(shown(page, 'Which ADRs should the compaction keep?').first()).toBeVisible()
     await page.screenshot({ path: 'test-results/aside-waiting.png', scale: 'css' })
     const workId = (await work.getAttribute('data-aside')) ?? ''
+    // Refused, the person is brought back from the task to the aside, with why, and can press it again.
+    const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
+    store.exec(
+      "CREATE TRIGGER refused BEFORE UPDATE OF shelf ON tasks WHEN NEW.shelf IS NULL BEGIN SELECT RAISE(ABORT, 'held back by the test'); END",
+    )
+    await makeTask.click()
+    await expect(shown(page, /Couldn’t make “Shorten the retry wait” a task/)).toBeVisible()
+    await expect(work).toHaveAttribute('aria-selected', 'true')
+    await expect(page).toHaveURL(/projects/)
+    await page.screenshot({ path: 'test-results/aside-refused.png', scale: 'css' })
+    store.exec('DROP TRIGGER refused')
+    store.close()
     const gonePill = await makeTask.evaluate(async (button: HTMLButtonElement, taskId) => {
       button.click()
       await new Promise((painted) => requestAnimationFrame(painted))

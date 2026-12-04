@@ -1,0 +1,178 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { ProjectId } from '@althar/domain'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import type { ToolAccess } from '../../../src/agents/tools/toolServer'
+import * as Runtime from '../../../src/runtime'
+import { Instance } from '../../../src/store/instance/instance'
+import { moveAttention } from '../../../src/store/records/attentionRequests'
+import { FollowUps } from '../../../src/store/records/followUps'
+import { fact } from '../../../src/store/records/records'
+import { Plans } from '../../../src/workflow/plans/plans'
+import { Shelves } from '../../../src/workflow/tasks/shelves'
+import { Projects } from '../../../src/workspace/projects/projects'
+import { shelve } from '../../../src/workspace/tasks/scratch'
+import { callTool, repository, runtime, settle, until, withWork } from '../../support/support'
+
+/*
+ * An aside made a task while its lead waits only for that (docs/decisions/tasks.md, "Asides"): the press answers exactly that
+ * wait, whenever it lands, and a restart between the two loses nothing.
+ */
+
+const MADE = 'The person made this a task'
+
+/** A task on Scratch whose lead is in its first turn, and that lead's tools. */
+const aside = (title: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const projects = yield* Projects
+    const plans = yield* Plans
+    const instance = yield* Instance
+    const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+    const projectId = project.projectId as ProjectId
+    const task = yield* projects.createTask({
+      envelope: yield* Runtime.envelope('task.create', { title }),
+      projectId,
+      title,
+      description: withWork('Look. [lead:wait]', false),
+      draft: true,
+      shelf: 'scratch',
+    })
+    const planId = yield* plans.propose({
+      projectId,
+      taskId: task.taskId,
+      steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }],
+      reason: null,
+      actorId: instance.personId,
+      end: null,
+      held: true,
+    })
+    yield* plans.start(planId, instance.personId)
+    yield* until(attempt(task.taskId), (rows) => rows[0]?.state === 'running')
+    const [session] = yield* until(
+      sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${task.threadId}`,
+      (rows) => rows.length > 0,
+    )
+    const lead: ToolAccess = { role: 'lead', projectId, threadId: task.threadId, sessionId: session?.id ?? '', taskId: task.taskId }
+    return { projectId, taskId: task.taskId, threadId: task.threadId, lead }
+  })
+
+const attempt = (taskId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ state: string }>`
+      SELECT a.state FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+      JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${taskId} AND n.node_key = 'implement'`,
+  )
+
+const calls = (taskId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ id: string; state: string }>`
+      SELECT id, state FROM attention_requests WHERE task_id = ${taskId} AND kind = 'stuck' ORDER BY created_at, rowid`,
+  )
+
+/** How often its lead was told it is a task now. */
+const told = (threadId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE ${`${MADE}%`}`,
+  )
+
+const press = (taskId: string, shelf: 'scratch' | null) =>
+  Effect.gen(function* () {
+    yield* (yield* Shelves).shelve({ taskId, shelf, envelope: yield* Runtime.envelope('task.shelve', { taskId, shelf }) })
+  })
+
+const waitToBeTask = (lead: ToolAccess) => callTool(lead, 'wait_for_person', { question: 'Make it a task?', make_it_a_task: true })
+
+describe('an aside made a task while its lead waits for that', () => {
+  it.live('answers that wait alone: back on Scratch, a question asked since is still the person’s', () =>
+    Effect.gen(function* () {
+      const { taskId, threadId, lead } = yield* aside('Take the screenshots')
+      yield* waitToBeTask(lead)
+      yield* press(taskId, null)
+      yield* until(told(threadId), (rows) => rows.length === 1)
+      yield* until(attempt(taskId), (rows) => rows[0]?.state === 'running')
+      yield* press(taskId, 'scratch')
+      yield* callTool(lead, 'wait_for_person', { question: 'Which screens?' })
+      yield* press(taskId, null)
+      yield* settle()
+      assert.deepStrictEqual(
+        (yield* calls(taskId)).map((call) => call.state),
+        ['answered', 'open'],
+      )
+      assert.lengthOf(yield* told(threadId), 1)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('pressed as its lead asks, never leaves it asking for a button that is gone', () =>
+    Effect.gen(function* () {
+      const { taskId, threadId, lead } = yield* aside('Run the checks')
+      const [said] = yield* Effect.all([waitToBeTask(lead), press(taskId, null)], { concurrency: 'unbounded' })
+      yield* settle()
+      // Either the press came first, and it was told there is nothing to wait for, or it found the wait and answered it.
+      const open = (yield* calls(taskId)).filter((call) => call.state === 'open')
+      assert.isEmpty(open)
+      assert.isTrue(said.includes('This is a task already') || (yield* told(threadId)).length === 1, said)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  for (const answered of [false, true])
+    it.live(`carries on after a restart where Althar stopped ${answered ? 'with the call answered' : 'as the task was made'}`, () => {
+      const file = join(mkdtempSync(join(tmpdir(), 'althar-shelves-')), 'althar.sqlite')
+      return Effect.gen(function* () {
+        const { taskId, threadId } = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const followUps = yield* FollowUps
+          const instance = yield* Instance
+          const made = yield* aside('Take the screenshots')
+          yield* waitToBeTask(made.lead)
+          const [call] = yield* calls(made.taskId)
+          const { commandId } = yield* Runtime.envelope('task.shelve', {})
+          const owed = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* shelve(made.taskId, null, instance.personId)
+              return yield* followUps.owe(made.projectId, {
+                _tag: 'AsideMade',
+                threadId: made.threadId,
+                commandId,
+                attentionId: call?.id ?? null,
+              })
+            }),
+          )
+          yield* followUps.drop(owed)
+          if (answered) {
+            const revision = yield* moveAttention(call?.id ?? '', {
+              to: 'answered',
+              set: { answeredAt: new Date().toISOString() },
+              by: 'shelves.test',
+            })
+            yield* fact({
+              projectId: made.projectId,
+              aggregateType: 'attention_request',
+              aggregateId: call?.id ?? '',
+              revision,
+              type: 'attention_request.answered',
+              actorId: instance.personId,
+              commandId,
+            })
+          }
+          return made
+        }).pipe(Effect.provide(runtime(file)))
+        yield* Effect.gen(function* () {
+          yield* until(told(threadId), (rows) => rows.length === 1)
+          yield* until(attempt(taskId), (rows) => rows[0]?.state !== 'waiting_attention')
+          assert.deepStrictEqual(
+            (yield* calls(taskId)).map((call) => call.state),
+            ['answered'],
+          )
+        }).pipe(Effect.provide(runtime(file)))
+      })
+    })
+})

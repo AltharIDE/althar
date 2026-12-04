@@ -59,6 +59,11 @@ export type LiveEvent =
    */
   | { readonly _tag: 'PersonSaid'; readonly threadId: string; readonly inputId: string }
   /**
+   * An aside made a task on the person's word while its lead waited only for that: by the call it had open for it, or null
+   * between steps. `commandId` is the press's own. Its lead carries on (workflow/tasks/shelves.ts).
+   */
+  | { readonly _tag: 'AsideMade'; readonly threadId: string; readonly commandId: string; readonly attentionId: string | null }
+  /**
    * A turn began; `byPerson` when it carries something shown in the thread, not only what Althar wrote, which the stall
    * watch starts its budget again for; `personsWord` when it carries words the person sent from a window or a paired
    * device, their word, which answers what waits on them. A socket's message is shown, and is none of their word.

@@ -103,7 +103,7 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
           },
     [board, moves],
   )
-  const act = (move: Move, tasks: ReadonlyArray<Pick<BoardTask, 'taskId' | 'title'>>) => {
+  const act = (move: Move, tasks: ReadonlyArray<Pick<BoardTask, 'taskId' | 'title'>>, refused?: () => void) => {
     if (tasks.length === 0) return
     setFailed(null)
     setMoves((now) => new Map([...now, ...tasks.map((task) => [task.taskId, move] as const)]))
@@ -127,6 +127,7 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
         (error: unknown) => {
           drop(task.taskId)
           setFailed((move === 'clear' ? asidesText.clearFailed : asidesText.taskFailed)(title, messageOf(error)))
+          refused?.()
         },
       )
     }
@@ -136,7 +137,8 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
     /** The asides being moved, by id. */
     moving: moves as ReadonlyMap<string, unknown>,
     clear: (tasks: ReadonlyArray<BoardTask>) => act('clear', tasks),
-    makeTask: (task: Pick<BoardTask, 'taskId' | 'title'>) => act('task', [task]),
+    /** Makes one a task; `refused`, where the runtime doesn't, takes back what else the press showed. */
+    makeTask: (task: Pick<BoardTask, 'taskId' | 'title'>, refused?: () => void) => act('task', [task], refused),
     failed,
     /** Says why an aside's own start didn't go through, as a move's failure is said. */
     startFailed: (error: unknown) => setFailed(asidesText.startFailed(messageOf(error))),
@@ -262,6 +264,7 @@ export function useAsides({
   tasks,
   moves,
   onTask,
+  onTaskRefused,
 }: {
   client: Client
   cache: QueryClient
@@ -274,6 +277,8 @@ export function useAsides({
   moves: AsideMoveState
   /** Takes the person to a task, by its thread. */
   onTask: (threadId: string) => void
+  /** One taken to a task that wasn't made after all: back here, where they are still on it, to the aside and why. */
+  onTaskRefused: (threadId: string) => void
 }) {
   const [opened, setOpened] = useState<AsideOpen>(COORDINATOR)
   // The one whose first words just went from here: first among the pills until the board has its first exchange.
@@ -431,8 +436,13 @@ export function useAsides({
     const one = asideBy(taskId) ?? (here === undefined ? undefined : { ...here, title: '' })
     if (one === undefined) return
     if (here !== undefined) setOpened(COORDINATOR)
-    moves.makeTask(one)
-    onTask(one.threadId)
+    const { threadId } = one
+    moves.makeTask(one, () => {
+      // The aside again, as it was, unless they opened another since.
+      setOpened((current) => (current.kind === 'coordinator' ? { kind: 'aside', taskId, threadId } : current))
+      onTaskRefused(threadId)
+    })
+    onTask(threadId)
   }
 
   return {

@@ -45,8 +45,11 @@ export type PersonSaid = Extract<LiveEvent, { readonly _tag: 'PersonSaid' }>
  */
 export type TurnStart = Extract<LiveEvent, { readonly _tag: 'TurnStarted' }>
 
-/** What something follows from: a turn's end, a session's, a call's, the person's words, or the turn that carries them. */
-export type End = TurnEnd | SessionEnd | CallClosed | PersonSaid | TurnStart
+/** An aside its lead waited only to have made a task, made one, as Live says it. */
+export type AsideMade = Extract<LiveEvent, { readonly _tag: 'AsideMade' }>
+
+/** What something follows from: a turn's end, a session's, a call's, the person's words, the turn that carries them, or an aside made a task. */
+export type End = TurnEnd | SessionEnd | CallClosed | PersonSaid | TurnStart | AsideMade
 
 /** How a reaction is given an end. */
 export interface Given {
@@ -68,7 +71,8 @@ const SESSION_ENDED = 'session_ended'
 const CALL_CLOSED = 'call_closed'
 const PERSON_SAID = 'person_said'
 const TURN_STARTED = 'turn_started'
-const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED, PERSON_SAID, TURN_STARTED]
+const ASIDE_MADE = 'aside_made'
+const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED, PERSON_SAID, TURN_STARTED, ASIDE_MADE]
 
 /** The kind of work item an end owes, by its tag: what reads the store for an end still owed names it so. */
 export const kindOf = (tag: End['_tag']) =>
@@ -78,6 +82,7 @@ export const kindOf = (tag: End['_tag']) =>
     AttentionClosed: CALL_CLOSED,
     PersonSaid: PERSON_SAID,
     TurnStarted: TURN_STARTED,
+    AsideMade: ASIDE_MADE,
   })[tag]
 
 /**
@@ -116,11 +121,13 @@ const StartKept = Schema.Struct({
   byPerson: Schema.optionalKey(Schema.Boolean),
   personsWord: Schema.optionalKey(Schema.Boolean),
 })
+const AsideKept = Schema.Struct({ threadId: Schema.String, commandId: Schema.String, attentionId: Schema.NullOr(Schema.String) })
 const decodeTurn = Schema.decodeUnknownEffect(Schema.fromJsonString(TurnKept))
 const decodeSession = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionKept))
 const decodeCall = Schema.decodeUnknownEffect(Schema.fromJsonString(CallKept))
 const decodePerson = Schema.decodeUnknownEffect(Schema.fromJsonString(PersonKept))
 const decodeStart = Schema.decodeUnknownEffect(Schema.fromJsonString(StartKept))
+const decodeAside = Schema.decodeUnknownEffect(Schema.fromJsonString(AsideKept))
 
 /** The work item an end owes: its kind, and what it is of. */
 const itemOf = (end: End) => {
@@ -135,6 +142,8 @@ const itemOf = (end: End) => {
       return { kind: PERSON_SAID, subjectType: 'user_input', subjectId: end.inputId }
     case 'TurnStarted':
       return { kind: TURN_STARTED, subjectType: 'turn_delivery', subjectId: end.turnId }
+    case 'AsideMade':
+      return { kind: ASIDE_MADE, subjectType: 'thread', subjectId: end.threadId }
   }
 }
 
@@ -149,6 +158,8 @@ const keptOf = (kind: string, payload: string): Effect.Effect<End, Schema.Schema
       return Effect.map(decodePerson(payload), (kept): End => ({ _tag: 'PersonSaid', ...kept }))
     case TURN_STARTED:
       return Effect.map(decodeStart(payload), (kept): End => ({ _tag: 'TurnStarted', ...kept }))
+    case ASIDE_MADE:
+      return Effect.map(decodeAside(payload), (kept): End => ({ _tag: 'AsideMade', ...kept }))
     default:
       return Effect.map(decodeCall(payload), (kept): End => ({ _tag: 'AttentionClosed', ...kept }))
   }
@@ -527,6 +538,8 @@ const saidOf = (end: End) => {
       return 'the person’s words'
     case 'TurnStarted':
       return 'a turn’s start'
+    case 'AsideMade':
+      return 'an aside made a task'
   }
 }
 

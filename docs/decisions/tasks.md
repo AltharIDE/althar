@@ -207,7 +207,7 @@ leaves its conversation as it was.
   leaves by itself flies to its card on the board. The coordinator's
   conversation keeps a line of either ("An aside became a task: …"). A lead
   that waited only to be made a task (`wait_for_person` with
-  `make_it_a_task`) carries on by itself; one that asked something else
+  `make_it_a_task`) carries on by itself, owed with the move (`Shelves`); one that asked something else
   still waits for the answer. Nothing moves back by itself; the person can from its menu.
 - **Cleared,** by its pill's × (Delete on the pill too), it settles as Done,
   leaves the pills, and ⌘K finds it, whatever it stands at: its lead at
@@ -218,7 +218,8 @@ leaves its conversation as it was.
   move over the board's reads until they say so, and one the runtime
   refuses, or answers but leaves on Scratch (a read of the board after its
   answer says so), comes back with a line over the composer saying why
-  ([foundations](foundations.md#the-ui-is-instant)). Clear waited
+  ([foundations](foundations.md#the-ui-is-instant)). Refused, a press that
+  took them to the task brings them back to the aside. Clear waited
   on the runtime and then on the board's next read, so the pill went late
   and came back for a moment (12 Nov 2026).
 - A call of its that waits on the person still shows in Needs you, and is
@@ -245,9 +246,10 @@ it is on Scratch, whatever its agent runs; `install_dependencies` and
 `run_project` tell its agent so, and that work needing a build, tests or the
 project running becomes a task, which the person makes with Make it a task.
 One the coordinator started with `start_task` is work, not a chat of the
-person's: either tool makes it a task there and then, and its lead carries
-on (`mayBuild`). A start_task aside used to be refused as the person's are,
-and could only ask them to press the button (4 Dec 2026).
+person's: installing in its own copy, or running it, makes it a task there
+and then, and its lead carries on (`becomeTask`). Any other put on Scratch
+stays there. A start_task aside used to be refused as the person's are, and
+could only ask them to press the button (4 Dec 2026).
 The person's own Run of its copy says the same. Made a task, by the person
 or its agent's work, its copy is set up as any task's, behind the press and
 before its next turn. Until 12 Nov 2026 the first command its agent ran

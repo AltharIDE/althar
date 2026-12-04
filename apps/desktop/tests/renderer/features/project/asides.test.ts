@@ -81,12 +81,25 @@ const boardOf = (tasks: ReadonlyArray<BoardTask>, cursor = 1) => ({ cursor, task
 const LEAD: PlanStep = { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'high', skipped: false }
 
 /** The pane's asides as the project's screen has them: the person's moves over the board, and the asides drawn from that. */
-const useScreen = (client: Client, props: { board: BoardSnapshot; lead: PlanStep; onTask?: (threadId: string) => void }) => {
+const useScreen = (
+  client: Client,
+  props: { board: BoardSnapshot; lead: PlanStep; onTask?: (threadId: string) => void; onTaskRefused?: (threadId: string) => void },
+) => {
   const [cache] = useState(makeQueryClient)
   const moves = useAsideMoves(client, props.board, 'p1')
   const tasks = moves.over?.tasks ?? []
   const scratch = tasks.filter((task) => task.scratch === true && task.phase !== 'settled')
-  const asides = useAsides({ client, cache, projectId: 'p1', lead: props.lead, scratch, tasks, moves, onTask: props.onTask ?? (() => {}) })
+  const asides = useAsides({
+    client,
+    cache,
+    projectId: 'p1',
+    lead: props.lead,
+    scratch,
+    tasks,
+    moves,
+    onTask: props.onTask ?? (() => {}),
+    onTaskRefused: props.onTaskRefused ?? (() => {}),
+  })
   return {
     moves,
     asides,
@@ -236,6 +249,7 @@ describe('moves on asides', () => {
           tasks,
           moves,
           onTask,
+          onTaskRefused: vi.fn(),
         })
       })
       act(() => result.current.pick('a1'))
@@ -260,6 +274,22 @@ describe('moves on asides', () => {
     act(() => result.current.asides.makeTask('a1'))
     expect(client.shelveTask).toHaveBeenCalledWith({ taskId: 'a1', shelf: null })
     expect(onTask).toHaveBeenCalledWith('th-a1')
+  })
+
+  it('refused, goes back from the task to the aside, with why, unless another is open since', async () => {
+    const { client } = fakeClient({
+      shelveTask: vi.fn(async () => {
+        throw new ApiError({ reason: 'conflict', message: 'Still starting' })
+      }),
+    })
+    const onTaskRefused = vi.fn()
+    const { result } = renderHook(() => useScreen(client, { board: boardOf([said]), lead: LEAD, onTaskRefused }))
+    act(() => result.current.asides.pick('a1'))
+    act(() => result.current.asides.makeTask('a1'))
+    expect(result.current.asides.open.kind).toBe('coordinator')
+    await waitFor(() => expect(onTaskRefused).toHaveBeenCalledWith('th-a1'))
+    expect(result.current.asides.open).toEqual({ kind: 'aside', taskId: 'a1', threadId: 'th-a1' })
+    expect(result.current.moves.failed).toBe('Couldn’t make “Hi” a task. Still starting')
   })
 
   it('never brings back a blank pill for the one just sent, once it is cleared or made a task', async () => {

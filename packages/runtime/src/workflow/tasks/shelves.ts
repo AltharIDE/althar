@@ -1,0 +1,118 @@
+import type { CommandEnvelope, ProjectId } from '@althar/domain'
+import type { Ledger } from '@althar/persistence-sqlite'
+import { Context, Effect, Layer, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
+import { SqlClient } from 'effect/sql'
+
+import { Sessions } from '../../sessions/sessions'
+import { Instance } from '../../store/instance/instance'
+import { Live } from '../../store/instance/live'
+import { envelope } from '../../store/records/envelope'
+import { type AsideMade, FollowUps, type Owed } from '../../store/records/followUps'
+import { shelve } from '../../workspace/tasks/scratch'
+import type { StuckInfo } from '../runs/runRecords'
+import { Runs } from '../runs/runs'
+
+/*
+ * A task put on Scratch, or on the board, on the person's word. An aside whose lead waited only to be made a task
+ * (`wait_for_person` with `make_it_a_task`; docs/decisions/tasks.md, "Asides") carries on by itself: what it waits for is read,
+ * the task moved and its going on owed in one transaction, so neither a press as it asks nor a restart loses it. One that asks
+ * the person something else still waits for their answer.
+ */
+
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
+
+const MADE =
+  'The person made this a task, which is all you waited for. Carry on with what needed it: your worktree is set up, and you may install, build and run.'
+
+/**
+ * What an aside's lead has waiting only to be made a task: its open call, where that is what it asks; else, between steps, that
+ * it said so, with no turn, words of the person's or move on or off Scratch since.
+ */
+const waitOf = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [task] = yield* sql<{ threadId: string; projectId: ProjectId }>`
+      SELECT t.id AS thread_id, k.project_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+      WHERE k.id = ${taskId} AND k.shelf = 'scratch' AND k.state = 'open'`
+    if (task === undefined) return
+    const [call] = yield* sql<{ id: string; payload: string }>`
+      SELECT id, payload FROM attention_requests WHERE task_id = ${taskId} AND kind = 'stuck' AND state = 'open'`
+    if (call !== undefined) return (JSON.parse(call.payload) as StuckInfo).toBeTask === true ? { ...task, attentionId: call.id } : undefined
+    const [said] = yield* sql<{ sequence: number }>`
+      SELECT e.sequence FROM record_events e
+      WHERE e.aggregate_type = 'task' AND e.aggregate_id = ${taskId} AND e.type = 'task.waits_to_be_task'
+        AND NOT EXISTS (SELECT 1 FROM record_events s WHERE s.aggregate_type = 'task' AND s.aggregate_id = ${taskId}
+          AND s.type = 'task.shelved' AND s.sequence > e.sequence)
+        AND NOT EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = ${task.threadId} AND d.requested_at > e.occurred_at)
+        AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.thread_id = ${task.threadId} AND u.sender_kind <> 'internal'
+          AND u.accepted_at > e.occurred_at)
+      ORDER BY e.sequence DESC LIMIT 1`
+    return said === undefined ? undefined : { ...task, attentionId: null }
+  })
+
+export class Shelves extends Context.Service<
+  Shelves,
+  {
+    /** Puts a task on Scratch, or on the board with null, as the person or an agent on their word says. */
+    shelve(input: {
+      readonly taskId: string
+      readonly shelf: 'scratch' | null
+      readonly envelope: CommandEnvelope
+    }): Effect.Effect<void, unknown>
+  }
+>()('@althar/runtime/Shelves') {
+  static readonly layer: Layer.Layer<Shelves, never, Store | Sessions | Runs | FollowUps | Live> = Layer.effect(
+    Shelves,
+    Effect.gen(function* () {
+      const context = yield* Effect.context<Store>()
+      const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
+      const instance = yield* Instance
+      const sessions = yield* Sessions
+      const runs = yield* Runs
+      const followUps = yield* FollowUps
+      const live = yield* Live
+
+      /** Its lead told to carry on, by the press's own command: told once, however often this is given. */
+      const carryOn = ({ threadId, commandId, attentionId }: AsideMade, afterRestart: boolean) =>
+        Effect.gen(function* () {
+          const said = yield* envelope('thread.send', { threadId, made: true }, commandId, instance.personId)
+          if (attentionId !== null)
+            return yield* runs
+              .answerStuck({ envelope: said, attentionId, answer: { kind: 'tell', note: MADE, quiet: true }, afterRestart })
+              // Answered meanwhile, by the person's own words or before a restart: it goes on with that.
+              .pipe(
+                Effect.catchIf(
+                  (error) => (error as { _tag?: string })._tag === 'AttentionClosed',
+                  () => Effect.void,
+                ),
+              )
+          if (Option.isNone(yield* sessions.running(threadId))) return yield* runs.answered({ envelope: said, threadId, body: MADE })
+          yield* sessions.send({ envelope: said, threadId, body: MADE, quiet: true })
+        })
+      yield* followUps.after('Shelves.carryOn', ['AsideMade'], (made, { afterRestart }) => provide(carryOn(made, afterRestart)))
+
+      return Shelves.of({
+        shelve: ({ taskId, shelf, envelope: said }) =>
+          provide(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient
+              let owed: Owed | undefined
+              yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    const wait = shelf === null ? yield* waitOf(taskId) : undefined
+                    yield* shelve(taskId, shelf, said.actorId)
+                    if (wait === undefined) return
+                    const { projectId, threadId, attentionId } = wait
+                    owed = yield* followUps.owe(projectId, { _tag: 'AsideMade', threadId, commandId: said.commandId, attentionId })
+                  }),
+                )
+                .pipe(Effect.onError(() => (owed === undefined ? Effect.void : followUps.drop(owed))))
+              if (owed !== undefined) yield* Effect.uninterruptible(Effect.andThen(followUps.release(owed), live.publish(owed.end)))
+            }),
+          ),
+      })
+    }),
+  )
+}
