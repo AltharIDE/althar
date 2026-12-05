@@ -162,7 +162,8 @@ test('a home’s MCP servers name this computer’s it hasn’t, and add them th
     const main = remote.getByRole('main')
     await expect(main.getByRole('button', { name: /^linear/ })).toBeVisible()
     const line = main.getByRole('note')
-    await expect(line).toHaveAccessibleName('An MCP server on this Mac isn’t on runner-1')
+    // This computer as its system says it: this Mac, or this computer where the run is on Linux.
+    await expect(line).toHaveAccessibleName(/^An MCP server on this (Mac|computer) isn’t on runner-1$/)
     await expect(line.getByRole('listitem')).toHaveText(['github'])
     // The variable it reads where it runs is named, for the home to have too; what its settings write out never shows.
     await expect(line).toContainText('github reads GITHUB_TOKEN: set it on runner-1 too.')
