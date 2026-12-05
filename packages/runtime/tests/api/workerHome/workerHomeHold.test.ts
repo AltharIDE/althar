@@ -63,6 +63,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
   const pool: AgentWorkerPool = {
     connect: () => assert.fail('No transport fixture needed'),
     connectPreview: () => assert.fail('No transport fixture needed'),
+    wantAgents: () => {},
     connected: () => [],
     openTools: () => undefined,
     history: () => undefined,

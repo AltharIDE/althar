@@ -1,4 +1,5 @@
 import type { PlaceTo, TaskPlaced } from '../../workspace/workers/taskPlaces'
+import { workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { readGoal } from '../../sessions/threadGoals'
 import { createHash } from 'node:crypto'
 import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRoute } from '@althar/contracts'
@@ -20,7 +21,7 @@ import { isAgentOff } from '../../agents/models/preferences'
 import { NotConnected } from '../../connections/connections'
 import { Connectivity } from '../../connections/connectivity'
 import { envelope } from '../../store/records/envelope'
-import { NoChangeToOpen, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
+import { NoChangeToOpen, NotFound, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
 import { evidenceForReview } from '../../store/artifacts/evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from '../../store/instance/failures'
@@ -31,7 +32,7 @@ import { Instance } from '../../store/instance/instance'
 import { Issues } from '../../connections/issues/issues'
 import { RESTATE_START, type RoundItem, restateWords, toRestate } from '../../store/threads/lastMessage'
 import { LeftBehind } from '../tasks/leftBehind'
-import { Limits, noReportWords } from '../../agents/accounts/limits'
+import { Limits, type ModelChoice, noReportWords } from '../../agents/accounts/limits'
 import type { LiveEvent } from '../../store/instance/live'
 import { type MoveConsent, type Moved, dropMove } from '../../workspace/worktrees/local'
 import { lastDone } from '../../store/threads/lastDone'
@@ -382,6 +383,7 @@ export class Runs extends Context.Service<
       const connectivity = yield* Connectivity
       const agentsHere = yield* Agents
       const scope = yield* Effect.scope
+      const workers = (yield* RuntimeConfig).workers
       const blankPause = (yield* RuntimeConfig).idle?.blank ?? BLANK_PAUSE
       const publishAgain = (yield* RuntimeConfig).publishAgain ?? Duration.seconds(30)
       const externalEvery = Duration.toMillis((yield* RuntimeConfig).externalWaitEvery ?? Duration.seconds(30))
@@ -1699,8 +1701,10 @@ export class Runs extends Context.Service<
           const other = yield* otherStepOf(on.run, on.step === 'review' ? 'review' : 'implement')
           // One standing in on another model than the step's own: the step's own model comes first, its own lead included.
           const own = planned?.model != null && failed.model !== null && !(yield* limits.sameModel)(planned, failed)
+          const worker = on.step === 'review' ? undefined : yield* workerChoiceFor(workers, on.run.projectId, on.taskId)
           return yield* limits.free({
             besides: [failed.agentId],
+            ...(worker === undefined ? {} : { accepts: worker.accepts }),
             projectId: on.run.projectId,
             from: own ? planned : failed,
             ...(planned === undefined ? {} : { planned }),
@@ -2494,11 +2498,34 @@ export class Runs extends Context.Service<
           const begun = yield* Effect.exit(
             Effect.gen(function* () {
               // Nearly out, the lead goes on elsewhere, or the fixes wait or ask, as the project says.
-              const steered = yield* steerSettle(run, round, attemptId)
-              if (steered === 'held') return
-              const sessionId = yield* steered === undefined
-                ? leadOn(run)
-                : leadOn(run, steered.agentId, steered.model, steered.said, steered.effort, steered.accountId)
+              const tried: ModelChoice[] = []
+              let sessionId: string
+              for (;;) {
+                const steered = yield* steerSettle(run, round, attemptId, tried)
+                if (steered === 'held') return
+                const start =
+                  steered === undefined
+                    ? leadOn(run)
+                    : leadOn(run, steered.agentId, steered.model, steered.said, steered.effort, steered.accountId)
+                const started = yield* Effect.exit(start)
+                if (started._tag === 'Success') {
+                  sessionId = started.value
+                  break
+                }
+                const error = Cause.findErrorOption(started.cause)
+                if (
+                  steered !== undefined &&
+                  'usageFallback' in steered &&
+                  Option.isSome(error) &&
+                  error.value instanceof SessionFailed &&
+                  (yield* workerChoiceFor(workers, run.projectId, run.taskId)) !== undefined &&
+                  (yield* going(run))
+                ) {
+                  tried.push({ agentId: steered.agentId, model: steered.model })
+                  continue
+                }
+                return yield* Effect.failCause(started.cause)
+              }
               yield* sessions.send({
                 envelope: yield* envelope('thread.send', { threadId: run.threadId, round, settle: true }),
                 threadId: run.threadId,
@@ -2508,7 +2535,16 @@ export class Runs extends Context.Service<
               yield* begin(run, attemptId, sessionId, run.threadId)
             }),
           )
-          if (begun._tag === 'Failure')
+          if (begun._tag === 'Failure') {
+            const error = Cause.findErrorOption(begun.cause)
+            if (
+              implement !== undefined &&
+              Option.isSome(error) &&
+              error.value instanceof SessionFailed &&
+              (yield* going(run)) &&
+              (yield* heldLow(run, 'settle', attemptId, round, implement, true))
+            )
+              return
             yield* Effect.andThen(
               letRefusalThrough(begun.cause),
               stuck(
@@ -2524,6 +2560,7 @@ export class Runs extends Context.Service<
                 },
               ),
             )
+          }
           yield* touchCard(run.taskId)
         })
 
@@ -2634,7 +2671,7 @@ export class Runs extends Context.Service<
           const instead = agentId === undefined && implement !== undefined ? yield* insteadOf(run, implement) : undefined
           // The plan's model and effort are for the plan's lead; another starts on the model chosen for it, or its own.
           const planned = agentId === undefined && instead === undefined
-          const chosen = instead?.model ?? (planned ? (implement?.model ?? null) : (model ?? null))
+          const chosen = instead !== undefined ? instead.model : planned ? (implement?.model ?? null) : (model ?? null)
           const thinks = planned ? (implement?.effort ?? null) : (effort ?? null)
           const chosenAccount = accountId ?? instead?.accountId
           // Nearly out, the lead's next step moves to a lighter model of its agent, and the thread says why (README 7).
@@ -2719,6 +2756,7 @@ export class Runs extends Context.Service<
         steerSettle,
         unavailable,
       } = makeRunCapacity({
+        workers,
         agentsHere,
         logOf,
         autoModels,
@@ -2887,8 +2925,36 @@ export class Runs extends Context.Service<
           // The plan's lead nearly out, where the project waits or asks: held or asked before it starts.
           const { implement: lead } = yield* stepsOf(current)
           if (lead !== undefined && (yield* heldLow(current, 'implement', attemptId, 0, lead))) return true
-          const begun = yield* Effect.exit(leadOn(current))
+          const begun = yield* Effect.exit(
+            Effect.gen(function* () {
+              if (lead === undefined || (yield* workerChoiceFor(workers, current.projectId, current.taskId)) === undefined)
+                return yield* leadOn(current)
+              const tried: ModelChoice[] = []
+              for (;;) {
+                const next = yield* insteadOf(current, lead, 'implement', true, tried)
+                if (next === undefined) {
+                  if (tried.length > 0 && (yield* heldLow(current, 'implement', attemptId, 0, lead, true))) return null
+                  return yield* leadOn(current)
+                }
+                const started = yield* Effect.exit(leadOn(current, next.agentId, next.model, next.said, null, next.accountId))
+                if (started._tag === 'Success') return started.value
+                const error = Cause.findErrorOption(started.cause)
+                if (Option.isNone(error) || !(error.value instanceof SessionFailed) || !(yield* going(current)))
+                  return yield* Effect.failCause(started.cause)
+                tried.push(next)
+              }
+            }),
+          )
           if (begun._tag === 'Failure') {
+            const error = Cause.findErrorOption(begun.cause)
+            if (
+              lead !== undefined &&
+              Option.isSome(error) &&
+              error.value instanceof SessionFailed &&
+              (yield* going(current)) &&
+              (yield* heldLow(current, 'implement', attemptId, 0, lead, true))
+            )
+              return true
             yield* letRefusalThrough(begun.cause)
             const { implement } = yield* stepsOf(current)
             yield* stuck(
@@ -2905,6 +2971,7 @@ export class Runs extends Context.Service<
             )
             return true
           }
+          if (begun.value === null) return true
           yield* begin(current, attemptId, begun.value, current.threadId)
           // Its first step has started: the issue it came from moves to In Progress, as the person would move it.
           yield* issues.started(current.taskId)
@@ -2958,6 +3025,7 @@ export class Runs extends Context.Service<
         soonAgain,
         startAgain,
       } = yield* makeRunRecovery({
+        workers,
         admit,
         asking,
         atWork,
@@ -3101,6 +3169,22 @@ export class Runs extends Context.Service<
               const current = yield* currentRun(row.taskId)
               if (current === undefined) return undefined
               if (row.nodeKey !== 'review' && runsOnOf(current.parameters) !== listedOn) return undefined
+              const { place } = waited
+              if (place.how === 'reset' && place.connection === undefined && row.nodeKey !== 'review' && listedOn !== undefined) {
+                const restored = place.usageHold ?? {
+                  heldFor: place.agentId,
+                  until: yield* timestamp,
+                  account: place.accountId,
+                  model: place.model,
+                }
+                // Preserve a due usage hold through admission so a restart can still retry it before any session opens.
+                yield* moveAttempt(row.attemptId, {
+                  to: 'held',
+                  set: { holdReason: 'usage_limit', output: JSON.stringify(restored) },
+                  by: 'Runs.startPlaced',
+                })
+                return current
+              }
               const revision = yield* moveAttempt(row.attemptId, {
                 to: 'admitted',
                 set: { holdReason: null, output: null },
@@ -3140,6 +3224,10 @@ export class Runs extends Context.Service<
               return yield* touchCard(current.taskId)
             }
             case 'reset':
+              if (place.connection === undefined && row.nodeKey !== 'review' && listedOn !== undefined) {
+                yield* Queue.offer(holdsChanged, undefined)
+                return
+              }
               return yield* resumeHeld(
                 { ...row, agentId: place.agentId, accountId: place.accountId, model: place.model },
                 true,

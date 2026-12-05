@@ -118,6 +118,7 @@ async fn keep(
 /// What a worker process's streams share.
 #[derive(Default)]
 pub struct AgentSlots {
+    pub(crate) provisioning: crate::agent::Provisioning,
     /// How many streams wait for work: one, but between one taking work and the next opening.
     waiting: Cell<usize>,
     took: Notify,

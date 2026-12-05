@@ -1,16 +1,19 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { Readable, Writable } from 'node:stream'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Ids, newId, type ProjectId } from '@althar/domain'
-import { holds, type FakeAgentOptions } from '@althar/provider-adapters/testing'
+import { AgentStartFailed } from '@althar/provider-adapters'
+import { fakeAgentMain, holds, type FakeAgentOptions } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Automations } from '../../src/workflow/tasks/automations'
-import { Agents } from '../../src/store/instance/config'
+import { Agents, type RuntimeOptions } from '../../src/store/instance/config'
 import { Accounts } from '../../src/agents/accounts/accounts'
 import { Instance } from '../../src/store/instance/instance'
 import { Limits, type ModelChoice } from '../../src/agents/accounts/limits'
@@ -60,6 +63,7 @@ const withAgents = (
   providerPlans = false,
   /** OpenCode Go refused its sign-in, and the agents named are signed out. */
   trouble: { readonly goRefused?: boolean; readonly signedOut?: ReadonlyArray<string> } = {},
+  workers?: RuntimeOptions['workers'],
 ) => {
   const options = {
     'claude-code': { models: [claude], ...each['claude-code'] },
@@ -113,6 +117,7 @@ const withAgents = (
             },
           },
           perUse,
+          ...(workers === undefined ? {} : { workers }),
           each: options,
           ...(trouble.signedOut === undefined ? {} : { signedOut: trouble.signedOut }),
           ...(providerPlans ? { agents } : {}),
@@ -126,6 +131,7 @@ const startTask = (
   title = 'Continue the work [lead:finish]',
   reviewer?: string,
   lead: { readonly agentId: string; readonly model: string } = { agentId: 'claude-code', model: claude.id },
+  workerId?: string,
 ) =>
   Effect.gen(function* () {
     const models = yield* Models
@@ -155,7 +161,7 @@ const startTask = (
       startsIn: Duration.minutes(5),
       end: null,
     })
-    return { ...task, projectId: project.projectId, start: plans.start(id, instance.personId) }
+    return { ...task, projectId: project.projectId, start: plans.start(id, instance.personId, workerId) }
   })
 
 const cards = (projectId: string) =>
@@ -206,6 +212,139 @@ const automationRuns = (automationId: string) =>
   )
 
 describe('automatic usage takeover by model', () => {
+  for (const scenario of ['unchecked', 'stale', 'wait'] as const) {
+    it.effect(
+      {
+        unchecked: 'skips the same model on an unready agent and starts the next worker model',
+        stale: 'tries the next worker model when a higher-ranked candidate fails to start',
+        wait: 'keeps the worker reset recoverable after admission and resumes the planned model',
+      }[scenario],
+      () => {
+        const workerId = 'wrk_' + '3'.repeat(32)
+        const large = { id: 'large', name: 'Large' }
+        const planned = scenario === 'wait' ? large : claude
+        const reset = later()
+        const opened: string[] = []
+        let refuseReset = true
+        const workers: NonNullable<RuntimeOptions['workers']> = {
+          list: () => [
+            {
+              workerId,
+              name: 'build-box',
+              providers: ['claude-code', 'opencode', 'codex'],
+              busy: false,
+              readiness: {
+                sandbox: { starts: true },
+                tools: [{ name: 'git', version: '2.43' }],
+                agents: [
+                  { providerId: 'claude-code', starts: true },
+                  { providerId: 'codex', starts: scenario !== 'wait' },
+                  ...(scenario === 'stale' ? [{ providerId: 'opencode', starts: true }] : []),
+                ],
+                models: [
+                  { providerId: 'codex', models: [large] },
+                  { providerId: 'claude-code', models: [planned] },
+                  { providerId: 'opencode', models: [sameMaker] },
+                ],
+              },
+            },
+          ],
+          open: (request) =>
+            Effect.gen(function* () {
+              opened.push(request.providerId)
+              if (request.providerId === 'opencode' || (scenario === 'wait' && refuseReset))
+                return yield* new AgentStartFailed({ command: request.providerId, reason: 'The agent stopped before opening.' })
+              const path = repository()
+              const child = spawn('bun', [fakeAgentMain], { cwd: path, stdio: ['pipe', 'pipe', 'ignore'] })
+              const exited = once(child, 'exit')
+              const stop = Effect.promise(async () => {
+                if (child.exitCode === null && child.signalCode === null) child.kill()
+                await exited
+              })
+              yield* Effect.addFinalizer(() => stop)
+              return {
+                path,
+                toolPort: request.toolPort,
+                transport: {
+                  _tag: 'Remote',
+                  stdin: Writable.toWeb(child.stdin),
+                  stdout: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+                  exited: Effect.promise(() =>
+                    exited.then(([code, signal]) => ({ code: code as number | null, signal: signal as string | null })),
+                  ),
+                  stop,
+                },
+                checkpoint: Effect.void,
+              }
+            }),
+        }
+        return Effect.gen(function* () {
+          const task = yield* startTask(undefined, undefined, { agentId: 'claude-code', model: planned.id }, workerId)
+          const sql = yield* SqlClient.SqlClient
+          const [account] = yield* (yield* Accounts).of('claude-code')
+          yield* sql`INSERT INTO plan_usage_readings ${sql.insert({
+            accountId: account!.id,
+            agentId: 'claude-code',
+            source: 'agent',
+            windows: JSON.stringify([{ kind: 'weekly', model: planned.id, usedPercent: 98, resetsAt: new Date(reset).toISOString() }]),
+            observedAt: new Date().toISOString(),
+          })}`
+          yield* task.start
+          if (scenario !== 'wait') {
+            const live = yield* Sessions
+            yield* until(live.running(task.threadId), (one) => Option.isSome(one) && one.value.agentId === 'codex')
+            assert.deepStrictEqual([...new Set(opened)], scenario === 'stale' ? ['opencode', 'codex'] : ['codex'])
+            const sessions = yield* agentsOn(task.threadId)
+            assert.deepStrictEqual(
+              sessions.map((one) => one.agentId),
+              scenario === 'stale' ? ['opencode', 'codex'] : ['codex'],
+            )
+            assert.deepStrictEqual(sessions.at(-1), { agentId: 'codex', model: large.id })
+          } else {
+            yield* until(items(task.threadId), (rows) =>
+              rows.some(
+                (row) =>
+                  row.kind === 'notice' &&
+                  typeof row.content.title === 'string' &&
+                  row.content.title.includes('No other model is ready on this worker'),
+              ),
+            )
+            assert.isEmpty(opened)
+            assert.isEmpty(yield* agentsOn(task.threadId))
+            const held = sql<{ state: string; holdReason: string | null; model: string | null }>`
+              SELECT state, hold_reason, json_extract(output, '$.model') AS model FROM node_attempts
+              WHERE hold_reason = 'usage_limit' OR provider_session_id IS NOT NULL`
+            assert.deepStrictEqual(yield* held, [{ state: 'held', holdReason: 'usage_limit', model: large.id }])
+            yield* atReset(reset)
+            yield* until(
+              Effect.sync(() => opened.length),
+              (count) => count > 0,
+            )
+            assert.deepStrictEqual(yield* held, [{ state: 'held', holdReason: 'usage_limit', model: large.id }])
+            // Wait for the failed session to be recorded before advancing the retry clock.
+            yield* until(sql<{ state: string }>`SELECT state FROM provider_sessions WHERE thread_id = ${task.threadId}`, (rows) =>
+              rows.some((row) => row.state === 'failed'),
+            )
+            refuseReset = false
+            yield* atReset(reset + 30_000)
+            const live = yield* Sessions
+            yield* until(live.running(task.threadId), Option.isSome)
+            const sessions = yield* agentsOn(task.threadId)
+            assert.deepStrictEqual(
+              sessions.map((one) => one.agentId),
+              ['claude-code', 'claude-code'],
+            )
+            assert.deepStrictEqual(sessions.at(-1), { agentId: 'claude-code', model: large.id })
+          }
+          yield* noCall
+        }).pipe(
+          Effect.provide(withAgents({ 'claude-code': { models: [planned] }, codex: { models: [sol, large] } }, [], false, {}, workers)),
+          onTestClock,
+        )
+      },
+    )
+  }
+
   it.live('continues a turn on the same model on another agent with room, with its brief, commits and unfinished work', () => {
     const back = Date.now() + 3_600_000
     return Effect.gen(function* () {
@@ -960,6 +1099,11 @@ describe('an agent the person turned off as a whole', () => {
       const [account] = yield* (yield* Accounts).of('opencode')
       assert.isFalse(yield* limits.canTakeOver([{ agentId: 'opencode', accountId: account!.id }]))
       assert.notStrictEqual((yield* limits.free({ besides: ['claude-code', 'codex'], projectId }))?.agentId, 'opencode')
+      // On a worker, its work goes only where the worker can start it, and nowhere where it can start none.
+      const asked = { agentId: 'opencode', model: goSol.id, projectId }
+      const there = yield* limits.route({ ...asked, accepts: (choice) => choice.agentId === 'claude-code' })
+      assert.strictEqual(there.kind === 'elsewhere' ? there.to.agentId : there.kind, 'claude-code')
+      assert.deepStrictEqual(yield* limits.route({ ...asked, accepts: () => false }), { kind: 'off', why: 'off' })
       // On again, it is one of them as before.
       yield* models.setAgentOff({ agentId: 'opencode', off: false })
       assert.deepStrictEqual(yield* limits.standing({ agentId: 'opencode', model: goSol.id, projectId }), { kind: 'ok' })

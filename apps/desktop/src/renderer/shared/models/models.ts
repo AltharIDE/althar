@@ -9,6 +9,7 @@ import {
   knownModelName,
   modelName as namedAmongAgents,
   standsFor,
+  workerAgentUnfit,
 } from '@althar/contracts'
 import { type RuntimeInfo } from '@althar/ui/composer'
 import { Brand, Lab, labBrand } from '@althar/ui/foundations'
@@ -568,7 +569,7 @@ export const onWorker = (
   worker: PickOn,
 ): { readonly known: ReadonlyArray<AgentModels>; readonly agents: ReadonlyArray<AgentStatus> } => {
   const there = new Map((worker.readiness?.models ?? []).map((entry) => [entry.providerId, entry.models]))
-  const offering = agents.filter((agent) => worker.providers.includes(agent.id) && (worker.signedIn?.includes(agent.id) ?? true))
+  const offering = agents.filter((agent) => workerAgentUnfit(worker, agent.id) === undefined)
   return {
     agents: offering,
     known: offering.map((agent): AgentModels => {

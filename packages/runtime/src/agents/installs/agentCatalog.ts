@@ -29,7 +29,8 @@ import { adapterNode } from '@althar/provider-adapters'
 
 import { Agents, RuntimeConfig, type AgentEntry } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
-import { Installs } from './installs'
+import { Background } from '../../kit/background/background'
+import { Installs, isInstalled } from './installs'
 import { change, timestamp } from '../../store/records/records'
 import { redact } from '../../store/artifacts/diagnostics'
 
@@ -62,6 +63,17 @@ export class AgentCatalog extends Context.Service<
       const agents = yield* Agents
       const installs = yield* Installs
       const config = yield* RuntimeConfig
+      const workers = config.workers
+      if (workers?.wantAgents !== undefined)
+        yield* (yield* Background).every(
+          'AgentCatalog.workerPrograms',
+          '10 seconds',
+          Effect.sync(() => {
+            if (workers.enrolled?.()?.some((worker) => worker.connected) !== true) return
+            workers.wantAgents?.(agents.list.flatMap(({ definition }) => (isInstalled(installs, definition) ? [definition.id] : [])))
+          }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read which agents the home has', cause))),
+          { first: 'now' },
+        )
       const instance = yield* Instance
       const scope = yield* Effect.scope
       const crypto = yield* SecureRandom.SecureRandom

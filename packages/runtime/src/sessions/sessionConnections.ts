@@ -756,7 +756,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             // a worker that hasn't said, or found otherwise, takes none, and says why, before anything opens there.
             // The worker that receives the run is checked again as it does (agentRuns.ts, `requireReady`), in case it was
             // replaced meanwhile.
-            const refusal = workerRefusal(placedOn, selectedWorker, definition.id)
+            const refusal = workerRefusal(placedOn, selectedWorker, definition.id, model ?? null)
             if (refusal !== undefined) return yield* refuse(refusal)
             const assets =
               !workerCanLoadSkills || skills === undefined || skills.given.length === 0

@@ -107,6 +107,7 @@ import { type OutputSoFar, addItem, keepAltharCall, moveToEnd, toolItem } from '
 import { ToolServer } from '../agents/tools/toolServer'
 import { canUndoTask, recoverTurnUndo, undoConversation, undoTarget } from './turns/undo'
 import { agentSaid, lostWords, startedAfreshWords, summarize, words } from '../store/words/words'
+import { makeThreadPlace } from './threadPlace'
 import { taskWorker } from '../store/plans/workerExecution'
 import { awayWords, holdOn, holdWords, WORKER_WAIT, type WorkerHold, type WorkerTaken } from '../store/plans/workerWait'
 
@@ -267,7 +268,7 @@ export class Sessions extends Context.Service<
       readonly agentId?: string
       readonly model?: string
       readonly effort?: string
-    }): Effect.Effect<'later' | 'same', NoSession | Failure>
+    }): Effect.Effect<'later' | 'same', NoSession | ModelUnchanged | Failure>
     /** Explicitly resumes retained input after a failed turn or a usage reset; an ordinary input-batch wake does not retry failures. */
     wake(threadId: string): Effect.Effect<void>
     kickGoal(threadId: string, revision: number, lead?: GoalLead): Effect.Effect<void>
@@ -1411,12 +1412,16 @@ export class Sessions extends Context.Service<
        * own agent unless the picker named another (the agent going out, picked back, takes the thread again after). Shown on
        * the session going out while it still holds the thread.
        */
-      const chooseHanded = (input: { readonly agentId?: string; readonly model?: string; readonly effort?: string }, holder: Handing) =>
+      const chooseHanded = (
+        input: { readonly threadId: string; readonly agentId?: string; readonly model?: string; readonly effort?: string },
+        holder: Handing,
+      ) =>
         Effect.gen(function* () {
           const agentId = input.agentId ?? holder.pick?.agentId ?? holder.agentId
           const before = holder.pick?.agentId === agentId ? holder.pick : undefined
           const model = input.model ?? before?.model
           const effort = input.effort ?? before?.effort
+          yield* checkLeadPick(input.threadId, agentId, model)
           const pick = { agentId, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) }
           holder.pick = pick
           const { from } = holder
@@ -2323,6 +2328,9 @@ export class Sessions extends Context.Service<
           const running = threads.get(input.threadId)
           if (running === undefined) return yield* new NoSession({ threadId: input.threadId })
           const { definition } = running.entry
+          const worker = yield* leadWorker(input.threadId)
+          const refusal = worker?.refuses({ agentId: definition.id, model: input.model })
+          if (refusal !== undefined) return yield* new ModelUnchanged({ agentId: definition.id, model: input.model, summary: refusal })
           const was = optionValue(yield* running.agent.options, definition.options.effort)
           yield* running.agent
             .setOption(definition.options.model, input.model)
@@ -2605,7 +2613,12 @@ export class Sessions extends Context.Service<
                 ? yield* handoverBrief(thread)
                 : yield* briefFor(thread, { kind: 'handover', lost: reason !== 'moved' })
             // Its agent turned off since, the fresh session starts where its work goes now, never on that agent again.
-            const away = yield* freshRoute(previous.entry.definition.id, model, thread.projectId)
+            const away = yield* freshRoute(
+              previous.entry.definition.id,
+              model,
+              thread.projectId,
+              (yield* leadWorker(thread.threadId))?.accepts,
+            )
             if (away !== undefined && 'refused' in away) return yield* cannotCarryOn(previous, away.refused)
             const fresh =
               away === undefined
@@ -2751,6 +2764,11 @@ export class Sessions extends Context.Service<
         ),
       )
 
+      const { placeOf, leadWorker, checkLeadPick } = makeThreadPlace({
+        workers: runtimeConfig.workers,
+        liveSession: (threadId) => threads.get(threadId)?.sessionId,
+      })
+
       /**
        * Where a session asked for on a model the person turned off for its agent starts: the same model through another
        * agent with room, never another model unasked; only where none has it, the agent's strongest other model. Either way
@@ -2768,7 +2786,11 @@ export class Sessions extends Context.Service<
           const thread = yield* placeOf(input.threadId)
           if (thread === undefined) return { input, said: undefined }
           const { lead } = thread
+          const worker = yield* leadWorker(input.threadId)
+          // A disconnected worker already has a wait path. Its readiness is checked when it comes back.
+          if (worker?.connected === false && !replacing) return { input, said: undefined }
           const way = yield* limits.route({
+            ...(worker === undefined ? {} : { accepts: worker.accepts }),
             agentId: input.agentId,
             model: input.model ?? null,
             projectId: thread.projectId,
@@ -2788,7 +2810,10 @@ export class Sessions extends Context.Service<
           }
           // Off, and no other free to take the work: it doesn't start, saying so, and never asks to sign in to it.
           if (way.kind === 'off') return { input, said: undefined, refused: (yield* routedWords(limits, from, way)).refused ?? OFF_WAITS }
+          const unavailable = worker?.refuses({ agentId: input.agentId, model: input.model ?? null })
+          if (unavailable !== undefined) return { input, said: undefined, refused: unavailable }
           const instead = yield* limits.modelFor({
+            ...(worker === undefined ? {} : { accepts: worker.accepts }),
             agentId: input.agentId,
             projectId: thread.projectId,
             ...(lead === undefined ? {} : { reviewing: lead }),
@@ -2828,41 +2853,6 @@ export class Sessions extends Context.Service<
         })
 
       /**
-       * The task's lead as it leads now: its live session; else the last that took the thread over, not a start or a switch
-       * that failed or is still under way, which left the lead before it where it was.
-       */
-      const leadOf = (taskId: string) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [task] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
-          if (task === undefined) return undefined
-          const live = threads.get(task.id)
-          const [lead] =
-            live !== undefined
-              ? yield* sql<{ agentId: string; model: string | null }>`
-                  SELECT agent_id, model FROM provider_sessions WHERE id = ${live.sessionId}`
-              : yield* sql<{ agentId: string; model: string | null }>`
-                  SELECT agent_id, model FROM provider_sessions WHERE thread_id = ${task.id} AND state NOT IN ('failed', 'starting')
-                  ORDER BY started_at DESC, rowid DESC LIMIT 1`
-          return lead
-        })
-
-      /** A thread's project, and on a review's thread the lead it reviews, as it leads now on the task's thread. */
-      const placeOf = (threadId: string) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [thread] = yield* sql<{ projectId: string; kind: string; nodeKey: string | null; taskId: string | null }>`
-            SELECT project_id, kind, node_key, task_id FROM threads WHERE id = ${threadId}`
-          if (thread === undefined) return undefined
-          // A review after merge too, on a thread of its own (workflow/reviews/mergeReviews.ts): never on the lead's agent and model either.
-          const lead =
-            thread.kind === 'step' && (thread.nodeKey === 'review' || thread.nodeKey === MERGE_REVIEW) && thread.taskId !== null
-              ? yield* leadOf(thread.taskId)
-              : undefined
-          return { projectId: thread.projectId, lead }
-        })
-
-      /**
        * A start whose agent stopped listing its model, and still didn't when asked again a while (`modelGone`,
        * sessionConnections.ts): the same model through another agent with room, never one the person turned it off for, nor
        * another model unasked, and never the lead a review reviews; the thread says so. One that doesn't list it either goes
@@ -2883,6 +2873,7 @@ export class Sessions extends Context.Service<
           const model = failed.modelGone
           if (model === undefined) return yield* failed
           const thread = yield* placeOf(input.threadId).pipe(Effect.orElseSucceed(() => undefined))
+          const worker = yield* leadWorker(input.threadId).pipe(Effect.orElseSucceed(() => undefined))
           const tried: Array<string> = []
           const failing = (more: string) =>
             new SessionFailed({ agentId: failed.agentId, reason: failed.reason, summary: `${failed.summary} ${more}`, modelGone: model })
@@ -2898,6 +2889,7 @@ export class Sessions extends Context.Service<
                       projectId: thread.projectId,
                       gone: true,
                       besides: tried,
+                      ...(worker === undefined ? {} : { accepts: worker.accepts }),
                       ...(thread.lead === undefined ? {} : { reviewing: thread.lead }),
                     })
                     .pipe(
@@ -3661,6 +3653,7 @@ export class Sessions extends Context.Service<
                   const before = running.nextLead?.agentId === agentId ? running.nextLead : undefined
                   const model = input.model ?? before?.model
                   const effort = input.effort ?? before?.effort
+                  if (!own || model !== undefined) yield* checkLeadPick(input.threadId, agentId, model)
                   const same = own && (model === undefined || model === now?.model) && (effort === undefined || effort === now?.effort)
                   // Back on what it is on, with nothing being set: nothing is left to take up. While one is being set it is kept, so it
                   // is set back after.

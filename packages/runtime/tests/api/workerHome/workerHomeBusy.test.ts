@@ -273,7 +273,7 @@ it.live('answers an agent stream’s frames once the ledger is free, rather than
       const { heard, answer } = yield* heldWhile('committing', () => {
         worker.send({
           case: 'heartbeat',
-          value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', sequence: 1, reportsSignIn: false, signedIn: [] },
+          value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', wantedAgents: [], sequence: 1, reportsSignIn: false, signedIn: [] },
         })
         return worker.read()
       })

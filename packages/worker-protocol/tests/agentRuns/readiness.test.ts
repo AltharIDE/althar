@@ -84,7 +84,7 @@ describe('the slot that receives a run, by its own check', () => {
     expect(unreadyOf({ ...ready, sandbox: { starts: false, problem: 'NoUserNamespaces' } }, 'codex')).toBe(
       'The worker’s agents’ sandbox can’t start there.',
     )
-    expect(unreadyOf(ready, 'claude-code')).toBe('The worker hasn’t started this agent there, or it couldn’t.')
+    expect(unreadyOf(ready, 'claude-code')).toBe('This agent isn’t ready on the worker. See Settings › Computers.')
     expect(unreadyOf({ ...ready, agents: [{ providerId: 'codex', starts: false, problem: 'x' }] }, 'codex')).toBeDefined()
   })
 })

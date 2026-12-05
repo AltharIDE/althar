@@ -1245,6 +1245,36 @@ describe('its agents, every one Althar runs', () => {
     }
   })
 
+  it('installs a program requested by the home and starts it in the worker check', async () => {
+    const codex = { installed: false }
+    const started: string[] = []
+    const back = withWorkerSystem({
+      ...agentsHere(codex),
+      bring: async (id) => {
+        codex.installed = id === 'codex'
+        return 'downloaded'
+      },
+      signedIn: async (definition) => (definition.id === 'codex' ? 'unknown' : false),
+      check: {
+        ...checking,
+        startAgent: async (definition) => {
+          started.push(definition.id)
+          return [{ id: 'gpt', name: 'GPT' }]
+        },
+      },
+    })
+    try {
+      await install(release(), out)
+      expect(await workerMain(['check', '--agents', 'codex'], out)).toBe(0)
+      expect(codex.installed).toBe(true)
+      expect(started).toEqual(['codex'])
+      expect(readFileSync(join(data, 'althar-worker', 'readiness'), 'utf8')).toContain('agent\tcodex\tstarts')
+      expect(readFileSync(join(data, 'althar-worker', 'signed-in'), 'utf8')).toBe('codex\n')
+    } finally {
+      back()
+    }
+  })
+
   it('readies the programs of the agents signed in here, and says one it couldn’t', async () => {
     const codex = { installed: false }
     let fails = false

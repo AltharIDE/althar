@@ -203,6 +203,8 @@ export interface WorkerAdmin {
 }
 
 export interface WorkerExecutionPlatform {
+  /** Agent programs installed on the home, for the workers it manages. */
+  readonly wantAgents?: (ids: ReadonlyArray<string>) => void
   readonly list: (projectId: string) => ReadonlyArray<ProjectWorker>
   /** Every worker the home enrolled, connected or not, in the order they were; null while it isn't listening for workers. */
   readonly enrolled?: () => ReadonlyArray<EnrolledWorkerState> | null

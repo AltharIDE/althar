@@ -120,7 +120,8 @@ export function ComputersSection({
     [onOpen],
   )
   const adder = useAddWorker({ open: adding, here: !here.standalone, home: here.name, workers, onClose: () => setAdding(false), added })
-  const names = new Map((start.status?.agents ?? []).map((agent) => [agent.id, agent.name]))
+  const homeAgents = start.status?.agents ?? []
+  const names = new Map(homeAgents.map((agent) => [agent.id, agent.name]))
   // Its agents sign in over the SSH address the home gives, with the person's own SSH: only from a window that may manage
   // the home's workers, as this computer's own home or one reached over SSH is, never one paired over the network.
   const signsIn = host.workers !== undefined && here.canManageWorkers
@@ -160,6 +161,7 @@ export function ComputersSection({
                     checkedWorker(signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one, check),
                     (id) => names.get(id) ?? id,
                     signsIn,
+                    homeAgents,
                   )
                   const unready = checkedUnready(shown.unready, check, shown.name)
                   // Not connected: never, or since when, and why where it was asked.

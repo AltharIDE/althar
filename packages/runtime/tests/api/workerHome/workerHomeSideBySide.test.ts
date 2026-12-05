@@ -161,6 +161,7 @@ const newerWorker = () => {
   const pool: AgentWorkerPool = {
     connect: () => assert.fail('No transport fixture needed'),
     connectPreview: () => assert.fail('No transport fixture needed'),
+    wantAgents: () => {},
     keepRuns: (handlers) => {
       kept = handlers
     },

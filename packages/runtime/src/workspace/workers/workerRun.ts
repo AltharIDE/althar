@@ -1,11 +1,11 @@
-import { workerName, workerNameOf } from '@althar/contracts'
+import { workerAgentUnfit, workerName, workerNameOf } from '@althar/contracts'
 import { AgentStartFailed } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { Setups } from '../launches/setups'
 import type { WorkerExecutionPlatform, WorkerOpening } from '../../store/plans/workerExecution'
-import { unreadyFor, workerOpeningOf, workerRefusal, type TaskRepository } from './workerOpening'
+import { workerOpeningOf, workerRefusal, type TaskRepository } from './workerOpening'
 
 /** The worker as the person named it, connected or not. */
 export const workerCalled = (platform: WorkerExecutionPlatform | undefined, projectId: string, workerId: string) => {
@@ -81,7 +81,7 @@ export const workerRunOpening = (input: {
     const [lead] = yield* sql<{ agentId: string }>`
       SELECT s.agent_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
       WHERE t.task_id = ${taskId} AND t.kind = 'task' ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`.pipe(Effect.orDie)
-    const ready = worker.providers.filter((providerId) => unreadyFor(worker, providerId) === undefined)
+    const ready = worker.providers.filter((providerId) => workerAgentUnfit(worker, providerId) === undefined)
     // A worker that opens a task's folder with no agent of its own needs none ready to run a command there.
     const providerId =
       lead !== undefined && (ready.includes(lead.agentId) || worker.sideBySide === true)
