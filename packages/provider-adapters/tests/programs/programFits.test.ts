@@ -78,7 +78,7 @@ const adapters = (claudeCodeVersion = '2.1.331', codexRange = '^0.172.0') => {
     writeFileSync(file(join(root, name, 'package.json'), ''), JSON.stringify({ name, ...manifest }))
     if (main !== undefined) file(join(root, name, main))
   }
-  at('@agentclientprotocol/claude-agent-acp', { version: '0.114.0' })
+  at('@agentclientprotocol/claude-agent-acp', { version: '0.115.0' })
   at('@anthropic-ai/claude-agent-sdk', { version: '0.3.333', claudeCodeVersion }, 'sdk.mjs')
   at('@agentclientprotocol/codex-acp', { version: '2.13.0', dependencies: { '@openai/codex': codexRange } })
   const resolve: Resolver = (_from, request) => {
