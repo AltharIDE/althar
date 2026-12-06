@@ -437,6 +437,8 @@ export const ErrorCode = OpenUnion(
       _tag: Schema.Literal('PhonesRefused'),
       why: OpenLiterals(['unsaved', 'certificate', 'port_taken', 'shut_unsaved'], 'unknown'),
     }),
+    /** Reach this computer from anywhere not changed as asked: the switch, or this computer's relay key, not saved. */
+    Schema.Struct({ _tag: Schema.Literal('RelayRefused'), why: OpenLiterals(['unsaved', 'key'], 'unknown') }),
     /** A pairing code that won't do: invalid, expired or used; too many active; or phones can't reach the home yet. */
     Schema.Struct({ _tag: Schema.Literal('PairingRefused'), why: OpenLiterals(['code', 'too_many', 'unreachable'], 'unknown') }),
     /** An approval the home couldn't verify, one not there any more, or a security key it couldn't register (`key_refused`). */

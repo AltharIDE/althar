@@ -7,6 +7,7 @@ import { connection, services } from './api/api'
 import { listenLocalApi } from './api/clients/apiSocket'
 import { Connectivity } from './connections/connectivity'
 import { DevicePairings, type PhoneSwitch } from './api/clients/devicePairings'
+import { type RelayControl, RelayReaches, type RelayStanding } from './api/clients/relayReach'
 import { envelope } from './store/records/envelope'
 import { type Failure, Failures } from './store/instance/failures'
 import { Folders } from './workspace/projects/folders'
@@ -66,6 +67,12 @@ export interface Host {
   readonly serveRelay: (options: RelayOptions) => Effect.Effect<RelayLink, ApiError | RelayRefused, Scope.Scope>
   /** Lets a window turn the listener for phones on and off with `change`, which is on or off as the host starts. */
   readonly phones: (change: PhoneSwitch, on: boolean) => Effect.Effect<void>
+  /**
+   * Reach this computer from anywhere, where the host runs the relay itself (the desktop's own home): lets a window
+   * switch it with `control`, standing as given; `relayStands` says how it stands as that changes.
+   */
+  readonly relay: (control: RelayControl, standing: RelayStanding) => Effect.Effect<void>
+  readonly relayStands: (standing: RelayStanding) => Effect.Effect<void>
   /** Opens a folder as a project on the host's own word, as its operator sets a home up: no client's command. */
   readonly openProject: (path: string) => Effect.Effect<OpenedProject, Effect.Error<ReturnType<Projects['Service']['open']>>>
   /** A folder the person chose on the host, allowed: its grant, which a window opens it by. */
@@ -137,6 +144,8 @@ export const startHost = (options: HostOptions) =>
       listenNetwork: (given) => listenNetworkApi(given).pipe(Effect.provideContext(context)),
       serveRelay: (given) => serveRelay(given).pipe(Effect.provideContext(context)),
       phones: (change, on) => Context.get(context, DevicePairings).switchable(change, on),
+      relay: (control, standing) => Context.get(context, RelayReaches).switchable(control, standing),
+      relayStands: (standing) => Context.get(context, RelayReaches).stands(standing),
       openProject: (path) =>
         Effect.flatMap(envelope('project.open', { path }), (said) => Context.get(context, Projects).open({ path, envelope: said })).pipe(
           Effect.provideContext(context),

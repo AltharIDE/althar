@@ -123,6 +123,11 @@ export const callAccess = {
   GetPairingStatus: org('homes.manage'),
   GetPhoneAccess: org('homes.manage'),
   SetPhoneAccess: org('homes.manage'),
+  GetRelayReach: org('homes.manage'),
+  SetRelayReach: org('homes.manage'),
+  NewRelayKey: org('homes.manage'),
+  // Any paired device says it couldn't reach the home from away: only its own name is kept.
+  ReportUnreached: open,
   RevokeConnectionDevice: org('homes.manage'),
   ListClientDevices: org('homes.manage'),
   RegisterClientDevice: org('homes.manage'),
