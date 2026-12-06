@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type ReactNode, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { CROWDED_PROJECTS, SKILL_SYNC, SKILLS, TOOL_AGENTS, TOOL_PROJECTS } from '../../fixtures/tools'
+import { CROWDED_PROJECTS, SKILL_SYNC, SKILLS, TOOL_AGENTS, TOOL_PROJECTS } from '../../fixtures/setup/tools'
 import type { SkillReviewModel } from '../Skills/Skills'
 import { AddSkillDialog } from './AddSkillDialog'
 import { SkillSheet } from './SkillSheet'

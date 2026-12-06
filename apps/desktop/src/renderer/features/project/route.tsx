@@ -2,7 +2,7 @@ import { createRoute } from '@tanstack/react-router'
 
 import { held, projectReads, readFirst, reads } from '../../data/reads'
 import { rootRoute } from '../../root'
-import { ThreadPending } from '../../shared/Pending'
+import { ThreadPending } from '../../shared/window/Pending'
 import { useShown } from '../tabs/kept'
 import { projectSearchOf } from './search'
 

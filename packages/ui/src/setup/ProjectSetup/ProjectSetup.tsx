@@ -4,7 +4,7 @@ import type { Brand } from '../../foundations/brands/brands'
 import { device } from '../../foundations/device'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Field } from '../../primitives/Field/Field'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -476,6 +476,7 @@ export function SetupRepositories({
   connecting,
   landing,
   height,
+  actions,
   text,
 }: {
   hosts: readonly SetupHost[]
@@ -498,9 +499,11 @@ export function SetupRepositories({
   onConnect: (host: string) => void
   /** A host being connected, in place: its walk, in the room the list had. */
   connecting?: ReactNode
-  /** Where the one chosen lands, said on its row in place of when it was pushed: ~/code/meridian-web. */
+  /** Where the one chosen lands, said on its row in place of when it was pushed: ~/code/kestrel-web. */
   landing?: string | null
   height: number
+  /** What is done with the one chosen, at the end of the last row; a list that couldn't be read is said before them, on the same row. */
+  actions?: ReactNode
   text?: Partial<ProjectSetupText>
 }) {
   const t = { ...projectSetupText, ...text }
@@ -650,6 +653,11 @@ export function SetupRepositories({
     )
   })()
   const walking = connecting !== undefined && connecting !== null
+  const unread = !walking && failedNames.length > 0 && (
+    <Problem size="small" as="p">
+      {t.readFailed(listOr(failedNames))} {onRetry !== undefined && <LinkButton onClick={onRetry}>{t.tryAgain}</LinkButton>}
+    </Problem>
+  )
   return (
     <div className={s.repos}>
       {!walking && (
@@ -677,14 +685,7 @@ export function SetupRepositories({
             />
           )}
           {listing && away.length > 0 && (
-            <Menu
-              label={t.connectHost}
-              trigger={
-                <Button size="small" icon="plus">
-                  {t.connect}
-                </Button>
-              }
-            >
+            <Menu label={t.connectHost} trigger={<Button icon="plus">{t.connect}</Button>}>
               {away.map((host) => (
                 <MenuItem key={host.id} lead={<BrandMark brand={host.brand} size={14} />} onSelect={() => onConnect(host.id)}>
                   {host.name}
@@ -695,11 +696,7 @@ export function SetupRepositories({
         </div>
       )}
       {body}
-      {!walking && failedNames.length > 0 && (
-        <Problem size="small" as="p">
-          {t.readFailed(listOr(failedNames))} {onRetry !== undefined && <LinkButton onClick={onRetry}>{t.tryAgain}</LinkButton>}
-        </Problem>
-      )}
+      {actions === undefined && unread}
       {!walking &&
         limited.flatMap((one) => {
           const host = hostOf(one.host)
@@ -714,6 +711,12 @@ export function SetupRepositories({
             </p>,
           ]
         })}
+      {!walking && actions !== undefined && (
+        <div className={s.reposFoot}>
+          {unread}
+          <div className={s.reposActions}>{actions}</div>
+        </div>
+      )}
     </div>
   )
 }

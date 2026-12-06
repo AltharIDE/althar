@@ -1,32 +1,22 @@
 import { useNavigate } from '@tanstack/react-router'
 
 import { MOST_AT_ONCE } from '@althar/contracts'
-import {
-  AgentsAtOnce,
-  AppVersion,
-  Button,
-  ControlCenter,
-  ControlFoot,
-  ControlFootStart,
-  ControlSheet,
-  fewerOf,
-  IconButton,
-  LinkButton,
-  Problem,
-} from '@althar/ui'
+import { fewerOf } from '@althar/ui/chrome'
+import { Button, IconButton, LinkButton, Problem } from '@althar/ui/primitives'
+import { AgentsAtOnce, AppVersion, ControlCenter, ControlFoot, ControlFootStart, ControlSheet } from '@althar/ui/setup'
 
-import { useServices } from '../../data/services'
-import { useAppVersion } from '../../shared/appVersion'
-import { CHANGELOG } from '../../shared/links'
-import { usePlaces } from '../../shared/usePlaces'
-import { usePreferences } from '../../shared/usePreferences'
-import { useSounds } from '../../shared/useSounds'
+import { useServices } from '../../data/Services'
+import { useAppVersion } from '../../shared/window/appVersion'
+import { CHANGELOG } from '../../shared/window/links'
+import { usePlaces } from '../../shared/computers/usePlaces'
+import { usePreferences } from '../../shared/window/usePreferences'
+import { useSounds } from '../../shared/window/useSounds'
 import { QuickCards } from './QuickCards'
-import type { Section } from './sections'
-import s from './Settings.module.css'
-import { text } from './text'
-import { useAgentsAtOnce } from './useAgentsAtOnce'
-import { useSettingsHome } from './home'
+import type { Section } from './setting/sections'
+import s from './setting/Settings.module.css'
+import { text } from './setting/text'
+import { useAgentsAtOnce } from './computer/useAgentsAtOnce'
+import { useSettingsHome } from './setting/home'
 
 /*
  * Althar's quick settings, from the gear at the end of the window's bar, on

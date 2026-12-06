@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type CSSProperties, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CALLS, NEXT, READY, RUNNING, SETTLED } from '../../fixtures/board'
+import { CALLS, NEXT, READY, RUNNING, SETTLED } from '../../fixtures/work/board'
 import {
   CHANGE_PERMISSION,
   CHANGE_READY,
@@ -12,7 +12,7 @@ import {
   PLAIN_WORKING,
   REVIEW_DRAFTED,
   REVIEW_RUNNING,
-} from '../../fixtures/kinds'
+} from '../../fixtures/work/kinds'
 import { BoardLane, Outcome, TaskStatus, Wait } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -43,8 +43,8 @@ const RANKS: Record<TaskStatus, number> = {
 }
 const rankOf = (status: TaskStatus | undefined) => RANKS[status ?? TaskStatus.Running]
 
-/* Meridian's board, with the one you open ringed, as it is while the dock shows it; with lanes collapsed where the person did. */
-function Meridian({
+/* Kestrel's board, with the one you open ringed, as it is while the dock shows it; with lanes collapsed where the person did. */
+function Kestrel({
   empty = false,
   upNextEmpty = false,
   defaultFolds,
@@ -65,7 +65,7 @@ function Meridian({
   const shown = order === 'status' ? running.toSorted((a, b) => rankOf(a.status) - rankOf(b.status)) : running
   return (
     <Board
-      label="Meridian’s work"
+      label="Kestrel’s work"
       {...(defaultFolds === undefined ? {} : { defaultFolds })}
       {...(onPointerLane === undefined ? {} : { onPointerLane })}
     >
@@ -133,7 +133,7 @@ function BusyUpNext() {
   const [line, setLine] = useState(LINE)
   const continuing = 2
   return (
-    <Board label="Meridian’s work">
+    <Board label="Kestrel’s work">
       <BoardColumn lane={BoardLane.Next} count={continuing + line.length + 2}>
         <BoardList>
           <NextRow
@@ -225,10 +225,21 @@ function BusyUpNext() {
   )
 }
 
-/* The same board, every card one button with nothing to press, by its task's kind: an afternoon's mix. */
-function Kinds() {
+/*
+ * The same board, every card one button with nothing to press, by its task's kind: an afternoon's mix. On workers, two
+ * of what runs are on the home's workers (ADR-103), one of them gone offline: each names it on hover.
+ */
+function Kinds({ onWorkers = false }: { onWorkers?: boolean }) {
+  const runsOn = (title: string) =>
+    !onWorkers
+      ? {}
+      : title === REVIEW_RUNNING.title
+        ? { runsOn: { name: 'hermes-box' } }
+        : title === CHANGE_RUNNING_PR.title
+          ? { runsOn: { name: 'atlas', offline: true } }
+          : {}
   return (
-    <Board label="Meridian’s work">
+    <Board label="Kestrel’s work">
       <BoardColumn lane={BoardLane.Next} count={2}>
         <BoardList>
           <NextRow
@@ -254,7 +265,7 @@ function Kinds() {
       </BoardColumn>
       <BoardColumn lane={BoardLane.Running} count={4}>
         {[CHANGE_RUNNING, PLAIN_WORKING, REVIEW_RUNNING, CHANGE_RUNNING_PR].map((card) => (
-          <BoardCard key={card.title} {...card} onOpen={() => undefined} />
+          <BoardCard key={card.title} {...card} {...runsOn(card.title)} onOpen={() => undefined} />
         ))}
       </BoardColumn>
       <BoardColumn lane={BoardLane.Yours} count={4}>
@@ -303,7 +314,7 @@ function Kinds() {
 function Finishing() {
   const [shelf, setShelf] = useState('settled')
   return (
-    <Board label="Meridian’s work">
+    <Board label="Kestrel’s work">
       <BoardColumn lane={BoardLane.Next} count={0} />
       <BoardColumn lane={BoardLane.Running} count={1}>
         <BoardCard {...PLAIN_WORKING} onOpen={() => undefined} />
@@ -430,7 +441,7 @@ function MovingBoard() {
         ))}
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>
-        <Board label="Meridian’s work">
+        <Board label="Kestrel’s work">
           <BoardColumn lane={BoardLane.Next} count={of(BoardLane.Next).length}>
             {/* Its grip's menu, or ⌥⇧↑ and ⌥⇧↓ on it, moves a row in the line. */}
             <NextLine
@@ -481,10 +492,10 @@ function MovingBoard() {
 
 const meta = {
   title: 'Board/Board',
-  component: Meridian,
+  component: Kestrel,
   parameters: { layout: 'fullscreen' },
   decorators: [(Story) => <div style={{ height: '100vh' }}>{Story()}</div>],
-} satisfies Meta<typeof Meridian>
+} satisfies Meta<typeof Kestrel>
 export default meta
 type Story = StoryObj<typeof meta>
 
@@ -495,6 +506,19 @@ export const Empty: Story = { args: { empty: true } }
 
 /** A busy board with nothing in Up next: the same words and the way to the coordinator, not a bare box. */
 export const UpNextEmpty: Story = { args: { upNextEmpty: true } }
+/**
+ * Two of what runs on the home's workers, one gone offline: at rest the board looks as one all on the home does; a card
+ * hovered or focused names its worker in a tag on its top edge.
+ */
+export const RunningOnWorkers: Story = {
+  render: () => <Kinds onWorkers />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Runs on hermes-box')).toBeInTheDocument()
+    await expect(c.getByText('Runs on atlas, offline')).toBeInTheDocument()
+    await expect(c.getAllByText(/^Runs on/)).toHaveLength(2)
+  },
+}
 /** Cards with nothing to press, by kind: a change, a review and plain tasks, in the lanes each reaches. */
 export const ByKind: Story = {
   render: () => <Kinds />,
@@ -614,7 +638,7 @@ export const BesideTheConversation: Story = {
 /** A board of one lane, in a cell: collapsed where the person did. */
 const OneLane = ({ lane, count, collapsed = false }: { lane: BoardLane; count: number; collapsed?: boolean }) => (
   <div style={{ height: 190 }}>
-    <Board label="Meridian’s work" defaultFolds={{ collapsed: collapsed ? [lane] : [], opened: [] }}>
+    <Board label="Kestrel’s work" defaultFolds={{ collapsed: collapsed ? [lane] : [], opened: [] }}>
       <BoardColumn lane={lane} count={count} />
     </Board>
   </div>

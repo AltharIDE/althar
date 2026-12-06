@@ -1,29 +1,25 @@
 import type { AfterMergeRule, ProjectRepository, ProjectRulesView, WorksIn } from '@althar/contracts'
 import type { ReactNode } from 'react'
+import { TaskEnd } from '@althar/ui/foundations'
+import { BranchSelect, LinkButton, Segmented, Select, Problem } from '@althar/ui/primitives'
 import {
-  BranchSelect,
-  LinkButton,
   newProjectDefaultsText,
   PullRequestPreview,
   PULL_REQUEST_PREVIEW_SAMPLE,
   RepositoryFiles,
   repositoryFilesWords,
-  Segmented,
-  Select,
   SettingGroup,
   SettingList,
   SettingPreviews,
   SettingRow,
   SettingSwitch,
-  TaskEnd,
-  Problem,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
-import { device } from '../../shared/device'
-import { useWorkToward } from '../../shared/useWorkToward'
+import { device } from '../../shared/words/device'
+import { useWorkToward } from '../../shared/repositories/useWorkToward'
 import { endOf, OWN, TaskRules } from '../rules/RulesSection'
 import type { RulesModel } from '../rules/useRules'
-import { useReviewSeal } from '../settings/useReviewSeal'
+import { useReviewSeal } from '../settings/tasks/useReviewSeal'
 import s from './ProjectSettings.module.css'
 import { HEADING } from './sections'
 import type { ProjectSettingsModel, RuleSwitch } from './useProjectSettings'
@@ -56,6 +52,8 @@ export const finishOf = (
   repositories: ReadonlyArray<Pick<ProjectRepository, 'host'>>,
 ): { readonly kind: 'end'; readonly end: TaskEnd } | OnBranch => {
   if (end === 'none') return { kind: 'end', end: TaskEnd.PushOnly }
+  // Kept on this computer, it needs no host.
+  if (end === 'here') return { kind: 'end', end: TaskEnd.KeepHere }
   const known = repositories.flatMap((repository) => (repository.host?.product == null ? [] : [repository.host]))
   const [first] = known
   if (first === undefined) return { kind: 'unknown' }

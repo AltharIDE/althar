@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { LINT_OUTPUT, ROUTER_DIFF, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/meridian'
+import { LINT_OUTPUT, ROUTER_DIFF, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/world/kestrel'
 import { ThreadFrame, threadDecorator } from '../../storybook/ThreadFrame'
 import { ToolKind, ToolState } from '../../foundations/vocabulary'
 import { Diff } from '../Diff/Diff'

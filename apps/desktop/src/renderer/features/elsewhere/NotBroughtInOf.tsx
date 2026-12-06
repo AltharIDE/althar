@@ -1,13 +1,13 @@
 import { useState } from 'react'
 
-import { NotBroughtIn } from '@althar/ui'
+import { NotBroughtIn } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
-import { useServices } from '../../data/services'
-import type { Offer } from '../../shared/thread'
+import { useServices } from '../../data/Services'
+import type { Offer } from '../../shared/thread/thread'
 
 /*
- * What was picked to bring in from other tools and didn't come in, as the project's conversation says it (Elsewhere.ts): each
+ * What was picked to bring in from other tools and didn't come in, as the project's conversation says it (tasks/elsewhere.ts): each
  * by name and why. Try again brings in what another try could, at once said under way; the runtime says in a new line what
  * still didn't come in, and twice is once, so a second press brings nothing twice.
  */

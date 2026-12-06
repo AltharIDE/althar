@@ -47,7 +47,7 @@ Rules marked "prefer" are leanings; follow them unless the screen gives a reason
 
 ## Layout and components
 
-- **Don't use sidebars:** no side nav, index column or detail panel. Details open in place. Project settings' side nav is the one accepted exception.
+- **Don't use sidebars:** no side nav, index column or detail panel. Details open in place. Project settings' side nav and the site's docs, whose contents run down their left, are the accepted exceptions.
 - **Keep the top bar uncluttered.** One pill or chip rather than several.
 - **Nothing overlaps or overflows:** labels, chips, model lists, queued messages, popovers. Check the longest name and the narrowest window.
 - **Truncate with "…", and show the full text on hover.**

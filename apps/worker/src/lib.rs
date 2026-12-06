@@ -7,20 +7,32 @@ use std::{error::Error, fmt};
 pub mod agent;
 #[cfg(target_os = "linux")]
 mod agent_capacity;
+#[cfg(any(target_os = "linux", test))]
+mod agent_checkpoint;
 #[cfg(target_os = "linux")]
 mod agent_files;
+#[cfg(any(target_os = "linux", test))]
+mod agent_history;
 #[cfg(target_os = "linux")]
 mod agent_managed;
 #[cfg(target_os = "linux")]
 mod agent_preview;
 #[cfg(target_os = "linux")]
 mod agent_readiness;
+#[cfg(any(target_os = "linux", test))]
+mod agent_refs;
 #[cfg(target_os = "linux")]
 mod agent_reservation;
+#[cfg(any(target_os = "linux", test))]
+mod agent_said;
 #[cfg(target_os = "linux")]
 mod agent_setup;
 #[cfg(target_os = "linux")]
 mod agent_skills;
+#[cfg(target_os = "linux")]
+pub mod agent_slots;
+#[cfg(target_os = "linux")]
+pub mod agent_terminal;
 #[cfg(target_os = "linux")]
 mod agent_tools;
 #[cfg(target_os = "linux")]
@@ -28,12 +40,17 @@ mod agent_workspace;
 #[cfg(target_os = "linux")]
 mod agent_workspace_set;
 #[cfg(target_os = "linux")]
+pub mod cleanup;
+#[cfg(target_os = "linux")]
 pub mod diagnostic;
 pub mod grpc;
 #[cfg(target_os = "linux")]
 pub mod project;
 #[cfg(target_os = "linux")]
 pub mod relay;
+#[cfg(target_os = "linux")]
+pub mod uninstall;
+pub mod update;
 
 pub mod wire {
     include!(concat!(env!("OUT_DIR"), "/althar.worker.v1.rs"));

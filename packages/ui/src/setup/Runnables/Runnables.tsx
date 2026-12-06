@@ -1,7 +1,7 @@
 import { type PointerEvent as Press, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import type { AddWay, RunFrom } from '../../chrome/RunButton/RunButton'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { CheckList } from '../../primitives/CheckList/CheckList'
 import { Dialog } from '../../primitives/Dialog/Dialog'

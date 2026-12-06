@@ -8,8 +8,8 @@ import { apiClient, openLocalConnection, readLocalEndpoint } from '@althar/trans
 import { expect, type Page, test } from '@playwright/test'
 import { Effect } from 'effect'
 
-import { testAgentWorker } from '../../../packages/worker-protocol/integration/worker-agent-client'
-import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
+import { testAgentWorker } from '../../../packages/worker-protocol/integration/workerAgentClient'
+import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, sizeWindow, still } from './support'
 
@@ -147,17 +147,29 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     const name = `Linux worker ${workerId.slice(-6)}`
     const hello: Parameters<ReturnType<typeof testAgentWorker>['hello']>[0] = {
       $typeName: 'althar.worker.v1.AgentWorkerHello',
+      sideBySide: false,
+      detachedRuns: [],
+      moreDetached: false,
       anyProject: false,
       reportsSignIn: false,
       signedIn: [],
       release: '',
       reserveBeforeTransfer: false,
+      keepsHistory: false,
+      histories: [],
+      updatesOnRequest: false,
       version: 1,
       workerId,
       journalId: `wjn_${'3'.repeat(32)}`,
       capabilities: [
         {
           $typeName: 'althar.worker.v1.AgentWorkerCapability',
+          manyCommands: false,
+          terminals: false,
+          folderFiles: false,
+          folderRuns: false,
+          refPuts: false,
+          keptHelpers: false,
           projectId,
           providerId: 'codex',
           workspaceSetup: false,
@@ -170,6 +182,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
           helperCheckouts: false,
           fileReads: false,
           workspaceIndex: false,
+          fileWrites: false,
         },
       ],
     }
@@ -197,10 +210,13 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     await expect(main).toContainText('Codex')
     await shoot(page, 'worker')
 
-    // It drops: Offline, on the next reading.
+    // It drops: Offline since now, on the next reading, told apart from one that never connected; and why, at its head.
     worker.close()
     await expect(main).toContainText('Offline')
-    await expect(main).toContainText('Not connected to this home')
+    await expect(main).toContainText(/Since \d/u)
+    await expect(main).not.toContainText('Never connected')
+    await expect(main.getByRole('region', { name: /has been offline since/u })).toBeVisible()
+    await shoot(page, 'worker-offline')
 
     // Removed: off the list, after a reload too, and its certificate refused.
     await main.getByRole('button', { name: `Remove ${name}` }).click()

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { dotControls, type WindowControls, WindowButtons, type WindowButtonsText } from '../WindowButtons/WindowButtons'
 import s from './TitleBar.module.css'
 

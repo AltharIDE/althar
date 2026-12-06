@@ -1,0 +1,139 @@
+.quiet {
+  margin: 0;
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+.failed {
+  margin: 0;
+}
+
+/* ---- a home's window: this computer's MCP servers its agents don't have, at the head of the section ---- */
+/* What this computer has that the home hasn't: a card at the head of the section, its glyph, the names, and Add beside them. */
+.fromHere {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+  margin-block-end: 18px;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+.fromHereGlyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: flex-start;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--t-2);
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.fromHereWords {
+  display: grid;
+  gap: 7px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.fromHereTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--t-1);
+}
+.fromHereNames {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fromHereNames li {
+  overflow: hidden;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.fromHereNames .fromHereMore {
+  font-family: var(--font);
+  color: var(--t-3);
+  background: none;
+  box-shadow: none;
+}
+.fromHereNote,
+.fromHereFailed {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.fromHereNote {
+  color: var(--t-3);
+}
+.fromHereFailed {
+  color: var(--danger);
+}
+.fromHereAdd {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* ---- the quick settings, from the window's bar ---- */
+.quick {
+  display: grid;
+  gap: 10px;
+}
+
+/* the agents: their tabs over the chosen one's sheet, with room between so the tabs don't sit on its edge */
+.agents {
+  display: grid;
+  gap: 16px;
+}
+
+/* what a row holds under its name, as wide as the row */
+.under {
+  display: grid;
+  gap: 12px;
+}
+
+.coAuthor {
+  padding-top: 4px;
+}
+
+/* ---- skills: installing or a review on top, the update check, then every skill ---- */
+.skills {
+  display: grid;
+  gap: 18px;
+}
+.skillUpdates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* An older home's settings, under the strip that offers its update: on the section's sheet, or inset in a card of its own. */
+.heldPage,
+.heldInset {
+  display: grid;
+  gap: 16px;
+}
+.heldInset {
+  padding: 18px 0 4px;
+}

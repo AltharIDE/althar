@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { MERIDIAN_COMMANDS, MERIDIAN_KINDS } from '../../fixtures/rules'
+import { KESTREL_COMMANDS, KESTREL_KINDS } from '../../fixtures/setup/rules'
 import { CommandMatch, PermissionPolicy, RuleKind, RulePlace } from '../../foundations/vocabulary'
 import {
   type AskKind,
@@ -15,14 +15,14 @@ import {
   type SandboxList,
 } from './ProjectRules'
 
-/** What Meridian's leads' sandboxes let through: what its packages, scripts and setup say, and its code host, registry and tracker. */
-const MERIDIAN_SANDBOX = {
+/** What Kestrel's leads' sandboxes let through: what its packages, scripts and setup say, and its code host, registry and tracker. */
+const KESTREL_SANDBOX = {
   commands: ['bunx playwright', 'bunx vp test run', 'node scripts/e2e.ts', 'ps', 'env -i'],
   hosts: ['github.com', 'api.github.com', 'registry.npmjs.org', 'linear.app', 'api.linear.app'],
 }
 
-/** How Meridian's asks and refusals went in the last two weeks: what was asked and allowed, and what agents worked around. */
-const MERIDIAN_TALLY: readonly KindTally[] = [
+/** How Kestrel's asks and refusals went in the last two weeks: what was asked and allowed, and what agents worked around. */
+const KESTREL_TALLY: readonly KindTally[] = [
   { kind: RuleKind.Outside, asked: 13, allowed: 13, refused: 0, workedAround: 0 },
   { kind: RuleKind.DefaultBranch, asked: 2, allowed: 1, refused: 0, workedAround: 1 },
   { kind: 'unclear', asked: 0, allowed: 0, refused: 5, workedAround: 4 },
@@ -95,24 +95,24 @@ const meta = {
   decorators: [(Story) => <div style={{ maxWidth: 984, minHeight: 760 }}>{Story()}</div>],
   render: (args) => <Live {...args} />,
   args: {
-    project: 'Meridian',
+    project: 'Kestrel',
     mode: PermissionPolicy.Coordinator,
     onModeChange: fn(),
     allowAll: false,
     onAllowAllChange: fn(),
-    kinds: MERIDIAN_KINDS,
+    kinds: KESTREL_KINDS,
     onKindChange: fn(),
-    commands: MERIDIAN_COMMANDS,
+    commands: KESTREL_COMMANDS,
     onRemoveCommand: fn(),
     onAddCommand: fn((): string | undefined => undefined),
-    sandbox: { ...MERIDIAN_SANDBOX, onAdd: fn((): string | undefined => undefined), onRemove: fn() },
-    tally: MERIDIAN_TALLY,
+    sandbox: { ...KESTREL_SANDBOX, onAdd: fn((): string | undefined => undefined), onRemove: fn() },
+    tally: KESTREL_TALLY,
   },
 } satisfies Meta<typeof ProjectRules>
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Meridian's rules: force pushes never, three kinds and three commands asked about, what goes ahead, and the coordinator for the rest. */
+/** Kestrel's rules: force pushes never, three kinds and three commands asked about, what goes ahead, and the coordinator for the rest. */
 export const AtRest: Story = {}
 
 /** The last two weeks: a line for each kind that asked or was refused, how often the person allowed it, and how often agents found another way. */
@@ -299,21 +299,21 @@ export const NothingNamed: Story = {
 /** Only commands are refused, and nothing asks: Agents is said where they are first named. */
 export const OnlyCommands: Story = {
   args: {
-    kinds: { ...MERIDIAN_KINDS, [RuleKind.ForcePush]: RulePlace.Rest },
-    commands: MERIDIAN_COMMANDS.filter((command) => command.place !== RulePlace.Ask),
+    kinds: { ...KESTREL_KINDS, [RuleKind.ForcePush]: RulePlace.Rest },
+    commands: KESTREL_COMMANDS.filter((command) => command.place !== RulePlace.Ask),
   },
 }
 
 /** Kinds always allowed go ahead beside the commands. */
 export const KindsGoAhead: Story = {
-  args: { kinds: { ...MERIDIAN_KINDS, [RuleKind.Deploy]: RulePlace.Allow, [RuleKind.Outside]: RulePlace.Allow } },
+  args: { kinds: { ...KESTREL_KINDS, [RuleKind.Deploy]: RulePlace.Allow, [RuleKind.Outside]: RulePlace.Allow } },
 }
 
 /** A command too long for its box is cut short, and reads whole on hover or focus. */
 export const LongCommands: Story = {
   args: {
     commands: [
-      ...MERIDIAN_COMMANDS,
+      ...KESTREL_COMMANDS,
       {
         id: 'long',
         pattern: 'terraform -chdir=environments/production apply -auto-approve',
@@ -343,7 +343,7 @@ const EVERY_WAY = [
 
 /** A sandbox that lets out every usual tool, however it is run: each named once, not once for each runner. */
 export const CrowdedSandbox: Story = {
-  args: { mode: PermissionPolicy.Rules, sandbox: { commands: EVERY_WAY, hosts: MERIDIAN_SANDBOX.hosts, onAdd: fn(), onRemove: fn() } },
+  args: { mode: PermissionPolicy.Rules, sandbox: { commands: EVERY_WAY, hosts: KESTREL_SANDBOX.hosts, onAdd: fn(), onRemove: fn() } },
   play: async ({ canvasElement }) => {
     const clause = within(canvasElement).getByText(/outside their sandbox from the start, however they’re run\./)
     await expect(within(clause).queryByText('npx vite')).toBeNull()

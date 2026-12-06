@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
-import { cx } from '../../lib/cx'
-import { useTheme } from '../../lib/theme'
+import { cx } from '../../lib/dom/cx'
+import { useTheme } from '../../lib/dom/theme'
 import { Choices } from '../../primitives/Choices/Choices'
 import { SEAL_STYLES, type SealFacts, type SealInk, type SealStyle, sealLine, sealSvg } from '../../seal/seal'
 import { PullRequestCard } from '../TaskPreviews/PullRequestCard'

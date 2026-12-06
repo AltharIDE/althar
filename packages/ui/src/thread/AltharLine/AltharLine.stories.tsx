@@ -3,7 +3,7 @@ import { expect, userEvent, within } from 'storybook/test'
 
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
-import { queueTakeOut } from '../../fixtures/queueTakeOut'
+import { queueTakeOut } from '../../fixtures/thread/queueTakeOut'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { logLines } from '../FailedLogs/FailedLogs'
 import { AltharLine } from './AltharLine'
@@ -261,4 +261,9 @@ export const QueueTakeOutUnclaimed: Story = {
     ),
     logs: LOGS,
   },
+}
+
+/** MCP servers a worker doesn't have: a quiet info line, said once, naming the worker as Settings › Computers does. */
+export const MissingMcpOnWorker: Story = {
+  args: { children: '3 of its MCP servers aren’t on hermes-box.', details: 'playwright, site-browser, node_repl' },
 }

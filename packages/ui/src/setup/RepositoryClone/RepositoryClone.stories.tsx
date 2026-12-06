@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CLONE_HOSTS, CLONE_REPOSITORIES } from '../../fixtures/setup'
+import { CLONE_HOSTS, CLONE_REPOSITORIES } from '../../fixtures/setup/setup'
 import { RepositoryClone, type RepositoryCloneProps } from './RepositoryClone'
 
 /* As a consumer keeps it: what is typed, and the one chosen. */
@@ -65,9 +65,9 @@ export const Chosen: Story = {
   play: async ({ args, canvasElement }) => {
     const page = within(canvasElement)
     await userEvent.type(page.getByRole('searchbox'), 'mobile')
-    await userEvent.click(page.getByRole('button', { name: 'Clone meridian/meridian-mobile' }))
+    await userEvent.click(page.getByRole('button', { name: 'Clone kestrel/kestrel-mobile' }))
     // Where it lands, on its row, in place of when it was pushed.
-    await expect(page.getByText('~/code/meridian-mobile')).toBeVisible()
+    await expect(page.getByText('~/code/kestrel-mobile')).toBeVisible()
     await userEvent.click(page.getByRole('button', { name: 'Clone' }))
     await expect(args.onClone).toHaveBeenCalledOnce()
   },
@@ -75,7 +75,7 @@ export const Chosen: Story = {
 
 /** Where it goes, changed from beside Clone: the person is asked. */
 export const ChangingWhere: Story = {
-  args: { chosen: 'gh:meridian/web' },
+  args: { chosen: 'gh:kestrel/web' },
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Choose where it goes' }))
     // The place it lands now, checked, over the way to another.
@@ -95,7 +95,7 @@ export const NowhereUsual: Story = {
 
 /** One on this computer already: added from where it is, not cloned again. */
 export const OnThisComputer: Story = {
-  args: { chosen: 'gh:meridian/design-tokens' },
+  args: { chosen: 'gh:kestrel/design-tokens' },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
     await expect(page.getByRole('button', { name: 'Add' })).toBeEnabled()
@@ -131,4 +131,4 @@ export const NoHostConnected: Story = {
 export const Reading: Story = { args: { repositories: null } }
 
 /** The same at night, one chosen. */
-export const Dark: Story = { args: { chosen: 'gh:meridian/web' }, globals: { theme: 'dark' } }
+export const Dark: Story = { args: { chosen: 'gh:kestrel/web' }, globals: { theme: 'dark' } }

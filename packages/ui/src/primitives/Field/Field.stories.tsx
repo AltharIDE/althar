@@ -25,8 +25,8 @@ export const Typing: Story = {
   decorators: [column],
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await userEvent.type(c.getByRole('textbox'), 'github.com/meridian/infra')
-    await expect(c.getByRole('textbox')).toHaveValue('github.com/meridian/infra')
+    await userEvent.type(c.getByRole('textbox'), 'github.com/kestrel/infra')
+    await expect(c.getByRole('textbox')).toHaveValue('github.com/kestrel/infra')
   },
 }
 
@@ -51,10 +51,10 @@ export const AllStates: Story = {
         size="wide"
         cells={[
           { state: 'empty', node: <Field {...args} /> },
-          { state: 'filled', node: <Field {...args} defaultValue="github.com/meridian/infra" /> },
+          { state: 'filled', node: <Field {...args} defaultValue="github.com/kestrel/infra" /> },
           { state: 'hover', node: <Field {...args} /> },
           { state: 'focus', node: <Field {...args} /> },
-          { state: 'disabled', node: <Field {...args} disabled defaultValue="github.com/meridian/infra" /> },
+          { state: 'disabled', node: <Field {...args} disabled defaultValue="github.com/kestrel/infra" /> },
           { state: 'large', node: <Field {...args} size="large" defaultValue="Refunds v2" /> },
           {
             state: 'several lines',
@@ -64,7 +64,7 @@ export const AllStates: Story = {
             state: 'invalid',
             node: (
               <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-                <Field {...props} invalid defaultValue="meridian/infra" aria-describedby="field-invalid-why" />
+                <Field {...props} invalid defaultValue="kestrel/infra" aria-describedby="field-invalid-why" />
                 <FieldError id="field-invalid-why">Paste the whole address, starting with https://.</FieldError>
               </div>
             ),

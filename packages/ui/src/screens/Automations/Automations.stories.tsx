@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { ALL_PAUSED, AUTOMATIONS, MORNING_REVIEW, NIGHTLY_BUMP, STARTERS, WEEKLY_E2E } from '../../fixtures/automations'
+import { ALL_PAUSED, AUTOMATIONS, MORNING_REVIEW, NIGHTLY_BUMP, STARTERS, WEEKLY_E2E } from '../../fixtures/work/automations'
 import { States } from '../../storybook/States'
 import { Automations } from './Automations'
 

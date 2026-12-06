@@ -57,7 +57,7 @@ test('waits for the connection rather than go Stuck, and carries on by itself on
   })
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // The coordinator plans while the connection is there.
     await planTask(page, 'Add a retry to the checkout call')
     const start = page.getByRole('button', { name: 'Start now' }).last()
@@ -112,7 +112,7 @@ test('offers Try again in the coordinator’s chat where its turn failed on the 
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_CONNECTION: connection })
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // The connection goes: the coordinator's turn ends in its error, as Claude Code's did.
     writeFileSync(connection, 'offline')
     await say(page, 'What is left on the checkout?')
@@ -219,7 +219,7 @@ test('a lead’s turn after its plan that loses its connection ends failed, neve
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 800))
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // Its plan runs to its end.
     await startTask(page, 'Add a retry to the checkout call')
     await page.getByRole('button', { name: /Open task/ }).click()

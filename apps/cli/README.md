@@ -18,9 +18,9 @@ This starts a local runtime and a task in its own worktree. Type a message and p
 | Command | What it does |
 | --- | --- |
 | `/interrupt <text>` | Stop the current turn and send this message first |
-| `/model <id>` | Change the model and carry on with the session |
+| `/model <id>` | Change the model from the next turn and carry on with the session |
 | `/agent <id> [model]` | Hand the task and its conversation to another agent |
-| `/allow [reason]`, `/reject [reason]` | Answer a permission request in local mode |
+| `/allow [reason]`, `/reject [reason]` | Answer a permission request in local mode. Answer an agent's question or a stuck task in the Althar window |
 | `/stop` | Stop the session |
 | `/quit` or Ctrl-C | Leave the CLI and stop its local runtime |
 
@@ -31,7 +31,7 @@ This starts a local runtime and a task in its own worktree. Type a message and p
 | `--profile` | `~/Library/Application Support/Althar` on macOS, or the path you set in `$ALTHAR_PROFILE` |
 | `--worktrees` | `~/Althar`, or the path you set in `$ALTHAR_WORKTREES` |
 
-If you see `DatabaseInUse`, a runtime already has that profile open. Use `attach` to join a running home or choose another profile for a separate local session.
+If a command fails and says the log has the details, read `logs/cli.log` in the profile: it keeps the warnings and errors of the last week. If you see `DatabaseInUse`, a runtime already has that profile open. Use `attach` to join a running home or choose another profile for a separate local session.
 
 ## Attach to a running home
 

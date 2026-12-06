@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button, type ButtonProps } from '../Button/Button'
 import s from './SplitButton.module.css'
 

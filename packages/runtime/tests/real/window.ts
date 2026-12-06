@@ -89,7 +89,7 @@ interface Item {
   readonly content?: { readonly taskId?: string }
 }
 
-/** What still waits its turn among the items a screen holds (renderer shared/items.ts `waiting`). */
+/** What still waits its turn among the items a screen holds (renderer shared/items/items.ts `waiting`). */
 const waiting = (items: ReadonlyMap<string, Item>) =>
   [...items.values()].flatMap((item) => (item.kind === 'user_message' && item.input?.state === 'queued' ? [item.id] : []))
 

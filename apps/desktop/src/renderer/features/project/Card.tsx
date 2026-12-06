@@ -1,35 +1,26 @@
 import { useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep, Product, ProjectWorker, TaskEnd as End, WorksIn as Where } from '@althar/contracts'
-import {
-  AsideCard,
-  AsideState,
-  device,
-  type IssueRefProps,
-  type LaunchStep,
-  LinkButton,
-  PresetOffer,
-  TaskCard,
-  TaskEnd,
-  TaskLaunch,
-  TaskStatus,
-  WorksIn,
-} from '@althar/ui'
+import { AsideCard, AsideState, type IssueRefProps, type LaunchStep, PresetOffer, TaskCard, TaskLaunch } from '@althar/ui/coordinator'
+import { device } from '@althar/ui/device'
+import { TaskEnd, TaskStatus, taskStatusText, WorksIn } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { useServices } from '../../data/services'
-import { openBlockers, standsOf } from '../../shared/blockers'
-import { factsOf, readyText, readyWordOf } from '../../shared/standing'
-import { externalWaitWords, holdersWords, queuedWords, reconnectsWords, waitsWords } from '../../shared/agents'
-import { type NameEffort, type NameModel, useEffortNames, useModelNames } from '../../shared/modelNames'
-import { Holders } from '../../shared/Holders'
-import { localText } from '../../shared/local'
-import { ModelChoice } from '../../shared/ModelChoice'
-import { productBrand } from '../../shared/products'
-import { stepIndex, stepNames, stepNow, stepText, stoppedWords } from '../../shared/steps'
-import { useTaskTitle } from '../../shared/taskTitle'
-import { ago, clock } from '../../shared/time'
-import type { TaskCardContent } from '../../shared/thread'
+import { useServices } from '../../data/Services'
+import { openBlockers, standsOf } from '../../shared/tasks/blockers'
+import { factsOf, readyText, readyWordOf } from '../../shared/tasks/standing'
+import { externalWaitWords, holdersWords, queuedWords, reconnectsWords, waitsWords } from '../../shared/models/agents'
+import { type NameModel, type NameStepEfforts, useEffortNames, useModelNames, useStepEfforts } from '../../shared/models/modelNames'
+import { Holders } from '../../shared/cards/Holders'
+import { localText } from '../../shared/tasks/local'
+import { ModelChoice } from '../../shared/models/ModelChoice'
+import { productBrand } from '../../shared/words/products'
+import { stepIndex, stepNames, stepNow, stepText, stoppedWords } from '../../shared/tasks/steps'
+import { useTaskTitle } from '../../shared/tasks/taskTitle'
+import { ago, clock } from '../../shared/words/time'
+import type { TaskCardContent } from '../../shared/thread/thread'
+import type { ProjectWorkers } from '../../shared/computers/useProjectWorkers'
 import { useHomeState } from '../homes/useHomes'
 import { ANY, HOME, placementOf, runsOnText } from './runsOn'
 import s from './Card.module.css'
@@ -45,16 +36,12 @@ import s from './Card.module.css'
 /** How long a plan waits before it starts on its own where its card doesn't say: the runtime's countdown unless the person changed it. */
 export const COUNTDOWN = 25
 
+/** A task done, as its card in the coordinator's thread says it: what you asked for there is ready. Its header and the board say Done. */
+const READY = 'Ready'
+
 export const text = {
   label: stepText.label,
-  status: {
-    [TaskStatus.Running]: 'Running',
-    [TaskStatus.Yours]: 'Needs you',
-    [TaskStatus.Done]: 'Ready',
-    [TaskStatus.Paused]: 'Paused',
-    [TaskStatus.Queued]: 'Waiting',
-    [TaskStatus.Stopped]: 'Stopped',
-  } satisfies Record<TaskStatus, string>,
+  status: { ...taskStatusText, [TaskStatus.Done]: READY },
   now: stepText.now,
   /** A small change's card, as Team's dialog entry elsewhere is named. */
   changeTeam: 'Change the team…',
@@ -81,6 +68,8 @@ export interface CardActions {
   readonly agents: ReadonlyArray<AgentStatus>
   readonly agentName: (id: string | null) => string
   readonly workers?: ReadonlyArray<ProjectWorker>
+  /** How far the workers are known: none read yet, as kept from before, or as the home said them now. As `workers` where absent. */
+  readonly workersRead?: ProjectWorkers
   /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before. */
   readonly onStart: (planId: string, workerId?: string | null) => void | Promise<boolean>
   readonly onHold: (planId: string) => void
@@ -127,8 +116,13 @@ export interface CardActions {
 type Plan = NonNullable<TaskCardContent['plan']>
 
 /** The kit's ending, from the plan's. */
-export const ENDS: Readonly<Record<End, TaskEnd>> = { draft: TaskEnd.DraftPr, ready: TaskEnd.ReadyPr, none: TaskEnd.PushOnly }
-export const endOf = (end: TaskEnd): End => (end === TaskEnd.DraftPr ? 'draft' : end === TaskEnd.ReadyPr ? 'ready' : 'none')
+export const ENDS: Readonly<Record<End, TaskEnd>> = {
+  draft: TaskEnd.DraftPr,
+  ready: TaskEnd.ReadyPr,
+  none: TaskEnd.PushOnly,
+  here: TaskEnd.KeepHere,
+}
+export const endOf = (end: TaskEnd): End => end
 
 /** The kit's place, from the plan's, and back (ADR-091). */
 const placeOf = (where: Where): WorksIn => (where === 'checkout' ? WorksIn.Local : WorksIn.Worktree)
@@ -149,16 +143,25 @@ const fromOf = (card: TaskCardContent): IssueRefProps | undefined => {
 /**
  * The plan's steps as the kit shows them, by model; the agent's id rides on
  * the model's runtime. A review of someone else's pull request has one, its
- * lead, which reviews.
+ * lead, which reviews. A lead on a worker names only an effort set for it; the
+ * review runs on the home.
  */
-const launchSteps = (plan: Plan, named: NameModel, effortOf: NameEffort, reviews: boolean): ReadonlyArray<LaunchStep> =>
+const launchSteps = (
+  plan: Plan,
+  named: NameModel,
+  effortsOf: NameStepEfforts,
+  reviews: boolean,
+  leadElsewhere = false,
+): ReadonlyArray<LaunchStep> =>
   plan.steps.map((step) => ({
     id: step.key,
     label: text.label[reviews ? 'review' : step.key],
     agents: [named(step.agentId, step.model)],
     optional: step.key === 'review',
     skipped: step.skipped,
-    effort: effortOf(step.agentId, step.model, step.effort ?? null),
+    // What the person should know of its reviewer: why it isn't the one planned, or what it needs.
+    ...(step.key === 'review' && plan.reviewerNote !== undefined ? { note: plan.reviewerNote } : {}),
+    ...effortsOf(step.agentId, step.model, step.effort ?? null, step.key === 'implement' && leadElsewhere),
   }))
 
 /**
@@ -181,10 +184,10 @@ function Offer({ card }: { card: TaskCardContent }) {
       {...(offer.near === undefined ? {} : { near: offer.near })}
       {...(offer.kept === undefined
         ? {}
-        : { kept: offer.kept.name, onUndo: () => void client.removePreset(offer.kept?.id ?? '').then(listed) })}
+        : { kept: offer.kept.name, onUndo: () => void client.removePreset({ id: offer.kept?.id ?? '' }).then(listed) })}
       // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (a name another preset has): it stays, busy, until kept, so a refusal lands at its field.
       onKeep={(name) => client.savePreset({ name, parts: offer.parts, taskId: card.taskId, asNew: true }).then(listed)}
-      onDecline={() => void client.declinePresetOffer(card.taskId)}
+      onDecline={() => void client.declinePresetOffer({ taskId: card.taskId })}
     />
   )
 }
@@ -195,6 +198,7 @@ function PlanCard({
   actions,
   queued,
   queuedTitle,
+  waitsHere = false,
 }: {
   card: TaskCardContent
   plan: Plan
@@ -202,10 +206,12 @@ function PlanCard({
   /** Started, waiting for a free agent: what for. */
   queued?: string
   queuedTitle?: string
+  /** Started, waiting for room among the agents at work on the home, held back or not: a worker can take it now. */
+  waitsHere?: boolean
 }) {
   const title = useTaskTitle(card.taskId, card.title)
   const named = useModelNames()
-  const effortOf = useEffortNames()
+  const effortsOf = useStepEfforts()
   // What it waits for (tasks wait for their blockers), a row each before its lead: one the person stops waiting for goes at once.
   const [letGo, setLetGo] = useState<ReadonlySet<string>>(new Set())
   const waitsFor = openBlockers(card)
@@ -259,7 +265,8 @@ function PlanCard({
       : actions.onChange(plan.id, next, nextEnd, nextWhere, nextToward)
   }
   // Where it runs, as it counts down or is held: the home, or one of its workers (ADR-103). The runtime keeps the choice, which
-  // its countdown starts it on, and checks it again as it starts.
+  // its countdown starts it on, and checks it again as it starts. Started and waiting for room on the home, a worker picked
+  // starts it there now, checked as a start is: room on the home is when a worker helps most.
   const homes = useServices().host.homes
   const here = useHomeState(homes)
   // The home by the window's name for it: This Mac, or the remote home's own; until the window has read which, neither.
@@ -275,11 +282,13 @@ function PlanCard({
   const [holding, setHolding] = useState<{ readonly planId: string; readonly request: number } | null>(null)
   const counting = card.phase === 'planned' && plan.startsAt !== null
   const held = card.phase === 'held' || (counting && holding?.planId === plan.id)
-  const placeable = card.phase === 'held' || counting
+  const placeable = card.phase === 'held' || counting || waitsHere
   const selected = !placeable ? HOME : place?.planId === plan.id ? place.workerId : (plan.runsOn ?? HOME)
   const placementAt = (where: string, inWhere: Where | undefined = worksIn) =>
     placementOf({
-      workers: actions.workers ?? [],
+      workers: actions.workersRead === undefined ? (actions.workers ?? []) : actions.workersRead.workers,
+      confirmed: actions.workersRead?.confirmed ?? true,
+      failed: actions.workersRead?.failed ?? false,
       selected: where,
       steps,
       requirements: plan.workerRequirements,
@@ -292,6 +301,8 @@ function PlanCard({
   // On a worker, the picker offers what its agents offer there.
   const onWorker = selected === HOME || selected === ANY ? undefined : actions.workers?.find((one) => one.workerId === selected)
   const startProblem = placement?.problem
+  // Whether its lead runs on a worker: as chosen here, or, waiting to begin, as it was placed.
+  const leadElsewhere = (placeable ? selected : (plan.runsOn ?? HOME)) !== HOME
   /** Shows it held until `sent` is done, where the change makes the place chosen unable to take it. */
   const holdWhile = (holds: boolean, sent: void | Promise<unknown>, request: number) => {
     if (!holds) return
@@ -301,6 +312,8 @@ function PlanCard({
       .then(() => setHolding((was) => (was?.request === request ? null : was)))
   }
   const placeOn = (workerId: string) => {
+    // Waiting on the home already: the home is where it is.
+    if (waitsHere && workerId === HOME) return setPlace(null)
     const request = ++requests.current
     const chosenAt = (lastChosen.current = Math.max(Date.now(), lastChosen.current + 1))
     setPlace({ planId: plan.id, workerId, chosenAt })
@@ -324,7 +337,7 @@ function PlanCard({
       title={title}
       {...(from === undefined ? {} : { from })}
       project={actions.project}
-      steps={launchSteps({ ...plan, steps }, named, effortOf, card.reviewing != null)}
+      steps={launchSteps({ ...plan, steps }, named, effortsOf, card.reviewing != null, leadElsewhere)}
       onStepsChange={(next) =>
         change(steps.map((step) => ({ ...step, skipped: next.find((launch) => launch.id === step.key)?.skipped ?? step.skipped })))
       }
@@ -428,7 +441,7 @@ const OPEN_SEATS: ReadonlyArray<LaunchStep> = [
 function NotBegun({ card, actions }: { card: TaskCardContent; actions: CardActions }) {
   const title = useTaskTitle(card.taskId, card.title)
   const named = useModelNames()
-  const effortOf = useEffortNames()
+  const effortsOf = useStepEfforts()
   const [discarding, setDiscarding] = useState(false)
   const plan = card.plan
   const discarded = card.discarded === true || discarding
@@ -440,7 +453,7 @@ function NotBegun({ card, actions }: { card: TaskCardContent; actions: CardActio
       title={title}
       {...(plan?.preset === undefined ? {} : { preset: plan.preset })}
       project={actions.project}
-      steps={plan === null ? OPEN_SEATS : launchSteps(plan, named, effortOf, card.reviewing != null)}
+      steps={plan === null ? OPEN_SEATS : launchSteps(plan, named, effortsOf, card.reviewing != null)}
       picker={() => null}
       onStart={() => undefined}
       {...(plan === null ? {} : plan.end === null ? { hideEnd: true } : { end: ENDS[plan.end] })}
@@ -501,6 +514,7 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
         actions={actions}
         queued={queuedWords(card.queued)}
         queuedTitle={holdersWords(card.queued)}
+        waitsHere={card.queued.worker === undefined}
       />
     )
   // So does one started Local that waits for its checkout (ADR-091).
@@ -515,10 +529,11 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
   // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person: why, in its lead's line.
   const why = card.phase === 'ready' ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? null) : null
   // Something in its way is the person's, as the board has it in Needs you: a reason handed back, or its open pull request not
-  // ready to accept, or ready once they push. Its checks still running, it is under way. Nothing asks a question, so its way in
-  // opens it, rather than offering to answer one that was never asked.
-  const inTheWay = why !== null || word === readyText.blocked || word === readyText.readyOnPush
-  const checking = !inTheWay && word === readyText.checksRunning
+  // ready to accept, or ready once they push, or commits only they push while its checks run, or checks Althar gave up waiting
+  // on (checks only running, it is under way, never ready). Nothing asks a question, so its way in opens it, rather than
+  // offering to answer one that was never asked.
+  const asks: ReadonlyArray<string | null> = [readyText.blocked, readyText.readyOnPush, readyText.toPush, readyText.checksStuck]
+  const inTheWay = why !== null || asks.includes(word)
   // Waiting for a free agent, it says so, rather than that it runs.
   // Held for a usage limit, it is paused until the reset, as on the board, unless the person moves it on.
   // Discarded once it had begun: it stopped there, and says it was discarded.
@@ -529,13 +544,11 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
       ? TaskStatus.Queued
       : inTheWay
         ? TaskStatus.Yours
-        : checking
-          ? TaskStatus.Running
-          : (card.waits !== null || card.reconnects != null) && card.phase === 'running'
-            ? TaskStatus.Paused
-            : STATUS[card.phase]
+        : (card.waits !== null || card.reconnects != null) && card.phase === 'running'
+          ? TaskStatus.Paused
+          : STATUS[card.phase]
   // Said as the board says it, where its standing is what it says.
-  const said = (status === TaskStatus.Yours && inTheWay) || (status === TaskStatus.Running && checking) ? word : null
+  const said = status === TaskStatus.Yours && inTheWay ? word : null
   // Beside it, why, or what of its pull request stands first, as the board's card says it: a failed check, checks running.
   const standing = said === null ? undefined : (why ?? (card.change === null ? undefined : factsOf(card.change)[0]?.words))
   // A step held for a usage limit, or waiting for a free agent, says what it waits for, rather than what it does.

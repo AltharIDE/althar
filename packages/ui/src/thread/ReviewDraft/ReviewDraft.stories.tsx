@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { POSTED_REVIEW, REVIEW_DRAFT } from '../../fixtures/reviews'
+import { POSTED_REVIEW, REVIEW_DRAFT } from '../../fixtures/thread/reviews'
 import { Outside, ReviewDraftState, ReviewVerdict } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -35,7 +35,7 @@ type Story = StoryObj<typeof meta>
 export const Pending: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('article', { name: /Review draft · GitHub · meridian\/api #1212/ })).toBeInTheDocument()
+    await expect(c.getByRole('article', { name: /Review draft · GitHub · kestrel\/api #1212/ })).toBeInTheDocument()
     await expect(c.getByText('ninemate, from a fork · drafted by Claude Code')).toBeInTheDocument()
     await expect(c.getByRole('radio', { name: 'Request changes' })).toBeChecked()
     await expect(c.getByText('Claude Code suggests Request changes')).toBeInTheDocument()

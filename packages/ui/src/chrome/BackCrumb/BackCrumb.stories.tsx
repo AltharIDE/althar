@@ -7,7 +7,7 @@ import { BackCrumb } from './BackCrumb'
 const meta = {
   title: 'Chrome/BackCrumb',
   component: BackCrumb,
-  args: { to: 'Meridian', kbd: 'esc', task: '418', title: 'Repair token refresh on privilege change', onBack: fn() },
+  args: { to: 'Kestrel', kbd: 'esc', task: '418', title: 'Repair token refresh on privilege change', onBack: fn() },
 } satisfies Meta<typeof BackCrumb>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -18,7 +18,7 @@ export const JustBack: Story = { args: { task: undefined, title: undefined } }
 
 export const GoingBack: Story = {
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Back to Meridian' }))
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Back to Kestrel' }))
     await expect(args.onBack).toHaveBeenCalledOnce()
   },
 }

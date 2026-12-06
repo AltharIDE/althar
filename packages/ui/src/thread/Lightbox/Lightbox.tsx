@@ -1,8 +1,8 @@
 import { Dialog } from 'radix-ui'
 import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
-import { cx } from '../../lib/cx'
-import { useControlled } from '../../lib/controlled'
+import { cx } from '../../lib/dom/cx'
+import { useControlled } from '../../lib/dom/controlled'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import type { ImageRef } from '../Shell/Shell'

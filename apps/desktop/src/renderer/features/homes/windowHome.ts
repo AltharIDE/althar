@@ -1,7 +1,8 @@
 import { socketCanCall } from '@althar/contracts'
 
-import { useServices } from '../../data/services'
-import { device } from '../../shared/device'
+import { canCall } from '../../data/client'
+import { useServices } from '../../data/Services'
+import { device } from '../../shared/words/device'
 import { useHomeState } from './useHomes'
 
 /*
@@ -11,7 +12,7 @@ import { useHomeState } from './useHomes'
  * it may do differs too: adding, changing and removing workers is for the
  * home's own operator (a window over SSH, which reaches it as its operator)
  * or this computer's own window, as pairing a device is; a window on a device
- * paired over the network may not.
+ * paired over the network may not, and isn't offered either.
  */
 
 export interface WindowHomeName {
@@ -23,6 +24,8 @@ export interface WindowHomeName {
   readonly canManageWorkers: boolean
   /** It may not because the home runs an older Althar, which lets no window over SSH manage its workers. */
   readonly olderHome: boolean
+  /** Whether this window may pair phones with the home and take them off, as its home says: one on a paired device may not. */
+  readonly canPair: boolean
 }
 
 export const useWindowHome = (): WindowHomeName => {
@@ -34,10 +37,12 @@ export const useWindowHome = (): WindowHomeName => {
     connection?.identity.role !== 'socket' ||
     (here?.current.kind === 'ssh' && (connection.calls?.includes('RemoveWorker') ?? socketCanCall('RemoveWorker')))
   const olderHome = connection?.identity.role === 'socket' && here?.current.kind === 'ssh' && !canManageWorkers
-  if (here !== null && here.current.kind !== 'local') return { name: here.current.home.name, standalone: true, canManageWorkers, olderHome }
-  if (client.connection === undefined) return { name: device.This, standalone: false, canManageWorkers, olderHome }
+  const canPair = canCall(client, 'GetPhoneAccess')
+  const may = { canManageWorkers, olderHome, canPair }
+  if (here !== null && here.current.kind !== 'local') return { name: here.current.home.name, standalone: true, ...may }
+  if (client.connection === undefined) return { name: device.This, standalone: false, ...may }
   // On another home before main says which: never This Mac.
-  return { name: text.thisHome, standalone: true, canManageWorkers, olderHome }
+  return { name: text.thisHome, standalone: true, ...may }
 }
 
 const text = { thisHome: 'This home' }

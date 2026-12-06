@@ -1,10 +1,11 @@
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import { commandDown, type Dictation, type DictationState as TrayState, DictationSetup, type DictationTrayProps } from '@althar/ui'
+import { type Dictation, type DictationState as TrayState, type DictationTrayProps } from '@althar/ui/composer'
+import { commandDown, DictationSetup } from '@althar/ui/foundations'
 
 import { reads } from '../../data/reads'
-import { type DictationEvent, type DictationHost, type DictationState, type DownloadStop, useServices } from '../../data/services'
-import { draftOf, setDraftDictated, setDraftText, useDraftWords } from '../drafts'
+import { type DictationEvent, type DictationHost, type DictationState, type DownloadStop, useServices } from '../../data/Services'
+import { draftOf, setDraftDictated, setDraftText, useDraftWords } from '../composer/drafts'
 import { joined, live } from './live'
 import { chooseMicrophone, microphoneToUse, useChosenMicrophone, useMicrophones } from './microphones'
 import { type Record, type Recorded, record as recordMicrophone } from './recorder'

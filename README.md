@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <b>Stop babysitting tabs and terminals.</b><br />
+  <b>Building software has never felt so fast</b><br />
   Tell Althar's coordinator what you want. It puts agents to work, can have a model from another lab review them, and brings you back finished work, with the proof.
 </p>
 
@@ -87,6 +87,21 @@ Althar runs the agents under your own sign-ins. When one plan runs out of usage,
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/usage-dark.gif" />
         <img src="brand/export/reels/usage.gif" width="100%" alt="A task out of usage: Claude Code reached its limit, and the menu offers to continue the step with Codex, on either of its accounts, or with Gemini, which is then moved to." />
+      </picture>
+    </td>
+  </tr>
+  <tr>
+    <td width="36%" valign="middle">
+
+### Workers <sup><kbd>new</kbd></sup>
+
+Add a Linux machine of yours as a worker, and your tasks' agents run there instead of on your Mac, with their setup, tests and dev servers. Their work comes back as commits. In early access.
+
+</td>
+    <td width="64%" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="brand/export/reels/workers-dark.gif" />
+        <img src="brand/export/reels/workers.gif" width="100%" alt="Settings, Computers: this Mac and four Linux workers, at work, free, full and offline. The one at work opens to its task and what it has free." />
       </picture>
     </td>
   </tr>

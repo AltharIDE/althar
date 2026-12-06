@@ -2,7 +2,7 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { isIP } from 'node:net'
 
-import { bindWorkerRelay } from '../src/relayServer.ts'
+import { bindWorkerRelay } from '../src/relay/relayServer.ts'
 
 const usage = 'Usage: bun run start:relay <listen-ip> <port> <certificate.pem> <key.pem> <routes.json>'
 

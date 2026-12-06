@@ -330,6 +330,60 @@ fn append_tail(tail: &mut Vec<u8>, data: &[u8]) {
 /// Installs the tools a run needs with the release's own installer (`althar-host worker tools`), into the worker's
 /// folder, without root: each folder it says (`path\t<folder>`) goes first on the run's PATH; what else it says is kept
 /// as the setup's output, so a failure reaches the home with its words.
+/// The tools a unit is given (`TOOLS_VARIABLE`), where it runs no setup: installed already by its run's setup, they are only
+/// found, quickly, and put first on its PATH; one that can't be is said on its output, and it runs without it.
+pub(crate) async fn install_given_tools() {
+    let given = env::var(TOOLS_VARIABLE).unwrap_or_default();
+    let tools: Vec<&str> = given.split_whitespace().collect();
+    if tools.is_empty() {
+        return;
+    }
+    let installed = install_tools(&tools, LIMIT).await;
+    if installed.exit_code != 0 {
+        eprintln!(
+            "Couldn't find the tools its setup installed: {}",
+            String::from_utf8_lossy(&installed.output_tail).trim()
+        );
+    }
+}
+
+/// Install the home's known agent programs and run the same readiness check as Settings.
+pub(crate) async fn check_agents(agents: &[String]) -> io::Result<bool> {
+    let program = env::current_exe()?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| io::Error::other("Althar could not find its own release"))?;
+    let worker = program.join("dist/althar-worker.js");
+    let mut command = Command::new(program.join("node/bin/node"));
+    worker_environment(&mut command);
+    // The check launches its sandbox probe through this user's systemd.
+    for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+        if let Some(value) = env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    if worker.is_file() {
+        command.arg(worker);
+    } else {
+        command
+            .arg(program.join("dist/althar-host.js"))
+            .arg("worker");
+    }
+    let status = timeout(
+        Duration::from_secs(30 * 60),
+        command
+            .args(["check", "--agents"])
+            .args(agents)
+            .current_dir(env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await??;
+    Ok(status.success())
+}
+
 async fn install_tools(tools: &[&str], duration: Duration) -> AgentWorkspaceSetupResult {
     let mut output_tail = Vec::with_capacity(OUTPUT_BYTES);
     let Some(program) = env::current_exe()

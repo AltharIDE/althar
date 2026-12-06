@@ -1,5 +1,5 @@
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
 import { Path } from '../Path/Path'
 import s from './FileChanges.module.css'
 

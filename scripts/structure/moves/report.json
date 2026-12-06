@@ -1,0 +1,14 @@
+{
+  "moves": {
+    "apps/report/scripts/fake-linear.ts": "apps/report/scripts/fakeLinear.ts",
+    "apps/report/src/describe.ts": "apps/report/src/reports/describe.ts",
+    "apps/report/src/limits.ts": "apps/report/src/reports/limits.ts",
+    "apps/report/src/linear.ts": "apps/report/src/linear/linear.ts",
+    "apps/report/src/report.ts": "apps/report/src/reports/report.ts",
+    "apps/report/src/values.ts": "apps/report/src/reports/values.ts",
+    "apps/report/tests/describe.test.ts": "apps/report/tests/reports/describe.test.ts",
+    "apps/report/tests/limits.test.ts": "apps/report/tests/reports/limits.test.ts",
+    "apps/report/tests/linear.test.ts": "apps/report/tests/linear/linear.test.ts",
+    "apps/report/tests/validation.test.ts": "apps/report/tests/reports/validation.test.ts"
+  }
+}

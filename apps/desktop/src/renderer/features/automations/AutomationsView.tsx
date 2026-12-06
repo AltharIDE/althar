@@ -1,13 +1,13 @@
-import { Problem } from '@althar/ui'
+import { Problem } from '@althar/ui/primitives'
 import { useEffect, useState } from 'react'
 
 import type { AgentStatus, AutomationDefinition, AutomationStep, AutomationSummary } from '@althar/contracts'
 import { type AutomationLimit, AutomationPage, Automations, type AutomationTile } from '@althar/ui/screens'
 
-import { platform } from '../../shared/device'
-import { PartPending } from '../../shared/Pending'
-import { usePreferences } from '../../shared/usePreferences'
-import { useNow } from '../../shared/time'
+import { platform } from '../../shared/words/device'
+import { PartPending } from '../../shared/window/Pending'
+import { usePreferences } from '../../shared/window/usePreferences'
+import { useNow } from '../../shared/words/time'
 import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
 import { AutomationCardOf } from './AutomationCardOf'
 import { type AutomationModel, type AutomationsModel, useAutomation, useAutomations, useNewAutomation } from './useAutomations'
@@ -18,6 +18,7 @@ import {
   LATE,
   markOf,
   minuteChoices,
+  REVIEW_SCOPE,
   type Starter,
   STARTERS,
   standingOf,
@@ -69,6 +70,19 @@ const limitsOf = (
   change: (definition: AutomationDefinition) => void,
   posts?: { readonly on: boolean; readonly set: (on: boolean) => void },
 ): ReadonlyArray<AutomationLimit> => [
+  ...(definition.work.kind === 'review'
+    ? [
+        {
+          id: 'reviewScope',
+          kind: 'select' as const,
+          title: words.reviewScope,
+          value: definition.work.reviewRequested ? 'requested' : 'all',
+          options: REVIEW_SCOPE,
+          onChange: (value: string) =>
+            change({ ...definition, work: value === 'requested' ? { kind: 'review', reviewRequested: true } : { kind: 'review' } }),
+        },
+      ]
+    : []),
   {
     id: 'allow',
     kind: 'switch',
