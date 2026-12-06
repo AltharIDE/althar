@@ -1,6 +1,6 @@
-//! Two nodes of a region: a client reaching a home linked to the other node, found by announcement or by asking,
-//! a newer link on one node displacing the older on the other whichever comes up first, and the mesh port refusing
-//! what isn't a peer.
+//! Two nodes of a region: a client reaching a home linked to the other node, found by announcement or by asking, by
+//! the name it asked for, a newer link on one node displacing the older on the other whichever comes up first, and
+//! the mesh port refusing what isn't a peer.
 
 mod common;
 
@@ -85,20 +85,17 @@ async fn a_client_reaches_a_home_linked_to_the_other_node() {
     };
     assert!(echo_round(&mut stream, b"across the mesh").await);
     assert!(echo_round(&mut stream, &vec![9u8; 300_000]).await);
-    let headers = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
+    let opened = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
         .await
         .ok()
         .flatten();
-    let header = |name: &str| {
-        headers
-            .as_ref()
-            .and_then(|headers| headers.get(name))
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned)
+    let Some(opened) = opened else {
+        panic!("the home saw the stream");
     };
-    // The node the client reached, and the client as that node saw it.
-    assert_eq!(header("althar-relay-node").as_deref(), Some("eu-1"));
-    assert_eq!(header("althar-client").as_deref(), Some("127.0.0.1"));
+    // The name the client asked for, the node it reached, and the client as that node saw it.
+    assert_eq!(opened.authority, format!("{}:443", home_name("eu")));
+    assert_eq!(opened.header("althar-relay-node"), Some("eu-1"));
+    assert_eq!(opened.header("althar-client"), Some("127.0.0.1"));
     assert!(
         eventually(Duration::from_secs(5), || async {
             b.metric("althar_relay_peer_requests_total{kind=\"connect\"}")
@@ -114,6 +111,30 @@ async fn a_client_reaches_a_home_linked_to_the_other_node() {
         a.metric("althar_relay_peer_lookups_total{result=\"found\"}")
             .await,
         Some(0.0)
+    );
+}
+
+#[tokio::test]
+async fn a_worker_forwarded_to_the_other_node_reaches_its_home_by_the_name_it_asked_for() {
+    let world = World::new();
+    let (a, b) = two_nodes(&world).await;
+    let mut home = linked(&world, &b, HomeOptions::default()).await;
+    assert!(reaches(&world, a.public, &workers_name("eu")).await);
+    let opened = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
+        .await
+        .ok()
+        .flatten();
+    let Some(opened) = opened else {
+        panic!("the home saw the stream");
+    };
+    // Carried across the mesh, the stream keeps the door the worker asked for.
+    assert_eq!(opened.authority, format!("{}:443", workers_name("eu")));
+    assert_eq!(opened.header("althar-relay-node"), Some("eu-1"));
+    assert_eq!(opened.header("althar-client"), Some("127.0.0.1"));
+    assert_eq!(
+        b.metric("althar_relay_peer_requests_total{kind=\"connect\"}")
+            .await,
+        Some(1.0)
     );
 }
 

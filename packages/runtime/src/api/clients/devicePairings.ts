@@ -18,6 +18,7 @@ import { encodePairingCode } from '@althar/transport-node'
 import { Clock, Context, Effect, Layer, Schema, Semaphore } from 'effect'
 
 import { ClientIdentities } from './identities'
+import { RuntimeConfig } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
 
 const LIFETIME = 5 * 60_000
@@ -64,7 +65,7 @@ export class DevicePairings extends Context.Service<
     reachable(reach: PhoneReach | null): Effect.Effect<void>
     /** The relayed door gives the home's relay names, in order, as it opens, and null as it closes. */
     relayed(names: ReadonlyArray<string> | null): Effect.Effect<void>
-    /** The home's relay names, which pairing codes and connection info carry: none without a relay. */
+    /** The home's relay names, which pairing codes and connection info carry, and its workers hear as theirs: none without a relay. */
     relays(): Effect.Effect<ReadonlyArray<string>>
     /** The desktop's own home lets a window turn its listener on and off. */
     switchable(change: PhoneSwitch, on: boolean): Effect.Effect<void>
@@ -83,6 +84,9 @@ export class DevicePairings extends Context.Service<
       let relays: ReadonlyArray<string> = []
       let change: PhoneSwitch | null = null
       let on = false
+      // Its workers hear its names for them at the relay with each heartbeat (apps/relay/PROTOCOL.md, section 9): told as
+      // they change, and given to a worker port that opens later as it opens (api/workerHome/execution.ts).
+      const workers = (yield* RuntimeConfig).workers
       const access = () =>
         Effect.succeed<PhoneAccess>({
           origin: reach?.origin ?? null,
@@ -207,6 +211,7 @@ export class DevicePairings extends Context.Service<
         relayed: (names) =>
           Effect.sync(() => {
             relays = names ?? []
+            workers?.relayNames?.(relays)
           }),
         relays: () => Effect.sync(() => relays),
         switchable: (given, wasOn) =>

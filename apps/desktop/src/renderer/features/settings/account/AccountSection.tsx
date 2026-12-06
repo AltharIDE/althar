@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 
 import { type CloudAccountModel, useCloudAccount } from '../../../shared/account/useCloudAccount'
+import { AccountRelay } from '../../../shared/relay/RelayPlaces'
 import { type CloudSignInModel, useCloudSignIn } from '../../../shared/account/useCloudSignIn'
 import s from './AccountSection.module.css'
 
@@ -57,6 +58,7 @@ export function AccountSection({ signInAsked = false, onTaken }: { signInAsked?:
         onRemovePicture={model.removePicture}
         problems={model.problems}
       />
+      <AccountRelay />
       <SignInWays
         ways={model.ways.rows}
         failed={model.ways.failed}
