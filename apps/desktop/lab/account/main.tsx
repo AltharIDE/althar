@@ -104,14 +104,9 @@ function Lab() {
               {one.name}
             </button>
           ))}
-          <span className={s.rule} />
-          {MOMENTS.map((one, i) => (
-            <button key={one.key} type="button" aria-pressed={m === one.key} onClick={() => jump({ m: one.key })}>
-              <kbd>{i + 1}</kbd>
-              {one.label}
-            </button>
-          ))}
-          <span className={s.gap} />
+          <span className={s.caption} title={direction.line}>
+            {direction.line}
+          </span>
           <button type="button" aria-pressed={picture} onClick={() => go({ picture: !picture })}>
             <kbd>P</kbd>
             With a picture
@@ -126,9 +121,13 @@ function Lab() {
           </button>
         </div>
         <div className={s.row}>
-          <span className={s.caption} title={direction.line}>
-            {direction.line}
-          </span>
+          {MOMENTS.map((one, i) => (
+            <button key={one.key} type="button" aria-pressed={m === one.key} onClick={() => jump({ m: one.key })}>
+              <kbd>{i + 1}</kbd>
+              {one.label}
+            </button>
+          ))}
+          <span className={s.gap} />
           {waiting && (
             <button type="button" className={s.play} onClick={model.confirm}>
               <kbd>Y</kbd>

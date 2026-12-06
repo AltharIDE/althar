@@ -71,6 +71,35 @@ export type Phase =
   /** The code ran out before the browser confirmed it. */
   | 'ranOut'
 
+/**
+ * Why the account is signed out here: the person chose to, here; or not: their session here was ended from another of
+ * their computers, it ran out unused, or this computer was unlinked from another.
+ */
+export type OutReason = 'chose' | 'ended' | 'expired' | 'removed'
+
+/** What the account knows of why it was signed out, when it wasn't chosen here: from where, and when, as the cloud says. */
+export const ELSEWHERE = { from: 'Mac mini', at: 'today at 13:40' }
+
+/** A computer linked to the account: signed in to it, and reachable from anywhere where its relay is on. */
+export interface Computer {
+  readonly id: string
+  readonly name: string
+  readonly kind: 'laptop' | 'desktop' | 'server'
+  /** This computer. */
+  readonly here?: boolean
+  /** Its relay is on: Reach this computer from anywhere. */
+  readonly relay: boolean
+  /** When it was last seen, as the person reads it; null while it is online. */
+  readonly seen: string | null
+}
+
+export const COMPUTERS: readonly Computer[] = [
+  { id: 'here', name: 'MacBook Pro', kind: 'laptop', here: true, relay: true, seen: null },
+  { id: 'mini', name: 'Mac mini', kind: 'desktop', relay: true, seen: null },
+  { id: 'build', name: 'build-box', kind: 'server', relay: false, seen: '3 days ago' },
+  { id: 'thinkpad', name: 'ThinkPad X1 Carbon', kind: 'laptop', relay: false, seen: '26 November' },
+]
+
 /** Deleting: asked, or waiting on the passkey that confirms it. */
 export type Deleting = null | 'ask' | 'passkey'
 
@@ -81,8 +110,13 @@ export interface AccountState {
   /** The day the account is deleted, where deleting it is under way. */
   readonly deletion: string | null
   readonly deleting: Deleting
-  /** Signed out here, by the person, this session: the offer says the projects are as they were. */
-  readonly signedOut: boolean
+  /** Why it is signed out, where it is: chosen here, or not. */
+  readonly outReason: OutReason | null
+  /** The bar's line on a sign-out not chosen here, put aside. */
+  readonly noticeAside: boolean
+  readonly computers: readonly Computer[]
+  /** A computer asked to be unlinked, its dialog open. */
+  readonly unlinking: string | null
   /** A way being linked or added, waiting on the browser or the passkey. */
   readonly linking: string | null
 }
@@ -95,7 +129,7 @@ export const DELETED_ON_FULL = '5 January 2027'
 export const CODE_SECONDS = 600
 
 /** The lab's moments, as its bar jumps to them. */
-export type Moment = 'in' | 'deleting' | 'scheduled' | 'out' | 'code' | 'ranOut'
+export type Moment = 'in' | 'deleting' | 'scheduled' | 'out' | 'code' | 'ranOut' | 'ended' | 'expired' | 'removed'
 
 export const MOMENTS: readonly { readonly key: Moment; readonly label: string }[] = [
   { key: 'in', label: 'Signed in' },
@@ -104,10 +138,25 @@ export const MOMENTS: readonly { readonly key: Moment; readonly label: string }[
   { key: 'out', label: 'Signed out' },
   { key: 'code', label: 'Signing in' },
   { key: 'ranOut', label: 'Code ran out' },
+  { key: 'ended', label: 'Ended elsewhere' },
+  { key: 'expired', label: 'Sign-in ran out' },
+  { key: 'removed', label: 'Unlinked elsewhere' },
 ]
 
+/** Signed out without choosing to: the reasons that aren't the person's own press here. */
+export const unchosen = (reason: OutReason | null): reason is 'ended' | 'expired' | 'removed' =>
+  reason === 'ended' || reason === 'expired' || reason === 'removed'
+
 export const momentOf = (state: AccountState): Moment =>
-  state.phase !== 'in' ? state.phase : state.deleting !== null ? 'deleting' : state.deletion !== null ? 'scheduled' : 'in'
+  state.phase === 'out' && unchosen(state.outReason)
+    ? state.outReason
+    : state.phase !== 'in'
+      ? state.phase
+      : state.deleting !== null
+        ? 'deleting'
+        : state.deletion !== null
+          ? 'scheduled'
+          : 'in'
 
 const startOf = (person: Person): AccountState => ({
   phase: 'in',
@@ -115,7 +164,10 @@ const startOf = (person: Person): AccountState => ({
   ways: waysOf(person),
   deletion: null,
   deleting: null,
-  signedOut: false,
+  outReason: null,
+  noticeAside: false,
+  computers: COMPUTERS,
+  unlinking: null,
   linking: null,
 })
 
@@ -134,6 +186,10 @@ export const stateAt = (moment: Moment, person: Person): AccountState => {
       return { ...start, phase: 'code' }
     case 'ranOut':
       return { ...start, phase: 'ranOut' }
+    case 'ended':
+    case 'expired':
+    case 'removed':
+      return { ...start, phase: 'out', outReason: moment }
   }
 }
 
@@ -158,6 +214,12 @@ export interface AccountModel {
   readonly link: (kind: LinkKind) => void
   readonly unlink: (id: string) => void
   readonly addPasskey: () => void
+  readonly askUnlinkComputer: (id: string) => void
+  readonly closeUnlinkComputer: () => void
+  /** Unlinks a computer: it signs out, and its relay goes off. */
+  readonly unlinkComputer: (id: string) => void
+  /** Puts the bar's line on a sign-out not chosen here aside. */
+  readonly putNoticeAside: () => void
 }
 
 /** Why a handle won't do, or null. */
@@ -221,14 +283,14 @@ export function useAccount(moment: Moment, person: Person, onMoment: (moment: Mo
     setName: (name) => setPerson({ name }),
     setHandle: (handle) => setPerson({ handle }),
     setPicture: (picture) => setPerson({ picture }),
-    signOut: () => set({ phase: 'out', signedOut: true, deleting: null }),
+    signOut: () => set({ phase: 'out', outReason: 'chose', deleting: null }),
     signIn: () => {
       setLeft(CODE_SECONDS)
       setCode((was) => (state.phase === 'ranOut' ? (was === CODE ? NEXT_CODE : CODE) : was))
       set({ phase: 'code' })
     },
     cancelSignIn: () => set({ phase: 'out' }),
-    confirm: () => set({ phase: 'in', signedOut: false }),
+    confirm: () => set({ phase: 'in', outReason: null, noticeAside: false }),
     askDelete: () => set({ deleting: 'ask' }),
     closeDelete: () => set({ deleting: null }),
     delete: () => {
@@ -251,6 +313,10 @@ export function useAccount(moment: Moment, person: Person, onMoment: (moment: Mo
       )
     },
     unlink: (id) => setState((was) => ({ ...was, ways: was.ways.filter((way) => way.id !== id) })),
+    askUnlinkComputer: (id) => set({ unlinking: id }),
+    closeUnlinkComputer: () => set({ unlinking: null }),
+    unlinkComputer: (id) => setState((was) => ({ ...was, unlinking: null, computers: was.computers.filter((one) => one.id !== id) })),
+    putNoticeAside: () => set({ noticeAside: true }),
     addPasskey: () => {
       set({ linking: 'passkey-new' })
       later(1400, () =>

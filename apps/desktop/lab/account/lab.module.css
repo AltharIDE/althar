@@ -101,6 +101,26 @@
   align-items: center;
   gap: 6px;
 }
+.cardWas {
+  opacity: 0.72;
+  filter: saturate(0.6);
+}
+/* something to do: sign in again, as the side list's dot says it */
+.cardDot {
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  border-radius: 99px;
+  background: var(--signal);
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .cardGo {
   color: var(--t-4);
 }
@@ -168,7 +188,7 @@
 .caption {
   flex: 1;
   min-width: 0;
-  padding-left: 9px;
+  padding: 0 12px;
   overflow: hidden;
   color: var(--t-3);
   text-overflow: ellipsis;

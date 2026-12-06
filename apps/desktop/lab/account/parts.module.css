@@ -360,3 +360,9 @@
   line-height: 1.5;
   color: var(--t-3);
 }
+
+/* Signed out without choosing to: the picture stays, quieter, so it is plain whose account it was */
+.heroWas {
+  opacity: 0.72;
+  filter: saturate(0.6);
+}

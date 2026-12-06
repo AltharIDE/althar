@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { PlanGauge, ProjectTabs } from '@althar/ui/chrome'
+import { PlanGauge, ProjectTabs, SignInEnds } from '@althar/ui/chrome'
 import { HalftoneMark, Icon, ProjectInk } from '@althar/ui/foundations'
 import { IconButton, Spinner } from '@althar/ui/primitives'
 import {
@@ -19,12 +19,13 @@ import { QuickCards } from '../../src/renderer/features/settings/QuickCards'
 import { GROUPS, type Section, sectionText } from '../../src/renderer/features/settings/setting/sections'
 import { text } from '../../src/renderer/features/settings/setting/text'
 import { CLAUDE_PLENTY, CODEX_PLENTY } from '../../../../packages/ui/src/fixtures/home/plan'
-import type { AccountModel } from './account'
+import { type AccountModel, unchosen } from './account'
 import { Avatar } from './Avatar'
 import { DeleteAccount, DeleteDialog, DeletionBanner } from './DeleteAccount'
 import { ProfileHead, ProfileHero, ProfileRows } from './ProfileRows'
 import { SignInHero, SignInOffer } from './SignInOffer'
 import { ThisComputer, WaysIn } from './WaysIn'
+import { UnlinkDialog, YourComputers } from './YourComputers'
 import { words } from './words'
 import s from './lab.module.css'
 
@@ -91,6 +92,13 @@ export function SettingsWindow({
         end={
           <>
             <PlanGauge agents={[CLAUDE_PLENTY, CODEX_PLENTY]} />
+            <SignedOutLine
+              model={model}
+              onSignIn={() => {
+                onOpen(accountHome(d, model))
+                model.signIn()
+              }}
+            />
             <IconButton icon="gear" label={text.gear} size="small" />
           </>
         }
@@ -100,6 +108,7 @@ export function SettingsWindow({
         <Settings d={d} model={model} open={shown} onOpen={onOpen} />
       </div>
       <DeleteDialog model={model} />
+      <UnlinkDialog model={model} />
     </div>
   )
 }
@@ -189,7 +198,7 @@ function SectionBody({ d, model, open }: { d: Direction; model: AccountModel; op
         <>
           <ProfileHero model={model} />
           <WaysIn model={model} />
-          <ThisComputer model={model} />
+          <YourComputers model={model} />
           <DeleteAccount model={model} />
         </>
       )
@@ -213,9 +222,13 @@ function SectionBody({ d, model, open }: { d: Direction; model: AccountModel; op
 
 /** Who you are, above everything on the side: pressed, the account's page. Signed out, the way in. */
 function AccountCard({ model, current, onOpen }: { model: AccountModel; current: boolean; onOpen: () => void }) {
-  const { person, phase } = model.state
+  const { person, phase, outReason } = model.state
+  // Signed out without choosing to, the card keeps who it was, says so, and has the dot of something to do.
+  const was = phase !== 'in' && unchosen(outReason)
+  const known = phase === 'in' || was
   // Waiting on the browser is said on the card only away from the page that says it already.
   const waiting = phase === 'code' && !current
+  const line = phase === 'in' ? `@${person.handle}` : waiting ? null : was ? words.signedOutCard : 'Or make an account'
   return (
     <button
       type="button"
@@ -223,31 +236,51 @@ function AccountCard({ model, current, onOpen }: { model: AccountModel; current:
       aria-current={current ? 'page' : undefined}
       onClick={onOpen}
     >
-      {phase === 'in' ? (
-        <Avatar person={person} size={36} />
+      {known ? (
+        <Avatar person={person} size={36} {...(was ? { className: s.cardWas } : {})} />
       ) : (
         <span className={s.cardMark} aria-hidden="true">
           <HalftoneMark size={20} rise={false} />
         </span>
       )}
       <span className={s.cardWords}>
-        <span className={s.cardName} title={phase === 'in' ? person.name : undefined}>
-          {phase === 'in' ? person.name : words.offerTitle}
+        <span className={s.cardName} title={known ? person.name : undefined}>
+          {known ? person.name : words.offerTitle}
         </span>
-        <span className={s.cardLine} title={phase === 'in' ? `@${person.handle}` : undefined}>
-          {phase === 'in' ? (
-            `@${person.handle}`
-          ) : waiting ? (
+        <span className={s.cardLine} title={line ?? undefined}>
+          {line ?? (
             <span className={s.cardWaiting}>
               <Spinner size="small" /> {words.waiting}
             </span>
-          ) : (
-            'Or make an account'
           )}
         </span>
       </span>
-      <Icon name="chevron" size={12} className={s.cardGo} />
+      {was && phase === 'out' ? (
+        <>
+          <span className={s.cardDot} aria-hidden="true" />
+          <span className={s.hidden}>, {words.signInAgain}</span>
+        </>
+      ) : (
+        <Icon name="chevron" size={12} className={s.cardGo} />
+      )}
     </button>
+  )
+}
+
+/**
+ * Signed out without choosing to, wherever the window is: the bar's one line for a sign-in that ended, as an agent's
+ * has, saying why, with Sign in again, which opens the account and starts it; it can be put aside.
+ */
+function SignedOutLine({ model, onSignIn }: { model: AccountModel; onSignIn: () => void }) {
+  const { phase, outReason, noticeAside } = model.state
+  if (phase !== 'out' || !unchosen(outReason) || noticeAside) return null
+  return (
+    <SignInEnds
+      whose="Althar"
+      onSignIn={onSignIn}
+      onDismiss={model.putNoticeAside}
+      text={{ ended: () => words.barWhy[outReason], endedShort: words.barShort, signIn: words.signInAgain }}
+    />
   )
 }
 

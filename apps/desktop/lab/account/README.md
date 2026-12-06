@@ -9,7 +9,7 @@ cd apps/desktop && ../../node_modules/.bin/vp dev --config lab/account/vite.conf
 At `http://localhost:6173` (Run › Account lab). The bar along the bottom, or its keys, swaps in place:
 
 - **A / B / C** the direction
-- **1–6** the moment: signed in, deleting (the dialog), deletion scheduled (the banner), signed out, signing in (the code), the code ran out
+- **1–9** the moment: signed in, deleting (the dialog), deletion scheduled (the banner), signed out, signing in (the code), the code ran out, and signed out without choosing to: ended from another device, the sign-in ran out, this Mac unlinked from another
 - **Y** while the code waits: the browser confirms it, and you're signed in
 - **P** with a picture, **L** the longest name, **T** light or dark
 
@@ -29,6 +29,11 @@ Everything clicks through: sign out and in again, edit the name and handle (Ente
 - **C · Beside About.** One quiet section, Your account, in the last group beside About Althar. Its page reads who you are as a fact (picture, name, handle) with Edit profile… opening a dialog that saves at once, then the ways in, this Mac, Delete. *Gives* the calmest Settings, honest about an account that does little yet, and a handle that changes only on a deliberate Save. *Costs* finding it (it sits at the bottom of a long list, often below the fold), and it departs from the agreed group-at-the-top; organizations won't fit there.
 
 **Picked: B** (6 December). The lab opens on it. Refined since: its page heads with who you are, the picture large (80px) beside the name and the handle, one size. Press the picture or drop one on it to change it; the round button on its edge changes or removes one already there. Signed out, the page keeps that shape: the circle holds Althar's mark, and the way in, then the code, sits beside it, so nothing jumps as you sign in or out. A and C stay in the bar, as they were, to compare.
+
+Then two more, in B:
+
+- **Your computers,** in place of On this Mac: each computer linked to the account, this Mac first, by its name, Online or when it was last seen, and Reachable from anywhere or Only on its own network (its relay on or off; the relay itself is drawn in its own prototype). This Mac signs out at its end; another is unlinked from its menu, after a dialog that says it signs out, can no longer be reached from anywhere, and keeps its projects.
+- **Signed out without choosing to:** the session ended from another device, the sign-in ran out, or this Mac was unlinked from another. Never an error: each says why (from where and when, as the cloud says), that your projects here still work, and Sign in again. It shows on the account page (your picture stays, quieter, so it is plain whose account it was), on the card on top (your name, Signed out, and the dot of something to do), and in the window's bar, as the one line an agent's ended sign-in has there, wherever you are; its Sign in again opens the account with the code already started, and it can be put aside.
 
 ## Pictures
 
