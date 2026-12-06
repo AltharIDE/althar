@@ -1,6 +1,11 @@
+import type { QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
-import { readAhead, reads, threadReads } from './reads'
+import type { ProjectList } from '@althar/contracts'
+
+import { keptStoreOf } from '../features/tabs/kept'
+import type { Client } from './client'
+import { keys, readAhead, reads, threadReads } from './reads'
 import { useServices } from './Services'
 
 /*
@@ -10,7 +15,14 @@ import { useServices } from './Services'
  * way, so the task opens on what the window holds. One the window holds and
  * the feed hasn't said is out of date isn't read again, and a press joins a
  * read already under way. A pointer passing over a board on its way
- * elsewhere reads nothing: only one that stays a moment (`REST`).
+ * elsewhere reads nothing: only one that stays a moment (`REST`). Once read,
+ * if the pointer or the keys are still on it, its screen is drawn ahead,
+ * hidden (`KeptStore.prepare`), so the click shows it as a kept one shows
+ * again; a press is followed by its click too soon for that.
+ *
+ * Only a task's thread: a project's own conversation opens as its project (the
+ * task route's `beforeLoad`), which a thread the window holds as a task's
+ * would skip; and with no projects held, which it is can't be told.
  */
 
 /** The attribute that says which task's thread an element opens. */
@@ -29,12 +41,31 @@ const openedBy = (target: EventTarget | null): { element: Element; threadId: str
   return element === null || threadId === '' ? null : { element, threadId }
 }
 
+/** Whether a thread is a task's, as the projects the window holds say. */
+const aTask = (cache: QueryClient, threadId: string) => {
+  const listed = cache.getQueryData<ProjectList>(keys.projects)
+  return listed !== undefined && !listed.projects.some((one) => one.coordinatorThreadId === threadId)
+}
+
+/** Reads a task's thread ahead, and once it is read, draws its screen ahead if the person `still` reaches for it. */
+const readTask = (client: Client, cache: QueryClient, threadId: string, still?: () => boolean) => {
+  if (!aTask(cache, threadId)) return
+  const reading = threadReads(reads(client), threadId)
+  readAhead(cache, reading)
+  if (still === undefined) return
+  void Promise.all(reading.map((options) => cache.ensureQueryData(options))).then(
+    () => {
+      if (still()) keptStoreOf(client).prepare({ kind: 'thread', threadId })
+    },
+    // Not read: it opens as it would have, reading it then.
+    () => undefined,
+  )
+}
+
 /** Reads ahead, for the whole window, the task whatever the person reaches for opens. */
 export const useReadOnIntent = () => {
   const { client, cache } = useServices()
   useEffect(() => {
-    const read = reads(client)
-    const ahead = (threadId: string) => readAhead(cache, threadReads(read, threadId))
     /** What the pointer, or the focus, rests on, and the read waiting for it to stay: each its own, so one moving on leaves the other's. */
     const resting = () => {
       let on: Element | null = null
@@ -45,13 +76,13 @@ export const useReadOnIntent = () => {
           if (found?.element === on) return
           clearTimeout(timer)
           on = found?.element ?? null
-          if (found !== null) timer = setTimeout(() => ahead(found.threadId), REST)
+          if (found !== null) timer = setTimeout(() => readTask(client, cache, found.threadId, () => on === found.element), REST)
         },
         // Read at once, and not again as it goes on resting there.
         now: (found: { element: Element; threadId: string }) => {
           clearTimeout(timer)
           on = found.element
-          ahead(found.threadId)
+          readTask(client, cache, found.threadId)
         },
         stop: () => clearTimeout(timer),
       }
@@ -84,12 +115,16 @@ export const useReadOnIntent = () => {
   }, [client, cache])
 }
 
-/** Reads ahead the task `threadId` once it has stayed chosen a moment, as a row chosen by the keys in a list whose field keeps the focus. */
+/** Reads ahead the task `threadId` once it has stayed chosen a moment, as a row chosen by the keys in a list whose field keeps the focus, and draws its screen ahead while it stays chosen. */
 export const useReadChosen = (threadId: string | undefined) => {
   const { client, cache } = useServices()
   useEffect(() => {
     if (threadId === undefined || threadId === '') return
-    const timer = setTimeout(() => readAhead(cache, threadReads(reads(client), threadId)), REST)
-    return () => clearTimeout(timer)
+    let chosen = true
+    const timer = setTimeout(() => readTask(client, cache, threadId, () => chosen), REST)
+    return () => {
+      chosen = false
+      clearTimeout(timer)
+    }
   }, [client, cache, threadId])
 }

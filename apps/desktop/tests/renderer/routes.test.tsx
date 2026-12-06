@@ -13,7 +13,7 @@ import { projectRoute } from '../../src/renderer/features/project/route'
 import { keptStoreOf } from '../../src/renderer/features/tabs/kept'
 import { originStoreOf } from '../../src/renderer/features/task/origin'
 import { keptFrom } from '../../src/renderer/features/tabs/tabs'
-import { keys } from '../../src/renderer/data/reads'
+import { keys, reads } from '../../src/renderer/data/reads'
 import { ServicesProvider } from '../../src/renderer/data/Services'
 import { rootRoute } from '../../src/renderer/root'
 import { automationsSnapshot, card, coordinatorSnapshot, fakeClient, items, project, snapshot } from '../fixtures'
@@ -144,8 +144,23 @@ describe('back from a task', () => {
       await settled()
     }
     const views = () => within(screen.getByRole('radiogroup', { name: 'View' }))
-    return { client, router, settled, intoAndBack, views }
+    return { client, cache: services.cache, router, settled, intoAndBack, views }
   }
+
+  it('shows a task drawn ahead as the person reached for it as it was drawn, not drawn again', async () => {
+    const { client, cache, router } = windowAt('/')
+    await waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe('/'))
+    await act(() => cache.prefetchQuery(reads(client).thread('th1')))
+    act(() => keptStoreOf(client).prepare({ kind: 'thread', threadId: 'th1' }))
+    const hidden = (element: Element) => element.closest('[style*="display: none"]') !== null
+    // Drawn, and hidden: before it is opened, its way back is to its own project.
+    const back = await screen.findByRole('button', { name: 'Back to p1', hidden: true })
+    expect(hidden(back)).toBe(true)
+    await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th1' } }))
+    // Opened from the home, the same button, shown, goes back there.
+    expect(await screen.findByRole('button', { name: 'Back to Home' })).toBe(back)
+    expect(hidden(back)).toBe(false)
+  })
 
   it('opened from a card in the conversation, goes back to the conversation, not to an automation opened before', async () => {
     // An automation open in Automations, as its address keeps it.

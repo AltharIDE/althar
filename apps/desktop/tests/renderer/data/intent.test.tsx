@@ -6,7 +6,8 @@ import type { ThreadSnapshot } from '@althar/contracts'
 import { opens, REST, useReadChosen, useReadOnIntent } from '../../../src/renderer/data/intent'
 import { keys } from '../../../src/renderer/data/reads'
 import { ServicesProvider } from '../../../src/renderer/data/Services'
-import { fakeClient, snapshot } from '../../fixtures'
+import { keptStoreOf } from '../../../src/renderer/features/tabs/kept'
+import { fakeClient, project, snapshot } from '../../fixtures'
 import { servicesFor } from '../../render'
 
 function Window({ chosen }: { chosen?: string }) {
@@ -20,6 +21,9 @@ function Window({ chosen }: { chosen?: string }) {
       <button type="button" {...opens('th2')}>
         Open the second
       </button>
+      <button type="button" {...opens('co1')}>
+        Talk to the coordinator
+      </button>
       <p>Nothing to open</p>
     </>
   )
@@ -28,6 +32,8 @@ function Window({ chosen }: { chosen?: string }) {
 const opened = () => {
   const getThread = vi.fn(async ({ threadId }: { threadId: string }) => snapshot({ threadId }) as ThreadSnapshot)
   const services = servicesFor(fakeClient({ getThread }).client)
+  // The projects the window holds, which say which threads are tasks'.
+  services.cache.setQueryData(keys.projects, { cursor: 0, projects: [{ ...project, coordinatorThreadId: 'co1' }] })
   const shown = render(
     <ServicesProvider value={services}>
       <Window />
@@ -39,7 +45,8 @@ const opened = () => {
         <Window {...(chosen === undefined ? {} : { chosen })} />
       </ServicesProvider>,
     )
-  return { getThread, cache: services.cache, choose }
+  const ahead = () => keptStoreOf(services.client).get().ahead?.key ?? null
+  return { getThread, cache: services.cache, choose, ahead }
 }
 
 const read = (getThread: ReturnType<typeof opened>['getThread']) => getThread.mock.calls.map(([asked]) => asked.threadId)
@@ -55,6 +62,37 @@ describe('a task read ahead as the person reaches for it', () => {
     expect(read(getThread)).toEqual([])
     await act(() => vi.advanceTimersByTimeAsync(1))
     expect(read(getThread)).toEqual(['th1'])
+  })
+
+  it('draws the screen of a task read as the pointer rests on it, once read, and of none it moved off meanwhile', async () => {
+    const { ahead } = opened()
+    fireEvent.pointerOver(screen.getByRole('button', { name: 'Open the first' }))
+    await act(() => vi.advanceTimersByTimeAsync(REST))
+    expect(ahead()).toBe('thread:th1')
+    fireEvent.pointerOver(screen.getByRole('button', { name: 'Open the second' }))
+    await act(() => vi.advanceTimersByTimeAsync(REST - 1))
+    // Moved off before its read is under way, and before it has landed: nothing of the second is drawn.
+    fireEvent.pointerOver(screen.getByText('Nothing to open'))
+    await act(() => vi.advanceTimersByTimeAsync(REST * 2))
+    expect(ahead()).toBe('thread:th1')
+  })
+
+  it('reads a pressed task at once but draws nothing ahead: its click follows too soon', async () => {
+    const { getThread, ahead } = opened()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Open the second' }))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(read(getThread)).toEqual(['th2'])
+    expect(ahead()).toBeNull()
+  })
+
+  it('never reads a project’s own conversation as a task’s: it opens as its project', async () => {
+    const { getThread, ahead } = opened()
+    const coordinator = screen.getByRole('button', { name: 'Talk to the coordinator' })
+    fireEvent.pointerOver(coordinator)
+    await act(() => vi.advanceTimersByTimeAsync(REST * 2))
+    fireEvent.pointerDown(coordinator)
+    expect(read(getThread)).toEqual([])
+    expect(ahead()).toBeNull()
   })
 
   it('reads nothing for a pointer passing over on its way elsewhere', async () => {
