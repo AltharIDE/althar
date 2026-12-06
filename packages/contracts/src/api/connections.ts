@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { FeedPosition } from '../identities'
-import { KnownArray } from '../open'
+import { FeedPosition } from '../homes/identities'
+import { KnownArray } from '../versions/open'
 import { call, ClientAuthority, command, ruled } from './rpc'
 import { ApiError, Cursor, Product } from './shared'
 
@@ -218,8 +218,6 @@ export const SignInState = Schema.Union([
   }),
 ])
 export type SignInState = typeof SignInState.Type
-
-export const SOCKET_CODE_SERVICES: ReadonlySet<string> = new Set<Service>(['github', 'gitlab', 'bitbucket'])
 
 /**
  * Connections to code hosts and trackers: listing them, signing in, a pasted token, the CLI, checking and disconnecting.

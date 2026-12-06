@@ -13,6 +13,7 @@ use std::{
 use futures_util::stream::{FuturesUnordered, StreamExt as _};
 use tokio::{
     io::AsyncReadExt,
+    net::TcpListener,
     sync::{Notify, oneshot},
     task::JoinHandle,
     time::{Instant, MissedTickBehavior, interval},
@@ -20,6 +21,7 @@ use tokio::{
 
 use crate::{
     agent::{AgentUnit, CHUNK_BYTES, Failure, MAX_LEASE, SlotEnd, stop_group, update_unit_lease},
+    agent_managed::ManagedCommands,
     agent_reservation::Reservation,
     agent_skills::SkillDirectory,
     agent_workspace_set::AgentWorkspace,
@@ -38,15 +40,19 @@ pub(crate) struct Detached {
     pub(crate) skills: Option<SkillDirectory>,
     pub(crate) tools: Vec<String>,
     pub(crate) reservation: Reservation,
+    listener: Option<TcpListener>,
     take: oneshot::Sender<()>,
-    keeper: JoinHandle<Option<AgentUnit>>,
+    keeper: JoinHandle<Option<(AgentUnit, ManagedCommands)>>,
 }
 
 impl Detached {
-    /// Its unit back, for a stream to serve again: none where it ended meanwhile.
+    /// Its unit back, for a stream to serve again, with its helpers kept meanwhile: none where it ended meanwhile.
     pub(crate) async fn reclaim(self) -> (Option<AgentUnit>, Reclaimed) {
         let _ = self.take.send(());
-        let unit = self.keeper.await.ok().flatten();
+        let (unit, managed) = match self.keeper.await.ok().flatten() {
+            Some((unit, managed)) => (Some(unit), Some(managed)),
+            None => (None, None),
+        };
         (
             unit,
             Reclaimed {
@@ -55,6 +61,8 @@ impl Detached {
                 skills: self.skills,
                 tools: self.tools,
                 reservation: self.reservation,
+                managed,
+                listener: self.listener,
             },
         )
     }
@@ -67,21 +75,25 @@ pub(crate) struct Reclaimed {
     pub(crate) skills: Option<SkillDirectory>,
     pub(crate) tools: Vec<String>,
     pub(crate) reservation: Reservation,
+    pub(crate) managed: Option<ManagedCommands>,
+    pub(crate) listener: Option<TcpListener>,
 }
 
-/// Renews a kept run's lease itself, as its stream did, until it is taken back, it ends, or it has been kept long enough.
+/// Renews a kept run's lease itself, as its stream did, its helpers' with it, until it is taken back, it ends, or it has
+/// been kept long enough. Its helpers stop with it.
 async fn keep(
     mut unit: AgentUnit,
+    managed: ManagedCommands,
     mut take: oneshot::Receiver<()>,
     until: Instant,
-) -> Option<AgentUnit> {
+) -> Option<(AgentUnit, ManagedCommands)> {
     let mut renew = interval(Duration::from_secs(1));
     renew.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut buffer = [0; CHUNK_BYTES];
     loop {
         tokio::select! {
             biased;
-            _ = &mut take => return Some(unit),
+            _ = &mut take => return Some((unit, managed)),
             _ = tokio::time::sleep_until(until) => {
                 eprintln!("Run {} was kept for its home long enough: it stops.", unit.name);
                 stop_group(&unit.name, &unit.group).await;
@@ -92,6 +104,7 @@ async fn keep(
                     stop_group(&unit.name, &unit.group).await;
                     return None;
                 }
+                managed.renew(Instant::now() + MAX_LEASE);
             }
             // What it prints meanwhile has no one to go to. Its end, it was gone.
             read = unit.output.read(&mut buffer) => if !matches!(read, Ok(count) if count > 0) {
@@ -105,6 +118,7 @@ async fn keep(
 /// What a worker process's streams share.
 #[derive(Default)]
 pub struct AgentSlots {
+    pub(crate) provisioning: crate::agent::Provisioning,
     /// How many streams wait for work: one, but between one taking work and the next opening.
     waiting: Cell<usize>,
     took: Notify,
@@ -150,9 +164,11 @@ impl AgentSlots {
         skills: Option<SkillDirectory>,
         tools: Vec<String>,
         reservation: Reservation,
+        managed: ManagedCommands,
+        listener: Option<TcpListener>,
     ) {
         let (take, taken) = oneshot::channel();
-        let keeper = tokio::spawn(keep(unit, taken, Instant::now() + KEPT_FOR));
+        let keeper = tokio::spawn(keep(unit, managed, taken, Instant::now() + KEPT_FOR));
         eprintln!(
             "Keeping run {} going for its home to take up again.",
             run.run_id
@@ -168,6 +184,7 @@ impl AgentSlots {
                 skills,
                 tools,
                 reservation,
+                listener,
                 take,
                 keeper,
             },

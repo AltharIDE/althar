@@ -7,7 +7,7 @@ import { States, statesOn } from '../../storybook/States'
 import { InkSwatches } from './InkSwatches'
 
 /** The inks the other projects have, as a window with four of them would say. */
-const TAKEN = { [ProjectInk.Teal]: 'Meridian', [ProjectInk.Clay]: 'Halyard', [ProjectInk.Moss]: 'Tessera', [ProjectInk.Ochre]: 'Ferrous' }
+const TAKEN = { [ProjectInk.Teal]: 'Kestrel', [ProjectInk.Clay]: 'Halyard', [ProjectInk.Moss]: 'Tessera', [ProjectInk.Ochre]: 'Ferrous' }
 
 function Example({ initial = ProjectInk.Rose }: { initial?: ProjectInk }) {
   const [ink, setInk] = useState(initial)
@@ -28,8 +28,8 @@ export const Choosing: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('radio', { name: 'Rose' })).toBeChecked()
-    await userEvent.click(c.getByRole('radio', { name: 'Teal, Meridian’s' }))
-    await expect(c.getByRole('radio', { name: 'Teal, Meridian’s' })).toBeChecked()
+    await userEvent.click(c.getByRole('radio', { name: 'Teal, Kestrel’s' }))
+    await expect(c.getByRole('radio', { name: 'Teal, Kestrel’s' })).toBeChecked()
     await expect(c.getByRole('radiogroup', { name: 'Colour' })).toBeTruthy()
   },
 }

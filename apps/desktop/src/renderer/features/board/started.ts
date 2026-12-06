@@ -2,9 +2,9 @@ import type { BoardCall, BoardTask, ChangeSummary } from '@althar/contracts'
 import { TaskStatus, taskStatusText } from '@althar/ui/foundations'
 import { type StartedTone } from '@althar/ui/thread'
 
-import { callKindOf } from '../../shared/calls'
-import { factsOf } from '../../shared/standing'
-import { isFolded } from '../../shared/steps'
+import { callKindOf } from '../../shared/calls/calls'
+import { factsOf } from '../../shared/tasks/standing'
+import { isFolded } from '../../shared/tasks/steps'
 import { readyCardOf, runningCardOf, stoppedCardOf, text } from './BoardView'
 
 /*

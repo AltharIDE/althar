@@ -7,7 +7,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, startTransition, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { API_VERSION_MISMATCH, ApiError, errorWords } from '@althar/contracts'
+import { ApiError, errorWords, refusedAs } from '@althar/contracts'
 import { Launch, OpenFailed } from '@althar/ui/screens'
 
 import { hostForHome, receiveHomeConnection } from './data/homeConnection'
@@ -16,17 +16,17 @@ import { HomeOpening } from './features/homes/HomeOpening'
 import { HomeReport } from './features/homes/HomeReport'
 import { useHomeState } from './features/homes/useHomes'
 import { failedOpenWords, openWindow } from './data/open'
-import { ServicesProvider, type StoreFailure } from './data/services'
+import { ServicesProvider, type StoreFailure } from './data/Services'
 import { QuitDialog } from './features/quit/QuitDialog'
 import { ReportDialog } from './features/report/ReportDialog'
 import { ApiVersionMismatchView } from './features/update/ApiVersionMismatchView'
 import { ProfileInUseView } from './features/update/ProfileInUseView'
 import { UpdateStoppedView } from './features/update/UpdateStoppedView'
-import { watchFrames } from './shared/frames'
-import { followScheme } from './shared/scheme'
-import { SystemAccent } from './shared/SystemAccent'
-import { useHostChrome } from './shared/useWindowChrome'
-import { keepWindowErrors } from './shared/windowErrors'
+import { watchFrames } from './shared/window/frames'
+import { followScheme } from './shared/window/scheme'
+import { SystemAccent } from './shared/window/SystemAccent'
+import { useHostChrome } from './shared/window/useWindowChrome'
+import { keepWindowErrors } from './shared/window/windowErrors'
 
 /*
  * The window's entry. The launch plays at once, while the window waits for
@@ -95,7 +95,7 @@ function WindowContent() {
       void opening.then(
         (given) => startTransition(() => setOpened(given)),
         (failure: unknown) =>
-          failure instanceof ApiError && failure.reason === API_VERSION_MISMATCH
+          failure instanceof ApiError && refusedAs(failure, 'ApiVersionMismatch')
             ? setMismatch(failure)
             : setFailed(failedOpenWords(failure)),
       ),

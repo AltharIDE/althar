@@ -6,11 +6,11 @@ import type { BoardTask, CanvasSummary } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 import { ArtifactPicture, useThreadShell } from '@althar/ui/thread'
 
-import { pictureUrl } from '../../../main/pictureAddress'
+import { pictureUrl } from '../../../main/places/pictureAddress'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import type { ArtifactContent } from '../../shared/thread'
-import { ago } from '../../shared/time'
+import { useServices } from '../../data/Services'
+import type { ArtifactContent } from '../../shared/thread/thread'
+import { ago } from '../../shared/words/time'
 import { askToOpen } from './opening'
 
 /*

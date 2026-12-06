@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { API_VERSION, ClientDeviceId, ClientIdentity, HomeId, homeVersionWords, PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
 import { Schema } from 'effect'
 
-import type { CheckedHome, HomeProjects, HomeState, HomesOverview, RemoteHome, SshHomeTarget, WindowHome } from '../../homes'
+import type { CheckedHome, HomeProjects, HomeState, HomesOverview, RemoteHome, SshHomeTarget, WindowHome } from '../../homes/homes'
 import { type HomeGlances, reportedProjects } from './glances'
 import { homeName, homeTarget, type homeStore } from './store'
 

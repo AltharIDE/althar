@@ -1,7 +1,7 @@
 import type { ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 
-import { Automations } from '../Automations'
+import { Automations } from '../workflow/tasks/automations'
 import type { ApiKit } from './kit'
 
 /**
@@ -34,9 +34,9 @@ export const automationsHandlers = ({ actorId, api, cursorNow }: ApiKit) =>
           ),
         ),
       ChangeAutomation: ({ automationId, definition }) => api(automations.change(automationId, definition, actorId)),
-      TurnOnAutomation: ({ automationId, itemId }) => api(automations.turnOn(automationId, actorId, itemId)),
+      TurnOnAutomation: ({ automationId, itemId, revision }) => api(automations.turnOn(automationId, actorId, itemId, revision)),
       PauseAutomation: ({ automationId }) => api(automations.pause(automationId, actorId)),
-      RunAutomationNow: ({ automationId, itemId }) => api(automations.runNow(automationId, actorId, itemId)),
+      RunAutomationNow: ({ automationId, itemId, revision }) => api(automations.runNow(automationId, actorId, itemId, revision)),
       DeleteAutomation: ({ automationId }) => api(automations.remove(automationId, actorId)),
       UndoAutomationChange: ({ itemId }) => api(automations.undo(itemId, actorId)),
       SetAutomationPostsReviews: ({ automationId, on }) => api(automations.setPostsReviews(automationId, on, actorId)),

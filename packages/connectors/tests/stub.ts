@@ -1,4 +1,4 @@
-import type { Fetch } from '../src/http'
+import type { Fetch } from '../src/http/http'
 
 /*
  * A stand-in for `fetch`: routes by method and URL to canned answers, and

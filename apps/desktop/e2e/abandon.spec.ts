@@ -20,12 +20,12 @@ test('offers to close an abandoned task’s pull request, says it is still open 
   const repo = repository(home)
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     await say(page, 'Prototype the settled lane. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
@@ -50,7 +50,7 @@ test('offers to close an abandoned task’s pull request, says it is still open 
     await close.click()
     await asked.getByRole('button', { name: 'Abandon task' }).click()
     await expect(asked).toHaveCount(0)
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
     await expect(work.getByText('PR #1 still open')).toBeVisible()

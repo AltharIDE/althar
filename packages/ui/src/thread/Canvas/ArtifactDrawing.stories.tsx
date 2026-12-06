@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, within } from 'storybook/test'
 
-import { STORE_TITLE } from '../../fixtures/artifacts'
+import { STORE_TITLE } from '../../fixtures/thread/artifacts'
 import { ArtifactDrawing } from './ArtifactDrawing'
 
 /*

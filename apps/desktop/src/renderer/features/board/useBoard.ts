@@ -5,7 +5,7 @@ import type { BoardSnapshot, BoardTask } from '@althar/contracts'
 
 import { type Client, messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { markArrived } from './arrived'
 import { type WorkActions, useWorkActions } from './useWorkActions'
 

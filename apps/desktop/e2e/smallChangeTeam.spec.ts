@@ -83,7 +83,7 @@ test('holds a small change that waits for a free agent while its team is changed
     await expect(settings).toHaveCount(0)
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
     await startTask(page, 'Occupy the agent', '[lead:wait]')
     await say(page, 'Fix a typo in the run menu. [coordinator:plan] [coordinator:plan-small] [lead:finish]')

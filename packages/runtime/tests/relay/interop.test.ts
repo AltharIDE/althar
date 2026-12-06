@@ -26,14 +26,14 @@ import {
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Scope } from 'effect'
 
-import { services } from '../../src/Api'
-import { DevicePairings } from '../../src/DevicePairings'
-import { Instance } from '../../src/Instance'
-import { listenNetworkApi } from '../../src/networkApi'
-import { serveRelay } from '../../src/relayedDoor'
-import { Secrets } from '../../src/Secrets'
+import { services } from '../../src/api/api'
+import { DevicePairings } from '../../src/api/clients/devicePairings'
+import { Instance } from '../../src/store/instance/instance'
+import { listenNetworkApi } from '../../src/api/clients/networkApi'
+import { serveRelay } from '../../src/api/clients/relayedDoor'
+import { Secrets } from '../../src/connections/secrets'
 import { passSigner, signedPass, testAuthority } from '../../../transport-node/tests/fakeRelay'
-import { fakeAgents, fakeConnectors, ROOMY } from '../support'
+import { fakeAgents, fakeConnectors, ROOMY } from '../support/support'
 
 /*
  * The home and the real relay together. The relay's own tests and the home's

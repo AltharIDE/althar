@@ -1,0 +1,31 @@
+{
+  "moves": {
+    "packages/worker-protocol/integration/worker-agent-client.ts": "packages/worker-protocol/integration/workerAgentClient.ts",
+    "packages/worker-protocol/integration/worker-agent.ts": "packages/worker-protocol/integration/workerAgent.ts",
+    "packages/worker-protocol/integration/worker-certificates.ts": "packages/worker-protocol/integration/workerCertificates.ts",
+    "packages/worker-protocol/integration/worker-control-client.ts": "packages/worker-protocol/integration/workerControlClient.ts",
+    "packages/worker-protocol/integration/worker-grpc.ts": "packages/worker-protocol/integration/workerGrpc.ts",
+    "packages/worker-protocol/integration/worker-handshake.ts": "packages/worker-protocol/integration/workerHandshake.ts",
+    "packages/worker-protocol/integration/worker-relay.ts": "packages/worker-protocol/integration/workerRelay.ts",
+    "packages/worker-protocol/integration/worker-run.ts": "packages/worker-protocol/integration/workerRun.ts",
+    "packages/worker-protocol/src/agentCheckout.ts": "packages/worker-protocol/src/agentRuns/agentCheckout.ts",
+    "packages/worker-protocol/src/agentFiles.ts": "packages/worker-protocol/src/agentRuns/agentFiles.ts",
+    "packages/worker-protocol/src/agentManaged.ts": "packages/worker-protocol/src/agentRuns/agentManaged.ts",
+    "packages/worker-protocol/src/agentPreviews.ts": "packages/worker-protocol/src/agentRuns/agentPreviews.ts",
+    "packages/worker-protocol/src/agentReceived.ts": "packages/worker-protocol/src/agentRuns/agentReceived.ts",
+    "packages/worker-protocol/src/agentRuns.ts": "packages/worker-protocol/src/agentRuns/agentRuns.ts",
+    "packages/worker-protocol/src/agentSkillFiles.ts": "packages/worker-protocol/src/agentRuns/agentSkillFiles.ts",
+    "packages/worker-protocol/src/agentTools.ts": "packages/worker-protocol/src/agentRuns/agentTools.ts",
+    "packages/worker-protocol/src/deferred.ts": "packages/worker-protocol/src/agentRuns/deferred.ts",
+    "packages/worker-protocol/src/grpc.ts": "packages/worker-protocol/src/grpc/grpc.ts",
+    "packages/worker-protocol/src/handshake.ts": "packages/worker-protocol/src/handshake/handshake.ts",
+    "packages/worker-protocol/src/ledgerFrames.ts": "packages/worker-protocol/src/agentRuns/ledgerFrames.ts",
+    "packages/worker-protocol/src/relayClient.ts": "packages/worker-protocol/src/relay/relayClient.ts",
+    "packages/worker-protocol/src/relayProtocol.ts": "packages/worker-protocol/src/relay/relayProtocol.ts",
+    "packages/worker-protocol/src/relayServer.ts": "packages/worker-protocol/src/relay/relayServer.ts",
+    "packages/worker-protocol/tests/handshake.test.ts": "packages/worker-protocol/tests/handshake/handshake.test.ts",
+    "packages/worker-protocol/tests/ledgerBusy.test.ts": "packages/worker-protocol/tests/agentRuns/ledgerBusy.test.ts",
+    "packages/worker-protocol/tests/readiness.test.ts": "packages/worker-protocol/tests/agentRuns/readiness.test.ts",
+    "packages/worker-protocol/tests/received.test.ts": "packages/worker-protocol/tests/agentRuns/received.test.ts"
+  }
+}

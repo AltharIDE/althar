@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Problem } from '../../primitives/Problem/Problem'
 import { type FailedLog, FailedLogs } from '../FailedLogs/FailedLogs'
 import { NoteDetails } from '../NoteDetails/NoteDetails'

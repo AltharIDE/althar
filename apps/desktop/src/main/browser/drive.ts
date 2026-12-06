@@ -564,6 +564,7 @@ export const words = {
   notReady: 'Althar’s pages aren’t ready yet.',
   /** An address that isn't a web address, typed in to open. */
   notAnAddress: 'That isn’t a web address. Give one such as http://localhost:5173/ or example.com.',
+  noTunnel: 'Althar couldn’t reach that run on its worker. Check that it is still running, then open it again.',
   /** The driver's answer couldn't be read. */
   unreadable: 'The page answered in a way Althar couldn’t read, so nothing was done. Take a new snapshot and try again.',
   couldNot: (why: string) => `The page couldn’t do that: ${why}`,

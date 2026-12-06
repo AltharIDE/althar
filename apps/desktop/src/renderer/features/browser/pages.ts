@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import type { PageState } from '../../../main/browser/page'
-import type { PagesHost } from '../../data/services'
+import type { PagesHost } from '../../data/Services'
 
 /*
  * The pages beside the conversations, as this window shows them (ADR-100):

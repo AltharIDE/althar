@@ -11,7 +11,7 @@ import {
   type RoadmapPictureKey,
 } from '@althar/ui/screens'
 
-import { COMMUNITY, ISSUES, LINKEDIN, REPOSITORY, X } from '../../shared/links'
+import { COMMUNITY, ISSUES, LINKEDIN, REPOSITORY, X } from '../../shared/window/links'
 
 /*
  * What Althar's page reads from the release notes and the roadmap, both the

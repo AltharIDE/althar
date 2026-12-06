@@ -54,6 +54,13 @@ export const TerminalChunk = Schema.Union([
 ])
 export type TerminalChunk = typeof TerminalChunk.Type
 
+/**
+ * Where a task's file is on its home, as a window on another computer opens it in an editor of its own: the folder the
+ * editor opens, and the file in it where one was asked for and is there; paths on the home.
+ */
+export const EditorPlace = Schema.Struct({ folder: Schema.String, file: Schema.NullOr(Schema.String) })
+export type EditorPlace = typeof EditorPlace.Type
+
 const TerminalSize = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 2_000 }))
 
 /**
@@ -82,6 +89,15 @@ export const LaunchesApi = RpcGroup.make(
     { threadId: Schema.String, editor: Schema.String, path: Schema.String, line: Schema.optional(CodeLine) },
     Schema.Boolean,
   ),
+  /**
+   * Where OpenInEditor would open a task's folder, and one of its files where a path is given, without opening it: for a
+   * window on another computer, which opens it in its own editor. Null where the task's folder isn't on the home.
+   */
+  call('PlaceInTask', { taskId: Schema.String, path: Schema.optional(Schema.String) }, Schema.NullOr(EditorPlace), {
+    socket: true,
+  }),
+  /** Where OpenCode would open a file a thread's agent named, the same way; null where it names none there. */
+  call('PlaceOfCode', { threadId: Schema.String, path: Schema.String }, Schema.NullOr(EditorPlace), { socket: true }),
   /** Stops a command the session on a thread left running; it goes from the list. */
   command('StopBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void, { socket: true }),
   /** Clears one that ended by itself from the list. */

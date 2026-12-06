@@ -12,7 +12,7 @@ import s from './Privacy.module.css'
  * other pages open on, the date and the two answers people look for first along
  * its top, and the page itself on the thesis's cream paper under it, one
  * reading column. Every claim here is what the code does
- * (apps/desktop/src/main/usageData.ts, crashReports.ts, report/, and
+ * (apps/desktop/src/main/diagnostics/usageData.ts, crashReports.ts, report/, and
  * althar-mobile's src/ and modules/); change this page when that changes, and
  * when the phone app gains a library that talks to anyone.
  */

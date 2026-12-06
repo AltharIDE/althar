@@ -2,7 +2,7 @@ import type { ProjectInk as Inks } from '@althar/contracts'
 import { type ProjectInk } from '@althar/ui/foundations'
 import { ProjectIdentity } from '@althar/ui/setup'
 
-import { contractInk, kitInk } from '../../shared/inks'
+import { contractInk, kitInk } from '../../shared/words/inks'
 import type { ProjectSettingsModel } from './useProjectSettings'
 
 /*

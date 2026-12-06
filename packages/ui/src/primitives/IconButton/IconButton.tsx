@@ -1,8 +1,8 @@
 import type { ComponentProps } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { OverlayAlign, OverlayPlacement } from '../../lib/overlay'
+import { cx } from '../../lib/dom/cx'
+import type { OverlayAlign, OverlayPlacement } from '../../lib/dom/overlay'
 import { Tooltip } from '../HoverCard/HoverCard'
 import { Spinner } from '../Spinner/Spinner'
 import s from './IconButton.module.css'

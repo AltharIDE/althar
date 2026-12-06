@@ -4,9 +4,9 @@ import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/tes
 
 import { AutomationCard } from '../../coordinator/AutomationCard/AutomationCard'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
-import { REVIEW_RUNS } from '../../fixtures/automations'
-import { PROJECT } from '../../fixtures/meridian'
-import { CODEX } from '../../fixtures/models'
+import { REVIEW_RUNS } from '../../fixtures/work/automations'
+import { PROJECT } from '../../fixtures/world/kestrel'
+import { CODEX } from '../../fixtures/world/models'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { type AutomationLimit, AutomationPage, type AutomationPageProps } from './AutomationPage'

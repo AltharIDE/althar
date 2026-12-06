@@ -64,6 +64,8 @@ export const PlansApi = RpcGroup.make(
   /**
    * Where a planned task runs once it starts (ADR-103), chosen as it counts down or is held: a worker, any free worker, or null
    * for the home. Its countdown starts it there. Whether it was held: one counting down that the place can't take now is.
+   * Started already, its first step waiting for room on the home (held back, or every agent busy) or for its checkout, it
+   * leaves the home's line and starts on the worker now, checked as a start is.
    */
   command(
     'PlacePlan',
@@ -107,8 +109,13 @@ export const PlansApi = RpcGroup.make(
     Schema.Void,
     { socket: true },
   ),
-  /** Files an issue the coordinator drafted, on its tracker; or one that wasn't filed, again. Its card says how it went. */
-  command('FileIssueDraft', { draftId: Schema.String }, Schema.Void),
+  /**
+   * Files an issue the coordinator drafted, on its tracker; or one that wasn't filed, again. Its card says how it went.
+   * `revision` is the draft's as the person's window showed it (its card's): refused (`DraftChanged`) where it changed
+   * since, as a socket or its drafter may change it. Left out, as a window from before it does, it files the draft as it
+   * is now.
+   */
+  command('FileIssueDraft', { draftId: Schema.String, revision: Schema.optional(Schema.Int) }, Schema.Void),
   /**
    * Discards an issue the coordinator drafted: nothing is filed. The person's own window's: one discarded while it waits
    * for its tracker is never sent, so it would call off a filing they pressed.
@@ -129,5 +136,5 @@ export const PlansApi = RpcGroup.make(
   /** Discards changes to issues: nothing changes on the tracker. The person's own window's, as discarding a draft is. */
   command('DiscardIssueChanges', { changesId: Schema.String }, Schema.Void),
   /** The person's open issues on the connected trackers, and in the project's repository. */
-  call('ListIssues', { projectId: Schema.String }, IssueList),
+  call('ListIssues', { projectId: Schema.String }, IssueList, { socket: true }),
 ).middleware(ClientAuthority)

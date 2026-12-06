@@ -2,7 +2,7 @@ import { QueryObserver } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
 
 import { homeReads, projectReads, type Read, readAhead, type Reads, reads, threadReads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import type { Place } from './tabs'
 
 /*

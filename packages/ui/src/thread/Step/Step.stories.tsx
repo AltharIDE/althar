@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { STEPS } from '../../fixtures/meridian'
-import { CODEX, OPUS, SONNET } from '../../fixtures/models'
+import { STEPS } from '../../fixtures/world/kestrel'
+import { CODEX, OPUS, SONNET } from '../../fixtures/world/models'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Prose } from '../Turn/Turn'
 import { Step, StepPosition } from './Step'

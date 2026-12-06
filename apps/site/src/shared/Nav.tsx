@@ -8,7 +8,7 @@ import { cx } from '../lib/cx'
 import { useDownload } from '../lib/download'
 import { useHere } from '../lib/pathname'
 import { glassDrop, type GlassDrop } from './glassDrop'
-import { useLightUnder } from './lightUnder'
+import { useLightUnder } from './LightUnder'
 import { scrolledAway } from './menuScroll'
 import s from './Nav.module.css'
 

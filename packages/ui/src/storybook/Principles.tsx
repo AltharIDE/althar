@@ -6,10 +6,10 @@ import { WorkStatus } from '../chrome/WorkStatus/WorkStatus'
 import { Composer } from '../composer/Composer/Composer'
 import { ContextRing } from '../composer/ContextRing/ContextRing'
 import { Issue } from '../coordinator/Issue/Issue'
-import { PriorityGlyph, StatusGlyph } from '../coordinator/Issue/glyphs'
-import { CALLS, RUNNING } from '../fixtures/board'
-import { MER_231 } from '../fixtures/coordinator'
-import { model } from '../fixtures/models'
+import { PriorityGlyph, StatusGlyph } from '../coordinator/Issue/Glyphs'
+import { CALLS, RUNNING } from '../fixtures/work/board'
+import { KES_231 } from '../fixtures/work/coordinator'
+import { model } from '../fixtures/world/models'
 import { Brand } from '../foundations/brands/brands'
 import { IssuePriority, IssueStatus, TaskStatus } from '../foundations/vocabulary'
 import { Delta } from '../primitives/FileChanges/FileChanges'
@@ -299,13 +299,13 @@ function Moments() {
 function Trackers() {
   return (
     <div className={s.trackers}>
-      <Issue {...MER_231} />
+      <Issue {...KES_231} />
       <Issue
         mark={Brand.Jira}
         source="Jira"
         id="PAY-212"
         title="Refund webhooks retry too fast after a 429"
-        href="https://meridian.atlassian.net/browse/PAY-212"
+        href="https://kestrel.atlassian.net/browse/PAY-212"
         status={{ state: IssueStatus.InProgress, label: 'In Progress' }}
         priority={{ level: IssuePriority.Medium, label: 'Medium' }}
         meta="Payments"

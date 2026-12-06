@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useEffect, useState } from 'react'
 import { expect, userEvent, within } from 'storybook/test'
 
-import { OPUS } from '../../fixtures/models'
+import { OPUS } from '../../fixtures/world/models'
 import { TaskFace } from '../../thread/TaskFace/TaskFace'
 import { Thread } from '../../thread/Thread/Thread'
 import { Prose, Turn } from '../../thread/Turn/Turn'
@@ -22,7 +22,7 @@ const pull = (number: number, title: string, state: MergingRow['state'], reason?
   key: `#${number}`,
   label: `#${number}`,
   title,
-  url: `https://github.com/meridian/api/pull/${number}`,
+  url: `https://github.com/kestrel/api/pull/${number}`,
   state,
   ...(reason === undefined ? {} : { reason }),
 })

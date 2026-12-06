@@ -1,4 +1,4 @@
-import { isStartupStage, type StartupStage } from '../startup'
+import { isStartupStage, type StartupStage } from '../startup/startup'
 import {
   isHomeSetup,
   isHomesOverview,
@@ -11,21 +11,21 @@ import {
   type HomeState,
   type SetupAction,
   type SshHomeTarget,
-} from '../homes'
+} from '../homes/homes'
 import { contextBridge, webUtils } from 'electron'
-import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../workers'
+import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../homes/workers'
 
 import type { CanvasDownload, CanvasDownloaded, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/appPreferences'
+import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
 import type { Viewport } from '../main/browser/devices'
-import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/desktop'
-import type { QuitAnswer } from '../main/quitWork'
+import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
+import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
-import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/services'
-import type { SlowFrames } from '../renderer/shared/frames'
-import type { PageKey, PageMove, PagePin, PageState } from '../main/browser/page'
+import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
+import type { SlowFrames } from '../renderer/shared/window/frames'
+import type { PageKey, PageMove, PagePin, PageRun, PageState } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../overlay/ground'
 import { ask, hear, say } from './ipc'
@@ -48,7 +48,7 @@ import { ask, hear, say } from './ipc'
  * keeps usage data off. And reporting a problem, and the page's own errors
  * and slow frames, for the log. And the pages beside the conversations (ADR-100): opening,
  * placing and pointing at one, as main holds it, and how each stands. The page never sees or sends a path. It gets no Node, no
- * file system, no shell. Each channel it uses is one ../channels.ts names, through its end of them (ipc.ts), and what it
+ * file system, no shell. Each channel it uses is one ../channels/channels.ts names, through its end of them (ipc.ts), and what it
  * hands the page is the window's `Host`.
  */
 
@@ -249,6 +249,9 @@ contextBridge.exposeInMainWorld('althar', {
     addThisComputerServers: (names: ReadonlyArray<string>, agents: ReadonlyArray<SyncedAgent>) =>
       ask('althar:homes-add-this-computer-servers', names, agents),
     thisComputerSkills: () => ask('althar:homes-this-computer-skills'),
+    editors: () => ask('althar:homes-editors'),
+    openInEditor: (editor: string, folder: string, file: string | null, line: number | null) =>
+      ask('althar:homes-open-in-editor', editor, folder, file, line),
     cancelCheck: () => ask('althar:homes-cancel'),
     setup: () => ask('althar:homes-setup'),
     // Not where this build can't set a home up (the Flatpak): the dialog offers setting it up by hand instead.
@@ -453,7 +456,8 @@ contextBridge.exposeInMainWorld('althar', {
     },
   },
   pages: {
-    open: (owner: string, address: string) => ask('althar:page-open', owner, address),
+    open: (owner: string, address: string, run?: Omit<PageRun, 'projectId'>) =>
+      run === undefined ? ask('althar:page-open', owner, address) : ask('althar:page-open', owner, address, run),
     states: () => ask('althar:pages-states'),
     show: (owner: string, panel: { x: number; y: number; width: number; height: number } | null, where?: 'beside' | 'tab'): void =>
       say('althar:page-show', owner, panel, where),

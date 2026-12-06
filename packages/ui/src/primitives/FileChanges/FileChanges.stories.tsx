@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { PRS_418 } from '../../fixtures/outputs'
+import { PRS_418 } from '../../fixtures/work/outputs'
 import { States, statesOn } from '../../storybook/States'
 import { Delta, DiffStat, FileChanges } from './FileChanges'
 

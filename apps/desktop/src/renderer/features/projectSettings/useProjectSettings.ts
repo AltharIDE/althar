@@ -5,7 +5,7 @@ import type { AfterMergeRule, ProjectInk, ProjectList, ProjectNote, ProjectRules
 
 import { canCall, messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * A project's settings' view model: its name and ink, changed in place, its

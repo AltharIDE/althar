@@ -1,7 +1,15 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { ClientDeviceId, ClientListOptions, ClientName, ClientPage, ClientPublicKey, ConnectionInfo, RegisteredClient } from '../identities'
-import { PairingCodeMade, PairingInvitation, PairingStatus, PairingTokenHash, PhoneAccess } from '../pairing'
+import {
+  ClientDeviceId,
+  ClientListOptions,
+  ClientName,
+  ClientPage,
+  ClientPublicKey,
+  ConnectionInfo,
+  RegisteredClient,
+} from '../homes/identities'
+import { PairingCodeMade, PairingInvitation, PairingStatus, PairingTokenHash, PhoneAccess } from '../homes/pairing'
 import { call, ClientAuthority, command } from './rpc'
 
 /**

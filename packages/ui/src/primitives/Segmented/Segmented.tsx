@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactEl
 
 import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { useControlName } from '../FormRow/FormRow'
 import { Tooltip } from '../HoverCard/HoverCard'
 import { Kbd } from '../Kbd/Kbd'

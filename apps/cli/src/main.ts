@@ -7,15 +7,15 @@ import { agents, signInStatus } from '@althar/provider-adapters'
 import { backupsIn, databaseIn } from '@althar/runtime/locations'
 import { Cause, Effect, Exit, Logger, Queue, References } from 'effect'
 
-import { defaultProfile, parseOptions, taskFoldersFor, USAGE } from './options'
-import { localSession, messageOf, startLocal } from './local'
-import { logFile, terminalLogger } from './logs'
-import { attachmentFailure, runAttachment } from './attachment'
-import { ATTACH_USAGE, parseAttachmentOptions } from './attachmentOptions'
-import { exitWhenWritten, terminalWrite } from './terminalWrite'
+import { defaultProfile, parseOptions, taskFoldersFor, USAGE } from './local/options'
+import { localSession, messageOf, startLocal } from './local/local'
+import { logFile, terminalLogger } from './terminal/logs'
+import { attachmentFailure, runAttachment } from './attachment/attachment'
+import { ATTACH_USAGE, parseAttachmentOptions } from './attachment/attachmentOptions'
+import { exitWhenWritten, terminalWrite } from './terminal/terminalWrite'
 
 if (process.argv[2] === 'workers') {
-  const { runWorkers, WORKER_USAGE } = await import('./workers')
+  const { runWorkers, WORKER_USAGE } = await import('./workers/workers')
   const stop = new AbortController()
   const disconnect = () => stop.abort()
   process.once('SIGINT', disconnect)
@@ -95,9 +95,9 @@ const signedIn = (agentId: string) =>
   })
 
 mkdirSync(options.profile, { recursive: true })
-/* The CLI's log, beside the app's in the profile: the runtime's warnings and errors, with the causes the terminal leaves out (logs.ts). */
+/* The CLI's log, beside the app's in the profile: the runtime's warnings and errors, with the causes the terminal leaves out (terminal/logs.ts). */
 const log = logFile(join(options.profile, 'logs'))
-/* The runtime this process starts for its task, served to it over a port as a window is (local.ts). */
+/* The runtime this process starts for its task, served to it over a port as a window is (local/local.ts). */
 const local = startLocal({
   database: databaseIn(options.profile),
   // A copy of the store before an update migrates it, as the app keeps them, in the same profile.

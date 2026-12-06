@@ -5,9 +5,9 @@ import type { PlanUsage, SignInEnding as Ending } from '@althar/contracts'
 import { SignInEnds } from '@althar/ui/chrome'
 
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { useSettingsWays } from '../settings/open'
-import { clock, useNow } from '../../shared/time'
+import { useServices } from '../../data/Services'
+import { useSettingsWays } from '../settings/setting/open'
+import { clock, useNow } from '../../shared/words/time'
 import { usePlanUsage } from './usePlan'
 
 /** Whose sign-in, as the glossary names an account: the agent, then the account where it has several, Claude Code (work). */

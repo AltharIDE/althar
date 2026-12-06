@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, within } from 'storybook/test'
 
-import { PUBLISH } from '../../fixtures/home'
-import { SCRIPT } from '../../fixtures/longCommand'
+import { PUBLISH } from '../../fixtures/home/home'
+import { SCRIPT } from '../../fixtures/thread/longCommand'
 import { TaskKind, TaskStatus } from '../../foundations/vocabulary'
 import { NeedLine } from '../../home/NeedLine/NeedLine'
 import { laneDecorator } from '../../storybook/lane'

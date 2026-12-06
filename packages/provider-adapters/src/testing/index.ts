@@ -2,9 +2,9 @@ import { fileURLToPath } from 'node:url'
 
 import { Effect, Exit } from 'effect'
 
-import { keeper } from '../keeper'
+import { keeper } from '../processes/keeper'
 
-export * from './FakeAgent'
+export * from './fakeAgent'
 export * from './recorded'
 export * from './fileHolds'
 export * from './script'
@@ -16,7 +16,7 @@ export const fakeAgentMain = fileURLToPath(new URL('./fakeAgentMain.ts', import.
 export const compatibilityAgentMain = fileURLToPath(new URL('./compatibilityAgentMain.ts', import.meta.url))
 
 /**
- * On Windows, builds the keeper agents' processes run under (keeper.ts) once for the machine, as a package's tests begin
+ * On Windows, builds the keeper agents' processes run under (processes/keeper.ts) once for the machine, as a package's tests begin
  * (Vitest's `globalSetup`), before any test worker starts. Built on first use, the first process each worker spawns
  * would wait seconds on the .NET compiler, longer under a busy runner, with every worker compiling it at once: built
  * first, a test times only its own work. Where it can't be built, that is said, and the tests that need it say why.

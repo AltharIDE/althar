@@ -3,7 +3,7 @@ import { type ProjectTab } from '@althar/ui/chrome'
 import { Room } from '@althar/ui/foundations'
 
 import { refOf } from '../home/glance'
-import { sectionOf, type Section } from '../settings/sections'
+import { sectionOf, type Section } from '../settings/setting/sections'
 
 /*
  * The window's tabs, worked out: which projects have one, where in each the

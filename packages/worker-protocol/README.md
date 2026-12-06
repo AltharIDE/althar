@@ -123,4 +123,16 @@ bun run test:interop
 bun run test:execution
 ```
 
+The TypeScript is in folders under `src/` by what passes between home and worker, beside its entry, `index.ts` ([structure.js](structure.js) names them):
+
+| Folder | What it holds |
+| --- | --- |
+| `src/handshake/` | Mutual hello and version negotiation, capped at 4 KiB |
+| `src/agentRuns/` | An agent run on a worker as the home keeps it: its stream and timing, the checkout sent, files, managed commands, previews, bytes received, skill files, tools, and frames that wait while the ledger is busy (the `./agent-runs` entry) |
+| `src/grpc/` | The home's gRPC listener with mutual TLS: enrollment by certificate, the control and agent streams (the `./grpc` entry) |
+| `src/relay/` | The outbound relay: a route's path, the home's side (the `./relay` entry) and the gateway that pairs two peers, which `relay/main.ts` starts |
+| `src/gen/` | The bindings `buf generate` writes from `proto/` |
+
+`integration/` holds the interop and execution runs against the Rust worker, which `test:interop` and `test:execution` run with `node --test`.
+
 When you edit the schema under `proto`, regenerate the checked-in TypeScript bindings. Cargo generates the Rust bindings during the build. CI checks the generated files and compares the schema with the base revision for compatibility.

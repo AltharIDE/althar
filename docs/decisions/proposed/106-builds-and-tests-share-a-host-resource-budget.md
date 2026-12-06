@@ -13,7 +13,7 @@ This is automatic background behavior. There are no resource prompts, new settin
 
 ## Process controls
 
-`Sessions.ts` stamps each provider session with `ALTHAR_WORKER`. The launcher derives a private runtime-scoped scheduling identity from that marker. Native commands of one session share the identity, so launching several tool calls does not multiply that session's CPU weight. Helpers and replacement sessions have their own identities. The existing work marker remains responsible for task and project attribution.
+`sessions/sessions.ts` stamps each provider session with `ALTHAR_WORKER`. The launcher derives a private runtime-scoped scheduling identity from that marker. Native commands of one session share the identity, so launching several tool calls does not multiply that session's CPU weight. Helpers and replacement sessions have their own identities. The existing work marker remains responsible for task and project attribution.
 
 | Platform | Background scheduling |
 | --- | --- |
@@ -27,7 +27,7 @@ Linux scheduling groups have reference-counted lifetimes. The last owned command
 
 ## Pressure-aware admission
 
-`Busy.ts` combines the existing configured agent cap with a temporary effective admission limit. The saved setting is never rewritten. Running builds continue: the pressure policy controls additional autonomous admissions, rather than freezing or killing current work. Existing queue priorities, explicit stop behavior and priority of the person's direct actions remain.
+`busy.ts` combines the existing configured agent cap with a temporary effective admission limit. The saved setting is never rewritten. Running builds continue: the pressure policy controls additional autonomous admissions, rather than freezing or killing current work. Existing queue priorities, explicit stop behavior and priority of the person's direct actions remain.
 
 A cheap host observation reads CPU counters, memory and native memory pressure where available, without scanning or attributing every process. It runs while task agents are active or work waits; an idle runtime waits for an event instead of polling. It does not depend on opening the load meter.
 

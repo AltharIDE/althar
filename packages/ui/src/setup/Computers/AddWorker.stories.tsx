@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { REACH_OTHER_NETWORK } from '../../fixtures/computers'
+import { REACH_OTHER_NETWORK } from '../../fixtures/setup/computers'
 import { AddWorkerDialog, type AddWorkerDialogProps } from './AddWorker'
 
 /** The dialog as Settings › Computers holds it: the way and the address are its own. */

@@ -1,10 +1,10 @@
-import { ApiError, type ClientPage, codeWords, type PhoneAccess, type RegisteredClient } from '@althar/contracts'
+import { ApiError, type ClientPage, codeWords, type PhoneAccess, type RegisteredClient, refusedAs } from '@althar/contracts'
 import type { PairedPhone, PairPhoneState } from '@althar/ui/setup'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { useServices } from '../../data/services'
-import { useNow } from '../../shared/time'
+import { useServices } from '../../data/Services'
+import { useNow } from '../../shared/words/time'
 
 /*
  * Pairing a phone with the window's home, wherever the window offers it (the
@@ -33,9 +33,7 @@ const problemOf = (error: unknown) => {
  * Refusals that trying again won't change: this window may not make codes, as its home says, or as its own client says
  * before asking, where its home doesn't take them from it or doesn't have them, being older.
  */
-const FINAL: ReadonlySet<string> = new Set(['Forbidden', 'HomeKeeps', 'HomeLacks'])
-const refused = (error: unknown) =>
-  typeof error === 'object' && error !== null && 'reason' in error && FINAL.has(String((error as { reason: unknown }).reason))
+const refused = (error: unknown) => refusedAs(error, 'Forbidden') || refusedAs(error, 'HomeKeeps') || refusedAs(error, 'HomeLacks')
 
 /** When a device paired, in words: Today, Yesterday, or the day. */
 export const pairedWords = (createdAt: string, now: string) => {

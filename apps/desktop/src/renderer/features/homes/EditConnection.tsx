@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { Icon } from '@althar/ui/foundations'
 import { Button, Caret, Disclosure, DisclosureTrigger, Field, Fold, Problem } from '@althar/ui/primitives'
 
-import type { CheckedHome, HomesHost, SshRemoteHome, SshHomeTarget } from '../../../homes'
+import type { CheckedHome, HomesHost, SshRemoteHome, SshHomeTarget } from '../../../homes/homes'
 import { Identity, type Options, OptionFields, optionsOf, Refusal, targetOf, useConnect, Working } from './ConnectHome'
 import { homeProblem, hostOf, nameFrom } from './useHomes'
 import s from './Homes.module.css'

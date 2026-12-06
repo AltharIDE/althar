@@ -3,7 +3,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { Menu, MenuItem } from '../../primitives/Menu/Menu'
 import { IconButton } from '../../primitives/IconButton/IconButton'
-import { NEXT } from '../../fixtures/board'
+import { NEXT } from '../../fixtures/work/board'
 import { States, statesOn } from '../../storybook/States'
 import { BoardList } from '../Board/Board'
 import { cardStates, laneDecorator, listDecorator } from '../../storybook/lane'

@@ -10,7 +10,7 @@ import {
 } from '@althar/contracts'
 
 import { rectOf } from '../browser/ipc'
-import { answer, hear } from '../ipc'
+import { answer, hear } from '../ipc/ipc'
 import { groundChangeOf, groundPartOf, groundPinsOf } from './boards'
 import type { CanvasTarget, Canvases } from './views'
 

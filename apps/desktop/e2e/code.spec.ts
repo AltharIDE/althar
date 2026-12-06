@@ -59,7 +59,7 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await named.hover()
     const peek = page.getByRole('dialog', { name: 'README.md:1' })
     await expect(peek).toBeVisible()
-    await expect(peek.getByText('# meridian')).toBeVisible()
+    await expect(peek.getByText('# kestrel')).toBeVisible()
     await still(page)
     await peek.screenshot({ path: 'test-results/code-peek.png', scale: 'css' })
 

@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { ModelBrowser } from '../../composer/ModelBrowser/ModelBrowser'
-import { MODEL_LIST, model, RUNTIMES, useModelPrefs } from '../../fixtures/models'
-import { STUCK } from '../../fixtures/stuck'
+import { MODEL_LIST, model, RUNTIMES, useModelPrefs } from '../../fixtures/world/models'
+import { STUCK } from '../../fixtures/thread/stuck'
 import type { ModelInfo } from '../../primitives/Model/Model'
 import { Code } from '../../primitives/Code/Code'
 import { States, statesOn } from '../../storybook/States'
@@ -178,10 +178,10 @@ export const TellingTheLead: Story = {
     await userEvent.click(c.getByRole('button', { name: 'Tell the lead' }))
     await userEvent.type(
       c.getByRole('textbox', { name: 'What should it do instead?' }),
-      'Skip pre-1184 refunds in this test; MER-231 covers them.',
+      'Skip pre-1184 refunds in this test; KES-231 covers them.',
     )
     await userEvent.click(c.getByRole('button', { name: 'Send to the lead' }))
-    await expect(args.onTell).toHaveBeenCalledWith('Skip pre-1184 refunds in this test; MER-231 covers them.')
+    await expect(args.onTell).toHaveBeenCalledWith('Skip pre-1184 refunds in this test; KES-231 covers them.')
     await expect(document.activeElement).toHaveTextContent('Told the lead')
     await userEvent.click(c.getByRole('button', { name: 'Undo' }))
     await expect(c.getByRole('button', { name: 'Tell the lead' })).toBeInTheDocument()
@@ -266,7 +266,7 @@ export const OneAltharDoes: Story = {
     output: undefined,
     onTell: undefined,
     onAgain: fn(),
-    what: 'Althar couldn’t push the branch: the host said the token can’t write to meridian/api.',
+    what: 'Althar couldn’t push the branch: the host said the token can’t write to kestrel/api.',
     text: { abandon: 'Go on without it' },
   },
   play: async ({ args, canvasElement }) => {

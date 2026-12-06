@@ -182,7 +182,7 @@ page.
   a task's pull requests says of one it can't read why ("web#3: Althar
   couldn't read it (…)") and reads the others. The plans' countdown and the
   usage-limit holds read each row on its own, give an item that fails a
-  backoff (`backoff` in `Failures.ts`: 10 seconds, doubling, at most 10
+  backoff (`backoff` in `instance/failures.ts`: 10 seconds, doubling, at most 10
   minutes), and start again after a round that fails whole (`keptGoing`).
   One waiting conflict round that can't be read is left out, and the rest
   still wait (ADR-047).

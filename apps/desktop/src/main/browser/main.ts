@@ -5,17 +5,18 @@ import type { Shot } from '@althar/runtime'
 import { app, type BrowserWindow, shell, type UtilityProcess, type WebContents } from 'electron'
 
 import { reachesAlthar } from '../canvases/views'
-import type { HeldPreferences } from '../heldPreferences'
-import { tell } from '../ipc'
-import { type Heard, ownersIn, type RuntimeProcess } from '../runtimeProcess'
-import { pageWindow } from '../screenshotWindow'
-import { takeScreenshot } from '../screenshots'
-import type { Windows } from '../windows'
+import type { HeldPreferences } from '../preferences/heldPreferences'
+import { tell } from '../ipc/ipc'
+import { type Heard, ownersIn, type RuntimeProcess } from '../runtimeProcess/runtimeProcess'
+import { pageWindow } from './screenshotWindow'
+import { takeScreenshot } from './screenshots'
+import type { Windows } from '../windows/windows'
 import { outsideOf } from './addresses'
 import { type Bridge, bridgeOf } from './bridge'
 import { browserAgent } from './devices'
 import { handlePages } from './ipc'
 import { ownersOnDisk, partitionsIn, type Pages, startPages } from './pages'
+import { workerTunnels } from './workerTunnels'
 
 /*
  * The pages beside the conversations, as main holds them (ADR-100), once the
@@ -30,7 +31,7 @@ import { ownersOnDisk, partitionsIn, type Pages, startPages } from './pages'
 export interface BrowserOptions {
   /** The folder main runs from in the build, which the overlay's script is found from. */
   readonly here: string
-  readonly runtime: Pick<RuntimeProcess, 'current' | 'hear' | 'listening' | 'settledAmong'>
+  readonly runtime: Pick<RuntimeProcess, 'current' | 'hear' | 'listening' | 'settledAmong' | 'port'>
   readonly windows: Pick<Windows, 'all' | 'local' | 'mineLocal'>
   readonly preferences: Pick<HeldPreferences, 'read' | 'now'>
   readonly quitting: () => boolean
@@ -41,6 +42,8 @@ export const startBrowser = ({ here, runtime, windows, preferences, quitting }: 
   let pages: Pages | undefined
   /* How the runtime's tools reach them (bridge.ts): the runtime's own process alone. */
   let bridge: Bridge | undefined
+  /* The tunnels pages reach runs on workers through (workerTunnels.ts): pages are this computer's home's, so its runtime's. */
+  const tunnels = workerTunnels(async () => runtime.port())
 
   /** Takes a screenshot an agent asked for, offscreen, and answers with it or why not (screenshots.ts). */
   const screenshot: Heard = (message, child) => {
@@ -110,6 +113,7 @@ export const startBrowser = ({ here, runtime, windows, preferences, quitting }: 
         opened: (owner) => tellLocal((contents) => tell(contents, 'althar:page-opened', owner)),
         windows: () => [...windows.all()].filter((window) => !window.isDestroyed()).length,
         quitting,
+        tunnels,
       })
       handlePages(pages, windows.mineLocal)
       bridge = bridgeOf({
@@ -130,6 +134,9 @@ export const startBrowser = ({ here, runtime, windows, preferences, quitting }: 
     /** Hides the pages a window showed: they stay, for a window opened after to show again. */
     hideIn: (window: BrowserWindow) => pages?.hideIn(window),
     /** Clears the cookies of pages that keep them only until Althar quits, as it goes. */
-    quit: () => pages?.moment('quit'),
+    quit: () => {
+      tunnels.close()
+      return pages?.moment('quit')
+    },
   }
 }

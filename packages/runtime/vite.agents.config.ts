@@ -7,7 +7,7 @@ import { defineConfig } from 'vite-plus'
  */
 export default defineConfig({
   test: {
-    include: ['tests/agents/*.test.ts'],
+    include: ['tests/real/agents/*.test.ts'],
     environment: 'node',
     testTimeout: 20 * 60_000,
     hookTimeout: 60_000,

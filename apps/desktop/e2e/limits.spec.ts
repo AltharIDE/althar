@@ -31,7 +31,7 @@ const startWhileOut = async (out: string, { asks = false, waits = false }: { rea
   const planning = await launch(home)
   try {
     await openFirstProject(planning.electronApp, planning.page, repo)
-    await expect(planning.page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(planning.page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await planTask(planning.page, 'Add a retry to the checkout call')
     // This fixture needs the complete plan held across launch; holding the still-streaming draft is covered on its own.
     await expect(planning.page.getByRole('button', { name: 'Start now', exact: true })).toBeVisible()
@@ -44,9 +44,9 @@ const startWhileOut = async (out: string, { asks = false, waits = false }: { rea
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_OUT: out })
   await page
     .getByRole('navigation', { name: 'Projects' })
-    .getByRole('button', { name: /^meridian/ })
+    .getByRole('button', { name: /^kestrel/ })
     .click()
-  await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
   if (waits) {
     await projectSettings(page, 'Tasks')
     await page.getByRole('button', { name: 'moves to the strongest model with usage left', exact: true }).click()

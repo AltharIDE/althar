@@ -12,7 +12,7 @@ import {
   TOOL_AGENTS,
   TOOL_COUNTS,
   TOOL_PROJECTS,
-} from '../../fixtures/tools'
+} from '../../fixtures/setup/tools'
 import { AddServerDialog } from './AddServerDialog'
 import { ServerSheet } from './ServerSheet'
 import { ServerTiles, type ServerTilesProps } from './ServerTiles'
@@ -211,7 +211,7 @@ export const Crowded: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(canvas.getAllByText('Failed to start')).toHaveLength(2)
-    await expect(canvas.getByText('Leads only · only in meridian and ledger')).toBeVisible()
+    await expect(canvas.getByText('Leads only · only in kestrel and ledger')).toBeVisible()
   },
 }
 
@@ -222,8 +222,8 @@ export const CrowdedOpened: Story = {
     const canvas = within(canvasElement)
     const projects = canvas.getByRole('group', { name: 'Projects that get stripe' })
     await expect(within(projects).getAllByRole('button')).toHaveLength(8)
-    await userEvent.click(within(projects).getByRole('button', { name: 'meridian' }))
-    await expect(within(projects).getByRole('button', { name: 'meridian' })).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(within(projects).getByRole('button', { name: 'kestrel' }))
+    await expect(within(projects).getByRole('button', { name: 'kestrel' })).toHaveAttribute('aria-pressed', 'false')
   },
 }
 

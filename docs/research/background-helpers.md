@@ -233,7 +233,7 @@ Althar runs Claude Code through `@agentclientprotocol/claude-agent-acp`
   [`src/v2/background.ts`](https://github.com/agentclientprotocol/claude-agent-acp/blob/v0.100.0/src/v2/background.ts)).
 - **In Althar today** the adapter sees a plain client for subagents: Althar
   declares the AIR capabilities `sessionFailure` and `asyncTasks`
-  (`provider-adapters/src/AgentConnection.ts:722`), not `backgroundSubagents`.
+  (`provider-adapters/src/connection/agentConnection.ts:722`), not `backgroundSubagents`.
   So a Claude Code lead that starts background subagents, as it does by
   default, keeps its Althar turn open until they finish
   (`claude-agent-acp/dist/acp-agent.js:1225-1234`, `:5553-5563` at 0.99.1),
