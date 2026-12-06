@@ -291,16 +291,6 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     [cache, key],
   )
 
-  // Hidden while its screen is kept (`KeptScreens`) as well as gone: the read it gathered for goes, and so does the timer,
-  // or shown again it would gather what it hears for a read that never comes.
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current)
-      timer.current = undefined
-    },
-    [],
-  )
-
   const fail = useCallback((failure: unknown) => {
     setError(messageOf(failure))
     given.current.noted?.(failure)
@@ -406,6 +396,18 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     if (kinds.size > 0) for (const item of held()?.items ?? NO_ITEMS) if (kinds.has(item.kind)) read.add(item.id)
     void (head ? readHead(read) : readItems(read))
   }, [threadId, held, readHead, readItems])
+
+  // Hidden while its screen is kept (`KeptScreens`) as well as gone, it hears nothing: the read it gathered for waits, and
+  // its timer goes, or shown again it would gather what it hears for a read that never comes. Shown again, what it had
+  // gathered is read, though nothing more of it is heard: the screen reads itself whole again only where it missed something.
+  useEffect(() => {
+    const { head, kinds, items } = changed.current
+    if (head || kinds.size > 0 || items.size > 0) timer.current ??= setTimeout(readChanged, GATHER)
+    return () => {
+      clearTimeout(timer.current)
+      timer.current = undefined
+    }
+  }, [readChanged])
 
   useWatch((event) => {
     const own = given.current.hear?.(event, held(), setSnapshot)
