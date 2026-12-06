@@ -448,6 +448,7 @@ describe('Sign in again, from the window’s bar', () => {
   const taken: Array<string | undefined> = []
 
   it('starts one sign-in, and signing out later starts none', async () => {
+    taken.length = 0
     let confirmed = false
     const { client } = signedIn({ ...signingIn(() => (confirmed ? MARA : null)) })
     kept.account = { person: null, ended: { why: 'ran_out', person: MARA, at: '2026-12-06T09:00:00.000Z', aside: false } }
