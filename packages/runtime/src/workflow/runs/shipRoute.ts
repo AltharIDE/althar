@@ -221,29 +221,43 @@ export const taskShipRoute = (changes: Changes['Service'], taskId: string) =>
  * Where an open pull request a Ship goes on to merge stands, read from its host now: gone (merged or closed); to merge
  * now, as its branch's merge queue waits for the checks itself, or every check it requires has passed (or the host
  * can't say which); waiting, on the required checks still to finish (optional ones never hold it); or not to merge, a
- * required check having failed, by name.
+ * required check having failed, by name. `refused`: its host refused to merge it or put it in its queue, so its checks are
+ * read though its branch has a queue, and none reported yet is checks that haven't started (`unstarted`), which it waits
+ * for too, for as long as its caller lets it.
  */
 export type MergeStanding =
   | { readonly kind: 'gone'; readonly name: string }
   | { readonly kind: 'merge'; readonly name: string }
-  | { readonly kind: 'waiting'; readonly name: string; readonly target: string; readonly on: ReadonlyArray<string> }
+  | {
+      readonly kind: 'waiting'
+      readonly name: string
+      readonly target: string
+      readonly on: ReadonlyArray<string>
+      /** Refused with none of its checks reported: they haven't started, or never will. */
+      readonly unstarted?: true
+    }
   | { readonly kind: 'failed'; readonly name: string; readonly failed: ReadonlyArray<string> }
 
-export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url: string) =>
+export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url: string, refused = false) =>
   Effect.gen(function* () {
     const { host, repository, change } = yield* changes.pullRequest(taskId, url)
     const name = nameOf(change)
     const read = yield* host.change(repository, change.number, { queue: true })
     if (read.state !== 'open') return { kind: 'gone', name } satisfies MergeStanding
-    // In its branch's queue, or merging through one: the queue waits for its checks.
+    // In its branch's queue, or merging through one: the queue waits for its checks. Unless the queue refused it, as GitHub's
+    // does a pull request whose own checks haven't passed yet.
     if (read.queued === true) return { kind: 'merge', name } satisfies MergeStanding
-    const ways = yield* host.mergeWays(repository, read.target).pipe(Effect.orElseSucceed(() => null))
-    if (ways?.queue != null) return { kind: 'merge', name } satisfies MergeStanding
+    if (!refused) {
+      const ways = yield* host.mergeWays(repository, read.target).pipe(Effect.orElseSucceed(() => null))
+      if (ways?.queue != null) return { kind: 'merge', name } satisfies MergeStanding
+    }
     const ran: ReadonlyArray<Check> | null = read.headSha === null ? null : yield* host.checks(repository, read.headSha)
     const rules: MergeRules | null =
       host.mergeRules === undefined ? null : yield* host.mergeRules(repository, read).pipe(Effect.orElseSucceed(() => null))
     const need = checksNeedOf(ran === null || read.headSha === null ? null : checksOf(read.headSha, ran), rules?.requiredChecks ?? null)
     if (need.state === 'unmet') return { kind: 'failed', name, failed: need.who ?? [] } satisfies MergeStanding
     if (need.state === 'waiting') return { kind: 'waiting', name, target: read.target, on: need.who ?? [] } satisfies MergeStanding
+    // Refused with no check reported on it yet: they haven't started, as right after a pull request opens.
+    if (refused && ran?.length === 0) return { kind: 'waiting', name, target: read.target, on: [], unstarted: true } satisfies MergeStanding
     return { kind: 'merge', name } satisfies MergeStanding
   })
