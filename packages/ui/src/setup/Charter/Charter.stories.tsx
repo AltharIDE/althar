@@ -80,7 +80,7 @@ export const Sentences: Story = {
       </Clause>
       <Clause label="Finished" headingLevel={2} apart>
         A finished task opens <RuleWord>a draft pull request</RuleWord>, on a branch named{' '}
-        <RuleWord mono>feat/MER-128-refund-banner</RuleWord>.
+        <RuleWord mono>feat/KES-128-refund-banner</RuleWord>.
       </Clause>
     </Charter>
   ),
@@ -205,7 +205,7 @@ export const AllStates: Story = {
       size="wide"
       cells={[
         { state: 'word', node: <RuleWord>force push</RuleWord> },
-        { state: 'word, mono', node: <RuleWord mono>feat/MER-128-refund-banner</RuleWord> },
+        { state: 'word, mono', node: <RuleWord mono>feat/KES-128-refund-banner</RuleWord> },
         { state: 'hover', node: <RuleWord>force push</RuleWord> },
         { state: 'focus', node: <RuleWord>force push</RuleWord> },
         { state: 'command', node: <CommandToken pattern="bun test" onRemove={fn()} /> },

@@ -8,7 +8,7 @@ import { Button, Popover, Skeleton } from '@althar/ui/primitives'
 import { SaveToRepo } from '@althar/ui/thread'
 
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import s from './SaveCanvas.module.css'
 
 /*

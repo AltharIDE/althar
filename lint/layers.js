@@ -19,7 +19,7 @@ import { layers as kit } from '../packages/ui/layers.js'
 
 const TABLES = [runtime, kit]
 
-/** `Runs.ts`, `api/**`, `elsewhere/*.ts`: an entry of the table, as a test of a path. `**` is any folders, `*` any name. */
+/** `host.ts`, `workflow/**`, `elsewhere/*.ts`: an entry of the table, as a test of a path. `**` is any folders, `*` any name. */
 const patternOf = (entry) =>
   entry.includes('*')
     ? new RegExp(
@@ -32,17 +32,21 @@ const patternOf = (entry) =>
       )
     : undefined
 
-/** Each module's place in a table, `{ layer, at, area }`, by its path under the table's root: a name before a folder. */
+/**
+ * Each module's place in a table, `{ layer, at, area }`, by its path under the table's root: a name before a folder.
+ * An entry is its path, or `{ path, cap, why }` where its folder holds more files than lint/structure.js allows.
+ */
 export const placesOf = (table) => {
   const exact = new Map()
   const globs = []
   table.layers.forEach((layer, at) => {
     for (const [area, entries] of Object.entries(layer.areas ?? { [layer.name]: layer.modules }))
       for (const entry of entries) {
+        const path = typeof entry === 'string' ? entry : entry.path
         const place = { layer: layer.name, at, area }
-        const pattern = patternOf(entry)
+        const pattern = patternOf(path)
         if (pattern) globs.push({ pattern, place })
-        else exact.set(entry, place)
+        else exact.set(path, place)
       }
   })
   return (path) => exact.get(path) ?? globs.find(({ pattern }) => pattern.test(path))?.place

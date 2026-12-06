@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 
-import { EDGE_NEEDS, EDGE_WORK, type EdgeDemoCall, edgeLineOf } from '../../fixtures/edge'
-import { PUBLISH } from '../../fixtures/home'
+import { EDGE_NEEDS, EDGE_WORK, type EdgeDemoCall, edgeLineOf } from '../../fixtures/home/edge'
+import { PUBLISH } from '../../fixtures/home/home'
 import { NeedLine } from '../NeedLine/NeedLine'
 import { EdgeSheet } from './EdgeSheet'
 import s from './EdgeSheet.stories.module.css'

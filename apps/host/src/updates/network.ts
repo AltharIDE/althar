@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 
-import { HostError } from '../errors'
+import { HostError } from '../config/errors'
 import { httpsURL, MAX_ARCHIVE_BYTES } from './release'
 
 export type UpdateFetch = (

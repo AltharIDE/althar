@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 
-import { ApiError } from '@althar/contracts'
+import { type ApiError, codedError, type CodeOf } from '@althar/contracts'
 import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { selfSignedCertificate } from '@althar/transport-node'
@@ -51,7 +51,9 @@ export const localName = (name = hostname()) => {
   return `${bare === '' ? 'althar' : bare}.local`.toLowerCase()
 }
 
-const failed = (message: string) => new ApiError({ reason: 'PhonesCantReach', message })
+/** Phones not let in or shut out as asked, by why, by the reason a client released before codes knows it by. */
+const failed = (why: Exclude<CodeOf<'PhonesRefused'>['why'], 'unknown'>, said?: string): ApiError =>
+  codedError({ _tag: 'PhonesRefused', why }, { reason: 'PhonesCantReach', ...(said === undefined ? {} : { said }) })
 
 const readJson = (path: string) =>
   Effect.promise(async () => {
@@ -76,7 +78,7 @@ export const keepSetting = (profile: string, on: boolean) =>
     try: async () => {
       if (!(await writePrivate(join(profile, SETTING), JSON.stringify({ on }), true))) throw new Error('not written')
     },
-    catch: () => failed('Althar couldn’t save whether phones are let in. Check the profile’s folder and try again.'),
+    catch: () => failed('unsaved'),
   })
 
 /** The kept key and certificate, made the first time; the certificate is made again for a new name, the key kept. */
@@ -92,7 +94,7 @@ export const tlsFor = (profile: string, name: string) =>
     const next = { name, ...made }
     yield* Effect.tryPromise({
       try: () => writePrivate(join(profile, TLS), JSON.stringify(next), true),
-      catch: () => failed('Althar couldn’t keep the certificate phones check. Check the profile’s folder and try again.'),
+      catch: () => failed('certificate'),
     })
     return next
   })
@@ -128,7 +130,10 @@ export const phonesIn = (profile: string, host: Host) =>
           Scope.provide(scope),
           Effect.tapError(() => Scope.close(scope, Exit.void)),
           Effect.mapError(() =>
-            failed(`Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`),
+            failed(
+              'port_taken',
+              `Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`,
+            ),
           ),
         )
       open = scope
@@ -141,9 +146,7 @@ export const phonesIn = (profile: string, host: Host) =>
           )
         : close.pipe(
             Effect.andThen(keepSetting(profile, false)),
-            Effect.mapError(() =>
-              failed('Phones are shut out now, but Althar couldn’t save that, so they’d be let in again when it restarts. Try again.'),
-            ),
+            Effect.mapError(() => failed('shut_unsaved')),
           )
     const wasOn = yield* savedSetting(profile)
     yield* host.phones(change, wasOn)

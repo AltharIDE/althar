@@ -3,8 +3,8 @@ import { Children, isValidElement, type ReactNode, useLayoutEffect, useRef, useS
 import type { CodeHost } from '../../foundations/codeHost'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Path } from '../../primitives/Path/Path'
 import { Delta } from '../../primitives/FileChanges/FileChanges'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
@@ -30,7 +30,7 @@ export type PullChipProps = RootProps<
   {
     /** Where it lives: its mark shows first. */
     host?: CodeHost
-    /** The repository, without its owner: meridian-api. Someone else's pull request names whose it is instead. */
+    /** The repository, without its owner: kestrel-api. Someone else's pull request names whose it is instead. */
     repo?: string
     number: number
     /** Its lines added and deleted, where the host counts them. */

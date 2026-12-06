@@ -11,6 +11,7 @@ import { useSyncExternalStore } from 'react'
  */
 
 const TOURED = 'althar.toured'
+const DOOR = 'althar.door'
 
 let showing = false
 const listeners = new Set<() => void>()
@@ -50,5 +51,27 @@ export const markToured = () => {
     window.localStorage.setItem(TOURED, '1')
   } catch {
     // Shown again next time.
+  }
+}
+
+/**
+ * Whether the door before the welcome has been passed on this computer: used here with no account, or signed in. Once
+ * it has, a first screen shown again starts at the welcome; the account is in Settings. Storage that can't be read
+ * counts it passed, so a door that can't remember is never shown twice.
+ */
+export const doorPassed = (): boolean => {
+  try {
+    return window.localStorage.getItem(DOOR) === '1'
+  } catch {
+    return true
+  }
+}
+
+/** The door is passed: the welcome goes on, and the door is left out from now on. */
+export const markDoorPassed = () => {
+  try {
+    window.localStorage.setItem(DOOR, '1')
+  } catch {
+    // Passed for this window: doorPassed reads it so where storage can't be read.
   }
 }

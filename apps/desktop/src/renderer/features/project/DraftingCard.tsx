@@ -3,9 +3,9 @@ import { useMemo, useState } from 'react'
 import type { Draft, ThreadItem } from '@althar/contracts'
 import { type LaunchPhase, type LaunchStep, TaskLaunch } from '@althar/ui/coordinator'
 
-import { useModelNames, useStepEfforts } from '../../shared/modelNames'
-import { stepText } from '../../shared/steps'
-import type { TaskCardContent } from '../../shared/thread'
+import { useModelNames, useStepEfforts } from '../../shared/models/modelNames'
+import { stepText } from '../../shared/tasks/steps'
+import type { TaskCardContent } from '../../shared/thread/thread'
 
 /*
  * A task's card while the coordinator drafts it (`useDrafts`): the plan

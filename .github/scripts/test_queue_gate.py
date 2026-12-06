@@ -63,7 +63,7 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'deadline'): gate.check('773')
 
     def test_a_pull_requests_own_failed_checks_keep_it_out(self):
-        for name in ('desktop', 'harness', 'ui', 'windows', 'host', 'worker', 'relay', 'site', 'brand', 'report'):
+        for name in ('desktop', 'harness', 'ui', 'windows', 'host', 'worker', 'relay', 'access', 'site', 'brand', 'report'):
             with self.subTest(name=name):
                 gate = self.gate([run(1, conclusion='failure')], {1: [job(conclusion='failure')]}, (name,))
                 gate.smoke_applies.return_value = False
@@ -172,15 +172,15 @@ class Tests(unittest.TestCase):
         self.assertFalse(module.Gate.applies(gate, 'windows', ['apps/site/src/index.astro']))
         self.assertTrue(module.Gate.applies(gate, 'site', ['apps/site/src/index.astro']))
         self.assertFalse(module.Gate.applies(gate, 'stress', ['README.md']))
-        self.assertFalse(module.Gate.applies(gate, 'stress', ['packages/runtime/src/Sessions.ts']))
+        self.assertFalse(module.Gate.applies(gate, 'stress', ['packages/runtime/src/sessions/sessions.ts']))
         self.assertTrue(module.Gate.applies(gate, 'stress', ['packages/runtime/tests/sessions.test.ts']))
-        self.assertTrue(module.Gate.applies(gate, 'desktop', ['packages/runtime/src/Sessions.ts']))
+        self.assertTrue(module.Gate.applies(gate, 'desktop', ['packages/runtime/src/sessions/sessions.ts']))
 
     def test_smoke_decision_uses_the_pr_heads_files(self):
         gate = self.gate()
         head = module.subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
         self.assertFalse(module.Gate.smoke_applies(gate, head, ['README.md']))
-        self.assertTrue(module.Gate.smoke_applies(gate, head, ['packages/runtime/src/Sessions.ts']))
+        self.assertTrue(module.Gate.smoke_applies(gate, head, ['packages/runtime/src/sessions/sessions.ts']))
 
 
 if __name__ == '__main__': unittest.main()

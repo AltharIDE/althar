@@ -2,9 +2,9 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { FROM_231, PLAN_432, PLAN_433 } from '../../fixtures/coordinator'
-import { PROJECT } from '../../fixtures/meridian'
-import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/models'
+import { FROM_231, PLAN_432, PLAN_433 } from '../../fixtures/work/coordinator'
+import { PROJECT } from '../../fixtures/world/kestrel'
+import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/world/models'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -134,6 +134,28 @@ export const APrototype: Story = {
     await expect(c.getByText('Implement')).toBeVisible()
     await expect(c.queryByText('Review')).not.toBeInTheDocument()
     await expect(c.queryByText('Add back')).not.toBeInTheDocument()
+  },
+}
+
+/** Althar put another reviewer on than the plan had: the line under its row names the one planned, and why. */
+export const ReviewerSwapped: Story = {
+  render: () => (
+    <Launch
+      preset="Change"
+      plan={[
+        { id: 'implement', label: 'Implement', agents: [OPUS], defaultEffort: 'High' },
+        {
+          id: 'review',
+          label: 'Review',
+          agents: [CODEX],
+          optional: true,
+          note: 'Instead of Opus 5, which leads it too',
+        },
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Instead of Opus 5, which leads it too')).toBeVisible()
   },
 }
 
@@ -416,6 +438,35 @@ export const WaitingForAFreeAgent: Story = {
     await expect(c.getByRole('status')).toHaveTextContent('Waiting · 4 agents busy')
     await expect(c.queryByRole('button', { name: /Start/ })).toBeNull()
     await expect(c.getByRole('button', { name: 'Hold' })).toBeInTheDocument()
+  },
+}
+
+/** Held back for This Mac's memory: Runs on offers its workers, where a pick starts it at once. */
+export const HeldBackWithWorkers: Story = {
+  render: function Render() {
+    const [place, choose] = useState('home')
+    return (
+      <Launch
+        queued="Held back until memory frees up"
+        estimate={undefined}
+        worksIn={WorksIn.Worktree}
+        runsOn={{ value: place, places: PLACES, onChange: choose, note: 'The setup and lead run on the worker, the review on This Mac.' }}
+      />
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('status')).toHaveTextContent('Held back until memory frees up')
+    await expect(c.getByRole('button', { name: 'Runs on: This Mac' })).toBeInTheDocument()
+  },
+}
+
+/** Its menu open: the workers that can take it now, to pick. */
+export const HeldBackWorkersOpen: Story = {
+  ...HeldBackWithWorkers,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Runs on: This Mac' }))
+    await expect(await within(document.body).findByRole('menuitemradio', { name: 'Linux worker 3f9a2c' })).toBeInTheDocument()
   },
 }
 

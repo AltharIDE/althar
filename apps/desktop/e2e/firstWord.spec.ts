@@ -347,7 +347,7 @@ test('says it’s longer than usual after 30 seconds, and keeps still where moti
     await expect(thinkingIn(thread)).toBeVisible()
 
     // While the lead thinks on, the coordinator is asked too.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     const conversation = page.getByRole('region', { name: 'Conversation' })
     await expect(conversation).toBeVisible()
     await say(page, 'Why is checkout slow? [answers-after:36s]')

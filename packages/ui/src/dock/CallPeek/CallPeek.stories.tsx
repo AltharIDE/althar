@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { States } from '../../storybook/States'
-import { CALL } from '../../fixtures/dock'
+import { CALL } from '../../fixtures/work/dock'
 import { CallPeek } from './CallPeek'
 
 const meta = {

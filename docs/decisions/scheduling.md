@@ -26,7 +26,7 @@ its installs, builds and tests easily takes several GB and many cores.
   stored. Each task counts 2.5 cores and 3 GB, and 4 GB are left for the
   system, the person's own apps and Althar itself. The number is the lower of
   the two figures, at least 1 and at most 16. So 16 GB and 10 cores give 4.
-  The formula is one pure function, `packages/runtime/src/atOnce.ts`. A
+  The formula is one pure function, `packages/runtime/src/kit/machine/atOnce.ts`. A
   computer that gains memory, or a profile moved to another one, gets a
   number that fits.
 - **The person can set their own number,** from 1 to 16, in Settings, which
@@ -110,7 +110,7 @@ capacity adds up: this computer's number, plus each worker's own.
 
 ## What goes first
 
-What waits stands in one of four orders (`Order` in `Busy.ts`). Within each,
+What waits stands in one of four orders (`Order` in `busy.ts`). Within each,
 what waited longest goes first.
 
 1. **What the person did:** their answer to a question or a stuck step, what
@@ -268,7 +268,7 @@ agent's service, without the person.
   connection. An agent that says it is reconnecting while its service doesn't
   answer has that turn stopped and held at once.
 - **Online, a failing service is tried again** after 15 seconds, a minute,
-  then four minutes (`Connectivity.ts`). A fourth failure in a row makes the
+  then four minutes (`connectivity.ts`). A fourth failure in a row makes the
   step Stuck, naming the service and what it said. A turn that goes through
   resets the count. The agents' own retries come first.
 - **While the computer is offline, no new work starts.** Only what the person
@@ -360,7 +360,7 @@ of each drawn in its own colour. They open a peek with the last two minutes
 and each piece of work's share. When the computer slows, this says whether
 Althar's work is the cause, and which task.
 
-- **The runtime reads the computer** (`MachineLoad.ts`), because only it
+- **The runtime reads the computer** (`machineLoad.ts`), because only it
   knows which process is whose. The window asks for a reading (`GetLoad`)
   every three seconds while the meter is on and the window is in view, and
   never otherwise. While the meter is on the runtime also reads on its own

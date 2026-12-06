@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
 import s from './Turn.module.css'

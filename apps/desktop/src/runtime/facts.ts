@@ -16,7 +16,7 @@ import { adapterOf, repositoryNames, type RuntimeFacts } from '../main/report/fa
 
 /**
  * The names of the person's projects and repositories, alone, for the main
- * process to hide in a crash report (main/crashReports.ts): the store is the
+ * process to hide in a crash report (main/diagnostics/crashReports.ts): the store is the
  * runtime's alone while it runs, so main can't read them itself.
  */
 export const runtimeNames = (host: Host) =>

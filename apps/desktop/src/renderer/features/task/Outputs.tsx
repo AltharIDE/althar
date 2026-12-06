@@ -1,5 +1,5 @@
 import type { ChangeSummary, ChangedFile, TaskRepositoryMerged, ThreadSnapshot } from '@althar/contracts'
-import { doing, type Doing } from './actions'
+import { doing, type Doing } from './outputs/actions'
 import { Failure } from './Failure'
 import type { ErrorMore } from './useTask'
 import { BrandMark, type Brand, ChangeState, CheckState, modKey } from '@althar/ui/foundations'
@@ -17,19 +17,19 @@ import {
 import { Button, Menu, MenuItem, MergeButton, mergeButtonText, SplitButton } from '@althar/ui/primitives'
 import type { ReactNode } from 'react'
 
-import { type NameModel, useModelNames, useProviderNames } from '../../shared/modelNames'
-import { usageLines, useUsageOpen } from '../../shared/usage'
-import { checkOf } from '../../shared/checks'
-import { hasOutcome, outcomeOf } from '../../shared/outcome'
-import { mergeHereLabel } from '../../shared/mergeHere'
+import { type NameModel, useModelNames, useProviderNames } from '../../shared/models/modelNames'
+import { usageLines, useUsageOpen } from '../../shared/models/usage'
+import { checkOf } from '../../shared/tasks/checks'
+import { hasOutcome, outcomeOf } from '../../shared/tasks/outcome'
+import { mergeHereLabel } from '../../shared/merges/mergeHere'
 import { type MergeStanding, shownQueued } from '../../data/merges'
-import { productBrand, productName } from '../../shared/products'
-import { mergesWhenGreen, personPushes } from '../../shared/standing'
-import { commitsToShip } from '../../shared/shipping'
+import { productBrand, productName } from '../../shared/words/products'
+import { offersMergeWhenGreen, personPushes } from '../../shared/tasks/standing'
+import { commitsToShip } from '../../shared/tasks/shipping'
 import s from './Task.module.css'
-import { useHomeName } from '../../shared/homeName'
-import { ScreenshotsOnPullRequest, screenshotsTarget } from './ScreenshotsOnPullRequest'
-import { type ShipModel, ShipControl } from './ShipControl'
+import { useHomeName } from '../../shared/words/homeName'
+import { ScreenshotsOnPullRequest, screenshotsTarget } from './outputs/ScreenshotsOnPullRequest'
+import { type ShipModel, ShipControl } from './outputs/ShipControl'
 
 /*
  * A task's outputs, as wide as the window: what it made on the left, what
@@ -159,7 +159,7 @@ const fewOf = (files: ReadonlyArray<string>) => {
   return names.length <= 2 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
 }
 
-/** A repository by its name alone: `web` for `meridian/web`. */
+/** A repository by its name alone: `web` for `kestrel/web`. */
 const nameOf = (repository: string) => repository.slice(repository.lastIndexOf('/') + 1)
 
 /** Names in a sentence: api, web and docs. */
@@ -404,13 +404,25 @@ export function Outputs({
           const checked = open.some((one) => one.checks != null)
           // What the lead committed since goes up first: accepting merges what the pull request has.
           // Unshipped commits belong to repositories without an open PR, so they don't hold a sibling's published PR back.
+          // Merge still waits on the task's phase (a lead at work, a task stopped), which tests hold; Merge when checks pass below
+          // goes by the pull request alone.
           const accepting = (ready || task.mergeable === true) && state === ChangeState.Ready && pushes.length === 0 && held === undefined
           const firstStanding = mergeStanding?.(first.url) ?? null
-          if (open.length > 1) return track(accepting)
+          if (open.length > 1) return track(accepting, state === ChangeState.Ready)
           // Its checks still running, all that stands in the way: Merge when checks pass in Merge's place, and once pressed,
           // where it stands, with Don't merge beside it (its queue's word, once in it, is the card's own).
           const waitsGreen = whenGreen?.waiting(first) === true
-          const offersGreen = whenGreen !== undefined && !waitsGreen && accepting && firstStanding === null && mergesWhenGreen(first)
+          // By the pull request's own standing, not the task's phase, as the parts menu does.
+          const offersGreen =
+            whenGreen !== undefined &&
+            !waitsGreen &&
+            state === ChangeState.Ready &&
+            offersMergeWhenGreen(first, {
+              merging: firstStanding,
+              awaits: mergeAwaits?.(first.url) === true,
+              held: held !== undefined,
+              waitsOnShip: pushes.length > 0,
+            })
           const sentBack = whenGreen?.back(first) ?? null
           const actions: ReactNode[] = [
             ...(shipAction === null ? [] : [shipAction]),
@@ -513,7 +525,7 @@ export function Outputs({
    * accepting merges them in. Each says where it stands and how its checks do; what can be done is one press for all of them,
    * each one's own a menu away.
    */
-  function track(accepting: boolean) {
+  function track(accepting: boolean, standing: boolean) {
     const left = open.filter((one) => one.state === 'open')
     const at = merging === null ? -1 : open.findIndex((one) => one.url === merging)
     const refusedAt = error === null ? null : mergeRefused
@@ -573,7 +585,13 @@ export function Outputs({
         ) : (
           <MergeButton key="green" whenGreen standing="waiting" onLeave={() => whenGreen.onLeave(next.url)} />
         )
-      ) : accepting && mergeStanding?.(next.url) == null && mergesWhenGreen(next) ? (
+      ) : standing &&
+        offersMergeWhenGreen(next, {
+          merging: mergeStanding?.(next.url) ?? null,
+          awaits: mergeAwaits?.(next.url) === true,
+          held: held !== undefined,
+          waitsOnShip: pushes.length > 0,
+        }) ? (
         <MergeButton
           key="green"
           whenGreen

@@ -1,4 +1,4 @@
-//! Taking a worker its home set up off this computer: what its setup put here (apps/host/src/workerSetup.ts), and
+//! Taking a worker its home set up off this computer: what its setup put here (apps/host/src/setup/workerSetup.ts), and
 //! nothing else.
 //!
 //! - its services, `althar-worker.service`, its check and its update timer, stopped and their files removed, and the

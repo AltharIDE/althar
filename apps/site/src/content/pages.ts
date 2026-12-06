@@ -107,6 +107,24 @@ export const PAGE_META = {
     image: '/og/home.jpg',
     index: true,
   },
+  '/docs/homes': {
+    path: '/docs/homes',
+    name: 'Homes',
+    title: 'Homes · Althar docs',
+    description:
+      'Where Althar runs your projects: this computer, or a Linux server that keeps working while yours sleeps. What a home holds, and what a window on one can’t do.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/workers': {
+    path: '/docs/workers',
+    name: 'Workers',
+    title: 'Workers · Althar docs',
+    description:
+      'Linux machines of yours that run a home’s tasks: what runs where, adding one, how it reaches its home, and its agents. In early access.',
+    image: '/og/home.jpg',
+    index: true,
+  },
   '/office-hours': {
     path: '/office-hours',
     name: 'Office hours',

@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import { safeHref } from '../../lib/safeHref'
+import { cx } from '../../lib/dom/cx'
+import { safeHref } from '../../lib/dom/safeHref'
 import { Caret, Disclosure, DisclosureTrigger, Fold, type Disclosable } from '../../primitives/Fold/Fold'
 import { KeyValues } from '../../primitives/KeyValues/KeyValues'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 import s from './External.module.css'
 
 /*

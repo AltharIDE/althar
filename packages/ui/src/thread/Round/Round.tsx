@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import s from './Round.module.css'

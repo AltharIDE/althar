@@ -1,11 +1,13 @@
-import { defineConfig } from 'vite-plus'
+import { configDefaults, defineConfig } from 'vite-plus'
 import { testing } from '@althar/testing/vitest'
 
 /* The default suite: the fakes, and the adapters against recorded answers, so it runs in CI. Real accounts run with `bun run test:real`. */
 export default defineConfig({
   test: {
     ...testing('medium'),
-    include: ['tests/*.test.ts'],
+    include: ['tests/**/*.test.ts'],
+    // tests/real runs by hand, against real accounts (vite.real.config.ts).
+    exclude: [...configDefaults.exclude, 'tests/real/**'],
     environment: 'node',
     coverage: {
       include: ['src/**/*.ts'],

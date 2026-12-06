@@ -26,7 +26,7 @@ was fast-forwarded to that fetched commit before this design was written. The
 adapter registry currently has three connected harnesses: Claude Code, Codex,
 and OpenCode. Its `home.shared` filters select existing files and folders to
 share in Althar-managed homes; they do not form a common skill catalog or
-install/update mechanism. [The registry](../../packages/provider-adapters/src/registry.ts)
+install/update mechanism. [The registry](../../packages/provider-adapters/src/registry/registry.ts)
 does not resolve a common set or pin skill versions for a run.
 
 | Harness | Native skill discovery documented upstream | What Althar currently shares |
@@ -304,7 +304,7 @@ and the repository guard.
 older Althar made (`althar-default`) out of the person's store, so no run is
 given them again, with the stored versions nothing else points at.
 What the person added from GitHub is left as it was. Until that has run, a
-read of the store leaves those installs out (`packages/skills/src/legacy.ts`).
+read of the store leaves those installs out (`packages/skills/src/store/legacy.ts`).
 
 The licence and provenance notes that came with it are in this file's history,
 and the catalog itself in the repository's, before this change.

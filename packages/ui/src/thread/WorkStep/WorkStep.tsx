@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
-import type { RootProps } from '../../lib/props'
-import { Rhythm } from '../../lib/rhythm'
+import type { RootProps } from '../../lib/dom/props'
+import { Rhythm } from '../../lib/dom/rhythm'
 import s from './WorkStep.module.css'
 
 export type WorkStepProps = RootProps<

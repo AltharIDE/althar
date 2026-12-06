@@ -9,19 +9,19 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Fiber, Layer, Option, Tracer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import * as ApiModule from '../../src/Api'
-import { Connections } from '../../src/Connections'
-import { failuresLayer } from '../../src/Failures'
-import { Folders } from '../../src/Folders'
-import { Instance } from '../../src/Instance'
-import { Nudges } from '../../src/Nudges'
-import { Projects } from '../../src/Projects'
-import * as QueriesModule from '../../src/Queries'
-import * as Runtime from '../../src/Runtime'
-import { Sessions } from '../../src/Sessions'
-import { recorder } from '../../src/threads'
-import { UsageData } from '../../src/UsageData'
-import { fakeConnectors, HOST, runtime, until } from '../support'
+import * as ApiModule from '../../src/api/api'
+import { Connections } from '../../src/connections/connections'
+import { failuresLayer } from '../../src/store/instance/failures'
+import { Folders } from '../../src/workspace/projects/folders'
+import { Instance } from '../../src/store/instance/instance'
+import { Nudges } from '../../src/read/host/nudges'
+import { Projects } from '../../src/workspace/projects/projects'
+import * as QueriesModule from '../../src/read/queries/queries'
+import * as Runtime from '../../src/runtime'
+import { Sessions } from '../../src/sessions/sessions'
+import { recorder } from '../../src/store/threads/threads'
+import { UsageData } from '../../src/read/usage/usageData'
+import { fakeConnectors, HOST, runtime, until } from '../support/support'
 import { BUDGETS, counted, loop, type Row, table, timed } from './budgets'
 import { follows } from './follow'
 import { lag, type Priority, profiled, spans, spawns, stalledOn, stalls, stress, summary } from './load'
@@ -31,7 +31,7 @@ import type { Answer, WindowSetup, WindowStats } from './window'
 import { openWindows } from './windows'
 
 const { Queries } = QueriesModule
-/** The lane reads behind a screen queue in (Api.ts `Behind`), as the app gives it: a commit from before had none, so none. */
+/** The lane reads behind a screen queue in (api/api.ts `Behind`), as the app gives it: a commit from before had none, so none. */
 const behind = ((ApiModule as Partial<typeof ApiModule>).Behind?.layer ?? Layer.empty) as typeof ApiModule.Behind.layer
 
 /*
@@ -115,11 +115,11 @@ const KEEP = setting('ALTHAR_KEEP_CARDS', '1') === '1'
 /**
  * How long Althar keeps a card between reads (`KEPT_FOR`), given the runtime as Althar runs it: none where
  * `ALTHAR_KEEP_CARDS=0`, and nothing to give on a commit from before cards were kept, so the same run times both.
- * Looked for where the cards are kept (queries/cards.ts), else in Queries.ts, as a commit from before it was split by
+ * Looked for where the cards are kept (read/queries/cards.ts), else in read/queries/queries.ts, as a commit from before it was split by
  * screen has it.
  */
 const keptFor = [
-  ...Object.values(import.meta.glob<{ readonly KEPT_FOR?: Duration.Duration }>('../../src/queries/cards.ts', { eager: true })),
+  ...Object.values(import.meta.glob<{ readonly KEPT_FOR?: Duration.Duration }>('../../src/read/queries/cards.ts', { eager: true })),
   QueriesModule as { readonly KEPT_FOR?: Duration.Duration },
 ].find((module) => module.KEPT_FOR !== undefined)?.KEPT_FOR
 const keeping = keptFor === undefined ? {} : { keptFor: KEEP ? keptFor : Duration.zero }
@@ -140,7 +140,7 @@ const SIGNATURES = {
   cardFor: /^sql:\s+SELECT k\.state, \(SELECT count\(\*\) FROM external_links l WHERE l\.task_id = k\.id AND l\.kind = 'change'\)/,
 }
 
-/** A card worked out, where a span names each (Queries.ts `Queries.card`, as load.ts names it: kept, or not and why). */
+/** A card worked out, where a span names each (read/queries/queries.ts `Queries.card`, as load.ts names it: kept, or not and why). */
 const CARD_SPAN = /^Queries\.card\b/
 
 /**
@@ -181,7 +181,7 @@ const started = spawns()
 /** No wait on the host while the store is made: making it would take minutes more. */
 let hostMs = 0
 
-/** The runtime's services as the app makes them for its windows (Api.ts `services`), the agents playing `[storm]` turns. */
+/** The runtime's services as the app makes them for its windows (api/api.ts `services`), the agents playing `[storm]` turns. */
 const runtimeWith = (github: FakeService) =>
   Layer.mergeAll(Nudges.layer, UsageData.layer, Folders.layer, behind).pipe(
     Layer.provideMerge(Queries.layer),
@@ -764,7 +764,7 @@ describe.runIf(setting('ALTHAR_RUN', 'responsiveness') === 'responsiveness')('th
 })
 
 /**
- * What follows one tool call's update in a task, written as its session writes it (threads.ts `recorder`): the change
+ * What follows one tool call's update in a task, written as its session writes it (store/threads/threads.ts `recorder`): the change
  * feed's rows it makes, the cards worked out again, the statements run, the git processes started and the windows' reads,
  * until nothing more comes; with no agent at work, so all of it is the update's, but for what the runtime does on its
  * timers, counted for as long before it as `idle sql` and `idle git`.

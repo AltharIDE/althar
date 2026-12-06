@@ -20,7 +20,7 @@ test('waits on the home and in its thread with the lead’s question, not as don
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(page, 'Compact the ADRs', '[lead:wait-for-person]')
 
     // On the home, it waits on the person with the lead's question, and no Ready to accept.

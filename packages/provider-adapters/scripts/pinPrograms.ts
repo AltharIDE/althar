@@ -1,13 +1,13 @@
 /*
  * Pins Claude Code's and Codex's own programs at the versions the adapters' lockfile resolves (bun.lock), for each
  * platform their makers publish: the npm package, its address, its sha512 integrity, and its size, asked of npm.
- * Writes src/pinnedPrograms.ts. Run it after the adapters move (`bun scripts/pinPrograms.ts`); a test checks the pins
+ * Writes src/programs/pinnedPrograms.ts. Run it after the adapters move (`bun scripts/pinPrograms.ts`); a test checks the pins
  * against the lockfile, so they can't drift apart.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { pinsFromLock } from '../src/pinnedLock'
+import { pinsFromLock } from '../src/programs/pinnedLock'
 
 const root = join(import.meta.dirname, '..', '..', '..')
 const pins = pinsFromLock(readFileSync(join(root, 'bun.lock'), 'utf8'))
@@ -31,7 +31,7 @@ const sized = async () => {
 
 const body = JSON.stringify(await sized(), null, 2)
 writeFileSync(
-  join(import.meta.dirname, '..', 'src', 'pinnedPrograms.ts'),
+  join(import.meta.dirname, '../src/programs/pinnedPrograms.ts'),
   `// Written by scripts/pinPrograms.ts from bun.lock; tests/pinnedPrograms.test.ts checks it against the lockfile.\n` +
     `import type { ProgramPins } from './pinnedLock'\n\n` +
     `export const PINNED_PROGRAMS: ProgramPins = ${body}\n`,

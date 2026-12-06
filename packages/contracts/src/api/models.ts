@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { AcpCatalog, AcpConnection } from '../agentCatalog'
-import { LineComments } from '../lineComments'
+import { AcpCatalog, AcpConnection } from '../agents/agentCatalog'
+import { LineComments } from '../messages/lineComments'
 import { call, ClientAuthority, command } from './rpc'
 import { SentFiles, SentImages, UsageWindowKind } from './shared'
 
@@ -54,6 +54,11 @@ export const AgentModels = Schema.Struct({
   defaults: Schema.Array(Schema.Struct({ model: Schema.String, effort: Schema.String })),
   /** The models the person switched off, by id: no plan picks them, and no picker offers them. */
   blocked: Schema.Array(Schema.String),
+  /**
+   * The person turned the agent off as a whole: no plan, fallback, hand-on, review or aside goes to it, and no picker offers
+   * its models, `blocked` aside. Left out by an older home, where no agent can be.
+   */
+  off: Schema.optional(Schema.Boolean),
   /** Being asked now, for an agent not seen before: read again shortly. */
   probing: Schema.Boolean,
   /** It takes images in a message, as it said when last asked or started (ACP's `promptCapabilities.image`); null until it has said. */
@@ -111,6 +116,11 @@ export const ModelsApi = RpcGroup.make(
   command('SetDefaultEffort', { agentId: Schema.String, model: Schema.String, effort: Schema.String }, Schema.Void, { socket: true }),
   /** Switches one of an agent's models off, or on again: one switched off is never planned, and no picker offers it. */
   command('SetModelBlocked', { agentId: Schema.String, model: Schema.String, blocked: Schema.Boolean }, Schema.Void, { socket: true }),
+  /**
+   * Turns an agent off as a whole, or on again: while it is off no plan, fallback, hand-on, review or aside goes to it, no
+   * picker offers its models, and work planned on it goes to the next fallback. Its models' own switches stay as they were.
+   */
+  command('SetAgentOff', { agentId: Schema.String, off: Schema.Boolean }, Schema.Void, { socket: true }),
   /** Keeps the heavier model for this task, as the line Auto moved the lead with offers: Auto moves nothing more here. */
   command('KeepTheModel', { itemId: Schema.String }, Schema.Void, { socket: true }),
   /** Puts the move Auto made again, after Keep: the task's lead may move back to the lighter model. */
@@ -123,8 +133,8 @@ export const ModelsApi = RpcGroup.make(
 
 /** External ACP connections share the API's authority boundary, with a small handler group of their own. */
 export const AcpApi = RpcGroup.make(
-  call('GetAgentCatalog', { refresh: Schema.optional(Schema.Boolean) }, AcpCatalog),
-  command('SaveAcpConnection', { connection: AcpConnection }, Schema.Number),
-  command('CheckAcpConnection', { agentId: Schema.String }, Schema.Number),
-  command('RemoveAcpConnection', { agentId: Schema.String }, Schema.Number),
+  call('GetAgentCatalog', { refresh: Schema.optional(Schema.Boolean) }, AcpCatalog, { socket: true }),
+  command('SaveAcpConnection', { connection: AcpConnection }, Schema.Number, { socket: true }),
+  command('CheckAcpConnection', { agentId: Schema.String }, Schema.Number, { socket: true }),
+  command('RemoveAcpConnection', { agentId: Schema.String }, Schema.Number, { socket: true }),
 ).middleware(ClientAuthority)

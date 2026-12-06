@@ -1,10 +1,10 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
-import { AVATAR_SIZE, AVATAR_STYLES, avatarSvg } from '../src/avatar'
-import { BASELINE, BORE, BOUNDS, GRID, SECTION } from '../src/geometry'
-import { ico } from '../src/ico'
-import { EM, outline } from '../src/lockup'
+import { AVATAR_SIZE, AVATAR_STYLES, avatarSvg } from '../src/assets/avatar'
+import { BASELINE, BORE, BOUNDS, GRID, SECTION } from '../src/drawing/geometry'
+import { ico } from '../src/pack/ico'
+import { EM, outline } from '../src/assets/lockup'
 
 /* The numbers other drawings are built on: if one is wrong, everything placed by it is quietly off. */
 

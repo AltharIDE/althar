@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { FIRST_RUN, NONE_READY } from '../../fixtures/setup'
+import { FIRST_RUN, NONE_READY } from '../../fixtures/setup/setup'
 import { Brand } from '../../foundations/brands/brands'
 import { RuntimeState } from '../../foundations/vocabulary'
 import { Connections, type ServiceConnection, type ServiceOption } from '../../setup/Connections/Connections'
@@ -14,13 +14,13 @@ import { Welcome, type WelcomeProps, type WelcomeStep } from './Welcome'
 
 /* The repositories a first run finds where people keep code, most recently worked on first. */
 const FOUND: RepositoryChoice[] = [
-  { id: 'meridian', name: 'meridian', where: '~/Projects/meridian', facts: 'main · 2 h ago' },
-  { id: 'meridian-web', name: 'meridian-web', where: '~/Projects/meridian-web', facts: 'checkout-v2 · yesterday' },
+  { id: 'kestrel', name: 'kestrel', where: '~/Projects/kestrel', facts: 'main · 2 h ago' },
+  { id: 'kestrel-web', name: 'kestrel-web', where: '~/Projects/kestrel-web', facts: 'checkout-v2 · yesterday' },
   { id: 'dotfiles', name: 'dotfiles', where: '~/code/dotfiles', facts: 'main · in August' },
 ]
 
 const HOSTS: ServiceOption[] = [
-  { id: 'github', name: 'GitHub', brand: Brand.GitHub, what: 'meridian’s code is here' },
+  { id: 'github', name: 'GitHub', brand: Brand.GitHub, what: 'kestrel’s code is here' },
   { id: 'gitlab', name: 'GitLab', brand: Brand.GitLab, what: 'Pull requests', selfHosted: true },
   { id: 'bitbucket', name: 'Bitbucket', brand: Brand.Bitbucket, what: 'Pull requests' },
 ]
@@ -43,13 +43,13 @@ const EVERY_AGENT = [
 /* The agents a person who codes with agents already pays for: each signed in on its own plan, and one more Althar can fetch. */
 const SIGNED_IN = [
   { ...FIRST_RUN[0]! },
-  { ...FIRST_RUN[1]!, state: RuntimeState.Ready, account: 'you@meridian.dev · Pro', version: '0.52.0' },
+  { ...FIRST_RUN[1]!, state: RuntimeState.Ready, account: 'you@kestrel.dev · Pro', version: '0.52.0' },
   {
     id: 'copilot',
     name: 'GitHub Copilot',
     brand: Brand.GitHubCopilot,
     state: RuntimeState.Ready,
-    account: 'meridian-dev · Pro+',
+    account: 'kestrel-dev · Pro+',
     version: '1.4.2',
   },
   { id: 'opencode', name: 'OpenCode', brand: Brand.OpenCode, state: RuntimeState.Ready, account: 'Go', version: '1.0.84' },
@@ -237,9 +237,9 @@ export const Project: Story = {
     await userEvent.click(c.getByRole('button', { name: /Make the project/ }))
     await expect(c.getByRole('alert')).toHaveTextContent('Tick a repository, or choose a folder.')
     await expect(onCreate).not.toHaveBeenCalled()
-    await userEvent.click(c.getByRole('checkbox', { name: /meridian-web/ }))
+    await userEvent.click(c.getByRole('checkbox', { name: /kestrel-web/ }))
     await expect(c.queryByRole('alert')).toBeNull()
-    await expect(c.getByRole('textbox', { name: 'Project name' })).toHaveValue('meridian-web')
+    await expect(c.getByRole('textbox', { name: 'Project name' })).toHaveValue('kestrel-web')
     await userEvent.click(c.getByRole('button', { name: /Make the project/ }))
     await expect(onCreate).toHaveBeenCalled()
     await waitFor(() => expect(c.getByRole('heading', { name: 'Pull requests' })).toBeVisible())
@@ -248,19 +248,19 @@ export const Project: Story = {
 }
 
 /** Making it. */
-export const Creating: Story = { args: { toured: true, defaultStep: 'project', picked: ['meridian'], creating: true } }
+export const Creating: Story = { args: { toured: true, defaultStep: 'project', picked: ['kestrel'], creating: true } }
 
 /** It couldn't be made: the project's step says why. */
 export const ProjectFailed: Story = {
   args: {
     toured: true,
     defaultStep: 'project',
-    picked: ['meridian'],
-    error: { step: 'project', said: '~/Projects/meridian is no longer there.' },
+    picked: ['kestrel'],
+    error: { step: 'project', said: '~/Projects/kestrel is no longer there.' },
   },
 }
 
-/* What Conductor and Claude Code left for meridian, as the welcome finds it once the project is made. */
+/* What Conductor and Claude Code left for kestrel, as the welcome finds it once the project is made. */
 const LEFT: OtherToolTile[] = [
   {
     id: 'conductor',
@@ -318,19 +318,19 @@ function Bringing(props: Partial<WelcomeProps>) {
 
 /** What other tools left in its folders, once the project is made: nothing taken, so its button lets it be. */
 export const Bring: Story = {
-  args: { toured: true, defaultStep: 'bring', picked: ['meridian'], made: true },
+  args: { toured: true, defaultStep: 'bring', picked: ['kestrel'], made: true },
   render: (args) => <Bringing {...args} />,
 }
 
 /** Where its code is: the host its remote names says so; going on without one is the lesser choice. */
-export const Code: Story = { args: { toured: true, defaultStep: 'code', picked: ['meridian'], made: true } }
+export const Code: Story = { args: { toured: true, defaultStep: 'code', picked: ['kestrel'], made: true } }
 
 /** GitHub connected: the step goes on with Continue. */
 export const CodeConnected: Story = {
   args: {
     toured: true,
     defaultStep: 'code',
-    picked: ['meridian'],
+    picked: ['kestrel'],
     made: true,
     hosts: list('Code hosts', HOSTS, [GITHUB_YOU]),
     hostConnected: true,
@@ -339,10 +339,10 @@ export const CodeConnected: Story = {
 
 /** A tracker, if they use one; the last step opens the project. */
 export const Issues: Story = {
-  args: { toured: true, defaultStep: 'issues', picked: ['meridian'], made: true },
+  args: { toured: true, defaultStep: 'issues', picked: ['kestrel'], made: true },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await userEvent.click(c.getByRole('button', { name: 'Open meridian' }))
+    await userEvent.click(c.getByRole('button', { name: 'Open kestrel' }))
     await expect(onOpen).toHaveBeenCalled()
   },
 }

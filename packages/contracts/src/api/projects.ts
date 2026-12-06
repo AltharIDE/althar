@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { BroughtIn, Elsewhere } from '../elsewhere'
-import { FeedPosition } from '../identities'
+import { BroughtIn, Elsewhere } from '../elsewhere/elsewhere'
+import { FeedPosition } from '../homes/identities'
 import { call, ClientAuthority, command, ruled } from './rpc'
 import {
   AccountStrategy,
@@ -425,7 +425,7 @@ export const ProjectRulesView = Schema.Struct({
   rotateAccounts: Schema.Boolean,
   accountStrategy: AccountStrategy,
   onlyAccounts: Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-  /** The person's patterns for branches and titles (`names.ts`), over what each repository says; null without one. */
+  /** The person's patterns for branches and titles (`projects/names.ts`), over what each repository says; null without one. */
   branchPattern: Schema.NullOr(Schema.String),
   titlePattern: Schema.NullOr(Schema.String),
   /** Whether a task's issue is moved along with it: to its tracker's In Progress as it starts, In Review and Done with its pull request. */
@@ -525,7 +525,7 @@ export const ProjectsApi = RpcGroup.make(
   /** Whether that list is every repository the account has, or fewer, as the connection was let reach them. */
   call('ReadHostReach', { connectionId: Schema.String }, HostReach, { socket: true }),
   /** Where a code host's connection can make a repository: its account first, then its organizations, groups or workspaces. */
-  call('ListRepositoryOwners', { connectionId: Schema.String }, Schema.Array(RepositoryOwner)),
+  call('ListRepositoryOwners', { connectionId: Schema.String }, Schema.Array(RepositoryOwner), { socket: true }),
   /**
    * Clones a repository into a folder of its name in the folder the person
    * chose (`grant`): one on a connection's host, by its path there; or one by
@@ -570,6 +570,7 @@ export const ProjectsApi = RpcGroup.make(
       private: Schema.Boolean,
     },
     PublishedRepository,
+    { socket: true },
   ),
   /**
    * Opens the folder the person chose, by the grant the app gave for it: the
@@ -600,20 +601,20 @@ export const ProjectsApi = RpcGroup.make(
   /** The tracker a project is bound to, through a connection still there; null where its issues' tracker is learned. */
   call('GetProjectTracker', { projectId: Schema.String }, Schema.NullOr(ProjectTracker), { socket: true }),
   /** Binds a project to a tracker, and where its issues are filed there, or, with null, leaves it to be learned again. */
-  command('SetProjectTracker', { projectId: Schema.String, tracker: Schema.NullOr(ProjectTracker) }, Schema.Void),
+  command('SetProjectTracker', { projectId: Schema.String, tracker: Schema.NullOr(ProjectTracker) }, Schema.Void, { socket: true }),
   /** Where issues can be filed on a connected tracker: its teams, projects or lists, as it says them. */
-  call('ListContainers', { connectionId: Schema.String }, Schema.Array(TrackerContainer)),
+  call('ListContainers', { connectionId: Schema.String }, Schema.Array(TrackerContainer), { socket: true }),
   /**
    * Removes a project from Althar: its agents stop, its plans don't start and
    * its runs end. Its folders, its tasks' worktrees and their branches stay.
    */
-  command('RemoveProject', { projectId: Schema.String }, Schema.Void),
+  command('RemoveProject', { projectId: Schema.String }, Schema.Void, { socket: true }),
   /** A project's repositories, as this Mac has them. */
   call('GetRepositories', { projectId: Schema.String }, Schema.Array(ProjectRepository), { socket: true }),
   /** Adds the repositories at a folder the person chose, by its grant: the one it is or is in, or those directly inside it. */
-  command('AddRepositories', { projectId: Schema.String, grant: Schema.String }, Schema.Void),
+  command('AddRepositories', { projectId: Schema.String, grant: Schema.String }, Schema.Void, { socket: true }),
   /** Leaves a repository out of the project: new tasks can't change it; tasks made with it keep it. */
-  command('LeaveOutRepository', { projectId: Schema.String, repositoryId: Schema.String }, Schema.Void),
+  command('LeaveOutRepository', { projectId: Schema.String, repositoryId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Sets a repository's role; for a fork, where its work goes: choosing answers the offer to push its branches upstream, as
    * `notNow` does without changing it, and its branches go upstream only where its host says the person can push there; or how
@@ -633,12 +634,13 @@ export const ProjectsApi = RpcGroup.make(
       workToward: Schema.optional(Schema.NullOr(Schema.String)),
     },
     Schema.Void,
+    { socket: true },
   ),
   /**
    * Adds the repository a fork was forked from as a remote of its clone, where its host says it is a fork and none of its remotes
    * has that repository: as `upstream`, or `parent` where that is taken. The person's own remotes stay as they are.
    */
-  command('AddParentRemote', { projectId: Schema.String, repositoryId: Schema.String }, Schema.Void),
+  command('AddParentRemote', { projectId: Schema.String, repositoryId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Makes a branch on the code host, from the remote's default branch, where
    * the repository's tasks start (ADR-093): a name typed in a branch list
@@ -653,6 +655,7 @@ export const ProjectsApi = RpcGroup.make(
       branch: Schema.String,
     },
     Schema.String,
+    { socket: true },
   ),
   /** A project's rules. */
   call('GetProjectRules', { projectId: Schema.String }, ProjectRulesView, { socket: true }),
@@ -709,5 +712,6 @@ export const ProjectsApi = RpcGroup.make(
       expectedRevision: Schema.optional(Schema.Number),
     },
     ProjectRulesView,
+    { socket: true },
   ),
 ).middleware(ClientAuthority)

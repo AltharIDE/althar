@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { QuitWork } from '@althar/ui/chrome'
 
-import type { QuitQuestion } from '../../../main/quitWork'
-import type { Host } from '../../data/services'
+import type { QuitQuestion } from '../../../main/quit/quitWork'
+import type { Host } from '../../data/Services'
 
 /*
  * Quit with work under way (DEV-118), wherever the window is: mounted once,

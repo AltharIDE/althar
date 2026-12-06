@@ -2,14 +2,14 @@ import { HalftoneMark } from '@althar/ui/foundations'
 import { AsideTabs, CanvasLine, CanvasPanel, ThreadShellProvider } from '@althar/ui/thread'
 import { useRef } from 'react'
 
-import { Tabs } from './app'
+import { Tabs } from './Tabs'
 import app from './app.module.css'
 import { useMarks } from './loop'
 import { type Aim, button, Pointer } from './Pointer'
 import p from './signin.module.css'
 import { cx } from '../../../lib/cx'
 import { PHONE_WINDOW, Shot } from './Shot'
-import { Typed, typed, Typing, typing, useGlide } from './talk'
+import { Typed, typed, Typing, typing, useGlide } from './Typing'
 import s from './views.module.css'
 
 /** Outside the carousel's box on a phone, how wide the window lays itself out; in it, it is the desktop's window whole (Shot.tsx). On a tablet, the conversation narrower beside the canvas. */

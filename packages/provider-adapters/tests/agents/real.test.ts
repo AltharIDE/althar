@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { assert, it } from '@effect/vitest'
 import { Effect, Ref, Stream } from 'effect'
 
-import { type AgentId, agents } from '../../src/registry'
-import { signInStatus } from '../../src/signIn'
+import { type AgentId, agents } from '../../src/registry/registry'
+import { signInStatus } from '../../src/signIn/signIn'
 import { contract, sessionIn, withConnection, type ContractSubject } from '../contract'
 
 /*

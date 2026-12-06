@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { type AgentStatus, ApiError, type ProjectSummary, type Status } from '@althar/contracts'
+import { type AgentStatus, type ProjectSummary, type Status, refusedAs } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { readModelsAgain } from '../../data/models'
 import { reads, recheckStatus } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * The start screen's view model: the agents on this Mac, each with its
@@ -190,7 +190,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
             await client.removeAccount({ accountId })
             readModelsAgain(client)
           } catch (failure) {
-            if (failure instanceof ApiError && failure.reason === 'SignOutFailed') setUnremoved(accountId)
+            if (refusedAs(failure, 'SignOutFailed')) setUnremoved(accountId)
             throw failure
           }
         },

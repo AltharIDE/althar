@@ -1,8 +1,8 @@
 import { NOTE_LENGTH, type ProjectNote } from '@althar/contracts'
 import { type KeptNote, ProjectNotes } from '@althar/ui/setup'
 
-import { PartPending, pendingText } from '../../shared/Pending'
-import { ago } from '../../shared/time'
+import { PartPending, pendingText } from '../../shared/window/Pending'
+import { ago } from '../../shared/words/time'
 import type { ProjectSettingsModel } from './useProjectSettings'
 
 /*

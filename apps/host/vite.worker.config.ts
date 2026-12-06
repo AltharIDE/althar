@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite-plus'
-import { releaseLicenses } from './scripts/release-licenses'
+import { releaseLicenses } from './scripts/releaseLicenses'
 
 /*
  * A worker's own release's JavaScript (src/worker.ts): its setup's commands alone, without the home, into

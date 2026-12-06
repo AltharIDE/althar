@@ -186,7 +186,7 @@ jobs:
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          # Usage data's PostHog project (src/main/usageData.ts), from the release environment's secrets; the key is public, as
+          # Usage data's PostHog project (src/main/diagnostics/usageData.ts), from the release environment's secrets; the key is public, as
           # every PostHog project key is. A release made without them sends nothing, so it isn't made.
           ALTHAR_POSTHOG_KEY: ${{ secrets.ALTHAR_POSTHOG_KEY }}
           ALTHAR_POSTHOG_HOST: ${{ secrets.ALTHAR_POSTHOG_HOST }}
@@ -208,8 +208,8 @@ jobs:
       # Each build opens, its first screen finds the agents, and its programs run on its processor: Intel's under Rosetta.
       - name: Open both builds, Intel's under Rosetta
         run: |
-          node scripts/mac-smoke.ts --arch=arm64
-          node scripts/mac-smoke.ts --arch=x64
+          node scripts/macSmoke.ts --arch=arm64
+          node scripts/macSmoke.ts --arch=x64
       - name: Forget the certificate
         if: always()
         run: |

@@ -9,11 +9,11 @@ import {
   takeComments,
   toLineComment,
   withComments,
-} from '../comments'
-import { draftOf, setDraftDictated, useSetDraft } from '../drafts'
-import { withQueued } from '../items'
-import type { Choice } from '../models'
-import { type Attachments, type Outgoing, outgoingOf, type Receiver, type Said } from '../useAttachments'
+} from '../composer/comments'
+import { draftOf, setDraftDictated, useSetDraft } from '../composer/drafts'
+import { withQueued } from '../items/items'
+import type { Choice } from '../models/models'
+import { type Attachments, type Outgoing, outgoingOf, type Receiver, type Said } from '../composer/useAttachments'
 import type { Lead } from './useLead'
 
 /*

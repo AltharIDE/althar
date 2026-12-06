@@ -11,10 +11,10 @@ import { Menu } from '../src/primitives/Menu/Menu'
 import { Spinner } from '../src/primitives/Spinner/Spinner'
 import { VisuallyHidden } from '../src/primitives/VisuallyHidden/VisuallyHidden'
 import { Home } from '../src/screens/Home/Home'
-import { cx } from '../src/lib/cx'
+import { cx } from '../src/lib/dom/cx'
 import type { Computer, ComputerId } from './data'
 import type { DirectionProps } from './DirectionA'
-import { ComputerItems, Into, nameOf, needsOf, ownText, ProjectScreen, waitingOf } from './parts'
+import { ComputerItems, Into, nameOf, needsOf, ownText, ProjectScreen, waitingOf } from './Parts'
 import s from './workbench.module.css'
 
 /*

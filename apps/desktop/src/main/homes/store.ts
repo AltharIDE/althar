@@ -6,7 +6,7 @@ import { HttpsHomeTarget, HomeId } from '@althar/contracts'
 import { httpsOrigin, sshArguments } from '@althar/transport-node'
 import { Schema } from 'effect'
 
-import type { RemoteHome, SshHomeTarget } from '../../homes'
+import type { RemoteHome, SshHomeTarget } from '../../homes/homes'
 
 const MAX_BYTES = 384 * 1024
 const MAX_HOMES = 50

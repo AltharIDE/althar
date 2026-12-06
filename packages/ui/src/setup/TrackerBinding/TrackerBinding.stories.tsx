@@ -8,12 +8,12 @@ import { SettingGroup, SettingList } from '../Preferences/Preferences'
 import { type ContainerChoice, TrackerBinding, type TrackerBindingProps } from './TrackerBinding'
 
 const TRACKERS = [
-  { id: 'conn_4', label: 'Linear · Meridian', brand: Brand.Linear },
+  { id: 'conn_4', label: 'Linear · Kestrel', brand: Brand.Linear },
   { id: 'conn_5', label: 'Linear · Halyard', brand: Brand.Linear },
   { id: 'conn_3', label: 'Jira · northwind.atlassian.net', brand: Brand.Jira },
 ]
 const TEAMS: ContainerChoice[] = [
-  { id: 'team-1', label: 'MER (Meridian)' },
+  { id: 'team-1', label: 'KES (Kestrel)' },
   { id: 'team-2', label: 'PLT (Platform)' },
 ]
 
@@ -53,26 +53,26 @@ export const Learned: Story = {
 
 /** Bound to one of two Linear workspaces, and a team there. */
 export const Bound: Story = {
-  args: { value: 'conn_4', container: { id: 'team-1', label: 'MER (Meridian)' } },
+  args: { value: 'conn_4', container: { id: 'team-1', label: 'KES (Kestrel)' } },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('combobox', { name: 'Issues go to' })).toHaveTextContent('Linear · Meridian')
-    await expect(c.getByRole('combobox', { name: 'Team' })).toHaveTextContent('MER (Meridian)')
+    await expect(c.getByRole('combobox', { name: 'Issues go to' })).toHaveTextContent('Linear · Kestrel')
+    await expect(c.getByRole('combobox', { name: 'Team' })).toHaveTextContent('KES (Kestrel)')
   },
 }
 
 /** Bound to a workspace disconnected since: it says so, and stays until connected again or another is chosen. */
 export const Gone: Story = {
   args: {
-    trackers: [...TRACKERS.slice(1), { id: 'conn_4', label: 'Linear · Meridian (disconnected)', brand: Brand.Linear }],
+    trackers: [...TRACKERS.slice(1), { id: 'conn_4', label: 'Linear · Kestrel (disconnected)', brand: Brand.Linear }],
     value: 'conn_4',
-    container: { id: 'team-1', label: 'MER (Meridian)' },
+    container: { id: 'team-1', label: 'KES (Kestrel)' },
     containers: null,
     gone: true,
   },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('combobox', { name: 'Issues go to' })).toHaveTextContent('Linear · Meridian (disconnected)')
+    await expect(c.getByRole('combobox', { name: 'Issues go to' })).toHaveTextContent('Linear · Kestrel (disconnected)')
     await expect(c.getByText(/Disconnected\./)).toBeVisible()
     await expect(c.queryByRole('combobox', { name: 'Team' })).toBeNull()
   },
@@ -128,7 +128,7 @@ export const AllStates: Story = {
         { state: 'learned', node: <TrackerBinding {...args} /> },
         {
           state: 'bound, with a team',
-          node: <TrackerBinding {...args} value="conn_4" container={{ id: 'team-1', label: 'MER (Meridian)' }} />,
+          node: <TrackerBinding {...args} value="conn_4" container={{ id: 'team-1', label: 'KES (Kestrel)' }} />,
         },
         { state: 'bound, as its issues say', node: <TrackerBinding {...args} value="conn_5" /> },
         {

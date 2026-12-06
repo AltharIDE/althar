@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { SettingChanged } from '../settings'
+import { SettingChanged } from '../settings/settings'
 import { call, ClientAuthority, command } from './rpc'
 import { AccountStrategy, AfterMergeRule, FolderWait, PresetParts, ShipRoute } from './shared'
 
@@ -162,10 +162,13 @@ export const SettingsApi = RpcGroup.make(
   call('ListPresets', { projectId: Schema.optional(Schema.String) }, Schema.Array(Preset), { socket: true }),
   /** Turns Althar's co-authoring of commits and pull requests on or off; the agents' own credit lines go either way. */
   command('SetCoAuthor', { on: Schema.Boolean }, Schema.Void, { socket: true }),
-  /** Whether a review of the person's team's pull request posts itself once drafted; an outside one always waits. */
-  command('SetPostTeamReviews', { on: Schema.Boolean }, Schema.Void, { socket: true }),
+  /**
+   * Whether a review of the person's team's pull request posts itself once drafted; an outside one always waits. The
+   * person's own window's: on, a review posts with no press of theirs, which is their word.
+   */
+  command('SetPostTeamReviews', { on: Schema.Boolean }, Schema.Void),
   /** What "Run it" on code from outside the team does without asking: ask each time, run safely, or trust it fully. */
-  command('SetRunOutside', { to: Schema.Literals(['ask', 'safe', 'full']) }, Schema.Void),
+  command('SetRunOutside', { to: Schema.Literals(['ask', 'safe', 'full']) }, Schema.Void, { socket: true }),
   /** What sending a message does while an agent is mid-turn: queue it, or steer the agent with it at once. */
   command('SetSendMidTurn', { to: Schema.Literals(['queue', 'steer']) }, Schema.Void, { socket: true }),
   /** Makes a route the person's default for every Ship, as Make this my default does; null goes back to each task's own. */
@@ -188,7 +191,7 @@ export const SettingsApi = RpcGroup.make(
     { socket: true },
   ),
   /** Removes one of the person's presets; a built-in one stays. */
-  command('RemovePreset', { id: Schema.String }, Schema.Void),
+  command('RemovePreset', { id: Schema.String }, Schema.Void, { socket: true }),
   /** Says not to offer a task's parts as a preset: its card stops offering them, and they aren't offered again. */
   command('DeclinePresetOffer', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /** Edits one of the person's presets, from Settings: its name, its parts, and whether it is kept to its task's project. */

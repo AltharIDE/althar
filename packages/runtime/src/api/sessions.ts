@@ -4,21 +4,21 @@ import { Effect, Option } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { pauseGoal } from '../threadGoals'
-import { Automations } from '../Automations'
-import { Changes } from '../Changes'
-import { RetryRefused } from '../errors'
-import type { Instance } from '../Instance'
-import { Permissions } from '../Permissions'
-import { Questions } from '../Questions'
-import { Busy } from '../Busy'
-import * as Runtime from '../Runtime'
-import { Coordinator } from '../Coordinator'
-import { Runs } from '../Runs'
-import { Tasks } from '../Tasks'
-import { Sessions } from '../Sessions'
-import { askToFix } from '../startCause'
-import { cancelWaitingTurn } from '../upNextMoves'
+import { pauseGoal } from '../sessions/threadGoals'
+import { Automations } from '../workflow/tasks/automations'
+import { Changes } from '../workflow/changes/changes'
+import { RetryRefused } from '../kit/errors/errors'
+import type { Instance } from '../store/instance/instance'
+import { Permissions } from '../policy/permissions/permissions'
+import { Questions } from '../policy/permissions/questions'
+import { Busy } from '../workflow/busy/busy'
+import * as Runtime from '../runtime'
+import { Coordinator } from '../coordinator/coordinator'
+import { Runs } from '../workflow/runs/runs'
+import { Tasks } from '../workflow/tasks/tasks'
+import { Sessions } from '../sessions/sessions'
+import { askToFix } from '../agents/installs/startCause'
+import { cancelWaitingTurn } from '../workflow/busy/upNextMoves'
 import type { ApiKit } from './kit'
 
 /**
@@ -71,10 +71,12 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
       TryAgain: ({ threadId }) =>
         api(
           Effect.gen(function* () {
-            // What goes again counts as the person's word: a socket tries again only the latest turn, which failed, with nothing said since.
-            if (identity.role === 'socket' && !(yield* sessions.retriesLastFailedAlone(threadId)))
+            // What goes again at a press counts as the person's word: a socket tries again only a failed turn with none of theirs
+            // in it or waiting. Only the person's own Try again lets go what was held for them.
+            if (identity.role === 'socket' && !(yield* sessions.retriesNothingOfTheirs(threadId)))
               return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
-            if (!(yield* sessions.tryAgain(threadId))) return yield* new RetryRefused()
+            if (!(yield* sessions.tryAgain(threadId, sender.kind === 'window' || sender.kind === 'paired_device')))
+              return yield* new RetryRefused()
           }),
         ),
       CompactContext: ({ commandId, threadId }) =>

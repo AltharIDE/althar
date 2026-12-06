@@ -4,9 +4,15 @@ import { useState } from 'react'
 import type { ConnectionList, ProjectRepository, RepositoryHost, Service } from '@althar/contracts'
 import { type HostedRepository, RepositoryClone } from '@althar/ui/setup'
 
-import { useServices } from '../../data/services'
-import { type CloneChoice, checkoutOf, HOST_SERVICES, sameRepository, useHostRepositories } from '../../shared/hostRepositories'
-import { hostnameOf } from '../../shared/remotes'
+import { useServices } from '../../data/Services'
+import {
+  type CloneChoice,
+  checkoutOf,
+  HOST_SERVICES,
+  sameRepository,
+  useHostRepositories,
+} from '../../shared/repositories/hostRepositories'
+import { hostnameOf } from '../../shared/repositories/remotes'
 import { ConnectInPlace } from '../newProject/SetupSide'
 import type { RepositoriesModel } from './useRepositories'
 

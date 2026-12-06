@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { SETTLED } from '../../fixtures/board'
+import { SETTLED } from '../../fixtures/work/board'
 import { Outcome } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { BoardList } from '../Board/Board'

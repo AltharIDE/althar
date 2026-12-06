@@ -43,7 +43,7 @@ for (const theme of ['light', 'dark'] as const)
     const scripts: Record<string, string> = { dev: 'vite', storybook: 'storybook dev', test: 'vitest' }
     for (const lab of LABS) scripts[`lab:${lab}`] = `vite --config lab/${lab}/vite.config.ts`
     for (const prototype of PROTOTYPES) scripts[`prototype:${prototype}`] = `vite --config prototypes/${prototype}/vite.config.mjs`
-    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'meridian', private: true, scripts }, null, 2))
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts }, null, 2))
     const env = {
       ...process.env,
       GIT_AUTHOR_NAME: 'Test',
@@ -58,7 +58,7 @@ for (const theme of ['light', 'dark'] as const)
       await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 860))
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
       await openFirstProject(electronApp, page, repo)
-      await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
       // Something the person had begun to write to the coordinator.
       const composer = page.getByRole('textbox', { name: 'Tell the coordinator something' })
       await composer.click()

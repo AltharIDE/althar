@@ -1,11 +1,13 @@
-import { defineConfig } from 'vite-plus'
+import { configDefaults, defineConfig } from 'vite-plus'
 import { testing } from '@althar/testing/vitest'
 
 /* The default suite: the fake agent only, so it runs in CI. The real agents run with `bun run test:agents`. */
 export default defineConfig({
   test: {
     ...testing('medium'),
-    include: ['tests/*.test.ts'],
+    include: ['tests/**/*.test.ts'],
+    // tests/agents runs the real agents, by hand (vite.agents.config.ts).
+    exclude: [...configDefaults.exclude, 'tests/agents/**'],
     environment: 'node',
     coverage: {
       include: ['src/**/*.ts'],

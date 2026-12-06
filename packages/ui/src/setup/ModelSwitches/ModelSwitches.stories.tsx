@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CODEX_MODELS } from '../../fixtures/setup'
+import { CODEX_MODELS } from '../../fixtures/setup/setup'
 import { States } from '../../storybook/States'
 import { ModelSwitches, type ModelSwitchesProps } from './ModelSwitches'
 

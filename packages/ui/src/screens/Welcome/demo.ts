@@ -8,7 +8,7 @@ import type { ReviewFinding } from '../../thread/Review/Review'
 import type { StepGraphLane, StepGraphRound, StepGraphStep } from '../../thread/StepGraph/StepGraph'
 
 /*
- * What the welcome shows: one made-up project, Meridian, its repositories
+ * What the welcome shows: one made-up project, Kestrel, its repositories
  * and its tasks, and one task in it, 418, followed from what was asked to
  * its review. Content, not fixtures: it ships with the welcome.
  */
@@ -28,12 +28,12 @@ export const GPT = model('gpt-5.2', 'GPT-5.2', 'GPT-5.2', Brand.OpenAI, 'codex')
 
 /* ---- the project ---- */
 
-export const PROJECT = { name: 'Meridian', seed: 'meridian', ink: ProjectInk.Ochre }
+export const PROJECT = { name: 'Kestrel', seed: 'kestrel', ink: ProjectInk.Ochre }
 
 export const REPOSITORIES = [
-  { name: 'meridian/api', where: '~/Projects/meridian-api', role: 'Service' },
-  { name: 'meridian/web', where: '~/Projects/meridian-web', role: 'Frontend' },
-  { name: 'meridian/infra', where: '~/Projects/meridian-infra', role: 'Infrastructure' },
+  { name: 'kestrel/api', where: '~/Projects/kestrel-api', role: 'Service' },
+  { name: 'kestrel/web', where: '~/Projects/kestrel-web', role: 'Frontend' },
+  { name: 'kestrel/infra', where: '~/Projects/kestrel-infra', role: 'Infrastructure' },
 ] as const
 
 /* What every project has of its own. */

@@ -1,9 +1,9 @@
 import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 
-import type { HostOptions } from '../options'
-import { privateDirectory, readPrivate, writePrivate } from '../privateFiles'
-import { installService, type ServiceCommands } from '../service'
+import type { HostOptions } from '../config/options'
+import { privateDirectory, readPrivate, writePrivate } from '../config/privateFiles'
+import { installService, type ServiceCommands } from '../service/service'
 import { assembleBundle, readReleaseKey, type BundleSource } from './bundle'
 import { syncReleaseTree } from './archive'
 import { checkCandidate } from './stage'

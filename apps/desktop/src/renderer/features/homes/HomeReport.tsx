@@ -1,11 +1,11 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 
-import type { HomeProject, HomeProjectRemote } from '../../../homes'
+import type { HomeProject, HomeProjectRemote } from '../../../homes/homes'
 import { useMerging } from '../../data/merges'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { hostnameOf } from '../../shared/remotes'
+import { useServices } from '../../data/Services'
+import { hostnameOf } from '../../shared/repositories/remotes'
 import { yoursByProject } from '../board/lanes'
 
 /*

@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 
 import { messageOf } from '../../data/client'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import type { ClosingPullRequests } from './BoardView'
 
 /*

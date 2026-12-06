@@ -5,10 +5,10 @@ import type { ChangeTarget, ProjectRepository } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { device } from '../../shared/device'
-import { shortFolder } from '../../shared/folders'
-import type { CloneChoice } from '../../shared/hostRepositories'
+import { useServices } from '../../data/Services'
+import { device } from '../../shared/words/device'
+import { shortFolder } from '../../shared/words/folders'
+import type { CloneChoice } from '../../shared/repositories/hostRepositories'
 
 /*
  * A project's repositories screen's view model: its repositories as this
@@ -25,7 +25,7 @@ import type { CloneChoice } from '../../shared/hostRepositories'
 export interface ReadingFolder {
   readonly id: string
   readonly name: string
-  /** Where it is, as the person knows the place: ~/code/meridian-infra. */
+  /** Where it is, as the person knows the place: ~/code/kestrel-infra. */
   readonly where: string
 }
 

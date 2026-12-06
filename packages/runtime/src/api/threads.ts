@@ -1,18 +1,18 @@
-import { ApiError, type ApiHandlers, codedError, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
+import { type ApiHandlers, codedError, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { controlGoal, type GoalSetter, goalLine, goalThread, readGoal } from '../threadGoals'
-import { Artifacts } from '../Artifacts'
-import { addItem } from '../threads'
-import { Issues } from '../Issues'
-import { Queries } from '../Queries'
-import { clearView, showEarlier, undoClearView } from '../chatView'
-import { Coordinator } from '../Coordinator'
-import { Tasks } from '../Tasks'
-import { Sessions } from '../Sessions'
+import { controlGoal, type GoalSetter, goalLine, goalThread, readGoal } from '../sessions/threadGoals'
+import { Artifacts } from '../store/artifacts/artifacts'
+import { addItem } from '../store/threads/threads'
+import { Issues } from '../connections/issues/issues'
+import { Queries } from '../read/queries/queries'
+import { clearView, showEarlier, undoClearView } from '../store/threads/chatView'
+import { Coordinator } from '../coordinator/coordinator'
+import { Tasks } from '../workflow/tasks/tasks'
+import { Sessions } from '../sessions/sessions'
 import type { ApiKit } from './kit'
 
 /**
@@ -129,7 +129,7 @@ export const threadsHandlers = ({
                 if (task !== undefined) {
                   if (goalSetter === undefined) return yield* codedError({ _tag: 'Forbidden', why: 'goals' })
                   if ([images, files, comments, canvasComments].some((parts) => (parts?.length ?? 0) > 0))
-                    return yield* new ApiError({ reason: 'Invalid', message: 'Send attachments in a message alongside the goal.' })
+                    return yield* codedError({ _tag: 'GoalRefused', why: 'attachments' }, { reason: 'Invalid' })
                   if (goal.action !== 'show') yield* setThreadGoal(threadId, goal)
                   else {
                     const current = yield* readGoal(threadId)
@@ -205,7 +205,7 @@ export const threadsHandlers = ({
             const bytes = yield* artifacts.read(digest)
             const type = bytes === null ? null : pictureType(bytes)
             if (bytes === null || type === null || bytes.byteLength > PICTURE_BYTES)
-              return yield* new ApiError({ reason: 'NotFound', message: 'This picture isn’t kept here.' })
+              return yield* codedError({ _tag: 'NotFound', what: 'picture' })
             return { mediaType: type, bodyBase64: Buffer.from(bytes).toString('base64') }
           }),
         ),

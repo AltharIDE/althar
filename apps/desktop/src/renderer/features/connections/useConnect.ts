@@ -2,18 +2,18 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  ApiError,
   type ConnectGuide,
   type ConnectionCheck,
   type FoundServer,
   type Product,
   type ProductOption,
   type Service,
+  refusedAs,
 } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { type StepKind, tokenWay, type Way, waysOf } from './ways'
 
 /*
@@ -394,7 +394,7 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
           (failure: unknown) => {
             if (mine !== walk.current) return
             // A token the service didn't take is said on the check, where its account would be; the field is empty for the next.
-            if (failure instanceof ApiError && failure.reason === 'ConnectorFailed' && failure.why === 'unauthorized') {
+            if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) {
               setTokenState((was) => ({ ...was, value: '', saving: false }))
               setRefused(messageOf(failure))
               setCheck(null)
