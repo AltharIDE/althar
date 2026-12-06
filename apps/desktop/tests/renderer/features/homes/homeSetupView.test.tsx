@@ -181,6 +181,21 @@ it('sets up where althar-host always goes, leaving a launcher or profile typed f
   expect(at.homes.setUp).toHaveBeenCalledExactlyOnceWith({ target: 'deploy@vps.test' })
 })
 
+it('sends a server set up by hand to the homes docs, from each way that needs it', async () => {
+  const byHand = 'https://althar.ai/docs/homes#setting-up'
+  const linked = () => screen.getByRole('link', { name: /Set it up by hand/ }).getAttribute('href')
+  // Althar from Flathub can't install it over SSH, so that way is by hand too.
+  const { setUp: _, ...flathub } = fixture().homes
+  render(<ConnectHome homes={flathub} first onClose={() => {}} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Set one up' }))
+  expect(linked()).toBe(byHand)
+  await userEvent.click(screen.getByRole('radio', { name: /With a pairing code/ }))
+  expect(linked()).toBe(byHand)
+  // With no release to install, setting it up over SSH stops there too.
+  render(<>{troubleOf('NoRelease', setup({ phase: 'failed', at: 2 })).body}</>)
+  expect(screen.getByRole('link', { name: 'Set it up on the server by hand' }).getAttribute('href')).toBe(byHand)
+})
+
 it('shows a setup under way on the chip while its dialog is closed, and the chip brings it back', async () => {
   const at = fixture(setup({ at: 2, progress: { bytes: 21, total: 50 } }))
   render(<Chip homes={at.homes} />)

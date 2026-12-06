@@ -17,7 +17,7 @@ import {
 
 import { device } from '../../shared/words/device'
 import { OptionFields } from './ConnectHome'
-import { HOST_README } from './SetUp'
+import { BY_HAND } from './SetUp'
 import type { Flow } from './useFlow'
 import s from './Connect.module.css'
 
@@ -176,7 +176,7 @@ export function Routes({
           </p>
           <p className={s.aside}>
             Not running there yet?{' '}
-            <a className={s.link} href={HOST_README} target="_blank" rel="noreferrer">
+            <a className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
               Set it up by hand
               <Icon name="external" size={10} />
             </a>
@@ -196,7 +196,7 @@ export function Routes({
           </p>
           <p className={s.aside}>
             Not running there yet?{' '}
-            <a className={s.link} href={HOST_README} target="_blank" rel="noreferrer">
+            <a className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
               Set it up by hand
               <Icon name="external" size={10} />
             </a>
