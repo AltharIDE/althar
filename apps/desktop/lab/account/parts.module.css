@@ -234,7 +234,7 @@
   gap: 6px;
 }
 
-/* B: who you are, at the head of the account's page: the picture large, the name set like a title beside it */
+/* B: who you are, at the head of the account's page: the picture large, the name and the handle beside it */
 .hero {
   display: grid;
   grid-template-columns: auto minmax(0, 420px);
@@ -262,9 +262,6 @@
 }
 .keptWide > :last-child:not(.fieldBox) {
   max-width: none;
-}
-.fieldBox > input[class*='large'].prefixed {
-  padding-left: 26px;
 }
 
 /* The picture, large: pressed or with one dropped on it, it changes */

@@ -18,7 +18,6 @@ function KeptField({
   prefix,
   label,
   wide = false,
-  size = 'default',
 }: {
   value: string
   onKeep: (value: string) => void
@@ -27,7 +26,6 @@ function KeptField({
   label: { labelledBy: string; describedBy?: string }
   /** The width of what holds it, under a name of its own rather than at the end of a row. */
   wide?: boolean
-  size?: 'default' | 'large'
 }) {
   const [draft, setDraft] = useState(value)
   const [was, setWas] = useState(value)
@@ -64,7 +62,6 @@ function KeptField({
           onBlur={keep}
           onKeyDown={onKey}
           invalid={problem !== null}
-          size={size}
           spellCheck={false}
           aria-labelledby={label.labelledBy}
           aria-describedby={problem === null ? label.describedBy : errorId}
@@ -130,7 +127,7 @@ export function ProfileRows({ model }: { model: AccountModel }) {
 
 /**
  * Who you are, at the head of the account's page: the picture, large, to change by pressing it or dropping one on it;
- * beside it, the name, set like a title, and the handle, each kept as it is left.
+ * beside it, the name and the handle, each kept as it is left.
  */
 export function ProfileHero({ model }: { model: AccountModel }) {
   const { person } = model.state
@@ -149,7 +146,6 @@ export function ProfileHero({ model }: { model: AccountModel }) {
             onKeep={model.setName}
             problemOf={(name) => (name.trim() === '' ? words.nameEmpty : null)}
             label={{ labelledBy: nameId }}
-            size="large"
             wide
           />
         </div>
