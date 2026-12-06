@@ -36,6 +36,10 @@ const PAGES: Record<string, ComponentType> = {
   '/enterprise': EnterpriseHome,
   /** The link previews, drawn for scripts/og.ts to screenshot: in development only, and not in the build. */
   ...(import.meta.env.DEV ? { '/og': lazy(() => import('../og/Og').then((m) => ({ default: m.Og }))) } : {}),
+  /** A prototype, four ways to set Althar beside another tool (compare/): in development, and in a build made to show it. */
+  ...(import.meta.env.DEV || import.meta.env.MODE === 'prototype'
+    ? { '/compare/t3-code': lazy(() => import('../compare/Compare').then((m) => ({ default: m.Compare }))) }
+    : {}),
 }
 
 /** The developer page at the root, and the other pages by path. Any other path is the page that isn't there. */

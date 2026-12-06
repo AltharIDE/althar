@@ -1,0 +1,83 @@
+/* Direction D, the patch: the home page's review ground (#0b0a08) and its patch (home/story/Patch.module.css): a file's
+   bar, line numbers down a gutter, the claim as a line out and a line in, then a hunk a topic. */
+
+.page { background: var(--n-2); }
+.main { position: relative; padding: 76px 0 128px; border-radius: 0 0 30px 30px; background: #0b0a08; color: #f4efe7; }
+.under { position: absolute; inset: 0; pointer-events: none; }
+.wrap { --size: clamp(34px, 4vw, 58px); --gutter: 64px; }
+
+.patch { position: relative; padding-top: 44px; }
+/* The gutter's rule, down the whole patch. */
+.patch::before { content: ''; position: absolute; left: var(--gutter); top: 44px; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.08); }
+
+/* The file, and what the change to it comes to. */
+.file {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; align-items: center; gap: 14px; height: 44px; min-width: 0; margin: 0; padding-left: calc(var(--gutter) + 28px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font: 500 12px var(--mono); letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; color: rgba(244, 239, 231, 0.5);
+}
+.file b { font-weight: 500; color: rgba(244, 239, 231, 0.78); }
+.del { color: #ff7a6e; }
+.add { color: #62c47e; }
+
+/* The claim: the line taken out, and the line put in, the size of every scene's heading. */
+.title { display: grid; margin: 22px 0 0 var(--gutter); font-weight: 600; }
+.minus, .plus { display: flex; align-items: baseline; padding-left: 28px; }
+.minus { padding-top: 6px; padding-bottom: 8px; background: linear-gradient(90deg, rgba(255, 107, 94, 0.13), rgba(255, 107, 94, 0) 78%); }
+.plus { padding-top: 4px; padding-bottom: 12px; background: linear-gradient(90deg, rgba(43, 59, 255, 0.26), rgba(43, 59, 255, 0) 78%); }
+.minus > i, .plus > i { flex: none; width: calc(var(--size) * 0.62); font: 300 calc(var(--size) * 0.56) / 1 var(--mono); font-style: normal; }
+.minus > i { color: #ff7a6e; }
+.plus > i { color: #b4bcff; }
+.old { font: 600 var(--size) / 1.02 var(--head); letter-spacing: -0.04em; color: rgba(244, 239, 231, 0.42); text-wrap: balance; }
+.plus b { font: 400 calc(var(--size) * 1.14) / 0.9 var(--beat); font-style: italic; letter-spacing: -0.015em; color: #f4efe7; -webkit-text-stroke: 0.018em currentColor; text-wrap: balance; }
+.note { max-width: 78ch; margin: 18px 0 0 calc(var(--gutter) + 28px); font: 400 14.5px/1.6 var(--mono); color: rgba(244, 239, 231, 0.6); text-wrap: pretty; }
+
+/* The lines: a number in the gutter, a sign, and what the line says. */
+.lines { display: grid; margin: 34px 0 0; padding: 0 0 8px; list-style: none; }
+.line { display: grid; grid-template-columns: var(--gutter) 28px 22px minmax(0, 1fr); align-items: baseline; min-width: 0; }
+.no { padding-right: 16px; font: 400 12px/30px var(--mono); text-align: right; color: rgba(244, 239, 231, 0.26); user-select: none; }
+.line > i { grid-column: 3; font: 500 16px/1.5 var(--mono); font-style: normal; }
+.line > p, .line > h2 { grid-column: 4; min-width: 0; margin: 0; padding: 7px 16px 7px 0; font-size: 16.5px; line-height: 1.5; letter-spacing: -0.005em; text-wrap: pretty; }
+/* A line's ground starts after the gutter, as a diff's does. */
+.line::before { content: ''; grid-column: 2 / -1; grid-row: 1; align-self: stretch; margin-left: 1px; }
+.line > * { grid-row: 1; }
+
+.line[data-kind='hunk'] { margin-top: 26px; }
+.line[data-kind='hunk']:first-child { margin-top: 0; }
+.line[data-kind='hunk'] > h2 { padding: 8px 0; font: 500 12.5px/1.5 var(--mono); letter-spacing: 0.05em; color: rgba(180, 188, 255, 0.86); }
+.line[data-kind='hunk']::before { background: rgba(43, 59, 255, 0.1); }
+.line[data-kind='same'] > p { color: rgba(244, 239, 231, 0.62); }
+.line[data-kind='what'] { margin-top: 8px; }
+.line[data-kind='what'] > p { font-weight: 600; color: #f4efe7; }
+/* A line's aside, after it, in mono: that both answer alike, or that the other tool has more of it. */
+.line em { margin-left: 14px; font: 400 12.5px/1 var(--mono); font-style: normal; letter-spacing: 0.02em; color: rgba(244, 239, 231, 0.5); white-space: nowrap; }
+.line[data-kind='what'] em { color: #e8b563; }
+.line[data-kind='del']::before { border-left: 2px solid rgba(255, 122, 110, 0.6); background: rgba(255, 107, 94, 0.07); }
+.line[data-kind='del'] > i { color: #ff7a6e; }
+.line[data-kind='del'] > p { color: rgba(244, 239, 231, 0.7); }
+.line[data-kind='add']::before { border-left: 2px solid rgba(98, 196, 126, 0.65); background: rgba(98, 196, 126, 0.06); }
+.line[data-kind='add'] > i { color: #62c47e; }
+.line[data-kind='add'] > p { color: #f4efe7; }
+
+/* ---- under the patch, on the same dark ---- */
+.part { margin-top: 112px; }
+.h2 { margin-bottom: 28px; }
+.checked { max-width: 60em; margin-top: 20px; }
+/* The install line, on the dark. */
+.end :global(code) { color: #f4efe7 !important; }
+.end > div > div:last-child { background: rgba(255, 244, 232, 0.07); }
+.end > div > div:last-child span { color: rgba(244, 239, 231, 0.6); }
+
+@media (max-width: 900px) {
+  .wrap { --size: clamp(28px, 7.4vw, 40px); --gutter: 34px; }
+  .main { padding: 72px 0 96px; border-radius: 0 0 24px 24px; }
+  .file { gap: 10px; padding-left: calc(var(--gutter) + 14px); font-size: 11px; }
+  .minus, .plus { padding-left: 14px; }
+  .note { margin-left: calc(var(--gutter) + 14px); }
+  .line { grid-template-columns: var(--gutter) 14px 18px minmax(0, 1fr); }
+  .no { padding-right: 8px; font-size: 11px; }
+  .line > p, .line > h2 { padding-right: 10px; font-size: 15.5px; }
+  .line em { display: block; margin: 5px 0 0; white-space: normal; line-height: 1.3; }
+  .part { margin-top: 80px; }
+}

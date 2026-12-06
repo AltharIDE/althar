@@ -25,6 +25,10 @@ export const structure = {
     { path: 'pair', purpose: 'The page a pairing link opens' },
     { path: 'privacy', purpose: 'The privacy page' },
     { path: 'notfound', purpose: "The page for a path that isn't there" },
+    {
+      path: 'compare',
+      purpose: 'A prototype: four ways to set Althar beside another tool, and the bar that swaps them; in development only',
+    },
     { path: 'og', purpose: 'The link-preview cards, drawn as the first screen opens' },
     { path: 'shared', purpose: "What the pages share: the nav, the bar, the close, the agents' marks, the footer and the night" },
     { path: 'content', purpose: "What the site says: each page's copy, the agents, the shifts, the pages' titles, and the facts" },

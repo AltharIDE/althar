@@ -1,0 +1,76 @@
+/* Direction A, the ledger: the home page's paper and measure, and one console of facts, seamed by a hairline, its names
+   held under the bar as it scrolls. */
+
+.head { padding-top: 56px; }
+.claim { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.8fr); gap: 56px; align-items: end; margin-top: 28px; }
+.claim h1 { font-size: clamp(34px, 3.75vw, 54px); }
+
+/* What is the same in both, as the first screen's foot reads: a label, then the facts in a row. */
+.same { display: flex; align-items: baseline; gap: 16px 32px; margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--hair-2); }
+.same h2 { flex: none; }
+.same ul { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; padding: 0; list-style: none; font-size: 15px; color: var(--ink-2); }
+.same li { display: inline-flex; align-items: center; gap: 7px; }
+.same li svg { align-self: center; }
+
+.part { margin-top: 104px; }
+.partHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; margin-bottom: 28px; }
+.h2 { margin-bottom: 28px; }
+.last { padding-bottom: 128px; }
+
+/* ---- the ledger: one console, a hairline seaming its cells ---- */
+.ledger { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 1px; border-radius: 18px; background: var(--hair); font-size: 15.5px; line-height: 1.4; text-align: left; }
+.ledger th, .ledger td { padding: 15px 22px; background: var(--cell); vertical-align: top; font-weight: 400; }
+.ledger .corner { width: 32%; }
+
+/* The two names, held under the bar while the rows pass. */
+.ledger thead th { position: sticky; top: 76px; z-index: 2; padding: 16px 22px; background: #fff; box-shadow: 0 1px 0 var(--hair); }
+.ledger thead th { font: 600 17px/1.2 var(--head); letter-spacing: -0.02em; color: var(--ink); }
+.ledger thead th > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ledger thead th { display: table-cell; }
+.ledger thead th svg, .ledger thead th > :first-child { display: inline-block; margin-right: 10px; vertical-align: -4px; }
+.ledger thead tr > :first-child { border-top-left-radius: 17px; }
+.ledger thead tr > :last-child { border-top-right-radius: 17px; }
+.ledger tbody:last-child tr:last-child > :first-child { border-bottom-left-radius: 17px; }
+.ledger tbody:last-child tr:last-child > :last-child { border-bottom-right-radius: 17px; }
+
+.ledger .plate { padding: 26px 22px 12px; font: 500 12px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+.plate b { margin-right: 8px; font-weight: 500; color: var(--accent); }
+.ledger .what { font-weight: 550; letter-spacing: -0.012em; color: var(--ink); text-wrap: pretty; }
+.cell { color: var(--ink-2); }
+/* A mark, then its note: the marks in one column down the ledger. */
+.cell { position: relative; padding-left: 52px !important; }
+.cell > svg { position: absolute; left: 22px; top: 16px; }
+.cell[data-has='no'] .note { color: var(--ink-3); }
+.mine[data-has='yes'] > svg { color: var(--accent); }
+.note { text-wrap: pretty; }
+/* Whose cell it is: only on a phone, where there is no row of names over it. */
+.who { display: none; }
+
+.checked { max-width: 60em; margin-top: 20px; }
+
+@media (max-width: 900px) {
+  .head { padding-top: 28px; }
+  .claim { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .same { flex-direction: column; gap: 14px; margin-top: 40px; }
+  .part { margin-top: 72px; }
+  .ledger thead th { top: 0; }
+  .last { padding-bottom: 96px; }
+}
+
+/* On a phone, a row is its name over the two answers, each with its tool's mark in front. */
+@media (max-width: 700px) {
+  .ledger, .ledger tbody, .ledger tr, .ledger th, .ledger td { display: block; }
+  .ledger { border-radius: 14px; padding: 1px; border-spacing: 0; }
+  .ledger thead { display: none; }
+  .ledger tbody { margin-bottom: 1px; background: var(--cell); }
+  .ledger tbody:first-of-type { border-radius: 13px 13px 0 0; }
+  .ledger tbody:last-child { margin-bottom: 0; border-radius: 0 0 13px 13px; }
+  .ledger th, .ledger td { background: none; border-radius: 0 !important; }
+  .ledger .plate { padding: 22px 18px 4px; }
+  .ledger tr:not(.plateRow) { padding: 14px 18px; }
+  .ledger tr:not(.plateRow) + tr { border-top: 1px solid var(--hair); }
+  .ledger .what { padding: 0 0 8px; }
+  .cell { display: grid !important; grid-template-columns: 15px 18px minmax(0, 1fr); gap: 10px; align-items: start; padding: 5px 0 !important; }
+  .cell > svg { position: static; }
+  .who { display: block; padding-top: 2px; color: var(--ink); }
+}
