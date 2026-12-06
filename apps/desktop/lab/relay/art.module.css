@@ -82,6 +82,7 @@
   padding: 0 28px;
 }
 .wireBoard[data-size='band'] {
+  grid-template-columns: auto minmax(24px, 1fr) auto minmax(24px, 1fr) auto;
   height: 100%;
   min-height: 92px;
   padding: 0 18px;
