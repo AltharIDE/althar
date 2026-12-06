@@ -954,7 +954,14 @@ describe('a release errand whose goal is met another way, or out of reach', () =
       yield* s.tick
       assert.lengthOf(yield* s.sql`SELECT 1 FROM errand_steps WHERE errand_id = ${id} AND state = 'done'`, 0)
       assert.lengthOf(yield* s.said, before)
-      // Its call again reads it back, finishes the step with its line, and nothing is approved twice.
+      // The sweep wakes that call once, though its gate is gone, so it reads back what happened; not again on later sweeps.
+      const lost = s.sql`SELECT id FROM user_inputs WHERE thread_id = ${s.coordinator.threadId} AND input_origin = 'news' AND body LIKE '%answer was lost%'`
+      assert.lengthOf(yield* lost, 1)
+      yield* s.sql`DELETE FROM observations WHERE subject_type IN ('errand_outcome', 'errand_wake')`
+      yield* s.tick
+      assert.lengthOf(yield* lost, 1)
+      // Taken as the wake says, it finishes the step with its line, and nothing is approved twice.
+      yield* turn(s.coordinator, 'Its last answer was lost', { kind: 'internal' })
       assert.include(yield* callTool(s.coordinator, 'approve_release_run', args), 'any more')
       assert.lengthOf(yield* s.sql`SELECT 1 FROM errand_steps WHERE errand_id = ${id} AND state = 'done'`, 1)
       assert.lengthOf(host.approvals, 1)
@@ -967,6 +974,37 @@ describe('a release errand whose goal is met another way, or out of reach', () =
       )
     }).pipe(Effect.provide(withHost(lossy)))
   })
+
+  it.live(
+    'an approval kept with no workflow, as before it was asked for, wakes on no other workflow’s gate, and waits for its release',
+    () => {
+      const { host, repository, working } = github()
+      return Effect.gen(function* () {
+        const s = yield* keeping(working)
+        host.tagByHand(PATH, 'v0.16.0', OTHER)
+        const id = yield* s.keep('Approve the 0.16.0 release run', [approve('v0.16.0')])
+        // As an older version kept it: no workflow.
+        yield* s.sql`UPDATE errand_steps SET request = ${JSON.stringify({ gate: 'release', tag: 'v0.16.0' })} WHERE errand_id = ${id}`
+        host.startRun(PATH, { ref: 'v0.16.0', name: 'deploy-docs', gates: [{ name: 'release' }] })
+        host.startRun(PATH, { ref: 'v0.16.0', name: 'tap', gates: [{ name: 'release', approvable: false }] })
+        yield* s.tick
+        assert.lengthOf(yield* s.woken('approve_release_run'), 0)
+        assert.lengthOf(
+          (yield* s.said).filter((line) => line.startsWith('Errand waits on you')),
+          0,
+        )
+        assert.strictEqual(yield* s.state(id), 'open')
+        // Its release out, it is done.
+        host.draftRelease(PATH, 'v0.16.0')
+        yield* host.publishRelease(repository, 'v0.16.0', {})
+        yield* s.sql`DELETE FROM observations WHERE subject_type = 'errand_outcome'`
+        yield* s.tick
+        assert.strictEqual(yield* s.state(id), 'done')
+        assert.strictEqual((yield* s.said).at(-1), 'Errand done: v0.16.0 is published already')
+        assert.lengthOf(host.approvals, 0)
+      }).pipe(Effect.provide(withHost(host)))
+    },
+  )
 
   it.live('a tag already on its commit is done without waking anyone; one on another commit closes the errand', () => {
     const { host, repository, working } = github({ checksOn: () => [{ name: 'post-merge', state: 'running' }] })

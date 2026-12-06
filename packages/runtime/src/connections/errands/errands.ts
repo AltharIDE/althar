@@ -10,6 +10,7 @@ import { SqlClient } from 'effect/sql'
 import { touchTask } from '../../store/threads/cards'
 import { taskForWait, taskWaitStatus, unreachableTaskWait } from './errandTaskWaits'
 import { errandWaitKinds, releaseWaitKinds, taskEventWaitKinds } from './errandWaits'
+import { stepReceipt } from './errandReceipts'
 import { recordErrandWake } from './errandWake'
 import {
   afterStep,
@@ -860,6 +861,10 @@ export class Errands extends Context.Service<
                 const [row] = yield* sql<ErrandRow & { revision: number }>`SELECT * FROM errands WHERE id = ${errandId}`
                 // What was read was read of where it stood: a hold, a resume or a close since is someone's, and stands.
                 if ((row?.state !== 'paused' && row?.state !== 'open') || row.revision !== closing.revision) return
+                // A step whose own call is under way, or whose answer was lost, since the read: that call finishes it.
+                const waiting = (yield* stepsOf(row.id)).filter((step) => step.state !== 'done')
+                const touched = closing.left === undefined ? closing.done.length : closing.done.length + 1
+                for (const step of waiting.slice(0, touched)) if ((yield* stepReceipt(row.projectId, step)) !== undefined) return
                 for (const key of closing.done)
                   yield* sql`UPDATE errand_steps SET state = 'done' WHERE errand_id = ${row.id} AND step_key = ${key}`
                 const { left } = closing

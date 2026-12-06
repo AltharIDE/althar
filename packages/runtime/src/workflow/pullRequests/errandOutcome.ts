@@ -1,10 +1,10 @@
 import type { ChangeRequest, CodeHost, Release, Run } from '@althar/connectors'
 import { Effect } from 'effect'
-import { SqlClient } from 'effect/sql'
 
 import { placeOf, repositoryOf, viaHost } from './coordinatorPullRequests'
 import { type Happened, labelOf, type SaidStep } from '../../connections/errands/errandNotes'
 import { errandTaskPull } from './errandTask'
+import { stepReceipt } from '../../connections/errands/errandReceipts'
 import { taskForWait } from '../../connections/errands/errandTaskWaits'
 import { errandWaitKinds } from '../../connections/errands/errandWaits'
 
@@ -213,15 +213,14 @@ export const approvalOf = (request: Readonly<Record<string, unknown>>) => {
 
 /**
  * The gate an approval step waits for, where a run waits on it now: the newest run of its workflow, and the gate it names
- * (any, where it names none). An approval kept without its workflow, as older versions kept one, takes any run's.
+ * (any, where it names none). An approval kept without its workflow, as older versions kept one, has none: another
+ * workflow's gate is never its own, so it wakes no one and waits for its release to be out.
  */
 export const waitingGate = (runs: ReadonlyArray<Run>, asked: ReturnType<typeof approvalOf>) => {
-  const of = runs.filter((run) => asked.workflow === null || run.name.toLowerCase() === asked.workflow)
-  for (const run of asked.workflow === null ? of : of.slice(0, 1)) {
-    const gate = run.gates.find((one) => asked.gate === null || one.name.toLowerCase() === asked.gate)
-    if (gate !== undefined) return { run, gate }
-  }
-  return undefined
+  if (asked.workflow === null) return undefined
+  const [run] = runs.filter((one) => one.name.toLowerCase() === asked.workflow)
+  const gate = run?.gates.find((one) => asked.gate === null || one.name.toLowerCase() === asked.gate)
+  return run === undefined || gate === undefined ? undefined : { run, gate }
 }
 
 /**
@@ -313,18 +312,6 @@ export const saidOf = (step: KeptStep): SaidStep => ({
 })
 
 /**
- * Whether a step's own action is under way, or was asked for and its answer lost: a receipt for its tool and target not
- * settled, or confirmed and not yet said. Its call, or the next one, reads it back and finishes the step, with its line.
- */
-const inFlight = (projectId: string, step: KeptStep) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    const [open] = yield* sql`SELECT 1 FROM mutation_receipts WHERE project_id = ${projectId} AND operation = ${step.tool}
-      AND target = ${step.target} AND (state NOT IN ('confirmed', 'failed') OR (state = 'confirmed' AND said_at IS NULL)) LIMIT 1`
-    return open !== undefined
-  })
-
-/**
  * An errand's waiting steps read in order: those done already, by whoever, and where the first that isn't stands. `stop` ends
  * the walk at a step whose tool another watcher reads (an open errand's merge is the merge line's).
  */
@@ -341,7 +328,7 @@ export const walkSteps = (
     for (; at < steps.length; at++) {
       const step = steps[at]!
       // Another watcher's, or its own call is under way or its answer lost: execute reads it back and finishes it, never this.
-      if (stop(step) || (yield* inFlight(projectId, step))) {
+      if (stop(step) || (yield* stepReceipt(projectId, step)) !== undefined) {
         next = NOT
         break
       }

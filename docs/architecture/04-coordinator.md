@@ -458,7 +458,10 @@ its reason kept for the agents. An approval step names its workflow, since a
 tag's other runs say nothing of it, and one only the person can give is said
 once, with no wakes; publishing is never ended by a run, since which run
 drafts the release isn't known. A step whose own call is under way, or whose
-answer was lost, is left to that call to read back and finish. An open merge
+answer was lost, is left to that call to read back and finish: lost, the
+sweep wakes it once to do so, and `settle` checks again in its transaction.
+An approval kept with no workflow, as older versions kept one, waits for its
+release rather than wake on another workflow's gate. An open merge
 is the merge line's to read.
 Nothing repeats itself: a held errand's line is said once, and an open one says
 it still waits at most once while it stays open, a `required-check-missing`
