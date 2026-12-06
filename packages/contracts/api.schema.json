@@ -6291,6 +6291,16 @@
     "CloudAccount": {
       "additionalProperties": true,
       "properties": {
+        "ended": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudEnded"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "person": {
           "anyOf": [
             {
@@ -6305,13 +6315,50 @@
       "required": ["person"],
       "type": "object"
     },
-    "CloudPerson": {
+    "CloudEnded": {
       "additionalProperties": true,
       "properties": {
-        "email": {
+        "aside": {
+          "type": "boolean"
+        },
+        "at": {
           "type": "string"
         },
-        "handle": {
+        "person": {
+          "$ref": "#/$defs/CloudPerson"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "enum": ["elsewhere", "ran_out"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["elsewhere", "ran_out"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["why", "person", "at", "aside"],
+      "type": "object"
+    },
+    "CloudPasskey": {
+      "additionalProperties": true,
+      "properties": {
+        "addedAt": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastUsedAt": {
           "anyOf": [
             {
               "type": "string"
@@ -6325,8 +6372,147 @@
           "type": "string"
         }
       },
+      "required": ["id", "name", "addedAt"],
+      "type": "object"
+    },
+    "CloudPerson": {
+      "additionalProperties": true,
+      "properties": {
+        "deletion": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "dueAt": {
+                  "type": "string"
+                }
+              },
+              "required": ["dueAt"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "type": "string"
+        },
+        "handle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "required": ["name", "email"],
       "type": "object"
+    },
+    "CloudPlace": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "here": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lastSeenAt": {
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudSignInMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signedInAt": {
+          "type": "string"
+        },
+        "via": {
+          "anyOf": [
+            {
+              "enum": ["app", "browser"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["app", "browser"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["id", "via", "signedInAt", "lastSeenAt", "here"],
+      "type": "object"
+    },
+    "CloudProvider": {
+      "enum": ["github", "google", "apple"],
+      "type": "string"
+    },
+    "CloudSignInMethod": {
+      "anyOf": [
+        {
+          "enum": ["passkey", "email_code", "github", "google", "apple"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["passkey", "email_code", "github", "google", "apple"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
     },
     "CloudSignInState": {
       "anyOf": [
@@ -6432,6 +6618,63 @@
           "type": "object"
         }
       ]
+    },
+    "CloudSignInWays": {
+      "additionalProperties": true,
+      "properties": {
+        "addPasskey": {
+          "type": "string"
+        },
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "passkeys": {
+          "items": {
+            "$ref": "#/$defs/CloudPasskey"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "linkedAt": {
+                "type": "string"
+              },
+              "provider": {
+                "anyOf": [
+                  {
+                    "enum": ["github", "google", "apple"],
+                    "type": "string"
+                  },
+                  {
+                    "allOf": [
+                      {
+                        "not": {
+                          "enum": ["github", "google", "apple"]
+                        }
+                      }
+                    ],
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": ["provider", "linkedAt"],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["email", "passkeys", "providers", "addPasskey"],
+      "type": "object"
     },
     "CodeFile": {
       "additionalProperties": true,
@@ -10279,6 +10522,73 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["CloudRefused"],
+              "type": "string"
+            },
+            "handle": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unreachable",
+                    "signed_out",
+                    "name_malformed",
+                    "handle_malformed",
+                    "handle_taken",
+                    "picture_unreadable",
+                    "picture_too_large",
+                    "confirm",
+                    "sign_in_again",
+                    "sole_owner",
+                    "gone",
+                    "another_account",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "unreachable",
+                          "signed_out",
+                          "name_malformed",
+                          "handle_malformed",
+                          "handle_taken",
+                          "picture_unreadable",
+                          "picture_too_large",
+                          "confirm",
+                          "sign_in_again",
+                          "sole_owner",
+                          "gone",
+                          "another_account",
+                          "refused"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["PresetRefused"],
               "type": "string"
             },
@@ -11490,6 +11800,7 @@
                       "WorkspaceSnapshotRefused",
                       "AgentConnectionRefused",
                       "GoalRefused",
+                      "CloudRefused",
                       "PresetRefused",
                       "ChangeRefused",
                       "MergeReviewRefused",
@@ -12990,6 +13301,17 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["CloudAccount"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["Drafting"],
               "type": "string"
             },
@@ -13044,7 +13366,18 @@
               "allOf": [
                 {
                   "not": {
-                    "enum": ["Changed", "Streaming", "Context", "Background", "Launches", "Terminals", "PlanUsage", "Drafting", "Output"]
+                    "enum": [
+                      "Changed",
+                      "Streaming",
+                      "Context",
+                      "Background",
+                      "Launches",
+                      "Terminals",
+                      "PlanUsage",
+                      "CloudAccount",
+                      "Drafting",
+                      "Output"
+                    ]
                   }
                 }
               ],
@@ -29712,6 +30045,28 @@
         "type": "null"
       }
     },
+    "CancelCloudDeletion": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "CancelCloudSignIn": {
       "admin": false,
       "error": {
@@ -29814,6 +30169,48 @@
       "socket": false,
       "success": {
         "type": "null"
+      }
+    },
+    "ChangeCloudProfile": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
       }
     },
     "ChangeIssueDraft": {
@@ -30436,6 +30833,35 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "ConfirmCloudIdentity": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "page": {
+            "type": "string"
+          }
+        },
+        "required": ["page"],
+        "type": "object"
       }
     },
     "ConnectCli": {
@@ -31123,6 +31549,31 @@
         "type": "null"
       }
     },
+    "EndCloudPlace": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "placeId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "placeId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "FileIssueDraft": {
       "admin": false,
       "error": {
@@ -31641,6 +32092,26 @@
         "$ref": "#/$defs/CloudAccount"
       }
     },
+    "GetCloudPlaces": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": false,
+      "success": {
+        "items": {
+          "$ref": "#/$defs/CloudPlace"
+        },
+        "type": "array"
+      }
+    },
     "GetCloudSignIn": {
       "admin": false,
       "error": {
@@ -31661,6 +32132,23 @@
       "socket": false,
       "success": {
         "$ref": "#/$defs/CloudSignInState"
+      }
+    },
+    "GetCloudSignInWays": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudSignInWays"
       }
     },
     "GetConnectGuide": {
@@ -35274,6 +35762,28 @@
         "type": "null"
       }
     },
+    "PutCloudEndingAside": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "ReadBackgroundOutput": {
       "admin": false,
       "error": {
@@ -35799,6 +36309,63 @@
             "type": "string"
           }
         ]
+      }
+    },
+    "RemoveCloudPasskey": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "passkeyId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "passkeyId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "RemoveCloudPicture": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
       }
     },
     "RemovePreset": {
@@ -36683,6 +37250,45 @@
         "type": "object"
       }
     },
+    "ScheduleCloudDeletion": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "dueAt": {
+            "type": "string"
+          }
+        },
+        "required": ["dueAt"],
+        "type": "object"
+      }
+    },
     "SearchTasks": {
       "admin": false,
       "error": {
@@ -37064,6 +37670,36 @@
       "socket": true,
       "success": {
         "type": "null"
+      }
+    },
+    "SetCloudPicture": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "bodyBase64": {
+            "maxLength": 6990508,
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "mediaType": {
+            "enum": ["image/png", "image/jpeg", "image/webp"],
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "mediaType", "bodyBase64"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudPerson"
       }
     },
     "SetCoAuthor": {
@@ -40027,6 +40663,41 @@
         "type": "object"
       },
       "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "UnlinkCloudProvider": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "provider": {
+            "$ref": "#/$defs/CloudProvider"
+          }
+        },
+        "required": ["commandId", "provider"],
+        "type": "object"
+      },
+      "socket": false,
       "success": {
         "type": "null"
       }

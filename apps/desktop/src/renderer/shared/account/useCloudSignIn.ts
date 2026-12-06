@@ -1,4 +1,4 @@
-import type { CloudAccount, CloudSignInState } from '@althar/contracts'
+import type { CloudAccount, CloudPerson, CloudSignInState } from '@althar/contracts'
 import type { AccountDoorStep } from '@althar/ui/screens'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -15,6 +15,9 @@ import { useServices } from '../../data/Services'
  * counts the code's time down between. Signed in, the account is set where every screen reads it. Signing out shows at
  * once too, and comes back, with a line, where it fails.
  */
+
+/** What Settings' address asks of Your account to start signing in, as the window's bar does: /settings/account?signIn=althar. */
+export const CLOUD_SIGN_IN = 'althar'
 
 /** How often the window asks how a sign-in stands. */
 const POLL = 1_000
@@ -38,6 +41,8 @@ export interface CloudSignInModel {
   readonly step: AccountDoorStep
   /** Who is signed in; undefined until read. */
   readonly account: CloudAccount | undefined
+  /** Who the sign-in started here signed in, once it is done; null before, and once it is left. */
+  readonly done: CloudPerson | null
   readonly signIn: () => void
   readonly openPage: () => void
   readonly cancel: () => void
@@ -131,6 +136,7 @@ export function useCloudSignIn(): CloudSignInModel {
   return {
     step,
     account,
+    done: person,
     signIn: () => {
       leave(id)
       void press({

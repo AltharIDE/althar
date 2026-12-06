@@ -321,6 +321,12 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
     }
     // Plan usage comes whole each time, so it is the cache's as it is, not read again.
     if (event._tag === 'PlanUsage') cache.setQueryData(keys.planUsage, event.usage)
+    // The Althar account changed: the person's own window reads it again; nothing of it comes on the feed.
+    if (event._tag === 'CloudAccount') {
+      void cache.invalidateQueries({ queryKey: keys.cloudAccount, exact: true })
+      void cache.invalidateQueries({ queryKey: keys.cloudSignInWays, exact: true })
+      void cache.invalidateQueries({ queryKey: keys.cloudPlaces, exact: true })
+    }
     for (const listener of listeners) listener(event)
   }
 
@@ -333,6 +339,7 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
       if (watched) {
         void cache.invalidateQueries({ queryKey: keys.planUsage, exact: true })
         void cache.invalidateQueries({ queryKey: keys.folders, exact: true })
+        void cache.invalidateQueries({ queryKey: keys.cloudAccount, exact: true })
       }
       watched = true
       for (const listener of rewatching) listener()

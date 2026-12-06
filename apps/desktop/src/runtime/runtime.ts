@@ -294,6 +294,8 @@ const program = Effect.gen(function* () {
             ),
           ),
           secrets: Secrets.memory(),
+          // Althar Cloud, faked by a test where it names one (e2e/fakeCloud.ts); else none is reached.
+          ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
           // Nothing opens in Terminal while the tests drive the app.
           openTerminal: () => Effect.succeed(false),
           // The person's agents' settings are a home of the profile's own, never this computer's.
