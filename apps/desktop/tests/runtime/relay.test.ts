@@ -258,6 +258,27 @@ describe('reaching This Mac from anywhere', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('stopped by the cloud while still signed in here, signing in again as the same person asks for a pass again', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      cloud.passes.push({ ok: false, reason: 'home_removed' })
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.last()?.state === 'signed_out')
+      assert.lengthOf(fake.served, 0)
+      // Signed in again as the same account, the session the cloud now takes: the pass it gives links.
+      yield* cloud.sign(true)
+      yield* until(() => fake.served.length === 1)
+      yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l1' })
+      yield* until(() => fake.last()?.state === 'on')
+      // Linked, an edit to the profile leaves it as it is.
+      yield* cloud.edited
+      yield* TestClock.adjust('1 minute')
+      assert.lengthOf(fake.served, 1)
+      assert.strictEqual(fake.closed(), 0)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('a computer removed from the account stops as signed out from elsewhere; a lost key is registered again', () =>
     Effect.gen(function* () {
       const removed = fakeHost()

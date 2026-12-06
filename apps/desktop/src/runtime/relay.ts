@@ -362,9 +362,15 @@ export const relayIn = (
     )
     yield* run()
     // Signing in turns it on, where wanted; signing out stops it, and says so; another account takes it over. An edit to
-    // the person's profile isn't any of those: the link, and whoever is reaching this computer through it, stay.
+    // the person's profile isn't any of those: the link, and whoever is reaching this computer through it, stay. Stopped,
+    // though, as signed out by the cloud (the sign-in here lapsed, or this computer was unlinked) or refused, with someone
+    // still signed in here, a change on the same account may be the sign-in that mends it: it asks again, with no link of
+    // its own to lose.
+    const mendable = () => standing.on && (standing.state === 'signed_out' || standing.state === 'stopped')
     yield* Effect.forkIn(
-      Stream.runForEach(cloud.changes, () => Effect.flatMap(cloud.who, (now) => (now === signedAs ? Effect.void : run()))),
+      Stream.runForEach(cloud.changes, () =>
+        Effect.flatMap(cloud.who, (now) => (now === signedAs && (now === null || !mendable()) ? Effect.void : run())),
+      ),
       outer,
     )
     yield* Effect.addFinalizer(() => close)

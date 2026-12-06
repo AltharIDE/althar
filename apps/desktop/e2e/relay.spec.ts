@@ -16,7 +16,8 @@ import { launch, openFirstProject, sizeWindow, still } from './support'
  * signed in in place from the relay's line at the foot of Pair a phone, the relay comes on by itself, its key
  * registered with the account; the cloud fails to give its pass (503, with a reason of its own), so it keeps trying,
  * never stopped. Turned off on Settings › Your account, This Mac still pairs a phone on its Wi-Fi, over HTTPS, and the
- * line offers the relay again. Each shot is kept in test-results/relay.
+ * line offers the relay again. And unlinked by the cloud while still signed in here, signing in again as the same
+ * person brings it back. Each shot is kept in test-results/relay.
  */
 
 const MARA = { id: 'act_1', name: 'Mara Okafor', handle: 'mara', email: 'mara@kestrel.dev' }
@@ -104,6 +105,41 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
     await Effect.runPromise(Effect.scoped(Effect.flatMap(createDeviceKey, (key) => completeDevicePairing(code, key, 'iPhone'))))
     await expect(dialog.getByText('iPhone is paired')).toBeVisible()
     await shoot(page, '5-paired-on-the-wifi-relay-off')
+  } finally {
+    await electronApp.close()
+    await cloud.close()
+  }
+})
+
+test('unlinked by the cloud while signed in, signing in again as the same person brings the relay back', async () => {
+  mkdirSync('test-results/relay', { recursive: true })
+  const cloud = await fakeCloud()
+  cloud.refusePass('home_removed')
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const { electronApp, page } = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin })
+  try {
+    await sizeWindow(electronApp, page, 1180, 800)
+    await openFirstProject(electronApp, page, repository(home))
+    await page.getByRole('button', { name: 'Computers', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Pair a phone…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Pair a phone with This Mac' })
+    await dialog.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(dialog.getByText('Waiting for your browser')).toBeVisible()
+    cloud.confirm(MARA)
+
+    // Its pass refused as unlinked from the account: stopped, still signed in here, and the line asks for a sign-in again.
+    await expect(dialog.getByText('Your phone reaches this Mac only on its Wi-Fi until you sign in again.')).toBeVisible()
+    expect(cloud.passesAsked()).toBe(1)
+    await shoot(page, '6-unlinked-sign-in-again')
+
+    // Signed in again, as the same person: the relay asks for its pass again, and is on, connecting.
+    await dialog.getByRole('button', { name: 'Sign in again' }).click()
+    await expect(dialog.getByText('Waiting for your browser')).toBeVisible()
+    cloud.confirm(MARA)
+    await expect.poll(() => cloud.passesAsked()).toBeGreaterThan(1)
+    await expect(dialog.getByText('Connecting to the relay…')).toBeVisible()
+    await expect(dialog.getByText('Waiting for your browser')).toBeHidden()
+    await shoot(page, '7-signed-in-again-connecting')
   } finally {
     await electronApp.close()
     await cloud.close()
