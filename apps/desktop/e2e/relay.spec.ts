@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { completeDevicePairing, createDeviceKey, decodePairingCode } from '@althar/transport-node'
+import { deviceWords } from '@althar/ui/device'
 import { expect, type Page, test } from '@playwright/test'
 import { Effect } from 'effect'
 
@@ -15,10 +16,15 @@ import { launch, openFirstProject, sizeWindow, still } from './support'
  * Reach this computer from anywhere, in the built app against Althar Cloud faked on this computer (fakeCloud.ts):
  * signed in in place from the relay's line at the foot of Pair a phone, the relay comes on by itself, its key
  * registered with the account; the cloud fails to give its pass (503, with a reason of its own), so it keeps trying,
- * never stopped. Turned off on Settings › Your account, This Mac still pairs a phone on its Wi-Fi, over HTTPS, and the
+ * never stopped. Turned off on Settings › Your account, this computer still pairs a phone on its Wi-Fi, over HTTPS, and the
  * line offers the relay again. And unlinked by the cloud while still signed in here, signing in again as the same
  * person brings it back. Each shot is kept in test-results/relay.
  */
+
+/** This computer as the window names it where the spec runs: this Mac, this PC or this computer. */
+const here = deviceWords(process.platform)
+/** Pair a phone, from the homes menu or Settings, whichever way the window names this computer there. */
+const PAIR = /^Pair a phone with This (Mac|PC|computer)$/
 
 const MARA = { id: 'act_1', name: 'Mara Okafor', handle: 'mara', email: 'mara@kestrel.dev' }
 
@@ -53,10 +59,10 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
     await openFirstProject(electronApp, page, repository(home))
     await page.getByRole('button', { name: 'Computers', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Pair a phone…', exact: true }).click()
-    let dialog = page.getByRole('dialog', { name: 'Pair a phone with This Mac' })
+    let dialog = page.getByRole('dialog', { name: PAIR })
 
     // Signed out, the dialog's foot offers the relay, and signs in there, its code in place.
-    await expect(dialog.getByText('Sign in, and your phone reaches this Mac away from its Wi-Fi too. Free.')).toBeVisible()
+    await expect(dialog.getByText(`Sign in, and your phone reaches ${here.this} away from its Wi-Fi too. Free.`)).toBeVisible()
     await dialog.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(dialog.getByText('Waiting for your browser')).toBeVisible()
     await shoot(page, '1-sign-in-in-place')
@@ -76,8 +82,8 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
     // Settings › Your account: the card, on and connecting, with why, and its switch.
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('button', { name: /^Mara Okafor/ }).click()
-    const card = main.getByRole('region', { name: 'Reach this Mac from anywhere' })
-    const toggle = card.getByRole('switch', { name: 'Reach this Mac from anywhere' })
+    const card = main.getByRole('region', { name: `Reach ${here.this} from anywhere` })
+    const toggle = card.getByRole('switch', { name: `Reach ${here.this} from anywhere` })
     await expect(toggle).toBeChecked()
     await expect(card.getByText('Connecting to the relay…')).toBeVisible()
     await expect(card.getByText('Althar couldn’t reach Althar Cloud for this computer’s pass. It keeps trying.')).toBeVisible()
@@ -91,13 +97,13 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
     await expect(card.getByText(/^Your phone and other computers reach it away from its Wi-Fi/)).toBeVisible()
     await shoot(page, '4-card-off')
 
-    // Off, This Mac still pairs a phone on its own network, and the line under it offers the relay again.
+    // Off, this computer still pairs a phone on its own network, and the line under it offers the relay again.
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Computers' }).click()
     await main.getByRole('region', { name: 'Phones' }).getByRole('button', { name: 'Pair a phone…' }).click()
-    dialog = page.getByRole('dialog', { name: 'Pair a phone with This Mac' })
+    dialog = page.getByRole('dialog', { name: PAIR })
     await dialog.getByRole('button', { name: 'Let phones in' }).click()
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()
-    await expect(dialog.getByText('Your phone reaches this Mac only on its Wi-Fi.')).toBeVisible()
+    await expect(dialog.getByText(`Your phone reaches ${here.this} only on its Wi-Fi.`)).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Reach it from anywhere' })).toBeVisible()
     const shown = await dialog.getByText(/^althar-pairing1\./).textContent()
     const code = decodePairingCode(`https://althar.ai/pair#${(shown ?? '').slice('althar-pairing'.length)}`)
@@ -122,13 +128,13 @@ test('unlinked by the cloud while signed in, signing in again as the same person
     await openFirstProject(electronApp, page, repository(home))
     await page.getByRole('button', { name: 'Computers', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Pair a phone…', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Pair a phone with This Mac' })
+    const dialog = page.getByRole('dialog', { name: PAIR })
     await dialog.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(dialog.getByText('Waiting for your browser')).toBeVisible()
     cloud.confirm(MARA)
 
     // Its pass refused as unlinked from the account: stopped, still signed in here, and the line asks for a sign-in again.
-    await expect(dialog.getByText('Your phone reaches this Mac only on its Wi-Fi until you sign in again.')).toBeVisible()
+    await expect(dialog.getByText(`Your phone reaches ${here.this} only on its Wi-Fi until you sign in again.`)).toBeVisible()
     expect(cloud.passesAsked()).toBe(1)
     await shoot(page, '6-unlinked-sign-in-again')
 
