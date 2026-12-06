@@ -403,7 +403,9 @@ describe.skipIf(!linux)('the record of where sandboxes may leave placeholders', 
       // A launch in the same worktree meanwhile: its record waits for the sweep.
       const launching = yield* agentProcess('launching')
       const recording = yield* Effect.forkChild(recordPlaces(launching, [worktree], codexLeaves))
-      yield* Effect.sleep('100 millis')
+      // As much as the record reads before it writes, read here after it: had it not waited, it would have written by now.
+      yield* Effect.promise(() => placesNow([worktree], codexLeaves))
+      yield* Effect.yieldNow
       assert.notInclude(
         (yield* recordsLeft).map((row) => row.processId),
         launching,
@@ -418,6 +420,9 @@ describe.skipIf(!linux)('the record of where sandboxes may leave placeholders', 
         ['.agents', '.aws', '.codex'].map((name) => join(worktree, name)),
       )
       assert.isTrue(left.every((row) => row.processId === launching))
+      // Recorded once the sweep had taken `.codex` away: missing, not held as there already.
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(yield* sql`SELECT DISTINCT missing FROM sandbox_places`, [{ missing: 1 }])
     }).pipe(Effect.provide(runtime())),
   )
 
@@ -592,7 +597,14 @@ describe.skipIf(!bubblewrapStarts() || codex === null)("Codex's sandbox, killed"
       assert.deepStrictEqual(yield* sweepPlaces(), [])
       process.kill(-(running.pid ?? 0), 'SIGKILL')
       yield* Effect.promise(() => new Promise((done) => running.once('exit', done)))
-      yield* Effect.sleep('300 millis')
+      // Its namespace goes once the last process in it has: until then its folders are still mounted on.
+      yield* Effect.promise(() =>
+        waitFor(
+          () => mountPoints(),
+          (mounts) => mounts !== undefined && !mounts.has(join(worktree, '.codex')),
+          "Codex's sandbox gone",
+        ),
+      )
       for (const name of ['.agents', '.aws', '.codex']) assert.isTrue(existsSync(join(worktree, name)), `Codex left ${name}`)
 
       assert.sameMembers(
