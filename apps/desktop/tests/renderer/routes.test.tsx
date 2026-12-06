@@ -115,11 +115,12 @@ describe('a coordinator’s thread', () => {
 })
 
 describe('back from a task', () => {
-  const windowAt = (path: string) => {
+  const windowAt = (path: string, phase: () => 'ready' | 'running' = () => 'running', taking = 0) => {
     const { client } = fakeClient({
-      getThread: vi.fn(async ({ threadId }: { threadId: string }) =>
-        threadId === 'th9' ? taskIn('th9', 'p2', 'Halyard’s', 'running') : taskIn('th1', 'p1', 'Add a retry', 'running'),
-      ),
+      getThread: vi.fn(async ({ threadId }: { threadId: string }) => {
+        await new Promise((resolve) => setTimeout(resolve, taking))
+        return threadId === 'th9' ? taskIn('th9', 'p2', 'Halyard’s', 'running') : taskIn('th1', 'p1', 'Add a retry', phase())
+      }),
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(card({ phase: 'running', plan: null }), 'c0')] })),
       getAutomations: vi.fn(async () => automationsSnapshot()),
       listProjects: vi.fn(async () => ({ cursor: 3, projects: [project, { ...project, id: 'p2', name: 'halyard', slug: 'halyard' }] })),
@@ -160,6 +161,32 @@ describe('back from a task', () => {
     // Opened from the home, the same button, shown, goes back there.
     expect(await screen.findByRole('button', { name: 'Back to Home' })).toBe(back)
     expect(hidden(back)).toBe(false)
+  })
+
+  it('opens a task drawn ahead on what it would open on now: drawn at work, ready since, on its outputs', async () => {
+    const { client, cache, router } = windowAt('/')
+    await waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe('/'))
+    await act(() => cache.prefetchQuery(reads(client).thread('th1')))
+    act(() => keptStoreOf(client).prepare({ kind: 'thread', threadId: 'th1' }))
+    const conversation = await screen.findByRole('radio', { name: /Conversation/, hidden: true })
+    expect(conversation.getAttribute('aria-checked')).toBe('true')
+    // Ready while the person still rests on it, as the feed says.
+    act(() => void cache.setQueryData(reads(client).thread('th1').queryKey, taskIn('th1', 'p1', 'Add a retry', 'ready')))
+    await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th1' } }))
+    expect((await screen.findByRole('radio', { name: /Outputs/ })).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('opens a task read ahead, and out of date since, on what it is now: ready since, on its outputs', async () => {
+    let phase: 'ready' | 'running' = 'running'
+    // Each read takes a moment, as the runtime's do: what the window holds would show first.
+    const { client, cache, router } = windowAt('/', () => phase, 100)
+    await waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe('/'))
+    // Read as the person reached for it, at work; ready since, as the feed says, and read again only as it opens.
+    await act(() => cache.prefetchQuery(reads(client).thread('th1')))
+    phase = 'ready'
+    await act(() => cache.invalidateQueries({ queryKey: reads(client).thread('th1').queryKey, refetchType: 'none' }))
+    await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th1' } }))
+    expect((await screen.findByRole('radio', { name: /Outputs/ })).getAttribute('aria-checked')).toBe('true')
   })
 
   it('opened from a card in the conversation, goes back to the conversation, not to an automation opened before', async () => {

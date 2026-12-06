@@ -41,7 +41,7 @@ export function KeptScreens() {
       ) : place.kind === 'project' ? (
         <ProjectScreen projectId={place.projectId} search={place.search} visit={visit} />
       ) : (
-        <TaskScreen threadId={place.threadId} />
+        <TaskScreen threadId={place.threadId} drawnAhead={key === ahead?.key} />
       )}
     </Activity>
   ))
