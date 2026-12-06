@@ -106,10 +106,15 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
   )
   /**
    * `after`, by id, is what a move waits on before the runtime is told: an aside's first words, still on their way from here,
-   * true once the runtime has them. Told first, it would settle the aside before them, and take them for new work after (#941).
-   * Words that didn't go leave it unsaid: nothing to clear, so its move just goes.
+   * and the aside they went to once the runtime has them. Told first, it would settle the aside before them, and take them for
+   * new work after (#941). Words that went with another start, as one that couldn't start at + is started again with them,
+   * take the move with them; words that didn't go leave it unsaid: nothing to clear, so its move just goes.
    */
-  const act = (move: Move, tasks: ReadonlyArray<Pick<BoardTask, 'taskId' | 'title'>>, after?: ReadonlyMap<string, Promise<boolean>>) => {
+  const act = (
+    move: Move,
+    tasks: ReadonlyArray<Pick<BoardTask, 'taskId' | 'title'>>,
+    after?: ReadonlyMap<string, Promise<string | null>>,
+  ) => {
     if (tasks.length === 0) return
     setFailed(null)
     const seen = (taskId: string) => board?.tasks.some((one) => one.taskId === taskId) === true
@@ -117,7 +122,14 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
     for (const task of tasks) {
       const words = after?.get(task.taskId)
       if (words === undefined) tell(move, task)
-      else void words.then((went) => (went ? tell(move, task) : drop(task.taskId)))
+      else
+        void words.then((to) => {
+          if (to === task.taskId) return tell(move, task)
+          drop(task.taskId)
+          if (to === null) return
+          setMoves((now) => new Map([...now, [to, { move, seen: false }]]))
+          tell(move, { taskId: to, title: task.title })
+        })
     }
   }
   /** Tells the runtime of a move, and says why where it didn't take it. */
@@ -148,7 +160,7 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
     over,
     /** The asides being moved, by id. */
     moving: moves as ReadonlyMap<string, unknown>,
-    clear: (tasks: ReadonlyArray<Pick<BoardTask, 'taskId' | 'title'>>, after?: ReadonlyMap<string, Promise<boolean>>) =>
+    clear: (tasks: ReadonlyArray<Pick<BoardTask, 'taskId' | 'title'>>, after?: ReadonlyMap<string, Promise<string | null>>) =>
       act('clear', tasks, after),
     makeTask: (task: BoardTask) => act('task', [task]),
     failed,
@@ -291,8 +303,10 @@ export function useAsides({
   const [sent, setSent] = useState<string | null>(null)
   const [said, setSaid] = useState<{ taskId: string; title: string; items: ReadonlyArray<ThreadItem> } | null>(null)
   const saying = useRef(new Set<string>())
-  // Each one's first words while they are on their way from here: true once the runtime has them, false where they didn't go.
-  const landing = useRef(new Map<string, Promise<boolean>>())
+  // Each one's first words while they are on their way from here: the aside they went to once the runtime has them, null where
+  // they didn't go. And those cleared here, so a start that lands after never opens one again.
+  const landing = useRef(new Map<string, Promise<string | null>>())
+  const gone = useRef(new Set<string>())
   // Each one started here, as its start lands: its thread, or null where it couldn't start; and the lead it started on.
   const starts = useRef(new Map<string, Promise<string | null>>())
   const leads = useRef(new Map<string, PlanStep>())
@@ -381,8 +395,8 @@ export function useAsides({
     const said = asideWords(words, quote)
     const optimistic = sending([], { text: said, queued: false, interrupting: false })
     saying.current.add(taskId)
-    let landed = (_went: boolean) => {}
-    landing.current.set(taskId, new Promise<boolean>((resolve) => (landed = resolve)))
+    let landed = (_to: string | null) => {}
+    landing.current.set(taskId, new Promise<string | null>((resolve) => (landed = resolve)))
     setSaid({ taskId, title: asideTitle(words), items: optimistic.items })
     let sentTo: string | null = null
     try {
@@ -390,6 +404,9 @@ export function useAsides({
       if (threadId === null) {
         // It couldn't start as + was pressed: once more, now, started with the words themselves.
         const again = await client.startTask({ projectId, title: asideTitle(words), description: said, steps: [lead], chat: true })
+        // Its words are the new one's: a clear pressed meanwhile is carried to it, and it never opens (#941).
+        landed(again.id)
+        if (gone.current.has(taskId)) return true
         await cache.ensureQueryData(reads(client).thread(again.threadId))
         setSent(again.id)
         setOpened({ kind: 'aside', taskId: again.id, threadId: again.threadId })
@@ -407,7 +424,7 @@ export function useAsides({
       const titled = asideTitle(words)
       await Promise.all([
         client.renameTask(taskId, titled).catch(() => undefined),
-        sendOn(threadId, said, was, lead).then(() => landed(true)),
+        sendOn(threadId, said, was, lead).then(() => landed(taskId)),
       ])
       // Keep the person's message on screen until its stored copy arrives. A failed refresh never sends it twice.
       await cache.fetchQuery({ ...reads(client).thread(threadId), staleTime: 0 }).catch(() => undefined)
@@ -424,7 +441,7 @@ export function useAsides({
       throw error
     } finally {
       // Where they went with another start, or not at all, this one is left without them.
-      landed(false)
+      landed(null)
       landing.current.delete(taskId)
       saying.current.delete(taskId)
     }
@@ -445,6 +462,7 @@ export function useAsides({
       const title = one !== undefined && one.title !== '' ? one.title : said?.taskId === taskId ? said.title : ''
       return [{ taskId, title }]
     })
+    for (const one of cleared) gone.current.add(one.taskId)
     moves.clear(cleared, landing.current)
   }
 

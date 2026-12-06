@@ -494,6 +494,39 @@ describe('an aside’s first words', () => {
     expect(result.current.pills).toEqual([])
   })
 
+  it('carries a clear to the aside started again with the first words, which never opens', async () => {
+    const retry = Promise.withResolvers<never>()
+    const startTask = vi.fn<Client['startTask']>().mockRejectedValueOnce(new Error('Offline')).mockReturnValueOnce(retry.promise)
+    const { client } = fakeClient({ startTask })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([]) },
+    })
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    // It couldn't start at +, so its first words start it again; the × is pressed while that start is on its way.
+    let said!: Promise<boolean>
+    act(() => {
+      said = result.current.asides.say('Which file holds the retry?')
+    })
+    await waitFor(() => expect(startTask).toHaveBeenCalledTimes(2))
+    act(() => result.current.asides.clear([id]))
+    expect(result.current.pills).toEqual([])
+    expect(result.current.asides.open).toEqual({ kind: 'coordinator' })
+    await act(async () => {
+      retry.resolve({ id: 'a2', threadId: 'th-a2' } as never)
+      await said
+    })
+    // The words went with the new one, so it is the one cleared, and the coordinator stays open (#941).
+    await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith('a2'))
+    expect(client.markTaskDone).not.toHaveBeenCalledWith(id)
+    expect(result.current.asides.open).toEqual({ kind: 'coordinator' })
+    rerender({ board: boardOf([boardTask({ taskId: 'a2', title: 'Which file holds the retry?', phase: 'running' })], 2) })
+    expect(result.current.pills).toEqual([])
+    rerender({ board: boardOf([boardTask({ taskId: 'a2', title: 'Which file holds the retry?', phase: 'settled' })], 3) })
+    expect(result.current.pills).toEqual([])
+    expect(result.current.moves.failed).toBeNull()
+  })
+
   it('only closes one cleared while its first words were on their way, where they never went', async () => {
     const { client } = fakeClient({
       startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-n1' }) as never),
