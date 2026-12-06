@@ -1,0 +1,235 @@
+/* The picture: round, the initials on the page's warm fill until there is one. */
+.avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: 99px;
+  background: var(--n-4);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--t-2);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  object-fit: cover;
+  user-select: none;
+}
+
+/* A field kept as it is left, at the end of its row; its problem under it. */
+.kept {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+}
+.fieldBox {
+  position: relative;
+  display: block;
+  width: 240px;
+}
+.fieldBox > input {
+  width: 100%;
+}
+.wide {
+  width: 100%;
+}
+.prefix {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--t-3);
+  font-size: 13px;
+  pointer-events: none;
+}
+.fieldBox > input.prefixed {
+  padding-left: 23px;
+}
+/* a row whose control is a field: its name on the field's middle line */
+.fieldRow {
+  align-items: center;
+}
+.kept > :last-child:not(.fieldBox) {
+  max-width: 240px;
+}
+
+/* C: who you are, read, at the head of the page */
+.head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+}
+.headWords {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.headName {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.headHandle {
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--t-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* C's Edit profile: the picture beside its ways, then the two fields under their names */
+.edit {
+  display: grid;
+  gap: 16px;
+}
+.editPicture {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.editPictureWays {
+  display: inline-flex;
+  gap: 14px;
+}
+.editField {
+  display: grid;
+  gap: 6px;
+}
+.editLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+
+/* A way in's menu: there on hover, or reached by keys. */
+.more {
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.way:hover .more,
+.way:focus-within .more,
+.more[data-state='open'] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .more {
+    opacity: 1;
+  }
+}
+
+/* Deleting the account: at the foot of the page, apart, in the danger colour. */
+.leave {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent);
+  border-radius: var(--r);
+}
+.leaveWords {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.leaveTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--danger);
+}
+.leaveNote {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-3);
+}
+.facts {
+  font-size: 13px;
+}
+.facts dd {
+  color: var(--t-1);
+}
+
+/* Across Settings while the account waits to go: under the window's bar, the width of the page. */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px max(var(--page-inline), calc((100% - var(--page-width)) / 2 + var(--page-inline)));
+  border-bottom: 1px solid color-mix(in srgb, var(--danger) 18%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, var(--n-2));
+  font-size: 13px;
+}
+.bannerMark {
+  color: var(--danger);
+}
+.bannerWords {
+  flex: 1;
+  min-width: 0;
+  color: var(--t-1);
+  font-weight: 500;
+}
+
+/* Signed out: the offer, and the code in its place */
+.offer {
+  text-align: left;
+}
+.codePanel {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.codeTile {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.code {
+  font-family: var(--mono);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--t-1);
+}
+.codeOut .code {
+  color: var(--t-4);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+.codeOut {
+  padding-right: 16px;
+}
+.codeCompact .code {
+  font-size: 18px;
+}
+.waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+.left {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+.codeWays {
+  display: inline-flex;
+  gap: 16px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.linkWith {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -1,0 +1,275 @@
+import { useEffect, useRef, useState } from 'react'
+
+import { device } from '@althar/ui/device'
+
+/*
+ * Your Althar account, as this lab plays it: nothing reaches a cloud. Signed in, it is a profile (a name, a handle,
+ * a picture) and the ways you sign in; it signs out on this computer at once, and its projects keep working; deleted,
+ * it waits 30 days, with a banner across Settings and Cancel deletion, then goes. Signed out, Settings offers the
+ * sign-in of direction C (the app shows a code, the browser only confirms it), as the first-run prototype has it.
+ *
+ * Every direction draws the same account, so swapping directions keeps the moment.
+ */
+
+export interface Person {
+  readonly name: string
+  readonly handle: string
+  readonly email: string
+  /** A picture chosen from a file, as an object URL; initials without one. */
+  readonly picture: string | null
+}
+
+export const MARA: Person = { name: 'Mara Okafor', handle: 'mara', email: 'mara@meridian.dev', picture: null }
+/** The longest name a screen should hold: every line that shows it truncates, with the whole on hover. */
+export const LONG: Person = {
+  name: 'Maximiliana Okafor-Featherstonehaugh',
+  handle: 'maximiliana-okafor-featherstonehaugh',
+  email: 'maximiliana.okafor-featherstonehaugh@meridian-research.dev',
+  picture: null,
+}
+
+export type WayKind = 'passkey' | 'email' | 'github' | 'google' | 'apple'
+/** The accounts one may link, to sign in with. */
+export type LinkKind = 'github' | 'google' | 'apple'
+export const LINKABLE: readonly { readonly kind: LinkKind; readonly title: string }[] = [
+  { kind: 'github', title: 'GitHub' },
+  { kind: 'google', title: 'Google' },
+  { kind: 'apple', title: 'Apple' },
+]
+
+/** One way into the account. */
+export interface Way {
+  readonly id: string
+  readonly kind: WayKind
+  readonly title: string
+  /** Who it is, or where it's kept, and when it was added. */
+  readonly note: string
+}
+
+export const waysOf = (person: Person): readonly Way[] => [
+  { id: 'passkey-mac', kind: 'passkey', title: `Passkey on ${device.this}`, note: 'iCloud Keychain · added 2 December' },
+  { id: 'email', kind: 'email', title: 'A code by email', note: person.email },
+  { id: 'github', kind: 'github', title: 'GitHub', note: `@${person.handle === 'mara' ? 'mokafor' : person.handle}` },
+]
+
+const LINKED_AS: Readonly<Record<LinkKind, string>> = {
+  github: '@mokafor',
+  google: 'mara.okafor@gmail.com',
+  apple: 'mara@icloud.com',
+}
+
+/** Where the account stands on this computer. */
+export type Phase =
+  | 'in'
+  | 'out'
+  /** The code shown, waiting on the browser. */
+  | 'code'
+  /** The code ran out before the browser confirmed it. */
+  | 'ranOut'
+
+/** Deleting: asked, or waiting on the passkey that confirms it. */
+export type Deleting = null | 'ask' | 'passkey'
+
+export interface AccountState {
+  readonly phase: Phase
+  readonly person: Person
+  readonly ways: readonly Way[]
+  /** The day the account is deleted, where deleting it is under way. */
+  readonly deletion: string | null
+  readonly deleting: Deleting
+  /** Signed out here, by the person, this session: the offer says the projects are as they were. */
+  readonly signedOut: boolean
+  /** A way being linked or added, waiting on the browser or the passkey. */
+  readonly linking: string | null
+}
+
+export const CODE = 'KX4-27Q'
+export const NEXT_CODE = 'R7M-4PW'
+/** Today is 6 December 2026: 30 days on. */
+export const DELETED_ON = '5 January'
+export const DELETED_ON_FULL = '5 January 2027'
+export const CODE_SECONDS = 600
+
+/** The lab's moments, as its bar jumps to them. */
+export type Moment = 'in' | 'deleting' | 'scheduled' | 'out' | 'code' | 'ranOut'
+
+export const MOMENTS: readonly { readonly key: Moment; readonly label: string }[] = [
+  { key: 'in', label: 'Signed in' },
+  { key: 'deleting', label: 'Deleting' },
+  { key: 'scheduled', label: 'Deletion scheduled' },
+  { key: 'out', label: 'Signed out' },
+  { key: 'code', label: 'Signing in' },
+  { key: 'ranOut', label: 'Code ran out' },
+]
+
+export const momentOf = (state: AccountState): Moment =>
+  state.phase !== 'in' ? state.phase : state.deleting !== null ? 'deleting' : state.deletion !== null ? 'scheduled' : 'in'
+
+const startOf = (person: Person): AccountState => ({
+  phase: 'in',
+  person,
+  ways: waysOf(person),
+  deletion: null,
+  deleting: null,
+  signedOut: false,
+  linking: null,
+})
+
+export const stateAt = (moment: Moment, person: Person): AccountState => {
+  const start = startOf(person)
+  switch (moment) {
+    case 'in':
+      return start
+    case 'deleting':
+      return { ...start, deleting: 'ask' }
+    case 'scheduled':
+      return { ...start, deletion: DELETED_ON }
+    case 'out':
+      return { ...start, phase: 'out' }
+    case 'code':
+      return { ...start, phase: 'code' }
+    case 'ranOut':
+      return { ...start, phase: 'ranOut' }
+  }
+}
+
+export interface AccountModel {
+  readonly state: AccountState
+  /** Seconds the code shown still works. */
+  readonly left: number
+  readonly code: string
+  readonly setName: (name: string) => void
+  readonly setHandle: (handle: string) => void
+  readonly setPicture: (picture: string | null) => void
+  readonly signOut: () => void
+  readonly signIn: () => void
+  readonly cancelSignIn: () => void
+  /** The browser confirmed the code: signed in. The lab's bar plays the browser. */
+  readonly confirm: () => void
+  readonly askDelete: () => void
+  readonly closeDelete: () => void
+  /** Confirmed with a passkey: deleted in 30 days. */
+  readonly delete: () => void
+  readonly cancelDeletion: () => void
+  readonly link: (kind: LinkKind) => void
+  readonly unlink: (id: string) => void
+  readonly addPasskey: () => void
+}
+
+/** Why a handle won't do, or null. */
+export const handleProblem = (handle: string, own: string): string | null => {
+  if (handle === own) return null
+  if (handle.length < 2) return 'A handle has at least 2 characters.'
+  if (handle.length > 39) return 'A handle has at most 39 characters.'
+  if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(handle))
+    return 'Use lowercase letters, numbers and hyphens, starting and ending with a letter or number.'
+  if (['admin', 'althar', 'support', 'mara-okafor', 'team'].includes(handle)) return `@${handle} is taken.`
+  return null
+}
+
+export function useAccount(moment: Moment, person: Person, onMoment: (moment: Moment) => void): AccountModel {
+  const [state, setState] = useState<AccountState>(() => stateAt(moment, person))
+  const [left, setLeft] = useState(CODE_SECONDS)
+  const [code, setCode] = useState(CODE)
+  const timers = useRef<number[]>([])
+  const later = (ms: number, act: () => void) => {
+    timers.current.push(window.setTimeout(act, ms))
+  }
+  useEffect(() => () => timers.current.forEach((one) => window.clearTimeout(one)), [])
+
+  // The bar jumped to a moment, or to the other person: the account as it stands there.
+  const [shown, setShown] = useState({ moment, person })
+  if (shown.moment !== moment || shown.person !== person) {
+    setShown({ moment, person })
+    if (momentOf(state) !== moment || state.person.name !== person.name) {
+      setState(stateAt(moment, person))
+      setLeft(CODE_SECONDS)
+      setCode(CODE)
+    }
+  }
+  // What the person did moved the account: the bar follows.
+  useEffect(() => {
+    const now = momentOf(state)
+    if (now !== moment) onMoment(now)
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- follows the account only
+  }, [state])
+
+  // The code counts down while it waits; at nought it has run out.
+  useEffect(() => {
+    if (state.phase !== 'code') return
+    const tick = window.setInterval(() => setLeft((was) => Math.max(0, was - 1)), 1000)
+    return () => window.clearInterval(tick)
+  }, [state.phase])
+  useEffect(() => {
+    if (state.phase === 'code' && left === 0) setState((was) => ({ ...was, phase: 'ranOut' }))
+  }, [left, state.phase])
+
+  const set = (next: Partial<AccountState>) => setState((was) => ({ ...was, ...next }))
+  const setPerson = (next: Partial<Person>) =>
+    setState((was) => {
+      const person = { ...was.person, ...next }
+      return { ...was, person, ways: was.ways.map((way) => (way.kind === 'email' ? { ...way, note: person.email } : way)) }
+    })
+  return {
+    state,
+    left,
+    code,
+    setName: (name) => setPerson({ name }),
+    setHandle: (handle) => setPerson({ handle }),
+    setPicture: (picture) => setPerson({ picture }),
+    signOut: () => set({ phase: 'out', signedOut: true, deleting: null }),
+    signIn: () => {
+      setLeft(CODE_SECONDS)
+      setCode((was) => (state.phase === 'ranOut' ? (was === CODE ? NEXT_CODE : CODE) : was))
+      set({ phase: 'code' })
+    },
+    cancelSignIn: () => set({ phase: 'out' }),
+    confirm: () => set({ phase: 'in', signedOut: false }),
+    askDelete: () => set({ deleting: 'ask' }),
+    closeDelete: () => set({ deleting: null }),
+    delete: () => {
+      set({ deleting: 'passkey' })
+      // The system's passkey sheet, as the lab plays it.
+      later(1400, () => set({ deleting: null, deletion: DELETED_ON }))
+    },
+    cancelDeletion: () => set({ deletion: null }),
+    link: (kind) => {
+      set({ linking: kind })
+      later(1600, () =>
+        setState((was) => ({
+          ...was,
+          linking: null,
+          ways: [
+            ...was.ways,
+            { id: kind, kind, title: LINKABLE.find((one) => one.kind === kind)!.title, note: `${LINKED_AS[kind]} · linked today` },
+          ],
+        })),
+      )
+    },
+    unlink: (id) => setState((was) => ({ ...was, ways: was.ways.filter((way) => way.id !== id) })),
+    addPasskey: () => {
+      set({ linking: 'passkey-new' })
+      later(1400, () =>
+        setState((was) => ({
+          ...was,
+          linking: null,
+          ways: [
+            ...was.ways.filter((way) => way.kind === 'passkey'),
+            { id: `passkey-${Date.now()}`, kind: 'passkey', title: 'Passkey in 1Password', note: 'Added today' },
+            ...was.ways.filter((way) => way.kind !== 'passkey'),
+          ],
+        })),
+      )
+    },
+  }
+}
+
+export const initialsOf = (name: string) =>
+  name
+    .split(/[\s-]+/)
+    .filter((part) => part !== '')
+    .slice(0, 2)
+    .map((part) => part[0]!.toUpperCase())
+    .join('')
+
+export const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
