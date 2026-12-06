@@ -384,6 +384,29 @@ describe('this computer’s Althar account, signed in', () => {
     }).pipe(Effect.provide(layer), onTestClock)
   })
 
+  it.effect('says which session is kept: a new sign-in or a sign-out moves it; a renewal or a profile edit leaves it', () => {
+    const { calls, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* CloudAccount
+      const signedOut = yield* account.session
+      yield* signedIn
+      const first = yield* account.session
+      expect(first).not.toBe(signedOut)
+      // Its tokens renewed, and the person's name changed: the same session.
+      yield* TestClock.adjust(Duration.minutes(10))
+      yield* account.authorized('/me/sessions', { method: 'GET' })
+      expect(calls.some((call) => call.path === '/api/token' && call.body?.refreshToken !== undefined)).toBe(true)
+      yield* account.changeProfile({ name: 'Mara' })
+      expect(yield* account.session).toBe(first)
+      // Signed in again, as the same person: another session.
+      yield* signedIn
+      const second = yield* account.session
+      expect(second).not.toBe(first)
+      yield* account.signOut
+      expect(yield* account.session).not.toBe(second)
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
   it.effect('gives the rest of the runtime a call on the session, renewed as its own are, and says when nobody is signed in', () => {
     const { calls, state, layer } = cloud()
     return Effect.gen(function* () {

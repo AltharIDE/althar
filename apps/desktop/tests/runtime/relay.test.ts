@@ -65,6 +65,8 @@ const fakeCloud = (signedIn = true) => {
   const passes: CloudAnswer[] = []
   const registrations: CloudAnswer[] = []
   let who: string | null = signedIn ? 'person_ada' : null
+  // Which session is kept: one more with each sign-in or sign-out, as CloudAccount counts it.
+  let session = 1
   const changes = Effect.runSync(Queue.unbounded<void>())
   const told = Effect.gen(function* () {
     yield* Queue.offer(changes, undefined)
@@ -84,6 +86,7 @@ const fakeCloud = (signedIn = true) => {
         return passes.shift() ?? { ok: true, body: PASS }
       }),
     changes: Stream.fromQueue(changes),
+    session: Effect.sync(() => session),
   }
   return {
     cloud,
@@ -93,6 +96,7 @@ const fakeCloud = (signedIn = true) => {
     sign: (now: boolean, as = 'person_ada') =>
       Effect.suspend(() => {
         who = now ? as : null
+        session += 1
         return told
       }),
     /** The person edits their profile, or their picture is fetched again: the account says it changed, still theirs. */
@@ -279,6 +283,32 @@ describe('reaching This Mac from anywhere', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('its renewal refused while linked, a profile edit leaves the link up; a new sign-in links again', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l1' })
+      yield* until(() => fake.last()?.state === 'on')
+      // The link asks for its renewal, and the cloud says this computer was unlinked: it says so, and its link runs on
+      // its pass until that ends.
+      cloud.passes.push({ ok: false, reason: 'home_removed' })
+      yield* Effect.exit(fake.served[0]?.renewal ?? Effect.void)
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'signed_out', why: 'removed' })
+      // An edit to the profile, or a new picture, is no sign-in: whoever reaches this computer through the link stays.
+      yield* cloud.edited
+      yield* cloud.edited
+      yield* TestClock.adjust('1 minute')
+      assert.strictEqual(fake.closed(), 0)
+      assert.lengthOf(fake.served, 1)
+      // Signed in again as the same person: a pass on that session, and a link with it.
+      yield* cloud.sign(true)
+      yield* until(() => fake.served.length === 2)
+      assert.strictEqual(fake.closed(), 1)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('a computer removed from the account stops as signed out from elsewhere; a lost key is registered again', () =>
     Effect.gen(function* () {
       const removed = fakeHost()
@@ -356,6 +386,7 @@ describe('reaching This Mac from anywhere', () => {
             return { ok: true, body: null }
           }),
         changes: Stream.empty,
+        session: Effect.succeed(1),
       })
       yield* cloud.registerKey(HOME, 'KEY')
       yield* cloud.pass(HOME)

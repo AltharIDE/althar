@@ -275,6 +275,12 @@ export class CloudAccount extends Context.Service<
      * elsewhere, or who it is changed), as the window is told. Nothing of the account in it: read it again.
      */
     readonly changes: Stream.Stream<void>
+    /**
+     * For the rest of the runtime, as the relay: which session is kept here, as a number that moves each time a sign-in
+     * keeps one, or it is forgotten. Its tokens' renewal, or an edit to who it is, leaves it: so a change on `changes`
+     * with the same person and another number is a new sign-in.
+     */
+    readonly session: Effect.Effect<number>
   }
 >()('@althar/runtime/CloudAccount') {
   static readonly layer: Layer.Layer<CloudAccount, never, RuntimeConfig | Secrets | Live> = Layer.effect(
@@ -689,6 +695,7 @@ export class CloudAccount extends Context.Service<
 
       return CloudAccount.of({
         changes: Stream.unwrap(Effect.map(changed.listen, Stream.fromQueue)),
+        session: Effect.sync(() => era),
         authorized: (path, init = {}) =>
           onSession(path, {
             ...(init.method === undefined ? {} : { method: init.method }),

@@ -77,12 +77,14 @@ export interface Host {
   /**
    * This computer's Althar account, as the relay asks it for its key's registration and its pass: who is signed in, by
    * their account's id (their address where the cloud gave none), or null; a call on their session
-   * (`CloudAccount.authorized`); and a word each time the account changes (`CloudAccount.changes`), profile edits too.
+   * (`CloudAccount.authorized`); a word each time the account changes (`CloudAccount.changes`), profile edits too; and
+   * which session is kept, a number that moves only with a new sign-in or a sign-out (`CloudAccount.session`).
    */
   readonly cloud: {
     readonly who: Effect.Effect<string | null>
     readonly authorized: (path: string, init?: { readonly method?: string; readonly body?: unknown }) => Effect.Effect<CloudAnswer>
     readonly changes: Stream.Stream<void>
+    readonly session: Effect.Effect<number>
   }
   /** Opens a folder as a project on the host's own word, as its operator sets a home up: no client's command. */
   readonly openProject: (path: string) => Effect.Effect<OpenedProject, Effect.Error<ReturnType<Projects['Service']['open']>>>
@@ -161,6 +163,7 @@ export const startHost = (options: HostOptions) =>
         who: Effect.map(Context.get(context, CloudAccount).account, ({ person }) => (person === null ? null : (person.id ?? person.email))),
         authorized: (path, init) => Context.get(context, CloudAccount).authorized(path, init),
         changes: Context.get(context, CloudAccount).changes,
+        session: Context.get(context, CloudAccount).session,
       },
       openProject: (path) =>
         Effect.flatMap(envelope('project.open', { path }), (said) => Context.get(context, Projects).open({ path, envelope: said })).pipe(

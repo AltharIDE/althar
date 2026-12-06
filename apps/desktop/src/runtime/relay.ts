@@ -38,6 +38,8 @@ export interface RelayCloud {
   readonly pass: (homeId: string) => Effect.Effect<CloudAnswer>
   /** A word each time the account here changes: signing in or out, and edits to the person's profile too. */
   readonly changes: Stream.Stream<void>
+  /** Which session is kept here: a number that moves with a new sign-in or a sign-out, never a renewal or an edit. */
+  readonly session: Effect.Effect<number>
 }
 
 /**
@@ -49,6 +51,7 @@ export const relayCloudOf = (cloud: Host['cloud']): RelayCloud => ({
   registerKey: (homeId, key) => cloud.authorized(`/me/computers/${homeId}/relay-key`, { method: 'PUT', body: { key } }),
   pass: (homeId) => cloud.authorized(`/me/computers/${homeId}/relay-pass`, { method: 'POST' }),
   changes: cloud.changes,
+  session: cloud.session,
 })
 
 type Standing = Parameters<Host['relayStands']>[0]
@@ -206,8 +209,10 @@ export const relayIn = (
     let open: Scope.Closeable | undefined
     let attempt: Fiber.Fiber<void> | undefined
     let standing: Standing = { on: false, state: 'off' }
-    // Who it runs for: a change to the account that leaves them as they were (a profile's edit, a new picture) leaves it be.
+    // Who it runs for, and on which session: a change to the account that leaves both as they were (a profile's edit, a
+    // new picture) leaves it be.
     let signedAs: string | null = null
+    let signedOn = 0
     const outer = yield* Scope.Scope
 
     const stand = (next: Standing) =>
@@ -342,6 +347,7 @@ export const relayIn = (
       Effect.gen(function* () {
         yield* close
         signedAs = yield* cloud.who
+        signedOn = yield* cloud.session
         if (kept.on === false) return yield* stand({ on: false, state: 'off' })
         if (signedAs === null)
           return yield* stand(kept.linked === true ? { on: true, state: 'signed_out', why: 'lapsed' } : { on: true, state: 'signed_out' })
@@ -362,14 +368,19 @@ export const relayIn = (
     )
     yield* run()
     // Signing in turns it on, where wanted; signing out stops it, and says so; another account takes it over. An edit to
-    // the person's profile isn't any of those: the link, and whoever is reaching this computer through it, stay. Stopped,
-    // though, as signed out by the cloud (the sign-in here lapsed, or this computer was unlinked) or refused, with someone
-    // still signed in here, a change on the same account may be the sign-in that mends it: it asks again, with no link of
-    // its own to lose.
+    // the person's profile isn't any of those: the link, and whoever is reaching this computer through it, stay, even
+    // where the cloud has refused its renewal and its pass runs out in time. Stood signed out by the cloud (the sign-in
+    // here lapsed, or this computer was unlinked) or refused, a new sign-in as the same person is what mends it: it asks
+    // again, on that session. A new sign-in otherwise leaves a link that's up as it is.
     const mendable = () => standing.on && (standing.state === 'signed_out' || standing.state === 'stopped')
     yield* Effect.forkIn(
       Stream.runForEach(cloud.changes, () =>
-        Effect.flatMap(cloud.who, (now) => (now === signedAs && (now === null || !mendable()) ? Effect.void : run())),
+        Effect.gen(function* () {
+          const now = yield* cloud.who
+          const on = yield* cloud.session
+          if (now !== signedAs || (now !== null && on !== signedOn && mendable())) return yield* run()
+          signedOn = on
+        }),
       ),
       outer,
     )
