@@ -28,6 +28,10 @@ export const LONG: Person = {
   picture: null,
 }
 
+/** A picture to try the large one with: a warm hillside at dusk, as someone might choose. */
+const HILLSIDE = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'><defs><linearGradient id='s' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#f4cfa6'/><stop offset='1' stop-color='#e29a78'/></linearGradient></defs><rect width='120' height='120' fill='url(#s)'/><circle cx='80' cy='44' r='15' fill='#fbe6cb'/><path d='M0 78 Q28 60 58 72 T120 66 V120 H0Z' fill='#7c8f74'/><path d='M0 94 Q38 78 78 92 T120 86 V120 H0Z' fill='#3f5a4f'/><path d='M0 108 Q46 98 120 106 V120 H0Z' fill='#2b3f38'/></svg>`
+export const SAMPLE_PICTURE = `data:image/svg+xml,${encodeURIComponent(HILLSIDE)}`
+
 export type WayKind = 'passkey' | 'email' | 'github' | 'google' | 'apple'
 /** The accounts one may link, to sign in with. */
 export type LinkKind = 'github' | 'google' | 'apple'
@@ -181,7 +185,7 @@ export function useAccount(moment: Moment, person: Person, onMoment: (moment: Mo
   const [shown, setShown] = useState({ moment, person })
   if (shown.moment !== moment || shown.person !== person) {
     setShown({ moment, person })
-    if (momentOf(state) !== moment || state.person.name !== person.name) {
+    if (momentOf(state) !== moment || state.person.name !== person.name || state.person.picture !== person.picture) {
       setState(stateAt(moment, person))
       setLeft(CODE_SECONDS)
       setCode(CODE)

@@ -11,7 +11,7 @@ At `http://localhost:6173` (Run › Account lab). The bar along the bottom, or i
 - **A / B / C** the direction
 - **1–6** the moment: signed in, deleting (the dialog), deletion scheduled (the banner), signed out, signing in (the code), the code ran out
 - **Y** while the code waits: the browser confirms it, and you're signed in
-- **L** the longest name, **T** light or dark
+- **P** with a picture, **L** the longest name, **T** light or dark
 
 Everything clicks through: sign out and in again, edit the name and handle (Enter or leaving the field keeps it, Escape puts it back; `admin` is taken), add a picture from a file, add a passkey, link Google or Apple, unlink GitHub, delete with a passkey and cancel it from the banner. `?still=1` turns motion off, for pictures.
 
@@ -28,7 +28,7 @@ Everything clicks through: sign out and in again, edit the name and handle (Ente
 - **B · Your card on top.** Who you are, as a card above everything on the side, as System Settings has it on a Mac or phone; it opens one page with the whole account: profile, ways in, this Mac, Delete. Signed out, the card is the way in, and says Waiting for your browser while you're elsewhere. *Gives* your identity in sight on every section, and everything on one page. *Costs* the quick cards and Althar's own sections pushed down, and a page that grows long once emails, sessions and computers arrive; organizations would need a second shape.
 - **C · Beside About.** One quiet section, Your account, in the last group beside About Althar. Its page reads who you are as a fact (picture, name, handle) with Edit profile… opening a dialog that saves at once, then the ways in, this Mac, Delete. *Gives* the calmest Settings, honest about an account that does little yet, and a handle that changes only on a deliberate Save. *Costs* finding it (it sits at the bottom of a long list, often below the fold), and it departs from the agreed group-at-the-top; organizations won't fit there.
 
-**Lean: A**, with C's restraint: it is the agreed shape and the one that grows. B's card is the strongest idea of the other two if signing in should feel present everywhere.
+**Picked: B** (6 December). The lab opens on it. Refined since: its page heads with who you are, the picture large (80px) beside the name, set like a title, and the handle. Press the picture or drop one on it to change it; the round button on its edge changes or removes one already there. Signed out, the page keeps that shape: the circle holds Althar's mark, and the way in, then the code, sits beside it, so nothing jumps as you sign in or out. A and C stay in the bar, as they were, to compare.
 
 ## Pictures
 

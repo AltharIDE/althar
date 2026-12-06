@@ -8,7 +8,6 @@ import {
   EmptyState,
   NotificationSettings,
   type NotifyChoices,
-  SettingGroup,
   SettingList,
   SettingsLayout,
   SettingsNav,
@@ -23,8 +22,8 @@ import { CLAUDE_PLENTY, CODEX_PLENTY } from '../../../../packages/ui/src/fixture
 import type { AccountModel } from './account'
 import { Avatar } from './Avatar'
 import { DeleteAccount, DeleteDialog, DeletionBanner } from './DeleteAccount'
-import { ProfileHead, ProfileRows } from './ProfileRows'
-import { SignInOffer } from './SignInOffer'
+import { ProfileHead, ProfileHero, ProfileRows } from './ProfileRows'
+import { SignInHero, SignInOffer } from './SignInOffer'
 import { ThisComputer, WaysIn } from './WaysIn'
 import { words } from './words'
 import s from './lab.module.css'
@@ -178,7 +177,7 @@ function SectionBody({ d, model, open }: { d: Direction; model: AccountModel; op
     case 'sign-in':
       return <SignInOffer model={model} />
     case 'account':
-      if (!signedIn(model)) return <SignInOffer model={model} />
+      if (!signedIn(model)) return d === 'b' ? <SignInHero model={model} /> : <SignInOffer model={model} />
       return d === 'c' ? (
         <>
           <ProfileHead model={model} />
@@ -188,9 +187,7 @@ function SectionBody({ d, model, open }: { d: Direction; model: AccountModel; op
         </>
       ) : (
         <>
-          <SettingGroup title={words.profile}>
-            <ProfileRows model={model} />
-          </SettingGroup>
+          <ProfileHero model={model} />
           <WaysIn model={model} />
           <ThisComputer model={model} />
           <DeleteAccount model={model} />

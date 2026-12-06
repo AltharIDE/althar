@@ -3,10 +3,10 @@ import '@fontsource-variable/jetbrains-mono'
 import '@althar/ui/styles.css'
 import '../../src/renderer/app.css'
 
-import { StrictMode, useEffect, useState } from 'react'
+import { StrictMode, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { LONG, MARA, type Moment, MOMENTS, useAccount } from './account'
+import { LONG, MARA, type Moment, MOMENTS, SAMPLE_PICTURE, useAccount } from './account'
 import { accountHome, type Direction, type Open, SettingsWindow } from './SettingsWindow'
 import s from './lab.module.css'
 
@@ -25,7 +25,7 @@ const DIRECTIONS: readonly { readonly key: Direction; readonly name: string; rea
   {
     key: 'b',
     name: 'Your card on top',
-    line: 'Who you are, a card above everything on the side; it opens one page with the whole account. Signed out, the card is the way in.',
+    line: 'Who you are, a card above everything on the side; it opens one page with the whole account, your picture large at its head. Signed out, the card is the way in.',
   },
   {
     key: 'c',
@@ -40,20 +40,23 @@ interface State {
   readonly open: Open | null
   readonly dark: boolean
   readonly long: boolean
+  /** The person has a picture, to see the large one with one. */
+  readonly picture: boolean
 }
 
 const read = (): State => {
   const params = new URLSearchParams(location.search)
-  const d = DIRECTIONS.find((one) => one.key === params.get('d'))?.key ?? 'a'
+  const d = DIRECTIONS.find((one) => one.key === params.get('d'))?.key ?? 'b'
   const m = MOMENTS.find((one) => one.key === params.get('m'))?.key ?? 'in'
   const open = params.get('s') as Open | null
-  return { d, m, open, dark: params.get('theme') === 'dark', long: params.get('long') === '1' }
+  return { d, m, open, dark: params.get('theme') === 'dark', long: params.get('long') === '1', picture: params.get('picture') === '1' }
 }
 
 const write = (state: State, open: Open) => {
   const params = new URLSearchParams({ d: state.d, m: state.m, s: open })
   if (state.dark) params.set('theme', 'dark')
   if (state.long) params.set('long', '1')
+  if (state.picture) params.set('picture', '1')
   if (new URLSearchParams(location.search).get('still') === '1') params.set('still', '1')
   history.replaceState(null, '', `?${params.toString()}`)
   document.documentElement.dataset.theme = state.dark ? 'dark' : 'light'
@@ -61,9 +64,10 @@ const write = (state: State, open: Open) => {
 
 function Lab() {
   const [state, setState] = useState(read)
-  const { d, m, dark, long } = state
+  const { d, m, dark, long, picture } = state
   const go = (next: Partial<State>) => setState((was) => ({ ...was, ...next }))
-  const model = useAccount(m, long ? LONG : MARA, (moment) => go({ m: moment }))
+  const person = useMemo(() => ({ ...(long ? LONG : MARA), picture: picture ? SAMPLE_PICTURE : null }), [long, picture])
+  const model = useAccount(m, person, (moment) => go({ m: moment }))
   // Jumping to a moment opens the account where the direction keeps it; otherwise the section stays as it was.
   const open = state.open ?? accountHome(d, model)
   const jump = (next: Partial<State>) => go({ ...next, open: null })
@@ -80,6 +84,7 @@ function Lab() {
       if (moment !== undefined) return jump({ m: moment.key })
       if (key === 't') return go({ dark: !dark })
       if (key === 'l') return go({ long: !long })
+      if (key === 'p') return go({ picture: !picture })
       if (key === 'y' && waiting) return model.confirm()
     }
     window.addEventListener('keydown', onKey, true)
@@ -107,6 +112,10 @@ function Lab() {
             </button>
           ))}
           <span className={s.gap} />
+          <button type="button" aria-pressed={picture} onClick={() => go({ picture: !picture })}>
+            <kbd>P</kbd>
+            With a picture
+          </button>
           <button type="button" aria-pressed={long} onClick={() => go({ long: !long })}>
             <kbd>L</kbd>
             Longest name

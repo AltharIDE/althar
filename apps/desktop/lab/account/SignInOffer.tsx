@@ -77,3 +77,32 @@ export function SignInOffer({ model }: { model: AccountModel }) {
     />
   )
 }
+
+/**
+ * B, signed out: the account's page in the same shape as signed in, so nothing jumps as you sign in or out: the large
+ * circle where your picture will be, with Althar's mark, and beside it the way in, then the code in its place.
+ */
+export function SignInHero({ model }: { model: AccountModel }) {
+  const { phase, signedOut } = model.state
+  const code = phase === 'code' || phase === 'ranOut'
+  return (
+    <div className={s.hero}>
+      <span className={s.heroMark} aria-hidden="true">
+        <HalftoneMark size={34} rise={false} />
+      </span>
+      <div className={s.heroOffer}>
+        <h2 className={s.heroTitle}>{code ? words.finish : words.offerTitle}</h2>
+        <p className={s.heroLine}>{code ? words.finishLine : signedOut ? words.offerAfter : words.offerLine}</p>
+        {code ? (
+          <CodePanel model={model} />
+        ) : (
+          <span>
+            <Button icon="external" onClick={model.signIn}>
+              {words.signIn}
+            </Button>
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -4,7 +4,7 @@ import { Button, Dialog, Field, FieldError, LinkButton } from '@althar/ui/primit
 import { SettingList, SettingRow } from '@althar/ui/setup'
 
 import { type AccountModel, handleProblem } from './account'
-import { Avatar, usePicturePick } from './Avatar'
+import { Avatar, PictureEdit, usePicturePick } from './Avatar'
 import s from './parts.module.css'
 import { words } from './words'
 
@@ -18,13 +18,16 @@ function KeptField({
   prefix,
   label,
   wide = false,
+  size = 'default',
 }: {
   value: string
   onKeep: (value: string) => void
   problemOf: (value: string) => string | null
   prefix?: string
   label: { labelledBy: string; describedBy?: string }
+  /** The width of what holds it, under a name of its own rather than at the end of a row. */
   wide?: boolean
+  size?: 'default' | 'large'
 }) {
   const [draft, setDraft] = useState(value)
   const [was, setWas] = useState(value)
@@ -48,7 +51,7 @@ function KeptField({
     }
   }
   return (
-    <span className={s.kept}>
+    <span className={[s.kept, wide && s.keptWide].filter(Boolean).join(' ')}>
       <span className={[s.fieldBox, wide && s.wide].filter(Boolean).join(' ')}>
         {prefix !== undefined && (
           <span className={s.prefix} aria-hidden="true">
@@ -61,6 +64,7 @@ function KeptField({
           onBlur={keep}
           onKeyDown={onKey}
           invalid={problem !== null}
+          size={size}
           spellCheck={false}
           aria-labelledby={label.labelledBy}
           aria-describedby={problem === null ? label.describedBy : errorId}
@@ -119,6 +123,51 @@ export function ProfileRows({ model }: { model: AccountModel }) {
         )}
       </SettingRow>
     </SettingList>
+  )
+}
+
+/* ---- the profile, at the head of B's page ------------------------------------------------ */
+
+/**
+ * Who you are, at the head of the account's page: the picture, large, to change by pressing it or dropping one on it;
+ * beside it, the name, set like a title, and the handle, each kept as it is left.
+ */
+export function ProfileHero({ model }: { model: AccountModel }) {
+  const { person } = model.state
+  const nameId = useId()
+  const handleId = useId()
+  return (
+    <div className={s.hero}>
+      <PictureEdit person={person} onPick={model.setPicture} />
+      <div className={s.heroFields}>
+        <div className={s.heroField}>
+          <span id={nameId} className={s.heroLabel}>
+            {words.name}
+          </span>
+          <KeptField
+            value={person.name}
+            onKeep={model.setName}
+            problemOf={(name) => (name.trim() === '' ? words.nameEmpty : null)}
+            label={{ labelledBy: nameId }}
+            size="large"
+            wide
+          />
+        </div>
+        <div className={s.heroField}>
+          <span id={handleId} className={s.heroLabel}>
+            {words.handle}
+          </span>
+          <KeptField
+            value={person.handle}
+            onKeep={model.setHandle}
+            problemOf={(handle) => handleProblem(handle, person.handle)}
+            prefix="@"
+            label={{ labelledBy: handleId }}
+            wide
+          />
+        </div>
+      </div>
+    </div>
   )
 }
 

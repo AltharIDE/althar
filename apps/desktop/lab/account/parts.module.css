@@ -233,3 +233,133 @@
   align-items: center;
   gap: 6px;
 }
+
+/* B: who you are, at the head of the account's page: the picture large, the name set like a title beside it */
+.hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 420px);
+  justify-content: start;
+  align-items: center;
+  gap: 24px;
+  padding: 4px 0 8px;
+}
+.heroFields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.heroField {
+  display: grid;
+  gap: 5px;
+}
+.heroLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+.keptWide {
+  justify-items: stretch;
+}
+.keptWide > :last-child:not(.fieldBox) {
+  max-width: none;
+}
+.fieldBox > input[class*='large'].prefixed {
+  padding-left: 26px;
+}
+
+/* The picture, large: pressed or with one dropped on it, it changes */
+.pictureEdit {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+.picturePress {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  cursor: pointer;
+}
+.picturePress:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+.pictureVeil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  border-radius: 99px;
+  background: rgb(38 32 24 / 0.5);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.picturePress:hover .pictureVeil,
+.picturePress:focus-visible .pictureVeil,
+.pictureOver .pictureVeil {
+  opacity: 1;
+}
+/* the initials step aside for it; a picture shows through, dimmed */
+.picturePress > span.avatar {
+  transition: color var(--fast) var(--ease);
+}
+.picturePress:hover > span.avatar,
+.picturePress:focus-visible > span.avatar,
+.pictureOver > span.avatar {
+  color: transparent;
+}
+.pictureOver {
+  box-shadow: 0 0 0 2px var(--signal);
+}
+/* changes or removes it, at its lower edge, as a camera's button sits on a picture */
+.pictureEdit .pictureBadge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+
+/* B signed out: the circle where the picture will be, with Althar's mark; the way in beside it */
+.hero:has(.heroOffer) {
+  grid-template-columns: auto minmax(0, 540px);
+}
+.heroMark {
+  display: grid;
+  place-items: center;
+  width: 80px;
+  height: 80px;
+  border-radius: 99px;
+  background: var(--n-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.heroOffer {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+}
+.heroTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.heroLine {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t-3);
+}
