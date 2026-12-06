@@ -151,7 +151,7 @@ test('walks a first run from the tour to the project, which asks for its code ho
     const found = page.getByRole('list', { name: 'Repositories for the project' })
     await expect(page.getByRole('searchbox')).toBeFocused()
     await shoot(electronApp, page, '3-project')
-    await page.keyboard.type('meri')
+    await page.keyboard.type('kest')
     await expect(found.getByRole('checkbox')).toHaveCount(1)
     await page.keyboard.press('Enter')
     await expect(found.getByRole('checkbox', { name: /kestrel/ })).toBeChecked()
