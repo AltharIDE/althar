@@ -201,6 +201,13 @@ export const callAccess = {
   GetAccountSignIn: personal,
   PasteAccountSignInCode: personal,
   CancelAccountSignIn: personal,
+
+  // This computer's Althar account: the person's own, never a member's of a shared home.
+  GetCloudAccount: personal,
+  StartCloudSignIn: personal,
+  GetCloudSignIn: personal,
+  CancelCloudSignIn: personal,
+  SignOutOfCloud: personal,
   DismissSignInEnding: personal,
   GetPlanUsage: personal,
   SetDefaultEffort: personal,

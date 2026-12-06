@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { AccountsApi } from '../api/accounts'
+import { CloudApi } from '../api/cloud'
 import { AttentionApi } from '../api/attention'
 import { AutomationsApi } from '../api/automations'
 import { CanvasesApi } from '../api/canvases'
@@ -179,6 +180,7 @@ export const Api = HomeApi.merge(
   FoldersApi,
   ConnectionsApi,
   AccountsApi,
+  CloudApi,
   WorkersApi,
   WorkerPreviewApi,
   WorkerSnapshotApi,
@@ -249,6 +251,7 @@ export const apiLayer = <E = never, R = never>(build: ApiHandlers | Effect.Effec
         FoldersApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof FoldersApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         ConnectionsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof ConnectionsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         AccountsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof AccountsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
+        CloudApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof CloudApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         WorkersApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof WorkersApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         WorkerPreviewApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof WorkerPreviewApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(
           handlers,

@@ -72,6 +72,7 @@ import { ComputersSection } from './computer/ComputersSection'
 import { ModelsView } from './agents/ModelsView'
 import { QuickCards } from './QuickCards'
 import { ChangedBy } from './setting/ChangedBy'
+import { AccountSection } from './account/AccountSection'
 import { groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
 import { type SettingsHome, useSettingsHome } from './setting/home'
 import { HomeSettings } from './computer/HomeSettings'
@@ -273,6 +274,8 @@ function SectionBody({
 }) {
   const { client } = useServices()
   switch (section) {
+    case 'account':
+      return <AccountSection />
     case 'agents':
       return <AgentsSection start={start} accounts={accounts} {...(asked === undefined ? {} : { asked })} />
     case 'mcp-servers':

@@ -49,6 +49,7 @@ const show = (
     doing?: string | null
     pending?: boolean
     ship?: Partial<ShipModel>
+    whenGreen?: React.ComponentProps<typeof Outputs>['whenGreen']
   } = {},
 ) => {
   const handlers = {
@@ -83,6 +84,7 @@ const show = (
       error={props.error ?? null}
       merging={props.merging ?? null}
       mergeRefused={props.mergeRefused ?? null}
+      {...(props.whenGreen === undefined ? {} : { whenGreen: props.whenGreen })}
       {...handlers}
     />,
     fakeClient().client,
@@ -546,5 +548,23 @@ describe('what a task changed, card by card', () => {
     expect(screen.getByText('PR #5 was closed on GitHub.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Open a new draft pull request' }))
     expect(onOpenChange).toHaveBeenCalled()
+  })
+
+  it('offers Merge when checks pass on a card whose task is not ready, by its pull request alone, as the parts menu does', async () => {
+    const one = pr('api', 12, {
+      checks: {
+        outcome: 'running',
+        passed: 0,
+        failed: 0,
+        running: 1,
+        total: 1,
+        failing: [],
+        list: [{ name: 'test', state: 'running', summary: null }],
+      },
+    })
+    const whenGreen = { waiting: vi.fn(() => false), back: vi.fn((): string | null => null), onPress: vi.fn(), onLeave: vi.fn() }
+    show(task({ changes: [one], phase: 'running' }), { whenGreen })
+    await userEvent.click(screen.getByRole('button', { name: 'Merge when checks pass' }))
+    expect(whenGreen.onPress).toHaveBeenCalledWith(one.url, one.head ?? '')
   })
 })
