@@ -4,12 +4,14 @@ import {
   afterStep,
   calledOffNote,
   DETAILS_MOST,
+  endedNote,
   failedNote,
   heldNote,
   keptNote,
   labelOf,
   mergesLeft,
   plainReason,
+  progressNote,
   resumedNote,
   settledNote,
   stepNote,
@@ -387,5 +389,56 @@ describe('the line of a held errand that closed by itself', () => {
       happened: { said: '#957 merged', links: [pull] },
     })
     assert.strictEqual(note.title, 'Errand closed: #957 merged already, which Althar couldn’t watch for. Ask again to tag v0.9.0.')
+  })
+})
+
+describe('the line of an errand that is done already, or can’t go on', () => {
+  const approve = { tool: 'approve_release_run', target: 'o/r tag v0.11.0 approval', request: { tag: 'v0.11.0' }, waits: [{ kind: 'run' }] }
+  const publish = { tool: 'publish_release', target: 'o/r release v0.11.0', request: { tag: 'v0.11.0' }, waits: [{ kind: 'draft' }] }
+  const run = 'https://github.com/o/r/actions/runs/7'
+
+  it('says what stops it and what the person can do, once, the run linked', () => {
+    const note = endedNote(
+      [],
+      [approve, publish],
+      { said: 'the release run on v0.11.0 failed', links: [{ label: 'release run on v0.11.0', url: run }] },
+      'Rerun its failed jobs, then ask again.',
+    )
+    assert.strictEqual(
+      note.title,
+      'Errand closed: approve the v0.11.0 release run, then publish the v0.11.0 release — the release run on v0.11.0 failed. Rerun its failed jobs, then ask again.',
+    )
+    assert.deepStrictEqual(note.links, [{ label: 'release run on v0.11.0', url: run }])
+  })
+
+  it('keeps what the person can do however many steps it had, cutting the steps first', () => {
+    const many = Array.from({ length: 6 }, (_, at) => ({ ...publish, says: `Publish the ${'very long '.repeat(4)}release number ${at}` }))
+    const note = endedNote(
+      [{ said: 'v0.11.0 is published already', links: [] }],
+      many,
+      { said: 'the release run on v0.12.0 was cancelled', links: [] },
+      'Start it again, then ask again.',
+    )
+    assert.isAtMost(note.title.length, 240)
+    assert.isTrue(note.title.endsWith('Start it again, then ask again.'), note.title)
+    assert.include(note.title, 'was cancelled')
+  })
+
+  it('says steps done by someone else and what comes next, a tag as it is written', () => {
+    assert.strictEqual(
+      progressNote([{ said: 'v0.11.0 is published already', links: [] }], publish).title,
+      'v0.11.0 is published already. Next: publish the v0.11.0 release',
+    )
+    assert.strictEqual(
+      progressNote([{ said: 'the release run on v0.11.0 went through already', links: [] }], publish).title,
+      'The release run on v0.11.0 went through already. Next: publish the v0.11.0 release',
+    )
+  })
+
+  it('says once, after days with nothing new, what it waits for and that it can be called off', () => {
+    assert.strictEqual(
+      stillNote(false, null, [publish], undefined, 'three days').title,
+      'Errand still waits: publish the v0.11.0 release once its draft is ready — nothing new for three days. Call it off if it’s no longer wanted.',
+    )
   })
 })

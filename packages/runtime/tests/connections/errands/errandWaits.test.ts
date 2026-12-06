@@ -31,8 +31,11 @@ describe('a step nothing of Althar’s would watch', () => {
     assert.isNull(unwatchedStep(tag))
     assert.include(unwatchedStep({ ...tag, target: 'v0.9.0' }), '<owner/repo> tag <tag>')
     assert.include(unwatchedStep({ ...tag, request: {} }), 'request {tag, …}')
-    assert.isNull(unwatchedStep({ ...tag, tool: 'approve_release_run', target: 'AltharIDE/althar tag v0.9.0 approval' }))
+    const approve = { ...tag, tool: 'approve_release_run', target: 'AltharIDE/althar tag v0.9.0 approval' }
+    assert.isNull(unwatchedStep({ ...approve, request: { tag: 'v0.9.0', workflow: 'release' } }))
     assert.include(unwatchedStep({ ...tag, tool: 'approve_release_run' }), '<owner/repo> tag <tag> approval')
+    // A tag's runs are told apart by their workflow: an approval with none can't be read as given, or as out of reach.
+    assert.include(unwatchedStep(approve), 'names the workflow whose run waits for the approval')
     assert.isNull(unwatchedStep({ ...tag, tool: 'publish_release', target: 'AltharIDE/althar release v0.9.0' }))
   })
   it('is any other tool’s step waiting on anything but a task’s result; an unknown kind is keep’s to refuse', () => {

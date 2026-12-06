@@ -473,6 +473,13 @@ export interface Happened {
   readonly links: ReadonlyArray<NoteLink>
 }
 
+/** What happened's links that a line names, each once. */
+const linksOf = (said: ReadonlyArray<Happened>, title: string): ReadonlyArray<NoteLink> => {
+  const links: Array<NoteLink> = []
+  for (const link of said.flatMap((one) => one.links)) if (!links.some((own) => own.label === link.label)) links.push(link)
+  return links.filter((link) => title.includes(link.label))
+}
+
 /**
  * A held errand that closed by itself, since what it waited on has happened: done, where every step left was done already;
  * else closed, where the next step's wait came while Althar couldn't watch for it, so that step and those after it are the
@@ -491,9 +498,31 @@ export const settledNote = (
       ? `Errand done: ${what}`
       : `Errand closed: ${what}, which Althar couldn’t watch for. Ask again to ${inOrder(left.steps, false)}.`,
   )
-  const links: Array<NoteLink> = []
-  for (const link of said.flatMap((one) => one.links)) if (!links.some((own) => own.label === link.label)) links.push(link)
-  return { title, links: links.filter((link) => title.includes(link.label)) }
+  return { title, links: linksOf(said, title) }
+}
+
+/**
+ * An errand that can't go on, said once: what it was to do, what happened that stops it ("its run on v0.11.0 failed"), and
+ * what the person can do. Steps done already on the way, by someone else, are said first.
+ */
+export const endedNote = (done: ReadonlyArray<Happened>, steps: ReadonlyArray<SaidStep>, happened: Happened, can: string): StepNote => {
+  const because = [...done.map((one) => one.said), happened.said].join('; ')
+  const line = compose('Errand closed', inOrder(steps, false), because, can)
+  return { ...line, links: [...linksOf([...done, happened], line.title), ...linksIn(line.title, steps)] }
+}
+
+/** An errand that waits on something only the person can do on the host, said once: what, and that it goes on after. */
+export const yoursNote = (steps: ReadonlyArray<SaidStep>, happened: Happened, can: string): StepNote => {
+  const line = compose('Errand waits on you', inOrder(steps, false), happened.said, can)
+  return { ...line, links: [...linksOf([happened], line.title), ...linksIn(line.title, steps)] }
+}
+
+/** Steps someone else did already, while the errand goes on with the next: "v0.11.0 is published already. Next: …". */
+export const progressNote = (done: ReadonlyArray<Happened>, next: SaidStep): StepNote => {
+  // A tag starts as it is written (v0.11.0), never capitalised.
+  const said = done.map((one) => one.said).join('; ')
+  const title = fit(`${/^v\d/.test(said) ? said : capital(said)}. Next: ${lower(stepWords(next))}`)
+  return { title, links: [...linksOf(done, title), ...linksIn(title, [next])] }
 }
 
 /** An errand the person set going again: what it goes on with. */
@@ -502,14 +531,22 @@ export const resumedNote = (steps: ReadonlyArray<SaidStep>): StepNote => {
   return { ...line, links: linksIn(line.title, steps) }
 }
 
-/** Where an errand still waits, for its daily reminder: its steps to go and what the first waits for, or why it is on hold. */
+/**
+ * Where an errand still waits, said once, where nothing has moved for days (`quiet`) or a check it needs is missing: its steps
+ * to go and what the first waits for; quiet, that the person can call it off. Held, why it is on hold.
+ */
 export const stillNote = (
   paused: boolean,
   reason: string | null,
   steps: ReadonlyArray<SaidStep>,
   plain?: { readonly why: string; readonly can?: string },
+  quiet?: string,
 ): StepNote => {
   if (paused) return heldNote(steps, reason, plain, 'Errand still on hold')
+  if (quiet !== undefined) {
+    const line = compose('Errand still waits', inOrder(steps, true), `nothing new for ${quiet}`, 'Call it off if it’s no longer wanted.')
+    return { ...line, links: linksIn(line.title, steps) }
+  }
   const full = steps[0] === undefined ? 'Errand still waits' : `Errand still waits to ${inOrder(steps, true)}`
   const title = fit(full)
   return { title, links: linksIn(title, steps), ...(title === full ? {} : { details: trimmed(full, DETAILS_MOST) }) }
