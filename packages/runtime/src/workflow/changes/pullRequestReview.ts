@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { git, gitOutcome } from '../../kit/git/git'
+import { git, gitOutcome, sameWork } from '../../kit/git/git'
 import { timestamp } from '../../store/records/records'
 
 /*
@@ -348,18 +348,15 @@ export const unreviewedOf = (runId: string) =>
  * reads a copy of the worktree (workspace/worktrees/reviewCopy.ts), uncommitted work and all,
  * made as a commit on the head: that head, where nothing was left
  * uncommitted; else the first commit after it, up to `end`, that the lead
- * made of the same files.
+ * made of the same files. Althar's own folder is no one's work (`sameWork`):
+ * a snapshot taken before it was set aside, holding the lead's screenshots
+ * there, is matched by the commit of the work it read.
  */
 export const reviewedCommit = (cwd: string, snapshot: string, end: string) =>
   Effect.gen(function* () {
-    const tree = yield* git(cwd, 'rev-parse', `${snapshot}^{tree}`)
     const head = yield* git(cwd, 'rev-parse', `${snapshot}^`)
-    if ((yield* git(cwd, 'rev-parse', `${head}^{tree}`)) === tree) return head
-    const after = yield* git(cwd, 'log', '--reverse', '--format=%H %T', `${head}..${end}`)
-    return (
-      after
-        .split('\n')
-        .map((line) => line.split(' '))
-        .find(([, other]) => other === tree)?.[0] ?? null
-    )
+    const after = yield* git(cwd, 'rev-list', '--reverse', `${head}..${end}`)
+    for (const commit of [head, ...after.split('\n').filter((line) => line !== '')])
+      if (yield* sameWork(cwd, snapshot, commit)) return commit
+    return null
   }).pipe(Effect.orElseSucceed(() => null))
