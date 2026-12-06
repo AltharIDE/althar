@@ -2,11 +2,11 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
-import { SHOT_AFTER, SHOT_BEFORE, SHOT_NOT_KEPT } from '../../fixtures/shots'
+import { SHOT_AFTER, SHOT_BEFORE, SHOT_NOT_KEPT } from '../../fixtures/thread/shots'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Gallery, type GalleryShot } from './Gallery'
-import recording from '../../fixtures/recording.gif?url'
+import recording from '../../fixtures/thread/recording.gif?url'
 
 const shot = (id: string, caption: string, from = SHOT_AFTER, size?: { width: number; height: number }): GalleryShot => ({
   ...from,

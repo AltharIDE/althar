@@ -2,12 +2,12 @@ import type { ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { RuntimeConfig } from '../Config'
-import { agentTools, setSkillRoles, setToolInProject, setToolRoles, syncIo } from '../agentTools'
-import { addServer, removeServer, serverDetail } from '../mcpAdd'
-import { checkHealth } from '../mcpHealth'
-import * as mcpSync from '../mcpSync'
-import * as skillSync from '../skillSync'
+import { RuntimeConfig } from '../store/instance/config'
+import { agentTools, setSkillRoles, setToolInProject, setToolRoles, syncIo } from '../agents/tools/agentTools'
+import { addServer, removeServer, serverDetail } from '../coordinator/tools/mcpAdd'
+import { checkHealth } from '../agents/tools/mcpHealth'
+import * as mcpSync from '../agents/tools/mcpSync'
+import * as skillSync from '../agents/tools/skillSync'
 import type { ApiKit } from './kit'
 
 /** Runs one of sync's steps against the person's agents' settings, where this runtime reads them; refused where it doesn't. */

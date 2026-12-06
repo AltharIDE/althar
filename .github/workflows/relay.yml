@@ -12,11 +12,10 @@ on:
   pull_request:
     paths:
       - 'apps/relay/**'
-      - 'packages/contracts/src/relay*.ts'
-      - 'packages/transport-node/src/relay*.ts'
-      - 'packages/transport-node/src/ed25519.ts'
-      - 'packages/runtime/src/relayedDoor.ts'
-      - 'packages/runtime/src/networkApi.ts'
+      - 'packages/contracts/src/homes/relay*.ts'
+      - 'packages/transport-node/src/relay/**'
+      - 'packages/runtime/src/api/clients/relayedDoor.ts'
+      - 'packages/runtime/src/api/clients/networkApi.ts'
       - 'packages/runtime/tests/relay/**'
       - 'packages/runtime/vite.relay.config.ts'
       - '.github/workflows/relay.yml'

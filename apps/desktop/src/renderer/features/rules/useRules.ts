@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useRef, useState } from 'react'
 
-import { ApiError, type AgentStatus, type NameKind, patternProblem, type ProjectRulesView, type SandboxReachView } from '@althar/contracts'
+import { type AgentStatus, type NameKind, patternProblem, type ProjectRulesView, type SandboxReachView, refusedAs } from '@althar/contracts'
 
 import { canCall, messageOf, type ProjectRulesChange } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * The project rules screen's view model (ADR-013): the rules as they are,
@@ -141,7 +141,7 @@ export const useRules = (projectId: string): RulesModel => {
           (failure: unknown) => {
             saving.pending.shift()
             setError(messageOf(failure))
-            if (failure instanceof ApiError && failure.reason === 'RulesChanged') {
+            if (refusedAs(failure, 'RulesChanged')) {
               // Moved on meanwhile: what comes after was worked out from the same rules, so it goes too, and the rules are read as they are.
               saving.confirmed = undefined
               void cache.invalidateQueries({ queryKey: key, exact: true })

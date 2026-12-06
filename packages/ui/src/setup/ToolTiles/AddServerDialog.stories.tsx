@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { TOOL_AGENTS } from '../../fixtures/tools'
+import { TOOL_AGENTS } from '../../fixtures/setup/tools'
 import { AddServerDialog } from './AddServerDialog'
 import { SERVER_STARTERS } from './starters'
 

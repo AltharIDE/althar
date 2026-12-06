@@ -9,15 +9,16 @@ import { Effect, Option, Schema } from 'effect'
 import { app, BrowserWindow, dialog, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { sshEnvironment, sshProgram } from '@althar/transport-node'
 
-import type { HomeState, WindowHome } from '../../homes'
-import { answer, handPort, hear, tell } from '../ipc'
+import type { HomeState, WindowHome } from '../../homes/homes'
+import { answer, handPort, hear, tell } from '../ipc/ipc'
 import { homeController, type HomeUsageEvent } from './controller'
+import { editorsOverSsh, isHomePlace, linksOverSsh } from './editors'
 import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
 import { ADD, addTo, askDialog, ownSkillsIn, PRESSED_AGAIN, shownOf } from './servers'
 import { homePictures } from './pictures'
 import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
-import { homePartition, homeWindowAllows } from './policy'
+import { homePartition, homeWindowAllows } from '../ipc/policy'
 import { findRelease, findWorkerRelease, HOST_RELEASE_KEYS, newestHostVersion, workerRelease } from './release'
 import { canSetUp, homeSetups, nativeSetupSystem, runProgram } from './setup'
 import { homeStore, homeTarget, savedHome } from './store'
@@ -515,6 +516,28 @@ export const startHomeConnections = ({
     const skills = ownSkillsIn(await thisComputer.skills())
     if (skills === null) log('This computer’s skills came in a shape they never have: none are offered.')
     return skills ?? []
+  })
+  /*
+   * This computer's editors, opening a folder on the window's home over the SSH the window reaches it by (editors.ts):
+   * none where it reaches the home another way. A place the window names is one the home said (`PlaceInTask`), checked
+   * again here as a path on the home, and each link is the editor's own.
+   */
+  const sshOf = (event: IpcMainInvokeEvent) => homeOf(event)?.ssh ?? null
+  answer('althar:homes-editors', (event) => (sshOf(event) === null ? [] : editorsOverSsh()))
+  answer('althar:homes-open-in-editor', async (event, editor: unknown, folder: unknown, file: unknown, line: unknown) => {
+    const ssh = sshOf(event)
+    if (ssh === null || typeof editor !== 'string' || !isHomePlace(folder, file)) return false
+    if (!editorsOverSsh().some((one) => one.id === editor)) return false
+    const at = typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : null
+    const links = linksOverSsh(editor, ssh, folder, file as string | null, at)
+    for (const link of links) {
+      const went = await shell.openExternal(link).then(
+        () => true,
+        () => false,
+      )
+      if (!went) return false
+    }
+    return links.length > 0
   })
   answer('althar:homes-add-this-computer-servers', async (event, names: unknown, agents: unknown) => {
     const home = homeOf(event)

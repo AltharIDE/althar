@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Markdown } from '../Markdown/Markdown'
 import s from './FindingNote.module.css'

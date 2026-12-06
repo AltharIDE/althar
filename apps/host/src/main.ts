@@ -2,10 +2,10 @@ import { join, resolve } from 'node:path'
 
 import { Cause, Effect, Exit, Logger } from 'effect'
 
-import { clearServiceEnvironment, failureMessage, packaged, runCommand } from './commands'
-import { loginEnvironment } from './loginEnvironment'
-import { parseOptions } from './options'
-import { workerMain } from './workerSetup'
+import { clearServiceEnvironment, failureMessage, packaged, runCommand } from './commands/commands'
+import { loginEnvironment } from './home/loginEnvironment'
+import { parseOptions } from './config/options'
+import { workerMain } from './setup/workerSetup'
 
 /** OpenRouter's public list of models, with each one's scores and prices, as the desktop reads it (ADR-015). */
 const MODEL_LIST = 'https://openrouter.ai/api/v1/models'

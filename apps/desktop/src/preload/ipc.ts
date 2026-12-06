@@ -1,9 +1,9 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
 
-import type { AnswerOf, Asks, CarriedBy, Says, Tells } from '../channels'
+import type { AnswerOf, Asks, CarriedBy, Says, Tells } from '../channels/channels'
 
 /*
- * The preload's end of the channels to the main process (../channels.ts):
+ * The preload's end of the channels to the main process (../channels/channels.ts):
  * the only place it asks, says or hears on one, each by its name there and
  * with what it carries.
  */

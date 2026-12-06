@@ -53,7 +53,7 @@ describe('the light over words at work', () => {
       <TaskLaunch
         task="812"
         title=""
-        project="Meridian"
+        project="Kestrel"
         picker={() => null}
         onStart={() => undefined}
         steps={[{ id: 'implement', label: 'Implement', agents: [] }]}

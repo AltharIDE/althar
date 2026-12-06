@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { FeedPosition } from '../identities'
+import { FeedPosition } from '../homes/identities'
 import { call, ClientAuthority, command, limit } from './rpc'
 import { AccountUse, Cursor, Launch, PlanStep, Product, Runnable, SessionSummary, ThreadItems, TurnTime } from './shared'
 

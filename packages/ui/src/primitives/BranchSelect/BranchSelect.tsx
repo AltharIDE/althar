@@ -1,8 +1,8 @@
 import { type KeyboardEvent, type MouseEvent, useId, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
 import { Field } from '../Field/Field'
 import { Popover } from '../Popover/Popover'
 import s from './BranchSelect.module.css'

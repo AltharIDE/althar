@@ -1,4 +1,4 @@
-import type { Theme } from '../../lib/theme'
+import type { Theme } from '../../lib/dom/theme'
 import type { DiagramColours, Drawn } from './drawDiagram'
 
 /*

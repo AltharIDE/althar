@@ -25,7 +25,7 @@ test('stops, resumes, abandons and reopens a task from its menu', async () => {
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(page, 'Keep the session alive', '[lead:wait]')
     await expect(shown(page, 'Running', { exact: true }).first()).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()

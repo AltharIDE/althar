@@ -75,6 +75,12 @@ impl WorkspaceTransfer {
                 "A worker workspace already exists; keep it for recovery",
             ));
         }
+        // Said before a byte of it is written, where the disk hasn't the room: never the system's own words from halfway.
+        room_for(
+            parent,
+            u64::from(source.size).saturating_add(KEPT_FREE),
+            "this task’s files from its home need",
+        )?;
         let staging = parent.join(format!(".{run_id}.import"));
         private_directory(&staging)?;
         let archive = match OpenOptions::new()
@@ -164,18 +170,7 @@ impl WorkspaceTransfer {
             .stored_bytes()
             .saturating_mul(2)
             .saturating_add(KEPT_FREE);
-        let free = rustix::fs::statvfs(&self.project)
-            .map_or(u64::MAX, |disk| disk.f_bavail.saturating_mul(disk.f_frsize));
-        if needed > free {
-            return Err(io::Error::new(
-                io::ErrorKind::StorageFull,
-                format!(
-                    "The worker has {} free; this task’s checkout needs about {} there. Free space on the worker, or run this task on the home.",
-                    size_words(free),
-                    size_words(needed)
-                ),
-            ));
-        }
+        room_for(&self.project, needed, "this task’s checkout needs")?;
         history.fetch_into(checkout, taken).await?;
         let parent = run_git(checkout, &["rev-parse", "--verify", "FETCH_HEAD^"]).await?;
         if parent.trim() != source.head {
@@ -245,6 +240,29 @@ impl Drop for WorkspaceTransfer {
 const COMMITS_REF: &str = "refs/althar/worker-head";
 /// What stays free on the worker's disk once a checkout is made: its agent and builds need room too.
 const KEPT_FREE: u64 = 256 * 1024 * 1024;
+
+/// Refuses what needs more of the disk `folder` is on than is free, as `StorageFull` in words the home shows as they
+/// are (agent.rs): what is free, what `what` needs, and what to do. Where the disk can't be read, it goes on, and the
+/// system says what it says.
+fn room_for(folder: &Path, needed: u64, what: &str) -> io::Result<()> {
+    let free = rustix::fs::statvfs(folder)
+        .map_or(u64::MAX, |disk| disk.f_bavail.saturating_mul(disk.f_frsize));
+    enough_room(free, needed, what)
+}
+
+fn enough_room(free: u64, needed: u64, what: &str) -> io::Result<()> {
+    if needed <= free {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::StorageFull,
+        format!(
+            "The worker has {} free; {what} about {} there. Free space on the worker, or run this task on the home.",
+            size_words(free),
+            size_words(needed)
+        ),
+    ))
+}
 
 /// A checkpoint, its parts in files of its scratch folder: they go with it once it is sent.
 pub(crate) struct WorkspacePatch {
@@ -515,6 +533,19 @@ async fn workspace_diff(
 mod tests {
     use super::*;
     use crate::{agent_workspace_set::WorkspaceSet, wire::AgentWorkspaceRepository};
+
+    #[test]
+    fn says_plainly_when_the_disk_has_no_room_and_goes_on_where_it_has() {
+        const MIB: u64 = 1024 * 1024;
+        assert!(enough_room(512 * MIB, 512 * MIB, "this task’s checkout needs").is_ok());
+        let refused = enough_room(127 * MIB, 300 * MIB, "this task’s files from its home need")
+            .expect_err("Too little room");
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(
+            refused.to_string(),
+            "The worker has 127 MB free; this task’s files from its home need about 300 MB there. Free space on the worker, or run this task on the home."
+        );
+    }
 
     #[tokio::test]
     async fn stages_an_authenticated_bundle_and_exports_worker_commits_and_dirty_files()

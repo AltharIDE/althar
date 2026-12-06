@@ -1,7 +1,7 @@
-import { workerMain } from './workerSetup'
+import { workerMain } from './setup/workerSetup'
 
 /*
- * A worker's own release (`dist/althar-worker.js`): only its setup's commands (workerSetup.ts), without the home. The
+ * A worker's own release (`dist/althar-worker.js`): only its setup's commands (setup/workerSetup.ts), without the home. The
  * home's release takes the same commands as `althar-host worker …`, for workers installed from it before workers had
  * a release of their own.
  */

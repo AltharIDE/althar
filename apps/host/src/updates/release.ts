@@ -2,7 +2,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 
 import { Schema } from 'effect'
 
-import { HostError } from '../errors'
+import { HostError } from '../config/errors'
 
 export const MAX_MANIFEST_BYTES = 65_536
 export const MAX_ARCHIVE_BYTES = 1_073_741_824

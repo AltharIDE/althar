@@ -2,11 +2,11 @@ import { API_CALLS, API_VERSION, socketCallsOf, type ApiHandlers } from '@althar
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { DevicePairings } from '../DevicePairings'
-import { RuntimeConfig } from '../Config'
-import { Instance } from '../Instance'
-import { ClientIdentities } from '../ClientIdentities'
-import { isAdmin } from '../ClientContext'
+import { DevicePairings } from './clients/devicePairings'
+import { RuntimeConfig } from '../store/instance/config'
+import { Instance } from '../store/instance/instance'
+import { ClientIdentities } from './clients/identities'
+import { isAdmin } from '../store/instance/clientContext'
 import type { ApiKit } from './kit'
 
 /**

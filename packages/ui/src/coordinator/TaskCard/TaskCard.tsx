@@ -4,7 +4,7 @@ import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { stoppedByYou, taskStatusText } from '../../foundations/vocabularyText'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { NextStep, NextSteps } from '../../primitives/NextStep/NextStep'
@@ -12,7 +12,7 @@ import { StepTrack, trackOf } from '../../primitives/StepTrack/StepTrack'
 import { TaskGlyph } from '../../primitives/TaskGlyph/TaskGlyph'
 import { IssueRef, type IssueRefProps } from '../Issue/Issue'
 import s from './TaskCard.module.css'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 
 /*
  * A task, once it runs: where it is, who leads it, and a way in. There is one

@@ -1,9 +1,19 @@
 [workspace]
 resolver = "3"
-members = ["apps/worker", "apps/relay"]
+members = ["apps/worker", "apps/relay", "packages/access/core"]
 exclude = ["apps/relay/fuzz"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
+
+# The access rules as WebAssembly for the homes' TypeScript (packages/access/scripts/build.ts): small, and no unwinding
+# to carry, since nothing there catches a panic.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

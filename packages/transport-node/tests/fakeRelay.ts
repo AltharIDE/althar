@@ -12,7 +12,7 @@ import { createServer as createTls, type TLSSocket } from 'node:tls'
 import { readRelayName, relayHomeName, relayLinkName, relayPassSigningInput, SignedRelayPass } from '@althar/contracts'
 import { Schema } from 'effect'
 
-import { issueCertificate, newKey } from '../src/selfSigned'
+import { issueCertificate, newKey } from '../src/https/selfSigned'
 
 /*
  * A relay node in one process, for tests (apps/relay/PROTOCOL.md). It

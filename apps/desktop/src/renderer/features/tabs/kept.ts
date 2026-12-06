@@ -1,7 +1,7 @@
 import { useLayoutEffect } from 'react'
 
 import type { Client } from '../../data/client'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import type { ProjectSearch } from '../project/search'
 
 /*

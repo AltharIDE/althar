@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { AutomationDefinition, AutomationSnapshot, AutomationsSnapshot } from '../automations'
+import { AutomationDefinition, AutomationSnapshot, AutomationsSnapshot } from '../automations/automations'
 import { call, ClientAuthority, command } from './rpc'
 
 /**
@@ -20,12 +20,27 @@ export const AutomationsApi = RpcGroup.make(
   ),
   /** The person changes an automation: it holds from its next run, and stays on where it is. */
   command('ChangeAutomation', { automationId: Schema.String, definition: AutomationDefinition }, Schema.Void),
-  /** Turns an automation on, or back on: no time before now counts. `itemId`, where the person did it from the coordinator's card asking it. */
-  command('TurnOnAutomation', { automationId: Schema.String, itemId: Schema.optional(Schema.String) }, Schema.Void),
+  /**
+   * Turns an automation on, or back on: no time before now counts. `itemId`, where the person did it from the coordinator's
+   * card asking it. `revision`, the definition the person's window showed (its card's or its page's): refused
+   * (`DraftChanged`) where the coordinator changed it since. Left out, as a window from before it does, it turns on what it is now.
+   */
+  command(
+    'TurnOnAutomation',
+    { automationId: Schema.String, itemId: Schema.optional(Schema.String), revision: Schema.optional(Schema.Int) },
+    Schema.Void,
+  ),
   /** Pauses an automation: nothing of it starts until it is turned on again. A run under way finishes. */
   command('PauseAutomation', { automationId: Schema.String }, Schema.Void, { socket: true }),
-  /** Runs an automation once now, with every limit a run has, whether it is on or not yet. */
-  command('RunAutomationNow', { automationId: Schema.String, itemId: Schema.optional(Schema.String) }, Schema.Void),
+  /**
+   * Runs an automation once now, with every limit a run has, whether it is on or not yet. `revision` as Turn on's: refused
+   * (`DraftChanged`) where it changed since the person's window showed it.
+   */
+  command(
+    'RunAutomationNow',
+    { automationId: Schema.String, itemId: Schema.optional(Schema.String), revision: Schema.optional(Schema.Int) },
+    Schema.Void,
+  ),
   /** Deletes an automation: nothing of it starts again. The tasks its runs made stay. */
   command('DeleteAutomation', { automationId: Schema.String }, Schema.Void),
   /** Puts back what the coordinator changed an automation from, as the card in its thread shows it. */

@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Checked, type CheckedText } from '../../thread/Checked/Checked'

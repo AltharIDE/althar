@@ -66,9 +66,11 @@ import {
   WORLD_EVAL,
 } from './drive'
 import type { Found } from './driving'
+import type { RunKnown, WorkerTunnels } from './workerTunnels'
 import { allowed, askedOf, blockedFile, downloadOffered, navigation, popUp, type Verdict } from './guards'
 import type { PageKey, PageLine, PageMove, PagePin, PageState, Pointed } from './page'
 import { cropOf, type Picked, pickedOf, scaled } from './picked'
+import { PREVIEW_HEADER } from './workerPreviewLoopback'
 
 /*
  * The pages beside the conversations (ADR-100), as the main process holds
@@ -131,6 +133,8 @@ export interface PagesOptions {
   readonly quitting: () => boolean
   /** How long things take for an agent driving a page: a test sets its own. */
   readonly pace?: Pace
+  /** The tunnels to runs on workers a page opens through (workerTunnels.ts); without them, a run on a worker doesn't open here. */
+  readonly tunnels?: Pick<WorkerTunnels, 'is' | 'reach' | 'heading' | 'settled' | 'secretFor' | 'runOf' | 'release'>
 }
 
 interface Page {
@@ -211,6 +215,19 @@ const sessionFor = (
   if (guarded.has(partition)) return made
   guarded.add(partition)
   made.setUserAgent(options.agent)
+  // A page reaches a run on a worker through its tunnel, whose secret goes only with what the page itself asks of it (workerTunnels.ts).
+  const tunnels = options.tunnels
+  if (tunnels !== undefined)
+    made.webRequest.onBeforeSendHeaders((details, answer) => {
+      const secret = tunnels.secretFor({
+        url: details.url,
+        owner: owner.id,
+        resourceType: details.resourceType,
+        frameUrl: details.frame?.url ?? null,
+        referrer: details.referrer,
+      })
+      answer({ requestHeaders: secret === null ? details.requestHeaders : { ...details.requestHeaders, [PREVIEW_HEADER]: secret } })
+    })
   // What fails to load is the lead's to read (page_logs): a request that ended in an error, or in a status of 400 or more. A load someone cancelled isn't a failure.
   made.webRequest.onErrorOccurred((details) => {
     if (details.error === 'net::ERR_ABORTED') return
@@ -306,9 +323,12 @@ export const startPages = (options: PagesOptions) => {
 
   const stateOf = (page: Page): PageState => {
     const history = page.contents.navigationHistory
+    const address = page.contents.getURL()
+    const run = options.tunnels?.runOf(address) ?? null
     return {
       owner: page.owner.id,
-      address: page.contents.getURL(),
+      address,
+      ...(run === null ? {} : { run }),
       title: page.contents.getTitle(),
       loading: page.contents.isLoading(),
       back: history.canGoBack(),
@@ -555,6 +575,8 @@ export const startPages = (options: PagesOptions) => {
     })
     contents.on('did-start-navigation', (event) => {
       if (!event.isMainFrame || event.isSameDocument) return
+      // One a document in the page started never goes as where Althar sent it (workerTunnels.ts).
+      if (event.initiator != null) options.tunnels?.settled(page.owner.id)
       page.starting = event.url
       // A new page clears what was said of the last, and ends pointing at it.
       page.line = null
@@ -562,6 +584,7 @@ export const startPages = (options: PagesOptions) => {
       if (page.pointing !== null) void call(page, 'stop()').catch(() => undefined)
     })
     contents.on('did-navigate', (_event, url) => {
+      options.tunnels?.settled(page.owner.id)
       page.committed = url
       page.starting = null
       // A new document: the refs of a snapshot of the last name nothing in it.
@@ -578,6 +601,8 @@ export const startPages = (options: PagesOptions) => {
     contents.on('did-stop-loading', () => tell(page))
     contents.on('page-title-updated', () => tell(page))
     contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
+      // An earlier load aborted as Althar sent the page on fails after it was sent: it doesn't end where it was sent.
+      if (isMainFrame && code !== -3) options.tunnels?.settled(page.owner.id)
       // An aborted load (another started, or stopped) isn't a failure.
       if (!isMainFrame || code === -3) return
       said(page, { kind: 'failed', host: hostOf(url) })
@@ -703,7 +728,10 @@ export const startPages = (options: PagesOptions) => {
       // The refs the agent holds are of the page as it was before it slept.
       made.refsDocument = -1
       made.viewport = woke.viewport
-      if (woke.address !== '') void made.contents.loadURL(woke.address).catch(() => undefined)
+      if (woke.address !== '') {
+        options.tunnels?.heading(owner.id, woke.address)
+        void made.contents.loadURL(woke.address).catch(() => undefined)
+      }
     }
     return made
   }
@@ -1128,10 +1156,12 @@ export const startPages = (options: PagesOptions) => {
   }
 
   const opening = async (owner: Owner, call: Extract<PageCall, { op: 'open' }>, signal: AbortSignal | null): Promise<PageDone> => {
-    const url = call.url
     const present = live(owner.id)
     const held = present === null ? null : heldUp(present, call)
     if (held !== null) return { error: held }
+    // A run on a worker opens through its tunnel, at the tunnel's own address.
+    const url = options.tunnels?.is(call.url) === true ? await options.tunnels.reach(owner.id, call.url).catch(() => null) : call.url
+    if (url === null) return { error: words.noTunnel }
     const typed = typedAddress(url)
     if (typed === null) return { error: words.notAnAddress }
     const verdict = navigation(typed)
@@ -1150,6 +1180,7 @@ export const startPages = (options: PagesOptions) => {
         page.leftUnsaved = false
         const mark = page.logs.mark()
         page.line = null
+        options.tunnels?.heading(owner.id, typed)
         await within(
           page.contents.loadURL(typed).catch(() => undefined),
           pace.load,
@@ -1186,6 +1217,17 @@ export const startPages = (options: PagesOptions) => {
   /** Back, forward, again or stop, as the bar does it. */
   const going = (page: Page, goTo: PageMove) => {
     const history = page.contents.navigationHistory
+    // A move of the bar's sends the page where it goes: to a tunnel it opened, too.
+    const at = history.getActiveIndex?.() ?? -1
+    const to =
+      goTo === 'reload'
+        ? page.contents.getURL()
+        : goTo === 'back'
+          ? history.getEntryAtIndex?.(at - 1)?.url
+          : goTo === 'forward'
+            ? history.getEntryAtIndex?.(at + 1)?.url
+            : undefined
+    if (to !== undefined) options.tunnels?.heading(page.owner.id, to)
     if (goTo === 'back' && history.canGoBack()) history.goBack()
     if (goTo === 'forward' && history.canGoForward()) history.goForward()
     if (goTo === 'reload') page.contents.reload()
@@ -1707,10 +1749,20 @@ export const startPages = (options: PagesOptions) => {
 
   return {
     /** Opens an address beside an owner's conversation: typed, a link, or a run's. Says why not where it isn't a web page. */
-    open: (ownerId: string, address: string): PageState | null => {
+    open: (ownerId: string, address: string, run?: RunKnown): PageState | null => {
       const owner = ownerOf(ownerId)
       if (owner === null) return null
       const page = pageOf(owner)
+      // A run on a worker opens through its tunnel, made first where there is none yet: the page shows it loading meanwhile.
+      const tunnels = options.tunnels
+      if (tunnels?.is(address) === true) {
+        page.line = null
+        void tunnels.reach(owner.id, address, run).then(
+          (reached) => void page.contents.loadURL(reached).catch(() => undefined),
+          () => said(page, { kind: 'failed', host: '' }),
+        )
+        return stateOf(page)
+      }
       const typed = typedAddress(address)
       if (typed === null) {
         said(page, { kind: 'refused', refusal: 'address' })
@@ -1721,6 +1773,8 @@ export const startPages = (options: PagesOptions) => {
       else if (verdict.kind === 'sign-in') goOutside(page, verdict, typed)
       else {
         page.line = null
+        // Typed, a tunnel's own address goes there as Althar sent it.
+        options.tunnels?.heading(owner.id, typed)
         void page.contents.loadURL(typed).catch(() => undefined)
       }
       return stateOf(page)
@@ -1818,6 +1872,7 @@ export const startPages = (options: PagesOptions) => {
       if (page === null || page.panel === null) return null
       if (page.contents.getURL() !== address) {
         if (navigation(address).kind !== 'go') return null
+        options.tunnels?.heading(ownerId, address)
         const loaded = await page.contents.loadURL(address).then(
           () => true,
           () => false,
@@ -1870,6 +1925,7 @@ export const startPages = (options: PagesOptions) => {
       asleep.delete(ownerId)
       const page = live(ownerId)
       if (page !== null) close(page)
+      options.tunnels?.release(ownerId)
       if (clearsAt(options.keep(), 'closed')) await clearSession(owner)
     },
     /** One owner's cookies and storage, at the person's word. */
@@ -1900,6 +1956,7 @@ export const startPages = (options: PagesOptions) => {
           const page = pages.get(owner.id)
           const slept = asleep.delete(owner.id)
           if (page === undefined && !slept) continue
+          options.tunnels?.release(owner.id)
           try {
             if (page !== undefined) close(page)
           } catch {

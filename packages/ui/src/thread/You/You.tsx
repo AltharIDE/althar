@@ -2,9 +2,9 @@ import { type ReactNode, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { AttachmentKind, Delivery, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { Rhythm } from '../../lib/rhythm'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { Rhythm } from '../../lib/dom/rhythm'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
@@ -24,6 +24,9 @@ export interface YouText {
   /** No agent is on its way to read it. */
   notSent: string
   sendAgain: string
+  /** Its turn failed, and it waits for you: nothing else sends it. */
+  held: string
+  tryAgain: string
   view: (name: string) => string
   open: (name: string) => string
   showPaste: (name: string) => string
@@ -37,6 +40,8 @@ export const youText: YouText = {
   interrupting: 'Sent now',
   notSent: 'Not sent',
   sendAgain: 'Send again',
+  held: 'Waiting for you',
+  tryAgain: 'Try again',
   view: (name) => `View ${name}`,
   open: (name) => `Open ${name}`,
   showPaste: (name) => `Show pasted text, ${name}`,
@@ -60,7 +65,7 @@ export type YouProps = RootProps<
     comments?: ReactNode
     /** Restores this turn's files and conversation. Offered only for a delivered, checkpointed message. */
     onUndo?: () => void
-    /** Starts its agent again to read it. Offered only for one not sent. */
+    /** Starts its agent again to read it, or tries its turn again. Offered only for one not sent, or one waiting for you. */
     onSendAgain?: () => void
     text?: Partial<YouText>
   }
@@ -76,6 +81,16 @@ function Status({ delivery, at, t, onSendAgain }: { delivery: Delivery; at?: str
             {t.notSent}
           </span>
           {onSendAgain !== undefined && <LinkButton onClick={onSendAgain}>{t.sendAgain}</LinkButton>}
+        </>
+      )
+    case Delivery.Held:
+      return (
+        <>
+          <span className={s.notSent}>
+            <Icon name="problem" size={11} />
+            {t.held}
+          </span>
+          {onSendAgain !== undefined && <LinkButton onClick={onSendAgain}>{t.tryAgain}</LinkButton>}
         </>
       )
     case Delivery.Queued:

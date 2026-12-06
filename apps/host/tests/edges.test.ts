@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { fileErrorCode, HostError, storageFailure } from '../src/errors'
+import { fileErrorCode, HostError, storageFailure } from '../src/config/errors'
 import { releaseInfo } from '../src/updates/info'
-import { joinedWords, unreachableWords } from '../src/workerReach'
+import { joinedWords, unreachableWords } from '../src/worker/workerReach'
 
 describe('a failure the host can say', () => {
   it('passes a host error through, and names any other failure as storage', () => {

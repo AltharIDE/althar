@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
-import { Afterimage } from '../../lib/Afterimage'
-import { cx } from '../../lib/cx'
-import { useDragOver } from '../../lib/dragOver'
-import type { RootProps } from '../../lib/props'
+import { Afterimage } from '../../lib/motion/Afterimage'
+import { cx } from '../../lib/dom/cx'
+import { useDragOver } from '../../lib/dom/dragOver'
+import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { Disclosure, Fold } from '../../primitives/Fold/Fold'
 import { below, type HeadingLevel } from '../../primitives/Heading/Heading'

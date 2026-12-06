@@ -1,6 +1,6 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 
-import type { Holds } from './FakeAgent'
+import type { Holds } from './fakeAgent'
 
 /** Holds shared with a fake agent in another process, for the named markers only. */
 export const fileHolds = (

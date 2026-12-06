@@ -1,8 +1,8 @@
 import type { DomMessagePort } from '@althar/contracts'
 
-import type { HomeState } from '../../homes'
+import type { HomeState } from '../../homes/homes'
 import { canCall, type Client, receivePort } from './client'
-import type { Host } from './services'
+import type { Host } from './Services'
 
 /**
  * Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home, and nothing of this

@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { Release } from '@althar/site/changelog'
 import { compareVersions } from '@althar/ui/screens'
 
-import { useServices } from '../../data/services'
-import { useAppVersion } from '../../shared/appVersion'
+import { useServices } from '../../data/Services'
+import { useAppVersion } from '../../shared/window/appVersion'
 import { releaseFor } from './notes'
 import { newsStoreOf } from './store'
 

@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { PR_416, GITHUB } from '../../fixtures/outputs'
-import { OPUS } from '../../fixtures/models'
+import { PR_416, GITHUB } from '../../fixtures/work/outputs'
+import { OPUS } from '../../fixtures/world/models'
 import { ChangeState, CheckState } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
 import { MergeButton } from '../../primitives/MergeButton/MergeButton'
@@ -53,8 +53,8 @@ export const BLOCKED: MergeNeed[] = [
 /** Its checks passed; a review asked of two people, one a code owners' team, and a conversation open. */
 export const WAITING: MergeNeed[] = [
   { kind: 'checks', state: 'met', have: 2, need: 2, required: ['test', 'build'], apart: { passed: 1, failed: [], running: 0 } },
-  { kind: 'approvals', state: 'waiting', have: 1, need: 2, who: ['ana', 'meridian/payments'] },
-  { kind: 'code_owners', state: 'waiting', who: ['meridian/payments'] },
+  { kind: 'approvals', state: 'waiting', have: 1, need: 2, who: ['ana', 'kestrel/payments'] },
+  { kind: 'code_owners', state: 'waiting', who: ['kestrel/payments'] },
   { kind: 'changes_requested', state: 'met' },
   { kind: 'conversations', state: 'unmet', have: 2, need: 3 },
   ...tail,

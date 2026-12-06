@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { DRAFT_GITHUB, DRAFT_JIRA, DRAFT_LINEAR, DRAFT_LONG, FILED_LINEAR } from '../../fixtures/coordinator'
+import { DRAFT_GITHUB, DRAFT_JIRA, DRAFT_LINEAR, DRAFT_LONG, FILED_LINEAR } from '../../fixtures/work/coordinator'
 import { IssueDraftState } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -23,7 +23,7 @@ type Story = StoryObj<typeof meta>
 export const Pending: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('article', { name: /Issue draft · Linear · Meridian/ })).toBeInTheDocument()
+    await expect(c.getByRole('article', { name: /Issue draft · Linear · Kestrel/ })).toBeInTheDocument()
     await expect(c.getByRole('heading', { level: 3, name: DRAFT_LINEAR.title })).toBeInTheDocument()
     await expect(c.getByText('Labels: refunds, webhooks, bug')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'File issue' }))
@@ -120,7 +120,7 @@ export const Uncertain: Story = {
 
 /** The tracker turned it down: the card says why, and it can be filed again. */
 export const Failed: Story = {
-  args: { state: IssueDraftState.Failed, error: 'Linear says the team Meridian no longer takes issues from this account.' },
+  args: { state: IssueDraftState.Failed, error: 'Linear says the team Kestrel no longer takes issues from this account.' },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText(/Couldn’t file it on Linear\. Linear says the team/)).toBeInTheDocument()
@@ -133,7 +133,7 @@ export const Failed: Story = {
 export const Filed: Story = {
   args: { state: IssueDraftState.Filed, issue: FILED_LINEAR },
   play: async ({ canvasElement }) => {
-    const link = within(canvasElement).getByRole('link', { name: /MER-244/ })
+    const link = within(canvasElement).getByRole('link', { name: /KES-244/ })
     await expect(link).toHaveAttribute('href', FILED_LINEAR.href)
     await expect(link).toHaveAttribute('target', '_blank')
     await expect(within(canvasElement).queryByRole('button')).not.toBeInTheDocument()
@@ -167,10 +167,10 @@ export const FiledWithSomethingLeftOff: Story = {
 
 /** Filed where the tracker gave no address to open: the key, as text. */
 export const FiledWithoutALink: Story = {
-  args: { state: IssueDraftState.Filed, issue: { key: 'MER-244', href: 'linear://issue/MER-244' } },
+  args: { state: IssueDraftState.Filed, issue: { key: 'KES-244', href: 'linear://issue/KES-244' } },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).queryByRole('link')).not.toBeInTheDocument()
-    await expect(within(canvasElement).getByText('MER-244')).toBeInTheDocument()
+    await expect(within(canvasElement).getByText('KES-244')).toBeInTheDocument()
   },
 }
 
@@ -298,7 +298,7 @@ export const FiledFromTheCard: Story = {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('button', { name: 'File issue' }))
     await expect(c.getByText('Filing on Linear…')).toBeInTheDocument()
-    await waitFor(() => expect(c.getByRole('link', { name: /MER-244/ })).toBeInTheDocument())
+    await waitFor(() => expect(c.getByRole('link', { name: /KES-244/ })).toBeInTheDocument())
     await waitFor(() => expect(c.getByRole('article')).toHaveFocus())
   },
 }
@@ -336,7 +336,7 @@ export const FromATasksLead: Story = {
         here.
       </Turn>
       <IssueDraft {...args} />
-      <IssueDraft {...args} {...DRAFT_JIRA} mark={DRAFT_LINEAR.mark} source="Linear" container="Meridian" labels={['perf']} />
+      <IssueDraft {...args} {...DRAFT_JIRA} mark={DRAFT_LINEAR.mark} source="Linear" container="Kestrel" labels={['perf']} />
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <Button variant="signal" size="small">
           File all 2

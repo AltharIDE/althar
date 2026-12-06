@@ -3,8 +3,8 @@ import { useCallback, useState } from 'react'
 
 import { messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
-import { useServices } from '../../data/services'
-import { draftKey, focusDraft, setDraftText } from '../../shared/drafts'
+import { useServices } from '../../data/Services'
+import { draftKey, focusDraft, setDraftText } from '../../shared/composer/drafts'
 
 /*
  * What a project runs, as one screen keeps it (ADR-044): keeping one,

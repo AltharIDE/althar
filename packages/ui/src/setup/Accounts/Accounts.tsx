@@ -2,14 +2,15 @@ import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useRef, use
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { useRefocus } from '../../lib/refocus'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { useRefocus } from '../../lib/dom/refocus'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
 import { Field, FieldError } from '../../primitives/Field/Field'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { IconButton } from '../../primitives/IconButton/IconButton'
+import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { EmptyState } from '../EmptyState/EmptyState'
@@ -48,7 +49,7 @@ export interface AccountEntry {
   name: string
   place: AccountPlace
   state: AccountState
-  /** Who it is signed in as, when the agent says: you@meridian.dev, or a key by its last characters. */
+  /** Who it is signed in as, when the agent says: you@kestrel.dev, or a key by its last characters. */
   who?: string
   /** The plan that pays for it, when the agent says: Claude Max. */
   plan?: string
@@ -118,9 +119,13 @@ export interface AccountsText {
   up: string
   down: string
   remove: string
-  /** What removing does to one in a folder Althar made, and to one another tool made. */
+  /** What removing does to one in a folder Althar made, to one another tool made, and to the usual folder's. */
   removeOwn: string
   removeAdopted: string
+  removeUsual: (agent: string) => string
+  /** In the removed one's place, for a moment: which, and the way to take it back. */
+  removed: (name: string) => string
+  undo: string
   nameField: string
   emptyName: string
   add: string
@@ -155,6 +160,9 @@ export const accountsText: AccountsText = {
   remove: 'Remove',
   removeOwn: 'Signs out and deletes its folder',
   removeAdopted: 'Its folder stays',
+  removeUsual: (agent) => `${agent}'s own sign-in stays`,
+  removed: (name) => `Removed ${name}`,
+  undo: 'Undo',
   nameField: 'Name',
   emptyName: 'Give it a name',
   add: 'Add an account',
@@ -173,8 +181,10 @@ export type AccountsProps = RootProps<
     onSignIn?: (id: string) => void
     onRename?: (id: string, name: string) => void
     onMove?: (id: string, to: 'up' | 'down') => void
-    /** Stops using it. Not offered for the usual folder's account. */
+    /** Stops using it: the usual folder's account too, whose folder and sign-in stay the agent's own. */
     onRemove?: (id: string) => void
+    /** One just removed, in its place in the list (`at`) for a moment, with Undo, which takes it back. */
+    removed?: { readonly name: string; readonly at: number; readonly onUndo: () => void }
     /** Signs the usual folder's account out, which stays, to sign in again; the others are removed instead. */
     onSignOut?: (id: string) => void
     /** Starts adding one. Without it, no way to add. */
@@ -198,6 +208,7 @@ export function Accounts({
   onSignOut,
   onAdd,
   signIn,
+  removed,
   headingLevel = 3,
   className,
   text,
@@ -212,8 +223,21 @@ export function Accounts({
       {signIn?.node}
     </li>
   )
-  // None yet, and none signing in: what will be here, and the press that signs the first one in, in place of the list.
-  if (accounts.length === 0 && signIn === undefined)
+  // The one just removed, in its place, its Undo there.
+  const gone = removed === undefined ? -1 : Math.min(Math.max(removed.at, 0), accounts.length)
+  const undoLine = removed && (
+    <li key="removed" className={cx(s.row, s.removed)}>
+      <span className={s.number} aria-hidden="true" />
+      <span className={s.removedName} title={removed.name}>
+        {t.removed(removed.name)}
+      </span>
+      <span className={s.end}>
+        <LinkButton onClick={removed.onUndo}>{t.undo}</LinkButton>
+      </span>
+    </li>
+  )
+  // None yet, and none signing in nor just removed: what will be here, and the press that signs the first one in, in place of the list.
+  if (accounts.length === 0 && signIn === undefined && removed === undefined)
     return (
       <div className={cx(s.accounts, className)} {...rest}>
         <EmptyState
@@ -243,6 +267,7 @@ export function Accounts({
       <ol aria-label={t.label(agent)} className={s.list}>
         {accounts.map((account, index) => (
           <Fragment key={account.id}>
+            {index === gone && undoLine}
             {index === at && sheet('new')}
             {signIn?.account === account.id ? (
               sheet(account.id)
@@ -264,6 +289,7 @@ export function Accounts({
             )}
           </Fragment>
         ))}
+        {gone === accounts.length && undoLine}
         {at === accounts.length && sheet('new')}
       </ol>
       {onAdd && (
@@ -362,9 +388,10 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
     }
   })()
   const usual = place.kind === 'usual'
-  const removable = !usual && onRemove !== undefined
+  // Every one may go: the usual folder's too, whose folder and sign-in stay, as the agent's own command reads them.
+  const removable = onRemove !== undefined && !busy
   const again = onSignIn !== undefined && state.kind !== 'signedOut' && !busy
-  // The usual folder's account isn't removed, as the agent's own command reads it too: it is signed out, and stays.
+  // The usual folder's account signed out stays, to sign in again: its agent's own command is signed out with it.
   const signsOut = usual && onSignOut !== undefined && state.kind !== 'signedOut' && state.kind !== 'checking' && !busy
   const menu = (again || onRename || onMove || removable || signsOut) && (
     <Menu
@@ -395,26 +422,21 @@ function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename,
           </MenuItem>
         </>
       )}
-      {removable && (
-        <>
-          <MenuSeparator />
-          <MenuItem
-            icon="remove"
-            tone="danger"
-            description={place.kind === 'own' ? t.removeOwn : t.removeAdopted}
-            onSelect={() => onRemove(account.id)}
-          >
-            {t.remove}
-          </MenuItem>
-        </>
-      )}
+      {(removable || signsOut) && <MenuSeparator />}
       {signsOut && (
-        <>
-          <MenuSeparator />
-          <MenuItem icon="remove" tone="danger" description={t.signOutUsual(agent)} onSelect={() => onSignOut(account.id)}>
-            {t.signOut}
-          </MenuItem>
-        </>
+        <MenuItem icon="remove" tone="danger" description={t.signOutUsual(agent)} onSelect={() => onSignOut(account.id)}>
+          {t.signOut}
+        </MenuItem>
+      )}
+      {removable && (
+        <MenuItem
+          icon="remove"
+          tone="danger"
+          description={usual ? t.removeUsual(agent) : place.kind === 'own' ? t.removeOwn : t.removeAdopted}
+          onSelect={() => onRemove(account.id)}
+        >
+          {t.remove}
+        </MenuItem>
       )}
     </Menu>
   )

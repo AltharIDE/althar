@@ -23,7 +23,7 @@ test('shows an artifact in the coordinator’s thread and a lead’s, drawing an
   const { electronApp, page } = await launch(home)
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 860))
-    await openFirstProject(electronApp, page, repository(projects, 'meridian'))
+    await openFirstProject(electronApp, page, repository(projects, 'kestrel'))
     const conversation = page.getByRole('region', { name: 'Conversation' })
 
     // Still being drawn: its chat waits forever.

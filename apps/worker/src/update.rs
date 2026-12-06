@@ -1,5 +1,5 @@
 //! Updating the worker now, when its home asks (`AgentWorkerUpdate`), as its hourly timer would: the update its setup
-//! installed (`althar-worker-update.service`, apps/host/src/workerSetup.ts) started in its own unit, which outlives the
+//! installed (`althar-worker-update.service`, apps/host/src/setup/workerSetup.ts) started in its own unit, which outlives the
 //! restart into the new release; watched until it ends; and what it said told back.
 //!
 //! On success the updater restarts the worker into its new release, so this process never hears that: the home sees

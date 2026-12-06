@@ -36,14 +36,14 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
   const repo = repository(home)
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
   const branch = 'althar/add-a-retry-to-the-checkout-call'
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     // Its plan runs, and its draft pull request opens; marked ready and accepted, GitHub merges it, squashed into main.
@@ -54,7 +54,7 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
     await page.getByRole('button', { name: 'Mark ready for review' }).click()
     await page.getByRole('button', { name: 'Accept and merge' }).click()
     squashMerge(remote, branch)
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
     await expect(work.getByText('PR #1 merged')).toBeVisible()
@@ -73,7 +73,7 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
     await expect(header.getByRole('button', { name: 'Ship', exact: true })).toBeVisible()
     await page.mouse.move(1400, 300)
     await header.screenshot({ path: 'test-results/rounds-held-task.png', animations: 'disabled', scale: 'css' })
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     // On the board, the person's to ship: its word, what waits, and Ship, done right there.
     await expect(work.getByText('Not shipped', { exact: true })).toBeVisible()
     await expect(work.getByText('1 commit not shipped')).toBeVisible()
@@ -97,7 +97,7 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
     await page.mouse.move(1400, 300)
     await page.screenshot({ path: 'test-results/rounds-two-pull-requests.png', animations: 'disabled' })
     expect(execFileSync('git', ['--git-dir', remote, 'rev-list', '--count', `main..${branch}-2`], { encoding: 'utf8' }).trim()).toBe('1')
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(work.getByText('Ready to accept')).toBeVisible()
     await page.screenshot({ path: 'test-results/rounds-two-pull-requests-board.png', animations: 'disabled' })
   } finally {
@@ -129,14 +129,14 @@ const commitIn = (path: string, message: string) => {
 
 test('a task of two repositories: one’s pull request open beside the other’s new one, and a try that opened one and not the other', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const folder = join(home, 'meridian')
+  const folder = join(home, 'kestrel')
   mkdirSync(folder)
   const remotes: Record<string, string> = {}
   for (const name of ['api', 'web']) {
     const repo = repository(folder, name)
     remotes[name] = join(home, `${name}.git`)
     execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remotes[name] ?? ''])
-    execFileSync('git', ['remote', 'add', 'origin', `https://github.test/meridian/${name}.git`], { cwd: repo })
+    execFileSync('git', ['remote', 'add', 'origin', `https://github.test/kestrel/${name}.git`], { cwd: repo })
     execFileSync('git', ['push', '-q', remotes[name] ?? '', 'main'], { cwd: repo })
   }
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_API: remotes.api ?? '', ALTHAR_FAKE_REMOTE_WEB: remotes.web ?? '' })

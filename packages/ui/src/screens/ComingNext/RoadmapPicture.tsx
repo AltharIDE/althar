@@ -4,7 +4,7 @@ import { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Logo } from '../../foundations/Logo/Logo'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import p from './RoadmapPicture.module.css'
@@ -83,7 +83,7 @@ function Trigger() {
         </span>
         <span className={p.nodeWords}>
           <b>Check failed on main</b>
-          <code>meridian-api · test</code>
+          <code>kestrel-api · test</code>
         </span>
       </div>
       <span className={`${p.wire} ${p.wireA}`}>
@@ -262,7 +262,7 @@ function Team() {
     <div className={p.team}>
       <div className={p.teamHead}>
         <span className={p.projMark}>m</span>
-        <b>meridian</b>
+        <b>kestrel</b>
         <span className={p.people}>
           {PEOPLE.map((who, i) => (
             <span key={who} className={p.face} style={nth(i)}>

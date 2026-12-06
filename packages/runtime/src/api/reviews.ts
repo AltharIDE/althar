@@ -3,17 +3,17 @@ import type { ProjectId } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { Changes } from '../Changes'
-import { NotFound } from '../errors'
-import { Instance } from '../Instance'
-import { PullRequestScreenshots } from '../PullRequestScreenshots'
-import { Policies, trustedBotsOf } from '../Policies'
-import { botLogin } from '../reviewerBots'
-import { Permissions } from '../Permissions'
-import { applyRules } from '../rulesChange'
-import { Reviews } from '../Reviews'
-import { MergeReviews } from '../MergeReviews'
-import { Runs } from '../Runs'
+import { Changes } from '../workflow/changes/changes'
+import { NotFound } from '../kit/errors/errors'
+import { Instance } from '../store/instance/instance'
+import { PullRequestScreenshots } from '../workflow/pullRequests/pullRequestScreenshots'
+import { Policies, trustedBotsOf } from '../policy/policies'
+import { botLogin } from '../connections/codeHosts/reviewerBots'
+import { Permissions } from '../policy/permissions/permissions'
+import { applyRules } from '../workflow/changes/rulesChange'
+import { Reviews } from '../workflow/reviews/reviews'
+import { MergeReviews } from '../workflow/reviews/mergeReviews'
+import { Runs } from '../workflow/runs/runs'
 import type { ApiKit } from './kit'
 
 /**
@@ -46,7 +46,7 @@ export const reviewsHandlers = ({ actorId, api, envelope }: ApiKit) =>
             actorId,
           ),
         ),
-      PostReviewDraft: ({ draftId }) => api(Effect.asVoid(reviews.post(draftId, actorId))),
+      PostReviewDraft: ({ draftId, revision }) => api(Effect.asVoid(reviews.post(draftId, actorId, revision))),
       DiscardReviewDraft: ({ draftId }) => api(reviews.discard(draftId, actorId)),
       TrustBot: ({ taskId, login }) =>
         api(

@@ -11,7 +11,7 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
-      run: bun "$GITHUB_WORKSPACE/packages/testing/src/report.ts"
+      run: bun "$GITHUB_WORKSPACE/packages/testing/src/quarantine/report.ts"
     # Reusable workflows can each have a job named verify in the same run.
     - id: timings
       if: ${{ always() && hashFiles('test-results/timings.jsonl') != '' }}

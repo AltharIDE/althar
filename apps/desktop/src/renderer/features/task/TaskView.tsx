@@ -1,8 +1,8 @@
-import { MessageMotion } from '../../shared/MessageMotion'
-import { blockerText, blockerWords, openBlockers, standsOf } from '../../shared/blockers'
-import { EarlierTurns } from '../../shared/EarlierTurns'
-import { ThreadWaysContext } from '../../shared/ThreadBlocks'
-import { useTurnUndo } from './useTurnUndo'
+import { MessageMotion } from '../../shared/thread/MessageMotion'
+import { blockerText, blockerWords, openBlockers, standsOf } from '../../shared/tasks/blockers'
+import { EarlierTurns } from '../../shared/thread/EarlierTurns'
+import { ThreadWaysContext } from '../../shared/thread/ThreadBlocks'
+import { useTurnUndo } from './thread/useTurnUndo'
 import {
   commandsOf,
   commandText,
@@ -13,7 +13,7 @@ import {
   pressOf,
   renameCommandOf,
   runCommandOf,
-} from '../../shared/composerCommands'
+} from '../../shared/composer/composerCommands'
 import { useNavigate } from '@tanstack/react-router'
 import { type CSSProperties, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
@@ -54,106 +54,107 @@ import { ChangeView, type FileView } from '@althar/ui/outputs'
 import { Button, LinkButton, type ModelInfo, Problem } from '@althar/ui/primitives'
 import { CheckoutAsk, Thread, ThreadShellProvider, ThreadMeasure, ThreadSkeleton } from '@althar/ui/thread'
 
-import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls'
+import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls/calls'
 import { text as boardText } from '../board/BoardView'
-import { doing } from './actions'
-import { useHomeName } from '../../shared/homeName'
-import { externalWaitWords, heldWhyWords, queuedWords, reconnectsWords, upNextWords, waitsWords } from '../../shared/agents'
+import { doing } from './outputs/actions'
+import { useHomeName } from '../../shared/words/homeName'
+import { externalWaitWords, heldWhyWords, queuedWords, reconnectsWords, upNextWords, waitsWords } from '../../shared/models/agents'
 import { useModels } from '../../data/models'
-import { contextMeter } from '../../shared/ContextMeter'
+import { contextMeter } from '../../shared/models/contextMeter'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, useSetDraft } from '../../shared/drafts'
-import { DraftComposer } from '../../shared/DraftComposer'
-import { isGenerated } from '../../shared/generated'
-import { OpenIn, text as openInText, useEditors } from '../../shared/OpenIn'
-import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items'
-import { ModelChoice } from '../../shared/ModelChoice'
-import { pendingText } from '../../shared/Pending'
-import { useProjectWorkersRead } from '../../shared/useProjectWorkers'
-import { device } from '../../shared/device'
+import { draftKey, useSetDraft } from '../../shared/composer/drafts'
+import { DraftComposer } from '../../shared/composer/DraftComposer'
+import { isGenerated } from '../../shared/tasks/generated'
+import { OpenIn, text as openInText, useEditors } from '../../shared/code/OpenIn'
+import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items/items'
+import { ModelChoice } from '../../shared/models/ModelChoice'
+import { pendingText } from '../../shared/window/Pending'
+import { useProjectWorkersRead } from '../../shared/computers/useProjectWorkers'
+import { device } from '../../shared/words/device'
 import { useHomeState } from '../homes/useHomes'
 import { runsOnText } from '../project/runsOn'
-import { MovePick } from './MovePick'
-import { useModelNames } from '../../shared/modelNames'
-import { type Choice, upcomingOn } from '../../shared/models'
-import { issuePriority, issueStatus, productBrand, productName } from '../../shared/products'
-import { afterMergeText, readyWordOf, shipText } from '../../shared/standing'
-import { taskStatusOf } from '../../shared/taskStatus'
-import { stepNow, stepText, stoppedWords, trackFor } from '../../shared/steps'
+import { MovePick } from './calls/MovePick'
+import { useModelNames } from '../../shared/models/modelNames'
+import { type Choice, upcomingOn } from '../../shared/models/models'
+import { issuePriority, issueStatus, productBrand, productName } from '../../shared/words/products'
+import { afterMergeText, readyWordOf, shipText } from '../../shared/tasks/standing'
+import { taskStatusOf } from '../../shared/tasks/taskStatus'
+import { stepNow, stepText, stoppedWords, trackFor } from '../../shared/tasks/steps'
 import { MERGE_QUEUE_STEP, queuedToMerge, shownChangeOf } from '../../data/merges'
 import { useWhenGreen } from '../../data/whenGreen'
-import { ago, clock, MINUTE, running, SECOND, useNow } from '../../shared/time'
-import { shortFolder } from '../../shared/folders'
-import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../../shared/handed'
-import type { Heard } from '../../shared/heard'
-import { Now } from '../../shared/Now'
-import { useEdge, usePinnedMerges } from '../../shared/PinnedMerges'
-import type { Streamed } from '../../shared/thread'
-import { usePrinted } from '../../shared/useOutputs'
-import { useStreaming } from '../../shared/useStreamed'
-import { type RoundBlock, roundsOf } from '../../shared/rounds'
+import { ago, clock, MINUTE, running, SECOND, useNow } from '../../shared/words/time'
+import { shortFolder } from '../../shared/words/folders'
+import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../../shared/items/handed'
+import type { Heard } from '../../shared/items/heard'
+import { Now } from '../../shared/words/Now'
+import { useEdge, usePinnedMerges } from '../../shared/merges/pinnedMerges'
+import type { Streamed } from '../../shared/thread/thread'
+import { usePrinted } from '../../shared/items/useOutputs'
+import { useStreaming } from '../../shared/items/useStreamed'
+import { type RoundBlock, roundsOf } from '../../shared/thread/rounds'
 import { kindsOf, type PartsActions, partsOf } from './parts'
-import { ConversationFace, DocumentPanel, useThreadHost } from '../../shared/ThreadHost'
-import { type Outgoing, takesImages, useAttachments } from '../../shared/useAttachments'
-import { pillOf, runIdOf } from '../../shared/running'
-import { RunOf } from '../../shared/RunOf'
-import { useHelpMeFix } from '../../shared/helpMeFix'
+import { ConversationFace, DocumentPanel, useThreadHost } from '../../shared/thread/ThreadHost'
+import { type Outgoing, takesImages, useAttachments } from '../../shared/composer/useAttachments'
+import { pillOf, runIdOf } from '../../shared/tasks/running'
+import { RunOf } from '../../shared/cards/RunOf'
+import { useHelpMeFix } from '../../shared/composer/helpMeFix'
 import { Runs } from '../runs/Runs'
-import { PushRequestOf } from '../../shared/PushRequestOf'
-import { localText } from '../../shared/local'
-import { LocalPlace } from '../../shared/LocalPlace'
-import { StandInPlace } from '../../shared/StandInPlace'
-import { wayOutText } from '../../shared/WayOut'
-import { listeningText, listeningOf, useHeard, waitOf } from './behind'
-import { ChangesCard } from '../../shared/ChangesCard'
-import { DraftCard } from '../../shared/DraftCard'
-import { PermissionCalls } from './PermissionCall'
-import { reachOf, reachText, ReviewCard, reviewedUnfurl } from './ReviewCard'
-import { usePostTeamReviews } from '../settings/usePostTeamReviews'
-import { useSendMidTurn } from '../settings/useSendMidTurn'
-import { HeldLimit } from './LimitCall'
-import { StuckCall } from './StuckCall'
-import { coordinatorSigned } from '../../shared/signed'
-import { countsDown, StartedOf, type StartedReading, startedBy, startedIn, useStartedBoard } from './Started'
-import { outcomeOf } from '../../shared/outcome'
-import { TaskThread, workStepText } from './TaskThread'
-import { ComputerUse } from './ComputerUse'
-import { SmallChangeOf } from './SmallChangeOf'
-import { ModelMoveOf } from './ModelMoveOf'
-import { latestReport, reviewsIn, useReviewOutcomes } from './reviewOutcomes'
+import { PushRequestOf } from '../../shared/cards/PushRequestOf'
+import { localText } from '../../shared/tasks/local'
+import { LocalPlace } from '../../shared/tasks/LocalPlace'
+import { StandInPlace } from '../../shared/tasks/StandInPlace'
+import { wayOutText } from '../../shared/thread/WayOut'
+import { listeningText, listeningOf, useHeard, waitOf } from './thread/behind'
+import { ChangesCard } from '../../shared/cards/ChangesCard'
+import { DraftCard } from '../../shared/cards/DraftCard'
+import { PermissionCalls } from './calls/PermissionCall'
+import { reachOf, reachText, ReviewCard, reviewedUnfurl } from './thread/ReviewCard'
+import { usePostTeamReviews } from '../settings/tasks/usePostTeamReviews'
+import { useSendMidTurn } from '../settings/tasks/useSendMidTurn'
+import { HeldLimit } from './calls/LimitCall'
+import { StuckCall } from './calls/StuckCall'
+import { coordinatorSigned } from '../../shared/thread/signed'
+import { countsDown, StartedOf, type StartedReading, startedBy, startedIn, useStartedBoard } from './thread/Started'
+import { outcomeOf } from '../../shared/tasks/outcome'
+import { TaskThread, workStepText } from './thread/TaskThread'
+import { ComputerUse } from './thread/ComputerUse'
+import { SmallChangeOf } from './thread/SmallChangeOf'
+import { ModelMoveOf } from './thread/ModelMoveOf'
+import { latestReport, reviewsIn, useReviewOutcomes } from './thread/reviewOutcomes'
 import { ConnectPanel } from '../connections/ConnectPanel'
 import { serviceOfProduct } from '../connections/ways'
 import { reads } from '../../data/reads'
-import { hostChoices, PutOnHost, thingOn } from '../../shared/PutOnHost'
-import { setsGoals as goalsSet } from '../../data/client'
-import { useServices } from '../../data/services'
+import { hostChoices, PutOnHost, thingOn } from '../../shared/cards/PutOnHost'
+import { canCall, setsGoals as goalsSet } from '../../data/client'
+import { useServices } from '../../data/Services'
 import { text as reportText } from '../report/reportWords'
-import { BackgroundOutput } from './BackgroundOutput'
-import { NoOutputsView } from './NoOutputsView'
+import { BackgroundOutput } from './thread/BackgroundOutput'
+import { NoOutputsView } from './outputs/NoOutputsView'
 import { conflictsOf, hasOutputs, hasOutputsToShow, Outputs } from './Outputs'
 import s from './Task.module.css'
-import { OpenFinding } from './Reports'
-import { useChanges } from './useChanges'
-import { useLineComments } from './useLineComments'
+import { OpenFinding } from './thread/Reports'
+import { useChanges } from './outputs/useChanges'
+import { useLineComments } from './outputs/useLineComments'
 import { canHold, ChangeTeam, useTeamed } from '../team/Team'
 import { presses, type TaskModel } from './useTask'
 import { chooseFace, chosenFaces } from './chosenFaces'
+import type { PageRun } from '../../../main/browser/page'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { pages } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
-import { composerComment, isDiffDraft, takeComments, takeOff, toLineComment, useComments } from '../../shared/comments'
+import { composerComment, isDiffDraft, takeComments, takeOff, toLineComment, useComments } from '../../shared/composer/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
 import { useLead } from '../../shared/conversation/useLead'
-import { REQUEST, taskGraphOf } from './graph'
-import { GraphFace } from './GraphFace'
-import { reveal } from './reveal'
+import { REQUEST, taskGraphOf } from './graph/graph'
+import { GraphFace } from './graph/GraphFace'
+import { reveal } from './thread/reveal'
 import { useSearchReveal } from '../finder/revealSearch'
-import { useTaskTitle } from '../../shared/taskTitle'
-import { turnsById } from '../../shared/turnTime'
-import { ReadFailed } from '../../shared/ReadFailed'
+import { useTaskTitle } from '../../shared/tasks/taskTitle'
+import { turnsById } from '../../shared/thread/turnTime'
+import { ReadFailed } from '../../shared/window/ReadFailed'
 import { pictureOf } from '../../shared/code/FilePicture'
 
 const NO_WORKERS: ReadonlyArray<ProjectWorker> = []
@@ -689,7 +690,19 @@ export function TaskView({
   const editor = editors.main
   // A page beside the conversation (ADR-100): the task's run and the thread's links open there, and the conversation comes to the front for it.
   const showTalk = useCallback(() => setFace('talk'), [setFace])
-  const opener = useOpener(taskId ?? null, showTalk)
+  // A run's page beside it says whether its run stopped, and runs it again where it ran.
+  const runProject = model.runProject
+  // Its own run again, its card in this thread; another task's runs from the page itself.
+  const runAgain = useCallback(
+    (run: PageRun) => run.taskId === taskId && void runProject(run.runnableId) === undefined,
+    [runProject, taskId],
+  )
+  const taskLaunches = model.snapshot?.task.launches
+  const pageRuns = useMemo(
+    () => (taskLaunches === undefined ? undefined : { launches: taskLaunches, again: runAgain }),
+    [taskLaunches, runAgain],
+  )
+  const opener = useOpener(taskId ?? null, showTalk, pageRuns)
   const navigate = useNavigate()
   const comments = useComments(kept)
   useDraftCanvasVersions(kept, comments)
@@ -1096,7 +1109,7 @@ export function TaskView({
   // Its draft pull requests, marked ready from the menu too, while it is under way or ready.
   // The issues its lead drafted that wait to be filed, oldest first: one press files them all.
   const waitingIssues = snapshot.items.flatMap((item) =>
-    item.kind === 'issue_draft' && item.content.state === 'pending' ? [item.content.draftId] : [],
+    item.kind === 'issue_draft' && item.content.state === 'pending' ? [item.content] : [],
   )
   const drafts = snapshot.task.phase === 'settled' ? [] : snapshot.task.changes.filter((one) => one.state === 'open' && one.draft)
   // Its pull requests still open, offered to close as it is abandoned; those left open after, offered again.
@@ -1257,9 +1270,10 @@ export function TaskView({
     mergeStanding: model.mergeStanding,
     mergeAwaits: model.mergeAwaits,
     whenGreen,
-    postReview: (draftId) => void model.postReview(draftId),
+    postReview: (draftId, revision) => void model.postReview(draftId, revision),
     stopLaunch: (id) => void model.stopLaunch(id),
     openUrl: (url) => void window.open(url, '_blank'),
+    openRun: opener.run,
     toOutputs: () => setFace('out'),
     askLead: (words) => void model.send(words),
     ...(snapshot.task.changes.length === 0 && snapshot.host?.connected === true ? { openChange: () => void model.openChange() } : {}),
@@ -1956,11 +1970,16 @@ export function TaskView({
                   onPushHere={() => void model.pushHere()}
                   onPushBranch={() => void model.pushBranch()}
                   onConnect={() => setConnecting(true)}
-                  putOnHost={putOnHostOf(snapshot, connectionList, {
-                    putting,
-                    onPut: (id, connected) => (connected ? setPutting(id) : setConnectService(id as Service)),
-                    onEnd: () => setPutting(null),
-                  })}
+                  // Only where this window may put it on a host: an older home doesn't let a window on another computer.
+                  putOnHost={
+                    canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
+                      ? putOnHostOf(snapshot, connectionList, {
+                          putting,
+                          onPut: (id, connected) => (connected ? setPutting(id) : setConnectService(id as Service)),
+                          onEnd: () => setPutting(null),
+                        })
+                      : undefined
+                  }
                   // So is a conflict to settle, in words the lead acts on.
                   onResolve={() => {
                     model.dismissConflict()
@@ -2067,7 +2086,7 @@ export function TaskView({
                               <DraftCard
                                 draft={draft}
                                 actions={{
-                                  onFile: (draftId) => void model.fileIssueDraft(draftId),
+                                  onFile: (draftId, revision, atOnce) => void model.fileIssueDraft(draftId, revision, atOnce),
                                   onChange: model.changeIssueDraft,
                                   onDiscard: (draftId) => void model.discardIssueDraft(draftId),
                                   onPrefer: (atOnce) => void model.preferIssueCards(atOnce),
@@ -2091,8 +2110,9 @@ export function TaskView({
                                 draft={draft}
                                 actions={{
                                   onChange: model.changeReview,
-                                  onPost: (draftId) => void model.postReview(draftId),
-                                  onPostFromNow: (draftId, automationId) => void model.postReviewsFromNow(draftId, automationId),
+                                  onPost: (draftId, revision) => void model.postReview(draftId, revision),
+                                  onPostFromNow: (draftId, automationId, revision) =>
+                                    void model.postReviewsFromNow(draftId, automationId, revision),
                                   onDiscard: (draftId) => void model.discardReview(draftId),
                                 }}
                               />

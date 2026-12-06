@@ -1,6 +1,6 @@
 import { Verdict } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Markdown } from '../Markdown/Markdown'
 import { findingHead, heavyWeight } from './FindingNote'
 import s from './Reviewer.module.css'
