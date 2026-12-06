@@ -4228,6 +4228,16 @@
                     }
                   ]
                 },
+                "reviewerInstead": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "runsOn": {
                   "anyOf": [
                     {
@@ -14473,6 +14483,16 @@
                     }
                   ]
                 },
+                "reviewerInstead": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "runsOn": {
                   "anyOf": [
                     {
@@ -24496,6 +24516,16 @@
                   "anyOf": [
                     {
                       "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reviewerInstead": {
+                  "anyOf": [
+                    {
+                      "type": "string"
                     },
                     {
                       "type": "null"

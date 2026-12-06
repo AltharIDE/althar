@@ -159,6 +159,8 @@ const launchSteps = (
     agents: [named(step.agentId, step.model)],
     optional: step.key === 'review',
     skipped: step.skipped,
+    // Why Althar put this reviewer on rather than the one planned.
+    ...(step.key === 'review' && plan.reviewerInstead !== undefined ? { note: plan.reviewerInstead } : {}),
     ...effortsOf(step.agentId, step.model, step.effort ?? null, step.key === 'implement' && leadElsewhere),
   }))
 

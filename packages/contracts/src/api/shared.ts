@@ -1615,6 +1615,11 @@ export const TaskCard = Schema.Struct({
       reviewAfterMerge: Schema.optional(Schema.Boolean),
       /** Why it works where it does, in the coordinator's words, where that isn't the project's default; null otherwise. */
       worksInWhy: Schema.optional(Schema.NullOr(Schema.String)),
+      /**
+       * Why its reviewer isn't the one it was planned with, where Althar put another on it (that one's agent turned off, or it
+       * was the lead's own model), naming both; absent where the plan's own reviews it, and from an older home.
+       */
+      reviewerInstead: Schema.optional(Schema.String),
       /** The task working Local now, which it would wait for there; null where Local is free. */
       localTaken: Schema.optional(Schema.NullOr(OtherTask)),
       /** The branch its work goes into, where it isn't the default (ADR-093): release/0.8.0; null or absent for the default. */

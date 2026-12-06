@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { ChangeRefused, NotFound } from '../../kit/errors/errors'
-import type { ModelPick, PresetModels } from './presetModels'
+import type { ModelPick, PresetModels, ReviewerPick } from './presetModels'
 import { fact, timestamp } from '../../store/records/records'
 import { touchCard } from '../../store/threads/cards'
 import { thisDevice } from '../../store/words/device'
@@ -603,6 +603,8 @@ export const describe = (parts: PresetParts, models?: Omit<PresetModels, 'named'
 
 /** A plan's parameters, as a preset rewrites them: its steps, how it ends, where it works, and how it's checked. */
 export interface PresetPlan {
+  /** Why its reviewer isn't the one it had, where a preset put another on it (`reviewerFor`'s `instead`), and who that is. */
+  readonly reviewerInstead?: { readonly agentId: string; readonly model: string | null; readonly why: string } | undefined
   readonly steps: ReadonlyArray<{
     readonly key: 'implement' | 'review'
     readonly agentId: string
@@ -628,11 +630,11 @@ const pickOf = (named: string) => {
 }
 
 /**
- * The reviewer a preset's plan takes: none where nothing checks the work; the preset's own, else the plan's where it is
- * another maker's than the lead's, else one picked as the coordinator picks one. Null where a review is needed and nobody
- * but the lead's own model can give it: `planFromPreset` then leaves its row skipped, and applying the preset refuses.
+ * The reviewer a preset's plan takes: none where nothing checks the work; the preset's own, else the plan's, whatever its
+ * maker, else one picked as `reviewerFor` picks one, with why where it isn't the plan's. Null where a review is needed and
+ * nobody but the lead's own model can give it: `planFromPreset` then leaves its row skipped, and applying the preset refuses.
  */
-export const reviewerOfPreset = (before: PresetPlan, parts: PresetParts, models?: PresetModels): ModelPick | null => {
+export const reviewerOfPreset = (before: PresetPlan, parts: PresetParts, models?: PresetModels): ReviewerPick | null => {
   const lead = before.steps.find((step) => step.key === 'implement')
   const review = before.steps.find((step) => step.key === 'review')
   const named = models?.named ?? ((pick: ModelPick) => pick)
@@ -680,26 +682,36 @@ export const planFromPreset = <P extends PresetPlan>(
               : {}),
           skipped: false,
         }
-  const reviewer = reviewerOfPreset(before, parts, models)
+  const picked = reviewerOfPreset(before, parts, models)
+  const instead = picked?.instead
   const reviewing =
     parts.checked === 'none'
       ? // Nothing checks the work, so no review row to add back; a review of a pull request keeps its own second row, skipped.
         parts.reviews === true && review !== undefined
         ? { ...review, skipped: true }
         : undefined
-      : reviewer === null
+      : picked === null
         ? // Nobody to review it: its row is there to add back.
           { ...(review ?? { agentId: 'claude-code', model: null }), key: 'review' as const, skipped: true }
         : {
             // Its effort was for the model it had.
-            ...(review !== undefined && review.agentId === reviewer.agentId && review.model === reviewer.model ? review : {}),
-            ...reviewer,
+            ...(review !== undefined && review.agentId === picked.agentId && review.model === picked.model ? review : {}),
+            agentId: picked.agentId,
+            model: picked.model,
             ...(parts.reviewerEffort == null ? {} : { effort: parts.reviewerEffort }),
             key: 'review' as const,
             // After the merge, nothing waits on it before: skipped in the run, read once the work merged.
             skipped: parts.checked === 'after',
           }
-  const { reviewAfterMerge: _after, smallChange: _small, here: _here, worksIn: _worksIn, endChosen: _chosen, ...rest } = before
+  const {
+    reviewAfterMerge: _after,
+    smallChange: _small,
+    here: _here,
+    worksIn: _worksIn,
+    endChosen: _chosen,
+    reviewerInstead: _instead,
+    ...rest
+  } = before
   const ending = parts.end ?? (projectEnd === undefined ? before.end : projectEnd)
   return {
     ...rest,
@@ -710,6 +722,14 @@ export const planFromPreset = <P extends PresetPlan>(
     // Only a preset's own ending is chosen; one taken from the project follows it again when saved.
     ...(parts.end === undefined ? {} : { endChosen: true }),
     ...(parts.checked === 'after' ? { reviewAfterMerge: true } : {}),
+    // A swap, said on its card while the reviewer it put on stays (`reviewerInstead` names it); one before it stays with it.
+    ...(picked !== null && instead !== undefined
+      ? { reviewerInstead: { agentId: picked.agentId, model: picked.model, why: instead } }
+      : before.reviewerInstead !== undefined &&
+          before.reviewerInstead.agentId === picked?.agentId &&
+          before.reviewerInstead.model === picked.model
+        ? { reviewerInstead: before.reviewerInstead }
+        : {}),
     ...(parts.workspace === 'copy'
       ? { here: true }
       : { ...(ending === 'here' ? { here: true } : {}), worksIn: parts.workspace === 'local' ? 'checkout' : 'worktree' }),

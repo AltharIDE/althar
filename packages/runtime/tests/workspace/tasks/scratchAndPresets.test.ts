@@ -315,6 +315,53 @@ describe('presets', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('keep the reviewer a plan names, of its lead’s maker too, and say on the card where they put another on', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const { projectId, coordinator } = yield* opened(working)
+      const sql = yield* SqlClient.SqlClient
+      yield* knownModels
+      const reviewOf = (slug: string) =>
+        Effect.map(
+          sql<{ parameters: string }>`
+            SELECT p.parameters FROM task_plans p JOIN tasks t ON t.id = p.task_id WHERE t.slug = ${slug} ORDER BY p.rowid DESC LIMIT 1`,
+          ([row]) =>
+            (
+              JSON.parse(row?.parameters ?? '{}') as { steps: ReadonlyArray<{ key: string; agentId: string; model: string | null }> }
+            ).steps.find((step) => step.key === 'review'),
+        )
+      // Led and reviewed on the same agent, by two models of one maker, from Change: its reviewer stays, and nothing is said.
+      yield* callTool(coordinator, 'draft_task', { title: 'Merge when green' })
+      yield* callTool(coordinator, 'propose_plan', {
+        task: 'merge-when-green',
+        lead: { agent: 'claude-code', model: 'small' },
+        review: { agent: 'claude-code', model: 'large' },
+        preset: 'Change',
+      })
+      assert.deepInclude(yield* reviewOf('merge-when-green'), { agentId: 'claude-code', model: 'large' })
+      const kept = (yield* until(cards(projectId), (all) =>
+        all.some((card) => card.slug === 'merge-when-green' && card.plan?.preset === 'Change'),
+      )).find((card) => card.slug === 'merge-when-green')
+      assert.isUndefined(kept?.plan?.reviewerInstead)
+      // Reviewed by its lead's own model, which checks nothing: another goes on, and its card says why.
+      yield* callTool(coordinator, 'draft_task', { title: 'Own review' })
+      yield* callTool(coordinator, 'propose_plan', {
+        task: 'own-review',
+        lead: { agent: 'claude-code', model: 'large' },
+        review: { agent: 'claude-code', model: 'large' },
+        preset: 'Change',
+      })
+      const swapped = yield* reviewOf('own-review')
+      assert.isFalse(swapped?.agentId === 'claude-code' && swapped.model === 'large')
+      const card = (yield* until(cards(projectId), (all) =>
+        all.some((one) => one.slug === 'own-review' && one.plan?.reviewerInstead !== undefined),
+      )).find((one) => one.slug === 'own-review')
+      assert.strictEqual(card?.plan?.reviewerInstead, 'Instead of Claude Large, which leads it too')
+    }).pipe(Effect.provide(runtimeWith(github, Duration.hours(1))))
+  })
+
   it.live('name the one a plan was planned from on its card, whoever leads it, until its parts no longer have its shape', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
