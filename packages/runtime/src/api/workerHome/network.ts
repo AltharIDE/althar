@@ -152,7 +152,7 @@ export interface WorkerListener {
   /** The home keeps its own authority: it enrolls workers itself (`managed`), rather than an operator's certificates. */
   readonly managed?: WorkerEnrollment
   /** Takes a worker's connection that came through Althar's relay, its TLS not yet begun: as one on its port. */
-  readonly inject: (connection: Duplex) => void
+  readonly inject: (connection: Duplex, verified: () => void) => void
   readonly close: () => void
 }
 

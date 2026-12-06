@@ -1,4 +1,4 @@
-import { equal, rejects } from 'node:assert/strict'
+import { equal, ok, rejects } from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, X509Certificate } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { createServer, type AddressInfo } from 'node:net'
+import { connect as connectTls } from 'node:tls'
 import { promisify } from 'node:util'
 import { Client, credentials, status } from '@grpc/grpc-js'
 import { workerCertificates } from './workerCertificates.ts'
@@ -76,3 +78,58 @@ void test('the Rust worker negotiates over mTLS only with a matching enrollment'
   enrolled.delete(fingerprint)
   await rejects(connect('enrolled'), { stderr: /Unauthenticated/ })
 })
+
+void test(
+  'a worker handed in as the relay brings one meets the same mutual TLS, and is told through only once its certificate is',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'althar-worker-grpc-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+
+    const path = workerCertificates(root, true)
+    const certificate = new X509Certificate(readFileSync(path('enrolled.pem')))
+    const fingerprint = createHash('sha256').update(certificate.raw).digest('hex')
+    const home = await bindWorkerHandshake('127.0.0.1:0', {
+      homeId,
+      certificateAuthorityPem: readFileSync(path('home-ca.pem')),
+      certificatePem: readFileSync(path('home.pem')),
+      privateKeyPem: readFileSync(path('home.key')),
+      workerForCertificate: (key) => (key === fingerprint ? workerId : undefined),
+    })
+    t.after(home.close)
+    // Each connection here handed to the listener as it came, its TLS not yet begun, as the relay's door hands a worker's.
+    let verified = 0
+    const relayed = createServer((socket) => home.inject(socket, () => void (verified += 1)))
+    await new Promise<void>((resolve) => relayed.listen(0, '127.0.0.1', resolve))
+    t.after(() => relayed.close())
+    const port = (relayed.address() as AddressInfo).port
+    const connect = (client: string) =>
+      run(probe, [`https://localhost:${port}`, homeId, workerId, path('home-ca.pem'), path(`${client}.pem`), path(`${client}.key`)], {
+        timeout: 10_000,
+        maxBuffer: 4096,
+      })
+
+    equal((await connect('enrolled')).stdout.trim(), 'Authenticated')
+    // Each connection the worker opens is told through once its certificate is (it opens more than one).
+    ok(verified > 0)
+    const enrolledOnly = verified
+    // Its certificate is the home's authority's, so its TLS is through; the listener still refuses one not enrolled.
+    await rejects(connect('unenrolled'), { stderr: /Unauthenticated/ })
+    ok(verified > enrolledOnly)
+    const certified = verified
+    // One with no certificate at all never gets through TLS, and isn't told through.
+    await new Promise<void>((resolve) => {
+      const socket = connectTls({
+        host: '127.0.0.1',
+        port,
+        servername: 'localhost',
+        ca: readFileSync(path('home-ca.pem')),
+        ALPNProtocols: ['h2'],
+      })
+      socket.on('error', () => resolve())
+      socket.once('close', () => resolve())
+      socket.once('secureConnect', () => socket.write('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n'))
+    })
+    equal(verified, certified)
+  },
+)

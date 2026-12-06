@@ -107,7 +107,7 @@ export interface RelayedDoorOptions {
    * The home's door for its workers (PROTOCOL.md, section 9): its worker listener, which takes a connection whose TLS
    * hasn't begun and runs it as one on its port, mutual TLS and all. None where the home takes no workers now.
    */
-  readonly workers?: () => ((connection: Duplex) => void) | null
+  readonly workers?: () => ((connection: Duplex, verified: () => void) => void) | null
 }
 
 export interface RelayedDoor {
@@ -286,19 +286,22 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
     }
 
     /**
-     * A worker's stream goes to the home's worker listener as it came, its TLS not yet begun: the listener's mutual TLS
-     * is its proof, so the door holds it as through, counted against its address and network until it closes.
+     * A worker's stream goes to the home's worker listener as it came, its TLS not yet begun. Until the listener's mutual
+     * TLS is through, the worker's certificate checked, it waits as a phone's does before its device proof: let go if
+     * it isn't through in time, and first to make room. Through, it is held as a phone past its proof is.
      */
     const toWorkers = (stream: Relayed, duplex: Duplex) => {
       const inject = given.workers?.() ?? null
       if (!open || inject === null) return cut(stream)
-      stream.secure = true
-      stream.through = true
-      stream.client.waiting--
-      stream.network.waiting--
       duplex.once('close', () => cut(stream))
       try {
-        inject(duplex)
+        inject(duplex, () => {
+          if (stream.done || stream.through) return
+          stream.secure = true
+          stream.through = true
+          stream.client.waiting--
+          stream.network.waiting--
+        })
       } catch {
         cut(stream)
       }

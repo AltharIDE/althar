@@ -280,7 +280,7 @@ const paired = (scope: Scope.Scope) =>
   })
 
 /** The home linked to the relay with a pass its trust root vouches for, and what its link told. */
-const linked = (relay: Relay, workers?: () => ((connection: Duplex) => void) | null) =>
+const linked = (relay: Relay, workers?: () => ((connection: Duplex, verified: () => void) => void) | null) =>
   Effect.gen(function* () {
     const instance = yield* Instance
     const relayed = relayKey(randomBytes(32))
@@ -398,12 +398,18 @@ describe('the home and the relay together', () => {
             ALPNProtocols: ['h2'],
           })
           const met: Array<string> = []
+          // As the home's worker listener does: the door hears a worker is through once its certificate is.
+          const told: Array<() => void> = []
           port.on('secureConnection', (socket) => {
+            told.shift()?.()
             met.push(String(socket.getPeerCertificate().subject.CN))
             socket.end('the worker port')
           })
-          port.on('tlsClientError', () => undefined)
-          const { homeId } = yield* linked(relay, () => (connection) => port.emit('connection', connection))
+          port.on('tlsClientError', () => void told.shift())
+          const { homeId } = yield* linked(relay, () => (connection, verified) => {
+            told.push(verified)
+            port.emit('connection', connection)
+          })
           const name = relayWorkerName(homeId, REGION, DOMAIN)
           const certificate = issueCertificate({
             name: 'worker_1',
