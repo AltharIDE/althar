@@ -1,37 +1,36 @@
 import { Icon } from '../../src/foundations/Icon/Icon'
-import { Logo } from '../../src/foundations/Logo/Logo'
 import { LiveDot } from '../../src/primitives/LiveDot/LiveDot'
 import p from '../../src/screens/ComingNext/RoadmapPicture.module.css'
 import s from './lab.module.css'
 
-/** Claws: an agent of your own, on while you're away, and what it did overnight, on the roadmap's dotted table. */
-export function ClawsPicture() {
+/** Cloud homes: a home Althar runs for you, always on, its projects working while every laptop is shut. */
+export function CloudHomePicture() {
   return (
     <div className={`${p.frame} ${s.benefitFrame}`} aria-hidden="true">
       <div className={s.drawCard}>
         <div className={s.drawHead}>
           <span className={s.drawMark}>
-            <Logo size={12} />
+            <Icon name="home" size={12} />
           </span>
-          <b>Your claw</b>
+          <b>Your home</b>
           <span className={s.drawLive}>
-            <LiveDot pulse /> On
+            <LiveDot /> Online
           </span>
         </div>
         <ul className={s.drawRows}>
           <li>
-            <code>02:14</code>
-            <span>Answered 3 support emails</span>
+            <span className={s.drawProject} style={{ background: 'var(--project-teal)' }} />
+            <span>kestrel-api</span>
+            <code>3 running</code>
           </li>
           <li>
-            <code>06:30</code>
-            <span>Triaged new issues</span>
+            <span className={s.drawProject} style={{ background: 'var(--project-clay)' }} />
+            <span>harbor</span>
+            <code>1 running</code>
           </li>
           <li>
-            <code>08:55</code>
-            <span>
-              <Icon name="pr" size={11} /> Drafted the release notes
-            </span>
+            <Icon name="cloud" size={11} />
+            <span>Althar Cloud · Frankfurt</span>
           </li>
         </ul>
       </div>

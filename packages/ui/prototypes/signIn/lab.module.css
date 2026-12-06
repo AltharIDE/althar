@@ -7,12 +7,30 @@
   color: var(--t-1);
   font-family: var(--font);
 }
+.stage {
+  display: flex;
+  justify-content: center;
+  min-height: 0;
+  background: var(--n-3);
+}
 .window {
   position: relative;
   display: flex;
+  flex: 1;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
+  background: var(--n-2);
+  container-type: inline-size;
+}
+/* W: the window at its narrowest, to see the door fold to one column. */
+.narrowWindow {
+  flex: none;
+  width: 760px;
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-dialog);
 }
 /* Before there is a project the window is all page: the bar only drags it, over the page. */
 .over {
@@ -661,12 +679,117 @@
 .tilesStacked {
   grid-template-columns: 1fr;
 }
-@media (max-width: 900px) {
+/* The door scrolls where the window is too short for it, rather than clipping it. */
+.doorPage {
+  overflow-y: auto;
+  align-items: safe center;
+}
+@container (max-width: 940px) {
   .doorWide {
     grid-template-columns: 1fr;
     row-gap: 24px;
   }
+  .doorWide .benefitPicture {
+    height: 124px;
+  }
+  .doorWide .benefitFrame > * {
+    zoom: 0.64;
+  }
+}
+
+/* ---- Opened from an invitation: the team in place of why ---- */
+.invite {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.inviteHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.inviteMark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--project-indigo);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 650;
+}
+.inviteWords {
+  display: grid;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+.inviteWords b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.invitePicture {
+  height: 220px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.invitePicture .benefitFrame > * {
+  zoom: 1.05;
+}
+.inviteFacts {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+.inviteFacts li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.inviteFacts li > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--t-3);
+}
+.inviteProjects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.inviteProject {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t-1);
+  font-weight: 550;
+}
+.inviteProject i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+/* Signed in: the relay, on at once. */
+.relay {
+  width: 100%;
+  max-width: 620px;
 }
 .settingsWhy {
   margin-top: 18px;
+}
+.drawProject {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
 }

@@ -20,11 +20,22 @@ export type SignIn =
 export const CODE = 'KX4-27Q'
 export const NEXT_CODE = 'R7M-4PW'
 export const PAGE = 'althar.ai/device'
-export const PERSON = { name: 'Mara Okafor', email: 'mara@meridian.dev', initials: 'MO' }
+export const PERSON = { name: 'Mara Okafor', email: 'mara@kestrel.dev', initials: 'MO' }
+
+/** An invitation the app was opened from: the team, who sent it, and to whom. */
+export const INVITE = {
+  team: 'Kestrel Labs',
+  initials: 'KL',
+  from: 'Ada Park',
+  email: 'mara@kestrel.dev',
+  until: '13 December',
+  projects: ['kestrel-api', 'kestrel-web', 'harbor'],
+  people: 12,
+}
 
 export const words = {
   /** What an account is for, and what doesn't change. */
-  why: 'Reach this computer from anywhere today, and be first to get what’s next.',
+  why: 'Reach this computer from anywhere, free, and be first to get what’s next.',
   stays: 'Your projects stay on this computer either way.',
   local: 'Use Althar on this computer',
   localNote: 'Free, with no account. You can sign in later, in Settings.',
