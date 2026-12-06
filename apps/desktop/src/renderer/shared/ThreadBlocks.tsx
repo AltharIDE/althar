@@ -159,6 +159,10 @@ export const text = {
   /** A review or triage bot's words (code-hosts § Review and triage bots): passed to the lead as findings where the project trusts it, else not, with a way to. */
   bot: {
     heard: (name: string) => `Passed to the lead as findings from ${name}, to weigh.`,
+    /** Its pull request is out of rounds: the findings wait for the person's answer, in Needs you. */
+    held: (name: string) => `Not passed to the lead yet: ${name} found this after the rounds ran out. It waits for your answer.`,
+    /** The lead took this finding already (by file and words, not by comment): it isn't sent again. */
+    repeat: (name: string) => `The lead already took this finding from ${name}. It isn’t sent again.`,
     quiet: (name: string) => `The lead doesn’t hear ${name}: this project doesn’t trust it yet.`,
     trust: (name: string) => `Trust ${name}`,
     trusting: 'Trusting…',
@@ -578,7 +582,16 @@ function ArrivalView({
  */
 function BotFoot({ bot, onTrustBot }: { bot: NonNullable<ArrivalContent['bot']>; onTrustBot?: (login: string) => Promise<void> }) {
   const [trust, setTrust] = useState<'idle' | 'trusting' | 'trusted' | { readonly failed: string }>('idle')
-  if (bot.trusted) return <span>{text.bot.heard(bot.name)}</span>
+  if (bot.trusted)
+    return (
+      <span>
+        {bot.delivery === 'held'
+          ? text.bot.held(bot.name)
+          : bot.delivery === 'repeat'
+            ? text.bot.repeat(bot.name)
+            : text.bot.heard(bot.name)}
+      </span>
+    )
   if (trust === 'trusted') return <span>{text.bot.trusted(bot.name)}</span>
   return (
     <>

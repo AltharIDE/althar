@@ -91,7 +91,7 @@ export interface Need {
   /** A step stuck on its agent's sign-in, by the agent's id: its line signs it in again, as the task's card does. */
   readonly signIn?: string
   /** Findings of a trusted review bot held for want of rounds: the task whose line answers them (Let the lead take another, Leave them). */
-  readonly botHold?: string
+  readonly botHold?: { readonly taskId: string; readonly hold: string }
   /** A ready change: the task, and the one next thing its pull request needs, done from its line where the place offers it. */
   readonly ready?: { readonly task: HomeTask; readonly next: Next }
   /** Answered here: which way, what was said, and where it was kept or what to do instead. */
@@ -324,7 +324,7 @@ export const needsOf = ({
         title: task.title,
         ...(brief === undefined ? {} : { brief }),
         ...(next === null ? {} : { ready: { task, next } }),
-        ...(task.botsHeld == null ? {} : { botHold: task.taskId }),
+        ...(task.botsHeld == null || task.botHold == null ? {} : { botHold: { taskId: task.taskId, hold: task.botHold } }),
       },
     ]
   }),
@@ -456,7 +456,7 @@ export function needLineOf(
             </Button>
           )
         ) : need.botHold !== undefined ? (
-          <BotHoldButtons taskId={need.botHold} />
+          <BotHoldButtons taskId={need.botHold.taskId} hold={need.botHold.hold} />
         ) : need.signIn !== undefined && onSignIn !== undefined ? (
           // What puts it right, as the task's card offers first; once signed in, its task's Try again picks up where it stopped.
           <Button size="small" onClick={() => onSignIn(need.signIn ?? '')}>

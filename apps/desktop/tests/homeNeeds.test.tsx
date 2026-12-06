@@ -122,6 +122,32 @@ describe('a ready task’s line', () => {
   })
 })
 
+describe('findings a trusted review bot left held for want of rounds', () => {
+  const line = 'CodeRabbit has found more after 3 rounds. Let the lead take another, or leave them.'
+
+  it('says it in one line on the home and answers at once from its two buttons, carrying the hold the line showed', async () => {
+    const [need] = needsOf({
+      calls: [],
+      ready: [task({ kind: 'change', change: change({ draft: false }), botsHeld: line, botHold: 'link-1:abc' })],
+      refs,
+      agentName,
+    })
+    expect(need?.brief).toBe(line)
+    const { client } = fakeClient()
+    withServices(<>{needLineOf(need!, { onOpen: vi.fn(), onAnswer: vi.fn(), onNext: vi.fn() })}</>, client)
+    expect(screen.getByRole('button', { name: 'Leave them' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Let the lead take another' }))
+    // Acknowledged on the press, before the runtime answers.
+    expect(screen.getByText('Sent to the lead.')).toBeTruthy()
+    await waitFor(() => expect(client.answerBotHold).toHaveBeenCalledWith('t1', 'link-1:abc', 'again'))
+  })
+
+  it('offers no answer for a hold it can’t name', () => {
+    const [need] = needsOf({ calls: [], ready: [task({ kind: 'change', change: change(), botsHeld: line })], refs, agentName })
+    expect(need?.botHold).toBeUndefined()
+  })
+})
+
 describe('calls answered here', () => {
   it('stay where they came among those still listed, before one at the same time by id, or last after all of them', () => {
     const listed = [call('b', '2026-10-07T09:10:00.000Z'), call('d', '2026-10-07T09:20:00.000Z')]

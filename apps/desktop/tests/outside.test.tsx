@@ -770,6 +770,31 @@ describe('the thread, reaching outside', () => {
     expect(screen.queryByRole('button', { name: 'Trust Claude' })).toBeNull()
   })
 
+  it('says a trusted bot’s finding waits for the person where its pull request is out of rounds, and that the lead took a repeat already', async () => {
+    const { client } = fakeClient({
+      getThread: vi.fn(async (): Promise<ThreadSnapshot> =>
+        snapshot({
+          items: [
+            items.arrival({
+              from: 'coderabbitai[bot]',
+              text: 'Cap the retries.',
+              bot: { login: 'coderabbitai[bot]', name: 'CodeRabbit', trusted: true, delivery: 'held' },
+            }),
+            items.arrival({
+              from: 'coderabbitai[bot]',
+              text: 'Cap the retries.',
+              bot: { login: 'coderabbitai[bot]', name: 'CodeRabbit', trusted: true, delivery: 'repeat' },
+            }),
+          ],
+        }),
+      ),
+    })
+    withServices(<Task />, client)
+    expect(await screen.findByText(/Not passed to the lead yet: CodeRabbit found this after the rounds ran out/)).toBeTruthy()
+    expect(screen.getByText('The lead already took this finding from CodeRabbit. It isn’t sent again.')).toBeTruthy()
+    expect(screen.queryByText(/Passed to the lead as findings/)).toBeNull()
+  })
+
   it('builds blocks for arrivals in their place', () => {
     const blocks = blocksOf({ items: [items.you('Hi'), items.arrival()], turnRunning: false, worktree: null }, new Map(), () => '1m')
     expect(blocks.map((block) => block.kind)).toEqual(['you', 'arrival'])

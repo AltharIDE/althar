@@ -643,8 +643,8 @@ export interface Client {
   readonly changeTeam: (taskId: string, steps: ReadonlyArray<PlanStep>) => Promise<void>
   /** Turns down the review a change was offered as its work turned real: it isn't offered again. */
   readonly declineReview: (taskId: string) => Promise<void>
-  /** Answers what a trusted review bot found after its pull request's rounds ran out: one more round for the lead, or let them go. */
-  readonly answerBotHold: (taskId: string, answer: 'again' | 'leave') => Promise<void>
+  /** Answers what a trusted review bot found after its pull request's rounds ran out (the hold the card showed): one more round for the lead, or let them go. */
+  readonly answerBotHold: (taskId: string, hold: string, answer: 'again' | 'leave') => Promise<void>
   /** Changes what an issue the coordinator drafted says, before it is filed. */
   readonly changeIssueDraft: (
     draftId: string,
@@ -1371,7 +1371,7 @@ export const connect = async (
       ),
     changeTeam: (taskId, steps) => command((commandId) => api.ChangeTeam({ commandId, taskId, steps })),
     declineReview: (taskId) => command((commandId) => api.DeclineReview({ commandId, taskId })),
-    answerBotHold: (taskId, answer) => command((commandId) => api.AnswerBotHold({ commandId, taskId, answer })),
+    answerBotHold: (taskId, hold, answer) => command((commandId) => api.AnswerBotHold({ commandId, taskId, hold, answer })),
     changeIssueDraft: (draftId, edit) => command((commandId) => api.ChangeIssueDraft({ commandId, draftId, ...edit })),
     fileIssueDraft: (draftId) => command((commandId) => api.FileIssueDraft({ commandId, draftId })),
     discardIssueDraft: (draftId) => command((commandId) => api.DiscardIssueDraft({ commandId, draftId })),

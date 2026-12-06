@@ -2527,8 +2527,17 @@ export const ArrivalItem = Schema.Struct({
     /**
      * Said by a review or triage bot (code-hosts § Review and triage bots): `trusted`, it reached the lead as findings; not, it didn't, and this, the first it
      * said on the pull request, offers to trust it. Absent for anyone else, and for a bot Althar doesn't recognise as a reviewer.
+     * Of a trusted bot's, `delivery` says what became of it: absent, it went to the lead; `held`, its pull request was out of
+     * rounds and it waits for the person's answer; `repeat`, the lead took it already and it isn't sent again.
      */
-    bot: Schema.optional(Schema.Struct({ login: Schema.String, name: Schema.String, trusted: Schema.Boolean })),
+    bot: Schema.optional(
+      Schema.Struct({
+        login: Schema.String,
+        name: Schema.String,
+        trusted: Schema.Boolean,
+        delivery: Schema.optional(Schema.Literals(['held', 'repeat'])),
+      }),
+    ),
   }),
 })
 
@@ -3175,6 +3184,8 @@ export const TaskCard = Schema.Struct({
    * (code-hosts § Review and triage bots): the one line Needs you says. Answered with AnswerBotHold.
    */
   botsHeld: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Which hold `botsHeld` says, for the answer to carry: refused where what waits has changed since the card was drawn. */
+  botHold: Schema.optional(Schema.NullOr(Schema.String)),
   /**
    * Its branch conflicts with its default branch, and Althar didn't ask its
    * lead to resolve it though the rules say it resolves conflicts: why, in a
@@ -4488,6 +4499,8 @@ export const ThreadSnapshot = Schema.Struct({
     checksBack: Schema.optional(Schema.NullOr(Schema.String)),
     /** What a trusted review bot found after the pull request's rounds ran out, in a line, as its card says. */
     botsHeld: Schema.optional(Schema.NullOr(Schema.String)),
+    /** Which hold `botsHeld` says, for the answer to carry. */
+    botHold: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why its conflict with its default branch wasn't asked of its lead, as its card says, beside Resolve now. */
     conflictUnsent: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why Althar couldn't look for a conflict with its default branch, as its card says, beside Look again. */
@@ -6538,9 +6551,10 @@ const WorkApi = RpcGroup.make(
   command('DeclineReview', { taskId: Schema.String }, Schema.Void),
   /**
    * The person's answer to what a trusted review bot found after its pull request's rounds ran out: `again` gives the lead one
-   * more round with those findings, `leave` lets them go. Nothing but this answer sends them.
+   * more round with those findings, `leave` lets them go. Nothing but this answer sends them. `hold` is the one the card
+   * showed (`botHold`): an answer to one that has changed since is refused.
    */
-  command('AnswerBotHold', { taskId: Schema.String, answer: Schema.Literals(['again', 'leave']) }, Schema.Void),
+  command('AnswerBotHold', { taskId: Schema.String, hold: Schema.String, answer: Schema.Literals(['again', 'leave']) }, Schema.Void),
   /**
    * One small change's own word on its review after the merge, over its project's rule (`afterMergeReview`), until it merges:
    * `review`, reviewed after it merges though the rule says none; `none`, not reviewed after it; null, as the rule says. Its

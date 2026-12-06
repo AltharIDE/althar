@@ -19,18 +19,20 @@ export const botHoldText = {
   left: 'Left.',
 }
 
-export function BotHoldButtons({ taskId }: { taskId: string }) {
+export function BotHoldButtons({ taskId, hold }: { taskId: string; hold: string }) {
   const { client, cache } = useServices()
   const [answered, setAnswered] = useState<'again' | 'leave' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const answer = (how: 'again' | 'leave') => {
     setError(null)
     setAnswered(how)
-    client.answerBotHold(taskId, how).then(
+    client.answerBotHold(taskId, hold, how).then(
       () => void cache.invalidateQueries({ queryKey: ['board'] }),
       (failure: unknown) => {
         setAnswered(null)
         setError(messageOf(failure))
+        // The hold may have changed, or gone: the card is drawn again from what is now.
+        void cache.invalidateQueries({ queryKey: ['board'] })
       },
     )
   }

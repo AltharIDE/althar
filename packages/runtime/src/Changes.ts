@@ -40,7 +40,7 @@ import type { Conflict } from './conflicts'
 import { Connections, NotConnected } from './Connections'
 import { type Memory, coAuthorOn, creditBranch, recallMade, rememberMade, withoutAgentCredit } from './credit'
 import { Errands } from './Errands'
-import { ChangedSinceSeen, NotFound, ShipRefused } from './errors'
+import { ChangedSinceSeen, ChangeRefused, NotFound, ShipRefused } from './errors'
 import { taskShown } from './evidence'
 import { contained } from './Failures'
 import { FastLane } from './fastLane'
@@ -50,7 +50,7 @@ import { Instance } from './Instance'
 import { IssueChanges } from './IssueChanges'
 import { makeKeyedLock } from './keyedLock'
 import { LeftBehind } from './LeftBehind'
-import { botRoundsOf, heldLine, heldNames } from './botRounds'
+import { botRoundsOf, heldLine, heldNames, holdIdOf } from './botRounds'
 import { Live, type LiveEvent } from './Live'
 import { conflictsOf } from './localMerge'
 import { Models } from './Models'
@@ -160,12 +160,12 @@ export class Changes extends Context.Service<
      * What a trusted review bot found that waits for the person because the pull request's rounds ran out (code-hosts § Review
      * and triage bots): the one line Needs you says, or null where nothing waits, or the task has no open pull request.
      */
-    botHold(taskId: string): Effect.Effect<{ readonly line: string } | null, unknown>
+    botHold(taskId: string): Effect.Effect<{ readonly line: string; readonly hold: string } | null, unknown>
     /**
-     * The person's answer to what `botHold` says: `again` gives the lead one more round with what waited, `leave` lets it go.
-     * Recorded as it is answered, and a lead woken by it takes it as a turn of its own.
+     * The person's answer to what `botHold` says, by its `hold`: `again` gives the lead one more round with what waited, `leave`
+     * lets it go. Refused where that hold has changed since it was shown. A lead woken by it takes it as a turn of its own.
      */
-    answerBotHold(taskId: string, answer: 'again' | 'leave'): Effect.Effect<void, unknown>
+    answerBotHold(taskId: string, hold: string, answer: 'again' | 'leave'): Effect.Effect<void, unknown>
     /**
      * Settles a task with pull requests as done where every repository of it
      * is merged and no commit is left after its pull requests, as a merge
@@ -1731,16 +1731,19 @@ export class Changes extends Context.Service<
               for (const link of yield* linksOf(taskId)) {
                 if (link.listening !== 1 || (yield* decodeSnapshot(link.snapshot)).state !== 'open') continue
                 const standing = yield* botRoundsOf(link.id)
-                if (standing.held.length > 0) return { line: heldLine(heldNames(standing.held), standing.taken) }
+                if (standing.held.length > 0)
+                  return { line: heldLine(heldNames(standing.held), standing.taken), hold: holdIdOf(link.id, standing.held) }
               }
               return null
             }),
           ),
-        answerBotHold: (taskId, answer) =>
+        answerBotHold: (taskId, hold, answer) =>
           provide(
             locked(taskId)(
               Effect.gen(function* () {
-                for (const link of yield* linksOf(taskId)) yield* answerHeld(link, answer)
+                const link = (yield* linksOf(taskId)).find((one) => one.id === hold.slice(0, hold.lastIndexOf(':')))
+                if (link === undefined) return yield* new ChangeRefused({ message: 'Those findings are not waiting on this task now.' })
+                yield* answerHeld(link, answer, hold)
                 wakeNow(taskId)
               }),
             ),

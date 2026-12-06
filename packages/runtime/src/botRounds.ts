@@ -10,7 +10,9 @@ import { SqlClient } from 'effect/sql'
  * has, and a finding the lead already took isn't sent again. All of it is kept as observations of the pull request's
  * link, so it survives a restart:
  *
- * - `bot_round`: a batch of findings sent to the lead, one round however many bots were in it.
+ * - `bot_round`: a round the lead took, with the head of the pull request it answers. A push is a round, however many bots
+ *   spoke since and however many looks it took to hear them: what a bot says at a head a round was already taken for joins
+ *   that round, so two bots that comment a look apart on one push spend one round between them.
  * - `bot_finding`: a finding sent (or left), by its key.
  * - `bot_held`: a finding held back because the rounds ran out, with what it said, waiting for the person.
  * - `bot_release`: the person's answer: `again` (one more round, the held findings sent) or `leave` (let go of them).
@@ -69,11 +71,14 @@ export const botRoundsOf = (linkId: string) =>
         ORDER BY observed_at, rowid`
     let taken = 0
     let grants = 0
+    let lastHead: string | null = null
     let held: Array<HeldFinding> = []
     for (const row of rows) {
       const payload = JSON.parse(row.payload) as Record<string, unknown>
-      if (row.kind === 'bot_round') taken += 1
-      else if (row.kind === 'bot_release') {
+      if (row.kind === 'bot_round') {
+        taken += 1
+        lastHead = typeof payload['sha'] === 'string' ? payload['sha'] : null
+      } else if (row.kind === 'bot_release') {
         if (payload['how'] === 'again') grants += 1
         held = []
       } else
@@ -84,7 +89,7 @@ export const botRoundsOf = (linkId: string) =>
           said: payload['said'] as KeptSaid,
         })
     }
-    return { taken, grants, held }
+    return { taken, grants, held, lastHead }
   })
 
 /** Whether a finding was sent or left already, or waits held: the lead doesn't take it again. */
@@ -97,6 +102,21 @@ export const findingKnown = (linkId: string, key: string) =>
           AND json_extract(payload, '$.id') IN (${`finding:${key}`}, ${`held:${key}`})`
     return (row?.n ?? 0) > 0
   })
+
+/**
+ * Which hold Needs you shows, by its pull request's link and the findings it holds: an answer carries it, and where what waits
+ * has changed since (it was answered, or the bot found more), the answer is refused, not applied to what the person never saw.
+ */
+export const holdIdOf = (linkId: string, held: ReadonlyArray<HeldFinding>) =>
+  `${linkId}:${createHash('sha256')
+    .update(
+      held
+        .map((one) => one.key)
+        .toSorted()
+        .join('\u0000'),
+    )
+    .digest('hex')
+    .slice(0, 16)}`
 
 const listed = (names: ReadonlyArray<string>) =>
   names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`

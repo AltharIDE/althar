@@ -17,18 +17,18 @@ afterEach(cleanup)
 describe('findings held for want of rounds', () => {
   it('lets the lead take another, and says so at once', async () => {
     const { client } = fakeClient()
-    withServices(<BotHoldButtons taskId="t" />, client)
+    withServices(<BotHoldButtons taskId="t" hold="link:abc" />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Let the lead take another' }))
     expect(screen.getByText('Sent to the lead.')).toBeTruthy()
-    await waitFor(() => expect(client.answerBotHold).toHaveBeenCalledWith('t', 'again'))
+    await waitFor(() => expect(client.answerBotHold).toHaveBeenCalledWith('t', 'link:abc', 'again'))
   })
 
   it('leaves them, and goes back to its buttons, saying why, where that fails', async () => {
     const { client } = fakeClient()
     vi.mocked(client.answerBotHold).mockRejectedValueOnce(new Error('The runtime is busy.'))
-    withServices(<BotHoldButtons taskId="t" />, client)
+    withServices(<BotHoldButtons taskId="t" hold="link:abc" />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Leave them' }))
-    await waitFor(() => expect(client.answerBotHold).toHaveBeenCalledWith('t', 'leave'))
+    await waitFor(() => expect(client.answerBotHold).toHaveBeenCalledWith('t', 'link:abc', 'leave'))
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Leave them' })).toBeTruthy()
   })
