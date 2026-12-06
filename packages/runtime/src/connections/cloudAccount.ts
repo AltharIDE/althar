@@ -10,9 +10,10 @@ import {
   type CloudSignInWays,
 } from '@althar/contracts'
 import type { Fetch } from '@althar/connectors'
-import { Clock, Context, Duration, Effect, Fiber, Layer, Schema, Scope, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Fiber, Layer, Schema, Scope, Semaphore, Stream } from 'effect'
 
 import { Background } from '../kit/background/background'
+import { listeners } from '../kit/background/listeners'
 import { RuntimeConfig } from '../store/instance/config'
 import { Live } from '../store/instance/live'
 import { Secrets } from './secrets'
@@ -37,6 +38,11 @@ import { Secrets } from './secrets'
  * computer removed, or the account gone; or ran out, unused for thirty days. Either way this computer is signed out,
  * says why, and keeps who it was, until the person signs in again or signs out themselves. The window hears of each
  * change on the feed, with nothing of the account in it, and reads the account again.
+ *
+ * A call is bound to the session it was made on: a sign-in that replaced it meanwhile (signing in again, as proof, or
+ * to another account) is never renewed, signed out or written to on its behalf, and what can't be taken back is done
+ * only for the account the person asked it of. Signing out forgets the session here first, so this computer is
+ * signed out at once whether or not the cloud can be reached, and then ends it there.
  */
 
 /** Where the account is, unless the host says otherwise. */
@@ -74,6 +80,8 @@ const Tokens = Schema.Struct({
 })
 /** Who is signed in, as the cloud's `/me` says and as it is kept: the cloud's own fields, where it gave them. */
 const Me = Schema.Struct({
+  /** The account's id: kept from this release on, so a session kept before has none until it is read again. */
+  id: Schema.optional(Schema.String),
   name: Schema.String,
   email: Schema.optional(Schema.NullOr(Schema.String)),
   handle: Schema.optional(Schema.NullOr(Schema.String)),
@@ -151,6 +159,7 @@ export class CloudRefusal extends Schema.TaggedError<CloudRefusal>()('CloudRefus
     'sign_in_again',
     'sole_owner',
     'gone',
+    'another_account',
     'refused',
   ]),
   /** The handle that was taken, as the cloud reads it: trimmed and in lowercase. */
@@ -181,6 +190,15 @@ interface Flow {
   state: CloudSignInState
   fiber?: Fiber.Fiber<void>
 }
+
+/** A session as a call holds it: as kept, and which one it is (`era`), each sign-in keeping a new one. */
+interface Held {
+  readonly session: Kept
+  readonly era: number
+}
+
+/** The same account, as far as is known: a session kept before ids were has none, and is taken for another. */
+const samePerson = (a: Me, b: Me) => a.id !== undefined && a.id === b.id
 
 /**
  * What the cloud answered: its body when it took the call; the reason when it refused one (`status_…` where it gave
@@ -234,13 +252,14 @@ export class CloudAccount extends Context.Service<
     setPicture(bytes: Uint8Array): Effect.Effect<CloudPerson, CloudRefusal>
     readonly removePicture: Effect.Effect<CloudPerson, CloudRefusal>
     readonly ways: Effect.Effect<CloudSignInWays, CloudRefusal>
-    removePasskey(passkeyId: string): Effect.Effect<void, CloudRefusal>
-    unlinkProvider(provider: CloudProvider): Effect.Effect<void, CloudRefusal>
+    removePasskey(passkeyId: string, account?: string): Effect.Effect<void, CloudRefusal>
+    unlinkProvider(provider: CloudProvider, account?: string): Effect.Effect<void, CloudRefusal>
     readonly places: Effect.Effect<ReadonlyArray<CloudPlace>, CloudRefusal>
     endPlace(placeId: string): Effect.Effect<void, CloudRefusal>
     /** Opens the page where the person proves it is them with a passkey: the page. */
     readonly confirm: Effect.Effect<{ readonly page: string }, CloudRefusal>
-    readonly scheduleDeletion: Effect.Effect<{ readonly dueAt: string }, CloudRefusal>
+    /** `account`, the account the person asked it of: refused (`another_account`) where another is signed in now. */
+    scheduleDeletion(account?: string): Effect.Effect<{ readonly dueAt: string }, CloudRefusal>
     readonly cancelDeletion: Effect.Effect<void, CloudRefusal>
     /**
      * For the rest of the runtime, as the relay's keys and passes: a call to the cloud's API (`/api` before `path`) on
@@ -248,6 +267,11 @@ export class CloudAccount extends Context.Service<
      * computer out, says why, and is told on the feed (`CloudAccount`), as here.
      */
     authorized(path: string, init?: { readonly method?: string; readonly body?: unknown }): Effect.Effect<CloudAnswer>
+    /**
+     * For the rest of the runtime, as the relay: once each time the account changed (signed in, signed out, ended
+     * elsewhere, or who it is changed), as the window is told. Nothing of the account in it: read it again.
+     */
+    readonly changes: Stream.Stream<void>
   }
 >()('@althar/runtime/CloudAccount') {
   static readonly layer: Layer.Layer<CloudAccount, never, RuntimeConfig | Secrets | Live> = Layer.effect(
@@ -263,6 +287,10 @@ export class CloudAccount extends Context.Service<
       const flows = new Map<string, Flow>()
       // The session is renewed, kept and forgotten one at a time: a refresh token used twice ends the session.
       const lock = Semaphore.makeUnsafe(1)
+      // Which session is kept: one more each time a sign-in keeps one, or it is forgotten. Read and moved inside the lock.
+      let era = 0
+      // How often who is signed in was written: a read of them begun before a write is older than it, and isn't kept.
+      let changes = 0
       /** The person's picture, by its id at the cloud, as a `data:` URL: the current one only. */
       const pictures = new Map<string, string>()
       let made = 0
@@ -270,7 +298,8 @@ export class CloudAccount extends Context.Service<
       yield* Effect.addFinalizer(() => Effect.sync(() => flows.clear()))
 
       /** The window hears the account changed, and reads it again: nothing of it goes on the feed, which every client hears. */
-      const told = live.publish({ _tag: 'CloudAccount' })
+      const changed = listeners<void>()
+      const told = Effect.andThen(live.publish({ _tag: 'CloudAccount' }), changed.tell(undefined))
 
       /** A call to the cloud's API, with JSON both ways. */
       const ask = (path: string, init: Ask) =>
@@ -333,6 +362,7 @@ export class CloudAccount extends Context.Service<
       const personOf = (me: Me): CloudPerson => {
         const picture = me.avatar == null ? undefined : pictures.get(me.avatar)
         return {
+          ...(me.id === undefined ? {} : { id: me.id }),
           name: me.name,
           email: me.email ?? '',
           ...(me.handle == null ? {} : { handle: me.handle }),
@@ -362,34 +392,47 @@ export class CloudAccount extends Context.Service<
       const endHere = (why: Ended['why'], person: Me) =>
         Effect.gen(function* () {
           const at = new Date(yield* Clock.currentTimeMillis).toISOString()
+          era += 1
+          changes += 1
           yield* secrets.set(ENDED, JSON.stringify({ why, person, at, aside: false } satisfies Ended))
           yield* secrets.remove(SESSION)
           yield* secrets.remove(DEVICE_KEY)
         }).pipe(Effect.ignore, Effect.andThen(told))
 
+      /** Asks the cloud for a new pair of tokens for a session, by its refresh token signed with the device key. */
+      const renew = (session: Kept, key: KeyObject) =>
+        ask('/token', {
+          body: {
+            grantType: 'refresh_token',
+            refreshToken: session.refreshToken,
+            signature: signature(key, refreshInput(session.refreshToken)),
+          },
+        })
+
       /**
        * The session as kept, its access token good for a minute more: renewed where it isn't, or where the cloud turned
-       * it down (`force`). Renewed, the new refresh token is kept in place of the one used.
+       * down the token kept now (`force`). Renewed, the new refresh token is kept in place of the one used. Held for a
+       * call (`on`), it is that call's session: where a sign-in has since kept another, the call goes on, on it, only
+       * for the same account, and otherwise nothing is renewed or ended on its behalf.
        */
-      const fresh = (force: boolean): Effect.Effect<Kept, CloudRefusal> =>
+      const fresh = (force: boolean, on?: Held): Effect.Effect<Held, CloudRefusal> =>
         lock.withPermits(1)(
           Effect.gen(function* () {
             const session = yield* kept
             if (session === null) return yield* refused('signed_out')
+            const replaced = on !== undefined && on.era !== era
+            if (replaced && !samePerson(on.session.person, session.person)) return yield* refused('another_account')
             const now = yield* Clock.currentTimeMillis
-            if (!force && Date.parse(session.expiresAt) - now > EARLY) return session
+            // Renewed where the cloud turned down the token kept now: not where another call turned down with it renewed it
+            // already, or where a sign-in kept a new session since.
+            const turnedDown = force && (on === undefined || (!replaced && on.session.accessToken === session.accessToken))
+            if (!turnedDown && Date.parse(session.expiresAt) - now > EARLY) return { session, era }
             const key = yield* keptKey
             if (key === null) {
               yield* endHere('ran_out', session.person)
               return yield* refused('signed_out')
             }
-            const answer = yield* ask('/token', {
-              body: {
-                grantType: 'refresh_token',
-                refreshToken: session.refreshToken,
-                signature: signature(key, refreshInput(session.refreshToken)),
-              },
-            })
+            const answer = yield* renew(session, key)
             if (!answer.ok) {
               const why =
                 answer.reason === null
@@ -413,65 +456,85 @@ export class CloudAccount extends Context.Service<
               ...(tokens.value.session === undefined ? {} : { sessionId: tokens.value.session }),
             }
             yield* keep(renewed).pipe(Effect.catch(() => refused('refused')))
-            return renewed
+            return { session: renewed, era }
           }),
         )
 
       /**
-       * A call about the person's account, on the session: what the cloud answered, or why it refused, as the window says
-       * it (`also` for what a call's refusals mean besides). A session that ended meanwhile signs this computer out.
+       * A call on the session (`at`, where the caller holds one already), as the cloud answered it, and the session it
+       * answered on. Turned down, the token is renewed and it is asked again; a session that ended meanwhile signs this
+       * computer out, where it is still the one kept. Fails only where nobody is signed in any more (`signed_out`), another
+       * account is (`another_account`), or the session couldn't be renewed.
        */
-      /**
-       * A call on the session, as the cloud answered it. Turned down, the token is renewed and it is asked again; a
-       * session that ended meanwhile signs this computer out. Fails only where nobody is signed in any more
-       * (`signed_out`) or the session couldn't be renewed.
-       */
-      const onSession = (path: string, init: Ask): Effect.Effect<Answer, CloudRefusal> =>
+      const onSession = (path: string, init: Ask, at?: Held): Effect.Effect<{ answer: Answer; held: Held }, CloudRefusal> =>
         Effect.gen(function* () {
-          let answer = yield* ask(path, { ...init, token: (yield* fresh(false)).accessToken })
+          let held = yield* fresh(false, at)
+          let answer = yield* ask(path, { ...init, token: held.session.accessToken })
           // Turned down: the session may have ended meanwhile, which renewing it says.
-          if (!answer.ok && answer.status === 401) answer = yield* ask(path, { ...init, token: (yield* fresh(true)).accessToken })
+          if (!answer.ok && answer.status === 401) {
+            held = yield* fresh(true, held)
+            answer = yield* ask(path, { ...init, token: held.session.accessToken })
+          }
           if (!answer.ok && (answer.status === 401 || answer.reason === 'session_ended')) {
-            const session = yield* kept
-            if (session !== null) yield* lock.withPermits(1)(endHere('elsewhere', session.person))
+            const ended = held
+            yield* lock.withPermits(1)(
+              Effect.gen(function* () {
+                const session = yield* kept
+                if (session !== null && era === ended.era) yield* endHere('elsewhere', session.person)
+              }),
+            )
             return yield* refused('signed_out')
           }
-          return answer
+          return { answer, held }
         })
 
       /**
-       * A call about the person's account, on the session: what the cloud answered, or why it refused, as the window says
-       * it (`also` for what a call's refusals mean besides).
+       * A call about the person's account, on the session: what the cloud answered and the session it answered on, or why
+       * it refused, as the window says it (`also` for what a call's refusals mean besides).
        */
-      const authed = (path: string, init: Ask, also: Readonly<Record<string, Why>> = {}) =>
-        Effect.flatMap(onSession(path, init), (answer) => {
-          if (answer.ok) return Effect.succeed(answer.body)
+      const authed = (path: string, init: Ask, also: Readonly<Record<string, Why>> = {}, at?: Held) =>
+        Effect.flatMap(onSession(path, init, at), ({ answer, held }) => {
+          if (answer.ok) return Effect.succeed({ body: answer.body, held })
           if (answer.status === null || answer.status >= 500) return refused('unreachable')
           return refused((answer.reason === null ? undefined : (also[answer.reason] ?? REFUSED[answer.reason])) ?? 'refused')
+        })
+
+      /** The session kept now, for a change that can't be taken back: none, where it isn't the account it was asked of. */
+      const holding = (account: string | undefined) =>
+        Effect.gen(function* () {
+          const held = yield* fresh(false)
+          if (account !== undefined && held.session.person.id !== account) return yield* refused('another_account')
+          return held
         })
 
       const decoded = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, body: unknown) =>
         Effect.fromOption(Schema.decodeUnknownOption(schema)(body)).pipe(Effect.catch(() => refused('unreachable')))
 
-      /** Who is signed in, changed as the cloud now says, and kept; nothing where nobody is signed in any more. */
-      const keepPerson = (change: (was: Me) => Me) =>
+      /**
+       * Who is signed in, changed as the cloud now says on the session it answered on (`on`), and kept: who is kept now.
+       * Another session kept since, or, for a read begun at `since`, a change written since, and what is kept stays.
+       */
+      const keepPerson = (on: Held, change: (was: Me) => Me, since?: number) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
             const session = yield* kept
             if (session === null) return yield* refused('signed_out')
+            if (on.era !== era || (since !== undefined && since !== changes)) return session.person
             const person = change(session.person)
             yield* keep({ ...session, person }).pipe(Effect.catch(() => refused('refused')))
+            changes += 1
             return person
           }),
         )
 
       /** Who is signed in, read again from the cloud, with their picture: the window told where anything changed. */
       const readMe = Effect.gen(function* () {
-        const before = yield* kept
-        const me = yield* decoded(Me, yield* authed('/me', { method: 'GET' }))
-        const person = yield* keepPerson(() => me)
+        const since = changes
+        const { body, held } = yield* authed('/me', { method: 'GET' })
+        const me = yield* decoded(Me, body)
+        const person = yield* keepPerson(held, () => me, since)
         const newPicture = yield* fetchPicture(person.avatar)
-        if (newPicture || JSON.stringify(before?.person) !== JSON.stringify(person)) yield* told
+        if (newPicture || JSON.stringify(held.session.person) !== JSON.stringify(person)) yield* told
       })
 
       // While signed in, as the runtime starts and every quarter of an hour: who they are, and whether they still are.
@@ -554,6 +617,8 @@ export class CloudAccount extends Context.Service<
             const before = yield* lock.withPermits(1)(
               Effect.gen(function* () {
                 const was = yield* kept
+                era += 1
+                changes += 1
                 yield* keep({
                   accessToken: tokens.value.accessToken,
                   refreshToken: tokens.value.refreshToken,
@@ -589,25 +654,52 @@ export class CloudAccount extends Context.Service<
           return flow?.fiber === undefined ? Effect.void : Fiber.interrupt(flow.fiber)
         })
 
+      /** Ends a session this computer has forgotten at the cloud, where it can be reached: renewed first where its token ended. */
+      const endAtCloud = (session: Kept) =>
+        Effect.gen(function* () {
+          let token = session.accessToken
+          if (Date.parse(session.expiresAt) - (yield* Clock.currentTimeMillis) <= EARLY) {
+            const key = yield* keptKey
+            const answer = key === null ? null : yield* renew(session, key)
+            const tokens = answer?.ok === true ? Schema.decodeUnknownOption(Tokens)(answer.body) : null
+            // Ended there already, or unreached: forgotten here is what was asked.
+            if (tokens === null || tokens._tag === 'None') return
+            token = tokens.value.accessToken
+          }
+          yield* ask('/sign-out', { token })
+        })
+
       const signOut = Effect.gen(function* () {
-        // With a token the cloud still takes, so the session ends there too; forgotten here whether or not.
-        const session = yield* fresh(false).pipe(Effect.orElseSucceed(() => null))
-        if (session !== null) yield* ask('/sign-out', { token: session.accessToken })
-        yield* lock.withPermits(1)(Effect.all([secrets.remove(SESSION), secrets.remove(ENDED)]).pipe(Effect.ignore))
+        // Forgotten here first, so this computer is signed out at once, reached or not; then ended at the cloud behind it.
+        const was = yield* lock.withPermits(1)(
+          Effect.gen(function* () {
+            const session = yield* kept
+            era += 1
+            changes += 1
+            yield* Effect.all([secrets.remove(SESSION), secrets.remove(ENDED)]).pipe(Effect.ignore)
+            return session
+          }),
+        )
         yield* told
+        if (was !== null) yield* background.fork('CloudAccount.signOut', endAtCloud(was), scope)
       })
 
       return CloudAccount.of({
+        changes: Stream.unwrap(Effect.map(changed.listen, Stream.fromQueue)),
         authorized: (path, init = {}) =>
           onSession(path, {
             ...(init.method === undefined ? {} : { method: init.method }),
             ...(init.body === undefined ? {} : { body: init.body }),
           }).pipe(
-            Effect.map((answer): CloudAnswer =>
+            Effect.map(({ answer }): CloudAnswer =>
               answer.ok ? answer : { ok: false, reason: answer.status === null ? null : answer.reason },
             ),
+            // Signed out, or signed in to another account since it was asked: the session it was asked on ended.
             Effect.catch((refusal) =>
-              Effect.succeed<CloudAnswer>({ ok: false, reason: refusal.why === 'signed_out' ? 'signed_out' : null }),
+              Effect.succeed<CloudAnswer>({
+                ok: false,
+                reason: refusal.why === 'signed_out' || refusal.why === 'another_account' ? 'signed_out' : null,
+              }),
             ),
           ),
         account: Effect.gen(function* () {
@@ -640,7 +732,7 @@ export class CloudAccount extends Context.Service<
           .pipe(Effect.ignore, Effect.andThen(told)),
         changeProfile: (change) =>
           Effect.gen(function* () {
-            const body = yield* authed('/me', {
+            const { body, held } = yield* authed('/me', {
               method: 'PATCH',
               body: {
                 ...(change.name === undefined ? {} : { name: change.name }),
@@ -655,29 +747,27 @@ export class CloudAccount extends Context.Service<
             )
             const me = yield* decoded(Me, body)
             // The cloud's answer is the profile alone: a deletion asked for stays as kept.
-            const person = yield* keepPerson((was) => ({ ...me, deletion: was.deletion ?? null }))
+            const person = yield* keepPerson(held, (was) => ({ ...me, deletion: was.deletion ?? null }))
             yield* told
             return personOf(person)
           }),
         setPicture: (bytes) =>
           Effect.gen(function* () {
-            const { avatar } = yield* decoded(
-              Avatar,
-              yield* authed('/me/avatar', { method: 'PUT', bytes }, { status_422: 'picture_unreadable' }),
-            )
+            const { body, held } = yield* authed('/me/avatar', { method: 'PUT', bytes }, { status_422: 'picture_unreadable' })
+            const { avatar } = yield* decoded(Avatar, body)
             yield* fetchPicture(avatar)
-            const person = yield* keepPerson((was) => ({ ...was, avatar }))
+            const person = yield* keepPerson(held, (was) => ({ ...was, avatar }))
             yield* told
             return personOf(person)
           }),
         removePicture: Effect.gen(function* () {
-          yield* authed('/me/avatar', { method: 'DELETE' })
-          const person = yield* keepPerson((was) => ({ ...was, avatar: null }))
+          const { held } = yield* authed('/me/avatar', { method: 'DELETE' })
+          const person = yield* keepPerson(held, (was) => ({ ...was, avatar: null }))
           yield* told
           return personOf(person)
         }),
         ways: Effect.gen(function* () {
-          const methods = yield* decoded(Methods, yield* authed('/me/sign-in-methods', { method: 'GET' }))
+          const methods = yield* decoded(Methods, (yield* authed('/me/sign-in-methods', { method: 'GET' })).body)
           return {
             email: methods.email,
             passkeys: methods.passkeys.map((passkey) => ({
@@ -691,10 +781,16 @@ export class CloudAccount extends Context.Service<
             addPasskey: `${origin}/passkeys/new`,
           }
         }),
-        removePasskey: (passkeyId) => authed(`/me/passkeys/${encodeURIComponent(passkeyId)}`, { method: 'DELETE' }).pipe(Effect.asVoid),
-        unlinkProvider: (provider) => authed(`/me/providers/${provider}`, { method: 'DELETE' }).pipe(Effect.asVoid),
+        removePasskey: (passkeyId, account) =>
+          Effect.flatMap(holding(account), (held) =>
+            authed(`/me/passkeys/${encodeURIComponent(passkeyId)}`, { method: 'DELETE' }, {}, held),
+          ).pipe(Effect.asVoid),
+        unlinkProvider: (provider, account) =>
+          Effect.flatMap(holding(account), (held) => authed(`/me/providers/${provider}`, { method: 'DELETE' }, {}, held)).pipe(
+            Effect.asVoid,
+          ),
         places: Effect.gen(function* () {
-          const places = yield* decoded(Places, yield* authed('/me/sessions', { method: 'GET' }))
+          const places = yield* decoded(Places, (yield* authed('/me/sessions', { method: 'GET' })).body)
           return places.map((place): CloudPlace => {
             const via = place.via === 'app' || place.via === 'browser' ? place.via : place.device == null ? 'browser' : 'app'
             return {
@@ -721,25 +817,29 @@ export class CloudAccount extends Context.Service<
             )
           }),
         confirm: Effect.gen(function* () {
-          const { url } = yield* decoded(ConfirmOptions, yield* authed('/me/confirm/options', {}))
+          const { url } = yield* decoded(ConfirmOptions, (yield* authed('/me/confirm/options', {})).body)
           if (config.openUrl) yield* config.openUrl(url)
           return { page: url }
         }),
-        scheduleDeletion: Effect.gen(function* () {
-          const { dueAt } = yield* decoded(Deletion, yield* authed('/me/deletion', {}))
-          yield* keepPerson((was) => ({ ...was, deletion: { dueAt } }))
-          yield* told
-          return { dueAt }
-        }),
+        scheduleDeletion: (account) =>
+          Effect.gen(function* () {
+            const { body, held } = yield* authed('/me/deletion', {}, {}, yield* holding(account))
+            const { dueAt } = yield* decoded(Deletion, body)
+            yield* keepPerson(held, (was) => ({ ...was, deletion: { dueAt } }))
+            yield* told
+            return { dueAt }
+          }),
         cancelDeletion: Effect.gen(function* () {
+          const held = yield* fresh(false)
           // Nothing to cancel any more is as asked.
-          yield* authed('/me/deletion', { method: 'DELETE' }).pipe(
+          const answered = yield* authed('/me/deletion', { method: 'DELETE' }, {}, held).pipe(
+            Effect.map(({ held: on }) => on),
             Effect.catchIf(
               (refusal) => refusal.why === 'gone',
-              () => Effect.void,
+              () => Effect.succeed(held),
             ),
           )
-          yield* keepPerson((was) => ({ ...was, deletion: null }))
+          yield* keepPerson(answered, (was) => ({ ...was, deletion: null }))
           yield* told
         }),
       })

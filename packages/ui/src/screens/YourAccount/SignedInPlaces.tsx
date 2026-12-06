@@ -15,7 +15,7 @@ export interface SignedInPlace {
   id: string
   kind: 'here' | 'app' | 'browser'
   title: string
-  note: string
+  note?: string
 }
 
 const GLYPH = { here: 'computer', app: 'worker', browser: 'globe' } as const
@@ -36,13 +36,47 @@ export interface SignedInPlacesProps {
 
 /**
  * Where the person is signed in: this computer first, with Sign out at its end; then their other computers and
- * browsers, each signed out from its menu. Its projects stay on it and keep working.
+ * browsers, each signed out from its menu. Its projects stay on it and keep working. This computer's row is there
+ * whatever the cloud says, or while it can't be asked, so signing out of it never waits on the cloud.
  */
 export function SignedInPlaces({ places, failed, onRetry, notice, onSignOutHere, onSignOut, text }: SignedInPlacesProps) {
   const t = { ...yourAccountText, ...text }
+  const here: SignedInPlace = places?.find((place) => place.kind === 'here') ?? { id: 'here', kind: 'here', title: t.here }
+  const elsewhere = places?.filter((place) => place.kind !== 'here')
+  const row = (place: SignedInPlace) => (
+    <SettingRow
+      key={place.id}
+      title={place.title}
+      {...(place.note === undefined ? {} : { note: place.note })}
+      glyph={<Icon name={GLYPH[place.kind]} size={14} />}
+      className={s.withMore}
+    >
+      {() =>
+        place.kind === 'here' ? (
+          <Button size="small" icon="signOut" onClick={onSignOutHere}>
+            {t.signOut}
+          </Button>
+        ) : (
+          <Menu
+            label={place.title}
+            align="end"
+            trigger={<IconButton icon="more" label={t.more(place.title)} size="small" className={s.more} />}
+          >
+            <MenuItem icon="signOut" tone="danger" quiet onSelect={() => onSignOut(place)}>
+              {t.signOutThere}
+            </MenuItem>
+          </Menu>
+        )
+      }
+    </SettingRow>
+  )
   return (
     <SettingGroup title={t.places} note={t.placesNote}>
-      {failed !== undefined ? (
+      <SettingList aria-busy={(failed === undefined && places === undefined) || undefined}>
+        {row(here)}
+        {failed === undefined && (elsewhere === undefined ? <Skeleton className={s.rowHolding} /> : elsewhere.map(row))}
+      </SettingList>
+      {failed !== undefined && (
         <Problem
           as="div"
           action={
@@ -55,40 +89,6 @@ export function SignedInPlaces({ places, failed, onRetry, notice, onSignOutHere,
         >
           {failed}
         </Problem>
-      ) : (
-        <SettingList aria-busy={places === undefined || undefined}>
-          {places === undefined ? (
-            <Skeleton className={s.rowHolding} />
-          ) : (
-            places.map((place) => (
-              <SettingRow
-                key={place.id}
-                title={place.title}
-                note={place.note}
-                glyph={<Icon name={GLYPH[place.kind]} size={14} />}
-                className={s.withMore}
-              >
-                {() =>
-                  place.kind === 'here' ? (
-                    <Button size="small" icon="signOut" onClick={onSignOutHere}>
-                      {t.signOut}
-                    </Button>
-                  ) : (
-                    <Menu
-                      label={place.title}
-                      align="end"
-                      trigger={<IconButton icon="more" label={t.more(place.title)} size="small" className={s.more} />}
-                    >
-                      <MenuItem icon="signOut" tone="danger" quiet onSelect={() => onSignOut(place)}>
-                        {t.signOutThere}
-                      </MenuItem>
-                    </Menu>
-                  )
-                }
-              </SettingRow>
-            ))
-          )}
-        </SettingList>
       )}
       {notice}
     </SettingGroup>

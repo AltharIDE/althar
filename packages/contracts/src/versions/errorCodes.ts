@@ -480,7 +480,8 @@ export const ErrorCode = OpenUnion(
     /**
      * Althar Cloud refused a change to the person's account, or couldn't be asked: why, and the handle its words name
      * where it was taken. `signed_out`: this computer isn't signed in any more; `confirm`: the person proves it is them
-     * with a passkey first; `sign_in_again`: with no passkey, a sign-in from the last ten minutes is that proof.
+     * with a passkey first; `sign_in_again`: with no passkey, a sign-in from the last ten minutes is that proof;
+     * `another_account`: asked of one account, while this computer has since signed in to another, so nothing was done.
      */
     Schema.Struct({
       _tag: Schema.Literal('CloudRefused'),
@@ -497,6 +498,7 @@ export const ErrorCode = OpenUnion(
           'sign_in_again',
           'sole_owner',
           'gone',
+          'another_account',
           'refused',
         ],
         'unknown',

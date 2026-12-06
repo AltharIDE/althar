@@ -1,4 +1,4 @@
-import type { CloudAccount, CloudSignInState } from '@althar/contracts'
+import type { CloudAccount, CloudPerson, CloudSignInState } from '@althar/contracts'
 import type { AccountDoorStep } from '@althar/ui/screens'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -41,6 +41,8 @@ export interface CloudSignInModel {
   readonly step: AccountDoorStep
   /** Who is signed in; undefined until read. */
   readonly account: CloudAccount | undefined
+  /** Who the sign-in started here signed in, once it is done; null before, and once it is left. */
+  readonly done: CloudPerson | null
   readonly signIn: () => void
   readonly openPage: () => void
   readonly cancel: () => void
@@ -134,6 +136,7 @@ export function useCloudSignIn(): CloudSignInModel {
   return {
     step,
     account,
+    done: person,
     signIn: () => {
       leave(id)
       void press({

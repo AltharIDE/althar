@@ -16,6 +16,8 @@ import { call, ClientAuthority, command } from './rpc'
 
 /** Who is signed in, as their account says. */
 export const CloudPerson = Schema.Struct({
+  /** Their account's id at the cloud, where it gave one: what a change that can't be taken back is bound to. */
+  id: Schema.optional(Schema.String),
   name: Schema.String,
   /** Their primary address. */
   email: Schema.String,
@@ -151,10 +153,13 @@ export const CloudApi = RpcGroup.make(
   ),
   command('RemoveCloudPicture', {}, CloudPerson),
   call('GetCloudSignInWays', {}, CloudSignInWays),
-  /** Removes a passkey, once the person proved it is them lately (`ConfirmCloudIdentity`). */
-  command('RemoveCloudPasskey', { passkeyId: Schema.String }, Schema.Void),
-  /** Unlinks an account elsewhere, once the person proved it is them lately. */
-  command('UnlinkCloudProvider', { provider: CloudProvider }, Schema.Void),
+  /**
+   * Removes a passkey, once the person proved it is them lately (`ConfirmCloudIdentity`). `account`, where the window
+   * had it, is the account it was asked of: refused, and nothing done, where this computer is signed in to another now.
+   */
+  command('RemoveCloudPasskey', { passkeyId: Schema.String, account: Schema.optional(Schema.String) }, Schema.Void),
+  /** Unlinks an account elsewhere, once the person proved it is them lately; `account` as for a passkey. */
+  command('UnlinkCloudProvider', { provider: CloudProvider, account: Schema.optional(Schema.String) }, Schema.Void),
   call('GetCloudPlaces', {}, Schema.Array(CloudPlace)),
   /** Signs the person out wherever that is: another computer, a phone, a browser. Here is `SignOutOfCloud`. */
   command('EndCloudPlace', { placeId: Schema.String }, Schema.Void),
@@ -163,7 +168,10 @@ export const CloudApi = RpcGroup.make(
    * session, for ten minutes: the page, to open again.
    */
   command('ConfirmCloudIdentity', {}, Schema.Struct({ page: Schema.String })),
-  /** Asks for the account to be deleted in thirty days, once the person proved it is them lately: when it will be. */
-  command('ScheduleCloudDeletion', {}, Schema.Struct({ dueAt: Schema.String })),
+  /**
+   * Asks for the account to be deleted in thirty days, once the person proved it is them lately: when it will be.
+   * `account` as for a passkey, so it is never another's that is deleted.
+   */
+  command('ScheduleCloudDeletion', { account: Schema.optional(Schema.String) }, Schema.Struct({ dueAt: Schema.String })),
   command('CancelCloudDeletion', {}, Schema.Void),
 ).middleware(ClientAuthority)

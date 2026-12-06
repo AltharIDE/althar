@@ -2,10 +2,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 
 import { Button } from '../../primitives/Button/Button'
-import { SettingGroup } from '../../setup/Preferences/Preferences'
 import { SettingsLayout } from '../../setup/SettingsLayout/SettingsLayout'
 import { SettingsNav } from '../../setup/SettingsNav/SettingsNav'
-import { CloudBenefits } from '../AccountDoor/CloudBenefits'
 import { SignInCode } from '../AccountDoor/SignInCode'
 import { AccountCard } from './AccountCard'
 import { DeleteAccount, DeleteAccountDialog, DeletionBanner } from './DeleteAccount'
@@ -97,26 +95,19 @@ function Page({ state }: { state: State }) {
             )}
           </>
         ) : (
-          <>
-            <SignInHero
-              {...(state === 'ended' ? { person: { name: MARA.name, picture: MARA.picture } } : {})}
-              title={state === 'code' ? t.finish : state === 'ended' ? t.why.elsewhere : t.signInTitle}
-              line={state === 'code' ? t.finishLine : state === 'ended' ? t.stillWork : t.signInLine}
-            >
-              {state === 'code' ? (
-                <SignInCode compact code="KX4-27Q" left="9:41" onOpenPage={fn()} onCancel={fn()} onNewCode={fn()} />
-              ) : (
-                <Button icon="external" onClick={fn()}>
-                  {state === 'ended' ? t.signInAgain : t.signIn}
-                </Button>
-              )}
-            </SignInHero>
-            {state === 'signedOut' && (
-              <SettingGroup title={t.brings}>
-                <CloudBenefits />
-              </SettingGroup>
+          <SignInHero
+            {...(state === 'ended' ? { person: { name: MARA.name, picture: MARA.picture } } : {})}
+            title={state === 'code' ? t.finish : state === 'ended' ? t.why.elsewhere : t.signInTitle}
+            line={state === 'code' ? t.finishLine : state === 'ended' ? t.stillWork : t.signInLine}
+          >
+            {state === 'code' ? (
+              <SignInCode compact code="KX4-27Q" left="9:41" onOpenPage={fn()} onCancel={fn()} onNewCode={fn()} />
+            ) : (
+              <Button icon="external" onClick={fn()}>
+                {state === 'ended' ? t.signInAgain : t.signIn}
+              </Button>
             )}
-          </>
+          </SignInHero>
         )}
       </SettingsLayout>
     </div>
