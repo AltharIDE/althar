@@ -1,14 +1,56 @@
-import { Effect } from 'effect'
+import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { repositoryOf, viaHost } from './coordinatorPullRequests'
+import { type KeptStep, saidOf, walkSteps } from './errandOutcome'
 import { errandTaskPull } from './errandTask'
-import { taskEventWaitKinds, taskWaitsReady } from '../../connections/errands/errandWaits'
-import { recordErrandWake } from '../../connections/errands/errandWake'
+import { releaseWaitKinds, taskEventWaitKinds, taskWaitsReady } from '../../connections/errands/errandWaits'
+import { onceIn, recordErrandWake } from '../../connections/errands/errandWake'
 import type { Errands } from '../../connections/errands/errands'
 import { checksReady } from '../runs/externalWaits'
 
-/** Release steps share the merge line's durable sweep and wake the owning thread, without keeping an agent alive. */
+/** How often an open errand's release steps are read for what has become of them, whatever their waits say. */
+export const OUTCOME_EVERY = Duration.minutes(10)
+
+const isRelease = (step: Pick<KeptStep, 'tool'>) => releaseWaitKinds.has(step.tool)
+
+/** Whether a release step's waits are met, read from its host now. */
+const waitsMet = (projectId: string, errandId: string, step: KeptStep) =>
+  Effect.gen(function* () {
+    const waits = JSON.parse(step.waits) as Array<{ kind: string; target: string }>
+    const { host, repository } = yield* repositoryOf(projectId, step.target.split(/ tag | release /)[0]!)
+    for (const wait of waits) {
+      if (taskEventWaitKinds.includes(wait.kind)) continue
+      switch (wait.kind) {
+        case 'task_merged': {
+          const pull = yield* errandTaskPull(projectId, wait.target, errandId)
+          if (pull === null || pull.change.state !== 'merged') return false
+          break
+        }
+        case 'checks':
+        case 'required-check-missing':
+        case 'post-merge':
+          if (!checksReady(yield* viaHost(host.checks(repository, wait.target)), 'checks_passed')) return false
+          break
+        case 'run':
+          if (!(yield* viaHost(host.runs(repository, wait.target))).some((run) => run.gates.length > 0)) return false
+          break
+        case 'draft':
+          if ((yield* viaHost(host.release(repository, wait.target)))?.state !== 'draft') return false
+          break
+        default:
+          return false
+      }
+    }
+    return true
+  })
+
+/**
+ * Open errands' release steps (a tag, an approval, publishing), on the merge line's sweep. Every ten minutes each is read for
+ * what has become of it, whatever it waits on: done already by someone else, it is done, with a line, and the errand goes on
+ * with its next step or ends done; out of reach, the errand closes, saying once why and what the person can do. Otherwise,
+ * where its waits are met, its thread is woken to take it, without keeping an agent alive.
+ */
 export const watchReleaseErrands = (
   projectId: string,
   errands: typeof Errands.Service,
@@ -17,57 +59,43 @@ export const watchReleaseErrands = (
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const steps = yield* sql<{
-      errandId: string
-      stepKey: string
-      threadId: string
-      target: string
-      tool: string
-      request: string
-      waits: string
-    }>`SELECT s.errand_id, s.step_key, e.thread_id, s.target, s.tool, s.request, s.waits
-      FROM errand_steps s JOIN errands e ON e.id = s.errand_id
-      WHERE e.project_id = ${projectId} AND e.state = 'open' AND s.state = 'waiting'
-        AND s.tool IN ('push_tag', 'approve_release_run', 'publish_release')
-        AND NOT EXISTS (SELECT 1 FROM errand_steps earlier WHERE earlier.errand_id = e.id
-          AND earlier.position < s.position AND earlier.state <> 'done')`
-    for (const step of steps) {
-      if (!taskWaitsReady(ready, step)) continue
+    const open = yield* sql<{ id: string; threadId: string; revision: number }>`
+      SELECT e.id, e.thread_id, e.revision FROM errands e
+      WHERE e.project_id = ${projectId} AND e.state = 'open'
+        AND EXISTS (SELECT 1 FROM errand_steps s WHERE s.errand_id = e.id AND s.state = 'waiting'
+          AND s.tool IN ('push_tag', 'approve_release_run', 'publish_release'))
+      ORDER BY e.created_at, e.rowid`
+    for (const errand of open) {
       yield* Effect.gen(function* () {
-        const request = JSON.parse(step.request) as Record<string, unknown>
-        const waits = JSON.parse(step.waits) as Array<{ kind: string; target: string }>
-        const where = step.target.split(/ tag | release /)[0]!
-        const { host, repository } = yield* repositoryOf(projectId, where)
-        for (const wait of waits) {
-          if (taskEventWaitKinds.includes(wait.kind)) continue
-          switch (wait.kind) {
-            case 'task_merged': {
-              const pull = yield* errandTaskPull(projectId, wait.target, step.errandId)
-              if (pull === null || pull.change.state !== 'merged') return
-              break
-            }
-            case 'checks':
-            case 'required-check-missing':
-            case 'post-merge':
-              if (!checksReady(yield* viaHost(host.checks(repository, wait.target)), 'checks_passed')) return
-              break
-            case 'run':
-              if (!(yield* viaHost(host.runs(repository, wait.target))).some((run) => run.gates.length > 0)) return
-              break
-            case 'draft':
-              if ((yield* viaHost(host.release(repository, wait.target)))?.state !== 'draft') return
-              break
-            default:
-              return
+        const steps = yield* sql<KeptStep>`SELECT step_key, tool, target, task_id, says, request, waits FROM errand_steps
+          WHERE errand_id = ${errand.id} AND state = 'waiting' ORDER BY position`
+        const first = steps[0]
+        // Its next step is another's to watch (a merge is the merge line's), or waits on a task's result first.
+        if (first === undefined || !isRelease(first) || !taskWaitsReady(ready, { errandId: errand.id, ...first })) return
+        if (yield* onceIn(projectId, 'errand_outcome', errand.id, OUTCOME_EVERY)) {
+          const { done, at, next } = yield* walkSteps(projectId, errand.id, steps, (step) => !isRelease(step))
+          const closing = { revision: errand.revision, done: done.map((one) => one.key), happened: done.map((one) => one.happened) }
+          if (next.state === 'ended')
+            return yield* errands.settle(errand.id, {
+              ...closing,
+              left: { steps: steps.slice(at).map(saidOf), happened: next.happened, can: next.can },
+            })
+          if (done.length > 0) {
+            yield* errands.settle(errand.id, { ...closing, left: undefined })
+            // Its next step is read on the next sweep, from where it stands now.
+            return
           }
         }
+        if (!(yield* waitsMet(projectId, errand.id, first))) return
         // A separate observation is not a mutation receipt: only execute can confirm the action.
-        if (!(yield* recordErrandWake(projectId, step.errandId, step.stepKey))) return
-        yield* errands.news(step.errandId)
+        if (!(yield* recordErrandWake(projectId, errand.id, first.stepKey))) return
+        yield* errands.news(errand.id)
+        const request = JSON.parse(first.request) as Record<string, unknown>
+        const where = first.target.split(/ tag | release /)[0]!
         wake(
-          step.threadId,
-          `- Errand ${step.errandId}, step ${step.stepKey}: its waits are met. Take it now: ${step.tool} with ${JSON.stringify({ ...request, repository: where, errand: step.errandId, step: step.stepKey })}.`,
+          errand.threadId,
+          `- Errand ${errand.id}, step ${first.stepKey}: its waits are met. Take it now: ${first.tool} with ${JSON.stringify({ ...request, repository: where, errand: errand.id, step: first.stepKey })}.`,
         )
-      }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read a release errand’s waits', cause)))
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read a release errand’s steps', cause)))
     }
   })

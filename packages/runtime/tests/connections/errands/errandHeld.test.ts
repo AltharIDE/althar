@@ -232,10 +232,6 @@ describe('a held errand whose wait has come', () => {
         assert.strictEqual(yield* s.state(id), 'paused')
         const pull = yield* s.open()
         yield* host.merge(repository, pull)
-        // A v0.9.0 on another commit than that merge is not this tag.
-        host.tagByHand(PATH, 'v0.9.0', 'abcdef0123456789abcdef0123456789abcdef01')
-        yield* s.sweep
-        assert.strictEqual(yield* s.state(id), 'paused')
         host.tagByHand(PATH, 'v0.9.0', (yield* host.change(repository, pull.number)).mergeCommit!)
         yield* s.sweep
         assert.strictEqual(yield* s.state(id), 'done')
@@ -402,7 +398,7 @@ describe('a held errand closes only on what proves it', () => {
     }),
   )
 
-  it.live('a tag of its name on another commit than the one asked for is not the step done', () =>
+  it.live('a tag of its name on another commit than the one asked for closes the errand, saying where it is', () =>
     Effect.gen(function* () {
       const { host, repository } = yield* setup
       return yield* Effect.gen(function* () {
@@ -413,11 +409,16 @@ describe('a held errand closes only on what proves it', () => {
         ])
         host.tagByHand(PATH, 'v0.9.0', 'abcdef0123456789abcdef0123456789abcdef01')
         yield* s.sweep
-        assert.strictEqual(yield* s.state(id), 'paused')
-        host.tagByHand(PATH, 'v0.9.0', asked)
+        // push_tag won't move it unasked: the errand can't go on, and says so once, with what the person can do.
+        assert.strictEqual(yield* s.state(id), 'cancelled')
+        assert.strictEqual(
+          (yield* s.lines).at(-1),
+          `Errand closed: tag v0.9.0 — v0.9.0 is on abcdef01 already, not on ${asked.slice(0, 8)}. Ask to move it, if it belongs there.`,
+        )
+        const said = (yield* s.lines).length
         yield* s.sweep
-        assert.strictEqual(yield* s.state(id), 'done')
-        // Asked for a task's landed commit: a tag before that merge is known is not it either.
+        assert.lengthOf(yield* s.lines, said)
+        // Asked for a task's landed commit: a tag before that merge is known proves nothing yet, either way.
         const task = yield* s.legacy(
           { tool: 'push_tag', target: 'meridian/api tag v1.0.0', request: { tag: 'v1.0.0', commit: `task:${s.slug}` } },
           [{ kind: 'merged', target: s.slug }],
@@ -428,11 +429,29 @@ describe('a held errand closes only on what proves it', () => {
         assert.strictEqual(yield* s.state(task), 'paused')
         yield* host.merge(repository, pull)
         yield* s.sweep
-        assert.strictEqual(yield* s.state(task), 'paused', 'v1.0.0 is on another commit than the merge')
-        host.tagByHand(PATH, 'v1.0.0', (yield* host.change(repository, pull.number)).mergeCommit!)
+        assert.strictEqual(yield* s.state(task), 'cancelled', 'v1.0.0 is on another commit than the merge')
+        assert.include((yield* s.lines).at(-1), 'v1.0.0 is on')
+      }).pipe(Effect.provide(runtime(':memory:', {}, { connectors: fakeConnectors({ github: host }) })))
+    }),
+  )
+
+  it.live('a held tag whose merge was closed closes, saying so', () =>
+    Effect.gen(function* () {
+      const { host } = yield* setup
+      return yield* Effect.gen(function* () {
+        const s = yield* inProject(host)
+        const id = yield* s.legacy(
+          { tool: 'push_tag', target: 'meridian/api tag v0.9.0', request: { tag: 'v0.9.0', commit: `task:${s.slug}` } },
+          [{ kind: 'merged', target: s.slug }],
+        )
+        const pull = yield* s.open()
+        host.close(pull.number)
         yield* s.sweep
-        assert.strictEqual(yield* s.state(task), 'done')
-        assert.strictEqual((yield* s.lines).at(-1), 'Errand done: v1.0.0 is tagged already')
+        assert.strictEqual(yield* s.state(id), 'cancelled')
+        assert.strictEqual(
+          (yield* s.lines).at(-1),
+          `Errand closed: tag v0.9.0 — #${pull.number} was closed without merging. Ask again once it merges.`,
+        )
       }).pipe(Effect.provide(runtime(':memory:', {}, { connectors: fakeConnectors({ github: host }) })))
     }),
   )

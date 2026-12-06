@@ -14,12 +14,14 @@ import { recordErrandWake } from './errandWake'
 import {
   afterStep,
   calledOffNote,
+  endedNote,
   failedNote,
   type Happened,
   heldNote,
   keptNote,
   type MergeLeft,
   mergesLeft,
+  progressNote,
   resumedNote,
   type SaidStep,
   settledNote,
@@ -150,6 +152,10 @@ const said = (step: StepRow): SaidStep => ({
   waits: JSON.parse(step.waits) as SaidStep['waits'],
 })
 
+/** How long an open errand waits with nothing new before it says so, once: what it waits for may never come. */
+const QUIET_MS = 3 * 86_400_000
+const QUIET_WORDS = 'three days'
+
 /** The reason kept when the person calls an errand off, which the agents read: their line says only that it is. */
 export const CALLED_OFF = 'The person called it off.'
 
@@ -254,10 +260,11 @@ export class Errands extends Context.Service<
      */
     retell(errandId: string, note: StepNote): Effect.Effect<void>
     /**
-     * Closes a held errand whose wait has happened, with its line (`settleHeldErrands` reads that): its `done` steps done
-     * already, and the errand done with them; or, with the steps `left` from the one whose wait came while Althar couldn't
-     * watch for it, closed, for the person to ask for again. Nothing where it has moved since its read (`revision`): resumed,
-     * held anew, or closed.
+     * Settles an open or held errand by what has become of its steps, read now (`errandOutcome.ts`), each with one line:
+     * its `done` steps done already by someone else, and the errand done with them, or going on with its next step; or, with
+     * the steps `left` from one that can't go on (`can`, what the person can do), closed; or, `left` without `can`, from the
+     * one whose wait came while Althar couldn't watch for it, closed, for the person to ask for again. Nothing where it has
+     * moved since its read (`revision`): resumed, held anew, or closed.
      */
     settle(
       errandId: string,
@@ -265,7 +272,9 @@ export class Errands extends Context.Service<
         readonly revision: number
         readonly done: ReadonlyArray<string>
         readonly happened: ReadonlyArray<Happened>
-        readonly left: { readonly steps: ReadonlyArray<SaidStep>; readonly happened: Happened } | undefined
+        readonly left:
+          | { readonly steps: ReadonlyArray<SaidStep>; readonly happened: Happened; readonly can?: string | undefined }
+          | undefined
       },
     ): Effect.Effect<void, ToolRefused>
     execute(tool: string, access: ToolAccess, action: AskedAction): Effect.Effect<string, ToolRefused>
@@ -831,14 +840,32 @@ export class Errands extends Context.Service<
             sql.withTransaction(
               Effect.gen(function* () {
                 const [row] = yield* sql<ErrandRow & { revision: number }>`SELECT * FROM errands WHERE id = ${errandId}`
-                // What was read was read of this hold: one the person made since, or a resume, is theirs.
-                if (row?.state !== 'paused' || row.revision !== closing.revision) return
+                // What was read was read of where it stood: a hold, a resume or a close since is someone's, and stands.
+                if ((row?.state !== 'paused' && row?.state !== 'open') || row.revision !== closing.revision) return
                 for (const key of closing.done)
                   yield* sql`UPDATE errand_steps SET state = 'done' WHERE errand_id = ${row.id} AND step_key = ${key}`
-                const note = settledNote(closing.happened, closing.left)
-                yield* closing.left === undefined
-                  ? set(row, 'done', null, undefined, note)
-                  : set(row, 'cancelled', `What it waited for happened while Althar couldn’t watch for it: ${note.title}`, undefined, note)
+                const { left } = closing
+                if (left?.can !== undefined) {
+                  const note = endedNote(closing.happened, left.steps, left.happened, left.can)
+                  return yield* set(row, 'cancelled', `It can’t go on: ${left.happened.said}. ${left.can}`, undefined, note)
+                }
+                if (left !== undefined) {
+                  const note = settledNote(closing.happened, left)
+                  return yield* set(
+                    row,
+                    'cancelled',
+                    `What it waited for happened while Althar couldn’t watch for it: ${note.title}`,
+                    undefined,
+                    note,
+                  )
+                }
+                const next = (yield* stepsOf(row.id)).find((step) => step.state !== 'done')
+                if (next === undefined) return yield* set(row, 'done', null, undefined, settledNote(closing.happened))
+                // Done already by someone else, its next step goes on as it was: said once, as those steps are done now.
+                if (closing.done.length > 0) {
+                  yield* say(row, progressNote(closing.happened, said(next)), true)
+                  yield* change('errands', row.id, { newsAt: yield* timestamp })
+                }
               }),
             ),
           ),
@@ -951,16 +978,15 @@ export class Errands extends Context.Service<
                   ErrandRow & { newsAt: string; remindedAt: string | null }
                 >`SELECT * FROM errands WHERE project_id = ${projectId} AND state IN ('open', 'paused')`
                 for (const row of rows) {
-                  if (row.state === 'paused' && row.reason?.startsWith(unreachableTaskWait) === true) continue
-                  // Held, it says so once: its hold's own line, then one reminder, and no more until it is held again.
-                  if (row.state === 'paused' && row.remindedAt !== null) continue
+                  // Held, its hold's own line said why and what the person can do: nothing says it again.
+                  if (row.state === 'paused') continue
                   const steps = (yield* stepsOf(row.id)).filter((s) => s.state !== 'done')
                   const unsupported = steps.flatMap((s) =>
                     (JSON.parse(s.waits) as Array<{ kind: string }>)
                       .filter((wait) => !errandWaitKinds.includes(wait.kind))
                       .map((wait) => wait.kind),
                   )
-                  if (row.state === 'open' && unsupported.length > 0) {
+                  if (unsupported.length > 0) {
                     yield* set(
                       row,
                       'paused',
@@ -975,13 +1001,11 @@ export class Errands extends Context.Service<
                         w.kind === 'required-check-missing' && w.since !== undefined && Date.parse(at) - Date.parse(w.since) >= 3_600_000,
                     ),
                   )
-                  if (
-                    (!missing && Date.parse(at) - Date.parse(row.newsAt) < 86_400_000) ||
-                    (row.remindedAt !== null && Date.parse(at) - Date.parse(row.remindedAt) < 86_400_000)
-                  )
-                    continue
+                  // Said once while it stays open, and never again: a check it needs missing an hour, or nothing new for days.
+                  // What it then becomes (done, closed, held) says itself, by its own line.
+                  if (row.remindedAt !== null || (!missing && Date.parse(at) - Date.parse(row.newsAt) < QUIET_MS)) continue
                   const next = steps[0]
-                  if (row.state === 'open' && next !== undefined) {
+                  if (next !== undefined) {
                     const waits = waitsOf(next)
                     if (waits.some((wait) => taskEventWaitKinds.includes(wait.kind))) {
                       const status = yield* taskWaitStatus(projectId, waits)
@@ -992,17 +1016,7 @@ export class Errands extends Context.Service<
                         continue
                     }
                   }
-                  const left = steps.map(said)
-                  yield* say(
-                    row,
-                    stillNote(
-                      row.state === 'paused',
-                      row.reason,
-                      left,
-                      // Held for a wait it cannot watch, and still: not for another reason it has an unwatched wait beside.
-                      row.reason?.startsWith(UNWATCHED_REASON) === true ? unwatched(left, errandWaitKinds) : undefined,
-                    ),
-                  )
+                  yield* say(row, stillNote(false, null, steps.map(said), undefined, missing ? undefined : QUIET_WORDS))
                   yield* change('errands', row.id, { remindedAt: at })
                 }
               }),

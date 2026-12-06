@@ -442,9 +442,25 @@ that the errand is done. Task cards show the
 open wait, and fresh coordinator and lead briefs include the open records.
 `read_errands` reads the complete steps. Resuming records the fresh message
 separately, preserving the original request. An objection uses `pause_errand`;
-only fresh word can resume or cancel. The shared change sweep reports a day
-without news, or a `required-check-missing` wait whose `since` marks an hour
-after the other checks finished, at most once a day. The news watch can read
+only fresh word can resume or cancel.
+
+An errand watches what it serves, not only the event it waits for
+(`workflow/pullRequests/errandOutcome.ts`). On the merge line's sweep, an open
+errand's release steps (a tag, an approval, publishing) are read every ten
+minutes, and a held errand's steps every hour, for what has become of them:
+done already by someone else (the release published, the run gone past its
+gate, the tag on the commit asked for, the pull request merged), the steps are
+done with one line, and the errand goes on with its next or ends done; out of
+reach (the run failed or was cancelled with nothing waiting on it, the pull
+request closed, the tag on another commit than a fixed one asked for), the
+errand closes with one line saying what happened and what the person can do,
+its reason kept for the agents. An open merge is the merge line's to read.
+Nothing repeats itself: a held errand's line is said once, and an open one says
+it still waits at most once while it stays open, a `required-check-missing`
+wait whose `since` marks an hour after the other checks finished, or three
+days without news. A later step an agent offers is kept as an errand in the
+same turn, on the person's word, or isn't promised (the briefs'
+`KEPT_OR_NOT_PROMISED`). The news watch can read
 `errand_steps.waits` and must call `Errands.news(id)` on every poll change
 touching an errand’s targets. This refreshes the no-news clock only; it does
 not inspect targets or end errands. The news task must also wake the owning

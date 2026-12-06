@@ -15,6 +15,7 @@ import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { coordinatorFolder } from '../../../src/workspace/worktrees/coordinatorFolder'
+import { Errands } from '../../../src/connections/errands/errands'
 import { Instance } from '../../../src/store/instance/instance'
 import { MergeLine } from '../../../src/coordinator/mergeLine'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -775,6 +776,149 @@ describe('a release errand', () => {
       }).pipe(Effect.provide(withHost(host, database)))
     }),
   )
+})
+
+describe('a release errand whose goal is met another way, or out of reach', () => {
+  const where = 'meridian/api'
+  const approve = (tag: string) => ({
+    key: 'approve',
+    tool: 'approve_release_run',
+    target: `${where} tag ${tag} approval`,
+    request: { tag, gate: 'release', workflow: 'release' },
+    waits: [{ kind: 'run', target: tag }],
+  })
+  const publish = (tag: string) => ({
+    key: 'publish',
+    tool: 'publish_release',
+    target: `${where} release ${tag}`,
+    request: { tag },
+    waits: [{ kind: 'draft', target: tag }],
+  })
+  /** The coordinator keeps an errand on the person's word, and the merge line sweeps. */
+  const keeping = (working: string) =>
+    Effect.gen(function* () {
+      const { coordinator, sql } = yield* project(working)
+      const keep = (words: string, steps: ReadonlyArray<Record<string, unknown>>) =>
+        Effect.gen(function* () {
+          const kept = yield* callTool(coordinator, 'keep_errand', { message: yield* turn(coordinator, words), steps })
+          assert.match(kept, /^errand_[0-9a-f]+$/)
+          return kept
+        })
+      const state = (id: string) => Effect.map(sql<{ state: string }>`SELECT state FROM errands WHERE id = ${id}`, ([row]) => row?.state)
+      const woken = (tool: string) =>
+        sql`SELECT id FROM user_inputs WHERE thread_id = ${coordinator.threadId} AND input_origin = 'news' AND body LIKE ${`%Take it now: ${tool} with%`}`
+      const tick = Effect.flatMap(MergeLine, (line) => line.tick(coordinator.projectId))
+      return { coordinator, sql, keep, state, woken, tick, said: lines(coordinator) }
+    })
+
+  it.live('closes as done, in one line, once its release is published already, as 0.10.0 was while it waited for a draft', () => {
+    const { host, repository, working } = github()
+    return Effect.gen(function* () {
+      const s = yield* keeping(working)
+      host.tagByHand(PATH, 'v0.10.0', OTHER)
+      host.draftRelease(PATH, 'v0.10.0')
+      yield* host.publishRelease(repository, 'v0.10.0', {})
+      const id = yield* s.keep('Publish 0.10.0 once the release run has drafted it', [publish('v0.10.0')])
+      yield* s.tick
+      assert.strictEqual(yield* s.state(id), 'done')
+      assert.strictEqual((yield* s.said).at(-1), 'Errand done: v0.10.0 is published already')
+      assert.lengthOf(yield* s.woken('publish_release'), 0)
+      // Swept on, for days: nothing more is said of it.
+      const said = (yield* s.said).length
+      yield* s.tick
+      yield* s.sql`UPDATE errands SET news_at = '2000-01-01T00:00:00.000Z'`
+      yield* (yield* Errands).remind(s.coordinator.projectId)
+      assert.lengthOf(yield* s.said, said)
+      assert.deepStrictEqual(host.published, ['v0.10.0'], 'published once, by hand, never by Althar')
+    }).pipe(Effect.provide(withHost(host)))
+  })
+
+  it.live('an approval closes as done once its run went past it, and goes on to publish, as 0.11.0’s did after it shipped', () => {
+    const { host, working } = github()
+    return Effect.gen(function* () {
+      const s = yield* keeping(working)
+      host.tagByHand(PATH, 'v0.11.0', OTHER)
+      const run = host.startRun(PATH, { ref: 'v0.11.0', name: 'release', gates: [{ name: 'release' }] })
+      // Approved on GitHub by hand before the errand was read, and the run went through.
+      host.finishRun(run.id, 'passed')
+      const id = yield* s.keep('Approve the 0.11.0 release run, then publish it', [approve('v0.11.0'), publish('v0.11.0')])
+      yield* s.tick
+      assert.strictEqual(yield* s.state(id), 'open')
+      assert.strictEqual((yield* s.said).at(-1), 'The release run on v0.11.0 went through already. Next: publish the v0.11.0 release')
+      assert.lengthOf(yield* s.woken('approve_release_run'), 0)
+      // Its draft comes: the next step is taken as it always was.
+      host.draftRelease(PATH, 'v0.11.0')
+      yield* s.tick
+      assert.lengthOf(yield* s.woken('publish_release'), 1)
+    }).pipe(Effect.provide(withHost(host)))
+  })
+
+  it.live('closes, saying once what happened and what the person can do, where its run failed or was cancelled', () => {
+    const { host, working } = github()
+    return Effect.gen(function* () {
+      const s = yield* keeping(working)
+      host.tagByHand(PATH, 'v0.12.0', OTHER)
+      const run = host.startRun(PATH, { ref: 'v0.12.0', name: 'release' })
+      const id = yield* s.keep('Approve the 0.12.0 release run, then publish it', [approve('v0.12.0'), publish('v0.12.0')])
+      // Running, and waiting on nothing yet: it waits.
+      yield* s.tick
+      assert.strictEqual(yield* s.state(id), 'open')
+      host.finishRun(run.id, 'failed')
+      yield* s.sql`DELETE FROM observations WHERE subject_type = 'errand_outcome'`
+      yield* s.tick
+      assert.strictEqual(yield* s.state(id), 'cancelled')
+      const said = yield* s.said
+      assert.strictEqual(
+        said.at(-1),
+        'Errand closed: approve the v0.12.0 release run, then publish the v0.12.0 release — the release run on v0.12.0 failed. Rerun its failed jobs, then ask again.',
+      )
+      yield* s.sql`DELETE FROM observations WHERE subject_type = 'errand_outcome'`
+      yield* s.tick
+      assert.lengthOf(yield* s.said, said.length, 'said once')
+      // Publishing alone, whose run was cancelled before it drafted anything.
+      host.tagByHand(PATH, 'v0.13.0', OTHER)
+      host.finishRun(host.startRun(PATH, { ref: 'v0.13.0', name: 'release' }).id, 'cancelled')
+      const cancelled = yield* s.keep('Publish 0.13.0 once it is drafted', [publish('v0.13.0')])
+      yield* s.tick
+      assert.strictEqual(yield* s.state(cancelled), 'cancelled')
+      assert.strictEqual(
+        (yield* s.said).at(-1),
+        'Errand closed: publish the v0.13.0 release — the release run on v0.13.0 was cancelled, so no draft came. Start it again, then ask again.',
+      )
+      assert.lengthOf(host.approvals, 0)
+      assert.lengthOf(host.published, 0)
+    }).pipe(Effect.provide(withHost(host)))
+  })
+
+  it.live('a tag already on its commit is done without waking anyone; one on another commit closes the errand', () => {
+    const { host, repository, working } = github({ checksOn: () => [{ name: 'post-merge', state: 'running' }] })
+    return Effect.gen(function* () {
+      const s = yield* keeping(working)
+      const head = yield* host.commitOf(repository, 'main')
+      const tag = (name: string) => ({
+        key: 'tag',
+        tool: 'push_tag',
+        target: `${where} tag ${name}`,
+        request: { tag: name, commit: head },
+        waits: [{ kind: 'post-merge', target: head }],
+      })
+      host.tagByHand(PATH, 'host-v0.3.4', head)
+      host.tagByHand(PATH, 'host-v0.3.5', OTHER)
+      const done = yield* s.keep('Tag host-v0.3.4 once main is green', [tag('host-v0.3.4')])
+      const taken = yield* s.keep('Tag host-v0.3.5 once main is green', [tag('host-v0.3.5')])
+      yield* s.tick
+      assert.strictEqual(yield* s.state(done), 'done')
+      assert.strictEqual(yield* s.state(taken), 'cancelled')
+      const said = yield* s.said
+      assert.include(said, 'Errand done: host-v0.3.4 is tagged already')
+      assert.include(
+        said,
+        `Errand closed: tag host-v0.3.5 — host-v0.3.5 is on ${OTHER.slice(0, 8)} already, not on ${head.slice(0, 8)}. Ask to move it, if it belongs there.`,
+      )
+      assert.lengthOf(yield* s.woken('push_tag'), 0)
+      assert.lengthOf(host.tagsPushed, 2, 'only the two tagged by hand')
+    }).pipe(Effect.provide(withHost(host)))
+  })
 })
 
 describe('the coordinator preparing release branches', () => {
