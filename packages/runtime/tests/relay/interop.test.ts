@@ -18,6 +18,7 @@ import {
   homeHttpsAgent,
   issueCertificate,
   newKey,
+  openHomeConnection,
   openHttpsConnection,
   relayKey,
   type RelayLinkEvent,
@@ -25,7 +26,7 @@ import {
   tlsPublicKeyPin,
 } from '@althar/transport-node'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Scope } from 'effect'
+import { Effect, Exit, Scope } from 'effect'
 
 import { services } from '../../src/api/api'
 import { DevicePairings } from '../../src/api/clients/devicePairings'
@@ -437,6 +438,27 @@ describe('the home and the relay together', () => {
           assert.deepStrictEqual(met, ['worker_1'])
         }).pipe(Effect.provide(environment())),
       ),
+  )
+
+  it.live('take a window away from its home’s network to the home through the relay, once its own address doesn’t answer', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const lan = yield* Scope.make()
+        const { target, device } = yield* paired(lan)
+        const relay = yield* aRelay
+        const { name, dial } = yield* linked(relay)
+        const sign = (message: string) => signDeviceMessage(device.privateKey, message)
+        // At home, its own address answers.
+        const near = yield* apiClient(yield* openHomeConnection({ ...target, relays: [name] }, sign, () => dial))
+        assert.strictEqual(near.info.identity.deviceId, target.deviceId)
+        // Away: its own address answers no more, and the relay takes it there, to the same key.
+        yield* Scope.close(lan, Exit.void)
+        const away = yield* apiClient(yield* openHomeConnection({ ...target, relays: [name] }, sign, () => dial))
+        assert.strictEqual(away.info.identity.deviceId, target.deviceId)
+        assert.deepStrictEqual(away.info.relays, [name])
+        assert.strictEqual((yield* away.api.ListProjects()).projects.length, 0)
+      }).pipe(Effect.provide(environment())),
+    ),
   )
 
   it.live('let a home go as soon as a bundle revokes it, and the home waits for a new pass', () =>

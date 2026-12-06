@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
-import { ClientIdentity, NewServer, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import { ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
 import { Effect, Option, Schema } from 'effect'
 import { app, BrowserWindow, dialog, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
@@ -260,6 +260,13 @@ export const startHomeConnections = ({
     controller.open(owner(event), id, projectId, fresh),
   )
   answer('althar:homes-rename', (event, id: unknown, name: unknown) => controller.rename(owner(event), id, name))
+  // The window's home's relay names, as it said them: only its own, and only names a relay would read.
+  answer('althar:homes-relays', async (event, names: unknown) => {
+    const home = homeOf(event)
+    const read = Schema.decodeUnknownOption(RelayNames)(names)
+    if (home?.https === undefined || Option.isNone(read)) return
+    await store.relayed(home.id, read.value)
+  })
   answer('althar:homes-change', (event, id: unknown, check: unknown) => controller.change(owner(event), id, check))
   answer('althar:homes-forget', (event, id: unknown) => {
     const caller = owner(event)

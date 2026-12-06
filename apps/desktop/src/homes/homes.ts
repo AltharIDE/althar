@@ -248,6 +248,8 @@ export interface HomesHost {
   /** Its window, opened or brought forward, on New project. */
   readonly openNew: (id: string) => Promise<void>
   readonly rename: (id: string, name: string) => Promise<void>
+  /** The window's home's relay names, as it said them connecting: kept with it, so it's reached from anywhere next time. */
+  readonly relays?: (names: ReadonlyArray<string>) => Promise<void>
   /** A saved home's connection, from a check that found the same home there. */
   readonly change: (id: string, checkId: string) => Promise<void>
   readonly forget: (id: string) => Promise<void>
