@@ -52,6 +52,7 @@ import { automationsHandlers } from './automations'
 import { foldersHandlers } from './folders'
 import { connectionsHandlers } from './connections'
 import { accountsHandlers } from './accounts'
+import { cloudHandlers } from './cloud'
 import { workersHandlers } from './workers'
 import { launchesHandlers } from './launches'
 import { skillsHandlers } from './skills'
@@ -104,6 +105,7 @@ export const handlers = apiLayer(
         folders: yield* foldersHandlers(kit),
         connections: yield* connectionsHandlers(kit),
         accounts: yield* accountsHandlers(kit),
+        cloud: yield* cloudHandlers,
         workers: yield* workersHandlers(kit),
         launches: yield* launchesHandlers(kit),
         skills: yield* skillsHandlers(kit),
@@ -131,6 +133,7 @@ export const handlers = apiLayer(
       ...areas.folders,
       ...areas.connections,
       ...areas.accounts,
+      ...areas.cloud,
       ...areas.workers,
       ...areas.launches,
       ...areas.skills,

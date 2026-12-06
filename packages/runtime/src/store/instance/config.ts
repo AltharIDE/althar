@@ -216,6 +216,8 @@ export interface ConnectionsConfig {
   readonly fetch?: Fetch
   /** How Althar tells whether an agent's service answers, and how long a step waits before it tries one that failed again (`connections/connectivity.ts`). */
   readonly connectivity?: ConnectivityOptions
+  /** Althar Cloud, where this computer signs in to the person's Althar account (`connections/cloudAccount.ts`): its origin. Without it, https://althar.ai. */
+  readonly cloudOrigin?: string
 }
 
 /** The rules and what they keep for the person (the policy's area). */

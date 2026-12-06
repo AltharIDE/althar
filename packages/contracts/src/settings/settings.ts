@@ -2,13 +2,14 @@ import { Schema } from 'effect'
 
 /*
  * The Settings screens' sections, by the ids their addresses name: Althar's
- * own, then a project's. The screens list them down their side in these
+ * own, the person's Althar account first, then a project's. The screens list them down their side in these
  * orders, and the agents' `read_settings` and `change_settings` name them the
  * same way, `althar/plans-and-reviews` or `project/rules` (ADR-097), so a
  * section a screen shows is one the agents read too.
  */
 
 export const SETTINGS_SECTIONS = [
+  'account',
   'agents',
   'mcp-servers',
   'skills',

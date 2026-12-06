@@ -100,9 +100,16 @@ test('walks a first run from the tour to the project, which asks for its code ho
   mkdirSync(SHOTS, { recursive: true })
   let { electronApp, page } = await launch(home, ENV)
   try {
+    // Before the tour, the door: using Althar here with no account, or signing in, and what an account brings.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(page.getByRole('heading', { name: 'Welcome to Althar', level: 1 })).toBeVisible()
+    await expect(page.getByRole('list', { name: 'What an Althar account brings' }).getByRole('listitem')).toHaveCount(4)
+    await still(page)
+    await page.screenshot({ path: join(SHOTS, 'welcome-0-door.png'), scale: 'css' })
+    await page.getByRole('button', { name: /^Use Althar on this / }).click()
+
     // The tour: four pages, each a scene of the real components, walked with Next. With reduced motion each arrives as it
     // ends, as the kit's scenes do, so each is shot played out.
-    await page.emulateMedia({ reducedMotion: 'reduce' })
     const pages = [
       ['projects', 'Work happens in projects'],
       ['coordinator', 'Meet the coordinator'],

@@ -338,6 +338,8 @@ const program = Effect.gen(function* () {
               fetch: appFetch,
               // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
               modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
+              // Althar Cloud, where this computer signs in to the person's account: althar.ai, or another a developer names.
+              ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
               ...fakeHost,
             }
           : { ...options, ...fake, ...workerOptions },
