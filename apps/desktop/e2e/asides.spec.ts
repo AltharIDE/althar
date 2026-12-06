@@ -230,8 +230,9 @@ test('an aside’s × clears it in the frame it is pressed, for good, and Make i
     const coordinator = pills.getByRole('tab', { name: 'Coordinator', exact: true })
     await expect(coordinator).toHaveAttribute('aria-selected', 'true')
 
-    // Its lead takes a while over it, so the × lands while that lead is still at work, as it does whenever CI is slow (#941).
-    await startAside(page, 'Which file holds the retry?\n[lead:slowly] [lead:finish] [lead:answered]')
+    // Its lead works until it is stopped, so the × always lands while that lead is still at work, as it does whenever CI is
+    // slow (#941): the clear is what stops it.
+    await startAside(page, 'Which file holds the retry?\n[lead:wait]')
     const aside = pills.getByRole('tab', { name: 'Which file holds the retry?' })
     await expect(aside).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('button', { name: 'Make it a task' })).toBeVisible()
