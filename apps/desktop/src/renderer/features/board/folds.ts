@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
-import { BoardLane, type BoardFolds, NO_FOLDS } from '@althar/ui'
+import { type BoardFolds, NO_FOLDS } from '@althar/ui/board'
+import { BoardLane } from '@althar/ui/foundations'
 
 /*
  * Which of the board's lanes the person collapsed, and which they opened

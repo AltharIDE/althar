@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, userEvent, within } from 'storybook/test'
 
-import { MODEL_LIST, OPUS, UNKNOWN_MODEL } from '../../fixtures/models'
+import { MODEL_LIST, OPUS, UNKNOWN_MODEL } from '../../fixtures/world/models'
 import { Model, WithModels } from './Model'
 import { States } from '../../storybook/States'
 

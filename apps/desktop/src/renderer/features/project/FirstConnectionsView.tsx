@@ -2,15 +2,17 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 
 import type { AccessReason, ConnectionCheck, ConnectionList, Service } from '@althar/contracts'
-import { FirstConnections, type FirstConnectionsService, LinkButton } from '@althar/ui'
+import { LinkButton } from '@althar/ui/primitives'
+import { FirstConnections, type FirstConnectionsService } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { ConnectFlow } from '../connections/ConnectFlow'
 import s from '../connections/Connections.module.css'
 import { useConnect } from '../connections/useConnect'
 import type { ConnectionsModel } from '../connections/useConnections'
 import { SERVICES, hostsCode, serviceBrand, serviceName, serviceOf } from '../connections/ways'
+import { hideCard, readHidden, subscribeHidden } from './hiddenCards'
 
 /*
  * A new project's card, in its empty conversation, for what its tasks will
@@ -24,54 +26,15 @@ import { SERVICES, hostsCode, serviceBrand, serviceName, serviceOf } from '../co
  * Connect again in place: found here, not on a task's last step.
  */
 
-const STORED = 'althar.firstConnections'
 const text = { back: 'Back' }
-
-/* The projects whose card was put away, as storage keeps them; storage that can't be read keeps none. */
-const listeners = new Set<() => void>()
-let last: { readonly raw: string | null; readonly hidden: ReadonlyArray<string> } = { raw: null, hidden: [] }
-const read = (): ReadonlyArray<string> => {
-  let raw: string | null = null
-  try {
-    raw = window.localStorage.getItem(STORED)
-  } catch {
-    return last.hidden
-  }
-  if (raw === last.raw) return last.hidden
-  let hidden: ReadonlyArray<string> = []
-  try {
-    const parsed: unknown = raw === null ? null : JSON.parse(raw)
-    if (Array.isArray(parsed)) hidden = parsed.filter((id): id is string => typeof id === 'string')
-  } catch {
-    hidden = []
-  }
-  last = { raw, hidden }
-  return hidden
-}
-const hide = (projectId: string) => {
-  const hidden = [...new Set([...read(), projectId])]
-  let raw: string | null = JSON.stringify(hidden)
-  try {
-    window.localStorage.setItem(STORED, raw)
-  } catch {
-    // Put away for this window only.
-    raw = last.raw
-  }
-  last = { raw, hidden }
-  listeners.forEach((listener) => listener())
-}
-const subscribe = (listener: () => void) => {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
 
 const option = (service: Service): FirstConnectionsService => ({ id: service, name: serviceName(service), brand: serviceBrand(service) })
 const isService = (id: string): id is Service => (SERVICES as ReadonlyArray<string>).includes(id)
 
 /**
  * What the card offers a project, from the connections: where its code is and isn't connected, the hosts where it names none,
- * and the trackers while none is connected; only what this window may connect (`may`): on another computer's home, its code
- * hosts where the home lets it, and never its trackers.
+ * and the trackers while none is connected; only what this window may connect (`may`): on another computer's home, what the home
+ * lets it connect from here.
  */
 export const firstConnectionsOf = (
   list: ConnectionList,
@@ -180,7 +143,7 @@ export interface FirstConnectionsViewProps {
 
 /** A new project's card for its code host and a tracker, while either isn't connected and it wasn't put away. */
 export function FirstConnectionsView({ projectId, project, model, className }: FirstConnectionsViewProps) {
-  const hidden = useSyncExternalStore(subscribe, read)
+  const hidden = useSyncExternalStore(subscribeHidden, readHidden)
   const [walking, setWalking] = useState<{ readonly service: Service; readonly again: string | null } | null>(null)
   const { client } = useServices()
   const cache = useQueryClient()
@@ -203,15 +166,15 @@ export function FirstConnectionsView({ projectId, project, model, className }: F
     queries: codes.map((code) => ({
       queryKey: keyOf(code),
       // For this project alone: where its own work is pushed, never another project's destinations on the same host.
-      queryFn: () => client.checkConnection(code.connection.id, project),
+      queryFn: () => client.checkConnection({ connectionId: code.connection.id, project }),
       enabled: canCall(client, 'CheckConnection'),
       staleTime: 5 * 60_000,
       retry: false,
     })),
   })
   if (list === null || hidden.includes(projectId)) return null
-  const remote = client.connection !== undefined
-  const offer = firstConnectionsOf(list, project, { hosts, trackers: !remote })
+  // A home's window connects its trackers as it does its code hosts, where the home lets it.
+  const offer = firstConnectionsOf(list, project, { hosts, trackers: hosts })
   const cantPush = codes.flatMap((code, index) => {
     const data = checks[index]?.data
     const found =
@@ -243,7 +206,7 @@ export function FirstConnectionsView({ projectId, project, model, className }: F
       onConnect={(chosen) => {
         if (isService(chosen)) setWalking({ service: chosen, again: null })
       }}
-      onHide={() => hide(projectId)}
+      onHide={() => hideCard(projectId)}
       {...(walking === null
         ? {}
         : {
@@ -272,9 +235,4 @@ function Walk({ service, again, onClose }: { service: Service; again: string | n
       <LinkButton onClick={() => void (flow.back() || onClose())}>{text.back}</LinkButton>
     </div>
   )
-}
-
-/** Forgets the cards put away, as each test starts. */
-export const forgetHiddenCards = () => {
-  last = { raw: null, hidden: [] }
 }

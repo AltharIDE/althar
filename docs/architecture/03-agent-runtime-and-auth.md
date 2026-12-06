@@ -37,7 +37,7 @@ can move between them.
 | Agent | How Althar runs it | Sign-in, held by the agent | Notes |
 |---|---|---|---|
 | Claude Code | `claude-agent-acp`, the ACP project's adapter on the Claude Agent SDK. Claude Code has no native ACP | Claude plan or Anthropic API key; status from `claude auth status` | Starts in the user's own default mode, which can be `bypassPermissions`, so Althar turns bypass off and adds ask rules for every session. The Agent SDK reports usage limits, but the adapter doesn't forward them |
-| Codex | `codex-acp`, the ACP project's adapter, driving its own bundled Codex | ChatGPT plan or OpenAI API key; status from `codex login status` | Althar uses its `workspace-write` mode, not the default `agent` mode, whose automatic reviewer answers requests itself. Usage limits reach the adapter but are only rendered as `/status` text |
+| Codex | `codex-acp`, the ACP project's adapter, driving the Codex its lockfile pins (downloaded on first use) or the person's own where it fits | ChatGPT plan or OpenAI API key; status from `codex login status` | Althar uses its `workspace-write` mode, not the default `agent` mode, whose automatic reviewer answers requests itself. Usage limits reach the adapter but are only rendered as `/status` text |
 | OpenCode | `opencode acp`, native | API keys for any provider; local model servers; status from `opencode auth list` | The bring-your-own-key route. It cannot use a Claude plan. It allows most actions without asking unless configured, so Althar starts it with inline config that makes it ask |
 | GitHub Copilot | `copilot --acp`, native (public preview); Althar can download it | A Copilot plan; no status command | Asks before every edit, command and fetch in its `#agent` mode. Althar holds its `allow_all` off and sends the person's `/` messages as words, as `/yolo` would turn asking off. A repository's hooks can approve, so it leads no review. One account until its keychain sign-in is seen per folder |
 | Junie | `junie --acp=true`, native | A JetBrains AI plan or a Junie key; no status command | Ordinary edits inside the project don't ask; commands, sensitive files and MCP tools do. Althar holds its brave mode off. Its plan mode has no edit tools, so readers run there. One account until Althar signs a home out before removing it |
@@ -45,7 +45,7 @@ can move between them.
 | Kimi Code | `kimi acp`, native | A Kimi Code membership; status from `kimi provider list` | Commands ask; edits inside a git repository and web fetches don't. Its plan mode refuses edits, so readers run there |
 | Mistral Vibe | `vibe-acp`, native | A Mistral key its browser sign-in makes, paid by Le Chat Pro or Team, or pay-as-you-go; no status command | Its `ask` mode asks before edits, web, MCP tools and most commands; no read-only mode, so readers ask and Althar's rules deny their writes. One account: its key is a keychain item every folder shares |
 | Qwen Code | `qwen --acp --approval-mode default`, native | Alibaba Cloud's Coding Plan key or any provider's; no status command | Starts in `auto`, a model judging what is safe, unless told. Commands it reads as only reading run unasked. A repository's `.qwen/settings.json` can add allow rules |
-| Google Antigravity | `agy_acp_server.par`, Google's own ACP server, apart from the `agy` CLI; Althar downloads 1.3.0 from Google at the person's asking, pinned by sha256, as Orca does. No Windows build | A Google account, signed in only inside Althar over ACP's `authenticate`; no status command | Every role runs in `default`, held there, as `auto_edit` and `yolo` approve unasked; no read-only mode, so Althar's rules deny a reader's writes. The model's questions come as permission requests on `interaction_` tool calls and go to the person. Its sign-in is the home's own file, not the keychain. Google's terms may count a sign-in from another app a breach |
+| Google Antigravity | `agy_acp_server.par` (`agy_acp_server.exe` on Windows), Google's own ACP server, apart from the `agy` CLI and the Antigravity app; Althar downloads 1.3.0 from Google at the person's asking, pinned by sha256, as Orca does, for macOS, Linux and Windows on Intel and Arm. Where Google has no build, Settings says so | A Google account, signed in only inside Althar over ACP's `authenticate`; no status command | Every role runs in `default`, held there, as `auto_edit` and `yolo` approve unasked; no read-only mode, so Althar's rules deny a reader's writes. The model's questions come as permission requests on `interaction_` tool calls and go to the person. Its sign-in is the home's own file, not the keychain. Google's terms may count a sign-in from another app a breach |
 
 An agent download has a deadline for the whole response, including its body: 30 seconds for release metadata and ten minutes for the archive. A timeout or interrupted install aborts its network request, removes the temporary download and frees the install reservation so the person can try again. A working installed version stays in place until its replacement has been checked.
 
@@ -298,6 +298,14 @@ type AgentDefinition = {
   time. Adapters written for Node run on a Node the packaged app ships, and
   on Electron's own Node in development ([02](02-desktop-runtime.md),
   ADR-033).
+- The programs those adapters drive, Claude Code's and Codex's, don't ship:
+  each comes on first use, the exact npm package the adapters' lockfile pins
+  for the platform, checked by its sha512 integrity and kept under the
+  profile (`pinnedPrograms.ts`, runtime's `Installs`). The person's own install
+  runs where its version is one the adapter can drive, read from where it is
+  installed; the adapter is told which program to drive
+  (`CLAUDE_CODE_EXECUTABLE`, `CODEX_PATH`). The same holds on a home and on a
+  worker ([the plan](../plans/agents-on-first-use.md)).
 - Agents the user installs, such as OpenCode, are found by probe, and their
   version is checked against the support matrix.
 - Adding an ACP agent means adding an entry and passing the contract suite.
@@ -1126,7 +1134,7 @@ it:
   servers, the others by their own per-tool asks. Today Althar's adapter
   keeps a request's title, kind, input and paths, and drops the `_meta`
   where claude-agent-acp names the tool and its server
-  (`AgentConnection.ts`), so a foreign MCP call is read as a command,
+  (`agentConnection.ts`), so a foreign MCP call is read as a command,
   matches no kind and goes ahead. The rules will read a call by server,
   tool and arguments; what is plainly a merge, a publish, a forced or
   deleted ref, or a post to someone else asks on a card, as a command on the
@@ -1396,6 +1404,9 @@ says why.
 - A failed start never says a bare "Internal error": each agent's ways of
   failing to start are read from what it really said, and one that may pass
   starts again by itself.
+- A start on a model its agent listed lately and doesn't list now asks it
+  again a while, then goes to the same model on another agent, before its
+  step asks the person.
 - Every session's brief is recorded.
 
 ## References

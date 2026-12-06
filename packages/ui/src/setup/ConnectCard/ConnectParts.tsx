@@ -2,7 +2,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { CanState, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { CopyButton } from '../../primitives/CopyButton/CopyButton'
 import { Field, FieldError } from '../../primitives/Field/Field'

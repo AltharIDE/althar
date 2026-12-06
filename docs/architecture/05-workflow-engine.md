@@ -128,18 +128,29 @@ observation after admission, not proof that the node succeeded.
 ```mermaid
 stateDiagram-v2
     [*] --> ready
+    [*] --> admitted: made as its step is admitted
     ready --> admitted
     admitted --> running
     admitted --> cancelled
+    admitted --> held: waits before it starts, for a place, its checkout or a reset
+    held --> admitted: a held step given its place
+    admitted --> waiting_attention: couldn't start, asks the person
+    admitted --> succeeded: its report kept before it ran
+    admitted --> failed: handed over before it ran
     running --> succeeded
     running --> waiting_attention
     waiting_attention --> running
+    waiting_attention --> held: answered, waits for a place or a reset
+    waiting_attention --> succeeded: its report kept while it waits on the person
+    waiting_attention --> failed: handed over, or tried again
     running --> verifying
     verifying --> succeeded
     running --> cancelling
     waiting_attention --> cancelling
     cancelling --> cancelled
     cancelling --> uncertain: stop not confirmed
+    running --> cancelled: its task stopped, or the step skipped
+    waiting_attention --> cancelled: its task stopped, or the step skipped
     running --> failed
     verifying --> failed
     running --> uncertain
@@ -151,7 +162,11 @@ stateDiagram-v2
     running --> held: waiting without a person
     held --> running
     held --> cancelling
+    held --> cancelled: its task stopped, or the step skipped
+    held --> waiting_attention: held and not handed on, asks the person
+    held --> failed: handed over, or tried again
     held --> superseded
+    failed --> waiting_attention: its hand-over failed to carry on
     running --> superseded: another agent takes over
     waiting_attention --> superseded
     failed --> [*]
@@ -160,11 +175,37 @@ stateDiagram-v2
     superseded --> [*]
 ```
 
-The same lifecycle is data in `@althar/domain` (`lifecycles.ts`). An
-attempt ends as `superseded` when a switch hands the node to another agent;
-a new attempt of the same node takes over. An attempt is `held`, with a reason,
-when it waits without needing a person, such as for a usage limit to reset;
-`waiting_attention` is only for a person.
+The same lifecycle is data in `@althar/domain` (`lifecycles.ts`), and the
+runtime refuses, under its tests, a move it doesn't draw. An attempt is made
+`admitted`, as its step is admitted: `ready` is drawn for one queued before
+admission, and nothing writes it yet. An attempt is `held`, with a reason,
+when it waits without needing a person, such as for a usage limit to reset,
+or for a place among the agents at work before it starts, when it is
+admitted again once it has one; `waiting_attention` is only for a person.
+`verifying`, for a step checked before it ends, `cancelling`, for a stop
+not yet confirmed, and `uncertain` and `reconciling`, for an effect Althar
+can't confirm, are drawn, and nothing writes them yet.
+
+Stopping a task, unstarting it, removing its project, skipping its review,
+replacing its stopped run with a Ship, and skipping or abandoning a step as
+the person answers each end an attempt `cancelled` at once, in the
+transaction that decides it, without `cancelling`: its agent is stopped
+after, and what it still says finds its attempt ended. A step's report kept
+while it waits on the person, or before it ran, as a review's verdict, ends
+it `succeeded` from there.
+
+A lead's step handed to another agent goes on in the same attempt, on a new
+session. A review handed to another agent, and publishing tried again, end
+their attempt `failed`, not `superseded`: the attempt's end is its node's
+too, and a node has no `superseded`; a new attempt of the same node takes
+over, and the failed one says whom it was handed to (`handedTo`), or that it
+goes again. Where the hand-over then fails to carry on, the attempt it ended
+waits on the person again, one way whoever asks: the call that asked for it
+opens again, or, for a hand-over Althar made itself, a new one asks. Its end
+and its node's are taken back, unless another attempt of its node took its
+place (`reopenAttempt`); it is the only move out of an end. Nothing writes
+`superseded` yet: it is drawn for a switch that hands a node to another
+agent mid-attempt.
 
 A retry creates a new `NodeAttempt`. It never erases the failed attempt.
 
@@ -179,6 +220,32 @@ Failure policy is node-specific:
 - fallback provider/tool;
 - verification and compensation requirements.
 
+## Attention request lifecycle
+
+A call is an attention request: progress waiting on the person, for a
+permission, a question, a step that is stuck, a plan or a checkout
+([01](01-concepts-and-project-model.md#core-lifetimes)). It waits open, and
+ends answered, by the person or by the rules; expired; or withdrawn: taken
+back by its agent, its turn or task stopped, or nothing left to answer it
+for. Ended, it stays ended, and what is asked again is a new call, with one
+exception: a stuck step's call whose answer failed to carry on, as a
+hand-over to an agent that couldn't start, is open again, its step waiting
+on it, to be answered anew. The lifecycle is data in `@althar/domain`
+(`attentionRequestLifecycle`). `expired` is drawn for a call with a deadline,
+and nothing writes it yet.
+
+```mermaid
+stateDiagram-v2
+    [*] --> open
+    open --> answered
+    open --> expired
+    open --> withdrawn
+    answered --> open: its answer failed to carry on
+    answered --> [*]
+    expired --> [*]
+    withdrawn --> [*]
+```
+
 ## Task and run lifecycle
 
 A task's course is the person's to steer, from its menu. Each action is
@@ -190,9 +257,19 @@ so a Resume pressed while a Stop waits for its agents runs once they have
 gone, and an agent on its way out is never carried on with. Both lifecycles
 are data in `@althar/domain` (`taskLifecycle`, `runLifecycle`).
 
+A task is made a draft, with its plan, or `open` where it has no plan to
+wait for: asked for so, as a review, or as a worktree another tool made,
+brought in. A run is made `running`, as its plan starts, as a round of work
+after it opens and as a Ship; `admitted` is drawn for one let in before it
+runs, and nothing writes it yet. Settling a merged task moves it to `done`
+only from `open` or `abandoned`, as settling read it before git looked: one
+reopened as a draft meanwhile is left a draft, and the next settle reads it
+again; one abandoned meanwhile is done all the same.
+
 ```mermaid
 stateDiagram-v2
     [*] --> draft
+    [*] --> open: asked for with no plan to wait for, a review, or brought in
     draft --> open: its run starts
     draft --> abandoned
     open --> done: every repository merged
@@ -207,6 +284,7 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> admitted
+    [*] --> running: its plan starts, a round of work opens, or a Ship
     admitted --> running
     admitted --> cancelled
     running --> suspended: stopped, or its task abandoned
@@ -218,6 +296,29 @@ stateDiagram-v2
     succeeded --> [*]
     failed --> [*]
     cancelled --> [*]
+```
+
+A task's plan is proposed, and waits on the person, counting down or held:
+holding it, changing it or placing it keeps it proposed. A new proposal for
+its task replaces it, a start accepts it, and letting its task go, or
+removing its project, declines it. An acceptance that made no run, as where
+Althar stopped between them, or one held while its first step waited for a
+place, is proposed again, held, for the person to start. A plan replaced or
+declined stays so: a task reopened before its plan started proposes it anew.
+The lifecycle is data in `@althar/domain` (`planLifecycle`), and a plan's
+state is written only by the runtime's `planStates.ts`, each move with the
+fact that says it.
+
+```mermaid
+stateDiagram-v2
+    [*] --> proposed
+    proposed --> accepted: started
+    proposed --> replaced: another proposed for its task
+    proposed --> declined: its task let go, or its project removed
+    accepted --> proposed: held, its run not made, or unmade as its first step waited
+    accepted --> declined: its task let go before its run was made
+    replaced --> [*]
+    declined --> [*]
 ```
 
 - **Start now** applies while the task's plan waits to start, counting down

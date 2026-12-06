@@ -1,10 +1,11 @@
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 
+import { device } from '../../foundations/device'
 import { CommandMatch, LimitPolicy, PermissionPolicy, RuleKind, RulePlace, TaskEnd } from '../../foundations/vocabulary'
 import type { ChoiceWords } from '../../foundations/vocabularyText'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { accountStrategies, type AccountStrategy } from '../../setup/Accounts/strategy'
-import type { RootProps } from '../../lib/props'
+import type { RootProps } from '../../lib/dom/props'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Menu, MenuCheckboxItem, MenuGroup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -239,6 +240,8 @@ export interface ProjectRulesText {
   finished: {
     opens: string
     pushes: string
+    /** The clause's start where its work stays on this computer. */
+    keeps: string
     onBranch: string
     named: string
     titled: string
@@ -432,6 +435,7 @@ export const projectRulesText: ProjectRulesText = {
   finished: {
     opens: 'A finished task opens ',
     pushes: 'A finished task pushes ',
+    keeps: 'A finished task keeps ',
     onBranch: ', on a branch named ',
     named: ', named ',
     titled: ' and titled ',
@@ -447,6 +451,11 @@ export const projectRulesText: ProjectRulesText = {
         note: 'Ready for review as soon as its last step passes',
       },
       [TaskEnd.PushOnly]: { word: 'its branch alone', title: 'Push the branch only', note: 'You open the pull request when you want one' },
+      [TaskEnd.KeepHere]: {
+        word: `its work on ${device.this}`,
+        title: `Keep it on ${device.this}`,
+        note: 'Nothing is pushed; you push it when you want',
+      },
     },
   },
   branches: { label: 'Branch names', note: '{key} is the issue’s key, {slug} the task’s name', each: 'as each repository says' },
@@ -511,7 +520,7 @@ const isRuleKind = (kind: TallyKind): kind is RuleKind => (KINDS as readonly str
 const PLACES = [RulePlace.Never, RulePlace.Ask, RulePlace.Allow, RulePlace.Rest] as const
 /** What the rest can be; allowing everything is the switch over every sentence. */
 const MODES = [PermissionPolicy.Rules, PermissionPolicy.Coordinator, PermissionPolicy.Ask] as const
-const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly] as const
+const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly, TaskEnd.KeepHere] as const
 const LIMITS = [LimitPolicy.Move, LimitPolicy.Wait, LimitPolicy.Ask] as const
 
 export type ProjectRulesProps = RootProps<
@@ -1295,14 +1304,15 @@ export function ProjectTaskRules({
   const withTemplate = templates.filter((repository) => repository.path !== null).length
   const templateWord = withTemplate === 0 ? t.templates.none : withTemplate === templates.length ? t.templates.every : t.templates.some
   const endWords = t.finished.end[end]
-  const pushOnly = end === TaskEnd.PushOnly
+  // Its branch, pushed or kept here: no pull request opens by itself.
+  const pushOnly = end === TaskEnd.PushOnly || end === TaskEnd.KeepHere
   const rotating = rotate && agentAccounts.length > 0
   return (
     <div className={cx(s.rules, className)} {...rest}>
       <Charter>
         {show !== 'limits' && (
           <Clause label={t.label.finished} headingLevel={sub} apart>
-            {pushOnly ? t.finished.pushes : t.finished.opens}
+            {end === TaskEnd.KeepHere ? t.finished.keeps : pushOnly ? t.finished.pushes : t.finished.opens}
             <ChoiceWord
               word={endWords.word}
               label={t.finished.label}
@@ -1311,7 +1321,7 @@ export function ProjectTaskRules({
               note={t.finished.note}
               options={ENDS.map((value) => ({ value, title: t.finished.end[value].title, note: t.finished.end[value].note }))}
             />
-            {pushOnly ? t.finished.named : t.finished.onBranch}
+            {end === TaskEnd.PushOnly ? t.finished.named : t.finished.onBranch}
             <NameWord rule={branches} shown={branchName} each={t.branches.each} label={t.branches.label} note={t.branches.note} />
             {pushOnly ? t.finished.prTitled : t.finished.titled}
             <NameWord rule={titles} shown={titleName} each={t.titles.each} label={t.titles.label} note={t.titles.note} />

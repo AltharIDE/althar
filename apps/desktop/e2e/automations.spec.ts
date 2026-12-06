@@ -88,7 +88,7 @@ test('makes an automation by asking the coordinator, turns it on from its card, 
 
     // Back from its task, on the project's Automations view, on its page as
     // it was left; paused from there, nothing of it starts until it is turned on again.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: /^Automations/ })).toBeChecked()
     await expect(page.getByRole('heading', { name: 'Changelog', level: 2 })).toBeVisible()
     await page.getByRole('switch', { name: 'On' }).click()

@@ -5,9 +5,9 @@ import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { ChangeTarget, HostReach, type RepositoryRole, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { safeHref } from '../../lib/safeHref'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { safeHref } from '../../lib/dom/safeHref'
 import { Path } from '../../primitives/Path/Path'
 import { BranchSelect } from '../../primitives/BranchSelect/BranchSelect'
 import { Button } from '../../primitives/Button/Button'
@@ -34,7 +34,7 @@ import s from './RepositoryMap.module.css'
 export interface MapRepository {
   id: string
   name: string
-  /** Where it is on this device, as the person reads it: ~/code/meridian-app. Without it, it isn't on this device. */
+  /** Where it is on this device, as the person reads it: ~/code/kestrel-app. Without it, it isn't on this device. */
   where?: string
   /** The branch checked out there, said where `toward` isn't given. */
   branch?: string

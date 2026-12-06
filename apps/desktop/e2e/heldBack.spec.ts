@@ -36,7 +36,7 @@ test('says in Up next and on a held task what memory holds back, and starts one 
     await page.keyboard.press('Escape')
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
 
     // One at work; memory lets no other start, so the next two are held back, which the person's three would have running.

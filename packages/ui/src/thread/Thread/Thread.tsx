@@ -1,8 +1,8 @@
 import { type ReactNode, useCallback, useRef } from 'react'
 
-import { useArrivals } from '../../lib/arrivals'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { useArrivals } from '../../lib/motion/arrivals'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import s from './Thread.module.css'
 
 export type ThreadProps = RootProps<
@@ -34,7 +34,15 @@ export function Thread({ children, label, busy, className, ref, ...rest }: Threa
     [ref],
   )
   return (
-    <section ref={both} aria-label={label} aria-busy={busy || undefined} className={cx(s.thread, className)} data-arrivals="" {...rest}>
+    <section
+      ref={both}
+      aria-label={label}
+      aria-busy={busy || undefined}
+      className={cx(s.thread, className)}
+      data-arrivals=""
+      data-thread-column=""
+      {...rest}
+    >
       {children}
     </section>
   )

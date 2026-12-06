@@ -1,7 +1,7 @@
 import { useId } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { unreachable } from '../vocabulary'
 import { CELL_PATHS, type CellFill, composition, type MarkCell, ProjectInk } from './drawing'
 import s from './ProjectMark.module.css'

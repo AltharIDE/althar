@@ -7,10 +7,12 @@ import type {
   ProjectRulesView,
   ProjectTracker,
 } from '@althar/contracts'
-import { type MarkGlance, PermissionPolicy, permissionPolicyText, type ProjectPart, RuleKind } from '@althar/ui'
+import { type ProjectPart } from '@althar/ui/chrome'
+import { PermissionPolicy, permissionPolicyText, RuleKind } from '@althar/ui/foundations'
+import { type MarkGlance } from '@althar/ui/setup'
 import { projectRulesText } from '@althar/ui/screens'
 
-import { productBrand, productName } from '../../shared/products'
+import { productBrand, productName } from '../../shared/words/products'
 import type { Lanes } from '../board/lanes'
 
 /*
@@ -21,7 +23,7 @@ import type { Lanes } from '../board/lanes'
  */
 
 export const text = {
-  /** The tracker its tasks name, by the key their issues share, else by its name: MER issues, Trello cards, ClickUp tasks. */
+  /** The tracker its tasks name, by the key their issues share, else by its name: KES issues, Trello cards, ClickUp tasks. */
   issues: (tracker: Pick<Tracker, 'product' | 'key'>) =>
     `${tracker.key ?? productName(tracker.product)} ${tracker.product === 'trello' ? 'cards' : tracker.product === 'clickup' ? 'tasks' : 'issues'}`,
   /** What opening a repository or tracker part says it does: Open on GitHub, Open on Linear. */
@@ -48,7 +50,7 @@ export const hostNameOf = (url: string | null): string | null => {
   }
 }
 
-/** A tracker a project's tasks name, where it is, and one key their issues share (MER of MER-231). */
+/** A tracker a project's tasks name, where it is, and one key their issues share (KES of KES-231). */
 export interface Tracker {
   readonly product: Product
   /** The host its issues are on: linear.app, a company's own Jira. */
@@ -70,7 +72,7 @@ export interface Tracker {
 export const trackerIdOf = (tracker: Tracker): string =>
   `${tracker.product}:${tracker.at ?? ''}:${tracker.url ?? ''}:${tracker.key ?? ''}${tracker.bound === true ? ':bound' : ''}`
 
-/** A key's space on the web, from the link of one of its issues: linear.app/acme/team/MER, acme.atlassian.net/browse/MER. */
+/** A key's space on the web, from the link of one of its issues: linear.app/acme/team/KES, acme.atlassian.net/browse/KES. */
 export const trackerUrlOf = (product: Product, key: string | null, issueUrl: string): string | null => {
   try {
     const url = new URL(issueUrl)

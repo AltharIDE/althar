@@ -15,7 +15,8 @@ import '@althar/ui/styles.css'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 
-import { Button, WorkedFor } from '@althar/ui'
+import { Button } from '@althar/ui/primitives'
+import { WorkedFor } from '@althar/ui/thread'
 
 export function Example({ onStart }: { onStart: () => void }) {
   return (
@@ -34,7 +35,7 @@ export function Example({ onStart }: { onStart: () => void }) {
 - **Styles.** Import `@althar/ui/styles.css` once. It holds only the tokens and a base layer that any component rule overrides. Wrap the UI in `.ch-root`, which sets the type the components inherit, in portals too.
 - **Fonts.** The tokens ask for Inter and JetBrains Mono, and fall back to system fonts. The consumer loads them; the example uses the Fontsource packages Storybook uses.
 - **Copy.** A component's own words come from its `text` prop, with English defaults exported beside it (`workedForText`). Translations live in the consumer. Content such as a message or a title is an ordinary prop.
-- **Screens.** Whole screens (Welcome, Start, Home, NewProject, ProjectRules) are on a separate entry, `@althar/ui/screens`, so the main entry stays general.
+- **Entries.** Each area of the kit is an entry of its own: `@althar/ui/primitives`, `@althar/ui/thread`, `@althar/ui/setup` and the rest, one for each folder under `src`. A name is imported from the entry of the area that makes it. Whole screens (Welcome, Home, NewProject, ProjectRules) are `@althar/ui/screens`, so the parts' entries stay general. There is no entry for the whole kit.
 - **Peers.** React 19. Overlays are built on Radix (`radix-ui`), which comes with the package.
 
 ## Work on it
@@ -51,7 +52,7 @@ From the repository root, run `bun install`. Then, from `packages/ui`:
 | `bun run build` | The static Storybook, into `dist/storybook` |
 | `bun run verify` | Check, coverage and build, as CI runs them |
 
-A new component gets a folder under its layer with the component (`Name.tsx`), its styles (`Name.module.css`) and its stories (`Name.stories.tsx`), and is exported from `src/index.ts`. Every state is a story: hover, focus, pressed, disabled, busy, selected, empty, error. Behaviour is specified in `play` functions, which also run as tests.
+A new component gets a folder under its layer with the component (`Name.tsx`), its styles (`Name.module.css`) and its stories (`Name.stories.tsx`), and is exported from its area's `index.ts`, as `@althar/ui/<area>`. Every state is a story: hover, focus, pressed, disabled, busy, selected, empty, error. Behaviour is specified in `play` functions, which also run as tests.
 
 ## Layout
 
@@ -63,8 +64,9 @@ A new component gets a folder under its layer with the component (`Name.tsx`), i
 | `src/coordinator`, `src/board`, `src/dock` | The coordinator's cards, the board of work, and what opens beside it |
 | `src/outputs`, `src/chrome`, `src/setup` | What a task made, the window's furniture, and what comes before a project |
 | `src/screens` | Whole screens made from the rest |
-| `src/fixtures`, `src/storybook` | The demo world and helpers that stories and tests use; not exported |
-| `tests` | Vitest: every story, plus unit tests for what a story can't reach |
+| `src/lib` | Helpers that know nothing of Althar: `motion/`, `code/` and `dom/` |
+| `src/fixtures`, `src/storybook` | The demo world, a folder for what each part shows, and Storybook's pages and helpers that stories and tests use; not exported |
+| `tests` | Vitest: every story, plus unit tests for what a story can't reach, in the folders of what they test |
 
 ## More
 

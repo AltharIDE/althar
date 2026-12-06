@@ -1,6 +1,6 @@
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Popover } from '../../primitives/Popover/Popover'
 import { STEPS } from '../LoadMeter/load'
@@ -38,8 +38,8 @@ export type PlanGaugeProps = RootProps<
     open?: boolean
     defaultOpen?: boolean
     onOpenChange?: (open: boolean) => void
-    /** Puts right the sign-in that stops an agent, by its id (`PlanPeek`). */
-    onSignIn?: (agentId: string) => void
+    /** Puts right a sign-in: the one that stops an agent, by its id, or one account's, by the agent's and the account's (`PlanPeek`). */
+    onSignIn?: (agentId: string, accountId?: string) => void
     text?: Partial<PlanGaugeText>
   }
 >

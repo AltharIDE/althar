@@ -3,7 +3,7 @@ import '@xterm/xterm/css/xterm.css'
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { chord, keys, modKey } from '../../foundations/keys'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import type { FindOptions, FindResults, TerminalSession } from './session'
 import s from './TerminalView.module.css'

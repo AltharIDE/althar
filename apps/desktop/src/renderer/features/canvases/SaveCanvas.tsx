@@ -3,10 +3,12 @@ import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 
 import type { ArtifactsHome, ArtifactsHow, CanvasDetail, CanvasSaved, CanvasSummary } from '@althar/contracts'
-import { Button, Popover, Room, SaveToRepo, Skeleton } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
+import { Button, Popover, Skeleton } from '@althar/ui/primitives'
+import { SaveToRepo } from '@althar/ui/thread'
 
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import s from './SaveCanvas.module.css'
 
 /*
@@ -50,11 +52,20 @@ export const savingOf = (
   },
 })
 
-export function SaveCanvas({ summary, version }: { summary: CanvasSummary; version: number }) {
+export function SaveCanvas({
+  summary,
+  version,
+  startOpen = false,
+}: {
+  summary: CanvasSummary
+  version: number
+  /** Open as it shows: the artifact was opened to be saved. */
+  startOpen?: boolean
+}) {
   const { client } = useServices()
   const cache = useQueryClient()
   const navigate = useNavigate()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(startOpen)
   const [tree, setTree] = useState<string | null>(null)
   const saved = summary.saved ?? null
   const projectId = summary.projectId
@@ -126,12 +137,12 @@ export function SaveCanvas({ summary, version }: { summary: CanvasSummary; versi
             const repository = repositories.data?.find((one) => one.id === repositoryId)?.name ?? home?.repository ?? ''
             show((one) => savingOf(one, { repositoryId, repository, path, how, follow }))
             setOpen(false)
-            settle(client.saveCanvas({ canvasId: summary.id, repositoryId, path, how, follow, makeHome }))
+            settle(client.saveCanvas({ canvasId: summary.id, repositoryId, path, how, follow, ...(makeHome ? { makeHome } : {}) }))
           }}
           onStop={() => {
             show((one) => ({ ...one, saved: null }))
             setOpen(false)
-            settle(client.stopSavingCanvas(summary.id))
+            settle(client.stopSavingCanvas({ canvasId: summary.id }))
           }}
           onSettings={() => {
             setOpen(false)

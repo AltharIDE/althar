@@ -48,7 +48,7 @@ test('shows every agent: those on this computer first, the rest to download or i
 
     // Settings, once there is a project: a tab for each, those on this computer first.
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Agents' }).click()
     const tabs = page.getByRole('tablist', { name: 'Agents' })

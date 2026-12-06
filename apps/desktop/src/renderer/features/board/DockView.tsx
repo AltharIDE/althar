@@ -2,21 +2,23 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
 import type { AgentStatus, BoardTask, ThreadSnapshot } from '@althar/contracts'
-import { AcceptPeek, ActionButton, Dock, type PeekStep, TaskStatus, TrackStep, WorkPeek, Problem } from '@althar/ui'
+import { AcceptPeek, Dock, type PeekStep, WorkPeek } from '@althar/ui/dock'
+import { TaskStatus, TrackStep } from '@althar/ui/foundations'
+import { ActionButton, Problem } from '@althar/ui/primitives'
 
 import { mergeStandingOf, usePressedMerges } from '../../data/merges'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { externalWaitWords, queuedWords, reconnectsWords, waitsWords } from '../../shared/agents'
-import { useModelNames } from '../../shared/modelNames'
-import { callKindOf, whereOf } from '../../shared/calls'
-import { checkOf } from '../../shared/checks'
-import { mergeHereLabel } from '../../shared/mergeHere'
-import { productBrand, productName } from '../../shared/products'
-import { goingUp, personPushes } from '../../shared/standing'
-import { ago, clock } from '../../shared/time'
-import { PermissionCall } from '../task/PermissionCall'
-import { StuckCall } from '../task/StuckCall'
+import { useServices } from '../../data/Services'
+import { externalWaitWords, queuedWords, reconnectsWords, waitsWords } from '../../shared/models/agents'
+import { useModelNames } from '../../shared/models/modelNames'
+import { callKindOf, whereOf } from '../../shared/calls/calls'
+import { checkOf } from '../../shared/tasks/checks'
+import { mergeHereLabel } from '../../shared/merges/mergeHere'
+import { productBrand, productName } from '../../shared/words/products'
+import { goingUp, personPushes } from '../../shared/tasks/standing'
+import { ago, clock } from '../../shared/words/time'
+import { PermissionCall } from '../task/calls/PermissionCall'
+import { StuckCall } from '../task/calls/StuckCall'
 import { text as boardText, type DockTarget, trackOf } from './BoardView'
 import s from './Board.module.css'
 import { startsWhenFree, waitsUpNext } from './lanes'
@@ -146,6 +148,7 @@ export function DockView({
             agents={agents}
             agentName={name}
             onAnswer={(id, answer) => void model.answerStuck(id, answer)}
+            onFixWithCoordinator={model.fixWithCoordinator}
           />
         )}
         {open(call.threadId)}

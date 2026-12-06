@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Stream } from 'effect'
 
-import { connect } from '../../src/AgentConnection'
-import { agents } from '../../src/registry'
+import { connect } from '../../src/connection/agentConnection'
+import { agents } from '../../src/registry/registry'
 
 // Opt-in with the other real-agent checks. Uses only a synthetic fixture, never a credential file.
 describe.skipIf(process.env.ALTHAR_AGENTS !== undefined && !process.env.ALTHAR_AGENTS.split(',').includes('claude-code'))(

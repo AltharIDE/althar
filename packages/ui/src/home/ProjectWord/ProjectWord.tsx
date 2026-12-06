@@ -1,7 +1,7 @@
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import s from './ProjectWord.module.css'
 
 /*

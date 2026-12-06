@@ -1,9 +1,9 @@
 import { Effect } from 'effect'
 
-import type { Access } from '../access'
-import type { AdapterOptions } from '../credential'
-import type { Tracker } from '../model'
-import type { FakeService } from './FakeService'
+import type { Access } from '../checks/access'
+import type { AdapterOptions } from '../credentials/credential'
+import type { Tracker } from '../model/model'
+import type { FakeService } from './fakeService'
 
 /**
  * Several fakes of one product, each signed in to by its own token: a

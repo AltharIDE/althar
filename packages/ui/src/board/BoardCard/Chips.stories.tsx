@@ -1,13 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { GITHUB } from '../../fixtures/outputs'
-import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/shots'
+import { GITHUB } from '../../fixtures/work/outputs'
+import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { States } from '../../storybook/States'
 import { laneDecorator } from '../../storybook/lane'
 import { BoardCard } from './BoardCard'
 import { NextStep } from '../../primitives/NextStep/NextStep'
-import { BranchChip, CommandChip, Fact, FactLine, FileChips, Findings, PullChip, Thumbs } from './Chips'
+import { BranchChip, Fact, FactLine, FileChips, Findings, PullChip, Thumbs } from './Chips'
 
 /* The chips a board card holds, each at a card's width, and narrow, where what gives way first shows. */
 
@@ -15,7 +15,7 @@ const meta = {
   title: 'Board/Chips',
   component: PullChip,
   decorators: [laneDecorator],
-  args: { host: GITHUB, repo: 'meridian-api', number: 1187, add: 412, del: 37 },
+  args: { host: GITHUB, repo: 'kestrel-api', number: 1187, add: 412, del: 37 },
 } satisfies Meta<typeof PullChip>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -27,7 +27,7 @@ const narrow = { width: 190 }
 export const PullRequest: Story = {
   play: async ({ canvasElement }) => {
     const chip = within(canvasElement)
-    await expect(chip.getByText('meridian-api')).toBeInTheDocument()
+    await expect(chip.getByText('kestrel-api')).toBeInTheDocument()
     await expect(chip.getByText('#1187')).toBeInTheDocument()
     await expect(chip.getByText('+412')).toBeInTheDocument()
   },
@@ -39,7 +39,7 @@ export const TheirPullRequest: Story = {
     const chip = within(canvasElement)
     await expect(chip.getByText('#1199')).toBeInTheDocument()
     await expect(chip.getByText('ninemate')).toBeInTheDocument()
-    await expect(chip.queryByText('meridian-api')).not.toBeInTheDocument()
+    await expect(chip.queryByText('kestrel-api')).not.toBeInTheDocument()
   },
 }
 /** A host that doesn't count lines: no size, rather than +0 −0. */
@@ -57,9 +57,9 @@ export const NoMarkOtherPrefix: Story = {
   },
 }
 export const Branch: Story = {
-  render: () => <BranchChip name="meridian/return-409-on-reused-idempotency-key" add={84} del={6} />,
+  render: () => <BranchChip name="kestrel/return-409-on-reused-idempotency-key" add={84} del={6} />,
 }
-export const BranchUncounted: Story = { render: () => <BranchChip name="meridian/return-409" /> }
+export const BranchUncounted: Story = { render: () => <BranchChip name="kestrel/return-409" /> }
 export const Files: Story = {
   render: () => (
     <FileChips
@@ -84,7 +84,6 @@ export const Pictures: Story = {
   },
 }
 export const PicturesBeingMade: Story = { render: () => <Thumbs pictures={pictures.slice(0, 1)} making={2} /> }
-export const Command: Story = { render: () => <CommandChip>bun run scripts/backfill-idempotency.ts --env staging --batch 500</CommandChip> }
 export const Facts: Story = {
   render: () => (
     <div style={{ display: 'grid', gap: 8, fontSize: 11.5 }}>
@@ -210,7 +209,7 @@ export const AllStates: Story = {
       cells={[
         { state: 'pull request', node: <PullChip {...args} /> },
         { state: 'theirs', node: <PullChip host={GITHUB} number={1199} add={58} del={20} by="ninemate" /> },
-        { state: 'uncounted', node: <PullChip host={GITHUB} repo="meridian-api" number={1187} /> },
+        { state: 'uncounted', node: <PullChip host={GITHUB} repo="kestrel-api" number={1187} /> },
         {
           state: 'theirs, narrow',
           node: (
@@ -219,7 +218,7 @@ export const AllStates: Story = {
             </div>
           ),
         },
-        { state: 'branch', node: <BranchChip name="meridian/return-409-on-reused-idempotency-key" add={84} del={6} /> },
+        { state: 'branch', node: <BranchChip name="kestrel/return-409-on-reused-idempotency-key" add={84} del={6} /> },
         {
           state: 'files, narrow',
           node: (
@@ -229,7 +228,6 @@ export const AllStates: Story = {
           ),
         },
         { state: 'pictures', node: <Thumbs pictures={pictures} making={1} /> },
-        { state: 'command', node: <CommandChip>bun run scripts/backfill-idempotency.ts --env staging --batch 500</CommandChip> },
         { state: 'fact', node: <Fact>6 of 8 checks passed</Fact> },
         {
           state: 'fact, ok',

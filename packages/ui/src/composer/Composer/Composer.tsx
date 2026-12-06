@@ -14,15 +14,15 @@ import {
 
 import { commandDown, keys, modKey } from '../../foundations/keys'
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import { ListMotion } from '../../lib/ListMotion'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Kbd } from '../../primitives/Kbd/Kbd'
-import { cssVars } from '../../lib/cssVars'
-import { useDragOver } from '../../lib/dragOver'
-import { useRefocus } from '../../lib/refocus'
+import { cssVars } from '../../lib/dom/cssVars'
+import { useDragOver } from '../../lib/dom/dragOver'
+import { useRefocus } from '../../lib/dom/refocus'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../../primitives/Menu/Menu'
@@ -581,7 +581,8 @@ export function Composer({
   return (
     <div className={s.stack} data-tray-host="" {...drop.handlers}>
       {edgeShown && (
-        <div ref={edge} className={s.floats}>
+        // What moves between what floats here, as the merging pill opening into its card, reads where each stands within this (lib/edgeMorph).
+        <div ref={edge} className={s.floats} data-composer-floats="">
           {carried && <div className={s.carried}>{carried}</div>}
           {above && <div className={s.above}>{above}</div>}
           {notice && <div className={s.notice}>{notice}</div>}

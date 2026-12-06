@@ -24,7 +24,7 @@ import { launch, openFirstProject, say, shown, startTask, still } from './suppor
  */
 
 /** A dev server on a free port that says where it answers, as Vite does. */
-const SERVER = `require('node:http').createServer((_, res) => res.end('meridian')).listen(0, function () {
+const SERVER = `require('node:http').createServer((_, res) => res.end('kestrel')).listen(0, function () {
   console.log('  Local:   http://localhost:' + this.address().port + '/')
 })
 `
@@ -109,7 +109,7 @@ test('a still coordinator thread stays still for a minute', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   // A dev server to run, as the person runs theirs: while it runs, the thread's clocks tick each second.
-  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'meridian', private: true, scripts: { dev: 'node serve.js' } }, null, 2))
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.js' } }, null, 2))
   writeFileSync(join(repo, 'serve.js'), SERVER)
   const env = {
     ...process.env,
@@ -126,7 +126,7 @@ test('a still coordinator thread stays still for a minute', async () => {
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 900))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // A thread with some of everything: the person's words, replies, a plan and a task under way.
     await page.getByRole('button', { name: 'Run', exact: true }).click()
     await page.getByRole('dialog', { name: 'What it runs' }).getByRole('button', { name: 'Run npm run dev' }).click()

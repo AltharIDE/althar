@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { REPORT_ITEMS, WINDOW_SHOT } from '../../fixtures/report'
+import { REPORT_ITEMS, WINDOW_SHOT } from '../../fixtures/home/report'
 import { ReportProblem } from './ReportProblem'
 
 const meta = {

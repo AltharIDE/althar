@@ -63,8 +63,8 @@ was decided. These are what they leave open.
 - [ ] **Deleting a branch as a tool.** `delete_branch` on the person's word,
   and declining on Bitbucket Cloud. `post_review` is built, bound to the
   commit actually read and refusing self-approval.
-- [ ] **A lead's tags.** Should a lead's `push_tag` go ahead on the person's
-  word in its thread, rather than asking every time?
+- [x] **A lead's tags.** Built on 28 November: a lead's `push_tag` goes
+  ahead on the person's word in its thread, and a lead merges on it too.
 - [x] **A contributor's fork.** Attaching a fork's pull request, and pushing
   to it where its author lets maintainers edit (DEV-170).
 - [ ] **The coordinator on the web.** Should it read the web under the
@@ -182,7 +182,7 @@ page.
   a task's pull requests says of one it can't read why ("web#3: Althar
   couldn't read it (…)") and reads the others. The plans' countdown and the
   usage-limit holds read each row on its own, give an item that fails a
-  backoff (`backoff` in `Failures.ts`: 10 seconds, doubling, at most 10
+  backoff (`backoff` in `instance/failures.ts`: 10 seconds, doubling, at most 10
   minutes), and start again after a round that fails whole (`keptGoing`).
   One waiting conflict round that can't be read is left out, and the rest
   still wait (ADR-047).

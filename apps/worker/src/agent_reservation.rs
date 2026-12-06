@@ -1,8 +1,18 @@
+//! Which runs are going on this login, for each worker process here to tell its own from another's.
+//!
+//! Each run holds a record of its own while its process serves it, `althar-worker-runs/<run>` in the login's private
+//! runtime folder, locked by that process: many runs go at once, a home's beside another home's. A record nobody locks
+//! is a run whose process ended, and whose units ended with it (their guardians' input closed). The sweep at start
+//! (cleanup.rs) keeps what a locked record's run made.
+//!
+//! An older release kept one reservation for the whole login (`althar-worker-agent.lock`, with the run it last
+//! reserved in `althar-worker-agent.run`): one run at a time. Each run here holds that lock shared, so an older worker
+//! process beside this one neither starts a run nor sweeps meanwhile; and one of its runs going on keeps its folders.
+
 use std::{
-    fs::{self, File, OpenOptions},
-    future::Future,
-    io::{self, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    fs::{self, File},
+    io::{self, Read},
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -21,22 +31,19 @@ use crate::{
 
 const LOCK: &str = "althar-worker-agent.lock";
 const RECORD: &str = "althar-worker-agent.run";
+const RUNS: &str = "althar-worker-runs";
 
 fn runtime() -> PathBuf {
     PathBuf::from(format!("/run/user/{}", geteuid().as_raw()))
 }
 
-fn unavailable(text: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::ResourceBusy, text)
+fn private(metadata: &fs::Metadata) -> bool {
+    metadata.uid() == geteuid().as_raw() && metadata.permissions().mode() & 0o077 == 0
 }
 
 fn checked(file: &File) -> io::Result<()> {
     let metadata = file.metadata()?;
-    if !metadata.is_file()
-        || metadata.nlink() != 1
-        || metadata.uid() != geteuid().as_raw()
-        || metadata.permissions().mode() & 0o077 != 0
-    {
+    if !metadata.is_file() || metadata.nlink() != 1 || !private(&metadata) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "The worker reservation files must be private",
@@ -45,55 +52,122 @@ fn checked(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-fn own_lock(directory: &Path) -> io::Result<File> {
+fn private_folder(directory: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(directory)?;
-    if !metadata.is_dir()
-        || metadata.uid() != geteuid().as_raw()
-        || metadata.permissions().mode() & 0o077 != 0
-    {
+    if !metadata.is_dir() || !private(&metadata) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "The worker needs its private systemd user runtime directory",
         ));
     }
+    Ok(())
+}
+
+fn open_private(path: &Path, create: bool) -> io::Result<File> {
+    let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let fd = open(
-        directory.join(LOCK),
-        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        path,
+        if create {
+            flags | OFlags::CREATE
+        } else {
+            flags
+        },
         Mode::RUSR | Mode::WUSR,
     )?;
     let file = File::from(fd);
     checked(&file)?;
-    flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|error| {
-        if error == Errno::WOULDBLOCK {
-            unavailable("Another home is using this worker account")
-        } else {
-            error.into()
-        }
-    })?;
     Ok(file)
 }
 
-fn previous(directory: &Path) -> io::Result<Option<String>> {
-    let fd = match open(
-        directory.join(RECORD),
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(file) => file,
-        Err(Errno::NOENT) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let file = File::from(fd);
-    checked(&file)?;
-    let mut record = String::new();
-    file.take(37).read_to_string(&mut record)?;
-    if !valid_id(&record, "war_") {
+/// Locks `file` as asked without waiting: false where another holds it so that this can't.
+fn try_lock(file: &File, operation: FlockOperation) -> io::Result<bool> {
+    match flock(file, operation) {
+        Ok(()) => Ok(true),
+        Err(Errno::WOULDBLOCK) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The folder of the runs' records, made where it isn't yet.
+fn runs(directory: &Path) -> io::Result<PathBuf> {
+    private_folder(directory)?;
+    let folder = directory.join(RUNS);
+    match fs::create_dir(&folder) {
+        Ok(()) => fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    private_folder(&folder)?;
+    Ok(folder)
+}
+
+/// A run's hold on this login, kept while its process serves it, through its home's stream ending where it is kept.
+pub(crate) struct Reservation {
+    _record: File,
+    _shared: File,
+}
+
+fn reserve_in(directory: &Path, run_id: &str) -> io::Result<Reservation> {
+    if !valid_id(run_id, "war_") {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "The last worker reservation could not be verified",
+            io::ErrorKind::InvalidInput,
+            "Invalid worker reservation",
         ));
     }
-    Ok(Some(record))
+    let shared = open_private(&directory.join(LOCK), true)?;
+    if !try_lock(&shared, FlockOperation::NonBlockingLockShared)? {
+        // An older worker process on this login is at work, or sweeping: it runs one run at a time, and holds the
+        // login meanwhile.
+        return Err(io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            "An older Althar worker on this account is at work. Update it, or wait for it to finish.",
+        ));
+    }
+    let record = open_private(&runs(directory)?.join(run_id), true)?;
+    if !try_lock(&record, FlockOperation::NonBlockingLockExclusive)? {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "This run is already reserved",
+        ));
+    }
+    Ok(Reservation {
+        _record: record,
+        _shared: shared,
+    })
+}
+
+/// Holds this login for a run: beside any others going, of this process or another's.
+pub(crate) fn reserve(run_id: &str) -> io::Result<Reservation> {
+    reserve_in(&runtime(), run_id)
+}
+
+/// Forgets a run's record, once its end is recorded and nothing it made is kept.
+pub(crate) fn release(run_id: &str) {
+    if valid_id(run_id, "war_") {
+        let _ = fs::remove_file(runtime().join(RUNS).join(run_id));
+    }
+}
+
+/// Whether a run is going on this login in another process: its record is locked, or it is the run an older worker
+/// process reserved last and holds the login for.
+fn live_in(directory: &Path, run_id: &str, legacy: Option<&str>) -> bool {
+    if legacy == Some(run_id) {
+        return true;
+    }
+    let path = directory.join(RUNS).join(run_id);
+    match open_private(&path, false) {
+        Ok(record) => match try_lock(&record, FlockOperation::NonBlockingLockExclusive) {
+            // Nobody holds it: its process ended, and its units with it. Its record goes; what it made is the sweep's.
+            Ok(true) => {
+                let _ = fs::remove_file(&path);
+                false
+            }
+            Ok(false) => true,
+            // Unsure, keep it.
+            Err(_) => true,
+        },
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+    }
 }
 
 pub(crate) fn agent_service(run_id: &str) -> String {
@@ -129,116 +203,101 @@ async fn previous_stopped(run_id: &str) -> io::Result<bool> {
         && (inspected.status.success() || property("LoadState=") == Some("not-found")))
 }
 
-async fn reserve_in<F: Future<Output = io::Result<bool>>>(
-    directory: &Path,
-    run_id: &str,
-    stopped: impl FnOnce(String) -> F,
-) -> io::Result<File> {
-    if !valid_id(run_id, "war_") {
+/// The run an older worker process reserved last on this login, where its unit may still be going.
+async fn legacy_live(directory: &Path) -> io::Result<Option<String>> {
+    let fd = match open(
+        directory.join(RECORD),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(file) => file,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let file = File::from(fd);
+    checked(&file)?;
+    let mut record = String::new();
+    file.take(37).read_to_string(&mut record)?;
+    if !valid_id(&record, "war_") {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Invalid worker reservation",
+            io::ErrorKind::InvalidData,
+            "The last worker reservation could not be verified",
         ));
     }
-    let lock = match own_lock(directory) {
-        Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
-            // A capacity probe may have held the file just as this start submitted.
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            own_lock(directory)?
-        }
-        result => result?,
-    };
-    if let Some(before) = previous(directory)?
-        && !stopped(before).await?
-    {
-        return Err(unavailable("The worker is still stopping its previous run"));
-    }
-    let staged = directory.join(format!(".althar-reservation-{run_id}"));
-    let mut update = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&staged)?;
-    let result = update
-        .write_all(run_id.as_bytes())
-        .and_then(|()| update.sync_data())
-        .and_then(|()| fs::rename(&staged, directory.join(RECORD)));
-    if result.is_err() {
-        let _ = fs::remove_file(staged);
-    }
-    result?;
-    Ok(lock)
-}
-
-/// For sweeping what runs left (cleanup.rs): this login's reservation held, so no run of any worker process here starts
-/// meanwhile, and the run it last reserved where its unit may still be going. None where a run holds the reservation
-/// now, or it can't be told: then nothing is swept.
-pub(crate) async fn quiet_for_sweep() -> Option<(Option<File>, Option<String>)> {
-    let directory = runtime();
-    let held = match own_lock(&directory) {
-        Ok(lock) => lock,
-        // No user runtime directory: no run can be going on this login.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Some((None, None)),
-        Err(_) => return None,
-    };
-    let live = match previous(&directory).ok()? {
-        Some(run) => match previous_stopped(&run).await {
-            Ok(true) => None,
-            _ => Some(run),
-        },
-        None => None,
-    };
-    Some((Some(held), live))
-}
-
-/// Used in capacity reports. The start itself still takes the authoritative lock.
-pub(crate) fn account_reserved() -> bool {
-    own_lock(&runtime()).is_err()
-}
-
-/// Two homes can enroll this account. Only one can stage or run work at a time.
-/// The last service ID stays on disk so a killed worker cannot free a live task.
-pub(crate) async fn reserve(run_id: &str) -> io::Result<File> {
-    reserve_in(&runtime(), run_id, |before| async move {
-        previous_stopped(&before).await
+    Ok(match previous_stopped(&record).await {
+        Ok(true) => None,
+        _ => Some(record),
     })
-    .await
+}
+
+/// For sweeping what runs left (cleanup.rs): whether a run is going in another process on this login, asked as each
+/// folder is looked at, so a run that starts meanwhile, its record made before its folders, is kept. None where it
+/// can't be told: then nothing is swept.
+pub(crate) async fn others_live() -> Option<Box<dyn Fn(&str) -> bool>> {
+    let directory = runtime();
+    match fs::symlink_metadata(&directory) {
+        // No user runtime directory: no run can be going on this login.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(Box::new(|_| false)),
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    let legacy = legacy_live(&directory).await.ok()?;
+    Some(Box::new(move |run| {
+        live_in(&directory, run, legacy.as_deref())
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn two_homes_cannot_overbook_and_a_stale_service_must_finish() -> io::Result<()> {
+    /// Waits, up to five seconds, for what a drop let go to be free. A test beside this one that forks a command holds a
+    /// copy of every open file until the child execs, a record's and the login's lock too, so a lock can outlive its drop
+    /// by a moment.
+    fn eventually(free: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !free() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "still held after it was dropped"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn runs_go_side_by_side_and_each_is_told_live_while_held() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))?;
         let first = format!("war_{}", "1".repeat(32));
         let second = format!("war_{}", "2".repeat(32));
-        let lock = reserve_in(directory.path(), &first, |_| async {
-            panic!("first owner")
-        })
-        .await?;
-        let busy = reserve_in(directory.path(), &second, |_| async { panic!("lock held") })
-            .await
-            .unwrap_err();
-        assert_eq!(busy.kind(), io::ErrorKind::ResourceBusy);
-        drop(lock);
-        let expected = first.as_str();
-        let still_active = reserve_in(directory.path(), &second, |old| async move {
-            assert_eq!(old, expected);
-            Ok(false)
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(still_active.kind(), io::ErrorKind::ResourceBusy);
-        let after = reserve_in(directory.path(), &second, |old| async move {
-            assert_eq!(old, expected);
-            Ok(true)
-        })
-        .await?;
-        assert_eq!(previous(directory.path())?, Some(second));
-        drop(after);
+        let one = reserve_in(directory.path(), &first)?;
+        let two = reserve_in(directory.path(), &second)?;
+        // The same run twice is one run, not two.
+        assert_eq!(
+            reserve_in(directory.path(), &first)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::AlreadyExists)
+        );
+        assert!(live_in(directory.path(), &first, None));
+        assert!(live_in(directory.path(), &second, None));
+        drop(one);
+        // Its process let it go: not live, and its record is gone.
+        eventually(|| !live_in(directory.path(), &first, None));
+        assert!(!directory.path().join(RUNS).join(&first).exists());
+        assert!(live_in(directory.path(), &second, None));
+        // An older worker's run it holds the login for stays live, and that worker holding the login stops a start.
+        assert!(live_in(directory.path(), &first, Some(&first)));
+        drop(two);
+        let older = open_private(&directory.path().join(LOCK), true)?;
+        eventually(|| try_lock(&older, FlockOperation::NonBlockingLockExclusive).unwrap_or(false));
+        assert_eq!(
+            reserve_in(directory.path(), &second)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::ResourceBusy)
+        );
         Ok(())
     }
 }

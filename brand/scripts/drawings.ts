@@ -4,8 +4,8 @@ import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import sharp from 'sharp'
 
-import { DRAWINGS, type Tone } from '../src/drawings'
-import { write } from '../src/files'
+import { DRAWINGS, type Tone } from '../src/pages/drawings'
+import { write } from '../src/pack/files'
 
 const drawn = resolve(import.meta.dirname, '../../apps/site/src/home/bodies/desktop/styled')
 /* the site's Inter, inline, as a page set from a string can't load a file */

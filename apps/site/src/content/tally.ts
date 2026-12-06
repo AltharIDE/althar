@@ -1,4 +1,4 @@
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 
 /*
  * The made-up project the site shows: Tally, a payments service, and

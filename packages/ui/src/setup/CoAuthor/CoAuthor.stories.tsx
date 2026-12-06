@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CO_AUTHOR_COMMIT, CO_AUTHOR_TRAILER } from '../../fixtures/setup'
+import { CO_AUTHOR_COMMIT, CO_AUTHOR_TRAILER } from '../../fixtures/setup/setup'
 import { Switch } from '../../primitives/Switch/Switch'
 import { States } from '../../storybook/States'
 import { CoAuthor, CoAuthorFace, type CoAuthorProps } from './CoAuthor'

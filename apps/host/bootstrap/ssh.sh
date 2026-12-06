@@ -64,7 +64,7 @@ probe() {
 
 # Newer Ubuntu lets only programs AppArmor names make a user namespace (kernel.apparmor_restrict_unprivileged_userns),
 # which bubblewrap, the sandbox of a worker's agents, needs. As root, once: a rule for the worker's own bubblewrap alone,
-# at its program folder's releases, as the release's check says it (apps/host/src/workerCheck.ts `apparmorRule`).
+# at its program folder's releases, as the release's check says it (apps/host/src/worker/workerCheck.ts `apparmorRule`).
 sandbox_rule() {
   [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || :)" = 1 ] || return 0
   command -v apparmor_parser >/dev/null || return 0
@@ -141,7 +141,7 @@ if [ "$operation" = root-login ]; then
 fi
 
 # A worker installs from a signed release of its own, published beside the home's, into a program folder of its own;
-# then the release's own worker commands set it up (apps/host/src/workerSetup.ts).
+# then the release's own worker commands set it up (apps/host/src/setup/workerSetup.ts).
 role=host
 case "$operation" in worker-*) role=worker; operation=${operation#worker-} ;; esac
 
@@ -180,7 +180,11 @@ if [ "$operation" = join ]; then
   case $(( ${#encoded} % 4 )) in 2) encoded="$encoded==" ;; 3) encoded="$encoded=" ;; esac
   payload=$(printf '%s' "$encoded" | base64 -d 2>/dev/null) || fail get ReleaseRejected
   [ -n "$payload" ] || fail get ReleaseRejected
-  field() { printf '%s' "$payload" | sed -n "s|.*\"$1\":\($2\).*|\1|p"; }
+  field() { printf '%s' "$fields" | sed -n "s|.*\"$1\":\($2\).*|\1|p"; }
+  # A release's base, without its agents' own programs, which come each with its sign-in. Else the whole archive's
+  # fields, which are the payload's last mention of each.
+  fields=$(printf '%s' "$payload" | sed -n 's|.*"base":{\([^}]*\)}.*|\1|p')
+  if [ -z "$fields" ]; then fields=$payload; fi
   set -- download "$(field sha256 '"[a-f0-9]*"' | tr -d '"')" "$(field bytes '[0-9]*')" "$(field unpackedBytes '[0-9]*')" \
     "$(field url '"https://[^"]*"' | tr -d '"')" "$(printf '%s' "$fetched" | base64 | tr -d '\n')" "$(printf '%s\n' "$release_key" | base64 | tr -d '\n')"
   operation=install
@@ -227,6 +231,23 @@ if [ "$role" = worker ]; then
       [ "$#" -eq 0 ] || fail check InvalidRequest
       worker_program
       exec "$current/node/bin/node" "$entry" ${via:+"$via"} check
+      ;;
+    reach)
+      # Whether its home takes it at each address it was given: for the window, where it doesn't connect. The first argument
+      # is the worker the window asks about; each after it, an address its home has now, given it first. A release from
+      # before it has no such command, and says so.
+      [ "$#" -ge 1 ] && [ "$#" -le 17 ] || fail reach InvalidRequest
+      case "$1" in wrk_*) ;; *) fail reach InvalidRequest ;; esac
+      case "$1" in *[!a-z0-9_]*) fail reach InvalidRequest ;; esac
+      expected=$1
+      shift
+      for address in "$@"; do
+        case "$address" in *[!A-Za-z0-9.:_\[\]-]*|'') fail reach InvalidRequest ;; esac
+      done
+      worker_program
+      if [ "$#" -eq 0 ]; then exec "$current/node/bin/node" "$entry" ${via:+"$via"} reach --worker "$expected"
+      else exec "$current/node/bin/node" "$entry" ${via:+"$via"} reach --worker "$expected" --add "$@"
+      fi
       ;;
     sandbox)
       # What only root may do to let its agents' sandbox start, with sudo where this login may without a password.
@@ -311,10 +332,11 @@ private_dir "$root" || fail get UnsafeState
     if [ "$method" = download ]; then
       case "$source" in https://*) ;; *) fail get InvalidRequest ;; esac
       command -v curl >/dev/null || fail get CannotDownload
+      # Three minutes, and as long as it takes at 128 KiB/s, as the release's own downloads have (updates/network.ts).
       (
         ulimit -f "$(( (bytes + 511) / 512 ))"
         exec curl --fail --silent --show-error --location --max-redirs 5 --proto '=https' --proto-redir '=https' \
-          --connect-timeout 15 --max-time 180 --max-filesize "$bytes" --output "$archive" -- "$source"
+          --connect-timeout 15 --max-time "$(( 180 + bytes / 131072 ))" --max-filesize "$bytes" --output "$archive" -- "$source"
       ) 2>>"$root/transfer.log" &
       pid=$!
       last=0

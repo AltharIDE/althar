@@ -1,7 +1,7 @@
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { safeHref } from '../../lib/safeHref'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { safeHref } from '../../lib/dom/safeHref'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import s from './AppVersion.module.css'
 

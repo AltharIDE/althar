@@ -165,7 +165,7 @@ test('task and coordinator threads scroll back through 400 turns without the tur
   app = await launch(home)
   const { page } = app
   try {
-    await page.getByRole('navigation', { name: 'Projects' }).getByText('meridian').click()
+    await page.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
     const coordinator = page.locator('section[data-arrivals]').filter({ visible: true }).first()
     await expect(coordinator.getByText(`History turn ${TURNS}`, { exact: true })).toBeVisible()
     await still(page)

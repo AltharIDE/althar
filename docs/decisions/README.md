@@ -6,7 +6,7 @@ matters, and says plainly what is decided but not built yet.
 
 | Document | What it covers |
 |---|---|
-| [Foundations](foundations.md) | The Electron shell and the runtime, the UI is instant, staying quick while the computer is busy, Effect, the desktop app's layers, how failures stay small, what CI gates, numbers that can't collide, one feature for every host and agent, where the runtime runs |
+| [Foundations](foundations.md) | The Electron shell and the runtime, the UI is instant, staying quick while the computer is busy, Effect, the desktop app's layers, the runtime's layers, how the code is laid out, how failures stay small, what CI gates, numbers that can't collide, one feature for every host and agent, where the runtime runs, clients of another version |
 | [Agents](agents.md) | ACP, which agents join, accounts, briefs and switching, how models are picked, keeping context small, plan usage and what a task used |
 | [The coordinator](coordinator.md) | Always on, one pool of tools with leads, directing leads, its copies, its notes and handover, moving tasks, clearing its chat |
 | [What agents may do](what-agents-may-do.md) | Allow everything, what asks, speaking for the person, the sandbox as the boundary, git's guard, the person's rules, the web, what stays and why |
@@ -180,3 +180,4 @@ one.
 | 105 | Undo from a delivered task message restores its turn and later turns from private checkpoints, preserves commits and unrelated edits, and restarts the agent from retained context | [desktop-app § Undo from a task message](desktop-app.md#undo-from-a-task-message) |
 | [106](proposed/106-builds-and-tests-share-a-host-resource-budget.md) | Agent process families share CPU where supported, with background priority and pressure-aware admission everywhere and no per-language setup | [scheduling § Process families](scheduling.md#how-agent-process-families-share-the-machine) |
 | 107 | Migrations keep their numbers, and `numbers` refuses a migration or ADR number main or a pull request ahead in the merge queue already has, with an open pull request's same number a warning | [foundations § Numbers that can't collide](foundations.md#numbers-that-cant-collide) |
+| 108 | Files are camelCase and a component's PascalCase, no package is flat, each has a structure table, a folder holds at most twenty files unless its table says why, and files move by a script run again on a newer main | [foundations § How the code is laid out](foundations.md#how-the-code-is-laid-out) |

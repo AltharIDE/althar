@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 
-import { virtualThreadIn, type VirtualThread } from '../../lib/virtual'
+import { virtualThreadIn, type VirtualThread } from '../../lib/dom/virtual'
 
 export interface ThreadStop {
   readonly id: string

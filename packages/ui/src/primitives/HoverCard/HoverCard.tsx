@@ -1,8 +1,8 @@
 import { Tooltip as T } from 'radix-ui'
 import { createContext, useContext, type ReactElement, type ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import { radixSide, type OverlayAlign, type OverlayPlacement } from '../../lib/overlay'
+import { cx } from '../../lib/dom/cx'
+import { radixSide, type OverlayAlign, type OverlayPlacement } from '../../lib/dom/overlay'
 import { Kbd } from '../Kbd/Kbd'
 import s from './HoverCard.module.css'
 

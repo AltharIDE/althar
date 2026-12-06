@@ -1,6 +1,6 @@
 # Releasing on each code host
 
-What each host lets Althar do around a release (ADR-081, "A release"), as the adapters in `src/*Releases.ts` do it, and the host docs they rely on. The coordinator's tools over them are in `packages/runtime/src/coordinatorReleases.ts`. Everything here is tested against each host's fake (`tests/contract.ts`'s release clauses) and against recorded answers (`tests/releases.test.ts`). None of it has run against a real repository yet.
+What each host lets Althar do around a release (ADR-081, "A release"), as the adapters in `src/codeHosts/*/*Releases.ts` do it, and the host docs they rely on. The coordinator's tools over them are in `packages/runtime/src/coordinatorReleases.ts`. Everything here is tested against each host's fake (`tests/contract.ts`'s release clauses) and against recorded answers (`tests/codeHosts/releases.test.ts`). None of it has run against a real repository yet.
 
 | | Tags | Release | Approving a run | Failed jobs again |
 |---|---|---|---|---|

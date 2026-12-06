@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import type { IconName } from '../../foundations/Icon/Icon'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
-import { CODEX, OPUS } from '../../fixtures/models'
+import { CODEX, OPUS } from '../../fixtures/world/models'
 import { ToolKind, ToolState, Verdict } from '../../foundations/vocabulary'
 import { ThreadFrame } from '../../storybook/ThreadFrame'
 import { AltharLine } from '../AltharLine/AltharLine'
