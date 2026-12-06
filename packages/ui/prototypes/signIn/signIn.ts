@@ -24,11 +24,12 @@ export const PERSON = { name: 'Mara Okafor', email: 'mara@meridian.dev', initial
 
 export const words = {
   /** What an account is for, and what doesn't change. */
-  why: 'Work in your team’s projects and reach this computer from your phone.',
+  why: 'Reach this computer from anywhere today, and be first to get what’s next.',
   stays: 'Your projects stay on this computer either way.',
   local: 'Use Althar on this computer',
-  localNote: 'No account needed. You can sign in later, in Settings.',
+  localNote: 'Free, with no account. You can sign in later, in Settings.',
   signIn: 'Sign in to Althar',
+  more: 'More with an Althar account',
   signInNote: 'Or make an account, in your browser.',
   signInShort: 'Sign in',
   choiceSignIn: 'Sign in or make an account',

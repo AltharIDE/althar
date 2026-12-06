@@ -406,3 +406,267 @@
   animation: none !important;
   transition: none !important;
 }
+
+/* ---- Why sign in: what an account brings, each drawn ---- */
+.benefits {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.benefitsGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.benefit {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.benefitPicture {
+  height: 128px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.benefitsGrid .benefitPicture {
+  height: 158px;
+}
+.benefitFrame {
+  height: 100%;
+  min-height: 0;
+}
+/* Coming next's drawings, made for a larger card: drawn smaller here. */
+.benefitFrame > * {
+  zoom: 0.64;
+}
+.benefitsGrid .benefitFrame > * {
+  zoom: 0.76;
+}
+.benefitWords {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 10px 8px 8px;
+}
+.benefitStage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--t-3);
+}
+.benefitNow {
+  color: var(--ok-ink, var(--ok));
+}
+.benefitTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.benefitLine {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-2);
+  text-wrap: pretty;
+}
+
+/* A small drawing on the roadmap's dotted table: a card with a head and rows. */
+.drawCard {
+  display: grid;
+  gap: 8px;
+  width: 230px;
+  padding: 10px 12px 12px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift-card);
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+.drawHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.drawHead b {
+  font-weight: 600;
+  color: var(--t-1);
+}
+.drawMark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--n-2);
+  color: var(--t-1);
+}
+.drawLive,
+.drawQuiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--t-3);
+}
+.drawRows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.drawRows li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.drawRows li > span:not([class]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--t-1);
+}
+.drawRows code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--t-3);
+}
+
+/* ---- The browser's page, drawn small beside the code ---- */
+.codeWithPeek {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 28px;
+}
+.peekFigure {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.peek {
+  width: 290px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift-card);
+}
+.peekBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  background: var(--n-2);
+  border-bottom: 1px solid var(--line);
+}
+.peekDots {
+  display: flex;
+  gap: 4px;
+}
+.peekDots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-3);
+}
+.peekAddress {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--paper);
+  font-size: 11px;
+  color: var(--t-2);
+}
+.peekBody {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 16px 16px 14px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+.peekBody b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.peekCode {
+  margin: 4px 0;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--n-2);
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 550;
+  letter-spacing: 0.12em;
+  color: var(--t-1);
+}
+.peekStop {
+  font-size: 11px;
+  color: var(--danger);
+}
+.peekCaption {
+  font-size: 11.5px;
+  color: var(--t-3);
+  text-align: center;
+}
+
+/* ---- A: the door, wide, with why beside the two ways in ---- */
+.doorWide {
+  width: min(1080px, 100%);
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 36px;
+  justify-items: stretch;
+}
+.doorMid {
+  width: min(840px, 100%);
+}
+.doorMain {
+  display: grid;
+  justify-items: start;
+  gap: 22px;
+}
+.doorWhy {
+  display: grid;
+  gap: 10px;
+}
+.doorWhyTitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--t-3);
+}
+.tilesStacked {
+  grid-template-columns: 1fr;
+}
+@media (max-width: 900px) {
+  .doorWide {
+    grid-template-columns: 1fr;
+    row-gap: 24px;
+  }
+}
+.settingsWhy {
+  margin-top: 18px;
+}

@@ -15,7 +15,7 @@ import { ProjectInk } from '../../src/foundations/ProjectMark/drawing'
 import { Button } from '../../src/primitives/Button/Button'
 import { IconButton } from '../../src/primitives/IconButton/IconButton'
 import { Connections, type ServiceOption } from '../../src/setup/Connections/Connections'
-import { CrashReportsLine } from '../../src/setup/Preferences/Preferences'
+import { CrashReportsLine, SettingGroup } from '../../src/setup/Preferences/Preferences'
 import type { RepositoryChoice } from '../../src/setup/RepositoryPick/RepositoryPick'
 import { SettingsLayout } from '../../src/setup/SettingsLayout/SettingsLayout'
 import { SettingsNav, type SettingsSection } from '../../src/setup/SettingsNav/SettingsNav'
@@ -23,6 +23,8 @@ import { Welcome, type WelcomeProps, type WelcomeStep, welcomeText } from '../..
 import w from '../../src/screens/Welcome/Welcome.module.css'
 import s from './lab.module.css'
 import { AccountChoices } from './AccountChoices'
+import { Benefits } from './Benefits'
+import { BrowserPeek } from './BrowserPeek'
 import { CodePanel } from './CodePanel'
 import { DoorTiles } from './DoorTiles'
 import { OfferRow } from './OfferRow'
@@ -223,9 +225,15 @@ function LabPage() {
         return {
           account: {
             at: 'setup',
-            content: <AccountChoices value={lab.choice} onChange={(choice) => set({ choice })} />,
+            content: (
+              <>
+                <Benefits />
+                <AccountChoices value={lab.choice} onChange={(choice) => set({ choice })} />
+              </>
+            ),
             main: lab.choice === 'local' ? { label: welcomeText.agents.go, act: next } : { label: words.signInShort, act: start },
           },
+          text: { account: { ...welcomeText.account, title: words.more, line: `${words.why} ${words.stays}` } },
         }
       if (st.kind === 'signedIn')
         return {
@@ -233,20 +241,37 @@ function LabPage() {
           text: { account: { ...welcomeText.account, title: words.signedIn, line: words.signedInLine } },
         }
       return {
-        account: { at: 'setup', content: <CodePanel state={st} {...ways} />, main: { label: words.without, act: next, quiet: true } },
+        account: {
+          at: 'setup',
+          content: (
+            <div className={s.codeWithPeek}>
+              <CodePanel state={st} {...ways} />
+              {st.kind === 'code' && <BrowserPeek code={st.code} />}
+            </div>
+          ),
+          main: { label: words.without, act: next, quiet: true },
+        },
         text: { account: { ...welcomeText.account, title: words.finish, line: words.finishLine } },
       }
     }
     if (lab.dir === 'C') {
       const named = projectName === '' ? 'Your project' : projectName
       return {
-        account: { at: 'last', content: <OfferRow state={st} onSignIn={start} {...ways} /> },
+        account: {
+          at: 'last',
+          content: (
+            <>
+              {st.kind === 'offer' && <Benefits />}
+              <OfferRow state={st} onSignIn={start} {...ways} />
+            </>
+          ),
+        },
         text: {
           account: {
             ...welcomeText.account,
             ...(st.kind === 'signedIn'
               ? { title: words.signedIn, line: words.signedInLine }
-              : { line: `${words.why} ${named} stays on this computer either way.` }),
+              : { title: words.more, line: `${words.why} ${named} stays on this computer either way.` }),
           },
         },
       }
@@ -399,26 +424,52 @@ function Door({
   onCancel: () => void
   onNew: () => void
 }) {
-  const title = state.kind === 'offer' ? 'Welcome to Althar' : state.kind === 'signedIn' ? words.signedIn : words.finish
-  const line = state.kind === 'offer' ? null : state.kind === 'signedIn' ? words.signedInLine : words.finishLine
+  if (state.kind === 'offer')
+    return (
+      <div className={w.welcome}>
+        <div className={w.field} aria-hidden="true">
+          <Light height={0.5} motion="drift" />
+        </div>
+        <section className={`${s.door} ${s.doorWide}`} aria-labelledby="door-title">
+          <div className={s.doorMain}>
+            <HalftoneMark size={40} rise={false} />
+            <div className={s.doorWords}>
+              <h1 id="door-title" className={s.doorTitle}>
+                Welcome to Althar
+              </h1>
+              <p className={s.doorLine}>Use it on this computer, free and with no account. Or sign in for more.</p>
+            </div>
+            <DoorTiles onLocal={onLocal} onSignIn={onSignIn} stacked />
+          </div>
+          <div className={s.doorWhy}>
+            <p className={s.doorWhyTitle}>With an Althar account</p>
+            <Benefits layout="grid" />
+          </div>
+        </section>
+      </div>
+    )
+  const title = state.kind === 'signedIn' ? words.signedIn : words.finish
+  const line = state.kind === 'signedIn' ? words.signedInLine : words.finishLine
   return (
     <div className={w.welcome}>
       <div className={w.field} aria-hidden="true">
         <Light height={0.5} motion="drift" />
       </div>
-      <section className={s.door} aria-labelledby="door-title">
+      <section className={`${s.door} ${state.kind === 'signedIn' ? '' : s.doorMid}`} aria-labelledby="door-title">
         <HalftoneMark size={40} rise={false} />
         <div key={state.kind} className={s.doorBody}>
           <div className={s.doorWords}>
             <h1 id="door-title" className={s.doorTitle}>
               {title}
             </h1>
-            {line !== null && <p className={s.doorLine}>{line}</p>}
+            <p className={s.doorLine}>{line}</p>
           </div>
-          {state.kind === 'offer' && <DoorTiles onLocal={onLocal} onSignIn={onSignIn} />}
           {(state.kind === 'code' || state.kind === 'ranOut') && (
             <>
-              <CodePanel state={state} onReopen={onReopen} onCancel={onCancel} onNew={onNew} />
+              <div className={s.codeWithPeek}>
+                <CodePanel state={state} onReopen={onReopen} onCancel={onCancel} onNew={onNew} />
+                {state.kind === 'code' && <BrowserPeek code={state.code} />}
+              </div>
               <p className={s.doorAside}>
                 <button type="button" className={s.textButton} onClick={onLocal}>
                   {words.local} instead
@@ -509,6 +560,11 @@ function AppWindow({
             <div className={s.settingsAccount}>
               <OfferRow state={state} onSignIn={onSignIn} onSignOut={onSignOut} onReopen={onReopen} onCancel={onCancel} onNew={onNew} />
               {signedIn && <p className={s.settingsLine}>{words.signedInLine}</p>}
+              {state.kind === 'offer' && (
+                <SettingGroup title="What an account brings" className={s.settingsWhy}>
+                  <Benefits />
+                </SettingGroup>
+              )}
             </div>
           )}
         </SettingsLayout>
