@@ -430,7 +430,7 @@ describe('an aside’s first words', () => {
     act(() => result.current.asides.clear([id]))
     // Its words were said, so its × clears it: it goes, the runtime is told, and no later frame brings it back (#941).
     expect(result.current.pills).toEqual([])
-    expect(client.markTaskDone).toHaveBeenCalledWith(id)
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: id })
     rerender({ board: boardOf([boardTask({ taskId: id, title: 'Which file holds the retry?', phase: 'running' })], 3) })
     expect(result.current.pills).toEqual([])
   })
@@ -449,7 +449,7 @@ describe('an aside’s first words', () => {
     expect(result.current.pills.map((pill) => pill.id)).toEqual([id])
     act(() => result.current.asides.clear([id]))
     expect(result.current.pills).toEqual([])
-    expect(client.markTaskDone).toHaveBeenCalledWith(id)
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: id })
     // The board's first read of it, from before the clear, and the next one: neither brings it back (#941).
     rerender({ board: boardOf([boardTask({ taskId: id, title: 'Which file holds the retry?', phase: 'running' })], 2) })
     expect(result.current.pills).toEqual([])
@@ -488,7 +488,7 @@ describe('an aside’s first words', () => {
       await said
     })
     // Its words first, then the clear: the runtime never takes them for new work after it settled (#941).
-    await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith(id))
+    await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: id }))
     expect(vi.mocked(client.send).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.markTaskDone).mock.invocationCallOrder[0]!)
     rerender({ board: boardOf([boardTask({ taskId: id, title: 'Which file holds the retry?', phase: 'running' })], 3), lead: LEAD })
     expect(result.current.pills).toEqual([])
@@ -517,8 +517,8 @@ describe('an aside’s first words', () => {
       await said
     })
     // The words went with the new one, so it is the one cleared, and the coordinator stays open (#941).
-    await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith('a2'))
-    expect(client.markTaskDone).not.toHaveBeenCalledWith(id)
+    await waitFor(() => expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a2' }))
+    expect(client.markTaskDone).not.toHaveBeenCalledWith({ taskId: id })
     expect(result.current.asides.open).toEqual({ kind: 'coordinator' })
     rerender({ board: boardOf([boardTask({ taskId: 'a2', title: 'Which file holds the retry?', phase: 'running' })], 2) })
     expect(result.current.pills).toEqual([])
