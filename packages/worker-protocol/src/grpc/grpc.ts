@@ -110,8 +110,8 @@ const fail = (call: ServerDuplexStream<Buffer, Buffer>, code: status, message: s
 /**
  * A connection that came some other way, its TLS not yet begun, as Althar's relay brings a worker's
  * (apps/relay/PROTOCOL.md, section 9), handed to the listener: the same mutual TLS, certificates and services as one on
- * its port. `verified` is told once its TLS is through, the worker's certificate checked against the home's authority;
- * one that never gets there is never told.
+ * its port. `verified` is told once its TLS is through and its certificate is a worker's the home has now; one that
+ * never gets there, or whose certificate is the authority's but no worker's the home has (one it removed), is never told.
  */
 export type InjectWorker = (connection: Duplex, verified: () => void) => void
 
@@ -412,7 +412,9 @@ export const bindWorkerHandshake = async (
           socket.on('error', () => socket.destroy())
           connection.once('close', () => socket.destroy())
           if (!socket.authorized) return socket.destroy()
-          verified()
+          // Through only as a worker the home has now: one it removed, whose certificate is still the home's authority's,
+          // is still answered (that it was removed), but within the door's limits for one not through, and let go there.
+          if (enrolledBy(home, socket.getPeerCertificate().raw)() !== undefined) verified()
           injector.injectConnection(socket)
         })
         tls.emit('connection', connection)

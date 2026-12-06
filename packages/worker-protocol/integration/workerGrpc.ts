@@ -80,7 +80,7 @@ void test('the Rust worker negotiates over mTLS only with a matching enrollment'
 })
 
 void test(
-  'a worker handed in as the relay brings one meets the same mutual TLS, and is told through only once its certificate is',
+  'a worker handed in as the relay brings one meets the same mutual TLS, and is told through only as a worker the home has',
   { timeout: 30_000 },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'althar-worker-grpc-'))
@@ -110,13 +110,14 @@ void test(
       })
 
     equal((await connect('enrolled')).stdout.trim(), 'Authenticated')
-    // Each connection the worker opens is told through once its certificate is (it opens more than one).
+    // Each connection the worker opens is told through once its certificate is one the home has (it opens more than one).
     ok(verified > 0)
-    const enrolledOnly = verified
-    // Its certificate is the home's authority's, so its TLS is through; the listener still refuses one not enrolled.
-    await rejects(connect('unenrolled'), { stderr: /Unauthenticated/ })
-    ok(verified > enrolledOnly)
     const certified = verified
+    // One whose certificate is the home's authority's but no worker's the home has now, as one it removed: its TLS is
+    // through and the listener answers it, refused, but it isn't told through, so the relay's door keeps it to the limits
+    // of one not through and lets it go there.
+    await rejects(connect('unenrolled'), { stderr: /Unauthenticated/ })
+    equal(verified, certified)
     // One with no certificate at all never gets through TLS, and isn't told through.
     await new Promise<void>((resolve) => {
       const socket = connectTls({
