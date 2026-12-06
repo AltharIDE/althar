@@ -404,8 +404,9 @@ describe('what the coordinator follows as it drafts, settled for', () => {
         event: { _tag: 'ToolCall', toolCallId: 'd1', title: 'Draft task', kind: 'other', status: 'pending', althar: 'draft_task' },
       })
       yield* settle()
+      // The draft of that call: its key is the call's id with a part of its own after it.
       assert.deepStrictEqual(
-        (yield* draftsOn(threadId)).map((draft) => draft.key),
+        (yield* draftsOn(threadId)).map((draft) => draft.key.split('@')[0]),
         ['d1'],
       )
     }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
