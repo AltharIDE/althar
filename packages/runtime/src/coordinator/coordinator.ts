@@ -116,6 +116,7 @@ import { setToward } from '../workspace/projects/towards'
 import { addItem, transcript } from '../store/threads/threads'
 import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
+import { askedSchedule, When, WHEN_CHANGE_INPUT, WHEN_INPUT, WHEN_REFUSED } from './when'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
@@ -350,16 +351,6 @@ const ToReview = Schema.Struct({
   lead: Schema.Struct({ ...StepPick.fields, reason: Schema.optional(Schema.String) }),
 })
 const Named = Schema.Struct({ task: Schema.String })
-/* When an automation runs, as the coordinator says it: on days of the week at a time, on a day of the month or the nth weekday of it at a time, or every hour at a minute past. */
-const DAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const
-const NTH_NAMES = ['first', 'second', 'third', 'fourth', 'last'] as const
-const When = Schema.Struct({
-  days: Schema.optional(Schema.Array(Schema.Literals(DAY_NAMES))),
-  at: Schema.optional(Schema.String),
-  every_hour_at: Schema.optional(Schema.Int),
-  day_of_month: Schema.optional(Schema.Int),
-  nth_weekday: Schema.optional(Schema.Struct({ nth: Schema.Literals(NTH_NAMES), weekday: Schema.Literals(DAY_NAMES) })),
-})
 /* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
 const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])
 const reviewRequested = {
@@ -2616,37 +2607,7 @@ export class Coordinator extends Context.Service<
 
       /** When it runs, from what the coordinator says: days at a time, a day of the month or the nth weekday of it at a time, or every hour at a minute past. */
       const scheduleOf = (when: typeof When.Type) =>
-        Effect.gen(function* () {
-          const at = /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? '')
-          // One way of saying it: a monthly one with days of the week, or two monthly ones, is ambiguous.
-          const kinds = [when.every_hour_at, when.day_of_month, when.nth_weekday].filter((one) => one !== undefined).length
-          const asked =
-            kinds > 1 || (kinds === 1 && when.days !== undefined)
-              ? null
-              : when.every_hour_at !== undefined
-                ? { every: 'hour', minute: when.every_hour_at }
-                : when.day_of_month !== undefined
-                  ? { every: 'month', on: { day: when.day_of_month }, at }
-                  : when.nth_weekday !== undefined
-                    ? {
-                        every: 'month',
-                        on: {
-                          weekday: DAY_NAMES.indexOf(when.nth_weekday.weekday) + 1,
-                          nth: when.nth_weekday.nth === 'last' ? -1 : NTH_NAMES.indexOf(when.nth_weekday.nth) + 1,
-                        },
-                        at,
-                      }
-                    : { every: 'week', days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1), at }
-          return yield* Schema.decodeUnknownEffect(Schedule)(asked).pipe(
-            Effect.mapError(
-              () =>
-                new ToolRefused({
-                  message:
-                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day); as every_hour_at, the minutes past the hour; or monthly, as day_of_month (1 to 31, or -1 for the last day) or nth_weekday ({ nth: "first", weekday: "monday" }, nth first to fourth or last) with at, and no days. Only one of them.',
-                }),
-            ),
-          )
-        })
+        Schema.decodeUnknownEffect(Schedule)(askedSchedule(when)).pipe(Effect.mapError(() => new ToolRefused({ message: WHEN_REFUSED })))
 
       /** A step as an automation keeps it, from the model the coordinator names, as a plan's are named. */
       const keptStep = (projectId: string, pick: typeof StepPick.Type, use: string) =>
@@ -3585,42 +3546,7 @@ export class Coordinator extends Context.Service<
             properties: {
               name: { type: 'string', maxLength: 60, description: 'A few words: “Morning review”.' },
               prompt: { type: 'string', description: "What each run's lead is asked, as the person would say it." },
-              when: {
-                type: 'object',
-                description:
-                  "Days and a time; or monthly, a day of the month or the nth weekday of it, and a time; or every hour at a minute past. One kind only. A day a month doesn't have, the 31st in April, runs on its last day.",
-                properties: {
-                  days: {
-                    type: 'array',
-                    items: { type: 'string', enum: [...DAY_NAMES] },
-                    description: 'The days it runs; every day when left out.',
-                  },
-                  at: { type: 'string', description: 'The time it runs on those days, on a 24-hour clock: "09:00".' },
-                  every_hour_at: {
-                    type: 'integer',
-                    minimum: 0,
-                    maximum: 59,
-                    description: 'Instead of days and a time: every hour, at these minutes past.',
-                  },
-                  day_of_month: {
-                    type: 'integer',
-                    minimum: -1,
-                    maximum: 31,
-                    description:
-                      'Monthly, on this day of the month, at the time in at: 1 to 31, or -1 for the last day of the month. No days.',
-                  },
-                  nth_weekday: {
-                    type: 'object',
-                    description:
-                      'Monthly, on the first, second, third, fourth or last weekday of the month, at the time in at: "the second Tuesday". No days.',
-                    properties: {
-                      nth: { type: 'string', enum: [...NTH_NAMES] },
-                      weekday: { type: 'string', enum: [...DAY_NAMES] },
-                    },
-                    required: ['nth', 'weekday'],
-                  },
-                },
-              },
+              when: WHEN_INPUT,
               lead: {
                 type: 'object',
                 properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
@@ -3652,20 +3578,7 @@ export class Coordinator extends Context.Service<
               automation: { type: 'string', description: 'Its id, as list_automations gives it, or its name.' },
               name: { type: 'string', maxLength: 60 },
               prompt: { type: 'string' },
-              when: {
-                type: 'object',
-                properties: {
-                  days: { type: 'array', items: { type: 'string', enum: [...DAY_NAMES] } },
-                  at: { type: 'string' },
-                  every_hour_at: { type: 'integer', minimum: 0, maximum: 59 },
-                  day_of_month: { type: 'integer', minimum: -1, maximum: 31 },
-                  nth_weekday: {
-                    type: 'object',
-                    properties: { nth: { type: 'string', enum: [...NTH_NAMES] }, weekday: { type: 'string', enum: [...DAY_NAMES] } },
-                    required: ['nth', 'weekday'],
-                  },
-                },
-              },
+              when: WHEN_CHANGE_INPUT,
               lead: { type: 'object', properties: { model: { type: 'string' }, effort }, required: ['model'] },
               review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },

@@ -218,41 +218,61 @@ describe('automations', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
-  it.live('fire a slot once at its time, as a task that says when it was due, which made something once it is done', () => {
-    const clock = clockAt('2026-10-21T07:59:00Z')
-    return Effect.gen(function* () {
-      const automations = yield* Automations
-      const instance = yield* Instance
-      const sql = yield* SqlClient.SqlClient
-      const projectId = yield* opened
-      const automationId = yield* automations.make({ projectId, definition: NOTES, on: true, actorId: instance.personId })
-      // Before its time, nothing.
-      yield* Effect.sleep('300 millis')
-      assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
-      assert.strictEqual((yield* automations.read(automationId)).nextAt, '2026-10-21T08:00:00.000Z')
+  it.live(
+    'fire a slot once at its time, as a task that says when it was due, which made something once it is done; a new schedule counts from the change',
+    () => {
+      const clock = clockAt('2026-10-21T07:59:00Z')
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const instance = yield* Instance
+        const sql = yield* SqlClient.SqlClient
+        const projectId = yield* opened
+        const automationId = yield* automations.make({ projectId, definition: NOTES, on: true, actorId: instance.personId })
+        // Before its time, nothing.
+        yield* Effect.sleep('300 millis')
+        assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+        assert.strictEqual((yield* automations.read(automationId)).nextAt, '2026-10-21T08:00:00.000Z')
 
-      clock.set('2026-10-21T08:00:05Z')
-      const [ran] = yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made')
-      assert.deepInclude(ran, { cause: 'schedule', slot: '2026-10-21T09:00', subject: '' })
-      const [task] = yield* sql<{ title: string; description: string; request: string }>`
+        clock.set('2026-10-21T08:00:05Z')
+        const [ran] = yield* until(occurrencesOf(automationId), (rows) => rows[0]?.state === 'made')
+        assert.deepInclude(ran, { cause: 'schedule', slot: '2026-10-21T09:00', subject: '' })
+        const [task] = yield* sql<{ title: string; description: string; request: string }>`
         SELECT title, description, request FROM tasks WHERE id = ${ran?.taskId ?? ''}`
-      assert.strictEqual(task?.title, 'Release notes, 21 Oct')
-      assert.include(task?.description, 'This is a run of the automation “Release notes”, which runs every weekday at 9:00')
-      assert.include(task?.description, 'It was due at 9:00.')
-      assert.strictEqual(task?.request, NOTES.prompt)
-      // Looked at again, the slot has its one occurrence.
-      yield* Effect.sleep('400 millis')
-      assert.strictEqual((yield* occurrencesOf(automationId)).length, 1)
-      const view = yield* automations.read(automationId)
-      assert.strictEqual(view.nextAt, '2026-10-22T08:00:00.000Z')
-      assert.deepInclude(view.runs[0], { state: 'made', cause: 'schedule' })
-      assert.strictEqual(view.runs[0]?.task?.title, 'Release notes, 21 Oct')
-      // Its task's card says which automation it came from.
-      const queries = yield* Queries
-      const card = (yield* queries.board(projectId)).tasks.find((one) => one.taskId === ran?.taskId)
-      assert.deepStrictEqual(card?.automation, { id: automationId, name: 'Release notes' })
-    }).pipe(Effect.provide(clock.on(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { automations: clock.options }))))))
-  })
+        assert.strictEqual(task?.title, 'Release notes, 21 Oct')
+        assert.include(task?.description, 'This is a run of the automation “Release notes”, which runs every weekday at 9:00')
+        assert.include(task?.description, 'It was due at 9:00.')
+        assert.strictEqual(task?.request, NOTES.prompt)
+        // Looked at again, the slot has its one occurrence.
+        yield* Effect.sleep('400 millis')
+        assert.strictEqual((yield* occurrencesOf(automationId)).length, 1)
+        const view = yield* automations.read(automationId)
+        assert.strictEqual(view.nextAt, '2026-10-22T08:00:00.000Z')
+        assert.deepInclude(view.runs[0], { state: 'made', cause: 'schedule' })
+        assert.strictEqual(view.runs[0]?.task?.title, 'Release notes, 21 Oct')
+        // Its task's card says which automation it came from.
+        const queries = yield* Queries
+        const card = (yield* queries.board(projectId)).tasks.find((one) => one.taskId === ran?.taskId)
+        assert.deepStrictEqual(card?.automation, { id: automationId, name: 'Release notes' })
+        // A new schedule counts from the change: Thursday 30 April 1998, 8:00 in London, a Monday-only automation has nothing due today.
+        clock.set('1998-04-30T07:00:00Z')
+        const mondays: AutomationDefinition = { ...NOTES, schedule: { every: 'week', days: [1], at: '09:00' } }
+        const mondaysId = yield* automations.make({ projectId, definition: mondays, on: true, actorId: instance.personId })
+        // At noon, its page changes it to the 31st at 9:00: April has 30 days, so its slot would be this morning's 9:00, past, from before.
+        clock.set('1998-04-30T11:00:00Z')
+        yield* Effect.sleep('300 millis')
+        yield* automations.change(mondaysId, { ...mondays, schedule: { every: 'month', on: { day: 31 }, at: '09:00' } }, instance.personId)
+        clock.set('1998-04-30T11:05:00Z')
+        yield* Effect.sleep('400 millis')
+        assert.deepStrictEqual(yield* occurrencesOf(mondaysId), [])
+        assert.strictEqual((yield* automations.read(mondaysId)).nextAt, '1998-05-31T08:00:00.000Z')
+        // The first slot after the change runs.
+        clock.set('1998-05-31T08:00:05Z')
+        const [first, ...others] = yield* until(occurrencesOf(mondaysId), (rows) => rows.length >= 1)
+        assert.deepInclude(first, { cause: 'schedule', slot: '1998-05-31T09:00' })
+        assert.lengthOf(others, 0)
+      }).pipe(Effect.provide(clock.on(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { automations: clock.options }))))))
+    },
+  )
 
   it.live('run a slot the computer slept through once on waking, within its window, and miss one past it; never every slot', () => {
     const clock = clockAt('2026-10-20T07:00:00Z')
@@ -572,31 +592,6 @@ describe('automations', () => {
       assert.deepStrictEqual(changed?.was?.schedule, { every: 'month', on: { weekday: 1, nth: 1 }, at: '09:00' })
       assert.deepStrictEqual(changed?.definition.schedule, { every: 'month', on: { day: 31 }, at: '09:00' })
     }).pipe(Effect.provide(clock.on(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { automations: clock.options }))))))
-  })
-
-  it.live('count a new schedule from the change: no run for a slot it has from before, then the first future one', () => {
-    // Thursday 30 April 2026, 8:00 in London: a Monday-only automation has nothing due today.
-    const clock = clockAt('2026-04-30T07:00:00Z')
-    return Effect.gen(function* () {
-      const automations = yield* Automations
-      const instance = yield* Instance
-      const projectId = yield* opened
-      const mondays: AutomationDefinition = { ...NOTES, schedule: { every: 'week', days: [1], at: '09:00' } }
-      const automationId = yield* automations.make({ projectId, definition: mondays, on: true, actorId: instance.personId })
-      // At noon, its page changes it to the 31st at 9:00: April has 30 days, so its slot would be this morning's 9:00.
-      clock.set('2026-04-30T11:00:00Z')
-      yield* Effect.sleep('300 millis')
-      yield* automations.change(automationId, { ...mondays, schedule: { every: 'month', on: { day: 31 }, at: '09:00' } }, instance.personId)
-      clock.set('2026-04-30T11:05:00Z')
-      yield* Effect.sleep('400 millis')
-      assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
-      assert.strictEqual((yield* automations.read(automationId)).nextAt, '2026-05-31T08:00:00.000Z')
-      // The first slot after the change runs.
-      clock.set('2026-05-31T08:00:05Z')
-      const [ran, ...rest] = yield* until(occurrencesOf(automationId), (rows) => rows.length >= 1)
-      assert.deepInclude(ran, { cause: 'schedule', slot: '2026-05-31T09:00' })
-      assert.lengthOf(rest, 0)
-    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
   })
 
   it.live('restores paused and unchanged definitions on Undo and leaves a proposal’s first card alone', () => {

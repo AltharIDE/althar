@@ -17435,6 +17435,35 @@
       "required": ["agentId", "model", "accountId", "accountName", "several", "leftPercent", "resetsAt", "kind", "label"],
       "type": "object"
     },
+    "MonthDay": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "day": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": ["day"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "nth": {
+              "$ref": "#/$defs/Nth"
+            },
+            "weekday": {
+              "$ref": "#/$defs/Weekday"
+            }
+          },
+          "required": ["weekday", "nth"],
+          "type": "object"
+        }
+      ]
+    },
     "MoveOutcome": {
       "anyOf": [
         {
@@ -18092,6 +18121,10 @@
       },
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
+    },
+    "Nth": {
+      "enum": [1, 2, 3, 4, -1],
+      "type": "number"
     },
     "OfferedPullRequest": {
       "additionalProperties": true,
@@ -21267,6 +21300,23 @@
             }
           },
           "required": ["every", "days", "at"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/TimeOfDay"
+            },
+            "every": {
+              "enum": ["month"],
+              "type": "string"
+            },
+            "on": {
+              "$ref": "#/$defs/MonthDay"
+            }
+          },
+          "required": ["every", "on", "at"],
           "type": "object"
         },
         {

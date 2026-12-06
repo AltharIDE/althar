@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, test, type Page } from '@playwright/test'
+import { budget } from '@althar/testing/budget'
 
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, say } from './support'
@@ -102,13 +103,20 @@ test('makes an automation by asking the coordinator, turns it on from its card, 
     await expect(page.getByRole('button', { name: 'Monthly, on the second Tuesday at 16:00' })).toBeVisible()
     await expect(nextRun).toBeVisible()
     await page.reload()
-    await page
-      .getByRole('button', { name: 'Automations', exact: true })
-      .or(page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: /^Automations/ }))
-      .first()
-      .click()
-    await page.getByRole('button', { name: 'Release notes' }).click()
-    await expect(page.getByRole('button', { name: 'Monthly, on the second Tuesday at 16:00' })).toBeVisible()
+    // Wherever the window starts over (its page, the list or the thread), it comes to the page by the way it has: the page itself, a card
+    // on the list, the way back to the list, or the view's own button.
+    const monthly = page.getByRole('button', { name: 'Monthly, on the second Tuesday at 16:00' })
+    await expect(async () => {
+      if (!(await monthly.isVisible())) {
+        const card = page.getByRole('button', { name: 'Release notes' })
+        const back = page.getByRole('button', { name: 'Automations', exact: true })
+        const view = page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: /^Automations/ })
+        if (await card.isVisible()) await card.click()
+        else if (await back.isVisible()) await back.click()
+        else await view.click()
+      }
+      await expect(monthly).toBeVisible({ timeout: budget.small })
+    }).toPass({ timeout: budget.medium })
     await expect(nextRun).toBeVisible()
     await page.screenshot({ path: 'test-results/automations-4b-monthly.png', animations: 'disabled', scale: 'css', fullPage: true })
 
