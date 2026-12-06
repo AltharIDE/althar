@@ -20,7 +20,7 @@ import { keyOf, pastedIn } from '../../../src/renderer/shared/thread/pasted'
 import { change, items } from '../../fixtures'
 import { latestOf } from '../../../src/renderer/features/task/Outputs'
 import { stepIndex, stepNames, trackFor } from '../../../src/renderer/shared/tasks/steps'
-import { ago, clock, runningCalmly, took, useNow } from '../../../src/renderer/shared/words/time'
+import { ago, clock, runningCalmly, took, tookBetween, useNow } from '../../../src/renderer/shared/words/time'
 
 describe('agents', () => {
   it('draws each agent with its maker’s mark, when it has one', () => {
@@ -114,11 +114,25 @@ describe('times', () => {
     expect(ago(new Date().toISOString())).toBe('just now')
   })
 
+  it('says each day as the date says it, whichever time in it, and the next as the next', () => {
+    const said = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+    const morning = '2026-09-20T09:00:00'
+    const evening = '2026-09-20T21:00:00'
+    expect(ago(morning, now)).toBe(said(morning))
+    expect(ago(evening, now)).toBe(said(morning))
+    expect(ago('2026-09-21T09:00:00', now)).toBe(said('2026-09-21T09:00:00'))
+    expect(ago('not a time', now)).toBe('')
+  })
+
   it('says how long something took', () => {
     expect(took('2026-09-29T12:00:00Z', '2026-09-29T12:00:12Z')).toBe('12s')
     expect(took('2026-09-29T12:00:00Z', '2026-09-29T12:03:05Z')).toBe('3m 5s')
     expect(took('2026-09-29T12:00:00Z', '2026-09-29T13:04:00Z')).toBe('1h 4m')
     expect(took('2026-09-29T12:00:00Z', '2026-09-29T11:00:00Z')).toBe('0s')
+    expect(took('', '2026-09-29T11:00:00Z')).toBe('')
+    // From instants already read, as a thread's rounds have them.
+    expect(tookBetween(Date.parse('2026-09-29T12:00:00Z'), Date.parse('2026-09-29T12:03:05Z'))).toBe('3m 5s')
+    expect(tookBetween(Number.NaN, 0)).toBe('')
   })
 
   it('says how long something has run calmly, for the board: no seconds counting up', () => {
