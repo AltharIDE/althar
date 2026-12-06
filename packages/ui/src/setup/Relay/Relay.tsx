@@ -120,6 +120,8 @@ export const relayText: RelayText = {
   wifiOnly: 'On its Wi-Fi only',
   linked: 'Linked',
   yourPhone: 'Your phone',
+  yourWorker: 'Your worker',
+  networkOnly: 'On its network only',
 }
 
 const wireOf = (stage: RelayStage): WireStage =>
@@ -146,8 +148,15 @@ interface Common {
   readonly className?: string
 }
 
-function Drawing({ stage, size, here, phone, text }: Pick<Common, 'stage' | 'here' | 'phone'> & { size: WireSize; text: RelayText }) {
-  return <RelayWire stage={wireOf(stage)} size={size} here={here} phone={phone} text={text} />
+function Drawing({
+  stage,
+  size,
+  here,
+  phone,
+  far,
+  text,
+}: Pick<Common, 'stage' | 'here' | 'phone'> & { size: WireSize; far?: 'phone' | 'worker'; text: RelayText }) {
+  return <RelayWire stage={wireOf(stage)} size={size} here={here} phone={phone} {...(far === undefined ? {} : { far })} text={text} />
 }
 
 /* ---- the setting, on the account's page ---------------------------------------------- */
@@ -341,7 +350,7 @@ export function RelayOffer({ stage, at = 'phone', onTurnOn, onSignIn, onNewKey, 
   }
   const line = (words: ReactNode, action?: ReactNode, tone?: 'done' | 'problem') => (
     <div className={cx(s.offer, className)} data-tone={tone}>
-      <Drawing stage={stage} size="mini" here={{ name: device.This }} text={t} />
+      <Drawing stage={stage} size="mini" here={{ name: device.This }} far={at} text={t} />
       <span className={s.offerWords}>{words}</span>
       {action}
       {under !== undefined && <div className={s.offerUnder}>{under}</div>}

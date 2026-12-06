@@ -3,6 +3,7 @@ import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
 
 import { RelayBand, RelayCard, RelayOffer, type RelayStage } from '../../../src/setup/Relay/Relay'
+import { RelayWire } from '../../../src/setup/Relay/RelayWire'
 
 /*
  * Reach this computer from anywhere, wherever the person meets it: its switch only signed in; what went wrong said with
@@ -59,6 +60,19 @@ describe('the relay’s card on the account', () => {
     expect(drawing).not.toBeNull()
     expect(drawing).toHaveTextContent('Mara’s iPhone')
     expect(screen.getByRole('region', { name: 'Reach this Mac from anywhere' })).toBeVisible()
+  })
+})
+
+describe('the wire', () => {
+  it('draws a worker at its far end where a worker is what reaches it, and a phone otherwise', () => {
+    const { container, rerender } = render(<RelayWire stage="off" here={here} far="worker" />)
+    expect(container).toHaveTextContent('Your worker')
+    expect(container).toHaveTextContent('On its network only')
+    rerender(<RelayWire stage="on" here={here} far="worker" />)
+    expect(container).toHaveTextContent('Anywhere')
+    rerender(<RelayWire stage="off" here={here} phone="Mara’s iPhone" />)
+    expect(container).toHaveTextContent('Mara’s iPhone')
+    expect(container).toHaveTextContent('On its Wi-Fi only')
   })
 })
 
