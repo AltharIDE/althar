@@ -843,6 +843,38 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
     }).pipe(Effect.provide(withHost(github)))
   })
 
+  it.live('says a conflict its merge queue refused it for at once, its required check still running', () => {
+    let conflicting = false
+    const { working, bare, github } = onGitHub({
+      ...requires('test'),
+      conflictsOf: () => conflicting,
+      waitsFor: (method) =>
+        method === 'merge'
+          ? Effect.sync(() =>
+              github.failNext('merge', 'rejected', undefined, 200, { message: 'Pull request is not mergeable: it has conflicts.' }),
+            )
+          : Effect.void,
+    })
+    const sent = () => github.calls.filter((one) => one === 'merge').length
+    return Effect.gen(function* () {
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      github.mergeQueue()
+      // Main moved on under it: GitHub says it conflicts, as its required check runs.
+      conflicting = true
+      github.setChecks(1, [{ name: 'test', state: 'running' }])
+      commitIn(task.path, 'Retry twice')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* wentUp(bare, task.path, pushed)
+      yield* shipped(task.taskId)
+      assert.lengthOf(github.merged, 0)
+      assert.strictEqual(sent(), 1)
+      const said = yield* titles(task.threadId)
+      assert.include(said, 'Shipped, but not merged: GitHub said no: Pull request is not mergeable: it has conflicts.')
+      assert.isFalse(said.some((one) => one.startsWith('PR #1 merges once')))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
   it.live('stops waiting on a required check that never starts, and says the refusal', () => {
     const { working, bare, github } = onGitHub({
       ...requires('test'),

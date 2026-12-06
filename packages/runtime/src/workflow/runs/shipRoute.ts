@@ -1,4 +1,4 @@
-import type { Check, MergeRules } from '@althar/connectors'
+import type { Check, HostNeed, MergeRules } from '@althar/connectors'
 import { ShipRoute, type ShipRouteOf, type ShipStop, type ShipUnderWay } from '@althar/contracts'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -243,6 +243,9 @@ export type MergeStanding =
     }
   | { readonly kind: 'failed'; readonly name: string; readonly failed: ReadonlyArray<string> }
 
+/** What holds a merge apart from its checks, that waiting on them never clears. Being behind isn't: a queue merges it as it is. */
+const BLOCKERS: ReadonlySet<HostNeed['kind']> = new Set(['approvals', 'code_owners', 'changes_requested', 'conversations', 'signatures'])
+
 export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url: string, refused = false) =>
   Effect.gen(function* () {
     const { host, repository, change } = yield* changes.pullRequest(taskId, url)
@@ -259,6 +262,10 @@ export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url
     const ran: ReadonlyArray<Check> | null = read.headSha === null ? null : yield* host.checks(repository, read.headSha)
     const rules: MergeRules | null =
       host.mergeRules === undefined ? null : yield* host.mergeRules(repository, read).pipe(Effect.orElseSucceed(() => null))
+    // Refused while something besides its checks holds it, as its host says (a conflict, an approval short), waiting on its
+    // checks wouldn't merge it: its refusal is said, in the host's words.
+    if (refused && (read.conflicts === true || (rules?.needs ?? []).some((need) => need.state === 'unmet' && BLOCKERS.has(need.kind))))
+      return { kind: 'merge', name } satisfies MergeStanding
     const required = rules?.requiredChecks ?? null
     const need = checksNeedOf(ran === null || read.headSha === null ? null : checksOf(read.headSha, ran), required)
     if (need.state === 'unmet') return { kind: 'failed', name, failed: need.who ?? [] } satisfies MergeStanding
