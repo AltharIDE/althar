@@ -1,0 +1,392 @@
+/* The phone, in althar-mobile's tokens (src/ui/tokens.ts), scaled to sit beside the window: about four-fifths. */
+.phone {
+  --p-paper: #f4f2ec;
+  --p-card: #fcfbf8;
+  --p-raised: #ffffff;
+  --p-well: #ebe8e0;
+  --p-ink: #141417;
+  --p-ink2: #45454c;
+  --p-ink3: #63636b;
+  --p-ink4: #9a99a0;
+  --p-line: rgba(20, 20, 28, 0.07);
+  --p-line2: rgba(20, 20, 28, 0.11);
+  --p-line3: rgba(20, 20, 28, 0.18);
+  --p-ok: #2e8c46;
+  --p-ink-fill: #141417;
+  --p-on-ink: #ffffff;
+  --p-glass: rgba(244, 242, 236, 0.72);
+  --p-scrim: rgba(28, 22, 14, 0.28);
+  --p-frost: rgba(255, 255, 255, 0.66);
+  position: relative;
+  flex: none;
+  width: 300px;
+  height: 630px;
+  padding: 9px;
+  border-radius: 50px;
+  background: #1b1a17;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.3),
+    inset 0 0 0 2px #34322d,
+    0 30px 60px -24px rgba(52, 42, 26, 0.5);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Inter Variable', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+:global([data-theme='dark']) .phone {
+  --p-paper: #1c1a17;
+  --p-card: #25231f;
+  --p-raised: #2d2a26;
+  --p-well: #161513;
+  --p-ink: #efeae1;
+  --p-ink2: #bcb5a9;
+  --p-ink3: #aca699;
+  --p-ink4: #6e695f;
+  --p-line: rgba(255, 240, 215, 0.075);
+  --p-line2: rgba(255, 240, 215, 0.115);
+  --p-line3: rgba(255, 240, 215, 0.19);
+  --p-ok: #5fc47e;
+  --p-ink-fill: #ddd7cc;
+  --p-on-ink: #100f0d;
+  --p-glass: rgba(28, 26, 23, 0.72);
+  --p-scrim: rgba(0, 0, 0, 0.5);
+  --p-frost: rgba(255, 240, 215, 0.07);
+  background: #0c0b0a;
+  box-shadow:
+    0 0 0 1px rgba(255, 240, 215, 0.12),
+    inset 0 0 0 2px #2a2824,
+    0 30px 60px -24px rgba(0, 0, 0, 0.8);
+}
+
+.screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 41px;
+  background: var(--p-paper);
+  color: var(--p-ink);
+}
+
+/* the system's bar, with the island in its middle */
+.status {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 4px 24px 0 30px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.island {
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  width: 82px;
+  height: 24px;
+  border-radius: 99px;
+  background: #000;
+  transform: translateX(-50%);
+}
+.net {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  fill: var(--p-ink);
+}
+.cell {
+  font-size: 11px;
+  font-weight: 700;
+}
+.battery {
+  display: inline-block;
+  width: 21px;
+  height: 10px;
+  padding: 1.5px;
+  border: 1px solid color-mix(in srgb, var(--p-ink) 40%, transparent);
+  border-radius: 3.5px;
+}
+.battery i {
+  display: block;
+  width: 72%;
+  height: 100%;
+  border-radius: 1.5px;
+  background: var(--p-ink);
+}
+
+/* the header band: the home's print, which opens Homes, and its name */
+.band {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 16px 10px;
+}
+.print {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: var(--p-card);
+  box-shadow: inset 0 0 0 1px var(--p-line2);
+  color: var(--p-ink);
+  cursor: pointer;
+}
+.page {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.55px;
+}
+
+/* the line under the header, only when it isn't live */
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 12px 4px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 11px;
+  background: var(--p-well);
+  color: var(--p-ink3);
+  font-size: 11.5px;
+}
+.stripWords {
+  flex: 1;
+  min-width: 0;
+  color: var(--p-ink2);
+  line-height: 1.3;
+}
+.stripAction {
+  flex: none;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--p-raised);
+  box-shadow: 0 0 0 1px var(--p-line2);
+  color: var(--p-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.body {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+}
+.section {
+  padding: 2px 4px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--p-ink3);
+}
+.card {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px 11px;
+  border-radius: 14px;
+  background: var(--p-card);
+  box-shadow: 0 0 0 0.5px var(--p-line3);
+  transition: opacity var(--fast) var(--ease);
+}
+.card[data-stale] {
+  opacity: 0.62;
+}
+.cardProject {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--p-ink3);
+}
+.cardProject i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+.cardTitle {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.cardLine {
+  font-size: 11.5px;
+  color: var(--p-ink3);
+}
+
+.dock {
+  display: flex;
+  justify-content: space-around;
+  padding: 8px 16px 22px;
+  border-top: 0.5px solid var(--p-line2);
+  background: var(--p-glass);
+  color: var(--p-ink4);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+.dock > span {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+.dockOn {
+  color: var(--p-ink);
+}
+
+/* a sheet, risen from the foot over a scrim */
+.scrim {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: var(--p-scrim);
+  cursor: default;
+}
+.sheet {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  left: 6px;
+  padding: 6px 14px 18px;
+  border-radius: 34px;
+  background: var(--p-paper);
+  box-shadow: 0 -8px 30px -12px rgba(0, 0, 0, 0.35);
+}
+.grabber {
+  display: block;
+  width: 34px;
+  height: 4px;
+  margin: 0 auto 10px;
+  border-radius: 99px;
+  background: var(--p-line3);
+}
+.sheetBody {
+  display: grid;
+  gap: 10px;
+}
+.heading {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.3px;
+}
+.para {
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--p-ink);
+}
+.paraQuiet {
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--p-ink2);
+}
+.pill {
+  justify-self: start;
+  margin-top: 4px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--p-ink-fill);
+  color: var(--p-on-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.group {
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--p-card);
+  box-shadow: 0 0 0 0.5px var(--p-line2);
+}
+.homeRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.homeWords {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.mono {
+  overflow: hidden;
+  font-family: Menlo, var(--mono);
+  font-size: 10px;
+  color: var(--p-ink3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.via {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--p-ink3);
+}
+.state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  max-width: 110px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--p-ink3);
+}
+.dotOk,
+.dotOff {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+}
+.dotOk {
+  background: var(--p-ok);
+}
+.dotOff {
+  box-shadow: inset 0 0 0 1.3px var(--p-ink3);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+}
+.rowBorder {
+  border-top: 0.5px solid var(--p-line);
+}
+.row .label {
+  flex: 1;
+}
+.circle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--p-line3);
+  color: var(--p-ink2);
+}
+.chev {
+  color: var(--p-ink3);
+}
