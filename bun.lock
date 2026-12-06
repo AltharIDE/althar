@@ -172,6 +172,7 @@
         "@types/bun": "^1.4.4",
         "@types/fontkit": "^2.0.9",
         "@types/node": "^24.0.0",
+        "@vitest/coverage-v8": "5.1.0",
         "fontkit": "^2.0.4",
         "sharp": "^0.35.5",
         "typescript": "^7.0.2",
