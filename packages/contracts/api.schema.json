@@ -33486,7 +33486,7 @@
         "required": ["connectionId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/RepositoryOwner"
@@ -34926,7 +34926,7 @@
         "required": ["commandId", "at", "connectionId", "owner", "name", "private"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/PublishedRepository"
       }

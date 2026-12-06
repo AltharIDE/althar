@@ -771,9 +771,10 @@ describe('the calls a socket may make', () => {
     // A home's status line: its runs, and terminals opened there, read and typed into, the stream of what they print too.
     for (const tag of ['ListLaunches', 'StopLaunch', 'OpenTerminal', 'ListTerminals', 'AttachTerminal', 'WriteTerminal', 'CloseTerminal'])
       assert.include(SOCKET_CALLS, tag)
-    // Putting a repository on a host and the person's word stay with the person's own window: an answer. A goal doesn't: a
-    // socket sets one as it talks to leads, and it drives a lead as the socket's messages do.
-    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'Answer']) assert.notInclude(SOCKET_CALLS, tag)
+    // The person's word stays with the person's own window: an answer. Putting a repository on a host doesn't, nor does a
+    // goal: a socket sets one as it talks to leads, and it drives a lead as the socket's messages do.
+    assert.notInclude(SOCKET_CALLS, 'Answer')
+    for (const tag of ['PublishRepository', 'ListRepositoryOwners']) assert.include(SOCKET_CALLS, tag)
     for (const tag of ['Send', 'SetThreadGoal']) assert.include(SOCKET_CALLS, tag)
     // Where a plan runs is chosen and started from any window, a remote home's too.
     for (const tag of ['StartPlan', 'PlacePlan']) assert.include(SOCKET_CALLS, tag)

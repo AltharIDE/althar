@@ -525,7 +525,7 @@ export const ProjectsApi = RpcGroup.make(
   /** Whether that list is every repository the account has, or fewer, as the connection was let reach them. */
   call('ReadHostReach', { connectionId: Schema.String }, HostReach, { socket: true }),
   /** Where a code host's connection can make a repository: its account first, then its organizations, groups or workspaces. */
-  call('ListRepositoryOwners', { connectionId: Schema.String }, Schema.Array(RepositoryOwner)),
+  call('ListRepositoryOwners', { connectionId: Schema.String }, Schema.Array(RepositoryOwner), { socket: true }),
   /**
    * Clones a repository into a folder of its name in the folder the person
    * chose (`grant`): one on a connection's host, by its path there; or one by
@@ -570,6 +570,7 @@ export const ProjectsApi = RpcGroup.make(
       private: Schema.Boolean,
     },
     PublishedRepository,
+    { socket: true },
   ),
   /**
    * Opens the folder the person chose, by the grant the app gave for it: the
