@@ -92,14 +92,14 @@ export const botRoundsOf = (linkId: string) =>
     return { taken, grants, held, lastHead }
   })
 
-/** Whether a finding was sent or left already, or waits held: the lead doesn't take it again. */
+/** Whether a finding was sent or left already, or waits held: the lead doesn't take it again. A key is hex, so it can't carry a wildcard. */
 export const findingKnown = (linkId: string, key: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{ n: number }>`
         SELECT count(*) AS n FROM observations
         WHERE subject_type = 'external_link' AND subject_id = ${linkId} AND kind IN ('bot_finding', 'bot_held')
-          AND json_extract(payload, '$.id') IN (${`finding:${key}`}, ${`held:${key}`})`
+          AND (payload LIKE ${`%"id":"finding:${key}"%`} OR payload LIKE ${`%"id":"held:${key}"%`})`
     return (row?.n ?? 0) > 0
   })
 
