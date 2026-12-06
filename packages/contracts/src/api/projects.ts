@@ -668,7 +668,7 @@ export const ProjectsApi = RpcGroup.make(
    * A project's repositories' own agent settings that run something (DEV-280), as each checkout here has them, with what
    * the person decided of each: only repositories that have any.
    */
-  call('GetAgentSettings', { projectId: Schema.String }, Schema.Array(RepositoryAgentSettings)),
+  call('GetAgentSettings', { projectId: Schema.String }, Schema.Array(RepositoryAgentSettings), { socket: true }),
   /**
    * The person's word on a repository's agent settings files, by the hash of what each runs, as they were shown them:
    * trusted, a lead's session loads them while its folder's copy is the same; not, it starts without them.
@@ -684,6 +684,7 @@ export const ProjectsApi = RpcGroup.make(
       ),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Drops one of a project's notes: it no longer holds, and no coordinator session starts with it. */
   command('DropProjectNote', { projectId: Schema.String, noteId: Schema.String }, Schema.Void, { socket: true }),

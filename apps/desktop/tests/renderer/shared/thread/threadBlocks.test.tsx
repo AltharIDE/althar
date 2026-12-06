@@ -98,7 +98,7 @@ describe('a lead that started without its repository’s agent settings', () => 
   const title = 'Claude Code started without meridian’s agent settings, which aren’t trusted.'
 
   it('says so in one quiet line, and Review shows what they run, to trust them from there', async () => {
-    const client = show([items.notice({ source: 'runtime', role: 'aside', title, offer }, 'claude-code')])
+    const client = show([items.notice({ source: 'runtime', role: 'aside', title, settings: offer }, 'claude-code')])
     expect(screen.getByText(title)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     const dialog = screen.getByRole('dialog', { name: 'meridian’s agent settings' })
@@ -110,7 +110,7 @@ describe('a lead that started without its repository’s agent settings', () => 
   })
 
   it('says at once that its leads start without them, and where that didn’t save, offers Review again with why', async () => {
-    const client = show([items.notice({ source: 'runtime', role: 'aside', title, offer }, 'claude-code')])
+    const client = show([items.notice({ source: 'runtime', role: 'aside', title, settings: offer }, 'claude-code')])
     let fail: (error: Error) => void = () => {}
     vi.mocked(client.decideAgentSettings).mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))

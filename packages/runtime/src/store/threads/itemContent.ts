@@ -1,4 +1,5 @@
 import {
+  AgentSettingsOffer,
   AutomationCard,
   CheckLogShown,
   IssueChangesCard,
@@ -181,6 +182,8 @@ const Notice = Schema.Struct({
   step: kept(Kept({ kind: Text, name: Text, branch: Text, toward: Words, by: Text, waits: Text, thread: Text, attemptId: Text })),
   /** What it offers, read whole as the contract's (`NoticeItem`). */
   offer: kept(Schema.Unknown),
+  /** Its repository's agent settings a task's lead started without (DEV-280), which the line's Review shows and trusts. */
+  settings: kept(AgentSettingsOffer),
   /** What was brought in from another tool, and from where (`workflow/tasks/elsewhere.ts`): a conversation by its agent and id, a worktree by its tool and path. */
   brought: kept(Schema.Unknown),
   failure: Text,

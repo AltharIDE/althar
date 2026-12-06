@@ -966,6 +966,18 @@ export const RepositoryAgentSettings = Schema.Struct({
 })
 export type RepositoryAgentSettings = typeof RepositoryAgentSettings.Type
 
+/** A repository's agent settings a task's lead started without (DEV-280): each file, as its folder has it. */
+export const AgentSettingsOffer = Schema.Struct({
+  kind: Schema.Literal('agent_settings'),
+  projectId: Schema.String,
+  repositoryId: Schema.String,
+  repository: Schema.String,
+  files: Schema.Array(AgentSettingsFile),
+  /** The hashes it was said for, so a session started again on the same files says nothing new. */
+  said: Schema.optional(Schema.String),
+})
+export type AgentSettingsOffer = typeof AgentSettingsOffer.Type
+
 export const NoticeItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('notice'),
@@ -1071,19 +1083,6 @@ export const NoticeItem = Schema.Struct({
           model: Schema.NullOr(Schema.String),
           effort: Schema.optional(Schema.NullOr(Schema.String)),
         }),
-        /**
-         * A task's lead started without its repository's agent settings that the person hasn't trusted, or that its
-         * branch changed since they did (DEV-280): each file, as its folder has it, which Review shows and trusts.
-         */
-        Schema.Struct({
-          kind: Schema.Literal('agent_settings'),
-          projectId: Schema.String,
-          repositoryId: Schema.String,
-          repository: Schema.String,
-          files: Schema.Array(AgentSettingsFile),
-          /** The hashes it was said for, so a session started again on the same files says nothing new. */
-          said: Schema.optional(Schema.String),
-        }),
         Schema.Struct({
           kind: Schema.Literal('bring_in'),
           projectId: Schema.String,
@@ -1103,6 +1102,12 @@ export const NoticeItem = Schema.Struct({
      * way out that fits.
      */
     failure: Schema.optional(Schema.String),
+    /**
+     * A task's lead started without its repository's agent settings that the person hasn't trusted, or that its branch
+     * changed since they did (DEV-280), which the line's Review shows and trusts. A field of its own rather than a kind of
+     * `offer`, whose union an older client reads closed: one that doesn't know it draws the line's words alone.
+     */
+    settings: Schema.optional(AgentSettingsOffer),
   }),
 })
 

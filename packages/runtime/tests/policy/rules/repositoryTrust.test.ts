@@ -46,10 +46,7 @@ const lead = (projectId: string, title: string) =>
   })
 
 /** A task's lines about its repository's agent settings. */
-const settingsLines = (threadId: string) =>
-  Effect.map(notices(threadId), (all) =>
-    all.filter((notice) => (notice.offer as unknown as { kind?: string } | undefined)?.kind === 'agent_settings'),
-  )
+const settingsLines = (threadId: string) => Effect.map(notices(threadId), (all) => all.filter((notice) => notice.settings !== undefined))
 
 describe('a repository’s agent settings', () => {
   it.live('run in a lead only once trusted, and again only once a change to them is', () =>
@@ -173,7 +170,7 @@ describe('a repository’s agent settings', () => {
       // A version only a task's branch has, trusted from its line.
       hooked(path, 'echo from a branch')
       const branch = yield* lead(projectId, 'On a branch')
-      const offered = (branch.lines[0]?.offer as unknown as { files: ReadonlyArray<AgentSettingsFile> } | undefined)?.files ?? []
+      const offered = (branch.lines[0]?.settings as unknown as { files: ReadonlyArray<AgentSettingsFile> } | undefined)?.files ?? []
       const decide = (trusted: boolean, files: ReadonlyArray<AgentSettingsFile>) =>
         Effect.gen(function* () {
           yield* decideAgentSettings({

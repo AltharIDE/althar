@@ -1363,6 +1363,42 @@
       "required": ["agent", "agentName", "file", "hash", "runs", "trusted", "changed", "loadsAnyway"],
       "type": "object"
     },
+    "AgentSettingsOffer": {
+      "additionalProperties": true,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/AgentSettingsFile"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "enum": ["agent_settings"],
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "repositoryId": {
+          "type": "string"
+        },
+        "said": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "projectId", "repositoryId", "repository", "files"],
+      "type": "object"
+    },
     "AgentStatus": {
       "additionalProperties": true,
       "properties": {
@@ -17905,42 +17941,6 @@
                 {
                   "additionalProperties": true,
                   "properties": {
-                    "files": {
-                      "items": {
-                        "$ref": "#/$defs/AgentSettingsFile"
-                      },
-                      "type": "array"
-                    },
-                    "kind": {
-                      "enum": ["agent_settings"],
-                      "type": "string"
-                    },
-                    "projectId": {
-                      "type": "string"
-                    },
-                    "repository": {
-                      "type": "string"
-                    },
-                    "repositoryId": {
-                      "type": "string"
-                    },
-                    "said": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": ["kind", "projectId", "repositoryId", "repository", "files"],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": true,
-                  "properties": {
                     "conversations": {
                       "items": {
                         "type": "string"
@@ -18006,6 +18006,16 @@
                     }
                   ],
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "settings": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentSettingsOffer"
                 },
                 {
                   "type": "null"
@@ -30903,7 +30913,7 @@
         "required": ["commandId", "projectId", "repositoryId", "trusted", "files"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -31690,7 +31700,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/RepositoryAgentSettings"

@@ -1608,6 +1608,8 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   addParentRemote: 'person: adds a remote to the person’s clone, for the repository a fork came from; never done for them',
   // project/rules
   setProjectRules: 'project/rules.never',
+  decideAgentSettings:
+    "person: trusting what a repository's own agent settings run lets them run in every lead, which only the person decides (DEV-280)",
   // project/notes
   editProjectNote: 'tool:keep_note',
   dropProjectNote: 'tool:drop_note',

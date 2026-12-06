@@ -128,8 +128,16 @@ export type Part =
   /** An artifact the agent started (ADR-104): open under what it said, a picture of it. */
   | { readonly kind: 'artifact'; readonly id: string; readonly artifact: ArtifactContent }
 
-/** What a notice offers: parts set up twice, as a preset; or a review a lead or the coordinator offered a task (`offer_review`). */
-export type Offer = NonNullable<Extract<ThreadItem, { kind: 'notice' }>['content']['offer']>
+/**
+ * What a notice offers: a review a lead or the coordinator offered a task (`offer_review`), what didn't come in from
+ * other tools, or the repository's agent settings its lead started without, which the contract says in a field of its own.
+ */
+export type Offer =
+  | NonNullable<Extract<ThreadItem, { kind: 'notice' }>['content']['offer']>
+  | NonNullable<Extract<ThreadItem, { kind: 'notice' }>['content']['settings']>
+
+/** What a notice offers, from whichever of its fields says it. */
+const offerOf = (content: Extract<ThreadItem, { kind: 'notice' }>['content']): Offer | undefined => content.offer ?? content.settings
 export type StepResult = Extract<ThreadItem, { kind: 'step_result' }>['content']
 export type TaskCardContent = Extract<ThreadItem, { kind: 'task' }>['content']
 export type ArrivalContent = Extract<ThreadItem, { kind: 'arrival' }>['content']
@@ -611,13 +619,14 @@ const partOf = (
           failure,
           ...(description === null ? {} : { detail: description }),
         }
-      if (item.content.offer !== undefined)
+      const offer = offerOf(item.content)
+      if (offer !== undefined)
         return {
           kind: 'notice',
           id: item.id,
           text: title,
           tone: severity,
-          offer: item.content.offer,
+          offer,
           ...(description === null ? {} : { detail: description }),
         }
       return { kind: 'notice', id: item.id, text: noticeText(item.content), tone: severity }
@@ -1036,13 +1045,14 @@ export const blocksOf = (
           continue
         }
         // A review offered a task stands on its own with its buttons.
-        if (item.content.offer !== undefined) {
+        const offer = offerOf(item.content)
+        if (offer !== undefined) {
           blocks.push({
             kind: 'offer',
             id: item.id,
             text: item.content.title,
             detail: item.content.description,
-            offer: item.content.offer,
+            offer,
           })
           continue
         }

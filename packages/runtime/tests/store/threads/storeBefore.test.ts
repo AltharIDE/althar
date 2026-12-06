@@ -30,6 +30,10 @@ import { repository, runtime, tick } from '../../support/support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'DROP INDEX repository_trust_file',
+  'DROP TABLE repository_trust',
+  "DELETE FROM vocab_aggregate_type WHERE word = 'repository_trust'",
+  'DELETE FROM schema_migrations WHERE migration_id = 117',
   'DROP INDEX thread_items_merge_lines',
   'DELETE FROM schema_migrations WHERE migration_id = 116',
   'DROP TABLE agent_blocks',

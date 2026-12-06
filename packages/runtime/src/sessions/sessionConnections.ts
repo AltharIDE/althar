@@ -1104,20 +1104,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const settingsOffer = settingsHold.offer
       if (settingsOffer !== undefined && thread.role === 'task' && thread.helper === undefined) {
         const hashes = settingsOffer.files.map((file) => file.hash).join(',')
-        // Read from the thread's notices themselves: a thread has few, and the offer's inside is no column to find them by.
+        // Read from the thread's notices themselves: a thread has few, and what a line says is no column to find them by.
         const notices = yield* sql<{ content: string }>`
           SELECT content FROM thread_items WHERE thread_id = ${thread.threadId} AND kind = 'notice'`
-        const said = notices.some(({ content }) => {
-          const offer = contentOf('notice', content)?.offer
-          return (
-            typeof offer === 'object' &&
-            offer !== null &&
-            'kind' in offer &&
-            offer.kind === 'agent_settings' &&
-            'said' in offer &&
-            offer.said === hashes
-          )
-        })
+        const said = notices.some(({ content }) => contentOf('notice', content)?.settings?.said === hashes)
         if (!said)
           yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
             source: 'runtime',
@@ -1125,7 +1115,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             role: 'aside',
             title: settingsLine(definition.name, settingsOffer),
             description: null,
-            offer: { ...settingsOffer, said: hashes },
+            settings: { ...settingsOffer, said: hashes },
           })
       }
       // A skill this agent can't use is shown as a difference from the others, not hidden.
