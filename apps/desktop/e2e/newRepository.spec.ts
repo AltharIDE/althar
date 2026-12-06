@@ -16,14 +16,14 @@ import { chooseFolder, launch, openFirstProject, still } from './support'
 
 test('starts a project from nothing, with a new repository made as the project is', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const code = join(home, 'code')
   mkdirSync(code)
   const { electronApp, page } = await launch(home)
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     await tabs.getByRole('button', { name: 'New project' }).click()
     const name = page.getByRole('textbox', { name: 'Name' })

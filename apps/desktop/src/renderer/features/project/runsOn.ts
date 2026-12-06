@@ -63,7 +63,7 @@ export const runsOnText = {
       case 'unchecked':
         return 'Not checked yet'
       case 'agentStarts':
-        return unfit.problem === undefined ? `${agentName(unfit.agentId)} not tried yet` : `${agentName(unfit.agentId)} won’t start`
+        return unfit.problem === undefined ? `${agentName(unfit.agentId)} isn’t ready` : `${agentName(unfit.agentId)} couldn’t start`
       case 'sandbox':
         return 'Sandbox can’t start'
       case 'disk':

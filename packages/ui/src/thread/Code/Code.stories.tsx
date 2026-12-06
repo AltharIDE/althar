@@ -17,7 +17,7 @@ import {
   longFound,
   longRead,
   modelSeveral,
-} from '../../fixtures/code'
+} from '../../fixtures/thread/code'
 import { Menu, MenuItem } from '../../primitives/Menu/Menu'
 import { SplitButton } from '../../primitives/SplitButton/SplitButton'
 import { Markdown } from '../Markdown/Markdown'

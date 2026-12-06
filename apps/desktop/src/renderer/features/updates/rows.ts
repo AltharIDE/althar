@@ -2,7 +2,7 @@ import { type UpdateRow, updateReadyText } from '@althar/ui/chrome'
 import { type FleetUpdate, WORKER_UPDATE_COMMAND } from '@althar/ui/setup'
 import { type HomeUpdateOffer, homeWelcomeText } from '@althar/ui/screens'
 
-import type { UpdateModel } from '../../shared/useUpdate'
+import type { UpdateModel } from '../../shared/window/useUpdate'
 
 /*
  * The bar's Updates, a row an update, in the words the rest of the window

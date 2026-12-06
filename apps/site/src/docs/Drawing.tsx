@@ -40,8 +40,8 @@ export function HowItFits() {
 
       <div className={s.project}>
         <p className={s.name}>
-          <ProjectMark seed="meridian" ink={ProjectInk.Teal} size={15} />
-          Meridian
+          <ProjectMark seed="kestrel" ink={ProjectInk.Teal} size={15} />
+          Kestrel
         </p>
 
         <div className={s.coordinator}>

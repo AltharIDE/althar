@@ -3,8 +3,8 @@ import { join } from 'node:path'
 
 import { Schema } from 'effect'
 
-import { HostError } from '../errors'
-import { privateDirectory } from '../privateFiles'
+import { HostError } from '../config/errors'
+import { privateDirectory } from '../config/privateFiles'
 import { extractRelease } from './archive'
 import { executeUpdate, runRelease, type UpdateExecutor } from './execute'
 import { ReleaseInfo } from './info'

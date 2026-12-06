@@ -7,7 +7,7 @@ const meta = {
   title: 'Chrome/RemoveProject',
   component: RemoveProject,
   parameters: { layout: 'fullscreen' },
-  args: { project: 'meridian', working: 2, worktrees: '~/Althar/meridian', onRemove: fn(), onClose: fn() },
+  args: { project: 'kestrel', working: 2, worktrees: '~/Althar/kestrel', onRemove: fn(), onClose: fn() },
   decorators: [(Story) => <div style={{ minHeight: 420 }}>{Story()}</div>],
 } satisfies Meta<typeof RemoveProject>
 export default meta

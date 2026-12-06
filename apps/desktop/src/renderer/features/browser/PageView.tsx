@@ -1,18 +1,20 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import type { Launch } from '@althar/contracts'
 import { CommentBox, PageEmpty, PageFrame, PageLine, PagePanel, type PageViewportOption } from '@althar/ui/browser'
 import { chord, keys, primaryDown } from '@althar/ui/foundations'
 
 import { shownAddress } from '../../../main/browser/addresses'
 import type { CookieKeep } from '../../../main/browser/cookies'
 import { DEVICES, placed, type Rect, type Viewport, VIEWPORTS } from '../../../main/browser/devices'
-import type { PageLine as Line, Pointed } from '../../../main/browser/page'
-import { useServices } from '../../data/services'
-import { drop, type GatheredComment, markEarlier, savePageComment, useComments } from '../../shared/comments'
-import { usePreferences } from '../../shared/usePreferences'
+import type { PageLine as Line, PageRun, Pointed } from '../../../main/browser/page'
+import { useServices, useWatch } from '../../data/Services'
+import { drop, type GatheredComment, markEarlier, savePageComment, useComments } from '../../shared/composer/comments'
+import { usePreferences } from '../../shared/window/usePreferences'
 import { pressDictationShortcut } from '../../shared/dictation/useDictation'
 import { useCovered } from './cover'
+import { runOpenedOf, usePageOpener } from './opener'
 import { pages, usePage, type Where } from './pages'
 
 /*
@@ -63,6 +65,9 @@ export const text = {
   failed: (host: string) => `${host === '' ? 'The page' : host} didn’t answer.`,
   gone: 'The page stopped.',
   reload: 'Reload',
+  /** A run on a worker the page shows, once it ended or was stopped: where it answered no longer does. */
+  runStopped: (shown: string | null) => (shown === null ? 'This run has stopped.' : `This run has stopped, so ${shown} doesn’t answer.`),
+  runAgain: 'Run again',
   /** Who is acting on the page now, and that the person's own press in it ends that. */
   atWorkTask: 'The lead is at work on this page. A click or key press from you stops the lead.',
   atWorkProject: 'The coordinator is at work on this page. A click or key press from you stops the coordinator.',
@@ -85,6 +90,79 @@ export interface PageViewProps {
   onDock: () => void
 }
 
+/** A page on a run's tunnel as its bar says it: where the run answers on its worker, and the page's path there. */
+const onWorker = (shown: string, address: string) => {
+  const url = URL.parse(address)
+  const path = url === null ? '' : `${url.pathname}${url.search}${url.hash}`
+  return path === '/' ? shown : `${shown}${path}`
+}
+
+/**
+ * Whether the run on a worker a page shows has stopped, by the project's runs as the runtime says them now: one ended,
+ * or gone from them as a stopped one goes. Run again runs it where it ran, its card in the conversation where the page
+ * is beside it, and the page goes on to the new run once it says where it answers.
+ */
+const useRunAgain = (owner: string, run: PageRun | null) => {
+  const { client, host } = useServices()
+  const opener = usePageOpener()
+  const projectId = run?.projectId ?? null
+  const [launches, setLaunches] = useState<{ readonly of: string; readonly list: ReadonlyArray<Launch> } | null>(null)
+  // What the runtime said of the project's runs as they changed, counted: a read is fresh unless one came while it was asked.
+  const heard = useRef(0)
+  useWatch((event) => {
+    if (event._tag !== 'Launches' || event.projectId !== projectId) return
+    heard.current += 1
+    setLaunches({ of: event.projectId, list: event.launches })
+  })
+  // Read again whenever the page comes to a run, as on coming back to it, since what changed while it was away went unheard.
+  useEffect(() => {
+    if (projectId === null) return
+    let live = true
+    const asked = heard.current
+    void client.listLaunches({ projectId }).then(
+      (list) => {
+        if (live && heard.current === asked) setLaunches({ of: projectId, list })
+      },
+      () => undefined,
+    )
+    return () => {
+      live = false
+    }
+  }, [client, projectId])
+  const list = launches?.of === projectId ? launches.list : null
+  const launch = run === null ? undefined : list?.find((one) => one.id === run.id)
+  const stopped = run !== null && list !== null && (launch === undefined || launch.ended !== null)
+  // The run asked for again: the page goes on to the new one once it answers.
+  const following = useRef<PageRun | null>(null)
+  useEffect(() => {
+    const was = following.current
+    if (was === null || list === null || host.pages === undefined) return
+    const next = list.find(
+      (one) =>
+        one.id !== was.id && one.ended === null && one.url !== null && one.taskId === was.taskId && one.runnableId === was.runnableId,
+    )
+    if (next?.url == null) return
+    following.current = null
+    void host.pages.open(owner, next.url, runOpenedOf(next)).then((opened) => opened !== null && pages.known(opened))
+  }, [list, host.pages, owner])
+  const again = () => {
+    if (run === null) return
+    following.current = run
+    if (opener.again?.(run) === true) return
+    void client
+      .runProject({
+        projectId: run.projectId,
+        taskId: run.taskId,
+        threadId: null,
+        ...(run.runnableId === null ? {} : { runnableId: run.runnableId }),
+      })
+      .catch(() => {
+        following.current = null
+      })
+  }
+  return { stopped, again }
+}
+
 const same = (a: Rect | null, b: Rect | null) =>
   a === b || (a !== null && b !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
 
@@ -103,6 +181,9 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
   const navigate = useNavigate()
   const comments = useComments(draft)
   const address = useRef<HTMLInputElement>(null)
+  // A run on a worker it shows, as main keeps it beside the page: where it answers there, and whether it stopped.
+  const run = state?.run ?? null
+  const { stopped, again } = useRunAgain(owner, run)
 
   // Where the page goes: the panel's place, as the window lays it out, sent to main whenever it moves.
   const [place, setPlace] = useState<HTMLDivElement | null>(null)
@@ -293,7 +374,7 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
   const offset = device === null ? { x: 0, y: 0 } : { x: device.x, y: device.y }
   return (
     <PagePanel<Viewport>
-      address={state === null ? '' : shownAddress(state.address)}
+      address={state === null ? '' : run?.shown != null ? onWorker(run.shown, state.address) : shownAddress(state.address)}
       full={state?.address ?? ''}
       loading={state?.loading === true}
       canBack={state?.back === true}
@@ -324,7 +405,11 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
         void browser.close(owner)
       }}
       line={
-        state?.line != null ? (
+        run !== null && stopped ? (
+          <PageLine icon="stop" action={{ label: text.runAgain, onAction: again }}>
+            {text.runStopped(run.shown)}
+          </PageLine>
+        ) : state?.line != null ? (
           <LineOf line={state.line} owner={owner} />
         ) : state?.working === true ? (
           <PageLine icon="agents">{kind === 'task' ? text.atWorkTask : text.atWorkProject}</PageLine>

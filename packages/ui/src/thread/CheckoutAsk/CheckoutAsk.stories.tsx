@@ -8,9 +8,9 @@ const meta = {
   title: 'Thread/CheckoutAsk',
   component: CheckoutAsk,
   args: {
-    repository: 'meridian-ios',
+    repository: 'kestrel-ios',
     holdup: 'changes',
-    files: ['Meridian/Views/LoginView.swift', 'Meridian.xcodeproj/project.pbxproj'],
+    files: ['Kestrel/Views/LoginView.swift', 'Kestrel.xcodeproj/project.pbxproj'],
     branch: 'main',
     onAnswer: fn(),
   },

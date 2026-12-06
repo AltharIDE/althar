@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { DraftLeft } from '@althar/contracts'
 import { DraftsLeft } from '@althar/ui/coordinator'
 
-import { DraftCard, type DraftActions } from '../../shared/DraftCard'
+import { DraftCard, type DraftActions } from '../../shared/cards/DraftCard'
 
 /*
  * The issue drafts the project's finished tasks left (`BoardSnapshot.drafts`), at the end of the coordinator's

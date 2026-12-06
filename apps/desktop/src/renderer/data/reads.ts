@@ -2,7 +2,7 @@ import { type EnsureQueryDataOptions, QueryClient, queryOptions } from '@tanstac
 
 import type { CoordinatorSnapshot, ThreadSnapshot } from '@althar/contracts'
 
-import { mergeItems, settled } from '../shared/items'
+import { mergeItems, settled } from '../shared/items/items'
 import { canCall, type Client } from './client'
 import { readModelsAgain } from './models'
 
@@ -50,6 +50,8 @@ export const keys = {
   settingChanges: (projectId: string | null) => ['settingChanges', projectId] as const,
   /** Every account's plan usage: kept whole as the runtime sends it. */
   planUsage: ['planUsage'] as const,
+  /** This computer's Althar account: who is signed in, read once a window, and set as a sign-in ends or the person signs out. */
+  cloudAccount: ['cloudAccount'] as const,
   /** A project's automations, for its Automations tab and the dot on it. */
   automations: (projectId: string) => ['automations', projectId] as const,
   /** One automation, for its own page. */
@@ -202,6 +204,7 @@ export const reads = (client: Client) => ({
     queryOptions({ queryKey: keys.settingChanges(projectId), queryFn: () => client.getSettingChanges({ projectId }) }),
   // The runtime sends it whole on the feed whenever it changes, so it is read once a window, and again only by asking.
   planUsage: () => queryOptions({ queryKey: keys.planUsage, queryFn: () => client.getPlanUsage() }),
+  cloudAccount: () => queryOptions({ queryKey: keys.cloudAccount, queryFn: () => client.getCloudAccount() }),
   automations: (projectId: string) =>
     queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations({ projectId }) }),
   automation: (automationId: string) =>

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { Schema } from 'effect'
 
-import { privateDirectory, readPrivate, removePrivate, writePrivate } from '../privateFiles'
+import { privateDirectory, readPrivate, removePrivate, writePrivate } from '../config/privateFiles'
 import { Identifier, updateError, type Installation, type Transaction } from './store'
 
 const Reservation = Schema.Struct({ format: Schema.Literal(1), token: Identifier, owner: Schema.String })

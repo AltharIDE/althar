@@ -75,7 +75,7 @@ test('sends images dropped on a composer to the coordinator and to a lead, which
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(projects))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // The coordinator: a screenshot, and a file the window made, with nothing behind it to send as a file, refused with why.
     await composer(page).click()

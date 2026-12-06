@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { CODE_FRESH, codeKeys } from './finds'
 
 /*

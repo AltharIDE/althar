@@ -12,7 +12,7 @@ import { NewProject, type NewProjectFinding, type NewProjectFolder, type NewProj
 const SEED = 'proj_0199c4d2a1b07c3e9f1a2b3c4d5e6f70'
 const GITHUB = { name: 'GitHub', brand: Brand.GitHub }
 const GITLAB = { name: 'GitLab', brand: Brand.GitLab }
-const TAKEN = { [ProjectInk.Teal]: 'Meridian', [ProjectInk.Clay]: 'Halyard', [ProjectInk.Moss]: 'Tessera', [ProjectInk.Ochre]: 'Ferrous' }
+const TAKEN = { [ProjectInk.Teal]: 'Kestrel', [ProjectInk.Clay]: 'Halyard', [ProjectInk.Moss]: 'Tessera', [ProjectInk.Ochre]: 'Ferrous' }
 
 const APP: NewProjectFolder = {
   id: 'app',
@@ -158,8 +158,8 @@ export const NamingThenAdding: Story = {
     await expect(c.getByRole('heading', { level: 3 })).toHaveTextContent('On this Mac, named like Northwind')
     await userEvent.click(c.getByRole('button', { name: 'Add northwind-app' }))
     await expect(c.getByRole('list', { name: 'Its folders' })).toHaveTextContent('northwind-app')
-    await userEvent.click(c.getByRole('radio', { name: 'Teal, Meridian’s' }))
-    await expect(c.getByRole('radio', { name: 'Teal, Meridian’s' })).toBeChecked()
+    await userEvent.click(c.getByRole('radio', { name: 'Teal, Kestrel’s' }))
+    await expect(c.getByRole('radio', { name: 'Teal, Kestrel’s' })).toBeChecked()
     await userEvent.click(c.getByRole('button', { name: 'Leave out northwind-app' }))
     await expect(c.queryByRole('list', { name: 'Its folders' })).toBeNull()
     await userEvent.click(c.getByRole('button', { name: 'Add northwind-api' }))

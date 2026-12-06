@@ -2,7 +2,7 @@ import type { ComponentPropsWithRef, ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { CheckState } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Checks, skippedLast, type ChangeCheck } from '../../primitives/Checks/Checks'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'

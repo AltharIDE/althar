@@ -195,7 +195,7 @@ test('an aside answers while the task slot is occupied and another task waits in
     await page.keyboard.press('Escape')
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
     await startTask(page, 'Keep the one task place', '[lead:wait]')
     await startTask(page, 'Wait for the task place', '[lead:wait]')

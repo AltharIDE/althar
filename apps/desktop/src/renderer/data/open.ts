@@ -1,5 +1,5 @@
-import type { HomeState } from '../../homes'
-import { API_VERSION_MISMATCH, ApiError, type DomMessagePort, errorWords } from '@althar/contracts'
+import type { HomeState } from '../../homes/homes'
+import { ApiError, type DomMessagePort, errorWords, refusedAs } from '@althar/contracts'
 
 import { checkedPosition } from './checkedWatch'
 import { tabsStoreOf } from '../features/tabs/store'
@@ -9,7 +9,7 @@ import { foldersOnHome } from './homeConnection'
 import { follow } from './feed'
 import { readModelsAhead } from './models'
 import { makeQueryClient, reads } from './reads'
-import type { Host, Services } from './services'
+import type { Host, Services } from './Services'
 
 /*
  * The window opening: it connects to the runtime, reads the projects and
@@ -45,8 +45,7 @@ export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeSt
   const listed = await timed('first-projects', () =>
     cache.fetchQuery(read.projects()).catch((failure: unknown) => {
       // A runtime of another API version answers every call the same; the window never half-opens over it.
-      if ((home !== undefined && home.current.kind !== 'local') || (failure instanceof ApiError && failure.reason === API_VERSION_MISMATCH))
-        throw failure
+      if ((home !== undefined && home.current.kind !== 'local') || refusedAs(failure, 'ApiVersionMismatch')) throw failure
       return null
     }),
   )

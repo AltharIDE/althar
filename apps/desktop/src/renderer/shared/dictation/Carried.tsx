@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 
 import { DictationPill, type DictationPillPhase } from '@althar/ui/composer'
 
-import { useServices } from '../../data/services'
-import { draftOf, setDraftDictated, setDraftText, useDraftOf } from '../drafts'
+import { useServices } from '../../data/Services'
+import { draftOf, setDraftDictated, setDraftText, useDraftOf } from '../composer/drafts'
 import s from './Carried.module.css'
 import { changeSession, type Destination, handlesOf, sessionOf, useCarrying, useSession } from './sessions'
 import { lengthOf } from './text'

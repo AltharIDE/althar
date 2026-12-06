@@ -3,11 +3,11 @@ import { useEffect, useId, useRef, useState, type ComponentPropsWithRef, type Re
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { IssueDraftState, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { useRefocus } from '../../lib/refocus'
-import { Rhythm } from '../../lib/rhythm'
-import { safeHref } from '../../lib/safeHref'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { useRefocus } from '../../lib/dom/refocus'
+import { Rhythm } from '../../lib/dom/rhythm'
+import { safeHref } from '../../lib/dom/safeHref'
 import { Button } from '../../primitives/Button/Button'
 import { Field, FieldArea, FieldError } from '../../primitives/Field/Field'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
@@ -30,7 +30,7 @@ import s from './IssueDraft.module.css'
  */
 
 export interface IssueDraftText {
-  /** What it is and where it goes: Issue draft · Linear · Meridian. */
+  /** What it is and where it goes: Issue draft · Linear · Kestrel. */
   kicker: (source: string, container: string) => string
   /** The labels, as quiet text. */
   labelled: (labels: readonly string[]) => string

@@ -15,7 +15,7 @@
 .beside { position: relative; display: grid; flex: 1; min-height: 0; grid-template-columns: 560px minmax(0, 1fr); }
 /* Beside the board, the conversation a tenth narrower again (504px), the board's four lanes given the room. */
 .besideBoard { grid-template-columns: 504px minmax(0, 1fr); }
-/* The conversation, its newest at the foot over the composer; what it gains glides it up (useGlide in talk.tsx). */
+/* The conversation, its newest at the foot over the composer; what it gains glides it up (useGlide in Typing.tsx). */
 .talk { display: flex; flex-direction: column; min-height: 0; padding: 28px 40px 24px; overflow: hidden; }
 /* Over the conversation, the bar that says who it is with, as the app's project view heads it. */
 .asides { flex: none; margin: -12px -20px 12px; }

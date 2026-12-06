@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { FeedPosition } from '../identities'
-import { KnownArray } from '../open'
+import { FeedPosition } from '../homes/identities'
+import { KnownArray } from '../versions/open'
 import { call, ClientAuthority, command } from './rpc'
 import { BoardCall, BoardTask, CheckoutAsk, Cursor, DraftLeft, TaskSummary, WorksIn } from './shared'
 

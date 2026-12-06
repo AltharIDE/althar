@@ -1,8 +1,8 @@
 import type { InProcessAgent } from '@althar/provider-adapters'
 import { Effect, Layer } from 'effect'
 
-import { type AgentEntry, Agents } from '../../src/Config'
-import { fakeAgents } from '../support'
+import { type AgentEntry, Agents } from '../../src/store/instance/config'
+import { fakeAgents } from '../support/support'
 
 /*
  * Agents at work as hard as real ones, for the responsiveness run: the fake

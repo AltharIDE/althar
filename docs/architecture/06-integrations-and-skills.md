@@ -683,7 +683,7 @@ now. Nothing reaches the tracker on its word:
   or a GraphQL error of its own internals), leaves it uncertain too; only
   what it refuses is not filed. A draft discarded after it was uncertain is
   told to the coordinator as perhaps on the tracker, not as never filed.
-- **Filings are paced by account** (`issuePace.ts`), since trackers count
+- **Filings are paced by account** (`issues/pace.ts`), since trackers count
   calls per account and some ask for writes to be spaced (GitHub a second
   apart). A filed draft first waits (`waiting`): one filing at a time on an
   account, the next a second after the last, while other accounts file
@@ -699,6 +699,31 @@ now. Nothing reaches the tracker on its word:
   among them, is never asked again. Linear's usage limit (`usage limit
   exceeded`, its plan's cap on issues) is a refusal of its own, not too many
   calls: the card says it, and waiting wouldn't help.
+- **A draft's lifecycle** is data in `@althar/domain`
+  (`issueDraftLifecycle`), its state written only by the runtime's
+  `issueDraftStates.ts`. A draft being filed is never discarded, and only one
+  the tracker was asked for may be perhaps filed:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: drafted
+    pending --> waiting: filed by the person, or at once
+    pending --> discarded
+    waiting --> filing: its turn on the account
+    waiting --> failed: never sent, as Althar closed or its connection went
+    waiting --> discarded: nothing sent
+    filing --> waiting: the tracker asks it to wait
+    filing --> filed
+    filing --> failed: the tracker refused it
+    filing --> uncertain: its answer lost, or Althar closed
+    failed --> waiting: filed again
+    failed --> discarded
+    uncertain --> waiting: filed again, once looked for
+    uncertain --> discarded
+    filed --> [*]
+    discarded --> [*]
+```
+
 - **The same title for the same place** in the same thread is the same
   draft, for a coordinator unsure its first call worked; for another place,
   it is another draft.
@@ -717,7 +742,7 @@ needs Issues: Read and write, which is set on the app itself.
 ### Changing issues
 
 Leads and the coordinator change issues that already exist
-(`IssueChanges.ts`), through each tracker's `update`, `comment` and `link`:
+(`issueChanges.ts`), through each tracker's `update`, `comment` and `link`:
 
 - **A lead** changes the issue its task came from, the issues its task
   filed, and any the person named to it (in its thread, or in what they
@@ -738,7 +763,7 @@ Leads and the coordinator change issues that already exist
   first** are kept as a note, as a draft's are. "Change issues without
   asking" was a switch until DEV-182; a project that had it on keeps it as
   such a note (migration 0057).
-- **Read field by field, never all or nothing** (`issueFields.ts`): each
+- **Read field by field, never all or nothing** (`connections/issues/fields.ts`): each
   name is read against the tracker before the card is made (its statuses,
   members, labels, projects, milestones, cycles), a parent by reading that
   issue. What it lacks, a field it hasn't, and what is so already are left
@@ -1102,7 +1127,27 @@ Althar narrows them itself. A listing refused for a scope says which
   to a line with the review's link, and the task is done, in the same
   transaction. From ADR-097's third phase the person's word in the thread
   posts it too, as an asked-for tool, with no card. Asked again once it is done, the coordinator starts a new
-  review; while it is open, the same one answers.
+  review; while it is open, the same one answers. A draft's lifecycle is
+  data in `@althar/domain` (`reviewDraftLifecycle`), its state written only
+  by the runtime's `reviewDraftStates.ts`:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: drafted
+    pending --> posting: Post
+    pending --> discarded
+    posting --> posted
+    posting --> failed: the host refused it
+    posting --> uncertain: its answer lost, or Althar closed
+    failed --> posting: Post again
+    failed --> pending: drafted again
+    failed --> discarded
+    uncertain --> posting: Post again, once looked for
+    uncertain --> discarded
+    posted --> [*]
+    discarded --> [*]
+```
+
 - **A setting of the person's own** posts a review of their team's pull
   request as soon as it is drafted, with the lead's verdict ("Post reviews of
   my team's pull requests without asking", off by default). A pull request
@@ -1380,7 +1425,7 @@ format.
 
 Althar manages no skills yet: each agent finds the person's own and the
 repository's where it always does, and a task's thread says what its lead's
-agent could see and what it loaded (`provider-adapters/src/skills.ts`).
+agent could see and what it loaded (`provider-adapters/src/servers/skills.ts`).
 Everything below it in this section is the model for later, not what runs.
 
 Where each finds them, read from the real agents on 3 November 2026

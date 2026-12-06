@@ -3,9 +3,9 @@ import type { PlanAccount, PlanAgent, PlanWindow } from '@althar/ui/chrome'
 import type { ModelRoom } from '@althar/ui/composer'
 import type { ModelInfo } from '@althar/ui/primitives'
 
-import { brandOf } from '../../shared/agents'
-import { choiceOf } from '../../shared/models'
-import { ago, clock, timeLeft } from '../../shared/time'
+import { brandOf } from '../../shared/models/agents'
+import { choiceOf } from '../../shared/models/models'
+import { ago, clock, timeLeft } from '../../shared/words/time'
 
 /*
  * Plan usage as the window shows it (docs/plans/plan-usage.md): a gauge in

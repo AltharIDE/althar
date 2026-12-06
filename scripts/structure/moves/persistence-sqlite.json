@@ -1,0 +1,28 @@
+{
+  "moves": {
+    "packages/persistence-sqlite/src/Commands.ts": "packages/persistence-sqlite/src/writes/commands.ts",
+    "packages/persistence-sqlite/src/Database.ts": "packages/persistence-sqlite/src/database/database.ts",
+    "packages/persistence-sqlite/src/Ledger.ts": "packages/persistence-sqlite/src/writes/ledger.ts",
+    "packages/persistence-sqlite/src/Revisions.ts": "packages/persistence-sqlite/src/writes/revisions.ts",
+    "packages/persistence-sqlite/src/backups.ts": "packages/persistence-sqlite/src/database/backups.ts",
+    "packages/persistence-sqlite/src/canonicalJson.ts": "packages/persistence-sqlite/src/writes/canonicalJson.ts",
+    "packages/persistence-sqlite/src/changeOf.ts": "packages/persistence-sqlite/src/writes/changeOf.ts",
+    "packages/persistence-sqlite/src/errors.ts": "packages/persistence-sqlite/src/writes/errors.ts",
+    "packages/persistence-sqlite/src/maintenance.ts": "packages/persistence-sqlite/src/database/maintenance.ts",
+    "packages/persistence-sqlite/src/readLane.ts": "packages/persistence-sqlite/src/database/readLane.ts",
+    "packages/persistence-sqlite/tests/backupCopies.test.ts": "packages/persistence-sqlite/tests/database/backupCopies.test.ts",
+    "packages/persistence-sqlite/tests/backups.test.ts": "packages/persistence-sqlite/tests/database/backups.test.ts",
+    "packages/persistence-sqlite/tests/canonicalJson.test.ts": "packages/persistence-sqlite/tests/writes/canonicalJson.test.ts",
+    "packages/persistence-sqlite/tests/commands.test.ts": "packages/persistence-sqlite/tests/writes/commands.test.ts",
+    "packages/persistence-sqlite/tests/constraints.test.ts": "packages/persistence-sqlite/tests/migrations/constraints.test.ts",
+    "packages/persistence-sqlite/tests/heldStore.test.ts": "packages/persistence-sqlite/tests/database/heldStore.test.ts",
+    "packages/persistence-sqlite/tests/ledger.test.ts": "packages/persistence-sqlite/tests/writes/ledger.test.ts",
+    "packages/persistence-sqlite/tests/maintenance.test.ts": "packages/persistence-sqlite/tests/database/maintenance.test.ts",
+    "packages/persistence-sqlite/tests/outsideProjects.test.ts": "packages/persistence-sqlite/tests/migrations/outsideProjects.test.ts",
+    "packages/persistence-sqlite/tests/readLane.test.ts": "packages/persistence-sqlite/tests/database/readLane.test.ts",
+    "packages/persistence-sqlite/tests/revisions.test.ts": "packages/persistence-sqlite/tests/writes/revisions.test.ts",
+    "packages/persistence-sqlite/tests/schema.test.ts": "packages/persistence-sqlite/tests/migrations/schema.test.ts",
+    "packages/persistence-sqlite/tests/taskSearch.test.ts": "packages/persistence-sqlite/tests/migrations/taskSearch.test.ts",
+    "packages/persistence-sqlite/tests/writerGivenUp.test.ts": "packages/persistence-sqlite/tests/database/writerGivenUp.test.ts"
+  }
+}

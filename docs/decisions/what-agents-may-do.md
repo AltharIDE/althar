@@ -114,7 +114,7 @@ flowchart TB
 Why "when unsure, allow": every ask or refusal beyond the list cost the
 person time and agents kept working around them. An agent that is refused is
 told the command and the reason in the same turn; a refusal that leaves it
-silent is followed up with both (`AgentConnection.ts`).
+silent is followed up with both (`agentConnection.ts`).
 
 ## Asking is the person's word
 
@@ -231,7 +231,7 @@ branch it was stashed on.
 
 ## The person's rules
 
-A project's rules (`Policies.ts`, read by `rules.ts`) hold what the person
+A project's rules (`policies.ts`, read by `rules.ts`) hold what the person
 keeps for themselves, over the switch:
 
 - **Never:** kinds and commands refused, whatever else is set. An agent that
@@ -390,7 +390,7 @@ say, safely or trusted fully, and Stop running it takes that back
 
 The coordinator, and leads from the same pool, change the project's settings
 and Althar's own, everything the Settings screens show, through
-`read_settings` and `change_settings` (`SettingsTools.ts`). One pair of tools
+`read_settings` and `change_settings` (`settingsTools.ts`). One pair of tools
 names a section and a setting as the screens' addresses do
 (`project/rules`), so a new setting needs no tool of its own.
 

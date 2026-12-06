@@ -4,7 +4,7 @@ import { useCallback } from 'react'
 import type { CanvasDetail, CanvasSummary } from '@althar/contracts'
 
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * Which artifacts are new to the person: one whose latest version came after

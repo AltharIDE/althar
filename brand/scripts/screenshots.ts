@@ -1,4 +1,4 @@
-/* Takes the screenshots in src/screenshots.ts into export/screenshots/. Builds the UI package's Storybook first if it
+/* Takes the screenshots in src/pages/screenshots.ts into export/screenshots/. Builds the UI package's Storybook first if it
    isn't built (bun --filter @althar/ui build), then serves it, shows each story at its size on a dense screen, and
    saves what the browser drew. Motion is turned off so each is its settled state. Each is then framed, into
    export/screenshots/framed/: a whole screen as a window, a piece or a card as a panel, standing on the Aurora wallpaper at night. */
@@ -8,8 +8,8 @@ import { resolve } from 'node:path'
 
 import { chromium } from '@playwright/test'
 
-import { write } from '../src/files'
-import { FRAME_WALLPAPER, type Screenshot, SCREENSHOTS, storyUrl } from '../src/screenshots'
+import { write } from '../src/pack/files'
+import { FRAME_WALLPAPER, type Screenshot, SCREENSHOTS, storyUrl } from '../src/pages/screenshots'
 
 const repo = resolve(import.meta.dirname, '../..')
 const built = resolve(repo, 'packages/ui/dist/storybook')

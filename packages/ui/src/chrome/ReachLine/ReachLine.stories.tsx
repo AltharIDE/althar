@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
-import { OUTSIDE_REACH } from '../../fixtures/reviews'
+import { OUTSIDE_REACH } from '../../fixtures/thread/reviews'
 import { States } from '../../storybook/States'
 import { ReachLine } from './ReachLine'
 

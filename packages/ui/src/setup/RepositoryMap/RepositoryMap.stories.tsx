@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { MAP_HALYARD, MAP_HOSTS, MAP_MERIDIAN } from '../../fixtures/setup'
+import { MAP_HALYARD, MAP_HOSTS, MAP_KESTREL } from '../../fixtures/setup/setup'
 import { device } from '../../foundations/device'
 import { Brand } from '../../foundations/brands/brands'
 import { ChangeTarget, HostReach, RepositoryRole } from '../../foundations/vocabulary'
@@ -15,30 +15,30 @@ const meta = {
   parameters: { layout: 'padded' },
   decorators: [(Story) => <div style={{ maxWidth: 1044, background: 'var(--n-2)', padding: '8px 0' }}>{Story()}</div>],
   args: {
-    repositories: MAP_MERIDIAN,
+    repositories: MAP_KESTREL,
     hosts: MAP_HOSTS,
-    worktrees: '~/Althar/meridian',
+    worktrees: '~/Althar/kestrel',
     onTowardChange: fn(),
     onTowardCreate: fn(),
     onTargetChange: fn(),
     onLeaveOut: fn(),
     onOpen: fn(),
     onConnect: fn(),
-    text: { leaveOut: 'Leave out of Meridian' },
+    text: { leaveOut: 'Leave out of Kestrel' },
   },
 } satisfies Meta<typeof RepositoryMap>
 export default meta
 type Story = StoryObj<typeof meta>
 
 /** Three folders: two on GitHub, which Althar is connected to, and one on GitLab, which it isn't, so its wire is dashed. */
-export const Meridian: Story = {
+export const Kestrel: Story = {
   play: async ({ canvasElement }) => {
     const map = within(canvasElement)
     await expect(map.getByRole('list', { name: `On ${device.this}` }).querySelectorAll('li')).toHaveLength(3)
     await expect(map.getByRole('region', { name: 'GitHub' })).toHaveTextContent('Connected as balazs')
     await expect(map.getByRole('region', { name: 'GitLab' })).toHaveTextContent('Not connected')
     // Each card says where its work goes, as the wires draw it.
-    await expect(map.getByText('Its work goes to meridian-ops/infra on GitLab.')).toBeInTheDocument()
+    await expect(map.getByText('Its work goes to kestrel-ops/infra on GitLab.')).toBeInTheDocument()
     await expect(canvasElement.querySelectorAll('svg g')).toHaveLength(3)
   },
 }
@@ -165,7 +165,7 @@ export const ForkPushingUpstreamAccessGone: Story = {
 /** A long folder being read: whole leading folders give way, the last kept, as where it is read. */
 export const ReadingALongFolder: Story = {
   args: {
-    repositories: MAP_MERIDIAN.slice(0, 2),
+    repositories: MAP_KESTREL.slice(0, 2),
     reading: [{ id: 'reading', name: 'payments', where: '~/Projects/northwind/platform/services/payments-service' }],
   },
 }
@@ -173,8 +173,8 @@ export const ReadingALongFolder: Story = {
 /** A third folder being read, waiting under the others until its repositories are known. */
 export const Reading: Story = {
   args: {
-    repositories: MAP_MERIDIAN.slice(0, 2),
-    reading: [{ id: 'reading', name: 'meridian-infra', where: '~/code/meridian-infra' }],
+    repositories: MAP_KESTREL.slice(0, 2),
+    reading: [{ id: 'reading', name: 'kestrel-infra', where: '~/code/kestrel-infra' }],
   },
 }
 
@@ -203,11 +203,11 @@ export const Connecting: Story = {
 export const Elsewhere: Story = {
   args: {
     hosts: [
-      { id: 'forge', name: 'git.meridian.dev', reach: HostReach.Unknown },
+      { id: 'forge', name: 'git.kestrel.dev', reach: HostReach.Unknown },
       {
         id: 'gitlab-own',
         name: 'GitLab',
-        instance: 'gitlab.meridian.dev',
+        instance: 'gitlab.kestrel.dev',
         brand: Brand.GitLab,
         reach: HostReach.Connected,
         account: 'ops',
@@ -216,15 +216,15 @@ export const Elsewhere: Story = {
     repositories: [
       {
         id: 'tools',
-        name: 'meridian-tools',
-        where: '~/code/meridian-tools',
+        name: 'kestrel-tools',
+        where: '~/code/kestrel-tools',
         branch: 'main',
         role: RepositoryRole.Library,
         tasks: 0,
-        remote: { host: 'forge', path: 'platform/meridian-tools' },
+        remote: { host: 'forge', path: 'platform/kestrel-tools' },
       },
       { id: 'deploy', name: 'deploy', role: RepositoryRole.Infrastructure, tasks: 1, remote: { host: 'gitlab-own', path: 'ops/deploy' } },
-      { id: 'notes', name: 'meridian-notes', where: '~/code/meridian-notes', role: RepositoryRole.Docs, tasks: 0 },
+      { id: 'notes', name: 'kestrel-notes', where: '~/code/kestrel-notes', role: RepositoryRole.Docs, tasks: 0 },
     ],
   },
   play: async ({ canvasElement }) => {
@@ -232,7 +232,7 @@ export const Elsewhere: Story = {
     await expect(map.getByText(`Not on ${device.this}`)).toBeVisible()
     await expect(map.getByText(`Stays on ${device.this}`)).toBeVisible()
     await expect(map.getByText(`Its work stays on ${device.this}.`)).toBeInTheDocument()
-    await expect(map.getByRole('region', { name: 'git.meridian.dev' })).toHaveTextContent('Not a host Althar connects to')
+    await expect(map.getByRole('region', { name: 'git.kestrel.dev' })).toHaveTextContent('Not a host Althar connects to')
     // Althar can't connect a host it doesn't know.
     await expect(map.queryByRole('button', { name: /Connect/ })).toBeNull()
   },
@@ -243,16 +243,16 @@ export const LongNames: Story = {
   args: {
     repositories: [
       {
-        ...MAP_MERIDIAN[0],
+        ...MAP_KESTREL[0],
         id: 'long',
-        name: 'meridian-customer-facing-refund-and-chargeback-dashboard',
-        where: '~/code/clients/meridian/customer-facing/refund-and-chargeback-dashboard',
-        branch: 'feature/MER-1288-refund-banner-shows-pending-chargebacks-with-dates',
+        name: 'kestrel-customer-facing-refund-and-chargeback-dashboard',
+        where: '~/code/clients/kestrel/customer-facing/refund-and-chargeback-dashboard',
+        branch: 'feature/KES-1288-refund-banner-shows-pending-chargebacks-with-dates',
         role: RepositoryRole.Frontend,
         tasks: 0,
-        remote: { host: 'github', path: 'meridian-payments-platform/customer-facing-refund-and-chargeback-dashboard' },
+        remote: { host: 'github', path: 'kestrel-payments-platform/customer-facing-refund-and-chargeback-dashboard' },
       },
-      ...MAP_MERIDIAN.slice(1),
+      ...MAP_KESTREL.slice(1),
     ],
   },
 }
@@ -277,8 +277,8 @@ export const ReadOnly: Story = {
 
 export const LeavingOut: Story = {
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'More for meridian-app' }))
-    const item = await within(document.body).findByRole('menuitem', { name: /Leave out of Meridian/ })
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'More for kestrel-app' }))
+    const item = await within(document.body).findByRole('menuitem', { name: /Leave out of Kestrel/ })
     await expect(item).toHaveTextContent('The 2 tasks using it keep it')
     await userEvent.click(item)
     await expect(args.onLeaveOut).toHaveBeenCalledWith('app')
@@ -290,10 +290,10 @@ export const LeavingOutQuietly: Story = {
   play: async ({ canvasElement }) => {
     const map = within(canvasElement)
     const page = within(document.body)
-    await userEvent.click(map.getByRole('button', { name: 'More for meridian-infra' }))
+    await userEvent.click(map.getByRole('button', { name: 'More for kestrel-infra' }))
     await expect(await page.findByRole('menuitem', { name: /Leave out/ })).not.toHaveTextContent(/keep/)
     await userEvent.keyboard('{Escape}')
-    await userEvent.click(map.getByRole('button', { name: 'More for meridian-api' }))
+    await userEvent.click(map.getByRole('button', { name: 'More for kestrel-api' }))
     await expect(await page.findByRole('menuitem', { name: /Leave out/ })).toHaveTextContent('The task using it keeps it')
   },
 }
@@ -302,7 +302,7 @@ export const LeavingOutQuietly: Story = {
 export const ChangingTheBranch: Story = {
   play: async ({ args, canvasElement }) => {
     const page = within(document.body)
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Branch new tasks in meridian-api work toward: main' }))
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Branch new tasks in kestrel-api work toward: main' }))
     await expect(await page.findByText(/New tasks start from this branch and open their pull requests into it/)).toBeVisible()
     await userEvent.click(page.getByRole('option', { name: /release\/2\.4/ }))
     await expect(args.onTowardChange).toHaveBeenCalledWith('api', 'release/2.4')

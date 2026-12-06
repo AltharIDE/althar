@@ -1,13 +1,13 @@
 import { type Dispatch, type SetStateAction, useCallback, useMemo, useState } from 'react'
 
-import { ApiError, type AlwaysScope, type BoardTask } from '@althar/contracts'
+import { ApiError, type AlwaysScope, type BoardTask, refusedAs } from '@althar/contracts'
 
 import { messageOf, type OnePress, type StuckAnswer } from '../../data/client'
 import { useMerge, useMerging } from '../../data/merges'
-import { useServices } from '../../data/services'
-import { unmovedWhy } from '../../shared/calls'
-import { headsOf } from '../../shared/mergeHere'
-import { planIt } from '../../shared/planIt'
+import { useServices } from '../../data/Services'
+import { unmovedWhy } from '../../shared/calls/calls'
+import { headsOf } from '../../shared/merges/mergeHere'
+import { planIt } from '../../shared/composer/planIt'
 
 /*
  * What the person does from a dock, on the board or the home: answer a call,
@@ -352,7 +352,7 @@ export const useWorkActions = (
           else if (restarting && lead !== null)
             await client.startSession({ threadId: task.threadId, agentId: lead }).catch((failure: unknown) => {
               // Another start took over after the read: the queued note will go to that session.
-              if (failure instanceof ApiError && failure.reason === 'SessionRunning') return
+              if (refusedAs(failure, 'SessionRunning')) return
               // The note stays queued: say so, and why the lead didn't start.
               setError(`Queued, but the lead didn't start. ${messageOf(failure)}`)
             })

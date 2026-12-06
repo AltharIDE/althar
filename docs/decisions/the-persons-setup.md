@@ -168,7 +168,7 @@ project out. A store skill is on while any role gets it: turning its last
 role off turns it off in the store. A session holds back each one its role or
 project doesn't get (`heldSkillsFor`). A store skill is left out of the run's
 copies and its brief. One the agent loads itself is held back in the agent,
-the way each documents (`provider-adapters/src/heldSkills.ts`, read against
+the way each documents (`provider-adapters/src/servers/heldSkills.ts`, read against
 Claude Code 2.1.318, codex-acp 2.5.0 with Codex 0.165.0, and OpenCode 2.2.6):
 
 - Claude Code: a `Skill(<name>)` deny rule, a plugin's skill as
@@ -196,7 +196,7 @@ push or merge. The irreversible list and git's guard are what hold.
 - The skills the person turns on already load in every ordinary role, the
   coordinator included; an outside author's review loads no skill plugin that
   runs code.
-- `allowed-tools` frontmatter is refused at install (`skills/src/validate.ts`).
+- `allowed-tools` frontmatter is refused at install (`skills/src/skill/validate.ts`).
   It should be accepted, since nothing it would allow asks now.
 - Too many skills on is more than Codex may list in its fallback budget, and
   nothing checks or reports that.
@@ -217,7 +217,7 @@ its settings but hold nothing back (`repositoryGuard.ts`).
 
 Agents use the person's own `gh`, `glab` and git sign-in where it is set
 up: their `gh` and `glab` config and tokens, git's credential helpers and
-their SSH agent are left in the agent's environment (`Config.ts`,
+their SSH agent are left in the agent's environment (`config.ts`,
 `process.ts`). The sandboxes of Claude Code sessions and the coordinator let
 commands read gh's, glab's and hub's own settings folders (`CLI_SIGN_INS`),
 so `gh` and `glab` start with the person's sign-in there; an agent's own

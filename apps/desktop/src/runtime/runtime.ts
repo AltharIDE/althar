@@ -11,7 +11,7 @@ import { backupsIn, databaseIn, taskRoot } from '@althar/runtime/locations'
 import { type Host, startHost } from '@althar/runtime/host'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Logger, Queue, Stream } from 'effect'
 import { net } from 'electron'
-import { keepCompiledNow } from '../compileCache'
+import { keepCompiledNow } from '../startup/compileCache'
 import { appFetchOf } from './appFetch'
 import { handledOf, watchCrashes } from './crashes'
 import { editorsHere, openInEditor } from './editors'
@@ -23,7 +23,7 @@ import { profileInUse } from './profileInUse'
 import { pagesWith } from './pages'
 import { computerWith } from './computer'
 import type { ComputerDone, ComputerOwner } from '@althar/runtime/computerBridge'
-import type { Work } from '../main/quitWork'
+import type { Work } from '../main/quit/quitWork'
 import { canvasTokens } from '../main/canvases/tokens'
 import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
@@ -121,7 +121,7 @@ const opened = Effect.runPromise(Deferred.await(firstScreen))
  */
 void opened.then(() => probeClaudeSandbox())
 
-/* What this launch compiled is kept for the next (compileCache.ts), a while after the first screen, so it doesn't compete with its reads. */
+/* What this launch compiled is kept for the next (startup/compileCache.ts), a while after the first screen, so it doesn't compete with its reads. */
 void opened.then(() => void setTimeout(keepCompiledNow, 5_000).unref())
 const fetchNow = appFetchOf(net)
 const appFetch: Fetch = async (input, init) => {
@@ -274,7 +274,7 @@ const program = Effect.gen(function* () {
   // The Codex its adapter drives, out on the device, where Codex's own sandbox works (flatpak/codex-host.sh says why, and what to do without one).
   if (process.env.FLATPAK_ID !== undefined) process.env.CODEX_PATH = '/app/bin/althar-host-codex'
   // The end-to-end tests drive the app against a scripted agent and a fake code host, keeping tokens in memory. Packaged builds leave this out.
-  // A real agent against the fake GitHub, for a test of what a real lead does on a pull request (e2e/real-tools.spec.ts).
+  // A real agent against the fake GitHub, for a test of what a real lead does on a pull request (e2e/realTools.spec.ts).
   const fakeHost =
     __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_FAKE_AGENTS !== '1' && process.env.ALTHAR_FAKE_CONNECTORS === 'github'
       ? {
@@ -338,6 +338,8 @@ const program = Effect.gen(function* () {
               fetch: appFetch,
               // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
               modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
+              // Althar Cloud, where this computer signs in to the person's account: althar.ai, or another a developer names.
+              ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
               ...fakeHost,
             }
           : { ...options, ...fake, ...workerOptions },

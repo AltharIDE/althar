@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
-import { Dash } from '../../fixtures/meridian'
-import { SHOT_AFTER, SHOT_BEFORE, SHOT_BROKEN, SHOT_LOADING, SHOT_NOT_KEPT, SHOT_RUN } from '../../fixtures/shots'
+import { Dash } from '../../fixtures/world/Dash'
+import { SHOT_AFTER, SHOT_BEFORE, SHOT_BROKEN, SHOT_LOADING, SHOT_NOT_KEPT, SHOT_RUN } from '../../fixtures/thread/shots'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { ThreadShellProvider } from '../Shell/Shell'
 import { Shots } from './Shots'

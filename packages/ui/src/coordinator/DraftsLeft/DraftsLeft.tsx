@@ -1,6 +1,6 @@
 import { type ReactNode, useId } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import s from './DraftsLeft.module.css'

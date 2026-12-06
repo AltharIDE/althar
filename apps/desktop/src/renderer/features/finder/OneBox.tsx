@@ -23,7 +23,7 @@ import {
 import { fold, wordsOf } from './match'
 import { arrive, chipOf, drop, into, intoField, leave, lift, measure, MOTION, slideFrom } from './morph'
 import o from './one.module.css'
-import { Box, cx, EntryRow, ENTER, Field, type Item, Label, type List, Row, useList } from './parts'
+import { Box, cx, EntryRow, ENTER, Field, type Item, Label, type List, Row, useList } from './Parts'
 import { useRanked } from './useRanked'
 
 /*

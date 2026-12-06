@@ -68,7 +68,7 @@ const island = (
       <span>2 need you</span>
     </div>
     <div style={{ display: 'grid', gap: 8, marginTop: 12, opacity: 0.85 }}>
-      <span>Meridian · Publish to npm asks to run npm publish</span>
+      <span>Kestrel · Publish to npm asks to run npm publish</span>
       <span>Halyard · Retry the checkout call is ready</span>
       <span>Tessera · Name the limits better, running 4 min</span>
     </div>
@@ -87,7 +87,7 @@ const sheet = (
     }}
   >
     <b>Needs you · 2</b>
-    <span>Meridian · Publish to npm asks to run npm publish</span>
+    <span>Kestrel · Publish to npm asks to run npm publish</span>
     <span>Halyard · Retry the checkout call is ready</span>
     <b style={{ marginTop: 6 }}>In progress · 1</b>
     <span>Tessera · Name the limits better</span>
@@ -590,7 +590,7 @@ export const Groups: Story = {
         }
       >
         <SettingList>
-          <SettingRow title="Linear · MER issues" note="Connected as balazs" mark={<BrandMark brand={Brand.Linear} size={18} />}>
+          <SettingRow title="Linear · KES issues" note="Connected as balazs" mark={<BrandMark brand={Brand.Linear} size={18} />}>
             {() => null}
           </SettingRow>
           <SettingRow title="Jira · OPS issues" note="Not connected" mark={<BrandMark brand={Brand.Jira} size={18} />}>

@@ -1,23 +1,23 @@
-import { API_VERSION, type ApiHandlers, ApiError, type AgentStatus, type WatchEvent } from '@althar/contracts'
+import { API_VERSION, type ApiHandlers, type ApiError, type AgentStatus, type WatchEvent, codedError } from '@althar/contracts'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Effect, Option, Stream } from 'effect'
+import { Effect, Option, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { Accounts } from '../Accounts'
-import { contained } from '../Failures'
-import { type AgentEntry, Agents, RuntimeConfig } from '../Config'
-import { machineFacts } from '../homeFolders'
-import { Instance } from '../Instance'
-import { MachineLoad } from '../MachineLoad'
-import { deltasFor, Live, newestOf, watchedKey, watchedOf } from '../Live'
-import { missedReports } from '../missedReports'
-import { Models } from '../Models'
-import { Installs } from '../Installs'
-import { Queries } from '../Queries'
-import { Busy } from '../Busy'
-import { timestamp } from '../records'
-import { afterOpen, startup } from '../startup'
-import { anyOf } from '../SignIns'
+import { Accounts } from '../agents/accounts/accounts'
+import { contained } from '../store/instance/failures'
+import { type AgentEntry, Agents, RuntimeConfig } from '../store/instance/config'
+import { machineFacts } from './clients/homeFolders'
+import { Instance } from '../store/instance/instance'
+import { MachineLoad } from '../read/usage/machineLoad'
+import { deltasFor, Live, newestOf, watchedKey, watchedOf } from '../store/instance/live'
+import { missedReports } from '../agents/models/missedReports'
+import { Models } from '../agents/models/models'
+import { Installs } from '../agents/installs/installs'
+import { Queries } from '../read/queries/queries'
+import { Busy } from '../workflow/busy/busy'
+import { timestamp } from '../store/records/records'
+import { afterOpen, startup } from '../kit/background/startup'
+import { anyOf } from '../agents/accounts/signIns'
 import type { ApiKit } from './kit'
 
 /** How often the change feed is read when nothing says it grew: a fallback, not the way changes arrive. */
@@ -65,7 +65,8 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
             install.downloadable && install.size !== null
               ? { size: install.size, installing: install.installing, pinned: install.pinned }
               : null,
-          signIn: anyOf(statuses.map((account) => account.signIn)),
+          // Left with no account, as when the person removed its last, it is signed out, as Limits and the pickers read it.
+          signIn: statuses.length === 0 ? 'signed_out' : anyOf(statuses.map((account) => account.signIn)),
           login: entry.definition.signIn.login,
           version: yield* installs.version(entry.definition).pipe(contained('Status.version', () => null, entry.definition.id)),
           ways: entry.definition.signIn.inApp?.ways ?? [],
@@ -109,7 +110,7 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
         api(
           Effect.gen(function* () {
             // Listening starts before the first read, so nothing added in between is missed.
-            const grown = yield* ledger.listen
+            const grown = Queue.take(yield* ledger.listen)
             const start = since ?? (yield* queries.cursor)
             return Stream.paginate(start, (cursor) =>
               api(
@@ -163,25 +164,16 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
           Effect.gen(function* () {
             const latest = yield* api(cursorNow)
             if (position.homeId !== instance.homeId || position.cursor > latest)
-              return yield* new ApiError({
-                reason: 'SnapshotRequired',
-                message: 'This saved position belongs to another home or a newer database. Read a fresh snapshot before watching again.',
-              })
+              return yield* codedError({ _tag: 'SnapshotRequired', why: 'elsewhere' })
             const [entry] = yield* api(sql<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${position.cursor}`)
             if (
               (position.cursor === 0 && position.checkpoint !== null) ||
               (position.cursor > 0 && (position.checkpoint === null || entry === undefined || entry.checkpoint !== position.checkpoint))
             )
-              return yield* new ApiError({
-                reason: 'SnapshotRequired',
-                message: 'The saved position does not match this home’s current history. Read a fresh snapshot before watching again.',
-              })
+              return yield* codedError({ _tag: 'SnapshotRequired', why: 'mismatch' })
             const [oldest] = yield* api(sql<{ cursor: number }>`SELECT min(cursor) AS cursor FROM change_log`)
             if (oldest?.cursor != null && position.cursor < oldest.cursor - 1)
-              return yield* new ApiError({
-                reason: 'SnapshotRequired',
-                message: 'This saved position is older than the available change history. Read a fresh snapshot before watching again.',
-              })
+              return yield* codedError({ _tag: 'SnapshotRequired', why: 'too_old' })
             return Stream.merge(changes(position.cursor, true), streaming(false))
           }),
         ),

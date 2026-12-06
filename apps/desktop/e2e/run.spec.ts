@@ -36,7 +36,7 @@ const shoot = async (page: Page, name: string) => {
 }
 
 /** A dev server on a free port that says where it answers, as Vite does. */
-const SERVER = `require('node:http').createServer((_, res) => res.end('meridian')).listen(0, function () {
+const SERVER = `require('node:http').createServer((_, res) => res.end('kestrel')).listen(0, function () {
   console.log('  Local:   http://localhost:' + this.address().port + '/')
 })
 `
@@ -46,7 +46,7 @@ test('runs the default branch from the project’s front, leaves its card in the
   const repo = repository(home)
   writeFileSync(
     join(repo, 'package.json'),
-    JSON.stringify({ name: 'meridian', private: true, scripts: { dev: 'node serve.js', storybook: 'node serve.js' } }, null, 2),
+    JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.js', storybook: 'node serve.js' } }, null, 2),
   )
   writeFileSync(join(repo, 'serve.js'), SERVER)
   const env = {
@@ -62,7 +62,7 @@ test('runs the default branch from the project’s front, leaves its card in the
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // What it runs, in the list Run opens, on the default branch picked beside it: nothing runs at the press.
     await expect(page.getByRole('button', { name: 'main' })).toBeVisible()
     await page.getByRole('button', { name: 'Run', exact: true }).click()
@@ -77,7 +77,7 @@ test('runs the default branch from the project’s front, leaves its card in the
     const open = card.getByRole('button', { name: /^Open localhost:\d+$/ })
     await expect(open).toBeVisible()
     const address = (await open.getAttribute('aria-label'))?.replace('Open ', '') ?? ''
-    expect(await (await fetch(`http://${address}`)).text()).toBe('meridian')
+    expect(await (await fetch(`http://${address}`)).text()).toBe('kestrel')
     // Run says it runs, and its list where it answers; nothing over the composer.
     await expect(page.getByRole('button', { name: /^Run\s*1 running$/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /^Running/ })).toHaveCount(0)
@@ -144,7 +144,7 @@ test('runs the default branch from the project’s front, leaves its card in the
     // The whole list: Storybook dragged by its grip to the top, first in Run's list now.
     await page.getByRole('button', { name: RUN }).click()
     await list.getByRole('button', { name: 'Edit the list' }).click()
-    const whole = page.getByRole('dialog', { name: 'What meridian runs' })
+    const whole = page.getByRole('dialog', { name: 'What kestrel runs' })
     const grip = await whole.getByRole('button', { name: 'Drag to move Storybook' }).boundingBox()
     const top = await whole.getByRole('listitem').first().boundingBox()
     if (grip === null || top === null) throw new Error('The list is not laid out.')

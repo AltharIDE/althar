@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-import { MERIDIAN, PROJECTS } from '../fixtures/chrome'
-import { OPUS } from '../fixtures/models'
+import { KESTREL, PROJECTS } from '../fixtures/home/chrome'
+import { OPUS } from '../fixtures/world/models'
 import { ProjectSwitcher } from '../chrome/ProjectSwitcher/ProjectSwitcher'
 import { RoomSwitch } from '../chrome/RoomSwitch/RoomSwitch'
 import { TitleBar } from '../chrome/TitleBar/TitleBar'
@@ -153,7 +153,7 @@ export function Specimen() {
   return (
     <figure className={s.specimen}>
       <TitleBar lights="drawn" className={s.bar} end={<WorkStatus running={3} yours={1} onYours={() => setRoom(Room.Board)} />}>
-        <ProjectSwitcher current={MERIDIAN} projects={PROJECTS} onPick={() => {}} />
+        <ProjectSwitcher current={KESTREL} projects={PROJECTS} onPick={() => {}} />
         <span className={s.rooms}>
           <RoomSwitch value={room} onChange={setRoom} />
         </span>

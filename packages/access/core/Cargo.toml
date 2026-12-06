@@ -1,0 +1,19 @@
+[package]
+name = "althar-access"
+version = "0.0.0"
+publish = false
+description = "Who may do what in a shared project: the rules Althar Cloud and every home run, compiled once for both"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+# A library for Althar Cloud, and WebAssembly for the homes' TypeScript (`../src`).
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "=0.22.1"
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
+ryu-js = { version = "=1.0.4", default-features = false }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }

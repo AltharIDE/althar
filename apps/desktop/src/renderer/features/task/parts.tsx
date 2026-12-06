@@ -4,7 +4,6 @@ import {
   type CheckFailures,
   type ChangeSummary,
   checkFailuresOf,
-  mergesWhenGreen,
   type ThreadItem,
   type ThreadSnapshot,
   workerNameOf,
@@ -14,11 +13,12 @@ import { device } from '@althar/ui/device'
 import { Button, Field, mergeButtonText, Segmented } from '@althar/ui/primitives'
 
 import type { MergeStanding } from '../../data/merges'
-import { outcomeOf } from '../../shared/outcome'
-import { productBrand } from '../../shared/products'
-import { addressOf } from '../../shared/running'
+import { outcomeOf } from '../../shared/tasks/outcome'
+import { offersMergeWhenGreen } from '../../shared/tasks/standing'
+import { productBrand } from '../../shared/words/products'
+import { addressOf } from '../../shared/tasks/running'
 import s from './parts.module.css'
-import { startedPart, type StartedEntry, type StartedReading } from './Started'
+import { startedPart, type StartedEntry, type StartedReading } from './thread/Started'
 
 /*
  * A task's parts, as its bar shows them (ADR-097, the 6 November direction
@@ -174,9 +174,12 @@ export interface PartsActions {
     readonly onPress: (url: string, head: string) => void
     readonly onLeave: (url: string) => void
   }
-  readonly postReview: (draftId: string) => void
+  /** Posts a review as its card shows it: the draft's revision, which the runtime refuses where it changed since. */
+  readonly postReview: (draftId: string, revision?: number) => void
   readonly stopLaunch: (id: string) => void
   readonly openUrl: (url: string) => void
+  /** Opens where a run answers: beside the conversation. */
+  readonly openRun: (url: string) => void
   readonly toOutputs: () => void
   readonly askLead: (words: string) => void
   readonly openChange?: () => void
@@ -380,12 +383,12 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
     const offersGreen =
       green !== undefined &&
       !waitsGreen &&
-      merge === null &&
-      act.mergeAwaits?.(change.url) !== true &&
-      change.unpushed === 0 &&
-      task.held === undefined &&
-      line?.waiting !== true &&
-      mergesWhenGreen(change)
+      offersMergeWhenGreen(change, {
+        merging: merge,
+        awaits: act.mergeAwaits?.(change.url) === true,
+        held: task.held !== undefined,
+        waitsOnShip: line?.waiting === true,
+      })
     const back = change.state === 'open' ? (green?.back(change) ?? null) : null
     const greenAct =
       green === undefined
@@ -487,14 +490,14 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
       name: t.draft,
       detail: t.findings(draft.comments.length),
       tone: 'you',
-      act: { label: t.postIt, onClick: () => act.postReview(draft.draftId) },
+      act: { label: t.postIt, onClick: () => act.postReview(draft.draftId, draft.revision) },
       body: (
         <PartLines
           lines={draft.comments.slice(0, SHOWN).map((comment, at) => [`${at + 1}. ${comment.body.split('\n')[0] ?? ''}`, ''] as const)}
         />
       ),
       actions: [
-        { label: t.postOn(short), onClick: () => act.postReview(draft.draftId), variant: 'signal' },
+        { label: t.postOn(short), onClick: () => act.postReview(draft.draftId, draft.revision), variant: 'signal' },
         { label: t.onHost(host), onClick: () => act.openUrl(draft.url), variant: 'quiet', icon: 'external' },
       ],
     })
@@ -523,17 +526,18 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
   }
   for (const launch of task.launches.filter((one) => one.ended === null)) {
     const address = launch.url
-    // One on a worker answers through the home, at an address of Althar's own: it goes by what it runs, and where.
+    // One on a worker answers through the home, at an address of Althar's own: it says its port by the worker's name, where its home does.
     const on = launch.workerId === undefined ? null : workerNameOf(launch.workerId)
+    const shown = address === null || (on !== null && launch.shown === undefined) ? null : addressOf(address, launch.shown)
     parts.push({
       id: `run:${launch.id}`,
       icon: address === null ? 'play' : 'globe',
-      name: launch.name ?? (address === null || on !== null ? (launch.label ?? launch.command) : addressOf(address)),
+      name: launch.name ?? (shown === null ? (launch.label ?? launch.command) : shown),
       detail: on === null ? t.running : t.runningOn(on),
       tone: 'live',
-      facts: address === null || on !== null ? [] : [[t.answersAt, <code key="a">{address}</code>]],
+      facts: shown === null ? [] : [[t.answersAt, <code key="a">{on === null ? address : shown}</code>]],
       actions: [
-        ...(address === null ? [] : [{ label: t.open, onClick: () => act.openUrl(address), icon: 'external' as const }]),
+        ...(address === null ? [] : [{ label: t.open, onClick: () => act.openRun(address), icon: 'external' as const }]),
         { label: t.stop, onClick: () => act.stopLaunch(launch.id), variant: 'quiet' as const, end: true },
       ],
     })

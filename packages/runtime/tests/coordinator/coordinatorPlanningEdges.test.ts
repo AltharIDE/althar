@@ -1,0 +1,308 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { makeFakeService } from '@althar/connectors/testing'
+import type { ProjectId } from '@althar/domain'
+import { assert, describe, it } from '@effect/vitest'
+import { Duration, Effect, Layer, Schema } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { Connections } from '../../src/connections/connections'
+import { Coordinator } from '../../src/coordinator/coordinator'
+import { Instance } from '../../src/store/instance/instance'
+import { Plans } from '../../src/workflow/plans/plans'
+import { place } from '../../src/workspace/worktrees/local'
+import { Projects } from '../../src/workspace/projects/projects'
+import { Queries } from '../../src/read/queries/queries'
+import { Sessions } from '../../src/sessions/sessions'
+import { PlanParameters } from '../../src/store/plans/parameters'
+import * as Runtime from '../../src/runtime'
+import type { ToolAccess } from '../../src/agents/tools/toolServer'
+import { callTool, fakeConnectors, HOST, hosted, items, repository, runtime, turns, turnsFor, until } from '../support/support'
+
+const opened = (path: string) =>
+  Effect.gen(function* () {
+    const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path })
+    const coordinator: ToolAccess = {
+      role: 'coordinator',
+      projectId: project.projectId,
+      threadId: yield* (yield* Coordinator).thread(project.projectId),
+      sessionId: 'coordinator-session',
+      taskId: null,
+    }
+    return { projectId: project.projectId as ProjectId, coordinator }
+  })
+
+const create = (projectId: ProjectId, title: string) =>
+  Effect.gen(function* () {
+    const created = yield* (yield* Projects).createTask({
+      envelope: yield* Runtime.envelope('task.create', { title }),
+      projectId,
+      title,
+      draft: true,
+    })
+    const lead: ToolAccess = {
+      role: 'lead',
+      projectId,
+      threadId: created.threadId,
+      sessionId: 'lead-session',
+      taskId: created.taskId,
+    }
+    return { ...created, lead }
+  })
+
+const withQueries = (...args: Parameters<typeof runtime>) => Queries.layer.pipe(Layer.provideMerge(runtime(...args)))
+
+describe('coordinator planning at the task boundary', () => {
+  it.live('changes the team and ending of a named prototype while preserving its existing plan', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
+      const { projectId } = yield* opened(working)
+      const { lead, taskId } = yield* create(projectId, 'Retry checkout')
+      const change = (title: string, review: { agent: string } | null, output: 'draft' | 'ready') =>
+        callTool(lead, 'make_it_a_change', { title, output, review })
+
+      assert.include(yield* change('', null, 'draft'), 'Give it a title')
+      assert.include(yield* change('x'.repeat(61), null, 'draft'), 'That title is 61 characters')
+      assert.include(yield* change('Retry checkout', null, 'draft'), 'no lead in its plan')
+      const planId = yield* (yield* Plans).propose({
+        projectId,
+        taskId,
+        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        reason: null,
+        actorId: instance.personId,
+        end: null,
+        held: true,
+      })
+      const plan = Effect.gen(function* () {
+        const [row] = yield* sql<{ parameters: string; startsAt: string | null }>`
+          SELECT parameters, starts_at FROM task_plans WHERE id = ${planId}`
+        return {
+          startsAt: row?.startsAt,
+          parameters: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(row?.parameters ?? ''),
+        }
+      })
+
+      assert.include(yield* change('Retry checkout', null, 'ready'), 'Ship opens its pull request')
+      const ready = yield* plan
+      assert.strictEqual(ready.parameters.end, 'ready')
+      assert.deepEqual(
+        ready.parameters.steps.map(({ key, agentId }) => [key, agentId]),
+        [['implement', 'codex']],
+      )
+      assert.isNull(ready.startsAt)
+
+      assert.include(
+        yield* change('Retry failed checkouts', { agent: 'claude-code' }, 'draft'),
+        'Ship runs its review, then opens its pull request',
+      )
+      const draft = yield* plan
+      assert.strictEqual(draft.parameters.end, 'draft')
+      assert.deepEqual(
+        draft.parameters.steps.map(({ key, agentId }) => [key, agentId]),
+        [
+          ['implement', 'codex'],
+          ['review', 'claude-code'],
+        ],
+      )
+      assert.isNull(draft.startsAt)
+      const [record] = yield* sql<{ slug: string; title: string }>`SELECT slug, title FROM tasks WHERE id = ${taskId}`
+      assert.deepEqual(record, { slug: 'retry-checkout', title: 'Retry failed checkouts' })
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { connectors: fakeConnectors({ github }) })))
+  })
+
+  it.live('allows a lead to plan only its own drafts and keeps a proposed plan when a preset was misspelled', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, coordinator } = yield* opened(repository())
+      const parent = yield* create(projectId, 'Parent task')
+      const other = yield* create(projectId, 'Other task')
+      const args = { task: 'other-task', lead: { agent: 'codex' } }
+      assert.include(yield* callTool(parent.lead, 'propose_plan', args), "isn't a task you drafted")
+      assert.deepEqual(yield* sql`SELECT id FROM task_plans WHERE task_id = ${other.taskId}`, [])
+      assert.include(
+        yield* callTool(coordinator, 'propose_plan', { ...args, preset: 'This does not exist' }),
+        'The plan is proposed as you gave it',
+      )
+      const [plan] = yield* sql<{ state: string }>`SELECT state FROM task_plans WHERE task_id = ${other.taskId}`
+      assert.strictEqual(plan?.state, 'proposed')
+      assert.include(yield* callTool(coordinator, 'list_tasks'), 'Other task (planned)')
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { countdown: Duration.minutes(10) }))),
+  )
+
+  it.live('keeps a multi-blocker plan waiting and tells the coordinator which requested dependency was refused', () =>
+    Effect.gen(function* () {
+      const { projectId, coordinator } = yield* opened(repository())
+      yield* create(projectId, 'First blocker')
+      yield* create(projectId, 'Second blocker')
+      const planned = yield* create(projectId, 'Wait for both')
+      const said = yield* callTool(coordinator, 'propose_plan', {
+        task: 'wait-for-both',
+        lead: { agent: 'codex' },
+        waits_for: ['first-blocker', 'wait-for-both', 'second-blocker'],
+      })
+      assert.include(said, "It doesn't wait for wait-for-both")
+      assert.include(said, 'and starts once they have merged')
+      const sql = yield* SqlClient.SqlClient
+      const [plan] = yield* sql<{ state: string }>`SELECT state FROM task_plans WHERE task_id = ${planned.taskId}`
+      assert.strictEqual(plan?.state, 'proposed')
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { countdown: Duration.minutes(10) }))),
+  )
+
+  it.live('refuses an empty artifact title and records a retried artifact start only once', () =>
+    Effect.gen(function* () {
+      const { coordinator } = yield* opened(repository())
+      const sql = yield* SqlClient.SqlClient
+      const { access, turn } = yield* turnsFor(coordinator)
+      yield* turn('Make a checkout status drawing.')
+      const [origin] = yield* turns(coordinator.threadId)
+      const asked = {
+        title: '   ',
+        request: 'Draw a table of checkout statuses. [lead:finish]',
+        lead: { agent: 'codex', reason: 'A quick sketch' },
+      }
+      assert.include(yield* callTool(access, 'start_artifact', asked), 'Give the artifact a title')
+      assert.isEmpty(yield* sql`SELECT id FROM tasks`)
+      assert.include(
+        yield* callTool(access, 'start_artifact', { ...asked, title: 'Checkout statuses' }),
+        'Started the artifact Checkout statuses',
+      )
+      assert.include(yield* callTool(access, 'start_artifact', { ...asked, title: '  Checkout statuses  ' }), 'is being drawn already')
+      const [artifact, ...other] = (yield* items(coordinator.threadId)).filter((item) => item.kind === 'artifact')
+      assert.isEmpty(other)
+      assert.isDefined(artifact)
+      assert.strictEqual(artifact?.content.title, 'Checkout statuses')
+      const chatThread = artifact?.content.threadId
+      if (typeof chatThread !== 'string') return assert.fail('The artifact item has no chat.')
+      const [originOfArtifact] = yield* sql<{ deliveryId: string | null }>`SELECT delivery_id FROM thread_items WHERE kind = 'artifact'`
+      assert.strictEqual(originOfArtifact?.deliveryId, origin?.id)
+      yield* until(turns(chatThread), (all) => all[0]?.state === 'completed')
+    }).pipe(Effect.provide(withQueries())),
+  )
+})
+
+describe('coordinator tools that route a task or tracker request', () => {
+  it.live('names what blocks a quick task asking for the person’s checkout and records only one task on retry', () => {
+    const path = repository()
+    return Effect.gen(function* () {
+      const { projectId, coordinator } = yield* opened(path)
+      const sql = yield* SqlClient.SqlClient
+      const lead = { agent: 'codex' }
+      const createLocal = (title: string) => callTool(coordinator, 'start_task', { title, works_in: 'local', lead })
+      const owner = yield* create(projectId, 'Own the checkout')
+      assert.deepEqual(yield* place(owner.taskId, 'checkout'), { kind: 'ready' })
+      const occupied = yield* createLocal('Use that checkout')
+      assert.include(occupied, 'waits for Own the checkout')
+      assert.include(occupied, 'Its lead starts by itself once that is settled')
+      assert.include(yield* createLocal('Use that checkout'), 'has started already')
+      assert.deepEqual(yield* sql<{ n: number }>`SELECT count(*) AS n FROM tasks WHERE title = 'Use that checkout'`, [{ n: 1 }])
+    }).pipe(Effect.provide(withQueries()))
+  })
+
+  it.live('leaves the person’s edits intact when a quick Local task is waiting for checkout permission', () => {
+    const path = repository()
+    const readme = join(path, 'README.md')
+    writeFileSync(readme, '# The person’s unsaved checkout\n')
+    return Effect.gen(function* () {
+      const { coordinator } = yield* opened(path)
+      const asked = { title: 'Try Local', works_in: 'local', lead: { agent: 'codex' } }
+      const said = yield* callTool(coordinator, 'start_task', asked)
+      assert.include(said, 'Althar asks the person about their checkout first')
+      const sql = yield* SqlClient.SqlClient
+      const [attention] = yield* sql<{ n: number }>`
+        SELECT count(*) AS n FROM attention_requests WHERE kind = 'checkout' AND state = 'open'`
+      assert.strictEqual(attention?.n, 1)
+      const [taskRow] = yield* sql<{ threadId: string }>`
+        SELECT t.id AS thread_id FROM threads t JOIN tasks k ON k.id = t.task_id WHERE k.title = ${asked.title}`
+      assert.isEmpty(yield* turns(taskRow?.threadId ?? ''))
+    }).pipe(Effect.provide(withQueries()))
+  })
+
+  it.live('keeps each tracker page and its filters when asking to continue a limited issue search', () => {
+    const linear = makeFakeService({ product: 'linear' })
+    linear.addContainer({ id: 'team-1', key: 'MER', name: 'Meridian' })
+    linear.addIssue({ ref: 'MER-3', title: 'Checkout recovery', assigned: false })
+    linear.addIssue({ ref: 'MER-4', title: 'Checkout review', assigned: false })
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      yield* (yield* Connections).connectToken({ product: 'linear', token: 't', actorId: instance.personId })
+      const { coordinator } = yield* opened(repository())
+      const find = (args: Record<string, unknown>) => callTool(coordinator, 'find_issues', args)
+      assert.include(yield* find({ cursor: 'page-2' }), 'isn’t one find_issues gave')
+      assert.include(yield* find({ updated_since: 'tomorrow-ish' }), 'isn’t a day or a moment')
+      assert.include(yield* find({ unassigned: true, assignee: 'dana' }), 'not both')
+      const query = { text: 'Checkout', unassigned: true, limit: 1 }
+      const first = yield* find(query)
+      assert.include(first, 'MER-4')
+      assert.notInclude(first, 'MER-3')
+      const cursor = first.match(/cursor "([^"]+)"/)?.[1] ?? assert.fail('Expected a continuation cursor.')
+      const second = yield* find({ ...query, cursor })
+      assert.include(second, 'MER-3')
+      assert.notInclude(second, 'MER-4')
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { connectors: fakeConnectors({ linear }) })))
+  })
+
+  it.live('keeps named issue parts together while rejecting a task draft that names a missing issue', () => {
+    const linear = makeFakeService({ product: 'linear' })
+    linear.addContainer({ id: 'team-1', key: 'MER', name: 'Meridian' })
+    for (const i of [3, 4, 5]) linear.addIssue({ ref: `MER-${i}`, title: `Checkout concern ${i}` })
+    return Effect.gen(function* () {
+      const instance = yield* Instance
+      yield* (yield* Connections).connectToken({ product: 'linear', token: 't', actorId: instance.personId })
+      const { coordinator } = yield* opened(repository())
+      const sql = yield* SqlClient.SqlClient
+      assert.include(yield* callTool(coordinator, 'draft_task', { title: 'Unknown issue', issue: 'MER-99' }), "Althar can't read MER-99")
+      assert.isEmpty(yield* sql`SELECT id FROM tasks`)
+      const said = yield* callTool(coordinator, 'draft_task', {
+        title: 'Review checkout recovery',
+        issues: [
+          { issue: 'MER-3', part_of: true },
+          { issue: 'MER-4', part_of: true },
+          { issue: 'MER-5', part_of: true },
+          { issue: 'MER-3', part_of: true },
+        ],
+      })
+      assert.include(said, 'part of MER-3, MER-4 and MER-5')
+      assert.deepEqual(yield* sql<{ key: string; partOf: number }>`SELECT key, part_of FROM external_links ORDER BY rowid`, [
+        { key: 'MER-3', partOf: 1 },
+        { key: 'MER-4', partOf: 1 },
+        { key: 'MER-5', partOf: 1 },
+      ])
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { connectors: fakeConnectors({ linear }) })))
+  })
+
+  it.live('does not offer a review to a task that has yet to start, then offers the exact reviewer the coordinator picked', () =>
+    Effect.gen(function* () {
+      const { projectId, coordinator } = yield* opened(repository())
+      const openedTask = yield* create(projectId, 'Harden the prototype')
+      assert.include(yield* callTool(openedTask.lead, 'offer_review', {}), "plan hasn't started")
+      assert.include(yield* callTool(coordinator, 'change_lead', { task: openedTask.taskId, review: null }), 'no plan yet')
+      const instance = yield* Instance
+      const planId = yield* (yield* Plans).propose({
+        projectId,
+        taskId: openedTask.taskId,
+        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        reason: null,
+        actorId: instance.personId,
+        end: null,
+        held: true,
+      })
+      assert.include(yield* callTool(openedTask.lead, 'offer_review', {}), "plan hasn't started")
+      assert.include(yield* callTool(openedTask.lead, 'change_lead', { review: null }), 'has that team already')
+      yield* (yield* Plans).start(planId, instance.personId)
+      yield* until((yield* Sessions).running(openedTask.threadId), (one) => one._tag === 'Some')
+      const said = yield* callTool(coordinator, 'offer_review', {
+        task: openedTask.taskId,
+        review: { agent: 'claude-code', model: 'large', effort: 'high' },
+      })
+      assert.include(said, 'Nothing is added until the person adds it')
+      const [offer] = (yield* items(coordinator.threadId)).filter((item) => item.content.offer !== undefined)
+      assert.deepInclude(offer?.content.offer, { agentId: 'claude-code', model: 'large', effort: 'high' })
+    }).pipe(Effect.provide(withQueries())),
+  )
+})
