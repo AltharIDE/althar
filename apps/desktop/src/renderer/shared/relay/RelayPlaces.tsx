@@ -3,18 +3,26 @@ import { Problem } from '@althar/ui/primitives'
 import { SignInCode } from '@althar/ui/screens'
 import { RelayBand, RelayCard, RelayOffer } from '@althar/ui/setup'
 
-import { type CloudSignInModel, useCloudSignIn } from '../../shared/account/useCloudSignIn'
-import { usePairedPhones } from '../phones/usePairing'
+import { type CloudSignInModel, useCloudSignIn } from '../account/useCloudSignIn'
+import { useWindowHome } from '../../features/homes/windowHome'
+import { usePairedPhones } from '../../features/phones/usePairing'
 import { useRelay } from './useRelay'
 
 /*
  * Reach this computer from anywhere, where the window offers it (direction B, the wire): its setting on Settings › Your
  * account, the band at the head of Computers, and the line at the foot of Pair a phone and Add a worker. Each signs in
- * in place, its code under it as Your account draws one, and turns the relay on there and then. Where the home runs no
- * relay of its own (a window on another computer's home), there is none.
+ * in place, its code under it as Your account draws one, and turns the relay on there and then. Only in this computer's
+ * own window: another home's relay isn't this computer's sign-in to turn on, and a home that runs none offers none.
  */
 
 const HERE = { name: device.This }
+
+/** The relay as this window offers it: none where its home isn't this computer's own. */
+const useRelayHere = () => {
+  const relay = useRelay()
+  const standalone = useWindowHome().standalone
+  return standalone ? { ...relay, view: null } : relay
+}
 
 /** The sign-in's code while it waits, as Settings › Your account draws it; nothing otherwise. */
 const codeOf = (signIn: CloudSignInModel) => {
@@ -43,7 +51,7 @@ const Refused = ({ problem }: { problem: string | null }) =>
 
 /** The setting, on the account's page, under who they are. */
 export function AccountRelay() {
-  const relay = useRelay()
+  const relay = useRelayHere()
   const phones = usePairedPhones()
   if (relay.view === null) return null
   return (
@@ -63,7 +71,7 @@ export function AccountRelay() {
 
 /** The band at the head of Computers: while it isn't on, the way to it, in place; on, slim. */
 export function ComputersRelay() {
-  const relay = useRelay()
+  const relay = useRelayHere()
   const signIn = useCloudSignIn()
   const phones = usePairedPhones()
   if (relay.view === null) return null
@@ -87,7 +95,7 @@ export function ComputersRelay() {
 
 /** The line at the foot of Pair a phone, or of Add a worker: where the relay isn't on, the way to it, in place. */
 export function RelayOfferHere({ at }: { at: 'phone' | 'worker' }) {
-  const relay = useRelay()
+  const relay = useRelayHere()
   const signIn = useCloudSignIn()
   if (relay.view === null) return null
   const under = codeOf(signIn)

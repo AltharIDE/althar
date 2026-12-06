@@ -16,7 +16,7 @@ import { SettingGroup } from '@althar/ui/setup'
 import { useEffect, useState } from 'react'
 
 import { type CloudAccountModel, useCloudAccount } from '../../../shared/account/useCloudAccount'
-import { AccountRelay } from '../../relay/RelayPlaces'
+import { AccountRelay } from '../../../shared/relay/RelayPlaces'
 import { type CloudSignInModel, useCloudSignIn } from '../../../shared/account/useCloudSignIn'
 import s from './AccountSection.module.css'
 

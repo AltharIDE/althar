@@ -1,7 +1,7 @@
 import type { RelayReach } from '@althar/contracts'
 import { describe, expect, it } from 'vitest'
 
-import { missedWhen, stageOf } from '../../../../src/renderer/features/relay/useRelay'
+import { missedWhen, stageOf } from '../../../../src/renderer/shared/relay/useRelay'
 
 /* How the window reads the home's relay: its state as the relay's parts show it, and when a phone missed the home. */
 
