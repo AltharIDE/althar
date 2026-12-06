@@ -1,11 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { HoverCardProvider } from '@althar/ui'
-import { createRootRouteWithContext, Outlet, useNavigate } from '@tanstack/react-router'
+import { HoverCardProvider } from '@althar/ui/primitives'
+import { createRootRouteWithContext, Outlet, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect } from 'react'
 
 import type { Client } from './data/client'
-import { useServices } from './data/services'
+import { useReadOnIntent } from './data/intent'
+import { useServices } from './data/Services'
 import { staysInPlace } from './features/project/asked'
+import { useOrigins } from './features/task/origin'
 import { KeptScreens } from './features/tabs/KeptScreens'
 import { TabsFrame } from './features/tabs/TabsFrame'
 
@@ -20,6 +22,10 @@ import { TabsFrame } from './features/tabs/TabsFrame'
 function Root() {
   const { host } = useServices()
   const navigate = useNavigate()
+  // Where each task is opened from, for its way back.
+  useOrigins(useRouter())
+  // A task the person reaches for is read as they do.
+  useReadOnIntent()
   useEffect(
     () =>
       host.onOpen((threadId, asked) => {

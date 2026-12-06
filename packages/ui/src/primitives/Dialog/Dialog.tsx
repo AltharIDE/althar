@@ -1,7 +1,7 @@
 import { Dialog as D } from 'radix-ui'
 import { type FormEvent, type ReactNode, useState } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { IconButton } from '../IconButton/IconButton'
 import s from './Dialog.module.css'
 

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Button, Code, CopyButton, Dialog, Field, Problem, Spinner } from '@althar/ui'
+import { Button, Code, CopyButton, Dialog, Field, Problem, Spinner } from '@althar/ui/primitives'
 
-import type { CheckedHome, HomesHost, SshHomeTarget } from '../../../homes'
-import { device } from '../../shared/device'
+import type { CheckedHome, HomesHost, SshHomeTarget } from '../../../homes/homes'
+import { device } from '../../shared/words/device'
 import { Board, CodeField, HostField, LaterProblem, MethodSwitch, NameField, Options, Routes, type Route, type View } from './Drawing'
+import { type ExperimentalStore, useExperimental } from './experimental'
 import { InstallDone, installActions, InstallSteps, useSetup } from './SetUp'
 import { useFlow } from './useFlow'
 import { homeProblem, nameFrom } from './useHomes'
@@ -219,8 +220,11 @@ export function ConnectHome({
   first = false,
   onClose,
   onHide = onClose,
+  said,
 }: {
   homes: HomesHost
+  /** Where Homes being experimental is kept as said, once for every window. Without it, it isn't said. */
+  said?: ExperimentalStore | undefined
   /** The person's first home: it opens on what a home is. */
   first?: boolean
   onClose: () => void
@@ -228,6 +232,7 @@ export function ConnectHome({
   onHide?: () => void
 }) {
   const finished = useRef(() => {})
+  const experimental = useExperimental(said, c.experimental)
   const flow = useFlow(homes, () => finished.current())
   const install = useSetup(homes, flow)
   useEffect(() => {
@@ -345,6 +350,7 @@ export function ConnectHome({
     >
       <Board flow={flow} view={view} stage={stage} how={how} />
       <div className={c.body}>
+        {experimental}
         {view === 'intro' && (
           <div className={c.intro}>
             <h3 className={c.lede}>Work that keeps going while {device.this} sleeps</h3>
@@ -408,7 +414,10 @@ export function ConnectHome({
                         On the host, <Code>althar-host status</Code> prints the same identity. Connect only if it does.
                       </>
                     ) : (
-                      'Tasks and conversations are available. Approvals need a trusted device.'
+                      <>
+                        Tasks and conversations are available. Approvals need a trusted device.
+                        {flow.pair.info?.relayed === true && ' Away from its network, it’s reached through Althar’s relay.'}
+                      </>
                     )}
                   </p>
                 )}

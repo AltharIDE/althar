@@ -1,4 +1,4 @@
-import { Brand, BrandMark } from '@althar/ui'
+import { Brand, BrandMark } from '@althar/ui/foundations'
 import type { CSSProperties, ReactNode } from 'react'
 
 import { cx } from '../../../lib/cx'

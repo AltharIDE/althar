@@ -2,8 +2,8 @@ import { type EnsureQueryDataOptions, QueryClient, queryOptions } from '@tanstac
 
 import type { CoordinatorSnapshot, ThreadSnapshot } from '@althar/contracts'
 
-import { mergeItems, settled } from '../shared/items'
-import type { Client } from './client'
+import { mergeItems, settled } from '../shared/items/items'
+import { canCall, type Client } from './client'
 import { readModelsAgain } from './models'
 
 /*
@@ -41,6 +41,7 @@ export const keys = {
   containers: (connectionId: string) => ['containers', connectionId] as const,
   /** A code host connection's repositories, to clone one. */
   hostRepositories: (connectionId: string) => ['host-repositories', connectionId] as const,
+  hostReach: (connectionId: string) => ['host-reach', connectionId] as const,
   /** Where a code host connection can make a repository. */
   repositoryOwners: (connectionId: string) => ['repository-owners', connectionId] as const,
   settings: ['settings'] as const,
@@ -49,6 +50,12 @@ export const keys = {
   settingChanges: (projectId: string | null) => ['settingChanges', projectId] as const,
   /** Every account's plan usage: kept whole as the runtime sends it. */
   planUsage: ['planUsage'] as const,
+  /** This computer's Althar account: who is signed in, read once a window, and set as a sign-in ends or the person signs out. */
+  cloudAccount: ['cloudAccount'] as const,
+  /** The ways the person signs in to their Althar account, read from the cloud as Settings › Your account opens. */
+  cloudSignInWays: ['cloudSignInWays'] as const,
+  /** Where the person is signed in to their Althar account, read from the cloud as Settings › Your account opens. */
+  cloudPlaces: ['cloudPlaces'] as const,
   /** A project's automations, for its Automations tab and the dot on it. */
   automations: (projectId: string) => ['automations', projectId] as const,
   /** One automation, for its own page. */
@@ -130,72 +137,91 @@ export const homeSince = (client: Client) => {
 }
 
 export const reads = (client: Client) => ({
+  /** Whether the window's home lets it make a call: every one, in this computer's own window. */
+  allows: (tag: string) => canCall(client, tag),
   projects: () => queryOptions({ queryKey: keys.projects, queryFn: () => client.listProjects() }),
   status: () => queryOptions({ queryKey: keys.status, queryFn: () => client.status() }),
   home: () =>
     queryOptions({
       queryKey: keys.home,
-      queryFn: () => client.getHome(homeSince(client).since),
+      queryFn: () => {
+        const { since } = homeSince(client)
+        // The cards as the runtime keeps them, not worked out again for this read.
+        return client.getHome({ ...(since === undefined ? {} : { since }), cached: true })
+      },
     }),
-  board: (projectId: string) => queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard(projectId) }),
+  board: (projectId: string) =>
+    queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard({ projectId, cached: true }) }),
   coordinator: (projectId: string) =>
     queryOptions({
       queryKey: keys.coordinator(projectId),
       queryFn: async ({ client: cache }) =>
-        continued(cache.getQueryData<CoordinatorSnapshot>(keys.coordinator(projectId)), await client.getCoordinator(projectId)),
+        continued(cache.getQueryData<CoordinatorSnapshot>(keys.coordinator(projectId)), await client.getCoordinator({ projectId })),
       gcTime: 10 * 60_000,
     }),
   thread: (threadId: string) =>
     queryOptions({
       queryKey: keys.thread(threadId),
       queryFn: async ({ client: cache }) =>
-        continued(cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)), await client.getThread(threadId)),
+        continued(cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)), await client.getThread({ threadId })),
       gcTime: 10 * 60_000,
     }),
   head: (threadId: string, version: string) =>
-    queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread(threadId, { limit: 0 }), gcTime: 60_000 }),
-  rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules(projectId) }),
-  notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes(projectId) }),
+    queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread({ threadId, limit: 0 }), gcTime: 60_000 }),
+  rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules({ projectId }) }),
+  notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
   // Read once a window, as someone first dictates in the project: the names change slowly, and nothing on the feed says when.
-  vocabulary: (projectId: string) => queryOptions({ queryKey: keys.vocabulary(projectId), queryFn: () => client.getVocabulary(projectId) }),
+  vocabulary: (projectId: string) =>
+    queryOptions({ queryKey: keys.vocabulary(projectId), queryFn: () => client.getVocabulary({ projectId }) }),
   repositories: (projectId: string) =>
-    queryOptions({ queryKey: keys.repositories(projectId), queryFn: () => client.getRepositories(projectId) }),
+    queryOptions({ queryKey: keys.repositories(projectId), queryFn: () => client.getRepositories({ projectId }) }),
   connections: () => queryOptions({ queryKey: keys.connections, queryFn: () => client.listConnections() }),
   projectTracker: (projectId: string) =>
-    queryOptions({ queryKey: keys.projectTracker(projectId), queryFn: () => client.getProjectTracker(projectId) }),
+    queryOptions({ queryKey: keys.projectTracker(projectId), queryFn: () => client.getProjectTracker({ projectId }) }),
   // Asked of the tracker itself, so kept a while: its teams change slowly.
   containers: (connectionId: string) =>
-    queryOptions({ queryKey: keys.containers(connectionId), queryFn: () => client.listContainers(connectionId), staleTime: 60_000 }),
+    queryOptions({ queryKey: keys.containers(connectionId), queryFn: () => client.listContainers({ connectionId }), staleTime: 60_000 }),
   hostRepositories: (connectionId: string) =>
     queryOptions({
       queryKey: keys.hostRepositories(connectionId),
-      queryFn: () => client.listHostRepositories(connectionId),
+      queryFn: () => client.listHostRepositories({ connectionId }),
+      staleTime: 60_000,
+      retry: false,
+    }),
+  // Asked beside its list, and kept as long: what a connection was let reach changes only as it is changed on its host.
+  hostReach: (connectionId: string) =>
+    queryOptions({
+      queryKey: keys.hostReach(connectionId),
+      queryFn: () => client.readHostReach({ connectionId }),
       staleTime: 60_000,
       retry: false,
     }),
   repositoryOwners: (connectionId: string) =>
     queryOptions({
       queryKey: keys.repositoryOwners(connectionId),
-      queryFn: () => client.listRepositoryOwners(connectionId),
+      queryFn: () => client.listRepositoryOwners({ connectionId }),
       staleTime: 5 * 60_000,
       retry: false,
     }),
   settings: () => queryOptions({ queryKey: keys.settings, queryFn: () => client.getSettings() }),
   settingChanges: (projectId: string | null) =>
-    queryOptions({ queryKey: keys.settingChanges(projectId), queryFn: () => client.getSettingChanges(projectId) }),
+    queryOptions({ queryKey: keys.settingChanges(projectId), queryFn: () => client.getSettingChanges({ projectId }) }),
   // The runtime sends it whole on the feed whenever it changes, so it is read once a window, and again only by asking.
   planUsage: () => queryOptions({ queryKey: keys.planUsage, queryFn: () => client.getPlanUsage() }),
+  cloudAccount: () => queryOptions({ queryKey: keys.cloudAccount, queryFn: () => client.getCloudAccount() }),
+  cloudSignInWays: () => queryOptions({ queryKey: keys.cloudSignInWays, queryFn: () => client.getCloudSignInWays() }),
+  cloudPlaces: () => queryOptions({ queryKey: keys.cloudPlaces, queryFn: () => client.getCloudPlaces() }),
   automations: (projectId: string) =>
-    queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations(projectId) }),
+    queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations({ projectId }) }),
   automation: (automationId: string) =>
-    queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation(automationId), gcTime: 5 * 60_000 }),
+    queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation({ automationId }), gcTime: 5 * 60_000 }),
   skills: () => queryOptions({ queryKey: keys.skills, queryFn: () => client.listSkills() }),
   agentTools: (projectId: string | null) =>
-    queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools(projectId) }),
+    queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools({ projectId }) }),
   serverDetail: (name: string, repository: string | null) =>
     queryOptions({
       queryKey: keys.serverDetail(name, repository),
-      queryFn: () => client.getServerDetail(name, repository),
+      queryFn: () => client.getServerDetail({ name, repository }),
       // Counting its tools starts the server: read once as it opens, and again only when it is opened again.
       staleTime: 60_000,
       gcTime: 60_000,
@@ -216,30 +242,30 @@ export const reads = (client: Client) => ({
       gcTime: 30_000,
     }),
   output: (threadId: string, itemId: string) =>
-    queryOptions({ queryKey: keys.output(threadId, itemId), queryFn: () => client.readOutput(threadId, itemId), gcTime: 5 * 60_000 }),
+    queryOptions({ queryKey: keys.output(threadId, itemId), queryFn: () => client.readOutput({ threadId, itemId }), gcTime: 5 * 60_000 }),
   document: (threadId: string, path: string, version: string) =>
     queryOptions({
       queryKey: keys.document(threadId, path, version),
-      queryFn: () => client.readDocument(threadId, path),
+      queryFn: () => client.readDocument({ threadId, path }),
       gcTime: 5 * 60_000,
     }),
-  canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases(projectId) }),
+  canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases({ projectId }) }),
   artifactsDrawing: (projectId: string) =>
-    queryOptions({ queryKey: keys.artifactsDrawing(projectId), queryFn: () => client.listArtifactsDrawing(projectId) }),
-  canvas: (canvasId: string) => queryOptions({ queryKey: keys.canvas(canvasId), queryFn: () => client.getCanvas(canvasId) }),
+    queryOptions({ queryKey: keys.artifactsDrawing(projectId), queryFn: () => client.listArtifactsDrawing({ projectId }) }),
+  canvas: (canvasId: string) => queryOptions({ queryKey: keys.canvas(canvasId), queryFn: () => client.getCanvas({ canvasId }) }),
   artifactsPlace: (projectId: string) =>
-    queryOptions({ queryKey: keys.artifactsPlace(projectId), queryFn: () => client.getArtifactsPlace(projectId) }),
+    queryOptions({ queryKey: keys.artifactsPlace(projectId), queryFn: () => client.getArtifactsPlace({ projectId }) }),
   repositoryFolders: (projectId: string, repositoryId: string) =>
     queryOptions({
       queryKey: keys.repositoryFolders(projectId, repositoryId),
-      queryFn: () => client.listRepositoryFolders(projectId, repositoryId),
+      queryFn: () => client.listRepositoryFolders({ projectId, repositoryId }),
       // Read when Save to repo opens; a folder made since shows the next time it opens.
       staleTime: 60_000,
     }),
   canvasText: (canvasId: string, version: number) =>
     queryOptions({
       queryKey: keys.canvasText(canvasId, version),
-      queryFn: () => client.readCanvasText(canvasId, version),
+      queryFn: () => client.readCanvasText({ canvasId, version }),
       // A version never changes.
       staleTime: Number.POSITIVE_INFINITY,
       gcTime: 5 * 60_000,
@@ -279,9 +305,10 @@ export const projectReads = (read: Reads, projectId: string): ReadonlyArray<Read
   read.projects(),
   read.coordinator(projectId),
   read.board(projectId),
-  read.rules(projectId),
+  // What the window's home keeps from it isn't asked: the screens that would show it say so instead.
+  ...(read.allows('GetProjectRules') ? [read.rules(projectId)] : []),
   read.connections(),
-  read.automations(projectId),
+  ...(read.allows('GetAutomations') ? [read.automations(projectId)] : []),
 ]
 
 /** The home reads its local projects, work and calls before opening. Agent checks run afterwards. */

@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 
 import {
   CANVAS_DOWNLOADS,
@@ -10,6 +10,7 @@ import {
 } from '@althar/contracts'
 
 import { rectOf } from '../browser/ipc'
+import { answer, hear } from '../ipc/ipc'
 import { groundChangeOf, groundPartOf, groundPinsOf } from './boards'
 import type { CanvasTarget, Canvases } from './views'
 
@@ -53,7 +54,10 @@ export const downloadOf = (value: unknown): CanvasDownload | null => {
 export const keyOf = (value: unknown): string | null => (typeof value === 'string' && ID('thr').test(value) ? value : null)
 
 export const handleCanvases = (
-  canvases: Pick<Canvases, 'show' | 'close' | 'still' | 'cover' | 'reload' | 'change' | 'chip' | 'pins' | 'find' | 'clear' | 'picture'>,
+  canvases: Pick<
+    Canvases,
+    'show' | 'close' | 'still' | 'cover' | 'reload' | 'change' | 'chip' | 'pins' | 'find' | 'clear' | 'picture' | 'forget'
+  >,
   mine: (contents: WebContents) => boolean,
   download: (window: BrowserWindow, request: CanvasDownload) => Promise<CanvasDownloaded>,
 ) => {
@@ -63,41 +67,46 @@ export const handleCanvases = (
     if (window === null) throw new Error('No window asked.')
     return window
   }
-  ipcMain.on('althar:canvas-show', (event, key: unknown, target: unknown, panel: unknown) => {
+  hear('althar:canvas-show', (event, key: unknown, target: unknown, panel: unknown) => {
     const window = from(event)
     const conversation = keyOf(key)
     const shown = targetOf(target)
     if (conversation === null || shown === null) return
     canvases.show(window, conversation, shown, panel === null ? null : rectOf(panel))
   })
-  ipcMain.on('althar:canvas-close', (event, key: unknown) => {
+  hear('althar:canvas-close', (event, key: unknown) => {
     from(event)
     const conversation = keyOf(key)
     if (conversation !== null) canvases.close(conversation)
   })
-  ipcMain.handle('althar:canvas-still', (event, key: unknown) => {
+  answer('althar:canvas-still', (event, key: unknown) => {
     from(event)
     const conversation = keyOf(key)
     return conversation === null ? null : canvases.still(conversation)
   })
-  ipcMain.handle('althar:canvas-cover', (event, key: unknown, covered: unknown) => {
+  answer('althar:canvas-cover', (event, key: unknown, covered: unknown) => {
     from(event)
     const conversation = keyOf(key)
     if (conversation !== null) canvases.cover(conversation, covered === true)
   })
-  ipcMain.on('althar:canvas-reload', (event, key: unknown) => {
+  hear('althar:canvas-reload', (event, key: unknown) => {
     from(event)
     const conversation = keyOf(key)
     if (conversation !== null) canvases.reload(conversation)
   })
+  hear('althar:canvas-forget', (event, projectId: unknown, canvasId: unknown) => {
+    from(event)
+    if (typeof projectId !== 'string' || typeof canvasId !== 'string' || !/^cnv_[0-9a-f]{32}$/.test(canvasId)) return
+    void canvases.forget(projectId, canvasId).catch(() => undefined)
+  })
   // A canvas of boards: how it shows, the comments' pins on it, a part found again, and the outline of one taken.
-  ipcMain.on('althar:canvas-ground', (event, key: unknown, change: unknown) => {
+  hear('althar:canvas-ground', (event, key: unknown, change: unknown) => {
     from(event)
     const conversation = keyOf(key)
     const asked = groundChangeOf(change)
     if (conversation !== null && asked !== null) canvases.change(conversation, asked)
   })
-  ipcMain.on('althar:canvas-chip', (event, key: unknown, chip: unknown) => {
+  hear('althar:canvas-chip', (event, key: unknown, chip: unknown) => {
     from(event)
     const conversation = keyOf(key)
     if (conversation === null) return
@@ -107,29 +116,29 @@ export const handleCanvases = (
     if (typeof title !== 'string' || typeof comment !== 'boolean') return
     canvases.chip(conversation, { title: title.slice(0, 200), comment })
   })
-  ipcMain.handle('althar:canvas-pins', (event, key: unknown, pins: unknown) => {
+  answer('althar:canvas-pins', (event, key: unknown, pins: unknown) => {
     from(event)
     const conversation = keyOf(key)
     const asked = groundPinsOf(pins)
     return conversation === null || asked === null ? null : canvases.pins(conversation, asked)
   })
-  ipcMain.handle('althar:canvas-find', (event, key: unknown, part: unknown) => {
+  answer('althar:canvas-find', (event, key: unknown, part: unknown) => {
     from(event)
     const conversation = keyOf(key)
     const asked = groundPartOf(part)
     return conversation === null || asked === null ? null : canvases.find(conversation, asked)
   })
   // The picture kept of a version as drawn, for its card in the project's Artifacts view.
-  ipcMain.handle('althar:canvas-picture', (event, manifest: unknown) => {
+  answer('althar:canvas-picture', (event, manifest: unknown) => {
     from(event)
     return typeof manifest === 'string' && /^[0-9a-f]{64}$/.test(manifest) ? canvases.picture(manifest) : null
   })
-  ipcMain.on('althar:canvas-clear', (event, key: unknown) => {
+  hear('althar:canvas-clear', (event, key: unknown) => {
     from(event)
     const conversation = keyOf(key)
     if (conversation !== null) canvases.clear(conversation)
   })
-  ipcMain.handle('althar:canvas-download', async (event, value: unknown): Promise<CanvasDownloaded> => {
+  answer('althar:canvas-download', async (event, value: unknown): Promise<CanvasDownloaded> => {
     try {
       const window = from(event)
       const request = downloadOf(value)

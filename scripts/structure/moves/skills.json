@@ -1,0 +1,25 @@
+{
+  "moves": {
+    "packages/skills/src/errors.ts": "packages/skills/src/store/errors.ts",
+    "packages/skills/src/executable.ts": "packages/skills/src/skill/executable.ts",
+    "packages/skills/src/files.ts": "packages/skills/src/store/files.ts",
+    "packages/skills/src/frontmatter.ts": "packages/skills/src/skill/frontmatter.ts",
+    "packages/skills/src/github.ts": "packages/skills/src/github/github.ts",
+    "packages/skills/src/guard.ts": "packages/skills/src/guard/guard.ts",
+    "packages/skills/src/hash.ts": "packages/skills/src/skill/hash.ts",
+    "packages/skills/src/legacy.ts": "packages/skills/src/store/legacy.ts",
+    "packages/skills/src/lint.ts": "packages/skills/src/skill/lint.ts",
+    "packages/skills/src/projection.ts": "packages/skills/src/runs/projection.ts",
+    "packages/skills/src/review.ts": "packages/skills/src/github/review.ts",
+    "packages/skills/src/selection.ts": "packages/skills/src/runs/selection.ts",
+    "packages/skills/src/store.ts": "packages/skills/src/store/store.ts",
+    "packages/skills/src/validate.ts": "packages/skills/src/skill/validate.ts",
+    "packages/skills/tests/failures.test.ts": "packages/skills/tests/store/failures.test.ts",
+    "packages/skills/tests/github.test.ts": "packages/skills/tests/github/github.test.ts",
+    "packages/skills/tests/guard.test.ts": "packages/skills/tests/guard/guard.test.ts",
+    "packages/skills/tests/legacy.test.ts": "packages/skills/tests/store/legacy.test.ts",
+    "packages/skills/tests/selection.test.ts": "packages/skills/tests/runs/selection.test.ts",
+    "packages/skills/tests/store.test.ts": "packages/skills/tests/store/store.test.ts",
+    "packages/skills/tests/validate.test.ts": "packages/skills/tests/skill/validate.test.ts"
+  }
+}

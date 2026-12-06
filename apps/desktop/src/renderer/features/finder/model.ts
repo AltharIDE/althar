@@ -1,4 +1,4 @@
-import type { IconName } from '@althar/ui'
+import type { IconName } from '@althar/ui/foundations'
 import { fold, type Hit, matchWord, type Part, partsOf, passageOf, type Ranges, wordsOf } from './match'
 export interface Use {
   readonly at: number

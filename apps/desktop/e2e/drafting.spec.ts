@@ -18,11 +18,11 @@ import { launch, openFirstProject } from './support'
 
 test('shows a task as it is drafted, then its plan, held as it was while drafted', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const conversation = page.getByRole('region', { name: 'Conversation' })
     const box = page.getByRole('textbox', { name: /^(Tell the coordinator something|Add to the queue)/ })
     await box.fill('Add a retry to the checkout call. [coordinator:plan] [coordinator:slowly]')

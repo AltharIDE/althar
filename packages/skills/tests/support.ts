@@ -1,9 +1,9 @@
 import { rm } from 'node:fs/promises'
 import { Effect } from 'effect'
-import { unlockTree } from '../src/files'
-import { type GitHubAccess, gitBlobSha } from '../src/github'
-import { type Files } from '../src/hash'
-import { putObject, readInstalls, withInstall, writeInstalls } from '../src/store'
+import { unlockTree } from '../src/store/files'
+import { type GitHubAccess, gitBlobSha } from '../src/github/github'
+import { type Files } from '../src/skill/hash'
+import { putObject, readInstalls, withInstall, writeInstalls } from '../src/store/store'
 
 const encoder = new TextEncoder()
 

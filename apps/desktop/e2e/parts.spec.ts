@@ -24,7 +24,7 @@ const setup = async () => {
   const repo = repository(home)
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
   await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 800))
   await openFirstProject(electronApp, page, repo)
@@ -209,7 +209,7 @@ test('a change with an open pull request steps back into prototyping and on into
 test('a chat becomes a change on the person’s word, ships as one, and becomes a chat again', async () => {
   const { electronApp, page } = await setup()
   try {
-    await page.getByRole('radio', { name: 'Home' }).click()
+    await page.getByRole('radio', { name: 'Tasks' }).click()
     await showPanes(page, { conversation: true, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
     await say(page, 'Sketch the refunds export [coordinator:start] [lead:finish] [lead:edit] [review:pass]')

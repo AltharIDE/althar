@@ -3,7 +3,7 @@ import { type ReactNode, useRef } from 'react'
 import { addDisplay } from '../../home/display'
 import { cx } from '../../lib/cx'
 import { useGrain } from '../grain'
-import { LightUnder } from '../lightUnder'
+import { LightUnder } from '../LightUnder'
 import { Out } from '../Out'
 import s from './Night.module.css'
 

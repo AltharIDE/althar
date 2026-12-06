@@ -7,15 +7,15 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./budget": "./src/budget.ts",
-    "./vitest": "./src/vitest.ts",
-    "./setup": "./src/setup.ts",
-    "./effect": "./src/effect.ts",
-    "./performance": "./src/performance.ts",
-    "./reporter": "./src/reporter.ts",
-    "./playwright": "./src/playwright.ts",
-    "./shards": "./src/shards.ts",
-    "./sequencer": "./src/sequencer.ts"
+    "./budget": "./src/budget/budget.ts",
+    "./vitest": "./src/setup/vitest.ts",
+    "./setup": "./src/setup/setup.ts",
+    "./effect": "./src/budget/effect.ts",
+    "./performance": "./src/budget/performance.ts",
+    "./reporter": "./src/reporters/reporter.ts",
+    "./playwright": "./src/reporters/playwright.ts",
+    "./shards": "./src/shards/shards.ts",
+    "./sequencer": "./src/shards/sequencer.ts"
   },
   "scripts": {
     "check": "vp check",
@@ -24,7 +24,7 @@
     "verify": "bun run check && bun run test"
   },
   "dependencies": {
-    "effect": "4.0.7"
+    "effect": "4.1.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

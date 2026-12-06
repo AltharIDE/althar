@@ -1,17 +1,22 @@
 import { useState } from 'react'
 
 import type { ConnectionList, ProjectRepository, RepositoryHost, Service } from '@althar/contracts'
-import { ChangeTarget, HostReach, type MapHost, type MapRepository, Problem } from '@althar/ui'
+import { ChangeTarget, HostReach } from '@althar/ui/foundations'
+import { Problem } from '@althar/ui/primitives'
+import { type MapHost, type MapRepository } from '@althar/ui/setup'
 import { ProjectRepositories } from '@althar/ui/screens'
 
-import { device } from '../../shared/device'
-import { shortFolder } from '../../shared/folders'
-import { PartPending, pendingText } from '../../shared/Pending'
-import { useWorkToward, type WorkTowardModel } from '../../shared/useWorkToward'
-import { productBrand } from '../../shared/products'
-import { hostChoices, PutOnHost, thingOn } from '../../shared/PutOnHost'
+import { device } from '../../shared/words/device'
+import { shortFolder } from '../../shared/words/folders'
+import { PartPending, pendingText } from '../../shared/window/Pending'
+import { useWorkToward, type WorkTowardModel } from '../../shared/repositories/useWorkToward'
+import { productBrand } from '../../shared/words/products'
+import { hostChoices, PutOnHost, thingOn } from '../../shared/cards/PutOnHost'
 import { serviceOfProduct } from '../connections/ways'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
+import { canCall } from '../../data/client'
+import { useServices } from '../../data/Services'
+import { useHomeName } from '../homes/useHomes'
 import { HEADING } from '../projectSettings/sections'
 import { CloneInto } from './CloneInto'
 import s from './Repositories.module.css'
@@ -25,6 +30,14 @@ import type { RepositoriesModel } from './useRepositories'
  * is, and a host its work goes to is connected over the page, as the
  * section connects a tracker.
  */
+
+/** Where a clone is, said of the home a window on another computer is on: on runner-1, not this Mac. */
+const placedOn = (home: string) => ({
+  here: `On ${home}`,
+  elsewhere: `Not on ${home}`,
+  stays: `Stays on ${home}`,
+  staysHere: `Its work stays on ${home}.`,
+})
 
 export const text = {
   /** The project, where its name isn't known. */
@@ -128,6 +141,10 @@ export function Repositories({
   /** Connects a host the work goes to, over the page: its walk in, or all of them where it is connected. */
   onConnect: (opening: Opening) => void
 }) {
+  const { client } = useServices()
+  const where = useHomeName()
+  // Put on a host only where this window may: an older home doesn't let a window on another computer.
+  const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
   // A repository only on this computer being put on a host: which, and through which connection.
   const [putting, setPutting] = useState<{ readonly repository: string; readonly connection: string } | null>(null)
   // A repository being chosen to clone into it.
@@ -162,12 +179,13 @@ export function Repositories({
         const product = host?.product ?? null
         onConnect(host === undefined || product === null ? 'all' : openingFor(connections, product, host.instance))
       }}
-      {...(model.projectId === null
+      {...(model.projectId === null || !publishes
         ? {}
         : { putOnHost: putOnHostIn(model.projectId, repositories, connections, putting, setPutting, onConnect) })}
       {...(model.error === null && toward.failed === null ? {} : { error: model.error ?? toward.failed?.message })}
       headingLevel={HEADING.part}
-      mapText={text.map}
+      // Where each clone is: this computer, or the home the window is on, by its name.
+      mapText={{ ...text.map, ...(where.remote ? placedOn(where.name) : {}) }}
     />
   )
 }

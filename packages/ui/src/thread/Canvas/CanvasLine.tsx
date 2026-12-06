@@ -1,6 +1,6 @@
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { useThreadShell } from '../Shell/Shell'
 import { type CanvasKind, canvasKindWords, type CanvasRef } from './canvas'
 import s from './Canvas.module.css'

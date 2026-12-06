@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { ReviewOffer } from '@althar/ui'
+import { ReviewOffer } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { useModelNames } from '../../shared/modelNames'
-import type { Offer } from '../../shared/thread'
+import { useServices } from '../../data/Services'
+import { useModelNames } from '../../shared/models/modelNames'
+import type { Offer } from '../../shared/thread/thread'
 
 /*
  * A review a lead or the coordinator offered a task as its work turned real with none (`offer_review`; a skipped review can be
@@ -58,8 +58,8 @@ export function ReviewOfferOf({ offer, ask }: { offer: Extract<Offer, { kind: 'r
       who={named(standing.agentId, standing.model).name}
       {...(ask === undefined ? {} : { ask })}
       error={error}
-      onAdd={() => act(named(standing.agentId, standing.model).name, () => client.changeTeam(work.taskId, steps))}
-      onDecline={() => act(null, () => client.declineReview(work.taskId))}
+      onAdd={() => act(named(standing.agentId, standing.model).name, () => client.changeTeam({ taskId: work.taskId, steps }))}
+      onDecline={() => act(null, () => client.declineReview({ taskId: work.taskId }))}
     />
   )
 }

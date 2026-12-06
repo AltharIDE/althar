@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { MARKED, SEEDS } from '../../fixtures/marks'
+import { MARKED, SEEDS } from '../../fixtures/world/marks'
 import { States } from '../../storybook/States'
 import { ProjectInk, projectInk } from './drawing'
 import { ProjectMark } from './ProjectMark'
@@ -9,7 +9,7 @@ import s from './ProjectMark.stories.module.css'
 const meta = {
   title: 'Foundations/ProjectMark',
   component: ProjectMark,
-  args: { seed: 'meridian', ink: ProjectInk.Teal, size: 40 },
+  args: { seed: 'kestrel', ink: ProjectInk.Teal, size: 40 },
 } satisfies Meta<typeof ProjectMark>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -35,7 +35,7 @@ export const Sizes: Story = {
   render: () => (
     <span className={s.row}>
       {[15, 18, 24, 32, 40, 56].map((size) => (
-        <ProjectMark key={size} seed="meridian" ink={ProjectInk.Teal} size={size} />
+        <ProjectMark key={size} seed="kestrel" ink={ProjectInk.Teal} size={size} />
       ))}
     </span>
   ),
@@ -46,7 +46,7 @@ export const Inks: Story = {
   render: () => (
     <span className={s.row}>
       {Object.values(ProjectInk).map((ink) => (
-        <ProjectMark key={ink} seed="meridian" ink={ink} />
+        <ProjectMark key={ink} seed="kestrel" ink={ink} />
       ))}
     </span>
   ),
@@ -80,8 +80,8 @@ export const BesideAName: Story = {
       <p className={s.line}>
         <span className={s.kind}>Permission</span>
         <span className={s.project}>
-          <ProjectMark seed="meridian" ink={ProjectInk.Teal} size={15} />
-          Meridian
+          <ProjectMark seed="kestrel" ink={ProjectInk.Teal} size={15} />
+          Kestrel
         </span>
         <span className={s.ref}>418</span>
       </p>
@@ -106,17 +106,17 @@ export const AllStates: Story = {
   render: () => (
     <States
       cells={[
-        { state: 'rest', node: <ProjectMark seed="meridian" ink={ProjectInk.Teal} /> },
-        { state: 'running', node: <ProjectMark seed="meridian" ink={ProjectInk.Teal} running /> },
-        { state: 'waits on you', node: <ProjectMark seed="meridian" ink={ProjectInk.Teal} yours /> },
-        { state: 'both', node: <ProjectMark seed="meridian" ink={ProjectInk.Teal} running yours /> },
-        { state: 'quiet', node: <ProjectMark seed="meridian" ink={ProjectInk.Teal} quiet /> },
-        { state: 'small', node: <ProjectMark seed="meridian" ink={ProjectInk.Teal} size={15} /> },
+        { state: 'rest', node: <ProjectMark seed="kestrel" ink={ProjectInk.Teal} /> },
+        { state: 'running', node: <ProjectMark seed="kestrel" ink={ProjectInk.Teal} running /> },
+        { state: 'waits on you', node: <ProjectMark seed="kestrel" ink={ProjectInk.Teal} yours /> },
+        { state: 'both', node: <ProjectMark seed="kestrel" ink={ProjectInk.Teal} running yours /> },
+        { state: 'quiet', node: <ProjectMark seed="kestrel" ink={ProjectInk.Teal} quiet /> },
+        { state: 'small', node: <ProjectMark seed="kestrel" ink={ProjectInk.Teal} size={15} /> },
         {
           state: 'on a sheet',
           node: (
             <span className={s.sheet}>
-              <ProjectMark seed="meridian" ink={ProjectInk.Teal} yours />
+              <ProjectMark seed="kestrel" ink={ProjectInk.Teal} yours />
             </span>
           ),
         },

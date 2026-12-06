@@ -2,7 +2,7 @@ import { Select as S } from 'radix-ui'
 import { type KeyboardEvent, useId, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Field } from '../Field/Field'
 import { useControlName } from '../FormRow/FormRow'
 import { Popover } from '../Popover/Popover'

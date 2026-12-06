@@ -1,12 +1,15 @@
 import { createRoute, redirect } from '@tanstack/react-router'
 
 import type { ProjectList } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
-import { held, keys, readFirst, reads, threadReads } from '../../data/reads'
+import type { QueryClient } from '@tanstack/react-query'
+
+import type { Client } from '../../data/client'
+import { held, keys, type Read, readFirst, reads, threadReads } from '../../data/reads'
 import { rootRoute } from '../../root'
-import { ThreadPending } from '../../shared/Pending'
-import { useShown } from '../tabs/kept'
+import { ThreadPending } from '../../shared/window/Pending'
+import { keptStoreOf, keyOf, useShown } from '../tabs/kept'
 
 /**
  * The task on show: each task has a screen of its own, so nothing read for
@@ -17,6 +20,27 @@ function Task() {
   const { threadId } = taskRoute.useParams()
   useShown({ kind: 'thread', threadId })
   return null
+}
+
+/** How long a task opening anew waits for its thread read again, where the window holds it out of date, before it opens on that. */
+export const FRESH_WITHIN = 250
+
+/**
+ * What a task's screen opens on: what the window holds, at once. Unless its screen isn't kept, and what the window holds of
+ * it, read ahead as the person reached for it before (`intent.ts`), the feed has said is out of date since: its screen,
+ * opening anew, decides once what it opens on (its outputs, ready; else its conversation), so it waits for the read the
+ * press began, briefly, and opens on what is held only past that, as a busy runtime would keep it.
+ */
+const opening = (client: Client, cache: QueryClient, threadId: string, options: Read): Promise<unknown> => {
+  const kept = keptStoreOf(client)
+    .get()
+    .screens.some((screen) => screen.key === keyOf({ kind: 'thread', threadId }))
+  if (kept || cache.getQueryState(options.queryKey)?.isInvalidated !== true) return held(cache, options)
+  let waited: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    cache.fetchQuery(options),
+    new Promise((resolve) => (waited = setTimeout(resolve, FRESH_WITHIN))).then(() => held(cache, options)),
+  ]).finally(() => clearTimeout(waited))
 }
 
 /** A task, by its thread. */
@@ -37,5 +61,5 @@ export const taskRoute = createRoute({
   },
   // The thread and the agents, so it shows whole from the first frame; one the window holds shows at once, and is read again behind it.
   loader: ({ context: { client, cache }, params: { threadId } }) =>
-    readFirst(...threadReads(reads(client), threadId).map((options) => held(cache, options))),
+    readFirst(...threadReads(reads(client), threadId).map((options) => opening(client, cache, threadId, options))),
 })

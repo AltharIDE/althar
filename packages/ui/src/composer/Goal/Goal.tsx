@@ -20,6 +20,11 @@ interface GoalView {
   readonly progress: string | null
   readonly detail: string | null
   readonly waiting: boolean
+  /**
+   * Who set it, where its home says: the person, or another connection, as a window on another computer, which the line
+   * says. With none, or one it doesn't know, it says nothing more.
+   */
+  readonly setBy?: 'person' | 'anotherConnection' | 'unknown'
 }
 
 export function Goal({
@@ -36,10 +41,11 @@ export function Goal({
   readonly objectiveLimit: number
   readonly expanded: boolean
   readonly onExpand: (expanded: boolean) => void
-  readonly onPause: () => void
-  readonly onResume: () => void
-  readonly onEdit: (objective: string) => void
-  readonly onClear: () => void
+  /** What can be done to it, where the window may: without them, it is shown as it stands. */
+  readonly onPause?: () => void
+  readonly onResume?: () => void
+  readonly onEdit?: (objective: string) => void
+  readonly onClear?: () => void
 }) {
   const detailsId = useId()
   const [edit, setEdit] = useState<string | null>(null)
@@ -57,13 +63,14 @@ export function Goal({
         >
           <span className={s.label}>Goal</span>
           <span className={s.objective}>{expanded ? null : goal.objective}</span>
+          {goal.setBy === 'anotherConnection' && <span className={s.setBy}>Set from another connection</span>}
           <output className={s.status}>{status}</output>
         </ActionButton>
-        {goal.status === 'active' ? (
-          <LinkButton onClick={onPause}>Pause</LinkButton>
-        ) : goal.status !== 'complete' ? (
-          <LinkButton onClick={onResume}>Resume</LinkButton>
-        ) : null}
+        {goal.status === 'active'
+          ? onPause !== undefined && <LinkButton onClick={onPause}>Pause</LinkButton>
+          : goal.status !== 'complete'
+            ? onResume !== undefined && <LinkButton onClick={onResume}>Resume</LinkButton>
+            : null}
       </div>
       <div id={detailsId} hidden={!expanded} className={s.details}>
         {edit === null ? (
@@ -73,10 +80,12 @@ export function Goal({
             <p className={s.detail}>
               {goal.rounds} of {goal.roundLimit} automatic turns used
             </p>
-            <div className={s.actions}>
-              <LinkButton onClick={() => setEdit(goal.objective)}>Edit</LinkButton>
-              <LinkButton onClick={onClear}>Clear</LinkButton>
-            </div>
+            {(onEdit !== undefined || onClear !== undefined) && (
+              <div className={s.actions}>
+                {onEdit !== undefined && <LinkButton onClick={() => setEdit(goal.objective)}>Edit</LinkButton>}
+                {onClear !== undefined && <LinkButton onClick={onClear}>Clear</LinkButton>}
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -94,7 +103,7 @@ export function Goal({
                 disabled={edit.trim() === ''}
                 onClick={() => {
                   setEdit(null)
-                  onEdit(edit)
+                  onEdit?.(edit)
                 }}
               >
                 Save

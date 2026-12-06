@@ -1,5 +1,5 @@
 import type { Service } from '@althar/contracts'
-import { SidePanel, SidePanelBody, SidePanelTitle } from '@althar/ui'
+import { SidePanel, SidePanelBody, SidePanelTitle } from '@althar/ui/primitives'
 
 import { ConnectFlow, text } from './ConnectFlow'
 import s from './Connections.module.css'

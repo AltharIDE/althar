@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import s from './Round.module.css'
@@ -54,7 +54,7 @@ export function Round({ model, signed, at, part, children, copy, text, className
       {children}
       {/* Copy waits for the round to be hovered or reached by keyboard */}
       {copy !== undefined && copy !== '' && (
-        <div className={s.actions}>
+        <div className={s.actions} data-turn-actions="">
           <CopyButton value={copy} {...(text?.copy === undefined ? {} : { text: text.copy })} />
         </div>
       )}

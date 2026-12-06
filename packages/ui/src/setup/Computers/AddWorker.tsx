@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { type ReactNode, useId } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { AskCard } from '../../primitives/Ask/Ask'
@@ -11,25 +11,40 @@ import { Problem } from '../../primitives/Problem/Problem'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import s from './Computers.module.css'
+import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
 
 /*
  * Add a worker (ADR-103), as easily as connecting a home: an SSH address, and Althar installs the worker there as a
  * service, from the signed release, and has the home sign its key; or, for a machine without SSH, a one-time code and
  * the one line that takes it. Its steps show as they go, each with what it did, a host key to trust the first time,
- * and where it stopped with what to do. Once it connects, its projects and agents are picked on its own sheet.
+ * and where it stopped with what to do. Its last step waits for it to connect, as a worker calls its home and not the
+ * other way round: where it doesn't, the worker is asked over SSH whether it reaches its home, and the step fails there
+ * with what it found and what to do, rather than ending done. Once it connects, its projects and agents are picked on
+ * its own sheet. With a code, the window can't see the machine: where nothing has used the code in a while, it says the
+ * ways a machine reaches its home, and the line itself says on the machine why it couldn't.
  *
  * A home that takes workers only by its operator's certificates (or an older one) gets the steps by hand, as before.
  */
 
-/** The steps of adding a worker over SSH, in order: the last, a test run, so what would fail a task fails here. */
-export const WORKER_STEP_COUNT = 6
+/**
+ * The steps of adding a worker over SSH, in order: a test run, so what would fail a task fails here; then its
+ * connection to its home, so a worker that can't reach it fails here too.
+ */
+export const WORKER_STEP_COUNT = 7
+/** Its check, a test run: the step a worker that can't run a task stops at. */
+const CHECK_STEP = 5
+/** Its connection to its home: the step it waits at once checked. */
+const CONNECT_STEP = 6
 
 /** Where adding a worker over SSH stands, as the window words it. */
 export interface WorkerSetupView {
   /** The machine, as the person gave it. */
   name: string
   phase: 'running' | 'trust' | 'enroll' | 'failed' | 'done'
-  /** The step it is at, 0 to 5; 6 once done. Done at 5: added, and its check found what stops a task there. */
+  /**
+   * The step it is at, 0 to 6. Done at 5: added, and its check found what stops a task there; done at 6: checked, and
+   * waiting for it to connect (`connect`).
+   */
   at: number
   /** What step 1 found: Linux · arm64 · 62 GB free. */
   facts?: string | undefined
@@ -46,15 +61,27 @@ export interface WorkerSetupView {
   checking?: boolean | undefined
   /** Allowing the sandbox is one press here: sudo over SSH, where the login may. */
   canAllow?: boolean | undefined
+  /**
+   * Checked, and not connected yet: whether it is finding out if the worker reaches its home (`reaching`), and what it
+   * found, where it should have connected by now and hasn't. A `failed` one fails the step with its words.
+   */
+  connect?:
+    | {
+        reaching?: boolean | undefined
+        reach?: WorkerReachView | undefined
+        /** The step's own line where it failed: It can’t reach This Mac. */
+        failed?: string | undefined
+      }
+    | undefined
 }
 
-/** A one-time code for a machine without SSH, and the line that takes it there. */
+/** A one-time code for a machine without SSH, and the line that takes it there. A code that runs out is made again by itself. */
 export interface WorkerCodeView {
   /** The line to run on the machine; null while it is being made. */
   command: string | null
-  /** How long it still works, as the person reads it: 9 minutes. */
-  lasts: string | null
   failed?: string | null | undefined
+  /** Nothing has used the code in a while: the ways a machine reaches its home. */
+  waited?: WorkerReachView | undefined
 }
 
 export interface AddWorkerText {
@@ -68,6 +95,11 @@ export interface AddWorkerText {
   cancel: string
   close: string
   steps: (home: string) => readonly string[]
+  /** Under its last step, while it waits, and while it finds out why. */
+  connecting: string
+  reaching: (home: string) => string
+  /** Under the steps, where it couldn't connect: it stays added. */
+  staysAdded: string
   sent: (done: number, all: number) => string
   downloading: (done: number, all: number) => string
   checked: (version: string) => string
@@ -82,8 +114,6 @@ export interface AddWorkerText {
   waiting: string
   codeNote: (home: string) => string
   making: string
-  codeLasts: (time: string) => string
-  shows: string
   checkAgain: string
   checking: string
   allow: string
@@ -91,7 +121,7 @@ export interface AddWorkerText {
 
 export const addWorkerText: AddWorkerText = {
   title: (home) => `Add a worker to ${home}`,
-  note: 'A Linux computer this home runs tasks on, one at a time. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
+  note: 'A Linux computer this home runs tasks on, several side by side. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
   overSsh: 'Over SSH',
   withCode: 'With a code',
   address: 'SSH address',
@@ -106,7 +136,11 @@ export const addWorkerText: AddWorkerText = {
     `Enroll it with ${home}`,
     'Start its service',
     'Check it can run a task',
+    `Connect to ${home}`,
   ],
+  connecting: 'Waiting for it to connect',
+  reaching: (home) => `Not connected yet: checking whether it reaches ${home}`,
+  staysAdded: 'It stays added, and connects by itself once it can.',
   sent: (done, all) => `Sending from this computer · ${done} of ${all} MB`,
   downloading: (done, all) => `Downloading · ${done} of ${all} MB`,
   checked: (version) => `${version}, signature checked`,
@@ -126,8 +160,6 @@ export const addWorkerText: AddWorkerText = {
   waiting: 'Waiting for it to connect…',
   codeNote: (home) => `Run this on the machine. It installs the worker and enrolls it with ${home}. The code works once.`,
   making: 'Making a code…',
-  codeLasts: (time) => `Works for ${time}`,
-  shows: 'It shows in Computers once it connects.',
   checkAgain: 'Check again',
   checking: 'Checking…',
   allow: 'Allow with sudo',
@@ -152,6 +184,8 @@ export interface AddWorkerDialogProps {
   onStop: () => void
   /** Its check again, once added; and allowing its sandbox where only root may, with sudo over SSH. */
   onCheckWorker?: (() => void) | undefined
+  /** Asks the worker again whether it reaches its home, where it hasn't connected. */
+  onReach?: (() => void) | undefined
   onAllow?: (() => void) | undefined
   /** The code, while that way is chosen. */
   code: WorkerCodeView | null
@@ -162,6 +196,11 @@ export interface AddWorkerDialogProps {
   /** Check again is pressed and not yet answered. */
   checking?: boolean | undefined
   onClose: () => void
+  /**
+   * At its foot, over SSH: reaching the home through Althar's relay from another network, where it isn't yet (RelayOffer).
+   * Not with a code, which a worker uses at the home's own address.
+   */
+  relay?: ReactNode
   text?: Partial<AddWorkerText> | undefined
 }
 
@@ -183,11 +222,13 @@ export function AddWorkerDialog({
   onStop,
   onCheckWorker,
   onAllow,
+  onReach,
   code,
   unavailable,
   onCheck,
   checking = false,
   onClose,
+  relay,
   text,
 }: AddWorkerDialogProps) {
   const t = { ...addWorkerText, ...text }
@@ -195,7 +236,9 @@ export function AddWorkerDialog({
   const hint = useId()
   const going = setup !== null && setup.phase !== 'failed' && setup.phase !== 'done'
   // Added, and its check found what stops a task there: what to do about it.
-  const unready = setup !== null && setup.phase === 'done' && setup.at < WORKER_STEP_COUNT
+  const unready = setup !== null && setup.phase === 'done' && setup.at <= CHECK_STEP
+  // Checked, and its way back found wanting: it stays added, and Check again asks it again.
+  const unreached = setup !== null && setup.phase === 'done' && setup.at >= CONNECT_STEP && setup.connect?.failed !== undefined
   const chosen = ssh ? way : 'code'
   const blocked = setup === null && unavailable != null
   const checkAgain = onCheck !== undefined && (
@@ -229,6 +272,15 @@ export function AddWorkerDialog({
         {t.trust}
       </Button>
     </>
+  ) : unreached ? (
+    <>
+      <Button onClick={onClose}>{t.close}</Button>
+      {onReach !== undefined && (
+        <Button variant="signal" onClick={onReach} disabled={setup.connect?.reaching === true}>
+          {setup.connect?.reaching === true ? t.checking : t.checkAgain}
+        </Button>
+      )}
+    </>
   ) : unready ? (
     <>
       <Button onClick={onClose}>{t.close}</Button>
@@ -261,6 +313,11 @@ export function AddWorkerDialog({
       description={setup === null ? t.note : undefined}
       onClose={onClose}
       holding={going}
+      // What it found of its way back runs long: higher, its buttons kept in sight.
+      tall={
+        (chosen === 'ssh' && setup?.phase === 'done' && setup.connect?.reach !== undefined) ||
+        (chosen === 'code' && code?.waited !== undefined)
+      }
       {...(chosen === 'ssh' && setup === null && !blocked ? { onSubmit: onAdd } : {})}
       actions={actions}
       width={520}
@@ -316,7 +373,12 @@ export function AddWorkerDialog({
           </div>
         )}
         {chosen === 'ssh' && setup !== null && <WorkerSteps setup={setup} home={home} t={t} />}
+        {chosen === 'ssh' && setup !== null && setup.phase === 'done' && setup.connect?.reach !== undefined && (
+          <WorkerReachStrip reach={setup.connect.reach} />
+        )}
+        {unreached && <span className={s.addressHint}>{t.staysAdded}</span>}
         {chosen === 'code' && !blocked && <WorkerCode code={code} home={home} t={t} />}
+        {chosen === 'ssh' && relay}
       </div>
     </Dialog>
   )
@@ -325,15 +387,25 @@ export function AddWorkerDialog({
 /** Adding a worker over SSH, a step a line: what each did, the host key to trust, and where it stopped. */
 function WorkerSteps({ setup, home, t }: { setup: WorkerSetupView; home: string; t: AddWorkerText }) {
   const labels = t.steps(home)
+  // Checked, it waits to connect: failed only where it found it can't reach its home.
+  const connecting = setup.phase === 'done' && setup.at >= CONNECT_STEP
+  const unreached = connecting && setup.connect?.failed !== undefined
   const stateOf = (index: number): StepState =>
-    index < setup.at || (setup.phase === 'done' && index > setup.at)
+    index < Math.min(setup.at, CONNECT_STEP) || (setup.phase === 'done' && index > setup.at && index < CONNECT_STEP)
       ? 'done'
-      : index === setup.at
-        ? setup.phase === 'failed' || (setup.phase === 'done' && setup.checking !== true)
-          ? 'failed'
-          : 'now'
+      : index === Math.min(setup.at, CONNECT_STEP)
+        ? connecting
+          ? unreached
+            ? 'failed'
+            : 'now'
+          : setup.phase === 'failed' || (setup.phase === 'done' && setup.checking !== true)
+            ? 'failed'
+            : 'now'
         : 'later'
   const detail = (index: number, state: StepState) => {
+    // Stopped at its last step: what that found takes the room; the ticks say enough of the rest.
+    if (unreached && index < CONNECT_STEP) return null
+    if (index === CONNECT_STEP && state === 'now') return setup.connect?.reaching === true ? t.reaching(home) : t.connecting
     if (index === 0 && state === 'done') return setup.name
     if (index === 1 && state === 'done') return setup.facts ?? null
     if (index === 2 && state === 'now' && setup.progress !== undefined && setup.progress.megabytes > 0) {
@@ -386,7 +458,14 @@ function WorkerSteps({ setup, home, t }: { setup: WorkerSetupView; home: string;
                     </span>
                   </AskCard>
                 )}
-                {state === 'failed' && setup.problem !== undefined && (
+                {state === 'failed' && index === CONNECT_STEP && setup.connect?.failed !== undefined && (
+                  <span className={s.stopped}>
+                    <Problem as="span" size="small">
+                      {setup.connect.failed}
+                    </Problem>
+                  </span>
+                )}
+                {state === 'failed' && index !== CONNECT_STEP && setup.problem !== undefined && (
                   <span className={s.stopped}>
                     <Problem as="span" size="small">
                       {setup.problem.title}
@@ -405,12 +484,11 @@ function WorkerSteps({ setup, home, t }: { setup: WorkerSetupView; home: string;
           )
         })}
       </ol>
-      {setup.phase === 'done' && setup.at >= WORKER_STEP_COUNT && <span className={s.waiting}>{t.waiting}</span>}
     </div>
   )
 }
 
-/** The one-time code's way: the line to run on the machine, how long it still works, and where it shows. */
+/** The one-time code's way: the line to run on the machine. */
 function WorkerCode({ code, home, t }: { code: WorkerCodeView | null; home: string; t: AddWorkerText }) {
   if (code?.failed != null)
     return (
@@ -427,15 +505,18 @@ function WorkerCode({ code, home, t }: { code: WorkerCodeView | null; home: stri
           {t.making}
         </span>
       ) : (
-        <span className={s.lineToRun}>
-          <Code className={s.codeLine}>{code.command}</Code>
-          <CopyButton value={code.command} ghost />
-        </span>
+        <>
+          <span className={s.lineToRun}>
+            <Code className={s.codeLine}>{code.command}</Code>
+            <CopyButton value={code.command} ghost />
+          </span>
+          <span className={s.making} aria-live="polite">
+            <Spinner size="small" />
+            {t.waiting}
+          </span>
+          {code.waited !== undefined && <WorkerReachStrip reach={code.waited} />}
+        </>
       )}
-      <span className={s.waiting}>
-        {code?.lasts != null && <span>{t.codeLasts(code.lasts)}</span>}
-        <span>{t.shows}</span>
-      </span>
     </div>
   )
 }

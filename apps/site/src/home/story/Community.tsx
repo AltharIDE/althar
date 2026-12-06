@@ -1,11 +1,11 @@
-import { Logo } from '@althar/ui'
+import { Logo } from '@althar/ui/foundations'
 import { useRef } from 'react'
 
 import { LINKS } from '../../content/facts'
 import { cx } from '../../lib/cx'
 import { DiscordMark } from '../../shared/Bar'
 import { useMarks } from '../bodies/kit/loop'
-import { useGlide } from '../bodies/kit/talk'
+import { useGlide } from '../bodies/kit/Typing'
 import { KM } from './Altitude'
 import s from './Community.module.css'
 import { COMMUNITY, SCENE } from './scenes'

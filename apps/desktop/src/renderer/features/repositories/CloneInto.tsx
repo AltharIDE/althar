@@ -2,11 +2,17 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { ConnectionList, ProjectRepository, RepositoryHost, Service } from '@althar/contracts'
-import { type HostedRepository, RepositoryClone } from '@althar/ui'
+import { type HostedRepository, RepositoryClone } from '@althar/ui/setup'
 
-import { useServices } from '../../data/services'
-import { type CloneChoice, checkoutOf, HOST_SERVICES, sameRepository, useHostRepositories } from '../../shared/hostRepositories'
-import { hostnameOf } from '../../shared/remotes'
+import { useServices } from '../../data/Services'
+import {
+  type CloneChoice,
+  checkoutOf,
+  HOST_SERVICES,
+  sameRepository,
+  useHostRepositories,
+} from '../../shared/repositories/hostRepositories'
+import { hostnameOf } from '../../shared/repositories/remotes'
 import { ConnectInPlace } from '../newProject/SetupSide'
 import type { RepositoriesModel } from './useRepositories'
 
@@ -108,7 +114,6 @@ export function CloneInto({
       where={into?.where ?? null}
       // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once.
       onWhere={() => void where()}
-      // oxlint-disable-next-line althar/press-at-once -- With nowhere to clone to, the system's folder picker is what the press shows, at once; else it is put away and the clone shows on the map.
       onClone={() => {
         if (choice === null) return
         if (checkout !== null && choice.here !== null) {

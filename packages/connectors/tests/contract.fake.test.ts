@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { fromOutside } from '../src/model'
+import { fromOutside } from '../src/model/model'
 import { makeFakeService } from '../src/testing'
 import { hostContract, mergeContract, releaseContract, trackerContract } from './contract'
 

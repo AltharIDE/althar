@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { EASE_OUT, MOTION, SCALE } from '../src/lib/motion'
+import { EASE_OUT, MOTION, SCALE } from '../src/lib/motion/motion'
 
 /*
  * The colour tokens, light and dark, as files: dark is a full second set
@@ -43,7 +43,7 @@ const dark = declarations(readFileSync(join(styles, 'dark.css'), 'utf8'), ":root
 
 /** What isn't a colour: stacking, radii, type, air, motion. */
 const NOT_COLOUR =
-  /^--(z-|r-|r$|font|mono|sp$|measure|ease|fast|base|slow|slide|fold|enter$|exit$|stream-in$|move$|press$|scale-|prose|lede|frost-blur$)/
+  /^--(z-|r-|r$|font|mono|sp$|measure|page-|ease|fast|base|slow|slide|fold|enter$|exit$|stream-in$|move$|press$|scale-|prose|lede|frost-blur$)/
 
 /**
  * The same in every theme, so dark.css leaves them alone: what is drawn on

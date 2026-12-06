@@ -56,7 +56,7 @@ test('a real agent plans a task, leads it and answers', async () => {
     await page.getByRole('button', { name: /Choose a folder/ }).click()
     await page.getByRole('button', { name: /Make the project/ }).click()
     await openMadeProject(page)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // The coordinator on the agent, from the composer, told in plain words what to plan.
     await firstModelOf(page, /^Coordinator:/, name)

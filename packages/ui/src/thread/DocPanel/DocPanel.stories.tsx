@@ -1,8 +1,8 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, waitFor, within } from 'storybook/test'
 
-import { diagramDoc } from '../../fixtures/diagrams'
-import { refDoc, reviewDoc } from '../../fixtures/meridian'
+import { diagramDoc } from '../../fixtures/thread/diagrams'
+import { refDoc, reviewDoc } from '../../fixtures/world/kestrel'
 import { DocPanel } from './DocPanel'
 import { States, statesOn } from '../../storybook/States'
 

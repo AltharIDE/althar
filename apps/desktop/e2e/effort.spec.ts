@@ -27,11 +27,11 @@ test('shows on the plan the effort the coordinator picked for its lead, which th
     await toFirstProject(page)
     await page
       .getByRole('list', { name: 'Repositories for the project' })
-      .getByRole('checkbox', { name: /meridian/ })
+      .getByRole('checkbox', { name: /kestrel/ })
       .click()
     await page.getByRole('button', { name: /Make the project/ }).click()
     await openMadeProject(page)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await say(page, 'Rework how the cache expires. [coordinator:plan-effort] [coordinator:plan-no-review] [lead:finish]')
 
     // The lead at the coordinator's effort, on its card with the time it starts.

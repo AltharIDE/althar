@@ -8,12 +8,12 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js'
 import { Deferred, Effect, Exit, Scope } from 'effect'
 
-import type { McpServer } from '../AgentConnection'
-import { spawnOwned } from '../process'
-import type { OwnedProcess } from '../process'
-import type { LaunchSpec } from '../registry'
-import type { StopReport } from '../processTrees'
-import { cleanUp } from '../removal'
+import type { McpServer } from '../connection/agentConnection'
+import { spawnOwned } from '../processes/process'
+import type { OwnedProcess } from '../processes/process'
+import type { LaunchSpec } from '../registry/registry'
+import type { StopReport } from '../processes/processTrees'
+import { cleanUp } from '../processes/removal'
 
 export interface NativeTool {
   readonly name: string

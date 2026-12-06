@@ -50,6 +50,18 @@
   color: var(--t-2);
 }
 
+/* who set it, where that isn't the person: quieter than how it stands, and short of the objective's room in a narrow line */
+.setBy {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-3);
+  font-size: 0.75rem;
+}
+
 .status {
   flex: none;
 }

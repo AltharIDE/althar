@@ -4,13 +4,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 
 import { type HomeCall, type HomeSnapshot, issuesWordOf, readyWordOf } from '@althar/contracts'
-import type { IslandSaying } from '@althar/ui'
+import type { IslandSaying } from '@althar/ui/home'
 
 import { type Client, messageOf } from '../../data/client'
 import { type Feed, HOME, HOME_SHOWN } from '../../data/feed'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { callKindOf } from '../../shared/calls'
+import { useServices } from '../../data/Services'
+import { callKindOf } from '../../shared/calls/calls'
 import { waitsOf } from '../home/glance'
 import { refOf } from '../home/HomeView'
 import type { AnsweredCall } from '../home/needs'
@@ -35,7 +35,7 @@ export const SAY_FOR = 4_200
 export const EDGE_GATHER = 1_000
 
 export const edgeKey = ['edge'] as const
-export const edgeRead = (client: Client) => queryOptions({ queryKey: edgeKey, queryFn: () => client.getHome() })
+export const edgeRead = (client: Client) => queryOptions({ queryKey: edgeKey, queryFn: () => client.getHome({ cached: true }) })
 
 /** Whether the edge is seen: the menu bar's sheet is kept hidden between clicks. */
 const seen = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'

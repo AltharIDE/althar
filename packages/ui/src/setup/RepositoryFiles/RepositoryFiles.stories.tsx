@@ -99,7 +99,7 @@ function Settings(args: RepositoryFilesProps) {
           Settings
         </Button>
       }
-      text={{ label: 'Meridian’s settings' }}
+      text={{ label: 'Kestrel’s settings' }}
     >
       {open === 'all' ? (
         <ControlGrid>
@@ -127,7 +127,7 @@ export const InSettings: Story = {
   ),
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const panel = within(await page.findByRole('dialog', { name: 'Meridian’s settings' }))
+    const panel = within(await page.findByRole('dialog', { name: 'Kestrel’s settings' }))
     await expect(panel.getByText('Kept on this computer')).toBeInTheDocument()
     await userEvent.click(panel.getByRole('button', { name: /^Repository files/ }))
     await expect(panel.getByRole('heading', { name: 'Repository files', level: 2 })).toHaveFocus()

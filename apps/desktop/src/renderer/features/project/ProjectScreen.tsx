@@ -1,13 +1,13 @@
 import { useNavigate } from '@tanstack/react-router'
 import { memo, useCallback } from 'react'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { useBoard } from '../board/useBoard'
 import { useLastRoom } from '../tabs/TabsFrame'
 import { useConnections } from '../connections/useConnections'
 import { useProjectSettings } from '../projectSettings/useProjectSettings'
-import { useSettingsWays } from '../settings/open'
+import { useSettingsWays } from '../settings/setting/open'
 import { ProjectView } from './ProjectView'
 import type { ProjectSearch } from './search'
 import { useProject } from './useProject'
@@ -33,27 +33,22 @@ export const ProjectScreen = memo(function ProjectScreen({
       void navigate({ to: '/projects/$projectId', params: { projectId }, search: change, replace: true }),
     [navigate, projectId],
   )
-  // The automation open in Automations is the address's, so it is open again after a reload; back on the tab, the view last on says.
-  const keepAutomation = useCallback(
-    (open: string | null) => {
-      if (open === (automation ?? null)) return
-      address(({ automation: _automation, room: was, ...rest }) =>
-        open === null
-          ? { ...rest, ...(was === undefined || was === Room.Automations ? {} : { room: was }) }
-          : { ...rest, room: Room.Automations, automation: open },
-      )
-    },
-    [address, automation],
-  )
   // The view it was last on, unless a task's bar, or a way to one of its settings, asked for one.
   const [last, keepView] = useLastRoom(projectId)
-  // Left for another view, Automations is no longer what the address opens on.
-  const keepRoom = useCallback(
-    (next: Room) => {
-      keepView(next)
-      if (room === Room.Automations && next !== Room.Automations) address(({ room: _room, ...rest }) => rest)
+  // The automation open in Automations is the address's, so it is open again after a reload; back on the tab, the view last on says.
+  // The address follows what the screen shows, whatever address it came by: Automations, with the automation open, while it is
+  // on Automations; elsewhere the automation kept for it, and a view it asked for only while the screen is still on it.
+  const keepAutomation = useCallback(
+    (open: string | null, on: Room) => {
+      const wanted = on === Room.Automations || room === on ? on : undefined
+      if (open === (automation ?? null) && wanted === room) return
+      address(({ automation: _automation, room: _room, ...rest }) => ({
+        ...rest,
+        ...(wanted === undefined ? {} : { room: wanted }),
+        ...(open === null ? {} : { automation: open }),
+      }))
     },
-    [keepView, room, address],
+    [address, automation, room],
   )
   const opening = room ?? last
   // Removed, the project is gone: back to the home.
@@ -61,7 +56,7 @@ export const ProjectScreen = memo(function ProjectScreen({
   return (
     <ProjectView
       {...(opening === null ? {} : { room: opening })}
-      onRoomChange={keepRoom}
+      onRoomChange={keepView}
       {...(automation === undefined ? {} : { automation })}
       onAutomationChange={keepAutomation}
       visit={visit}

@@ -16,11 +16,11 @@ import { launch, openFirstProject, showPanes, still } from './support'
 
 test('a draft whose plan never came says so, offers to plan or discard it, and leaves Up next once discarded', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const conversation = page.getByRole('region', { name: 'Conversation' })
     const box = page.getByRole('textbox', { name: /^(Tell the coordinator something|Add to the queue)/ })
     await box.fill('Explore the team view. [coordinator:plan] [coordinator:plan-fails]')
@@ -68,11 +68,11 @@ test('a draft whose plan never came says so, offers to plan or discard it, and l
  */
 test('a held Prototype plan and a draft with no plan, both discarded by the coordinator, say so and leave Up next', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const conversation = page.getByRole('region', { name: 'Conversation' })
     const box = page.getByRole('textbox', { name: /^(Tell the coordinator something|Add to the queue)/ })
     const say = async (words: string) => {
@@ -132,8 +132,8 @@ test('a draft’s card stays where it was drafted, above a message sent while it
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, repository(home, 'meridian'))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, repository(home, 'kestrel'))
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // What they said went to the coordinator at once, mid-turn.
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page
@@ -188,8 +188,8 @@ test('two drafts keep their own places above a message sent between them, one pl
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, repository(home, 'meridian'))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, repository(home, 'kestrel'))
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page
       .getByRole('navigation', { name: 'Settings' })

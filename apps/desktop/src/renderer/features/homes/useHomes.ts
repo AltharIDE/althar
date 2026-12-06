@@ -1,20 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import type { HomeUpdateOffer, HomeUpdateRun } from '@althar/ui/screens'
 
 import {
-  releaseMakesProjects,
+  LAST_WITHOUT_MAKING_PROJECTS,
+  releaseBrings,
   type HomeSetup,
-  type HomeState,
   type HomeUpdateCheck,
   type HomesHost,
   type HomesOverview,
   type RemoteHome,
   type WindowHome,
-} from '../../../homes'
+} from '../../../homes/homes'
 
-import { useServices } from '../../data/services'
-import { device } from '../../shared/device'
+import { useServices } from '../../data/Services'
+import { useFollowed, useHomeName, useHomeState } from '../../shared/words/homeName'
 
 /*
  * What the window's homes share: where its own home stands, what main knows
@@ -27,32 +27,8 @@ export const homeProblem = (error: unknown) =>
     ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
     : 'The home connection could not be changed. Try again.'
 
-/** A slower first read never replaces a newer event: shared by the window's home and the overview. */
-const useFollowed = <A>(read: (() => Promise<A>) | undefined, follow: ((listener: (value: A) => void) => () => void) | undefined) => {
-  const [value, setValue] = useState<A | null>(null)
-  useEffect(() => {
-    if (read === undefined || follow === undefined) return
-    let live = true
-    let events = 0
-    const off = follow((next) => {
-      events++
-      if (live) setValue(next)
-    })
-    const readAt = events
-    void read()
-      .then((next) => {
-        if (live && events === readAt) setValue(next)
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-      off()
-    }
-  }, [read, follow])
-  return value
-}
-
-export const useHomeState = (homes: HomesHost | undefined): HomeState | null => useFollowed(homes?.state, homes?.onState)
+// The window's own home, by its state and its name: what several features say of where things are (shared/words/homeName.ts).
+export { useHomeName, useHomeState }
 
 /** The launcher a home's SSH connection runs where none is saved for it (transport-node's sshArguments): where Althar installs one. */
 export const USUAL_LAUNCHER = '"${XDG_DATA_HOME:-$HOME/.local/share}/althar-host-program/launcher"'
@@ -109,6 +85,8 @@ type Running = 'idle' | 'running' | 'done' | { readonly problem: string } | { re
 export const useHomeUpdating = (
   older: boolean,
   onDone?: () => void,
+  /** The last release without what the home lacks: its update is offered only once a release past it is out. */
+  since: string = LAST_WITHOUT_MAKING_PROJECTS,
 ): {
   readonly offer: HomeUpdateOffer
   readonly onUpdate?: () => void
@@ -148,7 +126,7 @@ export const useHomeUpdating = (
   const moving = checked?.change === 'data' ? checked : undefined
   if (asked !== undefined && installed !== 'custom' && running === 'idle') {
     if (news.isPending || news.isFetching) return { offer: { command, installed, release: 'checking' }, onCheckAgain: reconnect }
-    if (news.data != null && !releaseMakesProjects(news.data))
+    if (news.data != null && !releaseBrings(news.data, since))
       return { offer: { command, installed, release: 'unreleased' }, onCheckAgain: () => setFresh((at) => at + 1) }
   }
   if (update === undefined || installed !== 'known') return { offer: { command, installed }, onCheckAgain: reconnect }
@@ -166,6 +144,7 @@ export const useHomeUpdating = (
             { state: 'failed', problem: running.problem, ...(connected ? {} : { offline: true }) }
   return {
     offer: { command, installed, run },
+    // oxlint-disable-next-line althar/press-at-once -- Long work, shown under way from the press (running): what it did is only the home's to say.
     onUpdate: () => {
       if (running === 'running' || running === 'done') return
       const accepted = typeof running === 'object' && 'confirm' in running ? running.confirm.to : undefined
@@ -187,25 +166,13 @@ export const useHomeUpdating = (
   }
 }
 
-/**
- * The home the window is on, as its words name it: another computer's by its
- * name (runner-1), this one's as this computer is named (this Mac).
- */
-export const useHomeName = (): { readonly remote: boolean; readonly name: string } => {
-  const { client, host } = useServices()
-  const state = useHomeState(host.homes)
-  const remote = client.connection !== undefined
-  if (!remote) return { remote, name: device.this }
-  return { remote, name: state !== null && state.current.kind !== 'local' ? state.current.home.name : 'this home' }
-}
-
 /** Every home, as main knows it; null until first read. */
 export const useHomesOverview = (homes: HomesHost | undefined): HomesOverview | null => useFollowed(homes?.overview, homes?.onOverview)
 
 /** A home being set up over SSH, as main tells it; null while there's none, and until first read. */
 export const useHomeSetup = (homes: HomesHost | undefined): HomeSetup | null => useFollowed(homes?.setup, homes?.onSetup)
 
-/** Asks the window to show its homes, as File › Homes… does: the chip's menu, or Connect a home where there's no chip yet. */
+/** Asks the window to show its homes, as File › Computers… does: the chip's menu, or Connect a home where there's no chip yet. */
 export const showHomes = () => window.dispatchEvent(new Event('althar:show-homes'))
 
 export type HomesDialog = 'connect' | 'manage' | 'phones' | null
@@ -214,8 +181,10 @@ interface HomesUi {
   readonly dialog: HomesDialog
   /** How many chips are drawn: with none, there's no menu to open. */
   readonly chips: number
+  /** Add a worker…, asked from the menu: Settings › Computers opens it as it shows. */
+  readonly addWorker: boolean
 }
-let ui: HomesUi = { menu: false, dialog: null, chips: 0 }
+let ui: HomesUi = { menu: false, dialog: null, chips: 0, addWorker: false }
 const listeners = new Set<() => void>()
 /** What is open over this window for its homes. Each window is its own page, so this is the window's own. */
 export const homesUi = {

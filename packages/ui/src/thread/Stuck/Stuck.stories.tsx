@@ -3,9 +3,10 @@ import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { ModelBrowser } from '../../composer/ModelBrowser/ModelBrowser'
-import { MODEL_LIST, model, RUNTIMES, useModelPrefs } from '../../fixtures/models'
-import { STUCK } from '../../fixtures/stuck'
+import { MODEL_LIST, model, RUNTIMES, useModelPrefs } from '../../fixtures/world/models'
+import { STUCK } from '../../fixtures/thread/stuck'
 import type { ModelInfo } from '../../primitives/Model/Model'
+import { Code } from '../../primitives/Code/Code'
 import { States, statesOn } from '../../storybook/States'
 import { ThreadFrame } from '../../storybook/ThreadFrame'
 import { Stuck, type StuckProps } from './Stuck'
@@ -177,10 +178,10 @@ export const TellingTheLead: Story = {
     await userEvent.click(c.getByRole('button', { name: 'Tell the lead' }))
     await userEvent.type(
       c.getByRole('textbox', { name: 'What should it do instead?' }),
-      'Skip pre-1184 refunds in this test; MER-231 covers them.',
+      'Skip pre-1184 refunds in this test; KES-231 covers them.',
     )
     await userEvent.click(c.getByRole('button', { name: 'Send to the lead' }))
-    await expect(args.onTell).toHaveBeenCalledWith('Skip pre-1184 refunds in this test; MER-231 covers them.')
+    await expect(args.onTell).toHaveBeenCalledWith('Skip pre-1184 refunds in this test; KES-231 covers them.')
     await expect(document.activeElement).toHaveTextContent('Told the lead')
     await userEvent.click(c.getByRole('button', { name: 'Undo' }))
     await expect(c.getByRole('button', { name: 'Tell the lead' })).toBeInTheDocument()
@@ -265,7 +266,7 @@ export const OneAltharDoes: Story = {
     output: undefined,
     onTell: undefined,
     onAgain: fn(),
-    what: 'Althar couldn’t push the branch: the host said the token can’t write to meridian/api.',
+    what: 'Althar couldn’t push the branch: the host said the token can’t write to kestrel/api.',
     text: { abandon: 'Go on without it' },
   },
   play: async ({ args, canvasElement }) => {
@@ -448,6 +449,42 @@ export const WhyItCouldntStart: Story = {
   ),
 }
 
+/**
+ * Something on this computer stops its agent (DEV-285), as `.codex` at a repository's root, a file, stopped every Codex
+ * task of ai-teacher: no retry or other model gets past it, so it isn't tried again for the provider. The coordinator
+ * puts it right, first, from the card; once it is gone, the step goes on by itself.
+ */
+export const WhatStopsItHere: Story = {
+  // No other model gets past a file on this computer: none is offered.
+  render: (args) => <Stuck {...args} />,
+  args: {
+    ...asked,
+    step: 'Implement',
+    what: (
+      <>
+        Codex can't start: <Code>~/projects/ai-teacher/.codex</Code> is a file, not a folder.
+      </>
+    ),
+    fix: { label: 'Let the coordinator fix it', onFix: fn() },
+    onAgain: fn(),
+    primary: 'again',
+  },
+  play: async ({ canvasElement }) => {
+    const [first] = within(canvasElement).getAllByRole('button')
+    await expect(first).toHaveAccessibleName('Let the coordinator fix it')
+  },
+}
+
+/** Asked: the card says the coordinator has it, and still lets the person try again or stop. */
+export const WhatStopsItHereAsked: Story = {
+  render: WhatStopsItHere.render,
+  args: {
+    ...WhatStopsItHere.args,
+    fix: undefined,
+    said: 'The coordinator is looking into it. This step goes on by itself once the cause is gone.',
+  },
+}
+
 /** Not installed: Install opens the agent in Settings, where it is installed, then it is tried again. */
 export const NotInstalled: Story = {
   args: {
@@ -528,6 +565,19 @@ const reviewText = {
 /** A reviewer that went quiet: another reviewer, first; a review is never told what to do. */
 export const ReviewStalled: Story = {
   args: { ...asked, step: 'Review', what: 'Codex has gone quiet.', onAgain: fn(), primary: 'retry', text: reviewText },
+  play: offers('Review with another model', 'Review again', 'Skip the review'),
+}
+
+/** A reviewer that ended without its report, reminded and handed on: what it last did, so nobody opens its thread to tell why. */
+export const ReviewNoReport: Story = {
+  args: {
+    ...ReviewStalled.args,
+    what: "Claude Code stopped without saying whether the step is done. Althar refused its call althar: report_review: Althar can't tell what this does, and this role only reads. It last said: “Althar refused my call to report_review, so the review wasn't filed. Here it is in full for you to pass on to the lead.”",
+    tried: [
+      { id: 'reminded', what: 'Reminded it to report', result: 'it stopped again' },
+      { id: 'handed_on', what: 'Handed it to another model', result: 'that one stopped without a report too' },
+    ],
+  },
   play: offers('Review with another model', 'Review again', 'Skip the review'),
 }
 

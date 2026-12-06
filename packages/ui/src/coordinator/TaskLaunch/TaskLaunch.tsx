@@ -6,12 +6,12 @@ import { Brand } from '../../foundations/brands/brands'
 import type { ModelInfo } from '../../primitives/Model/Model'
 import { BlockerStands, TaskEnd, TaskStatus, WorksIn } from '../../foundations/vocabulary'
 import { blockerStandsText, taskEndText, type ChoiceWords } from '../../foundations/vocabularyText'
-import { useControlled } from '../../lib/controlled'
-import { useOnScreen } from '../../lib/onScreen'
-import { OverlayBoundary } from '../../lib/overlay'
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
-import { useReducedMotion } from '../../lib/motion'
+import { useControlled } from '../../lib/dom/controlled'
+import { useOnScreen } from '../../lib/dom/onScreen'
+import { OverlayBoundary } from '../../lib/dom/overlay'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
+import { useReducedMotion } from '../../lib/motion/motion'
 import { Button } from '../../primitives/Button/Button'
 import { CountdownRing } from '../../primitives/CountdownRing/CountdownRing'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -25,7 +25,7 @@ import { Segmented } from '../../primitives/Segmented/Segmented'
 import { BranchSelect } from '../../primitives/BranchSelect/BranchSelect'
 import { IssueRef, type IssueRefProps } from '../Issue/Issue'
 import s from './TaskLaunch.module.css'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 
 /*
  * The plan, before it runs. You hand the coordinator work in plain words; it
@@ -78,11 +78,15 @@ export interface LaunchStep {
   optional?: boolean
   /** Why it cannot be changed, in place of Skip: required by your rule. */
   fixed?: string
+  /** A line under it the person should know, as why its model isn't the one planned. */
+  note?: string
   skipped?: boolean
   /** Its runtime is out, so it waits for the reset. */
   waits?: boolean
-  /** How hard its model thinks, as named after the model: High. */
+  /** How hard its model was set to think, as named after the model: High. */
   effort?: string | null
+  /** How hard it thinks with none set, yours for the model or else the model's own: named in its place, a little dimmer. */
+  defaultEffort?: string | null
 }
 
 export interface LaunchPick {
@@ -129,7 +133,7 @@ export interface LaunchPlace {
 }
 
 /**
- * Where it runs (ADR-103), while it is held: the home, or one of the home's
+ * Where it runs (ADR-103), as it counts down or is held: the home, or one of the home's
  * workers. A menu beside where it works, at the head's end; what stops it
  * starting there under the head, with the way back to the home.
  */
@@ -166,6 +170,8 @@ export interface TaskLaunchText {
   from: string
   owner: (stepIndex: number, step: LaunchStep, k: number) => string
   skipped: string
+  /** Said to a screen reader after an effort no one set for the step, which shows dimmer. */
+  byDefault: string
   skip: string
   addBack: string
   /** Why a step waits: whose runtime is out, until when. */
@@ -244,6 +250,7 @@ export const taskLaunchText: TaskLaunchText = {
     return step.label
   },
   skipped: 'skipped',
+  byDefault: 'by default',
   skip: 'Skip',
   addBack: 'Add back',
   waits: (name, until) => `${name} is out; waits until ${until}`,
@@ -268,7 +275,7 @@ export const taskLaunchText: TaskLaunchText = {
   runsOn: 'Runs on',
   useHome: (home) => `Use ${home}`,
   toward: 'Works toward',
-  into: (end) => (end === TaskEnd.PushOnly ? 'toward' : 'into'),
+  into: (end) => (end === TaskEnd.PushOnly || end === TaskEnd.KeepHere ? 'toward' : 'into'),
   towardNote: 'This task only. The project’s branch is beside Run.',
   drafting: 'Putting a team together',
   phase: { writing: 'Writing the brief', sizing: 'Sizing it', lead: 'Choosing a lead', review: 'Choosing a reviewer', end: 'Almost ready' },
@@ -298,7 +305,7 @@ function shortWait(seconds: number) {
   return seconds < 100 ? `${seconds}s` : `${Math.ceil(seconds / 60)} min`
 }
 
-const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly] as const
+const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly, TaskEnd.KeepHere] as const
 
 /** Under the choice of where it works, only what the switch doesn't say: why, where the coordinator said or Local is taken, and what Local waits for. Null for nothing. */
 const whereLine = (worksIn: WorksIn, why: string | undefined, taken: string | null, t: TaskLaunchText) => {
@@ -947,11 +954,16 @@ export function TaskLaunch({
                 </span>
               ) : st.fixed !== undefined ? (
                 st.fixed
+              ) : st.note !== undefined ? (
+                st.note
               ) : i === 0 && phase === 'writing' ? (
                 <Going key="writing">{`${t.phase.writing}…`}</Going>
               ) : i === 0 && phase === 'sizing' ? (
                 <Going key="sizing">{`${t.phase.sizing}…`}</Going>
               ) : null
+            // The effort it runs at: the one set for it, or else its default.
+            const chosen = st.effort != null && st.effort !== ''
+            const effort = (chosen ? st.effort : st.defaultEffort) ?? ''
             const who =
               st.skipped === true ? (
                 <Roll key="skipped">
@@ -966,9 +978,15 @@ export function TaskLaunch({
                   </Roll>
                 )
               ) : (
-                <Roll key={`${agent.id}-${st.effort ?? ''}`}>
+                <Roll key={`${agent.id}-${effort}`}>
                   {agent.short}
-                  {st.effort != null && st.effort !== '' && <span className={s.effort}> {st.effort}</span>}
+                  {effort !== '' && (
+                    <span className={cx(s.effort, !chosen && s.byDefault)}>
+                      {' '}
+                      {effort}
+                      {!chosen && <VisuallyHidden> {t.byDefault}</VisuallyHidden>}
+                    </span>
+                  )}
                 </Roll>
               )
             const mark =
@@ -1007,7 +1025,14 @@ export function TaskLaunch({
           {endRow && (
             <Row
               i={rows.length}
-              node={<Node state={endState} mark={<Icon name={hideEnd || end === TaskEnd.PushOnly ? 'branch' : 'pr'} size={17} />} />}
+              node={
+                <Node
+                  state={endState}
+                  mark={
+                    <Icon name={end === TaskEnd.KeepHere ? 'computer' : hideEnd || end === TaskEnd.PushOnly ? 'branch' : 'pr'} size={17} />
+                  }
+                />
+              }
               link={null}
               label={hideEnd ? t.toward : t.endLabel}
               who={

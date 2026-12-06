@@ -1,9 +1,10 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 
-import { commandDown, LoadMeter, modKey, Offline, primaryDown, ProjectTabs, Room, TitleBar, UpdateReady } from '@althar/ui'
+import { LoadMeter, Offline, ProjectTabs, TitleBar } from '@althar/ui/chrome'
+import { commandDown, modKey, primaryDown, Room } from '@althar/ui/foundations'
 
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { HomeButton } from '../homes/HomeConnections'
 import { shownAddress } from '../../../main/browser/addresses'
 import { pages, usePageTabs } from '../browser/pages'
@@ -15,14 +16,15 @@ import { CarriedAtFoot, CarriedBack, CarriedPlace } from '../../shared/dictation
 import { LooseDictation, type Place, placeLoose } from '../../shared/dictation/Loose'
 import { PlanBar } from '../usage/PlanBar'
 import { SignInEnding } from '../usage/SignInEnding'
-import { useWindowChrome } from '../../shared/useWindowChrome'
-import { useOnline } from '../../shared/useOnline'
-import { useUpdate } from '../../shared/useUpdate'
+import { SignedOutLine } from '../../shared/account/SignedOutLine'
+import { useWindowChrome } from '../../shared/window/useWindowChrome'
+import { useOnline } from '../../shared/window/useOnline'
 import type { Destination } from '../../shared/dictation/sessions'
 import { tabsStoreOf } from './store'
 import { beside, byNumber } from './tabs'
 import s from './Tabs.module.css'
-import { setLoadPeek, useLoadPeek } from '../../shared/loadPeek'
+import { setLoadPeek, useLoadPeek } from '../../shared/window/loadPeek'
+import { BarUpdates } from '../updates/BarUpdates'
 import { SLOTS, useLoad } from './useLoad'
 import { useTabs } from './useTabs'
 
@@ -44,8 +46,9 @@ const text = {
  * window's one bar, with nothing of a screen's own: a project's views and a
  * task's faces are in the bar under it, the screen's header.
  * Before it, on every screen, how hard the computer works, in two short
- * meters the person may turn off (`useLoad`), that the computer is offline,
- * where it is, and a newer Althar ready to install, each in one quiet line; after it, at the very end, Althar's settings'
+ * meters the person may turn off (`useLoad`), and before them every update
+ * under one glyph (`BarUpdates`: Althar's, the window's home's, its
+ * workers'); that the computer is offline, and where it is, each in one quiet line; after it, at the very end, Althar's settings'
  * gear, whose quick settings ⌘, opens and closes, and whose All settings,
  * or ⌘⇧,, opens the settings' tab. Before there is any project there are no
  * tabs: the first screen has the whole window.
@@ -112,9 +115,8 @@ function TabsBar({
   quick: boolean
   onQuick: (open: boolean) => void
 }) {
-  const { host } = useServices()
+  const { host, client } = useServices()
   const chrome = useWindowChrome()
-  const update = useUpdate()
   const online = useOnline()
   const load = useLoad(tabs.tabs.length > 0 || tabs.others.length > 0)
   // Its popover opens from the meter, or from what else says how this computer's agents stand (Up next, held back). The bar
@@ -125,9 +127,11 @@ function TabsBar({
   // Pages in tabs of their own, after the projects': each named by its title, or where it is; closed, the page goes, and its tab takes the window back to where it came from.
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
-  // Althar's own tab, until it's closed; an update with news brings it back, with its dot.
+  // Althar's own tab, until it's closed; an update with news brings it back, with its dot. On another computer's home, the
+  // app's news is this computer's window's to tell: its tab shows there only while the window is on it.
   const news = useNews()
   const onAlthar = pathname === '/althar'
+  const altharTab = news.tab && (client.connection === undefined || onAlthar)
   const pageTabs = usePageTabs(host.pages).map(({ owner, state }) => ({
     id: owner,
     title: state === null ? text.page : state.title.trim() || shownAddress(state.address) || text.page,
@@ -151,7 +155,7 @@ function TabsBar({
       {...(tabs.settings.open
         ? { settings: { current: tabs.settings.current, onSelect: () => tabs.openSettings(), onClose: tabs.closeSettings } }
         : {})}
-      {...(news.tab
+      {...(altharTab
         ? {
             althar: {
               current: onAlthar,
@@ -174,6 +178,8 @@ function TabsBar({
       end={
         <>
           <HomeButton />
+          {/* Every update under one glyph, left of CPU and MEM: Althar's, the window's home's, its workers'. */}
+          <BarUpdates />
           {load.glance !== null && (
             <LoadMeter
               open={peek}
@@ -190,8 +196,8 @@ function TabsBar({
           )}
           <PlanBar open={usage.open} onOpenChange={usage.set} />
           {!online && <Offline />}
-          {update.ready !== null && <UpdateReady {...update.ready} />}
           <SignInEnding />
+          <SignedOutLine />
           <QuickSettings open={quick} onOpenChange={onQuick} onSettings={tabs.openSettings} />
         </>
       }

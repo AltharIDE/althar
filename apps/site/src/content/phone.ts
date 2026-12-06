@@ -11,7 +11,7 @@ export const PHONE_APP = {
   /** Google Play's page for Althar. */
   googlePlay: null as string | null,
   /** The Apple developer team that signs the iPhone app (apple-app-site-association). */
-  appleTeamId: null as string | null,
+  appleTeamId: '59A9XM7G7P' as string | null,
   /** SHA-256 fingerprints of the certificate that signs the Android app, colon-separated (assetlinks.json). */
   androidCertificates: [] as ReadonlyArray<string>,
   /** Both apps' identifier (althar-mobile's app.json). */
