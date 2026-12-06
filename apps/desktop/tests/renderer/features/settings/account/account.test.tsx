@@ -242,6 +242,34 @@ describe('Settings › Your account', () => {
     expect(client.scheduleCloudDeletion).toHaveBeenCalledOnce()
   })
 
+  it('deletes nothing where another account signed in while its dialog was open', async () => {
+    const { client, emit } = signedIn({ scheduleCloudDeletion: vi.fn(async () => ({ dueAt: '2026-11-05T10:00:00.000Z' })) })
+    withServices(<Settings />, client, fakeHost())
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
+    expect(within(screen.getByRole('dialog')).getByText(/@mara/)).toBeTruthy()
+    // A sign-in finished meanwhile, as Lena, and the runtime says the account changed: the dialog asked of Mara's
+    // account closes, and nothing is asked.
+    kept.account = { person: LENA }
+    act(() => emit({ _tag: 'CloudAccount' }))
+    expect(await screen.findByText('You signed in to another Althar account, so nothing was changed.')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(client.scheduleCloudDeletion).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing that can’t be taken back until it knows which account this is', async () => {
+    const { client } = signedIn({ scheduleCloudDeletion: vi.fn(async () => ({ dueAt: '2026-11-05T10:00:00.000Z' })) })
+    const { id: _id, ...unnamed } = MARA
+    kept.account = { person: unnamed }
+    withServices(<Settings />, client, fakeHost())
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
+    expect(await screen.findByText('Althar is still reading which account this is. Try again in a moment.')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: 'More for iCloud Keychain' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }))
+    expect(client.removeCloudPasskey).not.toHaveBeenCalled()
+    expect(client.scheduleCloudDeletion).not.toHaveBeenCalled()
+  })
+
   it('leaving the sign-in for it asks nothing more of the cloud', async () => {
     const { client } = signedIn({
       ...signingIn(() => null),
@@ -292,8 +320,9 @@ describe('Settings › Your account', () => {
 })
 
 describe('the picture', () => {
-  /** Files read only when a test says, in the order it says. */
+  /** Files read only when a test says, in the order it says, or failing to be. */
   const reads: Array<() => void> = []
+  const unreadable: Array<() => void> = []
   class SlowReader {
     result: string | null = null
     onload: (() => void) | null = null
@@ -303,11 +332,13 @@ describe('the picture', () => {
         this.result = `data:${file.type};base64,${btoa(file.name)}`
         this.onload?.()
       })
+      unreadable.push(() => this.onerror?.())
     }
   }
   afterEach(() => {
     vi.unstubAllGlobals()
     reads.length = 0
+    unreadable.length = 0
   })
   const choose = async (name: string) => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement
@@ -340,6 +371,33 @@ describe('the picture', () => {
     await act(async () => reads[2]?.())
     await waitFor(() => expect(client.removeCloudPicture).toHaveBeenCalledOnce())
     expect(picturesSent(client)).toEqual(['second.png'])
+  })
+
+  it('keeps the next one waiting on the one still being sent, when a file between can’t be read', async () => {
+    vi.stubGlobal('FileReader', SlowReader)
+    const answers: Array<() => void> = []
+    const { client } = signedIn({
+      setCloudPicture: vi.fn(
+        ({ bodyBase64 }: { bodyBase64: string }) =>
+          new Promise<CloudPerson>((resolve) => answers.push(() => resolve({ ...MARA, picture: `data:image/png;base64,${bodyBase64}` }))),
+      ),
+    })
+    withServices(<Settings />, client, fakeHost())
+    await screen.findByRole('textbox', { name: 'Name' })
+    // A is read and being sent; B can't be read; then C is chosen and read.
+    await choose('a.png')
+    await act(async () => reads[0]?.())
+    await waitFor(() => expect(picturesSent(client)).toEqual(['a.png']))
+    await choose('b.png')
+    await act(async () => unreadable[1]?.())
+    await choose('c.png')
+    await act(async () => reads[2]?.())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    // Nothing goes before A has been answered.
+    expect(picturesSent(client)).toEqual(['a.png'])
+    await act(async () => answers[0]?.())
+    await waitFor(() => expect(picturesSent(client)).toEqual(['a.png', 'c.png']))
+    await act(async () => answers[1]?.())
   })
 
   it('sends each in turn: one chosen while the one before is sent goes after it', async () => {
@@ -390,6 +448,7 @@ describe('Sign in again, from the window’s bar', () => {
   const taken: Array<string | undefined> = []
 
   it('starts one sign-in, and signing out later starts none', async () => {
+    taken.length = 0
     let confirmed = false
     const { client } = signedIn({ ...signingIn(() => (confirmed ? MARA : null)) })
     kept.account = { person: null, ended: { why: 'ran_out', person: MARA, at: '2026-12-06T09:00:00.000Z', aside: false } }

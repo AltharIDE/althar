@@ -462,6 +462,34 @@ describe('this computer’s Althar account, signed in', () => {
     }).pipe(Effect.provide(layer), onTestClock)
   })
 
+  it.effect('signs out without waiting on a renewal under way, which then keeps nothing and ends nothing', () => {
+    const { calls, kept, state, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* signedIn
+      // Ten minutes on, a read renews the token, and the cloud is slow to answer.
+      yield* TestClock.adjust(Duration.minutes(10))
+      const slow = gate()
+      state.hold = { route: 'POST /api/token', at: 'before', until: slow.until }
+      const reading = yield* Effect.forkChild(Effect.flip(account.places))
+      yield* settle
+      const out = yield* Effect.forkChild(account.signOut)
+      yield* settle
+      // Signed out here while the renewal still waits on the cloud.
+      expect(kept.has('cloud-session')).toBe(false)
+      expect(yield* account.account).toEqual({ person: null })
+      yield* Fiber.join(out)
+      // Answered late: renewed at the cloud, kept nowhere here, and nothing said to have ended elsewhere.
+      slow.open()
+      expect(yield* Fiber.join(reading)).toMatchObject({ why: 'signed_out' })
+      yield* settle
+      expect(kept.has('cloud-session')).toBe(false)
+      expect(kept.has('cloud-ended')).toBe(false)
+      expect(yield* account.account).toEqual({ person: null })
+      // The session it renewed is ended at the cloud with its new token.
+      expect(calls.filter((call) => call.path === '/api/sign-out').map((call) => call.authorization)).toEqual(['Bearer access-2'])
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
   it.effect('a call turned down after another account signed in meanwhile is neither renewed nor made again, and ends nothing', () => {
     const { calls, kept, state, layer } = cloud()
     return Effect.gen(function* () {

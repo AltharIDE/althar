@@ -126,6 +126,8 @@ const MADE = new Set([
   'PresetRefused',
   'SkillRefused',
   'PlacementRefused',
+  // Made by the account's handlers, of what Althar Cloud refused or couldn't be asked.
+  'CloudRefused',
 ])
 
 /** What a home's workers and its windows elsewhere ask of it that isn't there, which only a handler refuses. */

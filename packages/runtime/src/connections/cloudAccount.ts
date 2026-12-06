@@ -294,7 +294,9 @@ export class CloudAccount extends Context.Service<
       const origin = (config.cloudOrigin ?? CLOUD_ORIGIN).replace(/\/+$/, '')
       const fetch: Fetch = config.fetch ?? globalThis.fetch
       const flows = new Map<string, Flow>()
-      // The session is renewed, kept and forgotten one at a time: a refresh token used twice ends the session.
+      // The session is renewed one at a time, across the cloud's answer: a refresh token used twice ends the session.
+      const renewing = Semaphore.makeUnsafe(1)
+      // What is kept is read and written one at a time, never across a call to the cloud, so signing out never waits on one.
       const lock = Semaphore.makeUnsafe(1)
       // Which session is kept: one more each time a sign-in keeps one, or it is forgotten. Read and moved inside the lock.
       let era = 0
@@ -418,54 +420,82 @@ export class CloudAccount extends Context.Service<
           },
         })
 
-      /**
-       * The session as kept, its access token good for a minute more: renewed where it isn't, or where the cloud turned
-       * down the token kept now (`force`). Renewed, the new refresh token is kept in place of the one used. Held for a
-       * call (`on`), it is that call's session: where a sign-in has since kept another, the call goes on, on it, only
-       * for the same account, and otherwise nothing is renewed or ended on its behalf.
-       */
-      const fresh = (force: boolean, on?: Held): Effect.Effect<Held, CloudRefusal> =>
+      /** Why a renewal the cloud refused ended the session: elsewhere, or ran out; null where it may yet be renewed. */
+      const endedBy = (reason: string | null): Ended['why'] | null =>
+        reason === null ? null : ENDED_ELSEWHERE.has(reason) ? 'elsewhere' : RAN_OUT.has(reason) ? 'ran_out' : null
+
+      /** The session kept now, for a call whose own session went while it was renewed: the same account's, or none. */
+      const keptSince = (was: Kept) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
             const session = yield* kept
             if (session === null) return yield* refused('signed_out')
-            const replaced = on !== undefined && on.era !== era
+            if (!samePerson(was.person, session.person)) return yield* refused('another_account')
+            return { session, era }
+          }),
+        )
+
+      /**
+       * The session as kept, its access token good for a minute more: renewed where it isn't, or where the cloud turned
+       * down the token kept now (`force`). Renewed, the new refresh token is kept in place of the one used. Held for a
+       * call (`on`), it is that call's session: where a sign-in has since kept another, the call goes on, on it, only
+       * for the same account, and otherwise nothing is renewed or ended on its behalf. What the cloud answers a renewal
+       * is kept, or ends the session, only where that session is still the one kept: signed out, or signed in again,
+       * while the cloud answered, it is dropped.
+       */
+      const fresh = (force: boolean, on?: Held): Effect.Effect<Held, CloudRefusal> =>
+        renewing.withPermits(1)(
+          Effect.gen(function* () {
+            const { session, current } = yield* lock.withPermits(1)(Effect.map(kept, (found) => ({ session: found, current: era })))
+            if (session === null) return yield* refused('signed_out')
+            const replaced = on !== undefined && on.era !== current
             if (replaced && !samePerson(on.session.person, session.person)) return yield* refused('another_account')
             const now = yield* Clock.currentTimeMillis
             // Renewed where the cloud turned down the token kept now: not where another call turned down with it renewed it
             // already, or where a sign-in kept a new session since.
             const turnedDown = force && (on === undefined || (!replaced && on.session.accessToken === session.accessToken))
-            if (!turnedDown && Date.parse(session.expiresAt) - now > EARLY) return { session, era }
+            if (!turnedDown && Date.parse(session.expiresAt) - now > EARLY) return { session, era: current }
             const key = yield* keptKey
             if (key === null) {
-              yield* endHere('ran_out', session.person)
+              yield* lock.withPermits(1)(Effect.suspend(() => (era === current ? endHere('ran_out', session.person) : Effect.void)))
               return yield* refused('signed_out')
             }
             const answer = yield* renew(session, key)
-            if (!answer.ok) {
-              const why =
-                answer.reason === null
-                  ? null
-                  : ENDED_ELSEWHERE.has(answer.reason)
-                    ? 'elsewhere'
-                    : RAN_OUT.has(answer.reason)
-                      ? 'ran_out'
-                      : null
-              if (why === null) return yield* refused('unreachable')
-              yield* endHere(why, session.person)
-              return yield* refused('signed_out')
-            }
-            const tokens = Schema.decodeUnknownOption(Tokens)(answer.body)
-            if (tokens._tag === 'None') return yield* refused('unreachable')
-            const renewed: Kept = {
-              ...session,
-              accessToken: tokens.value.accessToken,
-              refreshToken: tokens.value.refreshToken,
-              expiresAt: new Date(now + tokens.value.expiresIn * 1000).toISOString(),
-              ...(tokens.value.session === undefined ? {} : { sessionId: tokens.value.session }),
-            }
-            yield* keep(renewed).pipe(Effect.catch(() => refused('refused')))
-            return { session: renewed, era }
+            const tokens = answer.ok ? Schema.decodeUnknownOption(Tokens)(answer.body) : null
+            const renewed: Kept | null =
+              tokens === null || tokens._tag === 'None'
+                ? null
+                : {
+                    ...session,
+                    accessToken: tokens.value.accessToken,
+                    refreshToken: tokens.value.refreshToken,
+                    expiresAt: new Date(now + tokens.value.expiresIn * 1000).toISOString(),
+                    ...(tokens.value.session === undefined ? {} : { sessionId: tokens.value.session }),
+                  }
+            const why = answer.ok ? null : endedBy(answer.reason)
+            const outcome = yield* lock.withPermits(1)(
+              Effect.gen(function* () {
+                if (era !== current) return 'moved' as const
+                if (why !== null) {
+                  yield* endHere(why, session.person)
+                  return 'ended' as const
+                }
+                if (renewed === null) return 'unreachable' as const
+                yield* keep(renewed).pipe(Effect.catch(() => refused('refused')))
+                return renewed
+              }),
+            )
+            if (outcome === 'ended') return yield* refused('signed_out')
+            if (outcome === 'unreachable') return yield* refused('unreachable')
+            if (outcome !== 'moved') return { session: outcome, era: current }
+            // Signed out while it was renewed: the session the cloud just renewed is ended there too, with its new token.
+            return yield* keptSince(session).pipe(
+              Effect.tapError((refusal) =>
+                refusal.why === 'signed_out' && renewed !== null
+                  ? background.fork('CloudAccount.signOut', ask('/sign-out', { token: renewed.accessToken }), scope)
+                  : Effect.void,
+              ),
+            )
           }),
         )
 
@@ -663,15 +693,18 @@ export class CloudAccount extends Context.Service<
           return flow?.fiber === undefined ? Effect.void : Fiber.interrupt(flow.fiber)
         })
 
-      /** Ends a session this computer has forgotten at the cloud, where it can be reached: renewed first where its token ended. */
+      /**
+       * Ends a session this computer has forgotten at the cloud, where it can be reached: renewed first where its token
+       * ended, after any renewal under way, whose refresh token would otherwise be used twice.
+       */
       const endAtCloud = (session: Kept) =>
         Effect.gen(function* () {
           let token = session.accessToken
           if (Date.parse(session.expiresAt) - (yield* Clock.currentTimeMillis) <= EARLY) {
             const key = yield* keptKey
-            const answer = key === null ? null : yield* renew(session, key)
+            const answer = key === null ? null : yield* renewing.withPermits(1)(renew(session, key))
             const tokens = answer?.ok === true ? Schema.decodeUnknownOption(Tokens)(answer.body) : null
-            // Ended there already, or unreached: forgotten here is what was asked.
+            // Ended there already, by a renewal under way as it was forgotten, or unreached: forgotten here is what was asked.
             if (tokens === null || tokens._tag === 'None') return
             token = tokens.value.accessToken
           }

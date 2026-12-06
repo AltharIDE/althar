@@ -40,10 +40,13 @@ import type { CloudSignInModel } from './useCloudSignIn'
  * before it goes isn't sent, so the last one chosen, or removing it, is what the cloud keeps.
  */
 
-/** What the person did that waits on them proving it is them, and the account they did it on, where its id is known. */
+/**
+ * What the person did that waits on them proving it is them, and the account they did it on, by its id: nothing that
+ * can't be taken back is asked without it.
+ */
 type Pending =
-  | { readonly kind: 'delete'; readonly account?: string }
-  | { readonly kind: 'way'; readonly way: SignInWay; readonly account?: string }
+  | { readonly kind: 'delete'; readonly account: string }
+  | { readonly kind: 'way'; readonly way: SignInWay; readonly account: string }
 
 /** Waiting on the person to prove it is them: by a passkey in their browser, or by signing in again. */
 export interface Proving {
@@ -170,10 +173,13 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
   const [waysSaid, setWaysSaid] = useState<string>()
   const [placesSaid, setPlacesSaid] = useState<string>()
   const [proving, setProving] = useState<Proving | null>(null)
-  const [deleting, setDeleting] = useState<{ readonly open: boolean; readonly busy: boolean; readonly problem?: string }>({
-    open: false,
-    busy: false,
-  })
+  // Deleting, asked of the account open as it was asked (`account`).
+  const [deleting, setDeleting] = useState<{
+    readonly open: boolean
+    readonly busy: boolean
+    readonly account?: string
+    readonly problem?: string
+  }>({ open: false, busy: false })
   const [deletingSaid, setDeletingSaid] = useState<string>()
   const [asked] = useState(() => Date.now())
   // The picture's changes, in the order they were made: the latest one's place, and the last one sent.
@@ -181,6 +187,12 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
   const pictureTurn = useRef(0)
   const pictureSent = useRef<Promise<unknown>>(Promise.resolve())
   const accountId = account?.person?.id
+  // Another account signed in, or none, while deleting was asked of one: what was asked of it closes, done for none.
+  if (deleting.open && deleting.account !== accountId) {
+    setDeleting({ open: false, busy: false })
+    if (proving?.pending.kind === 'delete') setProving(null)
+    setDeletingSaid(yourAccountText.anotherAccount)
+  }
 
   const person = (change: (was: CloudPerson) => CloudPerson) =>
     cache.setQueryData<CloudAccount>(keys.cloudAccount, (was) => (was?.person == null ? was : { ...was, person: change(was.person) }))
@@ -208,14 +220,12 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
       setProving((was) => (was === null ? was : { ...was, problem: messageOf(failure) }))
     })
 
-  const sendOf = (pending: Pending): Promise<unknown> => {
-    const on = pending.account === undefined ? {} : { account: pending.account }
-    return pending.kind === 'delete'
-      ? client.scheduleCloudDeletion(on)
+  const sendOf = (pending: Pending): Promise<unknown> =>
+    pending.kind === 'delete'
+      ? client.scheduleCloudDeletion({ account: pending.account })
       : pending.way.kind === 'passkey'
-        ? client.removeCloudPasskey({ passkeyId: pending.way.id, ...on })
-        : client.unlinkCloudProvider({ provider: pending.way.kind as CloudProvider, ...on })
-  }
+        ? client.removeCloudPasskey({ passkeyId: pending.way.id, account: pending.account })
+        : client.unlinkCloudProvider({ provider: pending.way.kind as CloudProvider, account: pending.account })
 
   /** Does what waits, the first time or again once the person says they proved it is them. */
   const attempt = (pending: Pending, again: boolean) =>
@@ -256,7 +266,7 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
             : null
         if (by === null) {
           setProving(null)
-          if (pending.kind === 'delete') setDeleting({ open: true, busy: false, problem: messageOf(failure) })
+          if (pending.kind === 'delete') setDeleting({ open: true, busy: false, account: pending.account, problem: messageOf(failure) })
           else setWaysSaid(messageOf(failure))
           return
         }
@@ -277,13 +287,12 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
   }, [waitingOnPasskey])
 
   // Signed in again to prove it, by the sign-in started for it: what waited goes on by itself, where it is the same
-  // account. Left, or signed in to another, nothing goes on.
+  // account, as the cloud names it. Left, or signed in to another, or to one it doesn't name, nothing goes on.
   const signedInAgain = proving?.by === 'signIn' && proving.started && !proving.busy ? signIn.done : null
   useEffect(() => {
     if (signedInAgain === null || proving === null) return
     signIn.cancel()
-    const asked = proving.pending.account
-    if (asked !== undefined && signedInAgain.id !== asked) {
+    if (signedInAgain.id === undefined || signedInAgain.id !== proving.pending.account) {
       setProving(null)
       if (proving.pending.kind === 'delete') {
         setDeleting({ open: false, busy: false })
@@ -308,9 +317,17 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
         setProblems((was) => ({ ...was, picture: undefined }))
         show()
       },
-      // Called as it is shown, so its place in line is taken at once.
+      // Called as it is shown, so its place in line is taken at once. A file that can't be read still waits its turn, so
+      // the one after it never goes before the one before it has.
       send: () => {
-        const sending = Promise.all([read(), pictureSent.current]).then(([body]) => (current() ? send(body) : null))
+        const reading = read().then(
+          (body) => ({ body }),
+          (failure: unknown) => ({ failure }),
+        )
+        const sending = Promise.all([reading, pictureSent.current]).then(([was]) => {
+          if ('failure' in was) throw was.failure
+          return current() ? send(was.body) : null
+        })
         pictureSent.current = sending.catch(() => undefined)
         return sending
       },
@@ -380,7 +397,12 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
     readWaysAgain,
     removeWay: (way) => {
       if (way.kind === 'email') return
-      attempt({ kind: 'way', way, ...(accountId === undefined ? {} : { account: accountId }) }, false)
+      if (accountId === undefined) {
+        setWaysSaid(yourAccountText.accountUnread)
+        readAccountAgain()
+        return
+      }
+      attempt({ kind: 'way', way, account: accountId }, false)
     },
     addPasskey: () => {
       const page = waysRead.data?.addPasskey
@@ -423,16 +445,21 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
       ...(deletingProblem === undefined ? {} : { problem: deletingProblem }),
       ...(deletingSaid === undefined ? {} : { said: deletingSaid }),
     },
+    // Asked of the account open now, by its id: not yet read, nothing is asked.
     askDelete: () => {
+      if (accountId === undefined) {
+        setDeletingSaid(yourAccountText.accountUnread)
+        readAccountAgain()
+        return
+      }
       setDeletingSaid(undefined)
-      setDeleting({ open: true, busy: false })
+      setDeleting({ open: true, busy: false, account: accountId })
     },
-    // The account it was asked of: what waits on proof keeps it, so it goes on only for that one.
-    deleteAccount: () =>
-      attempt(
-        provingDelete?.pending ?? { kind: 'delete', ...(accountId === undefined ? {} : { account: accountId }) },
-        provingDelete !== null,
-      ),
+    // For the account the dialog was opened for: what waits on proof keeps it, so it goes on only for that one.
+    deleteAccount: () => {
+      if (provingDelete !== null) attempt(provingDelete.pending, true)
+      else if (deleting.account !== undefined) attempt({ kind: 'delete', account: deleting.account }, false)
+    },
     closeDelete: () => {
       if (proving?.started === true) signIn.cancel()
       setProving(null)

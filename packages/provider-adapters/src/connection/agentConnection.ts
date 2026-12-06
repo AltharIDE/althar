@@ -23,7 +23,7 @@ import {
   takingBackground,
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
-import { altharToolOf, type McpCall, mcpCallOf } from '../servers/mcpCalls'
+import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -374,12 +374,14 @@ const SILENT_AFTER_REFUSAL =
 const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
 
 const permissionRequest = (params: acp.RequestPermissionRequest): PermissionRequest => {
-  const mcp = mcpCallOf(params.toolCall.title ?? '', params.toolCall._meta)
-  // A command's title is its text, which could read as a tool's name: only a call that isn't one is named by its title.
+  const { title, _meta: meta, rawInput: input } = params.toolCall
+  const mcp = mcpCallOf(title ?? '', meta, input)
+  // A command's title is its text, which could read as a tool's name: only a call that isn't one is named by its title. Codex's
+  // bridge asks for an MCP call as `execute` too, and says it in the input it shapes (`mcpCallInInput`).
   const althar =
-    params.toolCall.kind === 'execute' && !hasToolName(params.toolCall._meta)
+    params.toolCall.kind === 'execute' && !hasToolName(meta) && mcpCallInInput(input) === undefined
       ? undefined
-      : altharToolOf(params.toolCall.title ?? '', params.toolCall._meta)
+      : altharToolOf(title ?? '', meta, input)
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,

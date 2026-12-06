@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path'
 
 import { Effect } from 'effect'
 
-import { commitTree, git, treeOf } from '../../kit/git/git'
+import { commitTree, git, workTreeOf } from '../../kit/git/git'
 
 /*
  * What a review reads (docs/architecture/04, 05): a throwaway copy of the
@@ -12,7 +12,9 @@ import { commitTree, git, treeOf } from '../../kit/git/git'
  * sandbox lands in the copy rather than in the lead's work; and the copy
  * doesn't move if the person talks to the lead during the review. Each round
  * commits the worktree's tree (untracked files included) as a snapshot the
- * record keeps, and the copy checks it out.
+ * record keeps, and the copy checks it out. Althar's own folder, `.althar/`,
+ * is as the head has it: what the lead keeps there, its screenshots say, is
+ * never reviewed work, so a commit of the work holds what the review read.
  */
 
 /**
@@ -44,7 +46,7 @@ export const evidenceFolderOf = (copy: string) => join(dirname(copy), '.evidence
 /** Snapshots the worktree as it stands and makes the review copy hold it: the snapshot's commit and tree. */
 export const snapshotForReview = (worktree: string, round: number) =>
   Effect.gen(function* () {
-    const tree = yield* treeOf(worktree)
+    const tree = yield* workTreeOf(worktree)
     const head = yield* git(worktree, 'rev-parse', 'HEAD')
     const commit = yield* commitTree(worktree, tree, head, `What review round ${round + 1} reads`)
     const copy = reviewCopyOf(worktree)

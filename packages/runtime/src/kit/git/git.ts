@@ -469,6 +469,47 @@ export const treeOf = (cwd: string): Effect.Effect<string, GitFailed> =>
     (copy) => cleanUp(dirname(copy), "where a worktree's tree was read"),
   )
 
+/**
+ * Althar's own folder in a worktree, `.althar/`: its scratch, canvases, evidence and saved CI logs, whether or not the
+ * repository ignores it. Never the work itself.
+ */
+export const ALTHAR_FOLDER = '.althar'
+
+/**
+ * What a worktree holds as its work, as a tree id: as `treeOf`, but Althar's own folder as its head commit has it, so
+ * what a lead keeps there, a screenshot it hands as evidence, say, never counts, in a repository that doesn't ignore it.
+ * Staging never goes into that folder: a clone the lead left there, with or without commits, is never read.
+ */
+export const workTreeOf = (cwd: string): Effect.Effect<string, GitFailed> =>
+  Effect.acquireUseRelease(
+    indexCopy(cwd, ['add', '-A']),
+    (copy) =>
+      Effect.gen(function* () {
+        yield* run(60_000, cwd, ['add', '-A', '--', '.', `:(exclude)${ALTHAR_FOLDER}`], { GIT_INDEX_FILE: copy })
+        yield* run(60_000, cwd, ['reset', '-q', 'HEAD', '--', ALTHAR_FOLDER], { GIT_INDEX_FILE: copy })
+        return yield* run(60_000, cwd, ['write-tree'], { GIT_INDEX_FILE: copy })
+      }),
+    (copy) => cleanUp(dirname(copy), "where a worktree's tree was read"),
+  )
+
+/**
+ * A tree's work, as a tree id: the tree with Althar's own folder taken out of it, or the tree itself where it has none.
+ * Every other entry is as it was, a submodule's commit too, whatever the repository's settings would have a diff skip.
+ */
+const workOf = (cwd: string, tree: string): Effect.Effect<string, GitFailed> =>
+  Effect.gen(function* () {
+    const entries = (yield* gitExactly(cwd, 'ls-tree', '-z', `${tree}^{tree}`)).split('\0').filter((entry) => entry !== '')
+    const kept = entries.filter((entry) => entry.slice(entry.indexOf('\t') + 1) !== ALTHAR_FOLDER)
+    if (kept.length === entries.length) return yield* git(cwd, 'rev-parse', `${tree}^{tree}`)
+    return (yield* gitWithInput(cwd, kept.map((entry) => `${entry}\0`).join(''), 'mktree', '-z')).trim()
+  })
+
+/** Whether two trees, or commits, hold the same work: the same tree, Althar's own folder aside (`workTreeOf`). False where git can't tell. */
+export const sameWork = (cwd: string, one: string, other: string): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    return (yield* workOf(cwd, one)) === (yield* workOf(cwd, other))
+  }).pipe(Effect.orElseSucceed(() => false))
+
 /** Who Althar commits as: its snapshots, and a new repository's first commit where git doesn't know who the person is. */
 const ALTHAR_IDENTITY = {
   GIT_AUTHOR_NAME: 'Althar',

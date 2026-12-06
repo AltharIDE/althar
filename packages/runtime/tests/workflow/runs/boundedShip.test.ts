@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -326,6 +326,85 @@ describe('a Ship publishes its accepted boundary', () => {
       yield* done(task.taskId)
       assert.strictEqual(git(bare, 'rev-parse', `${BRANCH}^{tree}`), reviewed)
       assert.isNotNull(yield* heldAt(task.taskId))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('publishes the committed work its review read, though the lead’s screenshots lie untracked in Althar’s own folder', () => {
+    // althar-cloud#10: a repository that doesn't ignore `.althar/`, the lead's evidence left there untracked. The review read the
+    // work as committed; Ship once found no commit holding the screenshots too, and refused.
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working, '[review:pass]', 'none')
+      yield* (yield* Runs).reshape({ taskId: task.taskId, end: 'draft', actorId: (yield* Instance).personId })
+      commitIn(task.path, 'accepted.txt', 'Work admitted to Ship')
+      mkdirSync(join(task.path, '.althar', 'shots'), { recursive: true })
+      writeFileSync(join(task.path, '.althar', 'shots', 'welcome.png'), 'a picture\n')
+      assert.include(git(task.path, 'status', '--porcelain'), '.althar/')
+      const work = git(task.path, 'rev-parse', 'HEAD^{tree}')
+      yield* ship(task.taskId)
+      yield* done(task.taskId)
+      assert.lengthOf(yield* sql`SELECT id FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck'`, 0)
+      assert.strictEqual(git(bare, 'rev-parse', `${BRANCH}^{tree}`), work)
+      // What the review read is that commit's work: nothing of Althar's folder in it.
+      const [read] = yield* sql<{ treeSha: string }>`
+        SELECT s.tree_sha FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+        JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
+        WHERE r.task_id = ${task.taskId} AND n.node_key = 'review' ORDER BY s.taken_at DESC, s.rowid DESC LIMIT 1`
+      assert.strictEqual(read?.treeSha, work)
+      assert.lengthOf(github.changes, 1)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('carries on a Ship stuck on a review copy that held the lead’s screenshots, tried again, to its pull request', () => {
+    // As althar-cloud#10's Ship stood: its saved review copy, made before Althar's folder was set aside, holds .althar/shots, and
+    // Ship refused for want of a commit holding them. Tried again, it publishes the commit of the work that copy read.
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working, '[review:pass]', 'none')
+      yield* (yield* Runs).reshape({ taskId: task.taskId, end: 'draft', actorId: (yield* Instance).personId })
+      commitIn(task.path, 'accepted.txt', 'Work admitted to Ship')
+      // Stuck first as any Ship whose review read what no commit holds.
+      appendFileSync(join(task.path, 'uncommitted.txt'), 'Not committed yet\n')
+      yield* ship(task.taskId)
+      const [call] = yield* until(
+        sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck' AND state = 'open'`,
+        (rows) => rows.length === 1,
+      )
+      // The saved copy, made as copies were then: every untracked file, the screenshots in Althar's folder among them.
+      rmSync(join(task.path, 'uncommitted.txt'))
+      mkdirSync(join(task.path, '.althar', 'shots'), { recursive: true })
+      writeFileSync(join(task.path, '.althar', 'shots', 'welcome.png'), 'a picture\n')
+      git(task.path, 'add', '-A')
+      const tree = git(task.path, 'write-tree')
+      git(task.path, 'reset', '-q')
+      const old = git(
+        task.path,
+        '-c',
+        'user.name=Althar',
+        '-c',
+        'user.email=althar@localhost',
+        'commit-tree',
+        tree,
+        '-p',
+        'HEAD',
+        '-m',
+        'What review round 1 reads',
+      )
+      assert.include(git(task.path, 'ls-tree', '-r', '--name-only', old), '.althar/shots/welcome.png')
+      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE runs SET parameters = json_set(parameters, ${`$.ships.snapshots.${workspace?.id ?? ''}`}, ${old})
+        WHERE task_id = ${task.taskId} AND plan_id IS NULL AND json_extract(parameters, '$.ships.snapshots') IS NOT NULL`
+      const work = git(task.path, 'rev-parse', 'HEAD^{tree}')
+      yield* (yield* Runs).answerStuck({
+        envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+        attentionId: call?.id ?? '',
+        answer: { kind: 'retry', agentId: 'codex' },
+      })
+      yield* done(task.taskId)
+      assert.strictEqual(git(bare, 'rev-parse', `${BRANCH}^{tree}`), work)
+      assert.lengthOf(github.changes, 1)
     }).pipe(Effect.provide(withHost(github)))
   })
 

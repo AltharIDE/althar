@@ -1,4 +1,4 @@
-import type { McpCall } from '@althar/provider-adapters'
+import { type McpCall, mcpArgumentsOf } from '@althar/provider-adapters'
 
 /*
  * What a call to one of the person's MCP servers does (ADR-097, "MCP calls
@@ -111,9 +111,9 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
   return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(words.includes('merge') ? ['merge'] : []), ...words]
 }
 
-/** What one MCP call does, read by its server's tool and arguments. */
+/** What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too. */
 export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
-  const input = record(rawInput)
+  const input = record(mcpArgumentsOf(rawInput))
   const name = wordsInName(call.tool)
   const general = name.length === 1 && (name[0] === 'graphql' || name[0] === 'api') ? generalOf(input) : undefined
   const words = general ?? name

@@ -11,6 +11,8 @@ import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
+import { played, script } from '@althar/provider-adapters/testing'
+
 import { repository, runtime, until } from '../../support/support'
 
 /*
@@ -149,6 +151,41 @@ describe('a step that ends without its report', () => {
       assert.match(said?.title ?? '', /takes the review over\.$/)
     }).pipe(Effect.provide(withQueries(':memory:', {}, { each: { codex: { noReport: true } } }))),
   )
+
+  it.live('takes a Codex reviewer’s report, asked for as Codex asks for an MCP call, never read as a command', () => {
+    // codex-acp 2.13.0 asks for Althar's tool as kind `execute`, titled `althar: report_review`: the reader rules once took
+    // `althar:` for a command, and the review was handed over without its report (althar-cloud#10).
+    const reviewer = script({
+      reviewer: [[{ call: 'report_review', asks: 'codex', input: { verdict: 'pass', summary: 'The heading holds.' } }]],
+    })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, task } = yield* planned('Fix the heading. [lead:commit] [lead:finish]', [
+        { key: 'implement', agentId: 'claude-code' },
+        { key: 'review', agentId: 'codex' },
+      ])
+      yield* until(
+        Effect.map((yield* Queries).board(projectId), (board) => board.tasks),
+        (cards) => cards[0]?.phase === 'ready',
+      )
+      played(reviewer)
+      assert.deepStrictEqual(
+        reviewer.answered.map((one) => [one.call, one.refused]),
+        [['report_review', false]],
+      )
+      // Its own reviewer reported: nobody took the review over, and the round passed on its word.
+      const reviews = yield* sql<{ agentId: string; verdict: string | null }>`
+        SELECT s.agent_id, json_extract(a.output, '$.verdict') AS verdict FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+        JOIN provider_sessions s ON s.id = a.provider_session_id JOIN threads t ON t.id = s.thread_id
+        WHERE t.task_id = ${task.taskId} AND n.node_key = 'review' ORDER BY a.admitted_at`
+      assert.deepStrictEqual(
+        reviews.map((one) => [one.agentId, one.verdict]),
+        [['codex', 'pass']],
+      )
+      assert.lengthOf(yield* saidOf(task.threadId), 0)
+      assert.lengthOf(yield* missed, 0)
+    }).pipe(Effect.provide(withQueries(':memory:', {}, { each: { codex: { script: reviewer } } })))
+  })
 
   it.live('needs the person, as before, where no other model is free', () =>
     Effect.gen(function* () {
