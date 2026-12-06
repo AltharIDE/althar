@@ -1,4 +1,5 @@
 import { namedByFindings } from '../../kit/files/findingPaths'
+import { ConnectorFailed } from '@althar/connectors'
 import type { ShipRoute } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, type NodeAttemptId, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
@@ -12,7 +13,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import type { ChangeSummary, Published } from '../changes/changeRecords'
 import { NotConnected } from '../../connections/connections'
-import { NoChangeToOpen, NotFound, ShipRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, NoChangeToOpen, NotFound, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { unbranched } from '../../workspace/worktrees/firstWrite'
 import { commitOf, commitsAhead, git, gitOutcome, uncommittedFiles } from '../../kit/git/git'
@@ -1329,8 +1330,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       [] as ReadonlyArray<string>,
     )
 
-  /** How long a host may take to start a pull request's checks, from when it first refused it for them. */
-  const CHECKS_START_WITHIN = 10 * 60_000
+  /** How long a host may take to start a pull request's checks, from when it first refused it for them: ten minutes, as it looks every 30 seconds. */
+  const CHECKS_START_WITHIN = externalEvery * 20
 
   /** The pull requests, by run and address, whose host refused them while their checks ran, as `mergeOne` keeps them: since when. */
   const refusedWhileChecking = new Map<string, number>()
@@ -1363,6 +1364,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       const holds = (standing: MergeStanding) =>
         standing.kind === 'waiting' && (standing.unstarted !== true || at - (refusedWhileChecking.get(key) ?? at) < CHECKS_START_WITHIN)
       const standing = yield* Effect.exit(mergeStandingOf(changes, run.taskId, url, refusedWhileChecking.has(key)))
+      // Seen green as it was sent, a refusal isn't of its checks: it is said, never sent again for them.
+      const greenWhenSent = Exit.isSuccess(standing) && standing.value.kind === 'merge' && standing.value.green === true
       if (Exit.isSuccess(standing)) {
         const now = standing.value
         if (now.kind === 'gone') return 'done' as const
@@ -1374,22 +1377,33 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (now.kind === 'waiting' && holds(now)) return yield* waits(now)
       }
       // To merge, or its host couldn't say: merged as it stands, as Review and merge always did, where its route still
-      // goes that far as the merge is sent. Refused while its required checks still run, it waits on them after all.
-      const merged = yield* Effect.exit(changes.mergeAsItStands(run.taskId, url, stillMerges(run)))
-      if (Exit.isSuccess(merged)) return 'done' as const
-      if (Cause.hasInterruptsOnly(merged.cause)) return yield* Effect.interrupt
-      if (Option.getOrUndefined(Cause.findErrorOption(merged.cause)) instanceof NotMergingNow) return 'rerouted' as const
-      // Its checks read past its queue: one still running, or none started yet, is what the host waits on.
-      const again = yield* Effect.exit(mergeStandingOf(changes, run.taskId, url, true))
-      if (Exit.isSuccess(again) && again.value.kind === 'waiting' && holds(again.value)) {
-        if (!refusedWhileChecking.has(key)) refusedWhileChecking.set(key, at)
-        yield* Effect.logInfo('A Ship’s merge was refused while its checks ran: it waits on them', merged.cause)
-        return yield* waits(again.value)
+      // goes that far as the merge is sent. Refused outright while checks it is held to run or haven't started, it waits on
+      // them after all; refused as they turned green, before it read them again, it is sent once more.
+      for (let sent = 1; ; sent++) {
+        const merged = yield* Effect.exit(changes.mergeAsItStands(run.taskId, url, stillMerges(run)))
+        if (Exit.isSuccess(merged)) return 'done' as const
+        if (Cause.hasInterruptsOnly(merged.cause)) return yield* Effect.interrupt
+        const error = Option.getOrUndefined(Cause.findErrorOption(merged.cause))
+        if (error instanceof NotMergingNow) return 'rerouted' as const
+        // Only a host's plain no, or a head that moved as it merged: a denial, a lost answer or an uncertain write is said as it is.
+        const definite = (error instanceof ConnectorFailed && error.reason === 'rejected') || error instanceof ChangedSinceSeen
+        const again = definite ? yield* Effect.exit(mergeStandingOf(changes, run.taskId, url, true)) : undefined
+        if (again !== undefined && Exit.isSuccess(again)) {
+          if (holds(again.value) && again.value.kind === 'waiting') {
+            if (!refusedWhileChecking.has(key)) refusedWhileChecking.set(key, at)
+            yield* Effect.logInfo('A Ship’s merge was refused while its checks ran: it waits on them', merged.cause)
+            return yield* waits(again.value)
+          }
+          if (again.value.kind === 'merge' && again.value.green === true && !greenWhenSent && sent === 1) {
+            yield* Effect.logInfo('A Ship’s merge was refused as its checks turned green: it is sent again', merged.cause)
+            continue
+          }
+        }
+        // What the host said, whole, for the log: its notice has its last line.
+        yield* Effect.logWarning('A Ship’s merge was refused', merged.cause)
+        yield* say(`Shipped, but not merged: ${summarize(merged.cause) || 'its host refused the merge.'}`)
+        return 'done' as const
       }
-      // What the host said, whole, for the log: its notice has its last line.
-      yield* Effect.logWarning('A Ship’s merge was refused', merged.cause)
-      yield* say(`Shipped, but not merged: ${summarize(merged.cause) || 'its host refused the merge.'}`)
-      return 'done' as const
     }).pipe(Effect.tap((one) => Effect.sync(() => one !== 'waiting' && refusedWhileChecking.delete(key))))
   }
 

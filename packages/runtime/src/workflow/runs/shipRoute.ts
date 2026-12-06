@@ -222,18 +222,23 @@ export const taskShipRoute = (changes: Changes['Service'], taskId: string) =>
  * now, as its branch's merge queue waits for the checks itself, or every check it requires has passed (or the host
  * can't say which); waiting, on the required checks still to finish (optional ones never hold it); or not to merge, a
  * required check having failed, by name. `refused`: its host refused to merge it or put it in its queue, so its checks are
- * read though its branch has a queue, and none reported yet is checks that haven't started (`unstarted`), which it waits
- * for too, for as long as its caller lets it.
+ * read though its branch has a queue; those it is held to only missing, none queued or running, are checks that haven't
+ * started (`unstarted`), which it waits for as long as its caller lets it.
  */
 export type MergeStanding =
   | { readonly kind: 'gone'; readonly name: string }
-  | { readonly kind: 'merge'; readonly name: string }
+  | {
+      readonly kind: 'merge'
+      readonly name: string
+      /** Every check it is held to has passed, as read now. */
+      readonly green?: true
+    }
   | {
       readonly kind: 'waiting'
       readonly name: string
       readonly target: string
       readonly on: ReadonlyArray<string>
-      /** Refused with none of its checks reported: they haven't started, or never will. */
+      /** Refused with none of the checks it is held to queued or running: they haven't started, or never will. */
       readonly unstarted?: true
     }
   | { readonly kind: 'failed'; readonly name: string; readonly failed: ReadonlyArray<string> }
@@ -254,10 +259,22 @@ export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url
     const ran: ReadonlyArray<Check> | null = read.headSha === null ? null : yield* host.checks(repository, read.headSha)
     const rules: MergeRules | null =
       host.mergeRules === undefined ? null : yield* host.mergeRules(repository, read).pipe(Effect.orElseSucceed(() => null))
-    const need = checksNeedOf(ran === null || read.headSha === null ? null : checksOf(read.headSha, ran), rules?.requiredChecks ?? null)
+    const required = rules?.requiredChecks ?? null
+    const need = checksNeedOf(ran === null || read.headSha === null ? null : checksOf(read.headSha, ran), required)
     if (need.state === 'unmet') return { kind: 'failed', name, failed: need.who ?? [] } satisfies MergeStanding
-    if (need.state === 'waiting') return { kind: 'waiting', name, target: read.target, on: need.who ?? [] } satisfies MergeStanding
-    // Refused with no check reported on it yet: they haven't started, as right after a pull request opens.
-    if (refused && ran?.length === 0) return { kind: 'waiting', name, target: read.target, on: [], unstarted: true } satisfies MergeStanding
-    return { kind: 'merge', name } satisfies MergeStanding
+    // Refused, a check it is held to that is queued or running will finish; one only missing may never start.
+    const counted = (check: Check) => !Array.isArray(required) || (required as ReadonlyArray<string>).includes(check.name)
+    const unstarted = refused && (ran ?? []).every((check) => !counted(check) || (check.state !== 'queued' && check.state !== 'running'))
+    if (need.state === 'waiting')
+      return {
+        kind: 'waiting',
+        name,
+        target: read.target,
+        on: need.who ?? [],
+        ...(unstarted ? { unstarted: true as const } : {}),
+      } satisfies MergeStanding
+    // Refused with no check reported on it, and its host not saying which it needs: they haven't started, or never will.
+    if (refused && ran?.length === 0 && need.state === 'unknown')
+      return { kind: 'waiting', name, target: read.target, on: [], unstarted: true } satisfies MergeStanding
+    return { kind: 'merge', name, ...(need.state === 'met' ? { green: true as const } : {}) } satisfies MergeStanding
   })
