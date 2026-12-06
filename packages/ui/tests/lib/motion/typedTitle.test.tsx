@@ -83,7 +83,7 @@ describe('a title being typed in, in its crumb', () => {
     const { render, screen, fireEvent } = await import('@testing-library/react')
     const { BackCrumb } = await import('../../../src/chrome/BackCrumb/BackCrumb')
     const onRename = vi.fn()
-    render(<BackCrumb to="meridian" onBack={() => {}} title="Repair sessions" shown={'Repair se▏'} onRename={onRename} />)
+    render(<BackCrumb to="kestrel" onBack={() => {}} title="Repair sessions" shown={'Repair se▏'} onRename={onRename} />)
     fireEvent.click(screen.getByRole('button', { name: /Rename: Repair sessions/ }))
     const field = screen.getByRole('textbox', { name: 'Rename' })
     expect((field as HTMLInputElement).value).toBe('Repair sessions')

@@ -28,16 +28,16 @@ test.skip(models === undefined || voice === undefined, 'Set ALTHAR_REAL_SPEECH a
 
 test('writes down a real voice with the real model', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-speech-'))
-  const meridian = repository(home, 'meridian')
-  mkdirSync(join(meridian, 'src'))
-  writeFileSync(join(meridian, 'src', 'RefundLedger.ts'), 'export class RefundLedger {\n  idempotencyKey = ""\n  useEffect() {}\n}\n')
-  execFileSync('git', ['add', '.'], { cwd: meridian })
-  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@a.test', 'commit', '-q', '-m', 'Ledger'], { cwd: meridian })
+  const kestrel = repository(home, 'kestrel')
+  mkdirSync(join(kestrel, 'src'))
+  writeFileSync(join(kestrel, 'src', 'RefundLedger.ts'), 'export class RefundLedger {\n  idempotencyKey = ""\n  useEffect() {}\n}\n')
+  execFileSync('git', ['add', '.'], { cwd: kestrel })
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@a.test', 'commit', '-q', '-m', 'Ledger'], { cwd: kestrel })
   mkdirSync(join(home, 'profile', 'speech'), { recursive: true })
   symlinkSync(join(models ?? '', 'parakeet-tdt-0.6b-v3-int8'), join(home, 'profile', 'speech', 'parakeet-tdt-0.6b-v3-int8'))
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_MICROPHONE: '1' })
   try {
-    await openFirstProject(electronApp, page, meridian)
+    await openFirstProject(electronApp, page, kestrel)
     // The recording, played into the microphone once, then silence: Chromium's own fake microphone only beeps.
     await page.evaluate(
       async (wav) => {

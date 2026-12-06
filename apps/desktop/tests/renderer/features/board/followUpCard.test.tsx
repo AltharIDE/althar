@@ -21,8 +21,8 @@ const followUp = (overrides: Partial<ChangeSummary> = {}): ChangeSummary =>
   change({
     number: 767,
     title: 'After #763: Stop summing task timing into every snapshot',
-    url: 'https://github.com/meridian/api/pull/767',
-    repository: 'meridian/althar',
+    url: 'https://github.com/kestrel/api/pull/767',
+    repository: 'kestrel/althar',
     draft: false,
     additions: 1,
     deletions: 42,

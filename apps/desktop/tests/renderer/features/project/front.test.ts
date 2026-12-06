@@ -67,30 +67,30 @@ describe('a project’s header', () => {
     const open = vi.fn()
     const parts = partsOf({
       repositories: [
-        { id: 'api', name: 'meridian-api', host: on('github', 'meridian/api', 'ready') },
-        { id: 'web', name: 'meridian-web', host: on('github', 'meridian/web', null) },
-        { id: 'ops', name: 'meridian-ops', host: null },
+        { id: 'api', name: 'kestrel-api', host: on('github', 'kestrel/api', 'ready') },
+        { id: 'web', name: 'kestrel-web', host: on('github', 'kestrel/web', null) },
+        { id: 'ops', name: 'kestrel-ops', host: null },
       ],
       names: [],
       host: github,
-      trackers: [{ product: 'linear', at: 'linear.app', key: 'MER', url: 'https://linear.app/acme/team/MER', connections: [] }],
+      trackers: [{ product: 'linear', at: 'linear.app', key: 'KES', url: 'https://linear.app/acme/team/KES', connections: [] }],
       open,
     })
     expect(parts.map(({ id, name, brand, openLabel }) => ({ id, name, brand, openLabel }))).toEqual([
-      { id: 'api', name: 'meridian-api', brand: Brand.GitHub, openLabel: 'Open on GitHub' },
+      { id: 'api', name: 'kestrel-api', brand: Brand.GitHub, openLabel: 'Open on GitHub' },
       // Not connected there: it opens all the same, from its remote.
-      { id: 'web', name: 'meridian-web', brand: Brand.GitHub, openLabel: 'Open on GitHub' },
-      { id: 'ops', name: 'meridian-ops' },
+      { id: 'web', name: 'kestrel-web', brand: Brand.GitHub, openLabel: 'Open on GitHub' },
+      { id: 'ops', name: 'kestrel-ops' },
       {
-        id: 'tracker:linear:linear.app:https://linear.app/acme/team/MER:MER',
-        name: 'MER issues',
+        id: 'tracker:linear:linear.app:https://linear.app/acme/team/KES:KES',
+        name: 'KES issues',
         brand: Brand.Linear,
         openLabel: 'Open on Linear',
       },
     ])
     parts[1]?.onOpen?.()
     parts[3]?.onOpen?.()
-    expect(open.mock.calls).toEqual([['https://github.com/meridian/web'], ['https://linear.app/acme/team/MER']])
+    expect(open.mock.calls).toEqual([['https://github.com/kestrel/web'], ['https://linear.app/acme/team/KES']])
     expect(parts[2]?.onOpen).toBeUndefined()
   })
 
@@ -125,17 +125,17 @@ describe('a project’s header', () => {
       url: `https://x/acme/issue/${key}`,
     })
     expect(trackersOf([], connectionList)).toEqual([])
-    expect(trackersOf([task({ issue: issue('#12', 'github') }), task({ issue: issue('MER-1', 'github') })], connectionList)).toEqual([])
+    expect(trackersOf([task({ issue: issue('#12', 'github') }), task({ issue: issue('KES-1', 'github') })], connectionList)).toEqual([])
     expect(
       trackersOf(
-        [task({ issue: issue('OPS-1') }), task({ issue: issue('MER-231') }), task({ issue: issue('MER-240') }), task()],
+        [task({ issue: issue('OPS-1') }), task({ issue: issue('KES-231') }), task({ issue: issue('KES-240') }), task()],
         connectionList,
       ),
     ).toEqual([
-      { product: 'linear', at: 'x', key: 'MER', url: 'https://x/acme/team/MER', connections: [] },
+      { product: 'linear', at: 'x', key: 'KES', url: 'https://x/acme/team/KES', connections: [] },
       { product: 'linear', at: 'x', key: 'OPS', url: 'https://x/acme/team/OPS', connections: [] },
     ])
-    expect(trackersOf([task({ issue: issue('MER-1') })], null)).toEqual([])
+    expect(trackersOf([task({ issue: issue('KES-1') })], null)).toEqual([])
   })
 
   it('keeps the connections a tracker’s issues are read through, the most used first', () => {
@@ -149,9 +149,9 @@ describe('a project’s header', () => {
     expect(
       trackersOf(
         [
-          task({ issue: through('MER-1', 'conn_a') }),
-          task({ issue: through('MER-2', 'conn_b') }),
-          task({ issue: through('MER-3', 'conn_b') }),
+          task({ issue: through('KES-1', 'conn_a') }),
+          task({ issue: through('KES-2', 'conn_b') }),
+          task({ issue: through('KES-3', 'conn_b') }),
         ],
         connectionList,
       ).map((tracker) => tracker.connections),
@@ -159,7 +159,7 @@ describe('a project’s header', () => {
   })
 
   it('puts the tracker a project is bound to first, once, and keeps what its issues name', () => {
-    const learned = { product: 'linear', at: 'linear.app', key: 'MER', url: null, connections: ['conn_a'] } as const
+    const learned = { product: 'linear', at: 'linear.app', key: 'KES', url: null, connections: ['conn_a'] } as const
     const conn = (id: string, key: string) => ({
       ...githubConnection,
       id,
@@ -178,13 +178,13 @@ describe('a project’s header', () => {
     // Bound to a workspace alone: it stands apart, and no learned team is taken for its drafts' destination, whichever or however many there are.
     const fnt = { ...learned, key: 'FNT', url: 'https://linear.app/a/team/FNT' }
     expect(
-      trackersWithBinding([learned, fnt], { connectionId: 'conn_a', container: null }, list, 'MER').map((tracker) => [
+      trackersWithBinding([learned, fnt], { connectionId: 'conn_a', container: null }, list, 'KES').map((tracker) => [
         tracker.key,
         tracker.bound,
       ]),
     ).toEqual([
       [null, true],
-      ['MER', undefined],
+      ['KES', undefined],
       ['FNT', undefined],
     ])
     // Bound to another: the bound first, the learned after, unbound.
@@ -192,7 +192,7 @@ describe('a project’s header', () => {
       trackersWithBinding([learned], { connectionId: 'conn_b', container: null }, list).map((tracker) => [tracker.key, tracker.bound]),
     ).toEqual([
       [null, true],
-      ['MER', undefined],
+      ['KES', undefined],
     ])
     // Bound to a team: only that team's issues on its connection are it; another team's are not, and the bound is still first.
     const team = { id: 't', name: 'Blushh Core' }
@@ -203,14 +203,14 @@ describe('a project’s header', () => {
       ]),
     ).toEqual([
       [null, true],
-      ['MER', undefined],
+      ['KES', undefined],
     ])
     // Its team's key unread (signed out, failed, pending): no learned team is taken for it, so another team's issues never become the bound row.
     expect(
       trackersWithBinding([learned], { connectionId: 'conn_a', container: team }, list).map((tracker) => [tracker.key, tracker.bound]),
     ).toEqual([
       [null, true],
-      ['MER', undefined],
+      ['KES', undefined],
     ])
     // Cards with no team key can't be told to be on the bound board: their own tracker, drafts elsewhere.
     const card = { product: 'trello', at: 'trello.com', key: null, url: 'https://trello.com', connections: ['conn_t'] } as const
@@ -268,10 +268,10 @@ describe('a project’s header', () => {
         [shared],
         { connectionId: 'conn_a', container: team },
         { ...list, connections: [...list.connections, second] },
-        'MER',
+        'KES',
       )[0]?.connections,
     ).toEqual(['conn_a'])
-    expect(trackersWithBinding([learned], { connectionId: 'conn_a', container: team }, list, 'MER')).toEqual([{ ...learned, bound: true }])
+    expect(trackersWithBinding([learned], { connectionId: 'conn_a', container: team }, list, 'KES')).toEqual([{ ...learned, bound: true }])
     // Its issues name no connection: the bound keeps its own, and only a link on its workspace is it.
     const bare = { ...learned, key: 'FNT', url: 'https://linear.app/b/team/FNT', connections: [] }
     expect(trackersWithBinding([bare], { connectionId: 'conn_b', container: team }, list, 'FNT')).toEqual([
@@ -307,10 +307,10 @@ describe('a project’s header', () => {
   })
 
   it('works out a key’s space from the link of one of its issues', () => {
-    expect(trackerUrlOf('linear', 'MER', 'https://linear.app/acme/issue/MER-231/refund-keys')).toBe('https://linear.app/acme/team/MER')
+    expect(trackerUrlOf('linear', 'KES', 'https://linear.app/acme/issue/KES-231/refund-keys')).toBe('https://linear.app/acme/team/KES')
     expect(trackerUrlOf('jira_cloud', 'PAY', 'https://acme.atlassian.net/browse/PAY-9')).toBe('https://acme.atlassian.net/browse/PAY')
-    expect(trackerUrlOf('linear', 'MER', 'not an address')).toBeNull()
-    expect(trackerUrlOf('linear', 'MER', 'javascript:alert(1)')).toBeNull()
+    expect(trackerUrlOf('linear', 'KES', 'not an address')).toBeNull()
+    expect(trackerUrlOf('linear', 'KES', 'javascript:alert(1)')).toBeNull()
   })
 
   it('marks each host its repositories are on once, faint while Althar isn’t connected there', () => {

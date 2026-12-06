@@ -34,7 +34,7 @@ const box: HomeWorker = {
   connected: true,
   busy: false,
   providers: ['claude-code', 'codex', 'opencode'],
-  projects: [{ id: 'proj_m', name: 'Meridian' }],
+  projects: [{ id: 'proj_m', name: 'Kestrel' }],
   task: null,
 }
 
@@ -237,7 +237,7 @@ describe('a worker taken out, or its projects changed', () => {
     expect(client.setWorkerProjects).toHaveBeenCalledWith({ workerId: box.workerId, projectIds: [] })
     await waitFor(() => expect(result.current.failed).toBe('No such project.'))
     vi.mocked(client.setWorkerProjects).mockRejectedValueOnce('gone')
-    act(() => result.current.set(box.workerId, [{ id: 'proj_m', name: 'Meridian' }]))
+    act(() => result.current.set(box.workerId, [{ id: 'proj_m', name: 'Kestrel' }]))
     await waitFor(() => expect(result.current.failed).toBe('Couldn’t change its projects.'))
     services.cache.removeQueries({ queryKey: keys.workers })
     act(() => result.current.set(box.workerId, []))

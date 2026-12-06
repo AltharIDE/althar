@@ -15,13 +15,13 @@ const meta = {
   parameters: { layout: 'padded' },
   decorators: [(Story) => <div style={{ maxWidth: 720 }}>{Story()}</div>],
   args: {
-    kicker: 'Meridian · settings',
+    kicker: 'Kestrel · settings',
     title: 'This project',
     lede: 'For every task in it.',
     foot: 'Changes apply to tasks started after them.',
     children: (
       <FormRow label="Name" note="You can rename it any time." htmlFor="panel-name">
-        <Field id="panel-name" defaultValue="Meridian" />
+        <Field id="panel-name" defaultValue="Kestrel" />
       </FormRow>
     ),
   },

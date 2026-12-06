@@ -23,11 +23,11 @@ import { withServices } from '../../../render'
 const at = () => 'just now'
 
 const blocks = (thread: ReadonlyArray<ThreadItem>, turnRunning = false) =>
-  blocksOf({ items: thread, turnRunning, worktree: '/w/meridian' }, new Map(), at)
+  blocksOf({ items: thread, turnRunning, worktree: '/w/kestrel' }, new Map(), at)
 
 const show = (thread: ReadonlyArray<ThreadItem>, turnRunning = false) => {
   const { client } = fakeClient()
-  withServices(<ThreadBlocks blocks={blocks(thread, turnRunning)} threadId="th1" worktree="/w/meridian" />, client)
+  withServices(<ThreadBlocks blocks={blocks(thread, turnRunning)} threadId="th1" worktree="/w/kestrel" />, client)
 }
 
 /** The same, with its turn's work opened. */
@@ -152,7 +152,7 @@ describe('a compaction and a stop, as the thread has them', () => {
           items.notice({ source: 'runtime', role: 'interrupted', title: 'Interrupted by you.' }, null),
         ],
         turnRunning: false,
-        worktree: '/w/meridian',
+        worktree: '/w/kestrel',
       },
       new Map(),
       at,

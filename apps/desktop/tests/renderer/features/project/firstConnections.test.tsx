@@ -37,27 +37,27 @@ const LINEAR = { ...githubConnection, id: 'conn2', product: 'linear' as const, n
 
 describe('what a new project’s card offers', () => {
   it('names the host its code is on, while it isn’t connected, and the trackers while none is', () => {
-    expect(firstConnectionsOf(connectionList, 'meridian')).toEqual({
-      host: { service: { id: 'github', name: 'GitHub', brand: 'github' }, where: 'northwind/meridian-api' },
+    expect(firstConnectionsOf(connectionList, 'kestrel')).toEqual({
+      host: { service: { id: 'github', name: 'GitHub', brand: 'github' }, where: 'northwind/kestrel-api' },
       hosts: [],
       trackers: [{ id: 'linear', name: 'Linear', brand: 'linear' }],
     })
     // Connected, only a tracker is asked for; with a tracker too, nothing.
-    expect(firstConnectionsOf({ ...connectionList, connections: [githubConnection] }, 'meridian')).toEqual({
+    expect(firstConnectionsOf({ ...connectionList, connections: [githubConnection] }, 'kestrel')).toEqual({
       hosts: [],
       trackers: [{ id: 'linear', name: 'Linear', brand: 'linear' }],
     })
-    expect(firstConnectionsOf({ ...connectionList, connections: [githubConnection, LINEAR] }, 'meridian')).toEqual({
+    expect(firstConnectionsOf({ ...connectionList, connections: [githubConnection, LINEAR] }, 'kestrel')).toEqual({
       hosts: [],
       trackers: [],
     })
   })
 
   it('offers on another computer’s home only what its window may connect, nothing where an older home can’t', () => {
-    const offer = firstConnectionsOf(connectionList, 'meridian', { hosts: true, trackers: false })
+    const offer = firstConnectionsOf(connectionList, 'kestrel', { hosts: true, trackers: false })
     expect(offer.host).toBeDefined()
     expect(offer.trackers).toEqual([])
-    const older = firstConnectionsOf(connectionList, 'meridian', { hosts: false, trackers: false })
+    const older = firstConnectionsOf(connectionList, 'kestrel', { hosts: false, trackers: false })
     expect(older).toEqual({ hosts: [], trackers: [] })
   })
 
@@ -68,7 +68,7 @@ describe('what a new project’s card offers', () => {
 
   it('still names a company’s own server while only the hosted service is connected', () => {
     const own = { ...connectionList.places[0]!, webUrl: 'https://git.northwind.dev' }
-    const offer = firstConnectionsOf({ ...connectionList, places: [own], connections: [githubConnection] }, 'meridian')
+    const offer = firstConnectionsOf({ ...connectionList, places: [own], connections: [githubConnection] }, 'kestrel')
     expect(offer.host?.service.id).toBe('github')
   })
 })
@@ -78,13 +78,13 @@ describe('a new project’s card', () => {
     const { client } = fakeClient()
     withServices(<Project />, client)
     const card = await screen.findByRole('region', { name: 'Before the first pull request' })
-    expect(card.textContent).toContain('northwind/meridian-api')
+    expect(card.textContent).toContain('northwind/kestrel-api')
     const [github] = await screen.findAllByRole('button', { name: 'Connect' })
     if (github === undefined) throw new Error('No Connect for GitHub')
     await userEvent.click(github)
     await waitFor(() => expect(client.getConnectGuide).toHaveBeenCalledWith({ service: 'github' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Back' }))
-    expect(await screen.findByText('northwind/meridian-api')).toBeTruthy()
+    expect(await screen.findByText('northwind/kestrel-api')).toBeTruthy()
   })
 
   it('is put away for the project by Not now, and stays away', async () => {
@@ -134,15 +134,15 @@ const refusing = (names: ReadonlyArray<string>, url: string | null = 'https://gi
 
 describe('a new project whose host is connected but can’t push there', () => {
   it('names the project’s repositories its sign-in can’t push to, and why, and nothing where it can', () => {
-    expect(cantPushOf(refusing(['Northwind/Meridian-API', 'northwind/other']), ['northwind/meridian-api'], 'GitHub', 'you')).toEqual([
+    expect(cantPushOf(refusing(['Northwind/Kestrel-API', 'northwind/other']), ['northwind/kestrel-api'], 'GitHub', 'you')).toEqual([
       {
-        names: ['northwind/meridian-api'],
+        names: ['northwind/kestrel-api'],
         why: 'GitHub won’t take a push there with you’s token. Give it write access on GitHub, or connect again with one that can push.',
       },
     ])
-    expect(cantPushOf(refusing(['northwind/other']), ['northwind/meridian-api'], 'GitHub', 'you')).toEqual([])
-    expect(cantPushOf(githubCheck, ['northwind/meridian-api'], 'GitHub', 'you')).toEqual([])
-    expect(cantPushOf(refusing(['northwind/meridian-api'], null), ['northwind/meridian-api'], 'GitHub', 'you')[0]?.why).toContain(
+    expect(cantPushOf(refusing(['northwind/other']), ['northwind/kestrel-api'], 'GitHub', 'you')).toEqual([])
+    expect(cantPushOf(githubCheck, ['northwind/kestrel-api'], 'GitHub', 'you')).toEqual([])
+    expect(cantPushOf(refusing(['northwind/kestrel-api'], null), ['northwind/kestrel-api'], 'GitHub', 'you')[0]?.why).toContain(
       'Althar’s GitHub app may not push there',
     )
   })
@@ -160,9 +160,9 @@ describe('a new project whose host is connected but can’t push there', () => {
   it('goes by each repository’s own outcome: another project’s read-only role is never this one’s', () => {
     const check = outcomes([
       { path: 'northwind/other', state: 'no', reason: role },
-      { path: 'northwind/meridian-api', state: 'ok', reason: null },
+      { path: 'northwind/kestrel-api', state: 'ok', reason: null },
     ])
-    expect(cantPushOf(check, ['northwind/meridian-api'], 'GitHub', 'you')).toEqual([])
+    expect(cantPushOf(check, ['northwind/kestrel-api'], 'GitHub', 'you')).toEqual([])
     expect(cantPushOf(check, ['northwind/other'], 'GitHub', 'you')).toEqual([
       {
         names: ['northwind/other'],
@@ -171,7 +171,7 @@ describe('a new project whose host is connected but can’t push there', () => {
     ])
     // Without each one's outcome, a role names no repository: nothing is said rather than the wrong thing.
     const { repositories: _, ...summary } = check.lines.find((line) => line.need === 'push')!
-    expect(cantPushOf({ ...check, lines: [summary] }, ['northwind/meridian-api'], 'GitHub', 'you')).toEqual([])
+    expect(cantPushOf({ ...check, lines: [summary] }, ['northwind/kestrel-api'], 'GitHub', 'you')).toEqual([])
   })
 
   it('gives each remedy only the repositories it fits, grouping those refused for the same reason', () => {
@@ -193,8 +193,8 @@ describe('a new project whose host is connected but can’t push there', () => {
       ...connectionList,
       connections: [server('conn_a', 'https://git.a.test'), server('conn_b', 'https://git.b.test'), LINEAR],
       places: [
-        { product: 'github' as const, webUrl: 'https://git.a.test', project: 'meridian', remote: null, repositories: ['a/api'] },
-        { product: 'github' as const, webUrl: 'https://git.b.test', project: 'meridian', remote: null, repositories: ['b/api'] },
+        { product: 'github' as const, webUrl: 'https://git.a.test', project: 'kestrel', remote: null, repositories: ['a/api'] },
+        { product: 'github' as const, webUrl: 'https://git.b.test', project: 'kestrel', remote: null, repositories: ['b/api'] },
       ],
     }
     const checkConnection = vi.fn(async ({ connectionId: id }: { connectionId: string }) => refusing([id === 'conn_a' ? 'a/api' : 'b/api']))
@@ -202,12 +202,12 @@ describe('a new project whose host is connected but can’t push there', () => {
     const { client } = fakeClient({ checkConnection, getConnectGuide, listConnections: vi.fn(async () => list) })
     render(
       <ServicesProvider value={servicesFor(client)}>
-        <FirstConnectionsView projectId="p1" project="meridian" model={{ list } as unknown as ConnectionsModel} />
+        <FirstConnectionsView projectId="p1" project="kestrel" model={{ list } as unknown as ConnectionsModel} />
       </ServicesProvider>,
     )
     expect(await screen.findByText('Can’t push to b/api')).toBeTruthy()
-    expect(checkConnection).toHaveBeenCalledWith({ connectionId: 'conn_a', project: 'meridian' })
-    expect(checkConnection).toHaveBeenCalledWith({ connectionId: 'conn_b', project: 'meridian' })
+    expect(checkConnection).toHaveBeenCalledWith({ connectionId: 'conn_a', project: 'kestrel' })
+    expect(checkConnection).toHaveBeenCalledWith({ connectionId: 'conn_b', project: 'kestrel' })
     const [, second] = screen.getAllByRole('button', { name: 'Connect again' })
     await userEvent.click(second!)
     // Signing in again to the second server's connection, at its own address.
@@ -221,7 +221,7 @@ describe('a new project whose host is connected but can’t push there', () => {
     const services = servicesFor(client)
     const card = (list: typeof before) => (
       <ServicesProvider value={services}>
-        <FirstConnectionsView projectId="p1" project="meridian" model={{ list } as unknown as ConnectionsModel} />
+        <FirstConnectionsView projectId="p1" project="kestrel" model={{ list } as unknown as ConnectionsModel} />
       </ServicesProvider>
     )
     const view = render(card(before))
@@ -238,13 +238,13 @@ describe('a new project whose host is connected but can’t push there', () => {
   it('says so as the project is added, and connects again in the card', async () => {
     const { client } = fakeClient({
       listConnections: vi.fn(async () => ({ ...connectionList, connections: [githubConnection, LINEAR] })),
-      checkConnection: vi.fn(async () => refusing(['northwind/meridian-api'])),
+      checkConnection: vi.fn(async () => refusing(['northwind/kestrel-api'])),
     })
     withServices(<Project />, client)
     const card = await screen.findByRole('region', { name: 'Before the first pull request' })
-    expect(await screen.findByText('Can’t push to northwind/meridian-api')).toBeTruthy()
+    expect(await screen.findByText('Can’t push to northwind/kestrel-api')).toBeTruthy()
     expect(card.textContent).toContain('won’t take a push there')
-    expect(client.checkConnection).toHaveBeenCalledWith({ connectionId: githubConnection.id, project: 'meridian' })
+    expect(client.checkConnection).toHaveBeenCalledWith({ connectionId: githubConnection.id, project: 'kestrel' })
     await userEvent.click(screen.getByRole('button', { name: 'Connect again' }))
     await waitFor(() => expect(client.getConnectGuide).toHaveBeenCalledWith({ service: 'github' }))
   })

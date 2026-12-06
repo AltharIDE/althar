@@ -1,10 +1,10 @@
 import type { FoundRow } from '../../chrome/Finder/Finder'
 import { FoundState } from '../../foundations/vocabulary'
-import { HALYARD, MERIDIAN, TESSERA } from './home'
+import { HALYARD, KESTREL, TESSERA } from './home'
 
-/* What a search finds in meridian, and across the projects on the home, on a Tuesday afternoon. */
+/* What a search finds in kestrel, and across the projects on the home, on a Tuesday afternoon. */
 
-/** Meridian's tasks changed last, as the finder opens with nothing typed. */
+/** Kestrel's tasks changed last, as the finder opens with nothing typed. */
 export const RECENT: FoundRow[] = [
   { id: 't419', title: 'Retry webhook deliveries with backoff', state: FoundState.Running, pullRequest: '#1206' },
   { id: 't416', title: 'Rate-limit the public charges endpoint', state: FoundState.Yours },
@@ -14,7 +14,7 @@ export const RECENT: FoundRow[] = [
   { id: 't409', title: 'Move the API docs to the new theme', state: FoundState.Stopped },
 ]
 
-/** "retr" in meridian: the title first, then what was asked, then what a lead built, then a file. */
+/** "retr" in kestrel: the title first, then what was asked, then what a lead built, then a file. */
 export const RETRY: FoundRow[] = [
   { id: 't419', title: 'Retry webhook deliveries with backoff', state: FoundState.Running, pullRequest: '#1206' },
   {
@@ -56,7 +56,7 @@ export const ACROSS: FoundRow[] = [
     id: 't419',
     title: 'Retry webhook deliveries with backoff',
     state: FoundState.Running,
-    project: MERIDIAN,
+    project: KESTREL,
     pullRequest: '#1206',
   },
   {
@@ -65,7 +65,7 @@ export const ACROSS: FoundRow[] = [
     state: FoundState.Yours,
     project: HALYARD,
     matched: [
-      { text: 'Ships after meridian ', hit: false },
+      { text: 'Ships after kestrel ', hit: false },
       { text: '#1206', hit: true },
       { text: ' merges', hit: false },
     ],
@@ -80,7 +80,7 @@ export const LONG: FoundRow[] = [
     title:
       'Move every webhook consumer off the v1 signing scheme and onto rotating keys, keeping the old keys for a week so partners can switch',
     state: FoundState.Planned,
-    project: MERIDIAN,
+    project: KESTREL,
     pullRequest: '#1212',
     matched: [
       {

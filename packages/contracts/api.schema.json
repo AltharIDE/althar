@@ -4228,6 +4228,16 @@
                     }
                   ]
                 },
+                "reviewerNote": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "runsOn": {
                   "anyOf": [
                     {
@@ -14969,6 +14979,16 @@
                     }
                   ]
                 },
+                "reviewerNote": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "runsOn": {
                   "anyOf": [
                     {
@@ -25092,6 +25112,16 @@
                   "anyOf": [
                     {
                       "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reviewerNote": {
+                  "anyOf": [
+                    {
+                      "type": "string"
                     },
                     {
                       "type": "null"

@@ -56,7 +56,7 @@ describe('connections', () => {
   it('lists each service with where the projects’ code is, opens its ways in in place of the list, and disconnects', async () => {
     const { client, emit } = fakeClient()
     withServices(<Connections />, client)
-    expect(await screen.findByText('Not connected · meridian’s code is here')).toBeTruthy()
+    expect(await screen.findByText('Not connected · kestrel’s code is here')).toBeTruthy()
     expect(screen.getByText('Not connected · Issues')).toBeTruthy()
     await connect(0)
     // gh is signed in on this Mac, so its sign-in is a way in, beside a token.
@@ -65,10 +65,10 @@ describe('connections', () => {
     expect(within(ways).getByRole('button', { name: /Use gh’s sign-in\s*Signed in as you on this Mac/ })).toBeTruthy()
     expect(within(ways).getByRole('button', { name: /Make a token\s*On GitHub’s token page, opened filled in/ })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Connect GitHub' })).toBeTruthy()
-    expect(screen.getByText('For meridian: northwind/meridian-api')).toBeTruthy()
+    expect(screen.getByText('For kestrel: northwind/kestrel-api')).toBeTruthy()
     expect(screen.getByText(/Kept encrypted on this Mac/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Back to code hosts and trackers' }))
-    expect(await screen.findByText('Not connected · meridian’s code is here')).toBeTruthy()
+    expect(await screen.findByText('Not connected · kestrel’s code is here')).toBeTruthy()
 
     // Connected elsewhere: the list is read again, and says who; disconnecting takes it away.
     vi.mocked(client.listConnections).mockResolvedValue({ ...connectionList, connections: [githubConnection] })
@@ -95,7 +95,7 @@ describe('connections', () => {
     expect(open).toHaveBeenCalledWith(GITHUB_TOKEN_PAGE, '_blank')
     await userEvent.click(screen.getByRole('button', { name: 'See the 6 permissions it sets' }))
     expect(screen.getByText('Pull requests')).toBeTruthy()
-    expect(screen.getByText('Under Repository access, choose Only select repositories: meridian-api.')).toBeTruthy()
+    expect(screen.getByText('Under Repository access, choose Only select repositories: kestrel-api.')).toBeTruthy()
 
     // Back from GitHub with the token copied: the clipboard is read once, and offers it.
     act(() => void window.dispatchEvent(new Event('focus')))
@@ -110,13 +110,13 @@ describe('connections', () => {
     expect(client.checkConnection).toHaveBeenCalledWith({ connectionId: 'conn1' })
     const can = screen.getByRole('list', { name: 'What GitHub lets Althar do' })
     // Named by its owner and name, so the owner isn't a fact beside it.
-    expect(within(can).getByText('Reaches northwind/meridian-api')).toBeTruthy()
+    expect(within(can).getByText('Reaches northwind/kestrel-api')).toBeTruthy()
     expect(within(can).getByText('Open, update and merge pull requests')).toBeTruthy()
     const expiry = new Date(githubCheck.expiresAt ?? '').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
     expect(screen.getByText(`The token runs out on ${expiry}.`)).toBeTruthy()
     expect(screen.getByText('Connected')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
-    expect(await screen.findByText('Not connected · meridian’s code is here')).toBeTruthy()
+    expect(await screen.findByText('Not connected · kestrel’s code is here')).toBeTruthy()
     open.mockRestore()
   })
 
@@ -256,12 +256,12 @@ describe('connections', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const { client } = fakeClient({
       findServer: vi.fn(async ({ webUrl }: { webUrl: string }) =>
-        webUrl.includes('meridian')
+        webUrl.includes('kestrel')
           ? {
               product: 'github' as const,
-              webUrl: 'https://git.meridian.dev',
+              webUrl: 'https://git.kestrel.dev',
               reason: null,
-              tokenPage: 'https://git.meridian.dev/settings/tokens/new',
+              tokenPage: 'https://git.kestrel.dev/settings/tokens/new',
             }
           : { product: null, webUrl, reason: 'other' as const, tokenPage: null },
       ),
@@ -275,12 +275,12 @@ describe('connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Make a token' }))
     expect(await screen.findByText('git.example.com isn’t a GitHub server')).toBeTruthy()
     await userEvent.clear(field)
-    await userEvent.type(field, 'git.meridian.dev')
-    expect(await screen.findByText('GitHub Enterprise Server answers at git.meridian.dev')).toBeTruthy()
+    await userEvent.type(field, 'git.kestrel.dev')
+    expect(await screen.findByText('GitHub Enterprise Server answers at git.kestrel.dev')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Make a token' }))
-    expect(screen.getByRole('heading', { name: 'Make a token on git.meridian.dev' })).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Open git.meridian.dev’s token page' }))
-    expect(open).toHaveBeenCalledWith('https://git.meridian.dev/settings/tokens/new', '_blank')
+    expect(screen.getByRole('heading', { name: 'Make a token on git.kestrel.dev' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Open git.kestrel.dev’s token page' }))
+    expect(open).toHaveBeenCalledWith('https://git.kestrel.dev/settings/tokens/new', '_blank')
     open.mockRestore()
   })
 
@@ -537,21 +537,21 @@ describe('connections', () => {
     // A company's server, pressed on before it answers: on, once it answers.
     await back()
     await userEvent.click(within(panel).getByRole('button', { name: 'On a company’s own server' }))
-    await userEvent.type(within(panel).getByLabelText('Server address'), 'git.meridian.dev')
+    await userEvent.type(within(panel).getByLabelText('Server address'), 'git.kestrel.dev')
     await userEvent.click(within(panel).getByRole('button', { name: 'Make a token' }))
     await waitFor(() => expect(servers.call.mock.calls.length).toBeGreaterThanOrEqual(1))
     const answer = {
       product: 'github' as const,
-      webUrl: 'https://git.meridian.dev',
+      webUrl: 'https://git.kestrel.dev',
       reason: null,
-      tokenPage: 'https://git.meridian.dev/settings/tokens/new',
+      tokenPage: 'https://git.kestrel.dev/settings/tokens/new',
     }
     await waitFor(() => expect(servers.call.mock.calls.length).toBe(2))
     await act(async () => {
       servers.answer(0, answer)
       servers.answer(1, answer)
     })
-    expect(await within(panel).findByRole('heading', { name: 'Make a token on git.meridian.dev' })).toBeTruthy()
+    expect(await within(panel).findByRole('heading', { name: 'Make a token on git.kestrel.dev' })).toBeTruthy()
     expect(closed).not.toHaveBeenCalled()
     open.mockRestore()
   })
@@ -561,7 +561,7 @@ describe('connections', () => {
       listConnections: vi.fn(async () => ({
         ...connectionList,
         connections: [
-          { ...githubConnection, id: 'conn3', webUrl: 'https://git.meridian.dev' },
+          { ...githubConnection, id: 'conn3', webUrl: 'https://git.kestrel.dev' },
           {
             ...githubConnection,
             id: 'conn4',
@@ -574,7 +574,7 @@ describe('connections', () => {
       })),
     })
     withServices(<Connections />, client)
-    expect(await screen.findByText(/git\.meridian\.dev/)).toBeTruthy()
+    expect(await screen.findByText(/git\.kestrel\.dev/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Sign in again to Linear' })).toBeTruthy()
     // A connected service that runs on companies' own servers takes another, by its address.
     await userEvent.click(screen.getByRole('button', { name: 'Add a server' }))
@@ -625,16 +625,16 @@ describe('the thread, reaching outside', () => {
       getThread: vi.fn(async (): Promise<ThreadSnapshot> =>
         snapshot({
           items: [
-            items.you('Do MER-231, like #1206', null, [
+            items.you('Do KES-231, like #1206', null, [
               {
                 kind: 'issue',
                 product: 'linear',
-                key: 'MER-231',
+                key: 'KES-231',
                 title: 'Rate-limit refunds',
-                url: 'https://linear.app/m/issue/MER-231/x',
+                url: 'https://linear.app/m/issue/KES-231/x',
                 status: { name: 'In Progress', category: 'started' },
                 priority: { level: 'high', name: 'High' },
-                container: 'Meridian',
+                container: 'Kestrel',
               },
               {
                 kind: 'change',
@@ -643,7 +643,7 @@ describe('the thread, reaching outside', () => {
                 title: 'Rate-limit charges',
                 url: 'https://github.com/m/a/pull/1206',
                 state: 'merged',
-                repository: 'meridian/api',
+                repository: 'kestrel/api',
               },
             ]),
             items.step(),
@@ -659,10 +659,10 @@ describe('the thread, reaching outside', () => {
     withServices(<Task />, client)
     expect(await screen.findByText('Rate-limit refunds')).toBeTruthy()
     expect(screen.getByText('Rate-limit charges')).toBeTruthy()
-    expect(screen.getByText('meridian/api · Merged')).toBeTruthy()
+    expect(screen.getByText('kestrel/api · Merged')).toBeTruthy()
     // Althar's words for the pull request it opened, and the pull request under them.
     expect(screen.getByText('Opened draft pull request #12.')).toBeTruthy()
-    expect(screen.getByText('meridian/api · Draft')).toBeTruthy()
+    expect(screen.getByText('kestrel/api · Draft')).toBeTruthy()
     expect(screen.getByText('commented on PR #12 · src/limit.ts:14')).toBeTruthy()
     expect(screen.getByText('Seconds or a date?')).toBeTruthy()
     expect(screen.getByText('asked for changes on PR #12')).toBeTruthy()
@@ -676,14 +676,14 @@ describe('the thread, reaching outside', () => {
       getThread: vi.fn(async (): Promise<ThreadSnapshot> =>
         snapshot({
           items: [
-            items.you('Do https://linear.app/m/issue/MER-231, like https://github.com/m/a/pull/1206. Not https://example.com/x.', null, [
+            items.you('Do https://linear.app/m/issue/KES-231, like https://github.com/m/a/pull/1206. Not https://example.com/x.', null, [
               {
                 kind: 'issue',
                 product: 'linear',
-                key: 'MER-231',
+                key: 'KES-231',
                 title: 'Rate-limit refunds',
-                url: 'https://linear.app/m/issue/MER-231/rate-limit-refunds',
-                pasted: 'https://linear.app/m/issue/MER-231',
+                url: 'https://linear.app/m/issue/KES-231/rate-limit-refunds',
+                pasted: 'https://linear.app/m/issue/KES-231',
                 status: { name: 'Todo', category: 'todo' },
                 priority: null,
                 container: null,
@@ -696,7 +696,7 @@ describe('the thread, reaching outside', () => {
                 url: 'https://github.com/m/a/pull/1206',
                 pasted: 'https://github.com/m/a/pull/1206',
                 state: 'merged',
-                repository: 'meridian/api',
+                repository: 'kestrel/api',
               },
             ]),
             items.you('Nothing linked here.'),
@@ -708,10 +708,10 @@ describe('the thread, reaching outside', () => {
     const [linked, plain] = await screen.findAllByRole('article', { name: 'You' })
     const message = within(linked as HTMLElement)
     // The words say each link's key where it was pasted; an address that didn't unfurl stays as written.
-    expect(message.getByText(/^Do /).textContent).toBe('Do MER-231, like #1206. Not https://example.com/x.')
+    expect(message.getByText(/^Do /).textContent).toBe('Do KES-231, like #1206. Not https://example.com/x.')
     // Each card is in the message, under its words, and opens the link.
     expect(message.getByRole('link', { name: /Rate-limit refunds/ }).getAttribute('href')).toBe(
-      'https://linear.app/m/issue/MER-231/rate-limit-refunds',
+      'https://linear.app/m/issue/KES-231/rate-limit-refunds',
     )
     expect(message.getByRole('link', { name: /Rate-limit charges/ }).getAttribute('href')).toBe('https://github.com/m/a/pull/1206')
     expect(within(plain as HTMLElement).getByText('Nothing linked here.')).toBeTruthy()
@@ -877,7 +877,7 @@ describe('running what a task built, with no agent', () => {
       getThreadItem: vi.fn(async () => current.items.at(-1) as ThreadItem),
     })
     withServices(<Task />, client)
-    expect(await screen.findByText('Installing dependencies in meridian…')).toBeTruthy()
+    expect(await screen.findByText('Installing dependencies in kestrel…')).toBeTruthy()
     type Setup = Extract<ThreadItem, { kind: 'setup' }>['content']
     const ended = (over: Partial<NonNullable<Setup['ended']>>, more: Partial<Setup> = {}) =>
       ({
@@ -891,12 +891,12 @@ describe('running what a task built, with no agent', () => {
     // Installed, it is Althar's housekeeping: it goes with the lead's work, and the line across the thread goes.
     current = { ...thread, items: [...thread.items, ended({})] }
     act(() => emit(changed('thread_item', setup.id)))
-    await waitFor(() => expect(screen.queryByText('Installing dependencies in meridian…')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Installing dependencies in kestrel…')).toBeNull())
     expect(screen.queryByText('bun install --frozen-lockfile')).toBeNull()
     // Failed, the end of what it printed stands under it, with how it ended; the lead hears of it.
     current = { ...thread, items: [...thread.items, ended({ code: 1, last: 'resolving\nerror: lockfile had changes' })] }
     act(() => emit(changed('thread_item', setup.id)))
-    expect(await screen.findByText('Couldn’t install dependencies in meridian.')).toBeTruthy()
+    expect(await screen.findByText('Couldn’t install dependencies in kestrel.')).toBeTruthy()
     expect(screen.getByText('error: lockfile had changes')).toBeTruthy()
     expect(screen.getByText('exit 1')).toBeTruthy()
     // A setup kept for the repository, out of time: it says so.
@@ -905,12 +905,12 @@ describe('running what a task built, with no agent', () => {
       items: [...thread.items, ended({ code: null, timedOut: true, last: 'waiting' }, { kept: true, command: 'make deps' })],
     }
     act(() => emit(changed('thread_item', setup.id)))
-    expect(await screen.findByText('Couldn’t set up meridian.')).toBeTruthy()
+    expect(await screen.findByText('Couldn’t set up kestrel.')).toBeTruthy()
     expect(screen.getByText('Timed out.')).toBeTruthy()
     // Cut short as Althar quit, it says it runs again.
     current = { ...thread, items: [...thread.items, ended({ code: null, stopped: true })] }
     act(() => emit(changed('thread_item', setup.id)))
-    expect(await screen.findByText('Setting up meridian stopped when Althar quit.')).toBeTruthy()
+    expect(await screen.findByText('Setting up kestrel stopped when Althar quit.')).toBeTruthy()
   })
 
   it('offers no run where nothing says how it runs', async () => {
@@ -1100,10 +1100,10 @@ describe('a task’s pull request', () => {
     const list = within(await screen.findByRole('dialog', { name: 'Behind this task' }))
     // Only what it hears is said, not where it goes.
     expect(list.queryByText(/go to the lead/)).toBeNull()
-    expect(list.getByText('meridian/api')).toBeTruthy()
+    expect(list.getByText('kestrel/api')).toBeTruthy()
     expect(list.getByText(/^review comments and checks · ./)).toBeTruthy()
     await userEvent.click(list.getByRole('button', { name: 'Stop listening to PR #12' }))
-    expect(client.stopListening).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    expect(client.stopListening).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/kestrel/api/pull/12' })
     // Once it no longer listens, the pill goes.
     thread = { ...thread, task: { ...thread.task, changes: [change({ listening: false })] } }
     act(() => emit(changed('external_link', 'l1')))
@@ -1121,10 +1121,10 @@ describe('a task’s pull request', () => {
             phase: 'ready',
             issue: {
               product: 'linear',
-              ref: 'MER-231',
-              key: 'MER-231',
+              ref: 'KES-231',
+              key: 'KES-231',
               title: 'Rate-limit refunds like charges',
-              url: 'https://linear.app/m/issue/MER-231/x',
+              url: 'https://linear.app/m/issue/KES-231/x',
               status: { name: 'Todo', category: 'todo' },
               priority: null,
               container: null,
@@ -1151,12 +1151,12 @@ describe('a task’s pull request', () => {
     expect(outputs.queryByText('Holds.')).toBeNull()
     expect(outputs.getByText('Draft')).toBeTruthy()
     // Its number is the one link to its host.
-    expect(outputs.getByRole('link', { name: 'Open meridian/api #12 on GitHub' }).getAttribute('href')).toBe(
-      'https://github.com/meridian/api/pull/12',
+    expect(outputs.getByRole('link', { name: 'Open kestrel/api #12 on GitHub' }).getAttribute('href')).toBe(
+      'https://github.com/kestrel/api/pull/12',
     )
     expect(outputs.getAllByRole('link')).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Mark ready for review' }))
-    expect(ready).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    expect(ready).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/kestrel/api/pull/12' })
     // The conversation is a switch away, and the issue heads it.
     await userEvent.click(screen.getByRole('radio', { name: /Conversation/ }))
     expect(await screen.findByText('Rate-limit refunds like charges')).toBeTruthy()
@@ -1175,11 +1175,11 @@ describe('a task’s pull request', () => {
     })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Push 2 commits' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/api/pull/12' }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/kestrel/api/pull/12' }))
   })
 
   it('says plainly a branch rewritten since it was pushed, replaces its commits only once confirmed, or asks the lead to merge', async () => {
-    const url = 'https://github.com/meridian/api/pull/12'
+    const url = 'https://github.com/kestrel/api/pull/12'
     const { client } = fakeClient({
       mergeNote: vi.fn(async () => 'Your branch was rewritten after it was pushed. Merge, never rebase.'),
       getThread: vi.fn(async () =>
@@ -1233,7 +1233,7 @@ describe('a task’s pull request', () => {
   })
 
   it('says a push refused for commits pushed from elsewhere in a sentence, and offers to bring them in', async () => {
-    const url = 'https://github.com/meridian/api/pull/12'
+    const url = 'https://github.com/kestrel/api/pull/12'
     const { client } = fakeClient({
       getThread: vi.fn(async () =>
         snapshot({ task: { ...snapshot().task, phase: 'ready', changes: [change({ unpushed: 1, localHead: 'def456' })], commits: 4 } }),
@@ -1283,10 +1283,10 @@ describe('a task’s pull request', () => {
     expect(card.getByText('Read Retry-After as seconds')).toBeTruthy()
     expect(card.getByText('Name the retry option')).toBeTruthy()
     await userEvent.click(card.getByRole('button', { name: 'Open PR #12' }))
-    expect(opened).toHaveBeenCalledWith('https://github.com/meridian/api/pull/12', '_blank')
+    expect(opened).toHaveBeenCalledWith('https://github.com/kestrel/api/pull/12', '_blank')
     await userEvent.click(card.getByRole('button', { name: 'Push 2 commits to PR #12' }))
     await waitFor(() =>
-      expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def4567890', url: 'https://github.com/meridian/api/pull/12' }),
+      expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def4567890', url: 'https://github.com/kestrel/api/pull/12' }),
     )
     // The branch changed since: the runtime shows what is on it now, and Push pushes that.
     const moved = {
@@ -1298,7 +1298,7 @@ describe('a task’s pull request', () => {
     expect(await screen.findByText('The branch changed since this was asked. This is what is on it now.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Push 1 commit to PR #12' }))
     await waitFor(() =>
-      expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'fed7654321', url: 'https://github.com/meridian/api/pull/12' }),
+      expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'fed7654321', url: 'https://github.com/kestrel/api/pull/12' }),
     )
     // Changed so that it can't go up: why, and what would let it, with nothing to press.
     current = {
@@ -1563,7 +1563,7 @@ describe('a project, reaching outside', () => {
 
   it('shows each of a task’s pull requests by its repository, and acts on the one open', async () => {
     const ready = vi.fn(async () => {})
-    const web = change({ number: 4, repository: 'meridian/web', url: 'https://github.com/meridian/web/pull/4' })
+    const web = change({ number: 4, repository: 'kestrel/web', url: 'https://github.com/kestrel/web/pull/4' })
     const { client } = fakeClient({
       markReady: ready,
       getThread: vi.fn(async () => snapshot({ task: { ...snapshot().task, phase: 'ready', changes: [change(), web] } })),
@@ -1575,15 +1575,15 @@ describe('a project, reaching outside', () => {
     expect(screen.getByRole('button', { name: 'Mark both ready for review' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Each on its own' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark web ready for review' }))
-    expect(ready).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/web/pull/4' })
+    expect(ready).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/kestrel/web/pull/4' })
   })
 
   it('accepts its pull requests in turn, each at the head it showed, and stops at the first refused', async () => {
     const api = change({ draft: false })
     const web = change({
       number: 4,
-      repository: 'meridian/web',
-      url: 'https://github.com/meridian/web/pull/4',
+      repository: 'kestrel/web',
+      url: 'https://github.com/kestrel/web/pull/4',
       draft: false,
       head: 'def456',
     })
@@ -1610,7 +1610,7 @@ describe('a project, reaching outside', () => {
     const view = withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Accept and merge both' }))
     await waitFor(() => expect(merge).toHaveBeenCalledTimes(1))
-    expect(merge).toHaveBeenLastCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
+    expect(merge).toHaveBeenLastCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' })
     // Merging in Accept's place at once, never Accept again meanwhile.
     expect(screen.queryByRole('button', { name: 'Accept and merge both' })).toBeNull()
     expect(screen.getAllByRole('status').some((status) => status.textContent?.includes('Merging'))).toBe(true)
@@ -1620,7 +1620,7 @@ describe('a project, reaching outside', () => {
     expect(order[1]?.textContent).toMatch(/Merges after api/)
     act(() => finish())
     await waitFor(() =>
-      expect(merge).toHaveBeenLastCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/web/pull/4' }),
+      expect(merge).toHaveBeenLastCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/kestrel/web/pull/4' }),
     )
     view.unmount()
 
@@ -1663,7 +1663,7 @@ describe('a project, reaching outside', () => {
 
   it('shows each pull request’s files under its repository’s folder here, however the host names it', async () => {
     const file = (path: string) => ({ path, from: null, status: 'modified' as const, add: 1, del: 0, binary: false, uncommitted: false })
-    const web = change({ number: 4, repository: 'meridian/Web', slug: 'web-app', url: 'https://github.com/meridian/Web/pull/4' })
+    const web = change({ number: 4, repository: 'kestrel/Web', slug: 'web-app', url: 'https://github.com/kestrel/Web/pull/4' })
     const { client } = fakeClient({
       getThread: vi.fn(async () =>
         snapshot({
@@ -1686,8 +1686,8 @@ describe('a project, reaching outside', () => {
     const push = vi.fn(async () => {})
     const web = change({
       number: 4,
-      repository: 'meridian/web',
-      url: 'https://github.com/meridian/web/pull/4',
+      repository: 'kestrel/web',
+      url: 'https://github.com/kestrel/web/pull/4',
       unpushed: 1,
       localHead: 'def456',
     })
@@ -1701,7 +1701,7 @@ describe('a project, reaching outside', () => {
     await userEvent.click(await screen.findByRole('radio', { name: /Outputs/ }))
     expect(await screen.findByRole('button', { name: 'Push 2 commits to api' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Push 1 commit to web' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/web/pull/4' }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/kestrel/web/pull/4' }))
   })
 
   it('shows only the button pressed as working, the others waiting beside it', async () => {
@@ -1779,7 +1779,7 @@ describe('a project, reaching outside', () => {
         coordinatorSnapshot({
           items: [
             items.card(
-              card({ plan: { ...card().plan!, end: 'draft' }, issue: { product: 'linear', key: 'MER-231', title: 't', url: 'u' } }),
+              card({ plan: { ...card().plan!, end: 'draft' }, issue: { product: 'linear', key: 'KES-231', title: 't', url: 'u' } }),
               'c1',
             ),
             items.card(card({ taskId: 't2', slug: 'shipped', phase: 'ready', change: change(), plan: null }), 'c2'),
@@ -1788,7 +1788,7 @@ describe('a project, reaching outside', () => {
       ),
     })
     withServices(<Project />, client)
-    expect((await screen.findAllByText('MER-231')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('KES-231')).length).toBeGreaterThan(0)
     expect(screen.getByText('PR #12')).toBeTruthy()
     // No rule of the project's picked the draft pull request, so none is named.
     expect(screen.queryByText(/rule/)).toBeNull()
@@ -1893,21 +1893,21 @@ describe('what reaching outside says, in every case', () => {
           repositories: ['TS/app'],
         },
       ],
-      connections: [{ ...githubConnection, webUrl: 'https://git.meridian.dev' }],
+      connections: [{ ...githubConnection, webUrl: 'https://git.kestrel.dev' }],
     }
     expect(servicesOf(list).map((service) => [service.id, service.name, service.what, service.selfHosted])).toEqual([
-      ['github', 'GitHub', 'meridian’s code is here', true],
+      ['github', 'GitHub', 'kestrel’s code is here', true],
       ['bitbucket', 'Bitbucket', 'tessera’s code is on git.tessera.studio', true],
       ['linear', 'Linear', 'Issues', undefined],
       ['jira', 'Jira', 'Issues', true],
     ])
     expect(servicesOf(list, { what: false }).map((service) => service.what)).toEqual([
-      'meridian’s code is here',
+      'kestrel’s code is here',
       'tessera’s code is on git.tessera.studio',
       undefined,
       undefined,
     ])
-    expect(connectionsOf(list)).toEqual([{ id: 'conn1', service: 'github', account: 'you', instance: 'https://git.meridian.dev' }])
+    expect(connectionsOf(list)).toEqual([{ id: 'conn1', service: 'github', account: 'you', instance: 'https://git.kestrel.dev' }])
   })
 
   it('says each thing that arrives in its own words', async () => {
@@ -1982,7 +1982,7 @@ describe('what reaching outside says, in every case', () => {
     expect(screen.getByText('Closed MR !4')).toBeTruthy()
     expect(screen.getByText('Ready for review: PR #12')).toBeTruthy()
     expect(screen.getByText('Pushed althar/x.')).toBeTruthy()
-    expect(screen.getByText('meridian/api · Open')).toBeTruthy()
+    expect(screen.getByText('kestrel/api · Open')).toBeTruthy()
     expect(screen.getByText('Refunds ignore the limit')).toBeTruthy()
   })
 })

@@ -81,11 +81,11 @@ test('an artifact’s chat looks at its boards headless before it publishes', as
     const page = await mainWindow(app)
     await toFirstProject(page)
     await page.getByRole('button', { name: /Choose a folder/ }).click()
-    await expect(page.getByRole('checkbox', { name: /meridian/ })).toBeChecked()
+    await expect(page.getByRole('checkbox', { name: /kestrel/ })).toBeChecked()
     await still(page)
     await page.getByRole('button', { name: /Make the project/ }).click()
     await openMadeProject(page)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     await firstModelOf(page, /^Coordinator:/, name)
     const asked = Date.now()

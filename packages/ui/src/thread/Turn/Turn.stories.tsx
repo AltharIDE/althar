@@ -29,7 +29,7 @@ export const Coordinator: Story = {
   args: {
     model: undefined,
     voice: 'Coordinator',
-    children: <Prose>Task 432, from MER-231. This is the plan; change anything before it starts.</Prose>,
+    children: <Prose>Task 432, from KES-231. This is the plan; change anything before it starts.</Prose>,
   },
 }
 /** The coordinator signed with Althar's mark: in its conversation, and in an aside beside it. */

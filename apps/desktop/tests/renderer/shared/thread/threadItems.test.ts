@@ -13,7 +13,7 @@ import { card, items } from '../../../fixtures'
  */
 
 const turnOf = (thread: ReadonlyArray<ThreadItem>): Extract<Block, { kind: 'turn' }> | undefined =>
-  blocksOf({ items: thread, turnRunning: false, worktree: '/w/meridian' }, new Map(), () => 'just now').find(
+  blocksOf({ items: thread, turnRunning: false, worktree: '/w/kestrel' }, new Map(), () => 'just now').find(
     (block): block is Extract<Block, { kind: 'turn' }> => block.kind === 'turn',
   )
 
@@ -27,7 +27,7 @@ describe('what can’t change any more', () => {
     const [moving] = [items.mergeLine()]
     expect(moving && settled(moving)).toBe(false)
     const done = items.mergeLine({
-      rows: [{ number: 778, title: 'Retry', url: 'https://github.com/meridian/api/pull/778', state: 'merged' }],
+      rows: [{ number: 778, title: 'Retry', url: 'https://github.com/kestrel/api/pull/778', state: 'merged' }],
     })
     expect(settled(done)).toBe(true)
   })
@@ -110,7 +110,7 @@ describe('a task finished, waiting in Needs you', () => {
 
 describe('a tool call in a turn', () => {
   it('shows a command as it reads at a glance, where it was said shorter', () => {
-    const long = 'cd /w/meridian && bun install --frozen-lockfile && bun run test -- --reporter=dot'
+    const long = 'cd /w/kestrel && bun install --frozen-lockfile && bun run test -- --reporter=dot'
     const turn = turnOf([items.you('Test it'), items.tool({ title: long, toolKind: 'execute', command: long, label: 'bun run test' })])
     expect(turn?.parts.find((part) => part.kind === 'tool')).toMatchObject({ command: long, label: 'bun run test' })
   })

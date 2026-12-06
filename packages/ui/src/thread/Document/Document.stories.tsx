@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { summaryDoc } from '../../fixtures/world/meridian'
+import { summaryDoc } from '../../fixtures/world/kestrel'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { ThreadShellProvider } from '../Shell/Shell'
 import { Document } from './Document'

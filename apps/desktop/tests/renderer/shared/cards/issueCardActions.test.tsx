@@ -75,12 +75,12 @@ describe('tracker changes from their cards', () => {
       />,
     )
     expect(screen.queryByRole('button', { name: 'Always ask first' })).toBeNull()
-    view.rerender(<ChangesCard changes={{ ...item.content, noteUrl: 'https://github.com/meridian/api/pull/12' }} actions={actions} />)
+    view.rerender(<ChangesCard changes={{ ...item.content, noteUrl: 'https://github.com/kestrel/api/pull/12' }} actions={actions} />)
     expect(screen.queryByRole('button', { name: 'Always ask first' })).toBeNull()
   })
 
   it('shows the runtime’s status transition and per-issue refusal, with an empty task name left off', () => {
-    const item = items.changes({ state: 'failed', task: '', note: 'After merge', noteUrl: 'https://github.com/meridian/api/pull/12' })
+    const item = items.changes({ state: 'failed', task: '', note: 'After merge', noteUrl: 'https://github.com/kestrel/api/pull/12' })
     if (item.kind !== 'issue_changes') throw new Error('Expected issue changes')
     render(
       <ChangesCard
@@ -98,7 +98,7 @@ describe('tracker changes from their cards', () => {
       />,
     )
     expect(screen.getAllByText('You cannot change this issue.')).toHaveLength(2)
-    expect(screen.getByRole('link', { name: /After merge/ }).getAttribute('href')).toBe('https://github.com/meridian/api/pull/12')
+    expect(screen.getByRole('link', { name: /After merge/ }).getAttribute('href')).toBe('https://github.com/kestrel/api/pull/12')
   })
 
   it.each([

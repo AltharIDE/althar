@@ -37,7 +37,7 @@ interface IssueBase {
   mark: Brand
   /** The tracker's name: Linear. */
   source: string
-  /** The issue's key: MER-231. */
+  /** The issue's key: KES-231. */
   id: string
   /** linear: Linear's colours and a field of squares. plain: ink, for any other tracker. */
   tone?: 'linear' | 'plain'
@@ -177,7 +177,7 @@ export function IssueRef({ mark, id, linear, also = [] }: IssueRefProps) {
 }
 
 export interface IssuePartText {
-  /** The choice's name, for the issue's key: What merging does to MER-231. */
+  /** The choice's name, for the issue's key: What merging does to KES-231. */
   label: (id: string) => string
   /** The task does all of it: its merge closes the issue. */
   closes: string
@@ -192,7 +192,7 @@ export const issuePartText: IssuePartText = {
 }
 
 export interface IssuePartProps {
-  /** The issue's key: MER-231. */
+  /** The issue's key: KES-231. */
   id: string
   /** The task does only part of the issue. */
   partOf: boolean

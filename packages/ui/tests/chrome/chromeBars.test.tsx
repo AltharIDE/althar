@@ -13,7 +13,7 @@ afterEach(() => {
 
 describe('renaming a task from its crumb', () => {
   const crumb = (onRename = vi.fn(), more: Partial<Parameters<typeof BackCrumb>[0]> = {}) =>
-    render(<BackCrumb to="Meridian" onBack={vi.fn()} task="#12" title="Add a retry" onRename={onRename} {...more} />)
+    render(<BackCrumb to="Kestrel" onBack={vi.fn()} task="#12" title="Add a retry" onRename={onRename} {...more} />)
   const field = () => screen.getByRole('textbox', { name: 'Rename' })
 
   it('opens the title to edit, selected, and keeps a new one, trimmed, on Enter', () => {
@@ -97,7 +97,7 @@ describe('renaming a task from its crumb', () => {
             Rename from the menu
           </button>
           <BackCrumb
-            to="Meridian"
+            to="Kestrel"
             onBack={vi.fn()}
             title="Add a retry"
             titleLevel={1}
@@ -117,11 +117,11 @@ describe('renaming a task from its crumb', () => {
   })
 
   it('only reads the title without a way to rename it', () => {
-    render(<BackCrumb to="Meridian" onBack={vi.fn()} title="Add a retry" editing kbd="⌘[" />)
+    render(<BackCrumb to="Kestrel" onBack={vi.fn()} title="Add a retry" editing kbd="⌘[" />)
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('button', { name: /Rename/ })).toBeNull()
     // Its key is in the way back's tooltip, not a chip on the bar.
-    expect(screen.getByRole('button', { name: 'Back to Meridian' })).toHaveTextContent(/^Meridian$/)
+    expect(screen.getByRole('button', { name: 'Back to Kestrel' })).toHaveTextContent(/^Kestrel$/)
   })
 })
 
@@ -153,7 +153,7 @@ describe('a window’s title bar', () => {
     const frame = { onClose: vi.fn(), onMinimize: vi.fn(), onToggleMaximize: vi.fn(), maximized: true }
     render(
       <TitleBar lights="drawn" window={frame} text={{ close: 'Close it' }} end={<span>Status</span>}>
-        <span>Meridian</span>
+        <span>Kestrel</span>
       </TitleBar>,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Close it' }))
@@ -166,20 +166,20 @@ describe('a window’s title bar', () => {
   it('draws inert dots where asked to draw them with no window to wire, keeps the system’s room, or none', () => {
     const { container, rerender } = render(
       <TitleBar lights="drawn">
-        <span>Meridian</span>
+        <span>Kestrel</span>
       </TitleBar>,
     )
     expect(screen.queryByRole('button')).toBeNull()
     expect(container.querySelector('[aria-hidden="true"]')?.className).toMatch(/drawn/)
     rerender(
       <TitleBar>
-        <span>Meridian</span>
+        <span>Kestrel</span>
       </TitleBar>,
     )
     expect(container.querySelector('[aria-hidden="true"]')?.className).not.toMatch(/drawn/)
     rerender(
       <TitleBar lights="none">
-        <span>Meridian</span>
+        <span>Kestrel</span>
       </TitleBar>,
     )
     expect(container.querySelector('[aria-hidden="true"]')).toBeNull()

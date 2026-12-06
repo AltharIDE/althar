@@ -41,7 +41,7 @@ export const CROWDED_PROJECTS: readonly ToolProjectView[] = [
   ...TOOL_PROJECTS,
   { id: 'p3', name: 'charrette-site', ink: ProjectInk.Indigo },
   { id: 'p4', name: 'brand', ink: ProjectInk.Ochre },
-  { id: 'p5', name: 'meridian', ink: ProjectInk.Teal },
+  { id: 'p5', name: 'kestrel', ink: ProjectInk.Teal },
   { id: 'p6', name: 'ledger', ink: ProjectInk.Plum },
   { id: 'p7', name: 'infrastructure-and-deployment-tooling', ink: ProjectInk.Slate },
   { id: 'p8', name: 'mobile', ink: ProjectInk.Rose },

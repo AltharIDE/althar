@@ -20,7 +20,7 @@ import { launch } from './support'
 const away = 'file:///etc/passwd'
 // A frame of the page going there stays empty, and the page is drawn around it.
 const pages: Record<string, { status?: number; headers?: Record<string, string>; body?: string }> = {
-  '/': { body: '<title>Meridian</title><h1>Meridian</h1>' },
+  '/': { body: '<title>Kestrel</title><h1>Kestrel</h1>' },
   '/target': { body: '<title>Target</title><h1>Target</h1>' },
   '/redirect': { status: 302, headers: { location: '/target' } },
   '/tofile': { status: 302, headers: { location: away } },
@@ -49,7 +49,7 @@ test('a screenshot draws an HTTP page, follows a local redirect, and doesn’t f
       { url: `${at}${path}`, width: 640, height: 400, fullPage: false, selector: null, origins: [] } satisfies Shot,
     )
   try {
-    expect(await take('/')).toEqual({ title: 'Meridian', width: 640 })
+    expect(await take('/')).toEqual({ title: 'Kestrel', width: 640 })
     // Another address over HTTP is drawn too, as screenshots may be of any page (ADR-097).
     expect(await take('/redirect')).toEqual({ title: 'Target', width: 640 })
     // Sent away to something that isn't HTTP, it is held: the shot ends there, before the file is read.

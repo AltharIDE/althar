@@ -209,7 +209,7 @@ export const AtWorkOnSeveral: Story = {
     await expect(c.getByText('2 of 6 at work')).toBeInTheDocument()
     await expect(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' })).toBeDisabled()
     await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'Repair token refresh on privilege change · Meridian' }))
+    await userEvent.click(c.getByRole('button', { name: 'Repair token refresh on privilege change · Kestrel' }))
     await expect(onTask).toHaveBeenCalledWith('task_418')
     await expect(c.getByRole('button', { name: 'Sidebar row shows a worker’s load · Halyard' })).toBeInTheDocument()
     await expect(c.getByText('Default for its 64 GB and 16 cores')).toBeInTheDocument()
@@ -302,7 +302,7 @@ export const AddAWorkerByHandToALinuxHome: Story = {
 }
 
 const PROJECTS = [
-  { id: 'proj_meridian', name: 'meridian' },
+  { id: 'proj_kestrel', name: 'kestrel' },
   { id: 'proj_ledger', name: 'ledger-api' },
   { id: 'proj_site', name: 'site' },
 ]
@@ -333,8 +333,8 @@ export const WorkerJustAdded: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
     await expect(c.getByText(/Pick the projects it works on/)).toBeInTheDocument()
-    await userEvent.click(c.getByRole('checkbox', { name: 'meridian' }))
-    await expect(args.onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_meridian'])
+    await userEvent.click(c.getByRole('checkbox', { name: 'kestrel' }))
+    await expect(args.onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_kestrel'])
     await expect(c.getByText('Signed in')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Sign in on this worker' }))
     await expect(args.onSignIn).toHaveBeenCalledWith(ADDED.id, 'codex')
@@ -366,7 +366,7 @@ export const WorkerAgentStatus: Story = {
 export const WorkerSigningIn: Story = {
   args: {
     opened: ADDED.id,
-    workers: { enabled: true, list: [{ ...ADDED, projects: ['meridian'], projectIds: ['proj_meridian'] }] },
+    workers: { enabled: true, list: [{ ...ADDED, projects: ['kestrel'], projectIds: ['proj_kestrel'] }] },
     allProjects: PROJECTS,
     onProjects: fn(),
     onSignIn: fn(),
@@ -389,7 +389,7 @@ export const WorkerSigningIn: Story = {
 export const WorkerAgentDownloading: Story = {
   args: {
     opened: ADDED.id,
-    workers: { enabled: true, list: [{ ...ADDED, projects: ['meridian'], projectIds: ['proj_meridian'] }] },
+    workers: { enabled: true, list: [{ ...ADDED, projects: ['kestrel'], projectIds: ['proj_kestrel'] }] },
     allProjects: PROJECTS,
     onProjects: fn(),
     onSignIn: fn(),
@@ -413,8 +413,8 @@ export const WorkerAgentSignsInInATerminal: Story = {
       list: [
         {
           ...ADDED,
-          projects: ['meridian'],
-          projectIds: ['proj_meridian'],
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
           agents: [...ADDED.agents, { id: 'opencode', name: 'OpenCode', mark: Brand.OpenCode, signedIn: false }],
         },
       ],
@@ -454,8 +454,8 @@ export const WorkerNotReady: Story = {
         {
           ...ADDED,
           reachable: false,
-          projects: ['meridian'],
-          projectIds: ['proj_meridian'],
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
           unready: {
             title: 'Its agents’ sandbox can’t start.',
             body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
@@ -478,8 +478,8 @@ const SANDBOX_FIX =
 const BLOCKED: ComputerWorker = {
   ...ADDED,
   name: 'cloud-ubuntu',
-  projects: ['meridian'],
-  projectIds: ['proj_meridian'],
+  projects: ['kestrel'],
+  projectIds: ['proj_kestrel'],
   unready: {
     title: 'Its agents’ sandbox can’t start.',
     body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',

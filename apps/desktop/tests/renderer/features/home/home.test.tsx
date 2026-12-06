@@ -208,7 +208,7 @@ describe('the home', () => {
     expect(within(settled).queryByRole('button', { name: /Allow once|Deny/ })).toBeNull()
 
     // Review opens a task with nothing to do from its line, and the projects stay where they are; the answered line kept its project's place.
-    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['halyard', 'meridian'])
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['halyard', 'kestrel'])
     await userEvent.click(
       within(within(needs).getByRole('article', { name: 'Ended on its branch' })).getByRole('button', { name: 'Review' }),
     )
@@ -306,9 +306,9 @@ describe('the home', () => {
 
     // The person's own to do, done at once, at the heads they saw.
     await userEvent.click(line('Good to merge').getByRole('button', { name: 'Accept and merge #21' }))
-    expect(client.merge).toHaveBeenCalledWith({ taskId: 'r21', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
+    expect(client.merge).toHaveBeenCalledWith({ taskId: 'r21', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' })
     await userEvent.click(line('Commits to push').getByRole('button', { name: 'Push 3 commits to #22' }))
-    expect(client.push).toHaveBeenCalledWith({ taskId: 'r22', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
+    expect(client.push).toHaveBeenCalledWith({ taskId: 'r22', head: 'def456', url: 'https://github.com/kestrel/api/pull/12' })
     // The lead's, a link into the task, where it is told: nothing is sent from here.
     await userEvent.click(line('In conflict').getByRole('button', { name: 'Ask the lead to resolve it' }))
     expect(onTask).toHaveBeenLastCalledWith('thr23')
@@ -417,14 +417,14 @@ describe('the home', () => {
     const { client, emit } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), tasks: [], calls })) })
     withServices(<Home />, client)
     const needs = await screen.findByRole('region', { name: /needs? you/ })
-    expect(screen.getByText('in halyard and meridian')).toBeTruthy()
+    expect(screen.getByText('in halyard and kestrel')).toBeTruthy()
     await userEvent.click(
       within(within(needs).getByRole('article', { name: 'Run npm publish' })).getByRole('button', { name: 'Allow once' }),
     )
-    // The runtime has closed it: read again, the line stays first, where it was, and only meridian still waits.
+    // The runtime has closed it: read again, the line stays first, where it was, and only kestrel still waits.
     calls = [later]
     act(() => emit(changed('card', 't3', 'th3', 'p2')))
-    await waitFor(() => expect(screen.getByText('in meridian')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('in kestrel')).toBeTruthy())
     expect(
       within(needs)
         .getAllByRole('article')
@@ -467,9 +467,9 @@ describe('the home', () => {
       branch: null,
       reviewing: {
         product: 'github',
-        repository: 'meridian/api',
+        repository: 'kestrel/api',
         number: 1199,
-        url: 'https://github.com/meridian/api/pull/1199',
+        url: 'https://github.com/kestrel/api/pull/1199',
         title: 'Retry webhooks',
         author: 'ninemate',
         outside: true,
@@ -587,11 +587,11 @@ describe('the home', () => {
     // Only what is off is said under the project's name.
     expect(within(projects).getByText('1 held for a reset')).toBeTruthy()
     // What needs you is gathered under the project it is in, in the order the first came, and opens its task.
-    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['halyard', 'meridian'])
-    const meridian = screen.getByRole('region', { name: 'meridian' })
-    await userEvent.click(within(meridian).getByRole('button', { name: 'Name it better' }))
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['halyard', 'kestrel'])
+    const kestrel = screen.getByRole('region', { name: 'kestrel' })
+    await userEvent.click(within(kestrel).getByRole('button', { name: 'Name it better' }))
     expect(onTask).toHaveBeenLastCalledWith('th5')
-    expect(within(meridian).queryByText('Ended on its branch')).toBeNull()
+    expect(within(kestrel).queryByText('Ended on its branch')).toBeNull()
 
     // What the loop did is one line, which opens.
     await userEvent.click(screen.getByRole('button', { name: /things since you looked, the last day/ }))
@@ -755,7 +755,7 @@ describe('the home', () => {
     await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove project' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(within(list).queryByText('halyard')).toBeNull()
-    expect(within(list).getByText('meridian')).toBeTruthy()
+    expect(within(list).getByText('kestrel')).toBeTruthy()
     await waitFor(() => expect(screen.queryByText('The project is busy')).toBeNull())
   })
 
@@ -764,12 +764,12 @@ describe('the home', () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home({ projects: [project, halyard] })) })
     withServices(<Home onSettings={onSettings} />, client)
     const list = await screen.findByRole('complementary', { name: 'Projects' })
-    await userEvent.click(within(list).getByRole('button', { name: 'Manage meridian' }))
+    await userEvent.click(within(list).getByRole('button', { name: 'Manage kestrel' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
     expect(onSettings).toHaveBeenCalledWith('p1')
   })
 
   it('draws each project in its ink', () => {
-    expect(refOf(project)).toEqual({ seed: 'p1', ink: ProjectInk.Teal, name: 'meridian' })
+    expect(refOf(project)).toEqual({ seed: 'p1', ink: ProjectInk.Teal, name: 'kestrel' })
   })
 })

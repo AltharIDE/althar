@@ -17,7 +17,7 @@ const measuredAt = (width: number) => vi.spyOn(HTMLElement.prototype, 'clientWid
 describe('the board’s lanes', () => {
   it('lays out only its lanes, whatever else is among them', () => {
     render(
-      <Board label="Meridian’s work">
+      <Board label="Kestrel’s work">
         <BoardColumn lane={BoardLane.Next} count={1}>
           <p>Add a retry</p>
         </BoardColumn>
@@ -26,23 +26,23 @@ describe('the board’s lanes', () => {
         <BoardColumn lane={BoardLane.Running} count={0} />
       </Board>,
     )
-    const board = screen.getByRole('region', { name: 'Meridian’s work' })
+    const board = screen.getByRole('region', { name: 'Kestrel’s work' })
     expect(board.style.gridTemplateColumns.split(') ').length).toBe(2)
     expect(within(board).getByText('Not a lane')).toBeInTheDocument()
   })
 
   it('sets no columns on a board without lanes', () => {
     render(
-      <Board label="Meridian’s work">
+      <Board label="Kestrel’s work">
         <p>Loading</p>
       </Board>,
     )
-    expect(screen.getByRole('region', { name: 'Meridian’s work' }).getAttribute('style')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Kestrel’s work' }).getAttribute('style')).toBeNull()
   })
 
   it('shows what a lane holds where it says it is filled though it counts none, and says it is empty otherwise', () => {
     render(
-      <Board label="Meridian’s work">
+      <Board label="Kestrel’s work">
         <BoardColumn lane={BoardLane.Running} count={0}>
           <p>Hidden</p>
         </BoardColumn>
@@ -59,7 +59,7 @@ describe('the board’s lanes', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     measuredAt(300)
     render(
-      <Board label="Meridian’s work">
+      <Board label="Kestrel’s work">
         <BoardColumn lane={BoardLane.Next} count={2} />
         <BoardColumn lane={BoardLane.Settled} count={0} />
       </Board>,
@@ -70,7 +70,7 @@ describe('the board’s lanes', () => {
   it('keeps Needs you open while something waits in it, its chevron saying so', () => {
     const onFoldsChange = vi.fn()
     render(
-      <Board label="Meridian’s work" onFoldsChange={onFoldsChange}>
+      <Board label="Kestrel’s work" onFoldsChange={onFoldsChange}>
         <BoardColumn lane={BoardLane.Yours} count={2} />
       </Board>,
     )
@@ -84,7 +84,7 @@ describe('the board’s lanes', () => {
   it('gives the focus to the rail where the person collapses a lane, and back to its chevron when they open it', () => {
     const onFoldsChange = vi.fn()
     render(
-      <Board label="Meridian’s work" onFoldsChange={onFoldsChange}>
+      <Board label="Kestrel’s work" onFoldsChange={onFoldsChange}>
         <BoardColumn lane={BoardLane.Next} count={2} />
         <BoardColumn lane={BoardLane.Running} count={1} />
       </Board>,
@@ -112,7 +112,7 @@ describe('the board’s lanes', () => {
     let width = 1200
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
     render(
-      <Board label="Meridian’s work">
+      <Board label="Kestrel’s work">
         <BoardColumn lane={BoardLane.Next} count={2}>
           <button type="button">First</button>
           <button type="button">Second</button>

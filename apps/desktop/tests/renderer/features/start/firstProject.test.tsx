@@ -62,7 +62,7 @@ describe('the first screen', () => {
 
 describe('the first project, its name cleared', () => {
   it('opens one repository as the folder it is, under its own name', async () => {
-    const { client, onProject } = first({ kind: 'repository', name: 'meridian', repositories: [found('meridian')], project: null })
+    const { client, onProject } = first({ kind: 'repository', name: 'kestrel', repositories: [found('kestrel')], project: null })
     await makeUnnamed()
     await openTheProject()
     await waitFor(() => expect(onProject).toHaveBeenCalledWith('p1'))
@@ -90,11 +90,11 @@ describe('the first project, refused', () => {
       .fn()
       .mockRejectedValueOnce(new ApiError({ reason: 'GitFailed', message: 'Git couldn’t read it.' }))
       .mockResolvedValue({ id: 'p1' })
-    const { onProject } = first({ kind: 'repository', name: 'meridian', repositories: [found('meridian')], project: null }, { openProject })
+    const { onProject } = first({ kind: 'repository', name: 'kestrel', repositories: [found('kestrel')], project: null }, { openProject })
     await toTheProject()
     await userEvent.click(await screen.findByRole('button', { name: /Choose a folder/ }))
     const list = await screen.findByRole('list', { name: 'Repositories for the project' })
-    expect(within(list).getByRole('checkbox', { name: /meridian/ })).toBeTruthy()
+    expect(within(list).getByRole('checkbox', { name: /kestrel/ })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /Make the project/ }))
     expect(await screen.findByText('Git couldn’t read it.')).toBeTruthy()
     expect(onProject).not.toHaveBeenCalled()

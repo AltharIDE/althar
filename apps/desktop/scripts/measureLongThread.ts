@@ -228,7 +228,7 @@ try {
   // The window's size, where the computer lets it be set: the same for the runs compared, as recorded with them.
   await sizeWindow(app.electronApp, page, 1440, 900).catch(() => say('the window kept its own size'))
   results.window = await page.evaluate(() => [innerWidth, innerHeight])
-  await page.getByRole('navigation', { name: 'Projects' }).getByText('meridian').click()
+  await page.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
   await still(page)
   const round = async (name: string) => {
     const open: number[] = []

@@ -123,7 +123,7 @@ describe('IssueDraft', () => {
 
   it('folds to a line that links to the filed issue in a new tab', () => {
     render(<IssueDraft {...pending} state={IssueDraftState.Filed} issue={FILED_LINEAR} onFile={vi.fn()} />)
-    const link = screen.getByRole('link', { name: /^MER-244 ?\(opens in a new tab\)$/ })
+    const link = screen.getByRole('link', { name: /^KES-244 ?\(opens in a new tab\)$/ })
     expect(link).toHaveAttribute('href', FILED_LINEAR.href)
     expect(link).toHaveAttribute('target', '_blank')
     expect(screen.getByText('Filed on Linear as')).toBeInTheDocument()
@@ -152,6 +152,6 @@ describe('IssueDraft', () => {
   it('takes its own words', () => {
     render(<IssueDraft {...pending} onFile={vi.fn()} text={{ file: 'Déposer', kicker: (s, c) => `Brouillon · ${s} · ${c}` }} />)
     expect(screen.getByRole('button', { name: 'Déposer' })).toBeInTheDocument()
-    expect(screen.getByText('Brouillon · Linear · Meridian')).toBeInTheDocument()
+    expect(screen.getByText('Brouillon · Linear · Kestrel')).toBeInTheDocument()
   })
 })

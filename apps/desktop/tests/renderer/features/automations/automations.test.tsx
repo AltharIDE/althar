@@ -40,7 +40,7 @@ function Room({ opening = null, onTask = vi.fn() }: { opening?: string | null; o
   const [open, setOpen] = useState<string | null>(opening)
   return (
     <>
-      <AutomationsView projectId="p1" project="meridian" agents={signedIn} lead={lead} open={open} onOpen={setOpen} onTask={onTask} />
+      <AutomationsView projectId="p1" project="kestrel" agents={signedIn} lead={lead} open={open} onOpen={setOpen} onTask={onTask} />
       <output aria-label="Open">{open ?? 'the tab'}</output>
     </>
   )
@@ -243,7 +243,7 @@ describe('an automation’s page', () => {
     // Its card, kept: its prompt the head, its rows.
     expect(screen.getByText(/Review the pull requests opened since yesterday/)).toBeTruthy()
     expect(screen.getByRole('button', { name: /Every weekday at 9:00/ })).toBeTruthy()
-    expect(screen.queryByText('Automation · meridian')).toBeNull()
+    expect(screen.queryByText('Automation · kestrel')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
     expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1' })
     const on = screen.getByRole('switch', { name: 'On' })

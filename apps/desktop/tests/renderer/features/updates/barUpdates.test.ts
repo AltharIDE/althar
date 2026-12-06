@@ -24,7 +24,7 @@ const worker = (more: Partial<HomeWorker> = {}): HomeWorker => ({
   updatesOnRequest: true,
   ...more,
 })
-const task = { taskId: 'task_1', threadId: 'thr_1', title: 'Repair token refresh', project: 'Meridian' }
+const task = { taskId: 'task_1', threadId: 'thr_1', title: 'Repair token refresh', project: 'Kestrel' }
 
 describe('a worker’s update', () => {
   it('is offered where its release is older than the newest, and only where its home can ask it', () => {

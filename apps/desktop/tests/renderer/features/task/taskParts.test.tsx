@@ -151,9 +151,9 @@ describe('a task’s parts', () => {
   it('runs an outside author’s pull request only as far as the person says, and the team’s at once', async () => {
     const review = {
       product: 'github' as const,
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 1199,
-      url: 'https://github.com/meridian/api/pull/1199',
+      url: 'https://github.com/kestrel/api/pull/1199',
       title: 'Send back won’t restart a dead lead session',
       author: 'ninemate',
       outside: true,
@@ -184,9 +184,9 @@ describe('a task’s parts', () => {
   it('stops running a pull request it runs, safely or trusted, from beside how far it trusts it', async () => {
     const review = {
       product: 'github' as const,
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 1199,
-      url: 'https://github.com/meridian/api/pull/1199',
+      url: 'https://github.com/kestrel/api/pull/1199',
       title: 'Send back won’t restart a dead lead session',
       author: 'ninemate',
       outside: true,
@@ -375,7 +375,7 @@ describe('a task’s parts', () => {
       checks: PASSED,
       number: 715,
       short: 'PR #715',
-      url: 'https://github.com/meridian/api/pull/715',
+      url: 'https://github.com/kestrel/api/pull/715',
     })
     /** The task's two pull requests as the runtime reads them now: each open, unless said otherwise. */
     const reading = (read: (one: ChangeSummary) => ChangeSummary = (one) => one) =>
@@ -629,15 +629,15 @@ describe('a task’s parts', () => {
   describe('Outputs, as a merge pressed anywhere stands', () => {
     const QUEUED = { queued: true, canBypassQueue: true, draft: false } as const
     const PASSED = { outcome: 'passed' as const, passed: 1, failed: 0, running: 0, total: 1, failing: [], list: [] }
-    const one = change({ ...QUEUED, head: 'aaa111', checks: PASSED, repository: 'meridian/api', slug: 'api' })
+    const one = change({ ...QUEUED, head: 'aaa111', checks: PASSED, repository: 'kestrel/api', slug: 'api' })
     const other = change({
       draft: false,
       head: 'bbb222',
       checks: PASSED,
       number: 27,
-      repository: 'meridian/web',
+      repository: 'kestrel/web',
       slug: 'web',
-      url: 'https://github.com/meridian/web/pull/27',
+      url: 'https://github.com/kestrel/web/pull/27',
     })
     /** The Dock's Merge without queue, pressed in the same window. */
     function Dock() {

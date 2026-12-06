@@ -18,7 +18,7 @@ const show = (props: Partial<Parameters<typeof RunningSection>[0]> = {}, client 
   withServices(
     <RunningSection
       projectId="p1"
-      project="meridian"
+      project="kestrel"
       runnables={null}
       repositories={null}
       worktrees={null}
@@ -37,15 +37,15 @@ describe('the running section', () => {
   })
 
   it('says where its tasks’ worktrees are', () => {
-    show({ worktrees: '/Users/me/Althar/meridian' })
-    expect(screen.getByText('~/Althar/meridian')).toBeTruthy()
+    show({ worktrees: '/Users/me/Althar/kestrel' })
+    expect(screen.getByText('~/Althar/kestrel')).toBeTruthy()
   })
 
   it('goes to where its work’s place is set, and says when it is the person’s own checkout', async () => {
     const onWorksIn = vi.fn()
-    show({ worktrees: '/Users/me/Althar/meridian', worksIn: 'checkout', onWorksIn })
+    show({ worktrees: '/Users/me/Althar/kestrel', worksIn: 'checkout', onWorksIn })
     expect(screen.getByText('Your own checkout')).toBeTruthy()
-    expect(screen.queryByText('~/Althar/meridian')).toBeNull()
+    expect(screen.queryByText('~/Althar/kestrel')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Change' }))
     expect(onWorksIn).toHaveBeenCalledOnce()
   })

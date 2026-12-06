@@ -128,7 +128,7 @@ export const FourRepositories: Story = {
     actions: split(
       'Mark 2 drafts ready for review',
       false,
-      ['Mark meridian-web ready for review', 'Mark meridian-docs ready for review'],
+      ['Mark kestrel-web ready for review', 'Mark kestrel-docs ready for review'],
       ready,
     ),
   },

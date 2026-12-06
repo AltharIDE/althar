@@ -31,7 +31,7 @@ test('changes a project’s rules from its settings, and keeps them', async () =
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
     await expect(page.getByRole('heading', { name: 'Rules', level: 2 })).toBeVisible()
     // A new project allows everything but what can't be undone (ADR-097): what asks, then the sentences once asked about more.
@@ -83,7 +83,7 @@ test('the coordinator answers a task permission, leaves always-ask items to the 
   try {
     await openFirstProject(electronApp, page, repository(home))
     // On the project first: its settings are a view of it.
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
     // Asked about more than what can't be undone, the rest can go to the coordinator (ADR-097).
     await page.getByRole('button', { name: 'Ask about more' }).click()

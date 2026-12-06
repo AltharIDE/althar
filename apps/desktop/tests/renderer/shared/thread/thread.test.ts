@@ -31,7 +31,7 @@ import { card, items, NOW } from '../../../fixtures'
 const at = () => 'just now'
 
 /** A thread's items, with its agent idle, in the fixtures' worktree. */
-const source = (thread: ReadonlyArray<ThreadItem>, turnRunning = false) => ({ items: thread, turnRunning, worktree: '/w/meridian' })
+const source = (thread: ReadonlyArray<ThreadItem>, turnRunning = false) => ({ items: thread, turnRunning, worktree: '/w/kestrel' })
 
 describe('an automation’s card in a thread', () => {
   it('stands as a block of its own, between turns, by its item', () => {
@@ -95,7 +95,7 @@ describe('a thread as blocks', () => {
     const thread = [
       items.you('Add a retry'),
       items.thinks('Where is the call?'),
-      items.tool({ locations: [{ path: '/w/meridian/src/checkout.ts' }] }),
+      items.tool({ locations: [{ path: '/w/kestrel/src/checkout.ts' }] }),
       items.says('Found it.'),
       items.notice({ source: 'runtime', title: 'Codex takes over.' }, null),
       items.says('Carrying on.', 'codex'),
@@ -484,7 +484,7 @@ describe('work, folded', () => {
     const thread = [
       items.you('Go'),
       items.says('I’ll look at the call.'),
-      items.tool({ status: 'in_progress', locations: [{ path: '/w/meridian/src/a.ts' }] }),
+      items.tool({ status: 'in_progress', locations: [{ path: '/w/kestrel/src/a.ts' }] }),
     ]
     const [, turn] = blocksOf(source(thread, true), new Map(), at, '2026-09-29T12:01:12.000Z')
     // What it said on the way is its work, with its steps; what it does now is its latest step, as it runs.
@@ -824,7 +824,7 @@ describe('repeated host news in a thread', () => {
 })
 
 describe('merges on their way, pinned on the composer’s edge', () => {
-  const PULL = 'https://github.com/meridian/api/pull/'
+  const PULL = 'https://github.com/kestrel/api/pull/'
   const moving = (state: 'checks' | 'merged' = 'checks') =>
     items.mergeLine({ rows: [{ number: 1224, title: 'Plan card offers Runs on', url: `${PULL}1224`, state }] })
   const kept = (id: string, label: string, url: string | null, quiet = true) =>
@@ -891,7 +891,7 @@ describe('merges on their way, pinned on the composer’s edge', () => {
   })
 
   it('tells pull requests apart by their address, and merges kept for tasks by their task, not by the name they show', () => {
-    const elsewhere = 'https://github.com/meridian/web/pull/1224'
+    const elsewhere = 'https://github.com/kestrel/web/pull/1224'
     const keptFor = (id: string, label: string, url: string | null, task: string | null) =>
       items.notice(
         {

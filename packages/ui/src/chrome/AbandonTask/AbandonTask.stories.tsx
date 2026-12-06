@@ -8,7 +8,7 @@ const meta = {
   component: AbandonTask,
   parameters: { layout: 'fullscreen' },
   args: {
-    worktree: '~/Althar/meridian/add-a-retry/api',
+    worktree: '~/Althar/kestrel/add-a-retry/api',
     branch: 'althar/add-a-retry',
     onAbandon: fn(),
     onClose: fn(),
@@ -109,8 +109,8 @@ export const Plain: Story = {
 /** A long path and branch wrap inside the dialog. */
 export const LongNames: Story = {
   args: {
-    worktree: '~/Althar/meridian-payments-platform/backfill-idempotency-keys-on-refunds-created-before-pr-1184/refunds-service',
-    branch: 'althar/MER-231-backfill-idempotency-keys-on-refunds-created-before-pr-1184',
+    worktree: '~/Althar/kestrel-payments-platform/backfill-idempotency-keys-on-refunds-created-before-pr-1184/refunds-service',
+    branch: 'althar/KES-231-backfill-idempotency-keys-on-refunds-created-before-pr-1184',
   },
 }
 /** Abandoning it. */

@@ -120,7 +120,7 @@ it('does not send a Hold without a thread and honours a hold already read from t
 
 function StreamingCard({ one, hold }: { one: Draft; hold: (threadId: string, key: string) => Promise<void> }) {
   const model = useDraftingCards('th1', [one], [], hold)
-  return <DraftingCard draft={one} project="Meridian" held={model.held(one)} onHold={() => model.hold(one)} />
+  return <DraftingCard draft={one} project="Kestrel" held={model.held(one)} onHold={() => model.hold(one)} />
 }
 
 it('holds the card at once while the remote acknowledgement is pending and restores its action if refused', async () => {
@@ -159,7 +159,7 @@ it('draws a completed team or a plan without a review with their selected models
   const view = withServices(
     <DraftingCard
       draft={draft({ title: 'Ship it', slug: 'ship-it', brief: true, planned: true, lead, review, preset: 'Thorough' })}
-      project="Meridian"
+      project="Kestrel"
       held
       onHold={() => {}}
     />,
@@ -174,7 +174,7 @@ it('draws a completed team or a plan without a review with their selected models
   withServices(
     <DraftingCard
       draft={draft({ title: 'Only implement', brief: true, planning: true, lead, noReview: true })}
-      project="Meridian"
+      project="Kestrel"
       held={false}
       onHold={() => {}}
     />,

@@ -24,9 +24,9 @@ const [api, web, infra] = repositories as [ProjectRepository, ProjectRepository,
 
 describe('a repository on the map', () => {
   it('says where it is, inside a repository too, and nothing of a place or branch it hasn’t', () => {
-    expect(entryOf({ ...api, folder: 'packages/sdk' })).toMatchObject({ where: '~/code/meridian-api/packages/sdk' })
+    expect(entryOf({ ...api, folder: 'packages/sdk' })).toMatchObject({ where: '~/code/kestrel-api/packages/sdk' })
     const away = entryOf({ ...api, path: null, branch: null, host: null })
-    expect(away).toEqual({ id: 'repo_api', name: 'meridian-api', tasks: 1 })
+    expect(away).toEqual({ id: 'repo_api', name: 'kestrel-api', tasks: 1 })
   })
 
   it('names a remote with no page to open, on a host Althar doesn’t know', () => {
@@ -70,9 +70,9 @@ describe('a project’s repositories part', () => {
     })
     withServices(<Part connections={connectionList} onConnect={onConnect} />, client)
     const here = within(await screen.findByRole('list', { name: 'On this Mac' }))
-    expect(here.getByText('~/code/meridian-api')).toBeTruthy()
+    expect(here.getByText('~/code/kestrel-api')).toBeTruthy()
     expect(screen.getByText('Tasks work in their own worktrees')).toBeTruthy()
-    await userEvent.click(here.getByRole('button', { name: 'More for meridian-infra' }))
+    await userEvent.click(here.getByRole('button', { name: 'More for kestrel-infra' }))
     expect(await screen.findByRole('menuitem', { name: /Leave out of The project/ })).toBeTruthy()
     await userEvent.keyboard('{Escape}')
     await userEvent.click(screen.getByRole('button', { name: 'Connect GitLab' }))
@@ -90,10 +90,10 @@ describe('a project’s repositories part', () => {
       }),
     })
     withServices(<Part connections={connectionList} onConnect={vi.fn()} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Branch new tasks in meridian-api work toward: main' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Branch new tasks in kestrel-api work toward: main' }))
     expect(await screen.findByText(/New tasks start from this branch and open their pull requests into it/)).toBeTruthy()
     await userEvent.click(screen.getByRole('option', { name: /release\/2\.4/ }))
-    expect(await screen.findByRole('button', { name: 'Branch new tasks in meridian-api work toward: release/2.4' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Branch new tasks in kestrel-api work toward: release/2.4' })).toBeTruthy()
     await waitFor(() =>
       expect(client.setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'repo_api', workToward: 'release/2.4' }),
     )
@@ -107,7 +107,7 @@ describe('a project’s repositories part', () => {
       ]),
     })
     withServices(<Part connections={connectionList} onConnect={vi.fn()} />, client)
-    expect(await screen.findByRole('button', { name: 'Branch new tasks in meridian-api work toward: next' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Branch new tasks in kestrel-api work toward: next' })).toBeTruthy()
     expect(screen.queryByText('spike')).toBeNull()
   })
 
@@ -115,7 +115,7 @@ describe('a project’s repositories part', () => {
     const { client } = fakeClient({ listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })) })
     withServices(<Part connections={null} onConnect={vi.fn()} />, client)
     await waitFor(() => expect(screen.getByText(/Tasks work in their own worktrees, in/)).toBeTruthy())
-    expect(screen.getByText('~/Althar/meridian')).toBeTruthy()
+    expect(screen.getByText('~/Althar/kestrel')).toBeTruthy()
   })
 })
 
@@ -137,7 +137,7 @@ describe('a repository cloned into a project that has some', () => {
   const opened = (overrides: Parameters<typeof fakeClient>[0] = {}, host: Parameters<typeof fakeHost>[0] = {}) => {
     const fake = fakeClient({
       getRepositories: vi.fn(async () => [api, web]),
-      listHostRepositories: vi.fn(async () => [hosted('meridian/api'), hosted('meridian/mobile')]),
+      listHostRepositories: vi.fn(async () => [hosted('kestrel/api'), hosted('kestrel/mobile')]),
       cloneRepository: vi.fn(async () => ({ grant: 'grant_mobile', path: '/Users/me/code/mobile' })),
       ...overrides,
     })
@@ -154,8 +154,8 @@ describe('a repository cloned into a project that has some', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Clone a repository' }))
     const panel = within(await screen.findByRole('region', { name: 'Clone a repository' }))
     const rows = await panel.findAllByRole('button', { name: /^Clone [a-z]/ })
-    // meridian/api is the project's already.
-    expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual(['Clone meridian/mobile'])
+    // kestrel/api is the project's already.
+    expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual(['Clone kestrel/mobile'])
     await userEvent.click(rows[0]!)
     // Where it lands, on the row chosen.
     expect(await panel.findByText('~/code/mobile')).toBeTruthy()
@@ -169,7 +169,7 @@ describe('a repository cloned into a project that has some', () => {
         grant: 'grant_code',
         from: {
           connectionId: githubConnection.id,
-          path: ['meridian', 'mobile'],
+          path: ['kestrel', 'mobile'],
         },
       }),
     )
@@ -244,23 +244,23 @@ describe('a repository cloned into a project that has some', () => {
       }),
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Clone a repository' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Clone meridian/mobile' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Clone kestrel/mobile' }))
     await userEvent.click(screen.getByRole('button', { name: 'Clone' }))
     expect((await screen.findByRole('alert')).textContent).toBe('There’s a folder called mobile in ~/code already.')
     expect(client.addRepositories).not.toHaveBeenCalled()
   })
 
   it('offers the same path on another host, which is another repository', async () => {
-    // The project's meridian/api is on GitLab; GitHub's meridian/api is another one.
+    // The project's kestrel/api is on GitLab; GitHub's kestrel/api is another one.
     const onGitLab = {
       ...api,
-      host: { ...api.host!, product: 'gitlab' as const, name: 'GitLab', url: 'https://gitlab.com/meridian/api', account: null },
+      host: { ...api.host!, product: 'gitlab' as const, name: 'GitLab', url: 'https://gitlab.com/kestrel/api', account: null },
     }
     opened({ getRepositories: vi.fn(async () => [onGitLab, web]) })
     await userEvent.click(await screen.findByRole('button', { name: 'Clone a repository' }))
     const panel = within(await screen.findByRole('region', { name: 'Clone a repository' }))
-    expect(await panel.findByRole('button', { name: 'Clone meridian/api' })).toBeTruthy()
-    expect(panel.getByRole('button', { name: 'Clone meridian/mobile' })).toBeTruthy()
+    expect(await panel.findByRole('button', { name: 'Clone kestrel/api' })).toBeTruthy()
+    expect(panel.getByRole('button', { name: 'Clone kestrel/mobile' })).toBeTruthy()
   })
 
   /** A checkout named mobile on this computer, its remote `remote`. */
@@ -288,7 +288,7 @@ describe('a repository cloned into a project that has some', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Clone a repository' }))
     const panel = within(await screen.findByRole('region', { name: 'Clone a repository' }))
     await waitFor(() => expect(opening.client.readFolder).toHaveBeenCalledWith({ grant: 'grant_found_mobile' }))
-    await userEvent.click(await panel.findByRole('button', { name: 'Clone meridian/mobile' }))
+    await userEvent.click(await panel.findByRole('button', { name: 'Clone kestrel/mobile' }))
     expect(panel.getByText('~/code/mobile')).toBeTruthy()
     await userEvent.click(panel.getByRole('button', { name: 'Clone' }))
     await waitFor(() =>
@@ -296,22 +296,22 @@ describe('a repository cloned into a project that has some', () => {
         grant: 'grant_code',
         from: {
           connectionId: githubConnection.id,
-          path: ['meridian', 'mobile'],
+          path: ['kestrel', 'mobile'],
         },
       }),
     )
   })
 
   it('adds the checkout here that is the repository, chosen from the list or by its URL pasted, and clones nothing', async () => {
-    const [client, host] = withCheckout('git@github.com:meridian/mobile.git')
+    const [client, host] = withCheckout('git@github.com:kestrel/mobile.git')
     const opening = opened(client, host)
     await userEvent.click(await screen.findByRole('button', { name: 'Clone a repository' }))
     const panel = within(await screen.findByRole('region', { name: 'Clone a repository' }))
-    await userEvent.click(await panel.findByRole('button', { name: 'Add meridian/mobile' }))
+    await userEvent.click(await panel.findByRole('button', { name: 'Add kestrel/mobile' }))
     expect(panel.getByText('At ~/code/mobile')).toBeTruthy()
     expect(panel.queryByRole('button', { name: 'Choose where it goes' })).toBeNull()
-    await userEvent.type(panel.getByRole('searchbox'), 'https://github.com/meridian/mobile')
-    await userEvent.click(await panel.findByRole('button', { name: /meridian\/mobile$/ }))
+    await userEvent.type(panel.getByRole('searchbox'), 'https://github.com/kestrel/mobile')
+    await userEvent.click(await panel.findByRole('button', { name: /kestrel\/mobile$/ }))
     await userEvent.click(panel.getByRole('button', { name: 'Add' }))
     await waitFor(() => expect(opening.client.addRepositories).toHaveBeenCalledWith({ projectId: 'p1', grant: 'grant_found_mobile' }))
     expect(opening.client.cloneRepository).not.toHaveBeenCalled()
@@ -334,7 +334,7 @@ describe('a repository cloned into a project that has some', () => {
   it('asks where it goes where there’s nowhere usual, and clones nothing if the person cancels', async () => {
     const { client, host } = opened({}, { clonePlace: vi.fn(async () => null), pickClonePlace: vi.fn(async () => null) })
     await userEvent.click(await screen.findByRole('button', { name: 'Clone a repository' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Clone meridian/mobile' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Clone kestrel/mobile' }))
     expect(screen.getByRole('button', { name: 'Choose where it goes' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Clone' }))
     await waitFor(() => expect(host.pickClonePlace).toHaveBeenCalled())
@@ -347,8 +347,8 @@ describe('a fork’s branches going upstream', () => {
   const fork = (set: Partial<NonNullable<ProjectRepository['fork']>>): ProjectRepository => ({
     ...web,
     fork: {
-      fork: 'you/meridian-web',
-      upstream: 'meridian/web',
+      fork: 'you/kestrel-web',
+      upstream: 'kestrel/web',
       remote: 'upstream',
       by: 'names',
       target: 'upstream',
@@ -368,18 +368,18 @@ describe('a fork’s branches going upstream', () => {
 
   it('tells the map what the host said, and nothing where it hasn’t', () => {
     expect(entryOf(fork({ canPush: false })).fork).toEqual({
-      upstream: 'meridian/web',
+      upstream: 'kestrel/web',
       target: ChangeTarget.Upstream,
       canPush: false,
       remote: 'upstream',
     })
     expect(entryOf(fork({ target: 'upstream_branch' })).fork).toEqual({
-      upstream: 'meridian/web',
+      upstream: 'kestrel/web',
       target: ChangeTarget.UpstreamBranch,
       canPush: true,
       remote: 'upstream',
     })
-    expect(entryOf(fork({ canPush: null })).fork).toEqual({ upstream: 'meridian/web', target: ChangeTarget.Upstream, remote: 'upstream' })
+    expect(entryOf(fork({ canPush: null })).fork).toEqual({ upstream: 'kestrel/web', target: ChangeTarget.Upstream, remote: 'upstream' })
   })
 
   it('offers to add the repository it was forked from as a remote where its host says it is one, and adds it', async () => {
@@ -401,7 +401,7 @@ describe('a fork’s branches going upstream', () => {
   it('offers it once: accepting sets the project and takes the offer away, with no remote touched', async () => {
     const { client } = fakeClient({ getRepositories: vi.fn(async () => [fork({})]) })
     withServices(<Offer />, client)
-    expect(await screen.findByText('You can push to meridian/web now. Push new tasks’ branches there instead of your fork?')).toBeTruthy()
+    expect(await screen.findByText('You can push to kestrel/web now. Push new tasks’ branches there instead of your fork?')).toBeTruthy()
     vi.mocked(client.getRepositories).mockResolvedValue([fork({ target: 'upstream_branch', offer: false })])
     await userEvent.click(screen.getByRole('button', { name: 'Push there' }))
     expect(client.setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: web.id, changeTarget: 'upstream_branch' })

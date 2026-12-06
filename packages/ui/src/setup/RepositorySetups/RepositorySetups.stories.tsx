@@ -15,19 +15,19 @@ const ALTHAR: SetupRepository = {
   },
 }
 
-const MERIDIAN: ReadonlyArray<SetupRepository> = [
+const KESTREL: ReadonlyArray<SetupRepository> = [
   {
     id: 'm1',
-    name: 'meridian-api',
-    checkout: '~/code/meridian-api',
+    name: 'kestrel-api',
+    checkout: '~/code/kestrel-api',
     setup: {
       by: 'agent',
       copy: ['.env', '.env.local', 'config/local.yml'],
       commands: ['pnpm install --frozen-lockfile', 'pnpm prisma generate'],
     },
   },
-  { id: 'm2', name: 'meridian-web', checkout: '~/code/meridian-web', setup: null },
-  { id: 'm3', name: 'meridian-infra', checkout: null, setup: { by: 'person', copy: [], commands: [] } },
+  { id: 'm2', name: 'kestrel-web', checkout: '~/code/kestrel-web', setup: null },
+  { id: 'm3', name: 'kestrel-infra', checkout: null, setup: { by: 'person', copy: [], commands: [] } },
 ]
 
 /** Keeps what the person changes, as the settings do once the runtime says so. */
@@ -72,19 +72,19 @@ export const One: Story = {
 
 /** A tab each, the checkout of the one open at the end of the tabs; one not recorded yet, one that needs nothing, one with no checkout here. */
 export const Several: Story = {
-  args: { repositories: MERIDIAN },
+  args: { repositories: KESTREL },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(canvas.getByText('~/code/meridian-api')).toBeInTheDocument()
-    await userEvent.click(canvas.getByRole('tab', { name: 'meridian-web' }))
-    await expect(canvas.getByRole('textbox', { name: 'meridian-web: commands' })).toHaveAttribute(
+    await expect(canvas.getByText('~/code/kestrel-api')).toBeInTheDocument()
+    await userEvent.click(canvas.getByRole('tab', { name: 'kestrel-web' }))
+    await expect(canvas.getByRole('textbox', { name: 'kestrel-web: commands' })).toHaveAttribute(
       'placeholder',
       'None yet: the first task’s agent sets it.',
     )
     // The arrows move along the tabs.
     await userEvent.keyboard('{ArrowRight}')
-    await expect(canvas.getByRole('tab', { name: 'meridian-infra' })).toHaveFocus()
-    await expect(canvas.getByRole('textbox', { name: 'meridian-infra: commands' })).toHaveAttribute('placeholder', 'Needs nothing.')
+    await expect(canvas.getByRole('tab', { name: 'kestrel-infra' })).toHaveFocus()
+    await expect(canvas.getByRole('textbox', { name: 'kestrel-infra: commands' })).toHaveAttribute('placeholder', 'Needs nothing.')
     await expect(canvas.getByText('No checkout on this computer')).toBeInTheDocument()
   },
 }

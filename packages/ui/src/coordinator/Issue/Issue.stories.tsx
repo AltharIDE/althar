@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { MER_231 } from '../../fixtures/work/coordinator'
+import { KES_231 } from '../../fixtures/work/coordinator'
 import { Brand } from '../../foundations/brands/brands'
 import { IssuePriority, IssueStatus } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
@@ -12,7 +12,7 @@ import { PriorityGlyph, StatusGlyph } from './Glyphs'
 const meta = {
   title: 'Coordinator/Issue',
   component: Issue,
-  args: MER_231,
+  args: KES_231,
   decorators: [
     (Story) => (
       <div style={{ width: 540 }}>
@@ -34,7 +34,7 @@ export const Jira: Story = {
     source: 'Jira',
     id: 'PAY-212',
     title: 'Refund webhooks retry too fast after a 429',
-    href: 'https://meridian.atlassian.net/browse/PAY-212',
+    href: 'https://kestrel.atlassian.net/browse/PAY-212',
     status: { state: IssueStatus.InProgress, label: 'In Progress' },
     priority: { level: IssuePriority.Medium, label: 'Medium' },
     meta: 'Payments',
@@ -45,7 +45,7 @@ export const Jira: Story = {
 /** The tracker is not connected: what went wrong, and a way to fix it. */
 export const Unread: Story = {
   render: () => (
-    <IssueUnread mark={Brand.Linear} source="Linear" id="MER-240" reason="Linear isn’t connected to Meridian yet" onConnect={fn()} />
+    <IssueUnread mark={Brand.Linear} source="Linear" id="KES-240" reason="Linear isn’t connected to Kestrel yet" onConnect={fn()} />
   ),
 }
 
@@ -84,17 +84,17 @@ export const AllStates: Story = {
             <IssueUnread
               mark={Brand.Linear}
               source="Linear"
-              id="MER-240"
-              reason="Linear isn’t connected to Meridian yet"
+              id="KES-240"
+              reason="Linear isn’t connected to Kestrel yet"
               onConnect={() => {}}
             />
           ),
         },
         {
           state: 'unread, no fix',
-          node: <IssueUnread mark={Brand.Linear} source="Linear" id="MER-240" reason="You don’t have access to this issue" />,
+          node: <IssueUnread mark={Brand.Linear} source="Linear" id="KES-240" reason="You don’t have access to this issue" />,
         },
-        { state: 'from, linear', node: <IssueRef mark={Brand.Linear} id="MER-231" linear /> },
+        { state: 'from, linear', node: <IssueRef mark={Brand.Linear} id="KES-231" linear /> },
         { state: 'from, plain', node: <IssueRef mark={Brand.Jira} id="PAY-212" /> },
         {
           state: 'from, several',
@@ -143,7 +143,7 @@ export const SeveralIssues: Story = {
   },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    const first = within(c.getByRole('radiogroup', { name: 'What merging does to MER-231' }))
+    const first = within(c.getByRole('radiogroup', { name: 'What merging does to KES-231' }))
     const second = within(c.getByRole('radiogroup', { name: 'What merging does to PAY-212' }))
     await expect(first.getByRole('radio', { name: 'Closes it' })).toHaveAttribute('aria-checked', 'true')
     await expect(second.getByRole('radio', { name: 'Part of it' })).toHaveAttribute('aria-checked', 'true')

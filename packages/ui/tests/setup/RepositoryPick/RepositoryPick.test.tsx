@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { RepositoryPick } from '../../../src/setup/RepositoryPick/RepositoryPick'
 
 const FOUND = [
-  { id: 'meridian', name: 'meridian', where: '~/Projects/meridian', facts: 'main · 2 h ago' },
+  { id: 'kestrel', name: 'kestrel', where: '~/Projects/kestrel', facts: 'main · 2 h ago' },
   { id: 'halyard', name: 'halyard', where: '~/Projects/halyard' },
 ]
 
@@ -15,8 +15,8 @@ describe('the repositories to pick', () => {
     render(<RepositoryPick repositories={FOUND} picked={['halyard']} onPick={onPick} onAdd={onAdd} />)
     expect(screen.getByRole('checkbox', { name: /halyard/ })).toBeChecked()
     expect(screen.getByText('main · 2 h ago')).toBeInTheDocument()
-    fireEvent.click(screen.getByText('meridian'))
-    expect(onPick).toHaveBeenCalledWith('meridian')
+    fireEvent.click(screen.getByText('kestrel'))
+    expect(onPick).toHaveBeenCalledWith('kestrel')
     fireEvent.click(screen.getByRole('button', { name: /Choose a folder/ }))
     expect(onAdd).toHaveBeenCalled()
   })
@@ -32,17 +32,17 @@ describe('the repositories to pick', () => {
 })
 
 describe('finding a repository by typing', () => {
-  const MANY = [...FOUND, { id: 'meridian-web', name: 'meridian-web', where: '~/Developer/web' }]
+  const MANY = [...FOUND, { id: 'kestrel-web', name: 'kestrel-web', where: '~/Developer/web' }]
 
   it('keeps those whose name or place has every word typed, and says when none do', () => {
     render(<RepositoryPick repositories={MANY} picked={[]} onPick={vi.fn()} onAdd={vi.fn()} />)
     const find = screen.getByRole('searchbox')
-    fireEvent.change(find, { target: { value: 'MERIDIAN web' } })
+    fireEvent.change(find, { target: { value: 'KESTREL web' } })
     expect(screen.getAllByRole('checkbox').map((row) => row.closest('label')?.textContent)).toEqual([
-      expect.stringContaining('meridian-web'),
+      expect.stringContaining('kestrel-web'),
     ])
     fireEvent.change(find, { target: { value: 'developer' } })
-    expect(screen.getByRole('checkbox', { name: /meridian-web/ })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /kestrel-web/ })).toBeInTheDocument()
     fireEvent.change(find, { target: { value: 'nowhere' } })
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.getByText('None match “nowhere”.')).toBeInTheDocument()

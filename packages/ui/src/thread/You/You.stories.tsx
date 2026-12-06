@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { Issue, IssueRef } from '../../coordinator/Issue/Issue'
-import { FROM_231, MER_231 } from '../../fixtures/work/coordinator'
+import { FROM_231, KES_231 } from '../../fixtures/work/coordinator'
 import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { Brand } from '../../foundations/brands/brands'
 import { AttachmentKind, Delivery } from '../../foundations/vocabulary'
@@ -168,8 +168,8 @@ const PR_1184 = {
   source: 'GitHub',
   id: 'PR #1184',
   title: 'Add idempotency keys to charges',
-  href: 'https://github.com/meridian/api/pull/1184',
-  meta: 'meridian/api · Merged',
+  href: 'https://github.com/kestrel/api/pull/1184',
+  meta: 'kestrel/api · Merged',
 }
 
 /** A link you pasted: its key where you pasted it, and its card in the bubble under what you said, as part of the message. */
@@ -180,7 +180,7 @@ export const WithLink: Story = {
         Take <IssueRef {...FROM_231} /> next, once the limiter is in.
       </>
     ),
-    unfurl: <Issue {...MER_231} />,
+    unfurl: <Issue {...KES_231} />,
   },
 }
 /** Two links: a card each, one under the other, in the order they were pasted. */
@@ -193,7 +193,7 @@ export const WithLinks: Story = {
     ),
     unfurl: (
       <>
-        <Issue {...MER_231} />
+        <Issue {...KES_231} />
         <Issue {...PR_1184} />
       </>
     ),
