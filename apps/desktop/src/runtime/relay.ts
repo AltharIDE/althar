@@ -20,8 +20,13 @@ import { Duration, Effect, Exit, Fiber, Scope, Stream } from 'effect'
  * copy of this one's key, which a new key shuts out. None of it touches the home's own network.
  */
 
-/** What the cloud answered: its body when it took the call; the reason it refused one; null for one it couldn't reach. */
-export type CloudAnswer = { readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly reason: string | null }
+/**
+ * What the cloud answered: its body when it took the call; the reason it refused one, null for one it couldn't reach;
+ * and the HTTP status it answered with, where it answered.
+ */
+export type CloudAnswer =
+  | { readonly ok: true; readonly body: unknown }
+  | { readonly ok: false; readonly reason: string | null; readonly status?: number | null | undefined }
 
 /** How this computer asks Althar Cloud for its relay pass, as the person signed in here. */
 export interface RelayCloud {
@@ -142,11 +147,13 @@ export const relayKeyFor = (profile: string, fresh = false) =>
  * removed from the account (`home_removed`); linked to another person's account (`not_found`, which no one else can
  * take over); the account erased while it asked (`unknown_actor`); too many of its computers linked, or keys replaced
  * today; new keys paused for everyone a while (`key_changes_paused`, which clears by itself: tried again, as a cloud
- * unreached is); or refused for another reason. A cloud that can't be reached, fails (5xx, said `status_5…` where it
- * gave no reason) or asks it to slow down (429) is asked again: none of those is a refusal.
+ * unreached is); or refused for another reason. A cloud that can't be reached, fails (5xx) or asks it to slow down (429)
+ * is asked again, by its status whatever reason it gave (`status_…` where it gave none): none of those is a refusal.
  */
 type Meant = Standing | 'retry' | 'paused' | 'register' | 'fresh'
-const refusedAs = (reason: string | null): Meant => {
+const failed = (status: number | null | undefined) => status !== null && status !== undefined && (status === 429 || status >= 500)
+const refusedAs = ({ reason, status }: { readonly reason: string | null; readonly status?: number | null | undefined }): Meant => {
+  if (failed(status)) return 'retry'
   if (reason === null || reason === 'unreachable' || reason === 'status_429' || /^status_5\d\d$/.test(reason)) return 'retry'
   if (reason === 'key_changes_paused') return 'paused'
   if (reason === 'no_relay_key') return 'register'
@@ -240,7 +247,7 @@ export const relayIn = (
               yield* remember({ ...kept, registered: key.publicKey })
               return true as const
             }
-            const meant = refusedAs(answer.reason)
+            const meant = refusedAs(answer)
             if (meant === 'fresh' && tries === 0) {
               key = yield* relayKeyFor(profile, true)
               continue
@@ -256,7 +263,7 @@ export const relayIn = (
         for (let tries = 0; tries < 2; tries += 1) {
           const answer = yield* cloud.pass(host.homeId)
           if (answer.ok) return { pass: answer.body, key }
-          const meant = refusedAs(answer.reason)
+          const meant = refusedAs(answer)
           if ((meant === 'register' || meant === 'fresh') && tries === 0) {
             if (meant === 'fresh') key = yield* relayKeyFor(profile, true)
             yield* remember({ ...kept, registered: undefined })
@@ -305,7 +312,7 @@ export const relayIn = (
             renewal: cloud.pass(host.homeId).pipe(
               Effect.flatMap((answer): Effect.Effect<unknown, string> => {
                 if (answer.ok) return Effect.succeed(answer.body)
-                const meant = refusedAs(answer.reason)
+                const meant = refusedAs(answer)
                 return typeof meant === 'object' ? Effect.andThen(stand(meant), Effect.fail(meant.state)) : Effect.fail(meant)
               }),
             ),

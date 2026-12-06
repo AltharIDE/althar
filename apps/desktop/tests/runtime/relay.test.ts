@@ -202,7 +202,14 @@ describe('reaching This Mac from anywhere', () => {
     Effect.gen(function* () {
       const fake = fakeHost()
       const cloud = fakeCloud()
-      cloud.passes.push({ ok: false, reason: 'status_503' }, { ok: false, reason: 'status_429' }, { ok: false, reason: 'unreachable' })
+      cloud.passes.push(
+        { ok: false, reason: 'status_503' },
+        { ok: false, reason: 'status_429' },
+        { ok: false, reason: 'unreachable' },
+        // A failing cloud that gives a reason of its own is asked again by its status, as one that gives none.
+        { ok: false, reason: 'service_unavailable', status: 503 },
+        { ok: false, reason: 'slow_down', status: 429 },
+      )
       yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
       yield* until(() => fake.last()?.problem !== undefined)
       assert.strictEqual(fake.last()?.state, 'connecting')
