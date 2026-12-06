@@ -64,10 +64,14 @@ const fakeCloud = (signedIn = true) => {
   const keys: string[] = []
   const passes: CloudAnswer[] = []
   const registrations: CloudAnswer[] = []
-  let signed = signedIn
+  let who: string | null = signedIn ? 'person_ada' : null
   const changes = Effect.runSync(Queue.unbounded<void>())
+  const told = Effect.gen(function* () {
+    yield* Queue.offer(changes, undefined)
+    yield* Effect.yieldNow
+  })
   const cloud: RelayCloud = {
-    signedIn: Effect.sync(() => signed),
+    who: Effect.sync(() => who),
     registerKey: (home, key) =>
       Effect.sync(() => {
         assert.strictEqual(home, HOME)
@@ -86,12 +90,13 @@ const fakeCloud = (signedIn = true) => {
     keys,
     passes,
     registrations,
-    sign: (now: boolean) =>
-      Effect.gen(function* () {
-        signed = now
-        yield* Queue.offer(changes, undefined)
-        yield* Effect.yieldNow
+    sign: (now: boolean, as = 'person_ada') =>
+      Effect.suspend(() => {
+        who = now ? as : null
+        return told
       }),
+    /** The person edits their profile, or their picture is fetched again: the account says it changed, still theirs. */
+    edited: Effect.suspend(() => told),
   }
 }
 
@@ -173,6 +178,41 @@ describe('reaching This Mac from anywhere', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('an edit to the person’s profile leaves the link, and whoever reaches this computer through it, as they were', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l1' })
+      yield* cloud.edited
+      yield* cloud.edited
+      yield* TestClock.adjust('1 minute')
+      assert.strictEqual(fake.closed(), 0)
+      assert.lengthOf(fake.served, 1)
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'on' })
+      // Signed in as another account, it links again, for theirs.
+      yield* cloud.sign(true, 'person_grace')
+      yield* until(() => fake.served.length === 2)
+      assert.strictEqual(fake.closed(), 1)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('a cloud that fails or asks it to slow down is asked again, never taken for a refusal', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      cloud.passes.push({ ok: false, reason: 'status_503' }, { ok: false, reason: 'status_429' }, { ok: false, reason: 'unreachable' })
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.last()?.problem !== undefined)
+      assert.strictEqual(fake.last()?.state, 'connecting')
+      assert.match(fake.last()?.problem ?? '', /Althar Cloud/)
+      yield* TestClock.adjust('1 hour')
+      yield* until(() => fake.served.length === 1)
+      assert.isFalse(fake.stands.some((standing) => standing.state === 'stopped'))
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('turned off, it closes its link and stays off, through a sign-in and a restart', () =>
     Effect.gen(function* () {
       const profile = profileHere()
@@ -184,8 +224,9 @@ describe('reaching This Mac from anywhere', () => {
       assert.deepStrictEqual(fake.last(), { on: false, state: 'off' })
       assert.strictEqual(fake.closed(), 1)
       const before = fake.stands.length
+      yield* cloud.sign(false)
       yield* cloud.sign(true)
-      yield* until(() => fake.stands.length > before)
+      yield* until(() => fake.stands.length >= before + 2)
       assert.deepStrictEqual(fake.last(), { on: false, state: 'off' })
       assert.strictEqual((yield* readKept(profile)).on, false)
       yield* fake.control().set(true)
@@ -280,7 +321,7 @@ describe('reaching This Mac from anywhere', () => {
     Effect.gen(function* () {
       const asked: Array<{ path: string; method?: string; body?: unknown }> = []
       const cloud = relayCloudOf({
-        signedIn: Effect.succeed(true),
+        who: Effect.succeed('person_ada'),
         authorized: (path, init) =>
           Effect.sync((): CloudAnswer => {
             asked.push({ path, ...init })

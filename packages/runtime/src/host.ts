@@ -75,11 +75,12 @@ export interface Host {
   readonly relay: (control: RelayControl, standing: RelayStanding) => Effect.Effect<void>
   readonly relayStands: (standing: RelayStanding) => Effect.Effect<void>
   /**
-   * This computer's Althar account, as the relay asks it for its key's registration and its pass: whether someone is
-   * signed in, a call on their session (`CloudAccount.authorized`), and a word each time that changes (`CloudAccount.changes`).
+   * This computer's Althar account, as the relay asks it for its key's registration and its pass: who is signed in, by
+   * their account's id (their address where the cloud gave none), or null; a call on their session
+   * (`CloudAccount.authorized`); and a word each time the account changes (`CloudAccount.changes`), profile edits too.
    */
   readonly cloud: {
-    readonly signedIn: Effect.Effect<boolean>
+    readonly who: Effect.Effect<string | null>
     readonly authorized: (path: string, init?: { readonly method?: string; readonly body?: unknown }) => Effect.Effect<CloudAnswer>
     readonly changes: Stream.Stream<void>
   }
@@ -157,7 +158,7 @@ export const startHost = (options: HostOptions) =>
       relay: (control, standing) => Context.get(context, RelayReaches).switchable(control, standing),
       relayStands: (standing) => Context.get(context, RelayReaches).stands(standing),
       cloud: {
-        signedIn: Effect.map(Context.get(context, CloudAccount).account, (account) => account.person !== null),
+        who: Effect.map(Context.get(context, CloudAccount).account, ({ person }) => (person === null ? null : (person.id ?? person.email))),
         authorized: (path, init) => Context.get(context, CloudAccount).authorized(path, init),
         changes: Context.get(context, CloudAccount).changes,
       },

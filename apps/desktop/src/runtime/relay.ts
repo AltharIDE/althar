@@ -25,13 +25,13 @@ export type CloudAnswer = { readonly ok: true; readonly body: unknown } | { read
 
 /** How this computer asks Althar Cloud for its relay pass, as the person signed in here. */
 export interface RelayCloud {
-  /** Someone is signed in here, so a pass can be asked for. */
-  readonly signedIn: Effect.Effect<boolean>
+  /** Who is signed in here, by their account, so a pass can be asked for; null where no one is. */
+  readonly who: Effect.Effect<string | null>
   /** Registers this computer's relay key with the person's account, or replaces the one it had (PUT …/relay-key). */
   readonly registerKey: (homeId: string, publicKey: string) => Effect.Effect<CloudAnswer>
   /** A pass for this computer's current relay key, or its renewal (POST …/relay-pass). */
   readonly pass: (homeId: string) => Effect.Effect<CloudAnswer>
-  /** Signing in and out here, as each happens. */
+  /** A word each time the account here changes: signing in or out, and edits to the person's profile too. */
   readonly changes: Stream.Stream<void>
 }
 
@@ -40,7 +40,7 @@ export interface RelayCloud {
  * `PUT /api/me/computers/{home}/relay-key` and `POST /api/me/computers/{home}/relay-pass`.
  */
 export const relayCloudOf = (cloud: Host['cloud']): RelayCloud => ({
-  signedIn: cloud.signedIn,
+  who: cloud.who,
   registerKey: (homeId, key) => cloud.authorized(`/me/computers/${homeId}/relay-key`, { method: 'PUT', body: { key } }),
   pass: (homeId) => cloud.authorized(`/me/computers/${homeId}/relay-pass`, { method: 'POST' }),
   changes: cloud.changes,
@@ -142,11 +142,12 @@ export const relayKeyFor = (profile: string, fresh = false) =>
  * removed from the account (`home_removed`); linked to another person's account (`not_found`, which no one else can
  * take over); the account erased while it asked (`unknown_actor`); too many of its computers linked, or keys replaced
  * today; new keys paused for everyone a while (`key_changes_paused`, which clears by itself: tried again, as a cloud
- * unreached is); or refused for another reason.
+ * unreached is); or refused for another reason. A cloud that can't be reached, fails (5xx, said `status_5…` where it
+ * gave no reason) or asks it to slow down (429) is asked again: none of those is a refusal.
  */
 type Meant = Standing | 'retry' | 'paused' | 'register' | 'fresh'
 const refusedAs = (reason: string | null): Meant => {
-  if (reason === null) return 'retry'
+  if (reason === null || reason === 'unreachable' || reason === 'status_429' || /^status_5\d\d$/.test(reason)) return 'retry'
   if (reason === 'key_changes_paused') return 'paused'
   if (reason === 'no_relay_key') return 'register'
   if (reason === 'key_used') return 'fresh'
@@ -189,7 +190,7 @@ export const relayIn = (
   tls: Effect.Effect<RelayTls, ApiError>,
   software: string,
   /** The home's worker port, for a worker that comes through the relay by the home's w- name: none until it opens. */
-  workers?: () => ((connection: Duplex) => void) | null,
+  workers?: () => ((connection: Duplex, verified: () => void) => void) | null,
 ) =>
   Effect.gen(function* () {
     if (cloud === undefined) return
@@ -198,6 +199,8 @@ export const relayIn = (
     let open: Scope.Closeable | undefined
     let attempt: Fiber.Fiber<void> | undefined
     let standing: Standing = { on: false, state: 'off' }
+    // Who it runs for: a change to the account that leaves them as they were (a profile's edit, a new picture) leaves it be.
+    let signedAs: string | null = null
     const outer = yield* Scope.Scope
 
     const stand = (next: Standing) =>
@@ -331,8 +334,9 @@ export const relayIn = (
     const run = (fresh = false) =>
       Effect.gen(function* () {
         yield* close
+        signedAs = yield* cloud.who
         if (kept.on === false) return yield* stand({ on: false, state: 'off' })
-        if (!(yield* cloud.signedIn))
+        if (signedAs === null)
           return yield* stand(kept.linked === true ? { on: true, state: 'signed_out', why: 'lapsed' } : { on: true, state: 'signed_out' })
         attempt = yield* Effect.forkIn(link(fresh), outer)
       })
@@ -350,9 +354,10 @@ export const relayIn = (
       standing,
     )
     yield* run()
-    // Signing in turns it on, where wanted; signing out stops it, and says so.
+    // Signing in turns it on, where wanted; signing out stops it, and says so; another account takes it over. An edit to
+    // the person's profile isn't any of those: the link, and whoever is reaching this computer through it, stay.
     yield* Effect.forkIn(
-      Stream.runForEach(cloud.changes, () => run()),
+      Stream.runForEach(cloud.changes, () => Effect.flatMap(cloud.who, (now) => (now === signedAs ? Effect.void : run()))),
       outer,
     )
     yield* Effect.addFinalizer(() => close)
