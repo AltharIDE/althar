@@ -20796,6 +20796,10 @@
         }
       ]
     },
+    "RelayWorkerName": {
+      "maxLength": 253,
+      "type": "string"
+    },
     "RepositoryConventions": {
       "additionalProperties": true,
       "properties": {
@@ -29116,6 +29120,20 @@
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
           "type": "integer"
+        },
+        "relays": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RelayWorkerName"
+              },
+              "maxItems": 8,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "serverName": {
           "type": "string"

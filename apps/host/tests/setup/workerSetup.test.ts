@@ -223,6 +223,17 @@ describe('enrolling a worker with what its home gave', () => {
     expect(existsSync(join(folder, 'journal', 'runs'))).toBe(false)
   })
 
+  it('keeps its home’s names at Althar’s relay, so it reaches the home away from its network on its first start', async () => {
+    await install(release(), out)
+    const relays = [`w-${homeId.slice('home_'.length)}.eu.althar-relay.net`, `w-${homeId.slice('home_'.length)}.us.althar-relay.net`]
+    await enroll({ ...(await grantFor(keyOf())), relays }, out)
+    expect(readFileSync(join(data, 'althar-worker', 'relays'), 'utf8')).toBe(`${relays.join('\n')}\n`)
+    // A name that isn't a worker's at the relay isn't a home's grant.
+    await expect(enroll({ ...(await grantFor(keyOf())), relays: ['evil.example.com'] }, out)).rejects.toMatchObject({
+      code: 'InvalidRequest',
+    })
+  })
+
   it('refuses what isn’t a grant, or one signed for another key', async () => {
     await install(release(), out)
     await expect(enroll({ homeId: 'nope' }, out)).rejects.toMatchObject({ code: 'InvalidRequest' })

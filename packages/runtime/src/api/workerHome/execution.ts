@@ -1233,7 +1233,17 @@ export const workerExecution = (
     open === undefined
       ? undefined
       : {
-          add: (input) => Effect.flatMap(managed, (enrollment) => Effect.try({ try: () => enrollment.enroll(input), catch: said })),
+          // With the home's names at the relay as they are now, so a worker set up away from its network reaches it first time.
+          add: (input) =>
+            Effect.flatMap(managed, (enrollment) =>
+              Effect.try({
+                try: () => {
+                  const grant = enrollment.enroll(input)
+                  return atRelay.length === 0 ? grant : { ...grant, relays: [...atRelay] }
+                },
+                catch: said,
+              }),
+            ),
           code: (name) => Effect.flatMap(managed, (enrollment) => Effect.tryPromise({ try: () => enrollment.code(name), catch: said })),
           assign: (workerId, projectIds) =>
             Effect.flatMap(managed, (enrollment) => Effect.try({ try: () => enrollment.assign(workerId, projectIds), catch: said })),

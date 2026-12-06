@@ -139,6 +139,8 @@ it.live('opens its worker port when asked, signs a worker’s own key, and takes
       assert.strictEqual(grant.serverName, SERVER_NAME)
       assert.match(grant.workerId, /^wrk_[a-f0-9]{32}$/u)
       assert.isTrue(grant.addresses.length > 0)
+      // A home with no relay on gives no names at it.
+      assert.isUndefined(grant.relays)
       assert.deepStrictEqual(JSON.parse(readFileSync(join(paths.profile, 'workers.json'), 'utf8')), { version: 2, port: grant.port })
       const signed = new X509Certificate(grant.certificate)
       assert.isTrue(signed.checkIssued(new X509Certificate(grant.authority)))
@@ -237,6 +239,8 @@ it.live('tells its workers its names for them at Althar’s relay with each hear
       home.relayNames?.([`h-${hex}.eu.althar-relay.net`, `h-${hex}.na.althar-relay.net`])
       const worker = newKey()
       const grant = yield* home.admin!.add({ publicKey: worker.publicKey, name: 'laptop', ssh: null })
+      // Its grant says them too, its workers' door's, so a worker set up away from the home's network reaches it first time.
+      assert.deepStrictEqual(grant.relays, [`w-${hex}.eu.althar-relay.net`, `w-${hex}.na.althar-relay.net`])
       const connected = workerWith(root, grant, worker.key)
       yield* Effect.addFinalizer(() => Effect.sync(() => connected.close()))
       assert.strictEqual((yield* Effect.promise(() => connected.hello(hello(grant.workerId))))?.case, 'hello')
