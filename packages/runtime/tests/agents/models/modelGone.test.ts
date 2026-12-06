@@ -117,6 +117,26 @@ describe('a step on a model its agent stops listing', () => {
     'opencode@usual': { models: [SMALL] },
   })
 
+  // A try held as it starts, as an agent slow to start is: what the test reads, or a stop, comes while it is under way.
+  const heldTry = (models: ReadonlyArray<{ readonly id: string; readonly name: string }>) => {
+    let release = () => {}
+    const gate = new Promise<void>((done) => (release = done))
+    const held = { entered: false, release: () => release() }
+    const options: FakeAgentOptions = {
+      models,
+      // A models probe goes through at once.
+      get beforeNewSession() {
+        const session = launches.at(-1)?.env.ALTHAR_WORKER !== undefined
+        return async () => {
+          if (!session) return
+          held.entered = true
+          await gate
+        }
+      },
+    }
+    return { held, options }
+  }
+
   it.live('asks the agent again while its list is short, and the step carries on there once it lists the model again', () => {
     const each = offering()
     return Effect.gen(function* () {
@@ -132,9 +152,17 @@ describe('a step on a model its agent stops listing', () => {
         ),
       )
       // Asked again, Codex's own list, all Althar knew Sol from, comes back short too, and several more starts find it missing:
-      // the wait goes on, on what it saw first.
-      const before = sessionLaunches('codex')
+      // the wait goes on, on what it saw first. Each try asks Codex afresh, letting go of an asking still under way, so its list
+      // is read while a try is held: where asking takes longer than a try, as on a slower machine, none would come back.
+      const { held, options } = heldTry([LUNA])
+      each['codex@usual'] = options
+      yield* until(
+        Effect.sync(() => held.entered),
+        (entered) => entered,
+      )
       yield* until(offeredBy('codex'), (ids) => !ids.includes(SOL.id))
+      const before = sessionLaunches('codex')
+      held.release()
       yield* until(
         Effect.sync(() => sessionLaunches('codex')),
         (count) => count >= before + 4,
@@ -249,26 +277,6 @@ describe('a step on a model its agent stops listing', () => {
       assert.notProperty(failed, 'modelGone')
     }).pipe(Effect.provide(withQueries())),
   )
-
-  // A try held as it starts, as an agent slow to start is: the stop comes while it is under way.
-  const heldTry = (models: ReadonlyArray<{ readonly id: string; readonly name: string }>) => {
-    let release = () => {}
-    const gate = new Promise<void>((done) => (release = done))
-    const held = { entered: false, release: () => release() }
-    const options: FakeAgentOptions = {
-      models,
-      // A models probe goes through at once.
-      get beforeNewSession() {
-        const session = launches.at(-1)?.env.ALTHAR_WORKER !== undefined
-        return async () => {
-          if (!session) return
-          held.entered = true
-          await gate
-        }
-      },
-    }
-    return { held, options }
-  }
 
   for (const [back, words] of [
     [true, 'its agent lists the model again'],
