@@ -1,0 +1,305 @@
+import { randomBytes } from 'node:crypto'
+import { join } from 'node:path'
+
+import { type ApiError, codedError, RELAY_DOMAIN } from '@althar/contracts'
+import type { Host } from '@althar/runtime/host'
+import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
+import { type RelayKey, relayKey, type RelayLinkEvent } from '@althar/transport-node'
+import { Duration, Effect, Exit, Fiber, Scope, Stream } from 'effect'
+
+/*
+ * Reach this computer from anywhere (Settings › Your account): phones and other computers reach This Mac's home
+ * through Althar's relay when they're away from its network. Signing in turns it on, unless the person turned it off;
+ * it is free with an account. This computer makes its relay key once and keeps it, registers it with the person's
+ * account, and links with the pass Althar Cloud signs for it, renewed as the link asks. The relayed door uses the same
+ * certificate and key phones pinned pairing, so nothing changes for a phone but its route.
+ *
+ * What stands in its way is said, never only logged: signed out (the pass lapsed with the sign-in, or this computer was
+ * unlinked elsewhere), the cloud or the relay unreached (it keeps trying), refused, or another computer linked with a
+ * copy of this one's key, which a new key shuts out. None of it touches the home's own network.
+ */
+
+/** What the cloud answered: its body when it took the call; the reason it refused one; null for one it couldn't reach. */
+export type CloudAnswer = { readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly reason: string | null }
+
+/** How this computer asks Althar Cloud for its relay pass, as the person signed in here. */
+export interface RelayCloud {
+  /** Someone is signed in here, so a pass can be asked for. */
+  readonly signedIn: Effect.Effect<boolean>
+  /** Registers this computer's relay key with the person's account, or replaces the one it had (PUT …/relay-key). */
+  readonly registerKey: (homeId: string, publicKey: string) => Effect.Effect<CloudAnswer>
+  /** A pass for this computer's current relay key, or its renewal (POST …/relay-pass). */
+  readonly pass: (homeId: string) => Effect.Effect<CloudAnswer>
+  /** Signing in and out here, as each happens. */
+  readonly changes: Stream.Stream<void>
+}
+
+type Standing = Parameters<Host['relayStands']>[0]
+type RelayHost = Pick<Host, 'homeId' | 'relay' | 'relayStands' | 'serveRelay'>
+
+/** The certificate and key phones pinned, as `phones.ts` keeps them. */
+export interface RelayTls {
+  readonly certificate: string
+  readonly key: string
+}
+
+const SETTING = 'relay.json'
+const KEY = 'relay-key.json'
+/** How long it waits before asking the cloud again after it couldn't reach it, at first and at most. */
+const RETRY_FIRST = Duration.seconds(5)
+const RETRY_MOST = Duration.minutes(5)
+
+const CLOUD_UNREACHED = 'Althar couldn’t reach Althar Cloud for this computer’s pass. It keeps trying.'
+const RELAY_UNREACHED = 'Althar’s relay can’t be reached from this network. It keeps trying.'
+const REFUSED = 'Althar Cloud refused this computer’s pass. Turn it off and on again, or sign in again.'
+
+/** What is kept of the relay: whether the person wants it (unsaid: on, as signing in turns it on), and whether it ever linked. */
+interface Kept {
+  readonly on?: boolean
+  readonly linked?: boolean
+  /** The relay key the account has, once registered. */
+  readonly registered?: string
+}
+
+const readJson = (path: string) =>
+  Effect.promise(async () => {
+    const bytes = await readPrivate(path, 64 * 1024).catch(() => null)
+    if (bytes === null) return undefined
+    try {
+      return JSON.parse(bytes.toString('utf8')) as unknown
+    } catch {
+      return undefined
+    }
+  })
+
+export const readKept = (profile: string) =>
+  readJson(join(profile, SETTING)).pipe(
+    Effect.map((value): Kept => {
+      if (typeof value !== 'object' || value === null) return {}
+      const field = (name: string) => Reflect.get(value, name)
+      const on = field('on')
+      const linked = field('linked')
+      const registered = field('registered')
+      return {
+        ...(typeof on === 'boolean' ? { on } : {}),
+        ...(linked === true ? { linked } : {}),
+        ...(typeof registered === 'string' ? { registered } : {}),
+      }
+    }),
+  )
+
+const keep = (profile: string, kept: Kept) =>
+  Effect.tryPromise({
+    try: async () => {
+      if (!(await writePrivate(join(profile, SETTING), JSON.stringify(kept), true))) throw new Error('not written')
+    },
+    catch: (): ApiError => codedError({ _tag: 'RelayRefused', why: 'unsaved' }),
+  })
+
+/** This computer's relay key: made once and kept, or made anew where asked (`fresh`), its seed a private file. */
+export const relayKeyFor = (profile: string, fresh = false) =>
+  Effect.gen(function* () {
+    const kept = fresh ? undefined : yield* readJson(join(profile, KEY))
+    const seed = typeof kept === 'object' && kept !== null ? Reflect.get(kept, 'seed') : undefined
+    if (typeof seed === 'string') {
+      const bytes = Buffer.from(seed, 'base64url')
+      const read = yield* Effect.try(() => relayKey(bytes)).pipe(Effect.orElseSucceed(() => null))
+      bytes.fill(0)
+      if (read !== null) return read
+    }
+    const made = randomBytes(32)
+    const key = relayKey(made)
+    yield* Effect.tryPromise({
+      try: async () => {
+        if (!(await writePrivate(join(profile, KEY), JSON.stringify({ seed: made.toString('base64url') }), true)))
+          throw new Error('not written')
+      },
+      catch: (): ApiError => codedError({ _tag: 'RelayRefused', why: 'key' }),
+    }).pipe(Effect.ensuring(Effect.sync(() => made.fill(0))))
+    return key
+  })
+
+/** What a refusal from the cloud means for the relay. */
+const refusedAs = (reason: string | null): Standing | 'retry' | 'register' => {
+  if (reason === null) return 'retry'
+  if (reason === 'no_relay_key') return 'register'
+  if (reason === 'unauthenticated' || reason === 'signed_out' || reason === 'status_401')
+    return { on: true, state: 'signed_out', why: 'lapsed' }
+  if (reason === 'not_found' || reason === 'removed' || reason === 'status_404') return { on: true, state: 'signed_out', why: 'removed' }
+  return { on: true, state: 'stopped', problem: REFUSED }
+}
+
+/** How a link's event leaves the relay standing, where it changes it. */
+export const standingOn = (event: RelayLinkEvent): Standing | 'copied' | null => {
+  switch (event.type) {
+    case 'linked':
+    case 'renewed':
+      return { on: true, state: 'on' }
+    case 'lost':
+    case 'draining':
+      return { on: true, state: 'connecting' }
+    case 'unreachable':
+      return { on: true, state: 'connecting', problem: RELAY_UNREACHED }
+    case 'displaced':
+      return 'copied'
+    default:
+      return null
+  }
+}
+
+/**
+ * Lets a window switch the relay (Host.relay), and runs it while it's wanted and someone is signed in here. Without a
+ * cloud to ask (no account in this build), nothing is offered: the window shows no relay.
+ */
+export const relayIn = (
+  profile: string,
+  host: RelayHost,
+  cloud: RelayCloud | undefined,
+  tls: Effect.Effect<RelayTls, ApiError>,
+  software: string,
+) =>
+  Effect.gen(function* () {
+    if (cloud === undefined) return
+    let kept = yield* readKept(profile)
+    // The link and whatever it runs, while the relay is up: closed as it's turned off, signed out of or given a new key.
+    let open: Scope.Closeable | undefined
+    let attempt: Fiber.Fiber<void> | undefined
+    let standing: Standing = { on: false, state: 'off' }
+    const outer = yield* Scope.Scope
+
+    const stand = (next: Standing) =>
+      Effect.suspend(() => {
+        standing = next
+        return host.relayStands(next)
+      })
+    const remember = (next: Kept) =>
+      Effect.suspend(() => {
+        kept = next
+        return keep(profile, next).pipe(Effect.catch((error) => Effect.logWarning('The relay’s setting could not be kept', error.message)))
+      })
+    const close = Effect.suspend(() => {
+      const was = open
+      const running = attempt
+      open = undefined
+      attempt = undefined
+      return Effect.andThen(
+        running === undefined ? Effect.void : Fiber.interrupt(running),
+        was === undefined ? Effect.void : Scope.close(was, Exit.void),
+      )
+    })
+
+    /** The pass, from the cloud: the key registered first where the account doesn't have it yet. */
+    const passFor = (key: RelayKey): Effect.Effect<{ readonly pass: unknown } | Standing | 'retry'> =>
+      Effect.gen(function* () {
+        if (kept.registered !== key.publicKey) {
+          const registered = yield* cloud.registerKey(host.homeId, key.publicKey)
+          if (!registered.ok) {
+            const meant = refusedAs(registered.reason)
+            return meant === 'register' ? 'retry' : meant
+          }
+          yield* remember({ ...kept, registered: key.publicKey })
+        }
+        const answer = yield* cloud.pass(host.homeId)
+        if (answer.ok) return { pass: answer.body }
+        const meant = refusedAs(answer.reason)
+        if (meant !== 'register') return meant
+        // The account lost its key: register it again, once.
+        yield* remember({ ...kept, registered: undefined })
+        const again = yield* cloud.registerKey(host.homeId, key.publicKey)
+        if (!again.ok) return refusedAs(again.reason) === 'retry' ? 'retry' : { on: true, state: 'stopped', problem: REFUSED }
+        yield* remember({ ...kept, registered: key.publicKey })
+        const renewed = yield* cloud.pass(host.homeId)
+        if (renewed.ok) return { pass: renewed.body }
+        const last = refusedAs(renewed.reason)
+        return last === 'register' ? { on: true, state: 'stopped', problem: REFUSED } : last
+      })
+
+    /** Gets a pass and links, trying again while the cloud can't be reached; stands as it goes. */
+    const link = (fresh: boolean) =>
+      Effect.gen(function* () {
+        yield* stand({ on: true, state: 'connecting' })
+        const key = yield* relayKeyFor(profile, fresh)
+        if (fresh) yield* remember({ ...kept, registered: undefined })
+        let wait = RETRY_FIRST
+        let got: { readonly pass: unknown } | undefined
+        while (got === undefined) {
+          const answer = yield* passFor(key)
+          if (answer === 'retry') {
+            yield* stand({ on: true, state: 'connecting', problem: CLOUD_UNREACHED })
+            yield* Effect.sleep(wait)
+            wait = Duration.min(Duration.times(wait, 2), RETRY_MOST)
+            continue
+          }
+          if ('state' in answer) return yield* stand(answer)
+          got = answer
+        }
+        const certificate = yield* tls
+        const scope = yield* Scope.make()
+        open = scope
+        yield* host
+          .serveRelay({
+            certificate: Buffer.from(certificate.certificate),
+            key: Buffer.from(certificate.key),
+            domain: RELAY_DOMAIN,
+            relayKey: key,
+            pass: got.pass,
+            software,
+            // Each renewal the link asks for, from the cloud; where it's refused, the relay stands as that says.
+            renewal: cloud.pass(host.homeId).pipe(
+              Effect.flatMap((answer): Effect.Effect<unknown, string> => {
+                if (answer.ok) return Effect.succeed(answer.body)
+                const meant = refusedAs(answer.reason)
+                return typeof meant === 'object' ? Effect.andThen(stand(meant), Effect.fail(meant.state)) : Effect.fail(meant)
+              }),
+            ),
+            report: (event) =>
+              Effect.gen(function* () {
+                yield* Effect.logInfo('Relay', event.type)
+                const next = standingOn(event)
+                if (next === null) return
+                if (next === 'copied') {
+                  // Another computer holds this key: linking again would only displace it back and forth. It waits for a new key.
+                  yield* stand({ on: true, state: 'copied' })
+                  yield* Effect.forkIn(close, outer)
+                  return
+                }
+                if (next.state === 'on' && kept.linked !== true) yield* remember({ ...kept, linked: true })
+                yield* stand(next)
+              }),
+          })
+          .pipe(
+            Scope.provide(scope),
+            Effect.catch((error) => stand({ on: true, state: 'stopped', problem: error.message })),
+          )
+      }).pipe(Effect.catch((error) => stand({ on: true, state: 'stopped', problem: error.message })))
+
+    /** As it should stand now: off, signed out, or linking. */
+    const run = (fresh = false) =>
+      Effect.gen(function* () {
+        yield* close
+        if (kept.on === false) return yield* stand({ on: false, state: 'off' })
+        if (!(yield* cloud.signedIn))
+          return yield* stand(kept.linked === true ? { on: true, state: 'signed_out', why: 'lapsed' } : { on: true, state: 'signed_out' })
+        attempt = yield* Effect.forkIn(link(fresh), outer)
+      })
+
+    yield* host.relay(
+      {
+        set: (on) =>
+          Effect.gen(function* () {
+            yield* keep(profile, { ...kept, on })
+            kept = { ...kept, on }
+            yield* run()
+          }),
+        newKey: run(true),
+      },
+      standing,
+    )
+    yield* run()
+    // Signing in turns it on, where wanted; signing out stops it, and says so.
+    yield* Effect.forkIn(
+      Stream.runForEach(cloud.changes, () => run()),
+      outer,
+    )
+    yield* Effect.addFinalizer(() => close)
+  })

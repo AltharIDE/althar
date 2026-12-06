@@ -1,0 +1,261 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { assert, describe, it } from '@effect/vitest'
+import { waitFor } from '@althar/testing'
+import type { Host } from '@althar/runtime/host'
+import type { RelayLink, RelayLinkEvent } from '@althar/transport-node'
+import { Effect, Queue, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { type CloudAnswer, readKept, type RelayCloud, relayIn, relayKeyFor, standingOn } from '../../src/runtime/relay'
+
+type Standing = Parameters<Host['relayStands']>[0]
+type Control = Parameters<Host['relay']>[0]
+type Served = Parameters<Host['serveRelay']>[0]
+
+const HOME = 'home_7d2e19b4c05a4f3e9b61a2c8d3e4f5a6'
+const TLS = Effect.succeed({ certificate: 'CERT', key: 'KEY' })
+const PASS = { pass: { v: 1, home: HOME }, sig: 'signed' }
+
+/** A host as the desktop's runtime is to the relay: it keeps the window's control, how it stands, and each link served. */
+const fakeHost = () => {
+  const stands: Standing[] = []
+  const served: Served[] = []
+  let closed = 0
+  let control: Control | undefined
+  const host = {
+    homeId: HOME,
+    relay: (given: Control, standing: Standing) =>
+      Effect.sync(() => {
+        control = given
+        stands.push(standing)
+      }),
+    relayStands: (standing: Standing) => Effect.sync(() => void stands.push(standing)),
+    serveRelay: (options: Served) =>
+      Effect.gen(function* () {
+        served.push(options)
+        yield* Effect.addFinalizer(() => Effect.sync(() => void (closed += 1)))
+        return { renew: () => Effect.void, pass: Effect.die('unused') } as unknown as RelayLink
+      }),
+  }
+  return {
+    host,
+    stands,
+    served,
+    closed: () => closed,
+    control: () => {
+      if (control === undefined) throw new Error('no control')
+      return control
+    },
+    last: () => stands.at(-1),
+    /** The link tells what happened to it, as the relay's would. */
+    tell: (event: RelayLinkEvent) => {
+      const report = served.at(-1)?.report
+      if (report === undefined) throw new Error('nothing served')
+      return report(event)
+    },
+  }
+}
+
+/** The person's account in Althar Cloud, answering as the test scripts it. */
+const fakeCloud = (signedIn = true) => {
+  const keys: string[] = []
+  const passes: CloudAnswer[] = []
+  const registrations: CloudAnswer[] = []
+  let signed = signedIn
+  const changes = Effect.runSync(Queue.unbounded<void>())
+  const cloud: RelayCloud = {
+    signedIn: Effect.sync(() => signed),
+    registerKey: (home, key) =>
+      Effect.sync(() => {
+        assert.strictEqual(home, HOME)
+        keys.push(key)
+        return registrations.shift() ?? { ok: true, body: null }
+      }),
+    pass: (home) =>
+      Effect.sync(() => {
+        assert.strictEqual(home, HOME)
+        return passes.shift() ?? { ok: true, body: PASS }
+      }),
+    changes: Stream.fromQueue(changes),
+  }
+  return {
+    cloud,
+    keys,
+    passes,
+    registrations,
+    sign: (now: boolean) =>
+      Effect.gen(function* () {
+        signed = now
+        yield* Queue.offer(changes, undefined)
+        yield* Effect.yieldNow
+      }),
+  }
+}
+
+const profileHere = () => mkdtempSync(join(tmpdir(), 'althar-relay-'))
+/** Waits for the relay's forked work to come to `check`: it reads and writes the profile's files, which take real time. */
+const until = (check: () => boolean) => Effect.promise(() => waitFor(check))
+
+describe('reaching This Mac from anywhere', () => {
+  it.effect('offers nothing where this build has no account to ask for a pass', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      yield* relayIn(profileHere(), fake.host, undefined, TLS, 'Althar test')
+      assert.lengthOf(fake.stands, 0)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('signed in, it registers this computer’s key, links with its pass and the phones’ certificate, and is on once linked', () =>
+    Effect.gen(function* () {
+      const profile = profileHere()
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      yield* relayIn(profile, fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      assert.deepStrictEqual(fake.stands.slice(-1), [{ on: true, state: 'connecting' }])
+      const served = fake.served[0]
+      assert.isDefined(served)
+      assert.deepStrictEqual(served?.pass, PASS)
+      assert.strictEqual(served?.certificate.toString(), 'CERT')
+      assert.strictEqual(served?.domain, 'althar-relay.net')
+      assert.strictEqual(served?.relayKey.publicKey, cloud.keys[0])
+      yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l1' })
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'on' })
+      const kept = yield* readKept(profile)
+      assert.deepStrictEqual(kept, { linked: true, registered: cloud.keys[0] })
+      // Renewals come from the cloud.
+      assert.deepStrictEqual(yield* served?.renewal ?? Effect.void, PASS)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('keeps its key across a restart, and the account isn’t asked to register it again', () =>
+    Effect.gen(function* () {
+      const profile = profileHere()
+      const first = yield* relayKeyFor(profile)
+      const again = yield* relayKeyFor(profile)
+      assert.strictEqual(again.publicKey, first.publicKey)
+      const cloud = fakeCloud()
+      const fake = fakeHost()
+      yield* relayIn(profile, fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const later = fakeHost()
+          yield* relayIn(profile, later.host, cloud.cloud, TLS, 'Althar test')
+          yield* until(() => later.served.length === 1)
+          assert.strictEqual(later.served[0]?.relayKey.publicKey, first.publicKey)
+        }),
+      )
+      assert.deepStrictEqual(cloud.keys, [first.publicKey])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('signed out, it says it wants a sign-in; once it had linked, that the pass lapsed with it', () =>
+    Effect.gen(function* () {
+      const profile = profileHere()
+      const fake = fakeHost()
+      const cloud = fakeCloud(false)
+      yield* relayIn(profile, fake.host, cloud.cloud, TLS, 'Althar test')
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'signed_out' })
+      // Signing in turns it on.
+      yield* cloud.sign(true)
+      yield* until(() => fake.served.length === 1)
+      yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l1' })
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'on' })
+      // Signing out stops it, and its link with it.
+      yield* cloud.sign(false)
+      yield* until(() => fake.last()?.state === 'signed_out')
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'signed_out', why: 'lapsed' })
+      assert.strictEqual(fake.closed(), 1)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('turned off, it closes its link and stays off, through a sign-in and a restart', () =>
+    Effect.gen(function* () {
+      const profile = profileHere()
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      yield* relayIn(profile, fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      yield* fake.control().set(false)
+      assert.deepStrictEqual(fake.last(), { on: false, state: 'off' })
+      assert.strictEqual(fake.closed(), 1)
+      const before = fake.stands.length
+      yield* cloud.sign(true)
+      yield* until(() => fake.stands.length > before)
+      assert.deepStrictEqual(fake.last(), { on: false, state: 'off' })
+      assert.strictEqual((yield* readKept(profile)).on, false)
+      yield* fake.control().set(true)
+      yield* until(() => fake.served.length === 2)
+      assert.lengthOf(fake.served, 2)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('says when Althar Cloud can’t be reached, and tries again by itself', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      cloud.passes.push({ ok: false, reason: null })
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.last()?.problem !== undefined)
+      assert.strictEqual(fake.last()?.state, 'connecting')
+      assert.match(fake.last()?.problem ?? '', /couldn’t reach Althar Cloud/)
+      assert.lengthOf(fake.served, 0)
+      yield* TestClock.adjust('5 seconds')
+      yield* until(() => fake.served.length === 1)
+      assert.lengthOf(fake.served, 1)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('a computer removed from the account stops as signed out from elsewhere; a lost key is registered again', () =>
+    Effect.gen(function* () {
+      const removed = fakeHost()
+      const cloud = fakeCloud()
+      cloud.passes.push({ ok: false, reason: 'not_found' })
+      yield* relayIn(profileHere(), removed.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => removed.last()?.state === 'signed_out')
+      assert.deepStrictEqual(removed.last(), { on: true, state: 'signed_out', why: 'removed' })
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lost = fakeHost()
+          const again = fakeCloud()
+          again.passes.push({ ok: false, reason: 'no_relay_key' })
+          yield* relayIn(profileHere(), lost.host, again.cloud, TLS, 'Althar test')
+          yield* until(() => lost.served.length === 1)
+          assert.lengthOf(again.keys, 2)
+          assert.lengthOf(lost.served, 1)
+        }),
+      )
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('another computer with a copy of its key stops it, until a new key shuts the copy out', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      yield* fake.tell({ type: 'linked', region: 'eu', node: 'eu-1', link: 'l1' })
+      yield* fake.tell({ type: 'displaced', node: 'eu-2' })
+      yield* until(() => fake.closed() === 1)
+      assert.deepStrictEqual(fake.last(), { on: true, state: 'copied' })
+      assert.strictEqual(fake.closed(), 1)
+      yield* fake.control().newKey
+      yield* until(() => fake.served.length === 2)
+      assert.lengthOf(cloud.keys, 2)
+      assert.notStrictEqual(cloud.keys[1], cloud.keys[0])
+      assert.strictEqual(fake.served[1]?.relayKey.publicKey, cloud.keys[1])
+    }).pipe(Effect.scoped),
+  )
+
+  it('reads a link’s events as how the relay stands', () => {
+    assert.deepStrictEqual(standingOn({ type: 'lost', region: 'eu', node: 'eu-1' }), { on: true, state: 'connecting' })
+    assert.deepInclude(standingOn({ type: 'unreachable' }), { on: true, state: 'connecting' })
+    assert.match((standingOn({ type: 'unreachable' }) as { problem?: string }).problem ?? '', /relay can’t be reached/)
+    assert.strictEqual(standingOn({ type: 'displaced', node: 'eu-2' }), 'copied')
+    assert.isNull(standingOn({ type: 'expiring', notAfter: '2025-01-09T00:00:00.000Z' }))
+  })
+})
