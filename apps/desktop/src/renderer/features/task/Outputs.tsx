@@ -24,7 +24,7 @@ import { hasOutcome, outcomeOf } from '../../shared/tasks/outcome'
 import { mergeHereLabel } from '../../shared/merges/mergeHere'
 import { type MergeStanding, shownQueued } from '../../data/merges'
 import { productBrand, productName } from '../../shared/words/products'
-import { mergesWhenGreen, personPushes } from '../../shared/tasks/standing'
+import { offersMergeWhenGreen, personPushes } from '../../shared/tasks/standing'
 import { commitsToShip } from '../../shared/tasks/shipping'
 import s from './Task.module.css'
 import { useHomeName } from '../../shared/words/homeName'
@@ -406,11 +406,21 @@ export function Outputs({
           // Unshipped commits belong to repositories without an open PR, so they don't hold a sibling's published PR back.
           const accepting = (ready || task.mergeable === true) && state === ChangeState.Ready && pushes.length === 0 && held === undefined
           const firstStanding = mergeStanding?.(first.url) ?? null
-          if (open.length > 1) return track(accepting)
+          if (open.length > 1) return track(accepting, state === ChangeState.Ready)
           // Its checks still running, all that stands in the way: Merge when checks pass in Merge's place, and once pressed,
           // where it stands, with Don't merge beside it (its queue's word, once in it, is the card's own).
           const waitsGreen = whenGreen?.waiting(first) === true
-          const offersGreen = whenGreen !== undefined && !waitsGreen && accepting && firstStanding === null && mergesWhenGreen(first)
+          // By the pull request's own standing, not the task's phase, as the parts menu does.
+          const offersGreen =
+            whenGreen !== undefined &&
+            !waitsGreen &&
+            state === ChangeState.Ready &&
+            offersMergeWhenGreen(first, {
+              merging: firstStanding,
+              awaits: mergeAwaits?.(first.url) === true,
+              held: held !== undefined,
+              waitsOnShip: pushes.length > 0,
+            })
           const sentBack = whenGreen?.back(first) ?? null
           const actions: ReactNode[] = [
             ...(shipAction === null ? [] : [shipAction]),
@@ -513,7 +523,7 @@ export function Outputs({
    * accepting merges them in. Each says where it stands and how its checks do; what can be done is one press for all of them,
    * each one's own a menu away.
    */
-  function track(accepting: boolean) {
+  function track(accepting: boolean, standing: boolean) {
     const left = open.filter((one) => one.state === 'open')
     const at = merging === null ? -1 : open.findIndex((one) => one.url === merging)
     const refusedAt = error === null ? null : mergeRefused
@@ -573,7 +583,13 @@ export function Outputs({
         ) : (
           <MergeButton key="green" whenGreen standing="waiting" onLeave={() => whenGreen.onLeave(next.url)} />
         )
-      ) : accepting && mergeStanding?.(next.url) == null && mergesWhenGreen(next) ? (
+      ) : standing &&
+        offersMergeWhenGreen(next, {
+          merging: mergeStanding?.(next.url) ?? null,
+          awaits: mergeAwaits?.(next.url) === true,
+          held: held !== undefined,
+          waitsOnShip: pushes.length > 0,
+        }) ? (
         <MergeButton
           key="green"
           whenGreen
