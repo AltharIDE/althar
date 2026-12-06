@@ -1,0 +1,488 @@
+/* The door: on the welcome's own light, one card, scrolling where the window is too short for it rather than clipping. */
+.page {
+  overflow-y: auto;
+  align-items: safe center;
+  container-type: inline-size;
+}
+
+.card {
+  position: relative;
+  flex: none;
+  display: grid;
+  border-radius: 18px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift-dialog);
+}
+/* The two ways in, and why beside them. */
+.wide {
+  width: min(1080px, 100%);
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 36px;
+  padding: 32px;
+}
+/* The code, and signed in: one thing on the card, centred. */
+.narrow {
+  width: min(520px, 100%);
+  justify-items: center;
+  gap: 22px;
+  padding: 36px 36px 30px;
+  text-align: center;
+}
+@container (max-width: 940px) {
+  .wide {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 24px;
+    max-width: 640px;
+  }
+}
+
+.door {
+  display: grid;
+  justify-items: start;
+  gap: 22px;
+}
+.body {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  width: 100%;
+  animation: arrive var(--enter) var(--ease-out) both;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .body {
+    animation: none;
+  }
+}
+.words {
+  display: grid;
+  gap: 6px;
+}
+.centred {
+  justify-items: center;
+}
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--t-1);
+  text-wrap: balance;
+}
+.line {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--t-2);
+  text-wrap: pretty;
+}
+
+/* Two ways in, the same weight, one over the other, and what holds for both under them. */
+.tiles {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.tile {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding: 16px 16px 18px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--t-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease);
+}
+.tile:hover {
+  background: var(--hover-paper);
+  box-shadow: inset 0 0 0 1px var(--line-3);
+}
+.tile:active {
+  transform: scale(var(--scale-press, 0.99));
+}
+.tile:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+.tileIcon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: var(--n-2);
+  color: var(--t-1);
+}
+.tileName {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.tileNote {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+.stays {
+  margin: -10px 0 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+
+.why {
+  display: grid;
+  gap: 10px;
+}
+.whyTitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--t-3);
+}
+
+/* Signed in: the person's initials where the mark was. */
+.face {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--project-teal);
+  color: var(--on-ink, #fff);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.go {
+  min-width: 140px;
+  justify-content: center;
+}
+.again {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* ---- What an account brings, each drawn ---- */
+.benefits {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.benefitsGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.benefit {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.benefitPicture {
+  height: 128px;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.benefitsGrid .benefitPicture {
+  height: 158px;
+}
+.benefitFrame {
+  height: 100%;
+  min-height: 0;
+}
+/* Coming next's drawings are made for a larger card: drawn smaller here. */
+.benefitFrame > * {
+  zoom: 0.64;
+}
+.benefitsGrid .benefitFrame > * {
+  zoom: 0.76;
+}
+@container (max-width: 940px) {
+  .benefitsGrid .benefitPicture {
+    height: 124px;
+  }
+  .benefitsGrid .benefitFrame > * {
+    zoom: 0.64;
+  }
+}
+.benefitWords {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 10px 8px 8px;
+}
+.benefitStage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--t-3);
+}
+.benefitNow {
+  color: var(--ok-ink);
+}
+.benefitTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.benefitLine {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-2);
+  text-wrap: pretty;
+}
+
+/* A small drawing on the roadmap's dotted table: a card with a head and rows. */
+.drawCard {
+  display: grid;
+  gap: 8px;
+  width: 230px;
+  padding: 10px 12px 12px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift-card);
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+.drawHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.drawHead b {
+  font-weight: 600;
+  color: var(--t-1);
+}
+.drawMark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--n-2);
+  color: var(--t-1);
+}
+.drawEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--t-3);
+}
+.drawRows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.drawRows li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.drawRows li > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--t-1);
+}
+.drawRows code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--t-3);
+}
+.drawProject {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+/* ---- The code, as it waits on the browser ---- */
+.code {
+  display: grid;
+  gap: 14px;
+}
+.codeCentred {
+  justify-items: center;
+  text-align: center;
+}
+.codeCompact {
+  justify-items: start;
+}
+/* Its letters a cell each, the dash a gap, so it reads back against the browser's at a glance. */
+.cells {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cell {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 54px;
+  border-radius: 10px;
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-family: var(--mono);
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--t-1);
+  transition: color var(--fast) var(--ease);
+}
+.dash {
+  width: 10px;
+  height: 2px;
+  margin: 0 4px;
+  border-radius: 1px;
+  background: var(--line-3);
+}
+.cellsOut .cell {
+  color: var(--t-4);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.codeCompact .cells {
+  gap: 4px;
+}
+.codeCompact .cell {
+  width: 32px;
+  height: 40px;
+  border-radius: 8px;
+  font-size: 19px;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--t-2);
+}
+/* A width of its own, so the line doesn't move as the time runs down. */
+.left {
+  min-width: 9ch;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.code .ways {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.code .ways > :last-child {
+  margin-left: 8px;
+}
+/* Set at the start, the quiet buttons' glyphs line up with the first cell. */
+.codeCompact .ways {
+  margin-left: -8px;
+}
+
+/* ---- Settings › Your account ---- */
+.panel {
+  display: grid;
+  gap: 12px;
+}
+.row {
+  display: grid;
+  gap: 14px;
+  max-width: 620px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.rowHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.rowMark,
+.rowFace {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--n-2);
+}
+.rowFace {
+  border-radius: 50%;
+  background: var(--project-teal);
+  color: var(--on-ink, #fff);
+  font-size: 12px;
+  font-weight: 650;
+}
+.rowWords {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.rowName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.rowNote {
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+  text-overflow: ellipsis;
+}
+.rowUnder {
+  display: grid;
+  gap: 10px;
+  padding-left: 44px;
+}
+.againStart {
+  display: flex;
+}
+.panelNote {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.brings {
+  margin-top: 18px;
+}
