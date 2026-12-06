@@ -112,6 +112,20 @@ export function ThreadNavigator({ scroll, text, className, ref, ...rest }: Threa
     focusedOn.current = button
     setFocused(id)
   }, [])
+  // A stop pressed is drawn as it was until the press is over: readied in between, as by the focus the press gives it or
+  // the view's scroll, its tick would be drawn anew, and the click its press began would land on one no longer there.
+  const [press, setPress] = useState<{ readonly id: string; readonly ready: boolean } | null>(null)
+  const onPressed = useCallback((id: string, ready: boolean) => {
+    setPress({ id, ready })
+    const over = () => {
+      removeEventListener('pointerup', over, true)
+      removeEventListener('pointercancel', over, true)
+      // After the click the release makes, which comes with it.
+      setTimeout(() => setPress((was) => (was?.id === id ? null : was)), 0)
+    }
+    addEventListener('pointerup', over, true)
+    addEventListener('pointercancel', over, true)
+  }, [])
   const [showing, setShowing] = useState<ReadonlySet<string>>(() => new Set())
   const shutting = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const onShown = useCallback((id: string, open: boolean) => {
@@ -172,10 +186,15 @@ export function ThreadNavigator({ scroll, text, className, ref, ...rest }: Threa
             label={t.jump(i + 1, stop.prompt)}
             distance={activeIndex < 0 ? 3 : Math.min(Math.abs(i - activeIndex), 3)}
             current={stop.id === active}
-            ready={(i >= reach.from && i < reach.to) || i === 0 || i === stops.length - 1 || stop.id === focused || showing.has(stop.id)}
+            ready={
+              press?.id === stop.id
+                ? press.ready
+                : (i >= reach.from && i < reach.to) || i === 0 || i === stops.length - 1 || stop.id === focused || showing.has(stop.id)
+            }
             onKeyDown={onKeyDown}
             onGo={go}
             onFocused={onFocused}
+            onPressed={onPressed}
             onShown={onShown}
           />
         ))}
@@ -194,6 +213,7 @@ const Stop = memo(function Stop({
   onKeyDown,
   onGo,
   onFocused,
+  onPressed,
   onShown,
 }: {
   stop: ThreadStop
@@ -204,6 +224,7 @@ const Stop = memo(function Stop({
   onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void
   onGo: (stop: ThreadStop) => void
   onFocused: (id: string, button: Element) => void
+  onPressed: (id: string, ready: boolean) => void
   onShown: (id: string, open: boolean) => void
 }) {
   const tick = (
@@ -214,6 +235,7 @@ const Stop = memo(function Stop({
       data-distance={distance}
       aria-current={current ? 'location' : undefined}
       onKeyDown={onKeyDown}
+      onPointerDown={() => onPressed(stop.id, ready)}
       onFocus={(event) => onFocused(stop.id, event.currentTarget)}
       onClick={() => onGo(stop)}
     >

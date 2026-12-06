@@ -129,6 +129,31 @@ describe('conversation navigation', () => {
     expect(within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })).toHaveAttribute('data-state', 'closed')
   })
 
+  it('takes the person to a message whose stop they pressed out of reach, drawing the stop as it was until the press is over', async () => {
+    const { container } = render(<Long count={100} />)
+    const nav = await navigation()
+    const scroller = container.querySelector('[data-floats-host] > div > div')
+    const prompt = screen.getByText('Question 61').closest('article')
+    if (!(scroller instanceof HTMLElement) || !prompt) throw new Error('Conversation not mounted')
+    scroller.scrollTop = 0
+    vi.spyOn(prompt, 'getBoundingClientRect').mockImplementation(() => ({ top: 6000 - scroller.scrollTop }) as DOMRect)
+    const pressed = within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })
+    expect(pressed).not.toHaveAttribute('data-state')
+    // Pressed, it takes the focus, as a button does, and the view scrolls to it: both would ready its preview.
+    fireEvent.pointerDown(pressed)
+    act(() => pressed.focus())
+    fireEvent.scroll(nav, { target: { scrollTop: 900 } })
+    // Released, the click lands on the tick the press began on: still there, as it was.
+    expect(within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })).toBe(pressed)
+    fireEvent.pointerUp(pressed)
+    fireEvent.click(pressed)
+    expect(scroller.scrollTop).toBe(5970)
+    // Then its preview is ready, and the focus stays on it: it shows, as on any stop focused.
+    await waitFor(() => expect(within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })).toHaveAttribute('data-state'))
+    expect(within(nav).getByRole('button', { name: 'Go to message 61: Question 61' })).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Answer 61')
+  })
+
   it('leaves short conversations and empty chats clear', async () => {
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(300)
     const { rerender } = render(<Conversation />)
