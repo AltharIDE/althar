@@ -1,0 +1,333 @@
+/* The person's picture: round, their initials on the page's warm fill until there is one. */
+.picture {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: 99px;
+  background: var(--n-4);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--t-2);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  object-fit: cover;
+  user-select: none;
+}
+/* Signed out without choosing to: the picture stays, quieter, so it is plain whose account it was. */
+.faded {
+  opacity: 0.72;
+  filter: saturate(0.6);
+}
+
+/* A field kept as it is left; its problem under it. */
+.kept {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.fieldBox {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+.fieldBox > input {
+  width: 100%;
+}
+.prefix {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--t-3);
+  font-size: 13px;
+  pointer-events: none;
+}
+.fieldBox > input.prefixed {
+  padding-left: 23px;
+}
+
+/* Who the person is, at the head of the account's page: the picture large, the name and the handle beside it. */
+.hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 420px);
+  justify-content: start;
+  align-items: center;
+  gap: 24px;
+  padding: 4px 0 8px;
+}
+.hero:has(.heroOffer) {
+  grid-template-columns: auto minmax(0, 540px);
+}
+.heroPicture {
+  display: grid;
+}
+.heroFields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.heroField {
+  display: grid;
+  gap: 5px;
+}
+.heroLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+
+/* The picture, large: pressed, or with one dropped on it, it changes. */
+.pictureEdit {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+.picturePress {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  cursor: pointer;
+}
+.picturePress:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+.pictureVeil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  border-radius: 99px;
+  background: rgb(38 32 24 / 0.5);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.picturePress:hover .pictureVeil,
+.picturePress:focus-visible .pictureVeil,
+.pictureOver .pictureVeil {
+  opacity: 1;
+}
+/* The initials step aside for it; a picture shows through, dimmed. */
+.picturePress > span.picture {
+  transition: color var(--fast) var(--ease);
+}
+.picturePress:hover > span.picture,
+.picturePress:focus-visible > span.picture,
+.pictureOver > span.picture {
+  color: transparent;
+}
+.pictureOver {
+  box-shadow: 0 0 0 2px var(--signal);
+}
+/* Changes or removes it, at its lower edge, as a camera's button sits on a picture. */
+.pictureEdit .pictureBadge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+
+/* A row's menu: there on hover, or reached by keys. */
+.more {
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.withMore:hover .more,
+.withMore:focus-within .more,
+.more[data-state='open'] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .more {
+    opacity: 1;
+  }
+}
+.providerMark {
+  color: var(--t-1);
+}
+/* A list's place while it is read. */
+.rowHolding {
+  height: 52px;
+  margin: 4px 0;
+  border-radius: var(--r);
+}
+
+/* Deleting the account: at the foot of the page, apart, in the danger colour. */
+.leave {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent);
+  border-radius: var(--r);
+}
+.leaveWords {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.leaveTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--danger);
+}
+.leaveNote {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-3);
+}
+.deleting {
+  display: grid;
+  gap: 12px;
+}
+.deleting:empty {
+  display: none;
+}
+.facts {
+  font-size: 13px;
+}
+.facts dd {
+  color: var(--t-1);
+}
+
+/* Across Settings while the account waits to go: under the window's bar, the width of the page. */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px max(var(--page-inline, 24px), calc((100% - var(--page-width, 760px)) / 2 + var(--page-inline, 24px)));
+  border-bottom: 1px solid color-mix(in srgb, var(--danger) 18%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, var(--n-2));
+  font-size: 13px;
+}
+.bannerMark {
+  color: var(--danger);
+}
+.bannerWords {
+  flex: 1;
+  min-width: 0;
+  color: var(--t-1);
+  font-weight: 500;
+}
+
+/* Signed out: the circle where the picture will be, with Althar's mark; the way in beside it. */
+.heroMark {
+  display: grid;
+  place-items: center;
+  width: 80px;
+  height: 80px;
+  border-radius: 99px;
+  background: var(--n-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.heroOffer {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+}
+.heroTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.heroLine {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t-3);
+}
+
+/* Who the person is, a card above everything on Settings' side. */
+.card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--n-1);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift-card);
+  color: var(--t-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease);
+}
+.card:hover {
+  background: var(--paper);
+}
+.card:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.cardOpen,
+.cardOpen:hover {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-3),
+    var(--lift);
+}
+.cardMark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 99px;
+  background: var(--n-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.cardWords {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.cardName,
+.cardLine {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cardName {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.cardLine {
+  font-size: 12px;
+  color: var(--t-3);
+}
+.cardDot {
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  border-radius: 99px;
+  background: var(--signal);
+}
+.cardGo {
+  color: var(--t-4);
+}

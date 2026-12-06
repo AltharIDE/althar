@@ -6,6 +6,7 @@ import { fiveOf } from './sentence'
 import {
   agentConnectionRefused,
   approvalRefused,
+  cloudRefused,
   commandRefused,
   connectionRefused,
   deviceRefused,
@@ -390,6 +391,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return goalRefused[code.why]
     case 'PresetRefused':
       return presetRefused(code)
+    case 'CloudRefused':
+      return cloudRefused(code)
     case 'ChangeRefused':
       return changeRefused(code)
     case 'MergeReviewRefused':

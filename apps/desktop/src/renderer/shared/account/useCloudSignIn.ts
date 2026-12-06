@@ -16,6 +16,9 @@ import { useServices } from '../../data/Services'
  * once too, and comes back, with a line, where it fails.
  */
 
+/** What Settings' address asks of Your account to start signing in, as the window's bar does: /settings/account?signIn=althar. */
+export const CLOUD_SIGN_IN = 'althar'
+
 /** How often the window asks how a sign-in stands. */
 const POLL = 1_000
 
