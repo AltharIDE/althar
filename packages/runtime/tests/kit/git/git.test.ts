@@ -270,6 +270,40 @@ describe('what a worktree holds', () => {
     }),
   )
 
+  effect.live('as its work, never reads a repository the lead left in Althar’s own folder, with no commit yet', () =>
+    Effect.gen(function* () {
+      const { path } = repository()
+      const committed = run(path, 'rev-parse', 'HEAD^{tree}')
+      const clone = join(path, '.althar', 'scratch', 'clone')
+      mkdirSync(clone, { recursive: true })
+      run(clone, 'init', '-q')
+      writeFileSync(join(clone, 'notes.md'), 'A clone to read\n')
+      assert.strictEqual(yield* workTreeOf(path), committed)
+    }),
+  )
+
+  effect.live('as work, differs where a submodule’s commit does, whatever the repository has a diff skip', () =>
+    Effect.gen(function* () {
+      const { path } = repository()
+      run(path, 'config', 'diff.ignoreSubmodules', 'all')
+      const at = (commit: string) => {
+        run(path, 'update-index', '--add', '--cacheinfo', `160000,${commit},vendor`)
+        return run(path, 'write-tree')
+      }
+      const one = at('1111111111111111111111111111111111111111')
+      const other = at('2222222222222222222222222222222222222222')
+      assert.isFalse(yield* sameWork(path, one, other))
+      // Althar's own folder aside, the same submodule commit is the same work.
+      mkdirSync(join(path, '.althar', 'shots'), { recursive: true })
+      writeFileSync(join(path, '.althar', 'shots', 'welcome.png'), 'a picture\n')
+      run(path, 'add', '.althar')
+      const shot = run(path, 'write-tree')
+      assert.notStrictEqual(shot, other)
+      assert.isTrue(yield* sameWork(path, shot, other))
+      assert.isFalse(yield* sameWork(path, shot, one))
+    }),
+  )
+
   effect.live('has an index stamp that changes as it stages, in a linked worktree too, and none where there is no index', () =>
     Effect.gen(function* () {
       const { path } = repository()
