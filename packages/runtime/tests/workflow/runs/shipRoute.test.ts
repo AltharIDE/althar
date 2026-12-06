@@ -700,7 +700,7 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
     'opens its pull request, and waits where its merge queue refuses it before its checks start, then queues it once they pass',
     () => {
       let checksNow: ReadonlyArray<{ readonly name: string; readonly state: 'running' | 'passed' }> = []
-      const { working, github } = onGitHub({ checksFor: () => checksNow })
+      const { working, github } = onGitHub({ ...requires('test'), checksFor: () => checksNow })
       const sent = () => github.calls.filter((one) => one === 'merge').length
       return Effect.gen(function* () {
         const task = yield* opened(working, '[coordinator:plan-no-review]', 'none')
@@ -711,7 +711,7 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
         commitIn(task.path, 'Retry twice')
         assert.lengthOf(github.changes, 0)
         yield* ship(task.taskId, { review: false, far: 'merge' })
-        yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once the checks pass, as main requires.'))
+        yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
         assert.lengthOf(github.changes, 1)
         assert.isFalse(github.changes[0]?.draft)
         assert.strictEqual(sent(), 1)
@@ -737,7 +737,7 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
   )
 
   it.live('waits where its merge queue refuses it as a push lands, its checks not started, and queues it once they pass', () => {
-    const { working, bare, github } = onGitHub()
+    const { working, bare, github } = onGitHub(requires('test'))
     const sent = () => github.calls.filter((one) => one === 'merge').length
     return Effect.gen(function* () {
       const task = yield* opened(working, '[coordinator:plan-no-review]')
@@ -748,7 +748,7 @@ describe('a Ship at its stops past its push, where its host says otherwise', () 
       commitIn(task.path, 'Retry twice')
       yield* ship(task.taskId, { review: false, far: 'merge' })
       yield* wentUp(bare, task.path, pushed)
-      yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once the checks pass, as main requires.'))
+      yield* until(titles(task.threadId), (all) => all.includes('PR #1 merges once test passes, as main requires.'))
       assert.strictEqual(sent(), 1)
       github.setChecks(1, [{ name: 'test', state: 'passed' }])
       yield* shipped(task.taskId)

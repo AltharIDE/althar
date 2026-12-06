@@ -280,8 +280,5 @@ export const mergeStandingOf = (changes: Changes['Service'], taskId: string, url
         on: need.who ?? [],
         ...(unstarted ? { unstarted: true as const } : {}),
       } satisfies MergeStanding
-    // Refused with no check reported on it, and its host not saying which it needs: they haven't started, or never will.
-    if (refused && ran?.length === 0 && need.state === 'unknown')
-      return { kind: 'waiting', name, target: read.target, on: [], unstarted: true } satisfies MergeStanding
     return { kind: 'merge', name, ...(need.state === 'met' ? { green: true as const } : {}) } satisfies MergeStanding
   })
