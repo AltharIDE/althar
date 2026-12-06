@@ -839,13 +839,18 @@ describe('a release errand whose goal is met another way, or out of reach', () =
       const s = yield* keeping(working)
       host.tagByHand(PATH, 'v0.11.0', OTHER)
       const run = host.startRun(PATH, { ref: 'v0.11.0', name: 'release', gates: [{ name: 'release' }] })
-      // Approved on GitHub by hand before the errand was read, and the run went through.
-      host.finishRun(run.id, 'passed')
       const id = yield* s.keep('Approve the 0.11.0 release run, then publish it', [approve('v0.11.0'), publish('v0.11.0')])
+      // Another workflow on the tag passing says nothing of the approval: the release run still waits for it.
+      host.finishRun(host.startRun(PATH, { ref: 'v0.11.0', name: 'tests' }).id, 'passed')
+      yield* s.tick
+      assert.strictEqual((yield* s.sql`SELECT 1 FROM errand_steps WHERE errand_id = ${id} AND state = 'done'`).length, 0)
+      assert.lengthOf(yield* s.woken('approve_release_run'), 1)
+      // Approved on GitHub by hand before the coordinator took it, and the run went through.
+      host.finishRun(run.id, 'passed')
+      yield* s.sql`DELETE FROM observations WHERE subject_type = 'errand_outcome'`
       yield* s.tick
       assert.strictEqual(yield* s.state(id), 'open')
       assert.strictEqual((yield* s.said).at(-1), 'The release run on v0.11.0 went through already. Next: publish the v0.11.0 release')
-      assert.lengthOf(yield* s.woken('approve_release_run'), 0)
       // Its draft comes: the next step is taken as it always was.
       host.draftRelease(PATH, 'v0.11.0')
       yield* s.tick
@@ -860,7 +865,8 @@ describe('a release errand whose goal is met another way, or out of reach', () =
       host.tagByHand(PATH, 'v0.12.0', OTHER)
       const run = host.startRun(PATH, { ref: 'v0.12.0', name: 'release' })
       const id = yield* s.keep('Approve the 0.12.0 release run, then publish it', [approve('v0.12.0'), publish('v0.12.0')])
-      // Running, and waiting on nothing yet: it waits.
+      // Running, and waiting on nothing yet, while another workflow's run on the tag failed: it waits.
+      host.finishRun(host.startRun(PATH, { ref: 'v0.12.0', name: 'tests' }).id, 'failed')
       yield* s.tick
       assert.strictEqual(yield* s.state(id), 'open')
       host.finishRun(run.id, 'failed')
@@ -875,19 +881,91 @@ describe('a release errand whose goal is met another way, or out of reach', () =
       yield* s.sql`DELETE FROM observations WHERE subject_type = 'errand_outcome'`
       yield* s.tick
       assert.lengthOf(yield* s.said, said.length, 'said once')
-      // Publishing alone, whose run was cancelled before it drafted anything.
+      // Publishing alone, whose tag's runs were cancelled: which of them drafts the release isn't known, so it waits.
       host.tagByHand(PATH, 'v0.13.0', OTHER)
       host.finishRun(host.startRun(PATH, { ref: 'v0.13.0', name: 'release' }).id, 'cancelled')
-      const cancelled = yield* s.keep('Publish 0.13.0 once it is drafted', [publish('v0.13.0')])
+      const publishing = yield* s.keep('Publish 0.13.0 once it is drafted', [publish('v0.13.0')])
       yield* s.tick
-      assert.strictEqual(yield* s.state(cancelled), 'cancelled')
-      assert.strictEqual(
-        (yield* s.said).at(-1),
-        'Errand closed: publish the v0.13.0 release — the release run on v0.13.0 was cancelled, so no draft came. Start it again, then ask again.',
-      )
+      assert.strictEqual(yield* s.state(publishing), 'open')
       assert.lengthOf(host.approvals, 0)
       assert.lengthOf(host.published, 0)
     }).pipe(Effect.provide(withHost(host)))
+  })
+
+  it.live('an approval only the person can give says so once, and wakes no one to be refused', () => {
+    const { host, working } = github()
+    return Effect.gen(function* () {
+      const s = yield* keeping(working)
+      host.tagByHand(PATH, 'v0.14.0', OTHER)
+      const run = host.startRun(PATH, { ref: 'v0.14.0', name: 'release', gates: [{ name: 'release', approvable: false }] })
+      const id = yield* s.keep('Approve the 0.14.0 release run, then publish it', [approve('v0.14.0'), publish('v0.14.0')])
+      for (let sweep = 0; sweep < 3; sweep++) {
+        yield* s.sql`DELETE FROM observations WHERE subject_type IN ('errand_outcome', 'errand_wake')`
+        yield* s.tick
+      }
+      assert.lengthOf(yield* s.woken('approve_release_run'), 0)
+      const yours = (yield* s.said).filter((line) => line.startsWith('Errand waits on you'))
+      assert.deepStrictEqual(yours, [
+        'Errand waits on you: approve the v0.14.0 release run, then publish the v0.14.0 release — the release run on v0.14.0 waits for release, which Althar’s account can’t approve. Approve it on the host; the errand goes on once it is.',
+      ])
+      // It was the one reminder: days on, nothing says it again.
+      yield* s.sql`UPDATE errands SET news_at = '2000-01-01T00:00:00.000Z'`
+      yield* (yield* Errands).remind(s.coordinator.projectId)
+      assert.lengthOf(
+        (yield* s.said).filter((line) => line.startsWith('Errand still')),
+        0,
+      )
+      // The person approves it on GitHub; the run goes through, and the errand goes on to publish.
+      host.finishRun(run.id, 'passed')
+      yield* s.sql`DELETE FROM observations WHERE subject_type = 'errand_outcome'`
+      yield* s.tick
+      assert.strictEqual((yield* s.said).at(-1), 'The release run on v0.14.0 went through already. Next: publish the v0.14.0 release')
+      assert.strictEqual(yield* s.state(id), 'open')
+    }).pipe(Effect.provide(withHost(host)))
+  })
+
+  it.live('leaves a step whose own call’s answer was lost to that call, which reads it back and finishes it once', () => {
+    const { host, working } = github()
+    let lose = true
+    const lossy: FakeService = {
+      ...host,
+      approveRun: (...args: Parameters<FakeService['approveRun']>) =>
+        Effect.flatMap(host.approveRun(...args), (run) => {
+          if (!lose) return Effect.succeed(run)
+          lose = false
+          return Effect.fail(
+            new ConnectorFailed({ product: 'github', reason: 'unreachable', message: 'The service did not answer in time' }),
+          )
+        }),
+    }
+    return Effect.gen(function* () {
+      const s = yield* keeping(working)
+      host.tagByHand(PATH, 'v0.15.0', OTHER)
+      const run = host.startRun(PATH, { ref: 'v0.15.0', name: 'release', gates: [{ name: 'release' }] })
+      const id = yield* s.keep('Approve the 0.15.0 release run, then publish it', [approve('v0.15.0'), publish('v0.15.0')])
+      yield* s.tick
+      yield* turn(s.coordinator, 'The release run waits for approval', { kind: 'internal' })
+      const args = { tag: 'v0.15.0', gate: 'release', workflow: 'release', errand: id, step: 'approve' }
+      assert.include(yield* callTool(s.coordinator, 'approve_release_run', args), 'uncertain')
+      // The run goes through on the approval whose answer was lost: the sweep leaves the step to its call.
+      host.finishRun(run.id, 'passed')
+      const before = (yield* s.said).length
+      yield* s.sql`DELETE FROM observations WHERE subject_type = 'errand_outcome'`
+      yield* s.tick
+      assert.lengthOf(yield* s.sql`SELECT 1 FROM errand_steps WHERE errand_id = ${id} AND state = 'done'`, 0)
+      assert.lengthOf(yield* s.said, before)
+      // Its call again reads it back, finishes the step with its line, and nothing is approved twice.
+      assert.include(yield* callTool(s.coordinator, 'approve_release_run', args), 'any more')
+      assert.lengthOf(yield* s.sql`SELECT 1 FROM errand_steps WHERE errand_id = ${id} AND state = 'done'`, 1)
+      assert.lengthOf(host.approvals, 1)
+      yield* s.sql`DELETE FROM observations WHERE subject_type = 'errand_outcome'`
+      yield* s.tick
+      assert.lengthOf(
+        (yield* s.said).filter((line) => line.includes('went through already')),
+        0,
+        'the sweep says nothing of it after',
+      )
+    }).pipe(Effect.provide(withHost(lossy)))
   })
 
   it.live('a tag already on its commit is done without waking anyone; one on another commit closes the errand', () => {

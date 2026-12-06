@@ -511,6 +511,12 @@ export const endedNote = (done: ReadonlyArray<Happened>, steps: ReadonlyArray<Sa
   return { ...line, links: [...linksOf([...done, happened], line.title), ...linksIn(line.title, steps)] }
 }
 
+/** An errand that waits on something only the person can do on the host, said once: what, and that it goes on after. */
+export const yoursNote = (steps: ReadonlyArray<SaidStep>, happened: Happened, can: string): StepNote => {
+  const line = compose('Errand waits on you', inOrder(steps, false), happened.said, can)
+  return { ...line, links: [...linksOf([happened], line.title), ...linksIn(line.title, steps)] }
+}
+
 /** Steps someone else did already, while the errand goes on with the next: "v0.11.0 is published already. Next: …". */
 export const progressNote = (done: ReadonlyArray<Happened>, next: SaidStep): StepNote => {
   // A tag starts as it is written (v0.11.0), never capitalised.

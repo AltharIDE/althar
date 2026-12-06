@@ -451,10 +451,15 @@ minutes, and a held errand's steps every hour, for what has become of them:
 done already by someone else (the release published, the run gone past its
 gate, the tag on the commit asked for, the pull request merged), the steps are
 done with one line, and the errand goes on with its next or ends done; out of
-reach (the run failed or was cancelled with nothing waiting on it, the pull
+reach (the approval's own workflow run failed or was cancelled, the pull
 request closed, the tag on another commit than a fixed one asked for), the
 errand closes with one line saying what happened and what the person can do,
-its reason kept for the agents. An open merge is the merge line's to read.
+its reason kept for the agents. An approval step names its workflow, since a
+tag's other runs say nothing of it, and one only the person can give is said
+once, with no wakes; publishing is never ended by a run, since which run
+drafts the release isn't known. A step whose own call is under way, or whose
+answer was lost, is left to that call to read back and finish. An open merge
+is the merge line's to read.
 Nothing repeats itself: a held errand's line is said once, and an open one says
 it still waits at most once while it stays open, a `required-check-missing`
 wait whose `since` marks an hour after the other checks finished, or three

@@ -14,7 +14,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { turnAgentOff } from '../../../src/sessions/turningOff'
 import { Models } from '../../../src/agents/models/models'
-import { LEAD_MERGES } from '../../../src/sessions/state'
+import { KEPT_OR_NOT_PROMISED, LEAD_MERGES } from '../../../src/sessions/state'
 import { notices, onTestClock, repository, runtime, until } from '../../support/support'
 
 const withQueries = (...args: Parameters<typeof runtime>) => Queries.layer.pipe(Layer.provideMerge(runtime(...args)))
@@ -156,6 +156,8 @@ describe('compacting a full lead', () => {
           assert.include(next, 'Open errands concerning this task')
           // It merges and tags on the person's word in its thread, as the coordinator does.
           assert.include(next, LEAD_MERGES)
+          // A later step it offers is kept as an errand, or asked about first, never promised bare.
+          assert.include(next, KEPT_OR_NOT_PROMISED)
           assert.notInclude(next, 'The thread so far')
           assert.match(next, /What next\?$/)
           assert.lengthOf(yield* sessionsOn(task.threadId), 1)

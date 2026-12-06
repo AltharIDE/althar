@@ -2,10 +2,11 @@ import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { repositoryOf, viaHost } from './coordinatorPullRequests'
-import { type KeptStep, saidOf, walkSteps } from './errandOutcome'
+import { approvalOf, type KeptStep, saidOf, waitingGate, walkSteps } from './errandOutcome'
 import { errandTaskPull } from './errandTask'
 import { releaseWaitKinds, taskEventWaitKinds, taskWaitsReady } from '../../connections/errands/errandWaits'
-import { onceIn, recordErrandWake } from '../../connections/errands/errandWake'
+import { onceFor, onceIn, recordErrandWake } from '../../connections/errands/errandWake'
+import { yoursNote } from '../../connections/errands/errandNotes'
 import type { Errands } from '../../connections/errands/errands'
 import { checksReady } from '../runs/externalWaits'
 
@@ -32,9 +33,16 @@ const waitsMet = (projectId: string, errandId: string, step: KeptStep) =>
         case 'post-merge':
           if (!checksReady(yield* viaHost(host.checks(repository, wait.target)), 'checks_passed')) return false
           break
-        case 'run':
-          if (!(yield* viaHost(host.runs(repository, wait.target))).some((run) => run.gates.length > 0)) return false
+        case 'run': {
+          // Its own workflow's run, waiting on its gate, which the account may give: one only the person can give is theirs,
+          // said once by the outcome read, and wakes no one, who could only be refused.
+          const gate = waitingGate(
+            yield* viaHost(host.runs(repository, wait.target)),
+            approvalOf(JSON.parse(step.request) as Record<string, unknown>),
+          )
+          if (gate?.gate.approvable !== true) return false
           break
+        }
         case 'draft':
           if ((yield* viaHost(host.release(repository, wait.target)))?.state !== 'draft') return false
           break
@@ -48,7 +56,8 @@ const waitsMet = (projectId: string, errandId: string, step: KeptStep) =>
 /**
  * Open errands' release steps (a tag, an approval, publishing), on the merge line's sweep. Every ten minutes each is read for
  * what has become of it, whatever it waits on: done already by someone else, it is done, with a line, and the errand goes on
- * with its next step or ends done; out of reach, the errand closes, saying once why and what the person can do. Otherwise,
+ * with its next step or ends done; out of reach, the errand closes, saying once why and what the person can do; waiting on
+ * an approval only the person can give, it says so once. Otherwise,
  * where its waits are met, its thread is woken to take it, without keeping an agent alive.
  */
 export const watchReleaseErrands = (
@@ -83,6 +92,12 @@ export const watchReleaseErrands = (
           if (done.length > 0) {
             yield* errands.settle(errand.id, { ...closing, left: undefined })
             // Its next step is read on the next sweep, from where it stands now.
+            return
+          }
+          // Only the person can give what it waits for: said once for that run's gate, and nothing wakes for it.
+          if (next.state === 'yours') {
+            if (yield* onceFor(projectId, 'errand_yours', errand.id, next.key))
+              yield* errands.tell(errand.id, yoursNote(steps.slice(at).map(saidOf), next.happened, next.can))
             return
           }
         }

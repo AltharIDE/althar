@@ -1,5 +1,6 @@
 import type { ChangeRequest, CodeHost, Release, Run } from '@althar/connectors'
 import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { placeOf, repositoryOf, viaHost } from './coordinatorPullRequests'
 import { type Happened, labelOf, type SaidStep } from '../../connections/errands/errandNotes'
@@ -32,12 +33,14 @@ export interface KeptStep {
 
 /**
  * Where a step stands, read now: `done`, its goal met already, by whoever; `met`, every one of its waits come, by what was
- * seen (an older version's held step, not taken); `ended`, it can't go on, with what the person can do; `not`, none of these,
+ * seen (an older version's held step, not taken); `ended`, it can't go on, with what the person can do; `yours`, it waits
+ * on something only the person can do on the host (`key`, what it is, to say it once); `not`, none of these,
  * which is all a read that proves less, or fails, can say.
  */
 export type Now =
   | { readonly state: 'done' | 'met'; readonly happened: Happened }
   | { readonly state: 'ended'; readonly happened: Happened; readonly can: string }
+  | { readonly state: 'yours'; readonly happened: Happened; readonly can: string; readonly key: string }
   | { readonly state: 'not' }
 
 const NOT: Now = { state: 'not' }
@@ -189,28 +192,11 @@ const isOut = (host: CodeHost, release: Release | null) =>
 
 const releaseLink = (tag: string, release: Release | null) => (release?.url == null ? [] : [{ label: tag, url: release.url }])
 
-/**
- * The runs on a tag as they end: the newest of each workflow, since an older one a newer one superseded says nothing.
- * `going` where one is queued, running or waits on a gate; else which passed and which didn't.
- */
-const runsOn = (runs: ReadonlyArray<Run>) => {
-  const newest = new Map<string, Run>()
-  for (const run of runs) if (!newest.has(run.name)) newest.set(run.name, run)
-  const last = [...newest.values()]
-  return {
-    any: last.length > 0,
-    going: last.some((run) => run.state === 'queued' || run.state === 'running' || run.gates.length > 0),
-    passed: last.filter((run) => run.state === 'passed'),
-    stopped: last.filter((run) => run.state === 'failed' || run.state === 'cancelled'),
-  }
-}
-
 /** A run that stopped, as the person reads it: "the release run on v0.11.0 failed", linked to the run. */
-const stoppedSaid = (run: Run, tag: string, after = '') => {
+const stoppedSaid = (run: Run, tag: string) => {
   const label = `${run.name} run on ${tag}`
-  const said = `the ${label} ${run.state === 'cancelled' ? 'was cancelled' : 'failed'}${after}`
   return {
-    said,
+    said: `the ${label} ${run.state === 'cancelled' ? 'was cancelled' : 'failed'}`,
     links: run.url === null ? [] : [{ label, url: run.url }],
     can: run.state === 'cancelled' ? 'Start it again, then ask again.' : 'Rerun its failed jobs, then ask again.',
   }
@@ -219,45 +205,73 @@ const stoppedSaid = (run: Run, tag: string, after = '') => {
 /** Where a release step's repository is: the part of its target before " tag " or " release ". */
 const whereOf = (step: KeptStep) => step.target.split(/ tag | release /)[0]
 
+/** What an approval step asks of a tag's runs: its workflow, by name, and the gate, where it names one. */
+export const approvalOf = (request: Readonly<Record<string, unknown>>) => {
+  const named = (value: unknown) => (typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : null)
+  return { tag: typeof request.tag === 'string' ? request.tag : null, workflow: named(request.workflow), gate: named(request.gate) }
+}
+
 /**
- * An approval of a run on a tag: due (not) while a run waits on its gate; done where the release is out, or the run went
- * past it; ended where the run stopped, failed or cancelled, before anything asked for it.
+ * The gate an approval step waits for, where a run waits on it now: the newest run of its workflow, and the gate it names
+ * (any, where it names none). An approval kept without its workflow, as older versions kept one, takes any run's.
+ */
+export const waitingGate = (runs: ReadonlyArray<Run>, asked: ReturnType<typeof approvalOf>) => {
+  const of = runs.filter((run) => asked.workflow === null || run.name.toLowerCase() === asked.workflow)
+  for (const run of asked.workflow === null ? of : of.slice(0, 1)) {
+    const gate = run.gates.find((one) => asked.gate === null || one.name.toLowerCase() === asked.gate)
+    if (gate !== undefined) return { run, gate }
+  }
+  return undefined
+}
+
+/**
+ * An approval of a run on a tag. Due (not) while its workflow's run waits on its gate and the account may give it; the
+ * person's own (`yours`) where only they, or another reviewer, can. Done where the release is out, or its workflow's newest
+ * run passed: nothing waits for the approval any more, as approve_release_run's own read says. Ended where that run failed
+ * or was cancelled. A tag's other runs (tests, a tap) say nothing of it, so an approval that names no workflow is read
+ * as done only once its release is out.
  */
 const approveNow = (projectId: string, step: KeptStep) =>
   Effect.gen(function* () {
-    const request = JSON.parse(step.request) as { tag?: unknown; gate?: unknown; workflow?: unknown }
-    if (typeof request.tag !== 'string') return NOT
-    const tag = request.tag
+    const asked = approvalOf(JSON.parse(step.request) as Record<string, unknown>)
+    if (asked.tag === null) return NOT
+    const tag = asked.tag
     const { host, repository } = yield* repositoryOf(projectId, whereOf(step))
     if (host.releasing === 'tag') return NOT
-    const workflow = typeof request.workflow === 'string' && request.workflow.trim() !== '' ? request.workflow.trim().toLowerCase() : null
-    const gate = typeof request.gate === 'string' && request.gate.trim() !== '' ? request.gate.trim().toLowerCase() : null
-    const runs = (yield* viaHost(host.runs(repository, tag))).filter((run) => workflow === null || run.name.toLowerCase() === workflow)
-    // Something waits on it now: the step is due, and the watcher wakes whoever takes it.
-    if (runs.some((run) => run.gates.some((one) => gate === null || one.name.toLowerCase() === gate))) return NOT
+    const runs = yield* viaHost(host.runs(repository, tag))
+    const waiting = waitingGate(runs, asked)
+    if (waiting !== undefined) {
+      if (waiting.gate.approvable) return NOT
+      const label = `${waiting.run.name} run on ${tag}`
+      return {
+        state: 'yours',
+        key: `${waiting.run.id}/${waiting.gate.id}`,
+        happened: {
+          said: `the ${label} waits for ${waiting.gate.name}, which Althar’s account can’t approve`,
+          links: waiting.gate.url === null ? [] : [{ label, url: waiting.gate.url }],
+        },
+        can: 'Approve it on the host; the errand goes on once it is.',
+      } as const
+    }
     const release = yield* viaHost(host.release(repository, tag))
     if (isOut(host, release)) return done(`${tag} is published already`, releaseLink(tag, release))
-    const now = runsOn(runs)
-    if (!now.any || now.going) return NOT
-    const [stopped] = now.stopped
-    if (stopped === undefined) {
-      const [passed] = now.passed
-      return passed === undefined
-        ? ended(`the runs on ${tag} ended without asking for approval`, 'Ask again once it runs again.')
-        : done(
-            `the ${passed.name} run on ${tag} went through already`,
-            passed.url === null ? [] : [{ label: `${passed.name} run on ${tag}`, url: passed.url }],
-          )
-    }
-    // One passed and another stopped: which one waited on the gate isn't known, so it isn't said either way.
-    if (now.passed.length > 0) return NOT
-    const said = stoppedSaid(stopped, tag)
+    if (asked.workflow === null) return NOT
+    const run = runs.find((one) => one.name.toLowerCase() === asked.workflow)
+    if (run === undefined || run.state === 'queued' || run.state === 'running') return NOT
+    if (run.state === 'passed')
+      return done(
+        `the ${run.name} run on ${tag} went through already`,
+        run.url === null ? [] : [{ label: `${run.name} run on ${tag}`, url: run.url }],
+      )
+    if (run.state !== 'failed' && run.state !== 'cancelled') return NOT
+    const said = stoppedSaid(run, tag)
     return ended(said.said, said.can, said.links)
   })
 
 /**
- * Publishing a tag's release: done where it is out already, as 0.10.0 was while its errand waited for a draft; due (not)
- * while there is a draft; ended where the runs on the tag stopped, failed or cancelled, with no draft.
+ * Publishing a tag's release: done where it is out already, as 0.10.0 was while its errand waited for a draft. Never ended
+ * by a run: which of a tag's runs drafts the release isn't known here, and a failed test run says nothing of it. One whose
+ * release run failed ends with its approval, where the errand has one; otherwise its quiet note says it waits, once.
  */
 const publishNow = (projectId: string, step: KeptStep) =>
   Effect.gen(function* () {
@@ -268,13 +282,7 @@ const publishNow = (projectId: string, step: KeptStep) =>
     // Downloads hold files one by one, and a tag alone is the release: neither tells publishing done from the host.
     if (host.releasing !== 'draft' && host.releasing !== 'made') return NOT
     const release = yield* viaHost(host.release(repository, tag))
-    if (isOut(host, release)) return done(`${tag} is published already`, releaseLink(tag, release))
-    if (release !== null) return NOT
-    const now = runsOn(yield* viaHost(host.runs(repository, tag)))
-    const [stopped] = now.stopped
-    if (!now.any || now.going || stopped === undefined || now.passed.length > 0) return NOT
-    const said = stoppedSaid(stopped, tag, ', so no draft came')
-    return ended(said.said, said.can, said.links)
+    return isOut(host, release) ? done(`${tag} is published already`, releaseLink(tag, release)) : NOT
   })
 
 /**
@@ -305,6 +313,18 @@ export const saidOf = (step: KeptStep): SaidStep => ({
 })
 
 /**
+ * Whether a step's own action is under way, or was asked for and its answer lost: a receipt for its tool and target not
+ * settled, or confirmed and not yet said. Its call, or the next one, reads it back and finishes the step, with its line.
+ */
+const inFlight = (projectId: string, step: KeptStep) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [open] = yield* sql`SELECT 1 FROM mutation_receipts WHERE project_id = ${projectId} AND operation = ${step.tool}
+      AND target = ${step.target} AND (state NOT IN ('confirmed', 'failed') OR (state = 'confirmed' AND said_at IS NULL)) LIMIT 1`
+    return open !== undefined
+  })
+
+/**
  * An errand's waiting steps read in order: those done already, by whoever, and where the first that isn't stands. `stop` ends
  * the walk at a step whose tool another watcher reads (an open errand's merge is the merge line's).
  */
@@ -319,11 +339,15 @@ export const walkSteps = (
     let at = 0
     let next: Now = NOT
     for (; at < steps.length; at++) {
-      if (stop(steps[at]!)) break
-      next = yield* stepNow(projectId, errandId, steps[at]!)
+      const step = steps[at]!
+      // Another watcher's, or its own call is under way or its answer lost: execute reads it back and finishes it, never this.
+      if (stop(step) || (yield* inFlight(projectId, step))) {
+        next = NOT
+        break
+      }
+      next = yield* stepNow(projectId, errandId, step)
       if (next.state !== 'done') break
-      done.push({ key: steps[at]!.stepKey, happened: next.happened })
+      done.push({ key: step.stepKey, happened: next.happened })
     }
-    if (at < steps.length && stop(steps[at]!)) next = NOT
     return { done, at, next }
   })

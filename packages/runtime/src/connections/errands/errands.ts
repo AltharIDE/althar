@@ -260,6 +260,11 @@ export class Errands extends Context.Service<
      */
     retell(errandId: string, note: StepNote): Effect.Effect<void>
     /**
+     * Says once what an open errand waits for that only the person can do (an approval their account gives on the host):
+     * in its thread and its tasks', as its one reminder, so nothing says it again while it stays open.
+     */
+    tell(errandId: string, note: StepNote): Effect.Effect<void, ToolRefused>
+    /**
      * Settles an open or held errand by what has become of its steps, read now (`errandOutcome.ts`), each with one line:
      * its `done` steps done already by someone else, and the errand done with them, or going on with its next step; or, with
      * the steps `left` from one that can't go on (`can`, what the person can do), closed; or, `left` without `can`, from the
@@ -837,6 +842,17 @@ export class Errands extends Context.Service<
               if (row !== undefined) yield* say(row, note, true, false)
             }),
           ).pipe(Effect.orDie),
+        tell: (errandId, note) =>
+          provide(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                const [row] = yield* sql<ErrandRow>`SELECT * FROM errands WHERE id = ${errandId}`
+                if (row?.state !== 'open') return
+                yield* say(row, note)
+                yield* change('errands', row.id, { remindedAt: yield* timestamp })
+              }),
+            ),
+          ),
         settle: (errandId, closing) =>
           provide(
             sql.withTransaction(
