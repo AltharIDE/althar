@@ -71,11 +71,9 @@ const startable = (route: Route) => route.refusedProvider === undefined
  * same model another way where one has it, and a plan's reviewer on one is kept only that way.
  */
 export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyArray<string> = []): PresetModels => {
-  /** The same model another way than the agent turned off: one that can start now first. */
-  const elsewhere = (model: string | null) => {
-    const found = model === null ? undefined : usable.find((one) => goesBy(one, model))
-    return found?.routes.find(startable) ?? found?.routes[0]
-  }
+  /** The same model another way than the agent turned off, only one that can start now: none where every other way is refused. */
+  const elsewhere = (model: string | null) =>
+    (model === null ? undefined : usable.find((one) => goesBy(one, model)))?.routes.find(startable)
   const named = (pick: ModelPick): ModelPick => {
     if (off.includes(pick.agentId)) {
       const route = elsewhere(pick.model)
@@ -99,7 +97,11 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
       // Why the plan's own doesn't stay, where it doesn't, for the card.
       let instead: string | undefined
       if (planned !== undefined) {
-        const plannedName = nameOf(planned) ?? planned.model?.split('/').at(-1) ?? `${planned.agentId}’s own model`
+        const plannedName =
+          nameOf(planned) ??
+          (planned.model === null ? undefined : usable.find((one) => goesBy(one, planned.model ?? ''))?.name) ??
+          planned.model?.split('/').at(-1) ??
+          `${planned.agentId}’s own model`
         if (off.includes(planned.agentId)) {
           // Its agent turned off: the same model another way, else another reviewer, said so.
           const route = elsewhere(planned.model)
@@ -109,7 +111,10 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
         } else if (isLead(planned)) {
           instead = `Instead of ${plannedName}, which leads it too`
         } else {
-          // Whoever named it, whatever its maker: it stays, as its agent lists it.
+          // Whoever named it, whatever its maker: it stays, as its agent lists it, even where it can't start now (its provider
+          // refused the sign-in, or it isn't listed): the person's or a lead's choice is theirs, and at its start, where it
+          // still can't, the run takes it elsewhere and says so (`Limits.standing`), as for any step planned.
+          // Its agent turned off is the one case it can't stay, being no way at all.
           const kept = modelOf(usable, planned)
           return kept === undefined ? planned : routeOf(kept, planned.agentId)
         }

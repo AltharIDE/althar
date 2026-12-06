@@ -204,6 +204,28 @@ describe('a reviewer Althar picks by itself', () => {
     assert.strictEqual(swapped?.instead, 'Instead of glm-5.3: its agent is off')
   })
 
+  it('takes no refused way to an off agent’s model, putting another reviewer on and saying why', () => {
+    const zen: UsableModel = {
+      ...SOL,
+      routes: [{ ...SOL.routes[0]!, agentId: 'opencode', model: 'opencode/gpt-6-1-sol', refusedProvider: 'OpenCode Zen' }],
+    }
+    const swapped = pick([OPUS, zen, TERRA], { agentId: 'codex', model: 'gpt-6-1-sol' }, ['codex'])
+    assert.deepStrictEqual(swapped, { agentId: 'codex', model: 'gpt-6-1-terra', instead: 'Instead of GPT-6.1 Sol: its agent is off' })
+    // Named by a preset, it stays as named where no way to it can start: the run moves it at its start, saying so.
+    assert.deepStrictEqual(presetModels([OPUS, zen], ['codex']).named({ agentId: 'codex', model: 'gpt-6-1-sol' }), {
+      agentId: 'codex',
+      model: 'gpt-6-1-sol',
+    })
+  })
+
+  it('keeps a reviewer the plan names though its way can’t start now, as named: its run moves it at its start', () => {
+    assert.deepStrictEqual(pick([OPUS, CARBON, SOL], { agentId: 'opencode', model: 'opencode/gemini-4-carbon' }), {
+      agentId: 'opencode',
+      model: 'opencode/gemini-4-carbon',
+    })
+    assert.deepStrictEqual(pick([OPUS, SOL], { agentId: 'opencode', model: 'unlisted' }), { agentId: 'opencode', model: 'unlisted' })
+  })
+
   it('puts another on where the plan had the lead’s own model review, and the plan says so for its card while it reviews', () => {
     const itself = { key: 'review' as const, agentId: 'claude-code', model: 'claude-opus-5', skipped: false }
     const plan = planFromPreset(proposed({ steps: [LEAD, itself] }), change, presetModels([OPUS, SOL]))
