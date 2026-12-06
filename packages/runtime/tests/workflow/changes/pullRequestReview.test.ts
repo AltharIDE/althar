@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -154,6 +154,28 @@ describe('the commit a pass read', () => {
     run('checkout', '-q', '--', 'a.txt')
     writeFileSync(join(cwd, 'a.txt'), 'other\n')
     run('commit', '-q', '-am', 'Other')
+    return Effect.map(reviewedCommit(cwd, copy, run('rev-parse', 'HEAD')), (read) => assert.isNull(read))
+  })
+
+  it.effect('is the head, where a copy made before Althar’s own folder was set aside held the lead’s screenshots there', () => {
+    // A snapshot as copies were made until althar-cloud#10: the lead's evidence, in a repository that doesn't ignore it, in its tree.
+    const { cwd, run, snapshot } = repo()
+    mkdirSync(join(cwd, '.althar', 'shots'), { recursive: true })
+    writeFileSync(join(cwd, '.althar', 'shots', 'welcome.png'), 'a picture\n')
+    const copy = snapshot()
+    run('reset', '-q')
+    const head = run('rev-parse', 'HEAD')
+    return Effect.map(reviewedCommit(cwd, copy, head), (read) => assert.strictEqual(read, head))
+  })
+
+  it.effect('is still none, where the work besides Althar’s own folder was never committed', () => {
+    const { cwd, run, snapshot } = repo()
+    mkdirSync(join(cwd, '.althar', 'shots'), { recursive: true })
+    writeFileSync(join(cwd, '.althar', 'shots', 'welcome.png'), 'a picture\n')
+    writeFileSync(join(cwd, 'a.txt'), 'two\n')
+    const copy = snapshot()
+    run('reset', '-q')
+    run('checkout', '-q', '--', 'a.txt')
     return Effect.map(reviewedCommit(cwd, copy, run('rev-parse', 'HEAD')), (read) => assert.isNull(read))
   })
 })

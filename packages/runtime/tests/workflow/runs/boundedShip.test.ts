@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -326,6 +326,33 @@ describe('a Ship publishes its accepted boundary', () => {
       yield* done(task.taskId)
       assert.strictEqual(git(bare, 'rev-parse', `${BRANCH}^{tree}`), reviewed)
       assert.isNotNull(yield* heldAt(task.taskId))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('publishes the committed work its review read, though the lead’s screenshots lie untracked in Althar’s own folder', () => {
+    // althar-cloud#10: a repository that doesn't ignore `.althar/`, the lead's evidence left there untracked. The review read the
+    // work as committed; Ship once found no commit holding the screenshots too, and refused.
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working, '[review:pass]', 'none')
+      yield* (yield* Runs).reshape({ taskId: task.taskId, end: 'draft', actorId: (yield* Instance).personId })
+      commitIn(task.path, 'accepted.txt', 'Work admitted to Ship')
+      mkdirSync(join(task.path, '.althar', 'shots'), { recursive: true })
+      writeFileSync(join(task.path, '.althar', 'shots', 'welcome.png'), 'a picture\n')
+      assert.include(git(task.path, 'status', '--porcelain'), '.althar/')
+      const work = git(task.path, 'rev-parse', 'HEAD^{tree}')
+      yield* ship(task.taskId)
+      yield* done(task.taskId)
+      assert.lengthOf(yield* sql`SELECT id FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck'`, 0)
+      assert.strictEqual(git(bare, 'rev-parse', `${BRANCH}^{tree}`), work)
+      // What the review read is that commit's work: nothing of Althar's folder in it.
+      const [read] = yield* sql<{ treeSha: string }>`
+        SELECT s.tree_sha FROM workspace_snapshots s JOIN node_attempts a ON a.id = s.node_attempt_id
+        JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id JOIN runs r ON r.id = e.run_id
+        WHERE r.task_id = ${task.taskId} AND n.node_key = 'review' ORDER BY s.taken_at DESC, s.rowid DESC LIMIT 1`
+      assert.strictEqual(read?.treeSha, work)
+      assert.lengthOf(github.changes, 1)
     }).pipe(Effect.provide(withHost(github)))
   })
 

@@ -20,7 +20,9 @@ import {
   indexStamp,
   isReadCopy,
   remoteOf,
+  sameWork,
   treeOf,
+  workTreeOf,
 } from '../../../src/kit/git/git'
 
 /*
@@ -239,6 +241,32 @@ describe('what a worktree holds', () => {
       assert.strictEqual(run(path, 'ls-tree', '--name-only', tree), 'new.txt')
       // The worktree's own staging is as it was: nothing.
       assert.strictEqual(run(path, 'ls-files'), '')
+    }),
+  )
+
+  effect.live('as its work, is its files with Althar’s own folder as its head has it, whether or not the repository ignores it', () =>
+    Effect.gen(function* () {
+      const { path } = repository()
+      // What the repository tracks there stays as its head has it; what the lead added or changed there doesn't count.
+      mkdirSync(join(path, '.althar', 'shots'), { recursive: true })
+      writeFileSync(join(path, '.althar', 'setup.md'), 'Kept\n')
+      run(path, 'add', '.althar/setup.md')
+      run(path, '-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'Keep setup')
+      const committed = run(path, 'rev-parse', 'HEAD^{tree}')
+      assert.strictEqual(yield* workTreeOf(path), committed)
+      writeFileSync(join(path, '.althar', 'shots', 'welcome.png'), 'a picture\n')
+      writeFileSync(join(path, '.althar', 'setup.md'), 'Changed\n')
+      run(path, 'add', '.althar/setup.md')
+      assert.strictEqual(yield* workTreeOf(path), committed)
+      assert.notStrictEqual(yield* treeOf(path), committed)
+      assert.isTrue(yield* sameWork(path, yield* treeOf(path), committed))
+      // The rest of the work counts as ever, staged or not.
+      writeFileSync(join(path, 'new.txt'), 'new\n')
+      const work = yield* workTreeOf(path)
+      assert.include(run(path, 'ls-tree', '--name-only', work), 'new.txt')
+      assert.isFalse(yield* sameWork(path, work, committed))
+      // The person's own staging is as it was.
+      assert.include(run(path, 'diff', '--cached', '--name-only'), '.althar/setup.md')
     }),
   )
 

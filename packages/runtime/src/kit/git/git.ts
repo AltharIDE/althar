@@ -469,6 +469,34 @@ export const treeOf = (cwd: string): Effect.Effect<string, GitFailed> =>
     (copy) => cleanUp(dirname(copy), "where a worktree's tree was read"),
   )
 
+/**
+ * Althar's own folder in a worktree, `.althar/`: its scratch, canvases, evidence and saved CI logs, whether or not the
+ * repository ignores it. Never the work itself.
+ */
+export const ALTHAR_FOLDER = '.althar'
+
+/**
+ * What a worktree holds as its work, as a tree id: as `treeOf`, but Althar's own folder as its head commit has it, so
+ * what a lead keeps there, a screenshot it hands as evidence, say, never counts, in a repository that doesn't ignore it.
+ */
+export const workTreeOf = (cwd: string): Effect.Effect<string, GitFailed> =>
+  Effect.acquireUseRelease(
+    indexCopy(cwd, ['add', '-A']),
+    (copy) =>
+      Effect.andThen(
+        Effect.andThen(
+          run(60_000, cwd, ['add', '-A'], { GIT_INDEX_FILE: copy }),
+          run(60_000, cwd, ['reset', '-q', 'HEAD', '--', ALTHAR_FOLDER], { GIT_INDEX_FILE: copy }),
+        ),
+        run(60_000, cwd, ['write-tree'], { GIT_INDEX_FILE: copy }),
+      ),
+    (copy) => cleanUp(dirname(copy), "where a worktree's tree was read"),
+  )
+
+/** Whether two trees, or commits, hold the same work: the same files, Althar's own folder aside (`workTreeOf`). False where git can't tell. */
+export const sameWork = (cwd: string, one: string, other: string): Effect.Effect<boolean> =>
+  Effect.map(gitOutcome(cwd, 'diff', '--quiet', one, other, '--', '.', `:(exclude)${ALTHAR_FOLDER}`), (answer) => answer.code === 0)
+
 /** Who Althar commits as: its snapshots, and a new repository's first commit where git doesn't know who the person is. */
 const ALTHAR_IDENTITY = {
   GIT_AUTHOR_NAME: 'Althar',
