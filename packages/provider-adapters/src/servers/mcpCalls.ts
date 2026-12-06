@@ -53,6 +53,9 @@ export const mcpCallInInput = (input: unknown): McpCall | undefined => {
   return NAME.test(server) && TOOL.test(tool) ? { server, tool } : undefined
 }
 
+/** What an MCP call is called with: its input, or, where the input is the call itself, as Codex's bridge gives it, its `arguments`. */
+export const mcpArgumentsOf = (input: unknown): unknown => (mcpCallInInput(input) === undefined ? input : record(input)?.['arguments'])
+
 /**
  * The tool of Althar's own server a tool call is, by its name there
  * (draft_task, propose_plan), from its input, its title and what its `_meta`
