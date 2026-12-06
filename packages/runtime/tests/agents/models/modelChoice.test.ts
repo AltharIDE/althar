@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { agents as registry } from '@althar/provider-adapters'
+import { script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -451,6 +452,11 @@ const cardsOf = (projectId: string) =>
 const cardOf = (projectId: string, slug: string) => Effect.map(cardsOf(projectId), (cards) => cards.findLast((card) => card.slug === slug))
 
 describe('every tool that names an agent or a model', () => {
+  /*
+   * The tasks it starts are only there to be named. Their leads stop at their first turn, so none goes on in the background
+   * as the calls are made: one that ended without its report would be reminded and handed to another agent (#1407).
+   */
+  const leadsStop = () => script({ lead: Array.from({ length: 8 }, () => [{ end: 'cancelled' as const }]) })
   const unknown = /^Fake codex doesn't offer GPT-9\. It offers: Small \(small\), Large \(large\)\./
 
   it.live('refuses an unverified model while the catalog is empty, rather than keeping a coordinator-invented id', () =>
@@ -535,7 +541,7 @@ describe('every tool that names an agent or a model', () => {
         }),
         unknown,
       )
-    }).pipe(Effect.provide(runtime(':memory:', {}, { perUse: ['codex'] }))),
+    }).pipe(Effect.provide(runtime(':memory:', { script: leadsStop() }, { perUse: ['codex'] }))),
   )
 })
 
