@@ -214,7 +214,7 @@ describe('reaching This Mac from anywhere', () => {
     Effect.gen(function* () {
       const removed = fakeHost()
       const cloud = fakeCloud()
-      cloud.passes.push({ ok: false, reason: 'not_found' })
+      cloud.passes.push({ ok: false, reason: 'home_removed' })
       yield* relayIn(profileHere(), removed.host, cloud.cloud, TLS, 'Althar test')
       yield* until(() => removed.last()?.state === 'signed_out')
       assert.deepStrictEqual(removed.last(), { on: true, state: 'signed_out', why: 'removed' })
@@ -229,6 +229,31 @@ describe('reaching This Mac from anywhere', () => {
           assert.lengthOf(lost.served, 1)
         }),
       )
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('linked to another person’s account, it says so: no one else can take over that link', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      cloud.registrations.push({ ok: false, reason: 'not_found' })
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.last()?.state === 'stopped')
+      assert.match(fake.last()?.problem ?? '', /belongs to another Althar account/)
+      assert.lengthOf(fake.served, 0)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('a key the cloud says is another computer’s is made afresh and registered once', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      cloud.registrations.push({ ok: false, reason: 'key_used' })
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.served.length === 1)
+      assert.lengthOf(cloud.keys, 2)
+      assert.notStrictEqual(cloud.keys[1], cloud.keys[0])
+      assert.strictEqual(fake.served[0]?.relayKey.publicKey, cloud.keys[1])
     }).pipe(Effect.scoped),
   )
 

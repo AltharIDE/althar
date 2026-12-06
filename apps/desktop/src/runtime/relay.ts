@@ -52,6 +52,7 @@ const RETRY_MOST = Duration.minutes(5)
 const CLOUD_UNREACHED = 'Althar couldn’t reach Althar Cloud for this computer’s pass. It keeps trying.'
 const RELAY_UNREACHED = 'Althar’s relay can’t be reached from this network. It keeps trying.'
 const REFUSED = 'Althar Cloud refused this computer’s pass. Turn it off and on again, or sign in again.'
+const ANOTHER_ACCOUNT = 'This computer’s relay belongs to another Althar account. Sign in with that account to use it here.'
 
 /** What is kept of the relay: whether the person wants it (unsaid: on, as signing in turns it on), and whether it ever linked. */
 interface Kept {
@@ -119,16 +120,24 @@ export const relayKeyFor = (profile: string, fresh = false) =>
     return key
   })
 
-/** What a refusal from the cloud means for the relay. */
-const refusedAs = (reason: string | null): Standing | 'retry' | 'register' => {
+/**
+ * What a refusal from the cloud means for the relay (althar-cloud's `/api/me/computers/{home}/…`): never linked, or the
+ * account lost its key (register it); the key is another computer's (a fresh one); signed out (401); this computer
+ * removed from the account (`home_removed`); linked to another person's account (`not_found`, which no one else can
+ * take over); or refused for another reason.
+ */
+type Meant = Standing | 'retry' | 'register' | 'fresh'
+const refusedAs = (reason: string | null): Meant => {
   if (reason === null) return 'retry'
   if (reason === 'no_relay_key') return 'register'
+  if (reason === 'key_used') return 'fresh'
   if (reason === 'unauthenticated' || reason === 'signed_out' || reason === 'status_401')
     return { on: true, state: 'signed_out', why: 'lapsed' }
-  // Said by the cloud: a bare 404 is a cloud with no such route, not a computer removed.
-  if (reason === 'not_found' || reason === 'removed') return { on: true, state: 'signed_out', why: 'removed' }
+  if (reason === 'home_removed') return { on: true, state: 'signed_out', why: 'removed' }
+  if (reason === 'not_found') return { on: true, state: 'stopped', problem: ANOTHER_ACCOUNT }
   return { on: true, state: 'stopped', problem: REFUSED }
 }
+const STOPPED: Standing = { on: true, state: 'stopped', problem: REFUSED }
 
 /** How a link's event leaves the relay standing, where it changes it. */
 export const standingOn = (event: RelayLinkEvent): Standing | 'copied' | null => {
@@ -189,42 +198,59 @@ export const relayIn = (
       )
     })
 
-    /** The pass, from the cloud: the key registered first where the account doesn't have it yet. */
-    const passFor = (key: RelayKey): Effect.Effect<{ readonly pass: unknown } | Standing | 'retry'> =>
+    /**
+     * The pass, from the cloud, and the key it is for: registered first where the account doesn't have it yet, again
+     * where the account lost it, and a fresh one where the cloud says this one is another computer's. Each once.
+     */
+    const passFor = (given: RelayKey): Effect.Effect<{ readonly pass: unknown; readonly key: RelayKey } | Standing | 'retry', ApiError> =>
       Effect.gen(function* () {
-        if (kept.registered !== key.publicKey) {
-          const registered = yield* cloud.registerKey(host.homeId, key.publicKey)
-          if (!registered.ok) {
-            const meant = refusedAs(registered.reason)
-            return meant === 'register' ? 'retry' : meant
+        let key = given
+        const register = Effect.gen(function* () {
+          for (let tries = 0; tries < 2; tries += 1) {
+            const answer = yield* cloud.registerKey(host.homeId, key.publicKey)
+            if (answer.ok) {
+              yield* remember({ ...kept, registered: key.publicKey })
+              return true as const
+            }
+            const meant = refusedAs(answer.reason)
+            if (meant === 'fresh' && tries === 0) {
+              key = yield* relayKeyFor(profile, true)
+              continue
+            }
+            return meant === 'register' || meant === 'fresh' ? STOPPED : meant
           }
-          yield* remember({ ...kept, registered: key.publicKey })
+          return STOPPED
+        })
+        if (kept.registered !== key.publicKey) {
+          const registered = yield* register
+          if (registered !== true) return registered
         }
-        const answer = yield* cloud.pass(host.homeId)
-        if (answer.ok) return { pass: answer.body }
-        const meant = refusedAs(answer.reason)
-        if (meant !== 'register') return meant
-        // The account lost its key: register it again, once.
-        yield* remember({ ...kept, registered: undefined })
-        const again = yield* cloud.registerKey(host.homeId, key.publicKey)
-        if (!again.ok) return refusedAs(again.reason) === 'retry' ? 'retry' : { on: true, state: 'stopped', problem: REFUSED }
-        yield* remember({ ...kept, registered: key.publicKey })
-        const renewed = yield* cloud.pass(host.homeId)
-        if (renewed.ok) return { pass: renewed.body }
-        const last = refusedAs(renewed.reason)
-        return last === 'register' ? { on: true, state: 'stopped', problem: REFUSED } : last
+        for (let tries = 0; tries < 2; tries += 1) {
+          const answer = yield* cloud.pass(host.homeId)
+          if (answer.ok) return { pass: answer.body, key }
+          const meant = refusedAs(answer.reason)
+          if ((meant === 'register' || meant === 'fresh') && tries === 0) {
+            if (meant === 'fresh') key = yield* relayKeyFor(profile, true)
+            yield* remember({ ...kept, registered: undefined })
+            const registered = yield* register
+            if (registered !== true) return registered
+            continue
+          }
+          return meant === 'register' || meant === 'fresh' ? STOPPED : meant
+        }
+        return STOPPED
       })
 
     /** Gets a pass and links, trying again while the cloud can't be reached; stands as it goes. */
     const link = (fresh: boolean) =>
       Effect.gen(function* () {
         yield* stand({ on: true, state: 'connecting' })
-        const key = yield* relayKeyFor(profile, fresh)
+        const made = yield* relayKeyFor(profile, fresh)
         if (fresh) yield* remember({ ...kept, registered: undefined })
         let wait = RETRY_FIRST
-        let got: { readonly pass: unknown } | undefined
+        let got: { readonly pass: unknown; readonly key: RelayKey } | undefined
         while (got === undefined) {
-          const answer = yield* passFor(key)
+          const answer = yield* passFor(made)
           if (answer === 'retry') {
             yield* stand({ on: true, state: 'connecting', problem: CLOUD_UNREACHED })
             yield* Effect.sleep(wait)
@@ -242,7 +268,7 @@ export const relayIn = (
             certificate: Buffer.from(certificate.certificate),
             key: Buffer.from(certificate.key),
             domain: RELAY_DOMAIN,
-            relayKey: key,
+            relayKey: got.key,
             pass: got.pass,
             software,
             // Each renewal the link asks for, from the cloud; where it's refused, the relay stands as that says.
