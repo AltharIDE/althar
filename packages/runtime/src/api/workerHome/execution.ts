@@ -38,7 +38,7 @@ import {
   type WorkerSkillFile,
   WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
-import { CANVASES_FOLDER } from '@althar/contracts'
+import { CANVASES_FOLDER, relayWorkerNamesOf } from '@althar/contracts'
 import { Cause, Duration, Effect, Exit, Option, Schedule, Scope, Semaphore } from 'effect'
 
 import type { GitFailed } from '../../kit/errors/errors'
@@ -1215,9 +1215,15 @@ export const workerExecution = (
     live.has(workerId) ||
     (active()?.connected() ?? []).some((one) => one.workerId === workerId && (one.busy || (one.running ?? 0) > 0))
   const named = () => new Map((ledger?.()?.workers() ?? []).flatMap(({ workerId, name }) => (name === undefined ? [] : [[workerId, name]])))
+  /** The home's names for its workers at Althar's relay, as the runtime gave them last: its worker pool's, as it opens. */
+  let atRelay: ReadonlyArray<string> = []
   /** The home's managed enrollment, its worker port opened first where it isn't yet. */
   const managed = Effect.gen(function* () {
-    const listening = ledger?.() ?? (open === undefined ? undefined : yield* open())
+    let listening = ledger?.()
+    if (listening === undefined && open !== undefined) {
+      listening = yield* open()
+      active()?.relayNames(atRelay)
+    }
     if (listening?.managed === undefined) return yield* Effect.fail('This home takes workers by its operator’s certificates.')
     return listening.managed
   })
@@ -1279,6 +1285,11 @@ export const workerExecution = (
       })
     },
     wantAgents: (ids) => active()?.wantAgents(ids),
+    // Its workers' door is its `w-` name in each region, where its API's is its `h-` name (apps/relay/PROTOCOL.md, section 1).
+    relayNames: (names) => {
+      atRelay = relayWorkerNamesOf(names)
+      active()?.relayNames(atRelay)
+    },
     enrolled: () => {
       const listing = ledger?.()
       if (listing === undefined) return null

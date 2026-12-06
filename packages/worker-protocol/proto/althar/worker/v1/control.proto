@@ -492,6 +492,10 @@ message AgentWorkerHeartbeat {
   AgentWorkerReadiness readiness = 5;
   // In the home’s reply, the agent programs to have ready on its worker.
   repeated string wanted_agents = 6;
+  // In the home’s reply, its names for its workers at Althar’s relay (`w-<home>.<region>.<domain>`), in the order to try
+  // them once none of its own addresses answers (apps/relay/PROTOCOL.md, section 9). None from an older home, or one with
+  // no relay: a worker keeps the names it heard last.
+  repeated string relay_names = 7;
 }
 
 message AgentFileRef {
