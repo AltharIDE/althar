@@ -1,4 +1,5 @@
 import { DevicePairings } from './api/clients/devicePairings'
+import { RelayReaches } from './api/clients/relayReach'
 import { Commands, Database, Ledger, type Migration, migrations } from '@althar/persistence-sqlite'
 import { usingLocated } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
@@ -163,7 +164,7 @@ export const layer = (options: RuntimeLayerOptions) => {
       Layer.provideMerge(
         Errands.layer.pipe(
           Layer.provideMerge(
-            DevicePairings.layer.pipe(
+            Layer.mergeAll(DevicePairings.layer, RelayReaches.layer).pipe(
               Layer.provideMerge(Layer.mergeAll(ApiCommands.layer, ClientIdentities.layer)),
               Layer.provideMerge(startupLayer('instance', Instance.layer)),
             ),

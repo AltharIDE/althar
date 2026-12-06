@@ -6,7 +6,7 @@
 
 | Module | What it does |
 | --- | --- |
-| `names` | Server names: `link.<region>.<domain>` and `h-<home>.<region>.<domain>`, any case, trailing dot or not. |
+| `names` | Server names: `link.<region>.<domain>`, and `h-<home>.<region>.<domain>` and `w-<home>.<region>.<domain>`, a home's two doors (its API, its workers), any case, trailing dot or not. |
 | `client_hello` | The ClientHello, reassembled from at most 64 records into at most 16 KiB and parsed by RFC 8446 §4.1.2: exactly one `host_name`, the ALPN list. Sans-IO, so every input can be tried without a socket. |
 | `proxy` | PROXY protocol v2: TCP over IPv4 or IPv6, or `LOCAL`; TLVs checked for shape and skipped. Address ranges for `proxy_protocol_from`. |
 | `canonical` | Canonical JSON exactly as JavaScript writes it: keys by UTF-16 code unit, `JSON.stringify`'s strings and numbers. |
@@ -36,16 +36,16 @@ flowchart LR
   Client -->|PROXY v2, ClientHello| Listener
   Home -->|TLS 1.3, althar-link/1| Listener
   Listener -->|link.region| Link[link: hello, welcome, HTTP/2 as client]
-  Listener -->|h-home.region| Route{router}
+  Listener -->|h-home.region, w-home.region| Route{router}
   Route -->|here| Stream[CONNECT on the home's link]
   Route -->|on a peer| Mesh[CONNECT over the mesh] --> PeerNode[peer node] --> Stream2[CONNECT on its link]
   Route -->|nowhere| Alert[unrecognized_name]
 ```
 
 1. **Accept.** The public listener takes the connection if fewer than `max_connections` are open. With `proxy_protocol = "required"` it reads the PROXY header, then the ClientHello, both within `client_hello_seconds` together, reading no byte past the records that carry the ClientHello. Until the ClientHello is read, and for a link until its hello is decided, the connection counts against its client's address, which may have `handshakes_per_address` at once.
-2. **Route by name.** A name not in this node's region, or not of either form, is answered `unrecognized_name` while the client's `unrecognized` limit allows, then closed in silence. The link's name goes to `link`; a home's name to passthrough.
+2. **Route by name.** A name not in this node's region, or not of either form, is answered `unrecognized_name` while the client's `unrecognized` limit allows, then closed in silence. The link's name goes to `link`; a home's name, for either door, to passthrough.
 3. **Link.** The link's ALPN is checked from the ClientHello already read, before any handshake. rustls then terminates TLS 1.3, fed the ClientHello again through `tls::Prefixed`. The hello is checked and the link takes its place under `max_links`; the home gets `welcome` or `refused`. HTTP/2 starts with the relay as the client, the control stream opens, and only then is the link registered with the router and announced to peers, unless a newer link for the home, here or on a peer, holds it by then: the link is then told `displaced` and closed, never routed to.
-4. **Passthrough.** ALPN must be absent or only `h2` and `http/1.1`. The client's limit across homes is taken, the router says where the home is (asking peers if it doesn't know), the client's limit for that home is taken, and a stream opens: `CONNECT` on the home's link with `althar-client` and `althar-relay-node`, or over the mesh to the node that holds it. On `200` the ClientHello is sent first and the two are spliced; on anything else the client's connection is closed.
+4. **Passthrough.** ALPN must be absent or only `h2` and `http/1.1`. The client's limit across homes is taken, the router says where the home is (asking peers if it doesn't know), the client's limit for that home is taken, and a stream opens: `CONNECT` on the home's link with `althar-client` and `althar-relay-node`, or over the mesh to the node that holds it, to the name of the door the client asked for (`h-` or `w-`); limits and routing go by the home alone. On `200` the ClientHello is sent first and the two are spliced; on anything else the client's connection is closed.
 5. **Splice.** Bytes are copied both ways in 16 KiB pieces, each direction within its throughput limit. A side's end half-closes the other; a failure, an idle stream or the link closing aborts both, with TCP `RST` and HTTP/2 `RST_STREAM CANCEL`, so a cut connection never reads as a finished one.
 
 ## State
@@ -154,4 +154,4 @@ A node does almost no work per byte: 16 KiB reads and writes, a token bucket, an
 
 ## Beside the worker relay
 
-`packages/worker-protocol` has its own relay: a TypeScript WebSocket gateway that pairs a home's and a worker's connections by route id, for workers that can't reach their home directly. It is a different trust model (tokens per route, both ends dialling out) and a different transport. This relay could carry that traffic later: a worker would reach its home as a client does, with the home's name in TLS's server name. Until then they are separate, and nothing here depends on that package.
+`packages/worker-protocol` has its own relay: a TypeScript WebSocket gateway that pairs a home's and a worker's connections by route id, for workers that can't reach their home directly. It is a different trust model (tokens per route, both ends dialling out) and a different transport. This relay carries a home's workers too, by the home's `w-` name (PROTOCOL.md §1 and §9): a worker reaches its home as a client does, with its mutual TLS running end to end to the home. Nothing here depends on that package.

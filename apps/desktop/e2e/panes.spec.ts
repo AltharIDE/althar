@@ -81,7 +81,9 @@ for (const appearance of ['light', 'dark'] as const) {
       await shoot('3-board')
       await say(page, 'What is up next?')
       await expectPanes(page, { conversation: true, board: true })
-      await expect(conversation.getByText('What is up next?', { exact: true })).toBeVisible()
+      // The message itself, in its bubble: the coordinator's answer can say its words again, as the fake one's echo does
+      // once the plan's countdown has started the task and that news comes before them.
+      await expect(conversation.getByRole('article', { name: 'You' }).getByText('What is up next?', { exact: true })).toBeVisible()
 
       // Swapped: the conversation on the right.
       await pickLayout(page, 'Conversation on the right')

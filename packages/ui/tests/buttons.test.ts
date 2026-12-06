@@ -15,6 +15,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'dock/ListPeek/ListPeek.tsx': 'an entry of the list',
   'screens/HomeWelcome/HomeWelcome.tsx': 'a way in, a card with its picture, the whole of which starts it',
   'screens/AccountDoor/AccountDoor.tsx': 'a way in at the door, a tile with its mark and words, the whole of which takes it',
+  'screens/YourAccount/AccountCard.tsx': 'who the person is, a card with their picture and words, the whole of which opens their account',
+  'screens/YourAccount/PictureEdit.tsx': 'the person’s picture itself, round, which a file is chosen by or dropped on',
   'outputs/ChangeSet/ChangeSet.tsx': 'the line of its checks, which folds their list; a folder’s row, which folds its files',
   'outputs/ChangeSet/MergeNeeds.tsx':
     'the line of its checks among its needs, which folds their list; its met needs’ line, which folds them',

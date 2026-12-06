@@ -15,7 +15,7 @@ import {
   type Streamed,
 } from './thread'
 import { text as threadText } from './ThreadBlocks'
-import { took } from '../words/time'
+import { tookBetween } from '../words/time'
 import { duration, type Spent, spentOf, turnOfItems } from './turnTime'
 
 /*
@@ -550,7 +550,6 @@ const roundOf = (
   })
   const lastStep = work.at(-1)
   const until = result === undefined ? (reported ?? (lastStep === undefined ? start : time(lastStep.id))) : time(result.id)
-  const iso = (ms: number) => new Date(ms).toISOString()
   const spent = live ? null : spending(open.steps.map((step) => step.id))
   return {
     kind: 'round',
@@ -568,7 +567,7 @@ const roundOf = (
             steps: work,
             took:
               spent === null
-                ? took(iso(work[0] === undefined ? start : time(work[0].id)), live && !answered ? now : iso(until))
+                ? tookBetween(work[0] === undefined ? start : time(work[0].id), live && !answered ? Date.parse(now) : until)
                 : duration(spent.work),
             live,
             counts: countsOf(work),

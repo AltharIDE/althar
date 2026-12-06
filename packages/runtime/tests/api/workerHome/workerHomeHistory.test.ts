@@ -171,6 +171,7 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   connect: () => assert.fail('No transport fixture needed'),
   connectPreview: () => assert.fail('No transport fixture needed'),
   wantAgents: () => {},
+  relayNames: () => {},
   connected: () => [],
   openTools: () => undefined,
   history: () => history,

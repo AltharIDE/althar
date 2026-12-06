@@ -402,6 +402,30 @@ describe('GitHub as a code host', () => {
     }),
   )
 
+  it.effect('reads a queue’s refusal as GitHub sends it, its field null beside its errors, as refused in GitHub’s words', () =>
+    Effect.gen(function* () {
+      const { host } = github([
+        ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+        [
+          'POST',
+          `${API}/graphql`,
+          (request) =>
+            JSON.stringify(request.body).includes('enqueuePullRequest')
+              ? {
+                  json: {
+                    data: { enqueuePullRequest: null },
+                    errors: [{ type: 'UNPROCESSABLE', message: 'Pull request Required status check "test" is expected.' }],
+                  },
+                }
+              : queueAnswer({ isMergeQueueEnabled: true }),
+        ],
+      ])
+      const refused = yield* Effect.flip(host.merge(repository, yield* host.change(repository, 12)))
+      assert.strictEqual(refused.reason, 'rejected')
+      assert.strictEqual(refused.message, 'Pull request Required status check "test" is expected.')
+    }),
+  )
+
   it.effect('still merges on an older Enterprise Server without merge-queue fields', () =>
     Effect.gen(function* () {
       const api = 'https://git.meridian.test/api/v3'

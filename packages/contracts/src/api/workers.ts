@@ -16,6 +16,7 @@ import {
   WorkerSnapshotId,
   WorkerSnapshotRequest,
 } from '../workers/workerSnapshot'
+import { RelayWorkerName } from '../homes/relayNames'
 import { call, ClientAuthority, command, stream } from './rpc'
 import { AgentsAtOnce, AtOnceCount } from './settings'
 
@@ -212,6 +213,11 @@ export const WorkerGrant = Schema.Struct({
   port: Schema.Int,
   /** Where the worker may reach the home, `host:port`, best first. */
   addresses: Schema.Array(Schema.String),
+  /**
+   * Where it reaches the home where none of those answers: the home's names for its workers at Althar's relay, in order,
+   * where its relay is on as it signs the worker. A home without one, or an older home, gives none.
+   */
+  relays: Schema.optional(Schema.Array(RelayWorkerName).check(Schema.isMaxLength(8))),
 })
 export type WorkerGrant = typeof WorkerGrant.Type
 const WorkerId = Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/u))

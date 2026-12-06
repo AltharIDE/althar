@@ -39,6 +39,9 @@ export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeSt
   }
   const answerPermission = home?.current.kind === 'https' ? host.homes?.answerPermission : undefined
   const client = await timed('client-created', () => connect(port, home?.identity, answerPermission))
+  // A home's relay names, as it says them now, kept with it: one paired before its relay was on is reached from anywhere next time.
+  const relays = client.connection?.relays
+  if (home?.current.kind === 'https' && relays !== undefined) void host.homes?.relays?.(relays).catch(() => undefined)
   const cache = makeQueryClient()
   const read = reads(client)
   // Watched from where the projects were read: nothing after is missed. Unread, from now.

@@ -6,12 +6,14 @@ import { fiveOf } from './sentence'
 import {
   agentConnectionRefused,
   approvalRefused,
+  cloudRefused,
   commandRefused,
   connectionRefused,
   deviceRefused,
   goalRefused,
   pairingRefused,
   phonesRefused,
+  relayRefused,
   snapshotRequired,
   workersOff,
   workspaceSnapshotRefused,
@@ -377,6 +379,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
         : `${elsewhere[code.agent]} still has this conversation open in another window. Close it there and send again.`
     case 'PhonesRefused':
       return phonesRefused[code.why]
+    case 'RelayRefused':
+      return relayRefused[code.why]
     case 'WorkersOff':
       return workersOff[code.why]
     // In the words of what manages the home's workers, which the home says.
@@ -390,6 +394,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return goalRefused[code.why]
     case 'PresetRefused':
       return presetRefused(code)
+    case 'CloudRefused':
+      return cloudRefused(code)
     case 'ChangeRefused':
       return changeRefused(code)
     case 'MergeReviewRefused':

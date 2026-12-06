@@ -137,6 +137,10 @@ const MAX_SETUP_BYTES = 128 * 1024
 const SETUP_TIMEOUT_MS = 10 * 60_000 + START_TIMEOUT_MS
 export { MAX_WORKER_BUNDLE_BYTES, MAX_WORKER_HISTORY_BYTES, sendLimitOf, sendSizeWords, type WorkerCheckout } from './agentCheckout.ts'
 const PROVIDER_ID = /^[a-z][a-z0-9-]{0,47}$/
+/** A home's name for its workers at Althar's relay (apps/relay/PROTOCOL.md, section 1): `w-<home>.<region>.<domain>`. */
+const RELAY_WORKER_NAME = /^w-[0-9a-f]{32}\.[a-z]{2,8}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+/** One for each region a home's pass names, at most. */
+const MAX_RELAY_NAMES = 8
 // eslint-disable-next-line no-control-regex -- Why a worker couldn't send its changes is shown, on one line.
 const SHOWN_PROBLEM = /^[^\x00-\x1f\x7f]{1,600}$/u
 const MCP_COMMAND_NAME = /^[a-zA-Z0-9_.-]{1,64}$/
@@ -611,6 +615,8 @@ export const makeAgentWorkerPool = (
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
   let wantedAgents: ReadonlyArray<string> = []
+  /** The home's names for its workers at Althar's relay, in order, which each heartbeat's reply tells them. */
+  let namesAtRelay: ReadonlyArray<string> = []
   const streamsOf = (workerId: string): ReadonlyArray<Slot> => [...(slots.get(workerId) ?? [])]
   /** The stream that said last what its worker is: each says the same, the latest most recently. */
   const latest = (workerId: string): Slot | undefined => streamsOf(workerId).at(-1)
@@ -1557,6 +1563,8 @@ export const makeAgentWorkerPool = (
             value: create(AgentWorkerHeartbeatSchema, {
               sequence,
               wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
+              // On every stream, at work or not: one that loses the home's own addresses tries these next.
+              relayNames: [...namesAtRelay],
             }),
           })
           return
@@ -1877,6 +1885,14 @@ export const makeAgentWorkerPool = (
     connectPreview: previews.connect,
     wantAgents: (ids: ReadonlyArray<string>): void => {
       wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
+    },
+    /**
+     * The home's names for its workers at Althar's relay (`w-…`), in the order to try them: each heartbeat's reply carries
+     * them, so a worker away from the home's network reaches it through the relay once its own addresses don't answer.
+     * None where the home has no relay.
+     */
+    relayNames: (names: ReadonlyArray<string>): void => {
+      namesAtRelay = [...new Set(names.filter((name) => name.length <= 253 && RELAY_WORKER_NAME.test(name)))].slice(0, MAX_RELAY_NAMES)
     },
     /** What takes up the runs workers kept going after their streams ended (`AgentKeptRuns`). */
     keepRuns: (handlers: AgentKeptRuns): void => {

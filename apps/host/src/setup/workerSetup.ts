@@ -11,7 +11,8 @@ import { promisify } from 'node:util'
 import { signInCheck, startSignInFlow, type AgentDefinition, type AgentId, type SignInWay } from '@althar/provider-adapters'
 import { workerCodeOf } from '@althar/runtime/workerHome'
 import { newKey } from '@althar/transport-node'
-import { Effect } from 'effect'
+import { RelayWorkerName } from '@althar/contracts'
+import { Effect, Schema } from 'effect'
 
 import { HOST_VERSION } from '../config/version'
 import { privateDirectory, readPrivate, writePrivate } from '../config/privateFiles'
@@ -379,7 +380,10 @@ interface Grant {
   readonly certificate: string
   readonly serverName: string
   readonly addresses: ReadonlyArray<string>
+  /** The home's names for its workers at Althar's relay, where its relay was on as it signed this worker. */
+  readonly relays?: ReadonlyArray<string>
 }
+const isRelayName = Schema.is(RelayWorkerName)
 
 const grantOf = (value: unknown): Grant => {
   const grant = value as Partial<Grant>
@@ -394,7 +398,8 @@ const grantOf = (value: unknown): Grant => {
     !/^[a-z0-9.-]{1,253}$/u.test(grant.serverName) ||
     !Array.isArray(grant.addresses) ||
     grant.addresses.length === 0 ||
-    !grant.addresses.every((one) => typeof one === 'string' && /^[A-Za-z0-9.:[\]_-]{1,270}$/u.test(one))
+    !grant.addresses.every((one) => typeof one === 'string' && /^[A-Za-z0-9.:[\]_-]{1,270}$/u.test(one)) ||
+    (grant.relays !== undefined && (!Array.isArray(grant.relays) || grant.relays.length > 8 || !grant.relays.every(isRelayName)))
   )
     throw failed('InvalidRequest', 'That isn’t what a home gives a worker.')
   return grant as Grant
@@ -419,6 +424,10 @@ export const enroll = async (raw: unknown, out: (text: string) => void, first: R
   await writePrivate(join(folder, 'worker.pem'), grant.certificate, true)
   const addresses = [...new Set([...first, ...grant.addresses])]
   await writePrivate(join(folder, 'enrollment'), [grant.homeId, grant.workerId, grant.serverName, ...addresses].join('\n') + '\n', true)
+  // Its home's names at the relay, as its heartbeats would say them: where none of its addresses answers (a worker away
+  // from the home's network), its first connection goes there.
+  if (grant.relays !== undefined && grant.relays.length > 0)
+    await writePrivate(join(folder, 'relays'), grant.relays.join('\n') + '\n', true)
   await privateDirectory(join(folder, 'journal'), true)
   await privateDirectory(join(folder, 'workspaces'), true)
   const current = join(program, 'current')

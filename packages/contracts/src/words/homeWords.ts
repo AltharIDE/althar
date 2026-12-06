@@ -64,6 +64,13 @@ export const phonesRefused = {
   unknown: undefined,
 } as const satisfies Record<CodeOf<'PhonesRefused'>['why'], string | undefined>
 
+/** Reach this computer from anywhere not changed as asked, by why. */
+export const relayRefused = {
+  unsaved: 'Althar couldn’t save whether this computer is reached from anywhere. Check the profile’s folder and try again.',
+  key: 'Althar couldn’t keep this computer’s relay key. Check the profile’s folder and try again.',
+  unknown: undefined,
+} as const satisfies Record<CodeOf<'RelayRefused'>['why'], string | undefined>
+
 export const approvalRefused = {
   unverified: 'This approval could not be verified. Open it again from Althar.',
   unavailable: 'This approval is unavailable. Open the request in Althar again.',
@@ -111,3 +118,37 @@ export const goalRefused = {
   attachments: 'Send attachments in a message alongside the goal.',
   unknown: undefined,
 } as const satisfies Record<CodeOf<'GoalRefused'>['why'], string | undefined>
+
+/** What Althar Cloud refused of the person's account, or couldn't be asked, by why. */
+export const cloudRefused = ({ why, handle }: CodeOf<'CloudRefused'>): string | undefined => {
+  switch (why) {
+    case 'unreachable':
+      return 'Althar couldn’t reach Althar Cloud. Check your connection, and try again.'
+    case 'signed_out':
+      return 'This computer isn’t signed in to Althar any more. Sign in again, and try again.'
+    case 'name_malformed':
+      return 'A name is 1 to 200 characters, on one line.'
+    case 'handle_malformed':
+      return 'A handle is lowercase letters, numbers and single hyphens between them, up to 39 characters.'
+    case 'handle_taken':
+      return handle === undefined ? 'That handle is taken.' : `@${handle} is taken.`
+    case 'picture_unreadable':
+      return 'That isn’t a picture Althar can use. Choose a PNG, JPEG or WebP.'
+    case 'picture_too_large':
+      return 'That picture is too large. Choose one under 5 MB, at most 8192 pixels on a side.'
+    case 'confirm':
+      return 'Confirm it’s you with your passkey first.'
+    case 'sign_in_again':
+      return 'Sign in again first: this needs a sign-in from the last 10 minutes.'
+    case 'sole_owner':
+      return 'You’re the only owner of an organization. Hand it on, or delete it, first.'
+    case 'gone':
+      return 'That isn’t on your account any more.'
+    case 'another_account':
+      return 'This computer is signed in to another Althar account now, so nothing was changed.'
+    case 'refused':
+      return 'Althar Cloud didn’t take that. Try again.'
+    default:
+      return undefined
+  }
+}
