@@ -2,7 +2,7 @@ import { createPublicKey, verify } from 'node:crypto'
 import { tmpdir } from 'node:os'
 
 import { describe, expect, it } from '@effect/vitest'
-import { Duration, Effect, Fiber, Layer, Queue } from 'effect'
+import { Duration, Effect, Fiber, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { CloudAccount, CloudRefusal } from '../../src/connections/cloudAccount'
@@ -496,6 +496,29 @@ describe('this computer’s Althar account, signed in', () => {
       yield* after(Duration.minutes(15))
       expect((yield* account.account).person).toMatchObject({ name: 'Mara O.' })
       expect((yield* account.account).person?.deletion).toBeUndefined()
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
+  it.effect('says each change to the rest of the runtime as it tells the window: signed in, ended elsewhere, signed out', () => {
+    const { state, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* CloudAccount
+      const heard: Array<void> = []
+      yield* Effect.forkChild(Stream.runForEach(account.changes, (change) => Effect.sync(() => heard.push(change))))
+      yield* settle
+      yield* signedIn
+      expect(heard).toHaveLength(1)
+      state.ended = true
+      state.renewal = 'session_ended'
+      expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({ ok: false, reason: 'signed_out' })
+      yield* settle
+      expect(heard).toHaveLength(2)
+      state.ended = false
+      state.renewal = null
+      yield* signedIn
+      yield* account.signOut
+      yield* settle
+      expect(heard).toHaveLength(4)
     }).pipe(Effect.provide(layer), onTestClock)
   })
 

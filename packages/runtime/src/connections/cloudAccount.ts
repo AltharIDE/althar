@@ -10,9 +10,10 @@ import {
   type CloudSignInWays,
 } from '@althar/contracts'
 import type { Fetch } from '@althar/connectors'
-import { Clock, Context, Duration, Effect, Fiber, Layer, Schema, Scope, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Fiber, Layer, Schema, Scope, Semaphore, Stream } from 'effect'
 
 import { Background } from '../kit/background/background'
+import { listeners } from '../kit/background/listeners'
 import { RuntimeConfig } from '../store/instance/config'
 import { Live } from '../store/instance/live'
 import { Secrets } from './secrets'
@@ -266,6 +267,11 @@ export class CloudAccount extends Context.Service<
      * computer out, says why, and is told on the feed (`CloudAccount`), as here.
      */
     authorized(path: string, init?: { readonly method?: string; readonly body?: unknown }): Effect.Effect<CloudAnswer>
+    /**
+     * For the rest of the runtime, as the relay: once each time the account changed (signed in, signed out, ended
+     * elsewhere, or who it is changed), as the window is told. Nothing of the account in it: read it again.
+     */
+    readonly changes: Stream.Stream<void>
   }
 >()('@althar/runtime/CloudAccount') {
   static readonly layer: Layer.Layer<CloudAccount, never, RuntimeConfig | Secrets | Live> = Layer.effect(
@@ -292,7 +298,8 @@ export class CloudAccount extends Context.Service<
       yield* Effect.addFinalizer(() => Effect.sync(() => flows.clear()))
 
       /** The window hears the account changed, and reads it again: nothing of it goes on the feed, which every client hears. */
-      const told = live.publish({ _tag: 'CloudAccount' })
+      const changed = listeners<void>()
+      const told = Effect.andThen(live.publish({ _tag: 'CloudAccount' }), changed.tell(undefined))
 
       /** A call to the cloud's API, with JSON both ways. */
       const ask = (path: string, init: Ask) =>
@@ -678,6 +685,7 @@ export class CloudAccount extends Context.Service<
       })
 
       return CloudAccount.of({
+        changes: Stream.unwrap(Effect.map(changed.listen, Stream.fromQueue)),
         authorized: (path, init = {}) =>
           onSession(path, {
             ...(init.method === undefined ? {} : { method: init.method }),
