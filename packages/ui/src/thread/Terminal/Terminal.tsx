@@ -1,7 +1,7 @@
 import { useContext, useState, type ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Skeleton } from '../../primitives/Skeleton/Skeleton'
 import { ExitShown } from './exitShown'
 import s from './Terminal.module.css'

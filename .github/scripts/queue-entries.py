@@ -1,6 +1,6 @@
 """What each entry of a merge group changes, and what landed beneath it since its pull request branched from main.
 
-The queue tests only what its entries could break together (packages/testing/src/select.ts, queuePlan): each pull
+The queue tests only what its entries could break together (packages/testing/src/ci/select.ts, queuePlan): each pull
 request's own checks passed on its head before it could be queued (queue-gate.py), against main as it was then. So for
 each entry this writes the files its commit changes, and the files that changed between where its pull request
 branched from main and the commit beneath it in the group: main since, and the entries ahead of it. Where it branched

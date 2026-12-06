@@ -2,7 +2,7 @@ import { Dialog } from 'radix-ui'
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Path } from '../../primitives/Path/Path'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'

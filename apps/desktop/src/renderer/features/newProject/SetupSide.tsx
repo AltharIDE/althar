@@ -17,7 +17,7 @@ import {
   SetupZone,
 } from '@althar/ui/setup'
 
-import { device } from '../../shared/device'
+import { device } from '../../shared/words/device'
 import { ConnectFlow } from '../connections/ConnectFlow'
 import { useConnect } from '../connections/useConnect'
 import { cloneFolders, type Draft, type DraftFolder } from './draft'

@@ -6,7 +6,7 @@ import { Readable, Writable } from 'node:stream'
 
 import * as acp from '@agentclientprotocol/sdk'
 
-import { fakeAgentApp } from './FakeAgent'
+import { fakeAgentApp } from './fakeAgent'
 
 fakeAgentApp({ exit: () => process.exit(3) }).connect(
   acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>),

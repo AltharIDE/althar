@@ -14,6 +14,7 @@ import {
   type ConnectionInfo,
   type FeedPosition,
   type FinderQuery,
+  type GoalSetBy,
   type SearchDocuments,
 } from '@althar/contracts'
 import { checkedPosition, checkedWatch } from './checkedWatch'
@@ -28,7 +29,6 @@ import {
   type OnePressAction,
   type FoundAccount,
   type ProjectRulesView,
-  type AgentSettingsFile,
   type SandboxEdits,
   Api,
   ApiError,
@@ -149,13 +149,6 @@ interface Written {
    * never shows, or that has gone. Asked of more than one call takes, it reads in as many.
    */
   readonly getThreadItems: (threadId: string, itemIds: Iterable<string>) => Promise<ReadonlyMap<string, ThreadItem | null>>
-  /** The person's word on a repository's agent settings files, as they were shown them: each sent as the contract takes it. */
-  readonly decideAgentSettings: (input: {
-    readonly projectId: string
-    readonly repositoryId: string
-    readonly trusted: boolean
-    readonly files: ReadonlyArray<AgentSettingsFile>
-  }) => Promise<void>
   /**
    * Runs `start`, and every read it starts goes behind (`BACKGROUND`): a read nobody waits on, as the change feed starts
    * them to keep what a screen holds current, which the runtime answers a few at a time, after a press. What `start`
@@ -398,10 +391,6 @@ export const connect = async (
         })
   const written: Written = {
     ...(connection === undefined ? {} : { connection }),
-    decideAgentSettings: ({ files, ...input }) =>
-      command((commandId) =>
-        api.DecideAgentSettings({ commandId, ...input, files: files.map(({ agent, file, hash, runs }) => ({ agent, file, hash, runs })) }),
-      ),
     getSearchDocuments: (after, search, signal) =>
       settle(
         api.GetSearchDocuments({
@@ -551,6 +540,13 @@ export const canCall = (client: Pick<Client, 'connection'>, tag: string) =>
 export const setsGoals = (client: Pick<Client, 'connection'>) =>
   client.connection === undefined ||
   (canCall(client, 'SetThreadGoal') && (client.connection.identity.role !== 'socket' || client.connection.has !== undefined))
+
+/**
+ * Who a goal is set by once this window sets or changes it, as its home keeps it: the person, on this computer's own
+ * runtime; another connection, on another computer's home, which this window reaches through the home's socket.
+ */
+export const goalsSetBy = (client: Pick<Client, 'connection'>): GoalSetBy =>
+  client.connection === undefined ? 'person' : 'anotherConnection'
 
 /**
  * Whether this window's home doesn't have a call it could make there, being of an older release: updating it there

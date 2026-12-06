@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
-import { HostError } from '../errors'
+import { HostError } from '../config/errors'
 import type { InstalledRelease } from './store'
 
 export type UpdateExecutor = (program: string, args: ReadonlyArray<string>, signal?: AbortSignal) => Promise<string>

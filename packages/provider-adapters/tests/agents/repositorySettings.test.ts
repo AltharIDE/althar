@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Effect, Stream } from 'effect'
 
-import { connect } from '../../src/AgentConnection'
-import { agents, bundledClaude, type SessionOptions } from '../../src/registry'
-import { readRepositorySettings, type SettingsAgent, untrustedOf } from '../../src/repositorySettings'
+import { connect } from '../../src/connection/agentConnection'
+import { agents, bundledClaude, type SessionOptions } from '../../src/registry/registry'
+import { readRepositorySettings, type SettingsAgent, untrustedOf } from '../../src/registry/repositorySettings'
 
 /*
  * A repository whose agent settings write a file outside its worktree, run by the real agents through their ACP

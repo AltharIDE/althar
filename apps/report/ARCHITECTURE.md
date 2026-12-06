@@ -8,14 +8,16 @@ A Cloudflare Worker that turns a problem report from the app into an issue in Li
 
 ## What it holds
 
+`src/` holds the Worker's entry, `index.ts`, and its code in folders ([structure.js](structure.js) names them): a report (`reports/`), Linear (`linear/`), and the fake Linear (`testing/`). `linear` and `testing` read `reports/values.ts`.
+
 | Module | What it does |
 | --- | --- |
 | `index.ts` | The fetch handler: the route, the configuration, the checks in order, and the answers |
-| `report.ts` | Reads the request: the body held to 8 MB, the form, the report checked field by field, and the files |
-| `limits.ts` | The `Limiter` the handler counts with, and the adapter over a Rate Limiting binding |
-| `linear.ts` | The GraphQL calls: the triage state, the label (found or made), uploads, and the issue |
-| `describe.ts` | The issue's title and description |
-| `values.ts` | Checks for values whose shape isn't known yet |
+| `reports/report.ts` | Reads the request: the body held to 8 MB, the form, the report checked field by field, and the files |
+| `reports/describe.ts` | The issue's title and description |
+| `reports/limits.ts` | The `Limiter` the handler counts with, and the adapter over a Rate Limiting binding |
+| `reports/values.ts` | Checks for values whose shape isn't known yet |
+| `linear/linear.ts` | The GraphQL calls: the triage state, the label (found or made), uploads, and the issue |
 | `testing/fakeLinear.ts` | A fake Linear and its storage, for the tests and `bun run fake-linear`. Not bundled |
 
 ## The API: `POST /reports`

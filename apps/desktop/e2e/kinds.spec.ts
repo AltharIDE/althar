@@ -26,7 +26,7 @@ test('shows each kind of task on the board, with nothing to press, and finds one
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(projects))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await showPanes(page, { conversation: true, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
 
@@ -78,7 +78,7 @@ test('shows each kind of task on the board, with nothing to press, and finds one
       .locator('form')
       .filter({ has: page.getByRole('textbox', { name: /^Tell .* something/ }) })
       .screenshot({ path: 'test-results/kinds-finished-composer.png', animations: 'disabled', scale: 'css' })
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(work.getByRole('region', { name: /^Needs you/ }).getByText('Finished', { exact: true })).toBeVisible()
 
     // Kept for later from its corner, it leaves Needs you for Kept, named beside Settled in its head.
@@ -95,7 +95,7 @@ test('shows each kind of task on the board, with nothing to press, and finds one
     await expect(settled.getByText('Which partners still call the v1 endpoint')).toBeVisible()
     await settled.getByRole('button', { name: 'Which partners still call the v1 endpoint' }).click()
     await say(page, 'And the v2 ones? [lead:finish]')
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(work.getByRole('region', { name: /^Needs you/ }).getByText('Finished', { exact: true })).toBeVisible()
     await expect(settled.getByText('Which partners still call the v1 endpoint')).toHaveCount(0)
     await expect(work.getByText('Ready to accept')).toBeVisible()

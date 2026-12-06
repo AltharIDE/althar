@@ -1,12 +1,12 @@
 import { Schema } from 'effect'
-import { AutomationCard, FromAutomation } from '../automations'
-import { CanvasKind } from '../canvases'
-import { HeardCode } from '../errorCodes'
-import { MESSAGE_FILES } from '../files'
-import { SentLineComment } from '../lineComments'
-import { KnownArray, OpenLiterals } from '../open'
-import { MESSAGE_IMAGES } from '../pictures'
-import { SettingChangeCard } from '../settings'
+import { AutomationCard, FromAutomation } from '../automations/automations'
+import { CanvasKind } from '../canvases/canvases'
+import { HeardCode } from '../versions/errorCodes'
+import { MESSAGE_FILES } from '../messages/files'
+import { SentLineComment } from '../messages/lineComments'
+import { KnownArray, OpenLiterals } from '../versions/open'
+import { MESSAGE_IMAGES } from '../pictures/pictures'
+import { SettingChangeCard } from '../settings/settings'
 
 /* What the calls of more than one area use (src/api/<area>.ts has each area's own). */
 
@@ -224,10 +224,9 @@ export const PlanUsage = Schema.Struct({ accounts: Schema.Array(AccountUsage), e
 export type PlanUsage = typeof PlanUsage.Type
 
 /**
- * When finished tasks' folders go (ADR-056): by how each task ended
- * (`smart`: a review's at once, a merged change's after 3 days, a done
- * task's after a week, an abandoned one's after 2 weeks, sooner when space
- * runs low), one wait for all, or only when the person cleans up.
+ * When finished tasks' folders go (ADR-056): as each task finishes
+ * (`smart`, unless something still needs its folder), one wait for all, or
+ * only when the person cleans up.
  */
 export const FolderWait = Schema.Literals(['smart', 'day', 'week', 'month', 'never'])
 export type FolderWait = typeof FolderWait.Type
@@ -714,6 +713,11 @@ export const UserMessageItem = Schema.Struct({
       claimed: Schema.optional(Schema.Boolean),
       /** Queued, and no agent is on its way to read it: the agent started for it couldn't start, and none has since. */
       unsent: Schema.optional(Schema.Boolean),
+      /**
+       * Queued, and held for the person: the turn that took it failed as its agent's service was out of reach, and it goes
+       * only at their own word, their Try again or their next message, whatever else the thread does meanwhile.
+       */
+      held: Schema.optional(Schema.Boolean),
       /** Some of its words came from dictation: the agent was told it may have been misheard. Taken back, it goes back to the composer so. */
       dictated: Schema.optional(Schema.Boolean),
     }),
@@ -1670,6 +1674,12 @@ export const TaskCard = Schema.Struct({
       reviewAfterMerge: Schema.optional(Schema.Boolean),
       /** Why it works where it does, in the coordinator's words, where that isn't the project's default; null otherwise. */
       worksInWhy: Schema.optional(Schema.NullOr(Schema.String)),
+      /**
+       * A line under its review row the person should know: why its reviewer isn't the one planned, where Althar put another
+       * on (that one's agent turned off, or it was the lead's own model), or what the planned one needs before it can review
+       * (its provider signed in again). Absent otherwise, and from an older home.
+       */
+      reviewerNote: Schema.optional(Schema.String),
       /** The task working Local now, which it would wait for there; null where Local is free. */
       localTaken: Schema.optional(Schema.NullOr(OtherTask)),
       /** The branch its work goes into, where it isn't the default (ADR-093): release/0.8.0; null or absent for the default. */
@@ -1927,6 +1937,8 @@ export const RunItem = Schema.Struct({
     ref: Schema.optional(Schema.NullOr(Schema.Struct({ kind: Schema.Literals(['branch', 'pull_request']), which: Schema.String }))),
     command: Schema.String,
     url: Schema.NullOr(Schema.String),
+    /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older home. */
+    shown: Schema.optional(Schema.String),
     startedAt: Schema.String,
     /** It ended: by itself, with its exit code where known and its last line; or stopped. Null while it runs. */
     ended: Schema.NullOr(
@@ -2055,6 +2067,8 @@ export const IssueDraftCard = Schema.Struct({
   leftOff: Schema.optional(Schema.Array(Schema.String)),
   /** While it waits, when Althar asks its tracker again, as the tracker said; null or absent while it waits its turn. */
   waitingUntil: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Which revision of the draft this is, which File sends (`FileIssueDraft`); absent on a card written before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type IssueDraftCard = typeof IssueDraftCard.Type
 
@@ -2180,6 +2194,8 @@ export const ReviewDraftCard = Schema.Struct({
    * the next ones post. Null or absent otherwise.
    */
   automation: Schema.optional(Schema.NullOr(Schema.Struct({ ...FromAutomation.fields, postsReviews: Schema.Boolean }))),
+  /** Which revision of the draft this is, which Post sends (`PostReviewDraft`); absent on a card written before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type ReviewDraftCard = typeof ReviewDraftCard.Type
 
@@ -2547,6 +2563,8 @@ export const Launch = Schema.Struct({
   /** Where it runs, in words: the task's title, the default branch, or the branch it runs. */
   where: Schema.String,
   workerId: Schema.optional(Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/))),
+  /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older home. */
+  shown: Schema.optional(Schema.String),
   /** The branch or pull request it runs a copy of, at a glance (feature/x, PR #12 · feature/x); none for the default branch or a task's. */
   branch: Schema.optional(Schema.NullOr(Schema.String)),
 })

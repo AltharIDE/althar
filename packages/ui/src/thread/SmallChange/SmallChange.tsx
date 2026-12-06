@@ -1,8 +1,8 @@
 import type { ReactElement, ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import type { RootProps } from '../../lib/props'
-import { Rhythm } from '../../lib/rhythm'
+import type { RootProps } from '../../lib/dom/props'
+import { Rhythm } from '../../lib/dom/rhythm'
 import { AskCard } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
 import { MergeButton } from '../../primitives/MergeButton/MergeButton'

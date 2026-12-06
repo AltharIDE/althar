@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { STORE_SHOTS, STORE_TITLE } from '../../fixtures/artifacts'
+import { STORE_SHOTS, STORE_TITLE } from '../../fixtures/thread/artifacts'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { ArtifactPicture } from './ArtifactPicture'
 

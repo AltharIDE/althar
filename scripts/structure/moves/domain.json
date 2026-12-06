@@ -1,0 +1,13 @@
+{
+  "moves": {
+    "packages/domain/src/commands.ts": "packages/domain/src/commands/commands.ts",
+    "packages/domain/src/ids.ts": "packages/domain/src/values/ids.ts",
+    "packages/domain/src/lifecycles.ts": "packages/domain/src/states/lifecycles.ts",
+    "packages/domain/src/time.ts": "packages/domain/src/values/time.ts",
+    "packages/domain/src/vocabulary.ts": "packages/domain/src/states/vocabulary.ts",
+    "packages/domain/tests/ids.test.ts": "packages/domain/tests/values/ids.test.ts",
+    "packages/domain/tests/lifecycles.test.ts": "packages/domain/tests/states/lifecycles.test.ts",
+    "packages/domain/tests/time.test.ts": "packages/domain/tests/values/time.test.ts",
+    "packages/domain/tests/vocabulary.test.ts": "packages/domain/tests/states/vocabulary.test.ts"
+  }
+}

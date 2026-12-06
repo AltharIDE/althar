@@ -70,7 +70,7 @@ test('sends a PDF, a log and a folder to the coordinator and to a lead, which op
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(projects))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // The coordinator: a PDF picked with Add files, which its sandboxed reader opens from its own folder.
     await composer(page).click()

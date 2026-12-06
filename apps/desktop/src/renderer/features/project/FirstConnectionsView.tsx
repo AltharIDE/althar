@@ -6,7 +6,7 @@ import { LinkButton } from '@althar/ui/primitives'
 import { FirstConnections, type FirstConnectionsService } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { ConnectFlow } from '../connections/ConnectFlow'
 import s from '../connections/Connections.module.css'
 import { useConnect } from '../connections/useConnect'
@@ -33,8 +33,8 @@ const isService = (id: string): id is Service => (SERVICES as ReadonlyArray<stri
 
 /**
  * What the card offers a project, from the connections: where its code is and isn't connected, the hosts where it names none,
- * and the trackers while none is connected; only what this window may connect (`may`): on another computer's home, its code
- * hosts where the home lets it, and never its trackers.
+ * and the trackers while none is connected; only what this window may connect (`may`): on another computer's home, what the home
+ * lets it connect from here.
  */
 export const firstConnectionsOf = (
   list: ConnectionList,
@@ -173,8 +173,8 @@ export function FirstConnectionsView({ projectId, project, model, className }: F
     })),
   })
   if (list === null || hidden.includes(projectId)) return null
-  const remote = client.connection !== undefined
-  const offer = firstConnectionsOf(list, project, { hosts, trackers: !remote })
+  // A home's window connects its trackers as it does its code hosts, where the home lets it.
+  const offer = firstConnectionsOf(list, project, { hosts, trackers: hosts })
   const cantPush = codes.flatMap((code, index) => {
     const data = checks[index]?.data
     const found =

@@ -1,6 +1,6 @@
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import s from './Logo.module.css'
-import { LOGO_BORE, LOGO_SECTION } from './Logo.paths'
+import { LOGO_BORE, LOGO_SECTION } from './logoPaths'
 
 /*
  * Althar's own mark: the section through an architect's triangular scale
@@ -13,7 +13,7 @@ import { LOGO_BORE, LOGO_SECTION } from './Logo.paths'
  * 19.2 and sits centred. The point is a touch larger than the drawing it
  * came from, so it still reads at 16px.
  */
-export { LOGO_BORE, LOGO_SECTION } from './Logo.paths'
+export { LOGO_BORE, LOGO_SECTION } from './logoPaths'
 
 export interface LogoProps {
   size?: number

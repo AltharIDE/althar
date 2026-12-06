@@ -32,7 +32,7 @@ export const WithItsFix: Story = {
 }
 
 const LONG =
-  'The folder /Users/sam/Projects/meridian-payments/services/refunds-worker isn’t a git repository any more; it was moved or deleted.'
+  'The folder /Users/sam/Projects/kestrel-payments/services/refunds-worker isn’t a git repository any more; it was moved or deleted.'
 
 /** Every way it stands: in a line, small in a row or card, wrapping, with its fix, and as a banner on its own. */
 export const AllStates: Story = {

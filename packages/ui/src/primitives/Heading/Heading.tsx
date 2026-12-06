@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import type { RootProps } from '../../lib/props'
+import type { RootProps } from '../../lib/dom/props'
 
 /** A heading's rank. Components that title themselves take one as `headingLevel`, since only the page knows where they sit in its outline. */
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6

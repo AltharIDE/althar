@@ -1,6 +1,6 @@
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { CardTitle } from '../Board/CardTitle'
 import b from '../Board/Board.module.css'

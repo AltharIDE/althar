@@ -82,6 +82,7 @@ export const workersForProfile = (
     const notYet = (command: string) => new AgentStartFailed({ command, reason: 'This home has no workers yet.' })
     const unloaded = () => new AgentRequestFailed({ method: 'workspace', failure: 'transient', message: 'This home has no workers yet.' })
     const delegating: WorkerExecutionPlatform = {
+      wantAgents: (ids) => execution?.wantAgents?.(ids),
       list: (projectId) => execution?.list(projectId) ?? [],
       enrolled: () => execution?.enrolled?.() ?? null,
       addresses: () => execution?.addresses?.() ?? null,
@@ -104,6 +105,7 @@ export const workersForProfile = (
         execution?.captureCheckouts === undefined ? Effect.fail(unloaded()) : execution.captureCheckouts(input),
       checkpointWorktree: (input) =>
         execution?.checkpointWorktree === undefined ? Effect.fail(unloaded()) : execution.checkpointWorktree(input),
+      bringRefs: (input) => (execution?.bringRefs === undefined ? Effect.fail(unloaded()) : execution.bringRefs(input)),
       // The rest as the transport has them: without them a finished task's folder there never settled, a run no lead holds
       // was never stopped, and a terminal, a canvas or a move never reached the worker. Not loaded, nothing is open on one.
       openTerminal: (input) => (execution?.openTerminal === undefined ? Effect.fail(notYet('terminal')) : execution.openTerminal(input)),

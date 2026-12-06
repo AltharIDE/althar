@@ -5,8 +5,8 @@ import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { AllowedBy, Decision, PermissionScope, unreachable } from '../../foundations/vocabulary'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Code } from '../../primitives/Code/Code'
 import { Field } from '../../primitives/Field/Field'
@@ -15,8 +15,8 @@ import { Caret, Disclosure, DisclosureTrigger, Fold, type Disclosable } from '..
 import { Select } from '../../primitives/Select/Select'
 import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask'
 import s from './Permission.module.css'
-import { Rhythm } from '../../lib/rhythm'
-import { focusQuietly } from '../../lib/focusQuietly'
+import { Rhythm } from '../../lib/dom/rhythm'
+import { focusQuietly } from '../../lib/dom/focusQuietly'
 
 /*
  * ACP permission requests carry options of four kinds: allow once, allow

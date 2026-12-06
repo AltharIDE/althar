@@ -4,11 +4,11 @@ import { clientProtocol, emitterPort, type NewServer, type SyncedAgent, ToolsApi
 import { Cause, Duration, Effect, Exit, Layer, Option, Schema } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
-import type { OwnSkill, ServerHere } from '../../homes'
+import type { OwnSkill, ServerHere } from '../../homes/homes'
 
 /*
  * This computer's own MCP servers, added to the home a window is on
- * (features/settings/FromThisComputer.tsx). What their settings write out,
+ * (features/settings/agents/FromThisComputer.tsx). What their settings write out,
  * tokens included, never reaches a window: this computer's own window sees
  * them masked, and a window on a home draws what the home sends. Main reads
  * the servers from this computer's runtime, asks the person in a dialog of

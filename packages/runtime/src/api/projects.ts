@@ -6,24 +6,24 @@ import { Clock, Duration, Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { Changes } from '../Changes'
-import { CloneRefused, NotFound, ProjectRefused } from '../errors'
-import { cloneFolderOf, cloneRepository, prepareFolder } from '../folderSetup'
-import { publishRepository } from '../publish'
-import { refreshRemotes } from '../recordedRemotes'
-import { Connections } from '../Connections'
-import { Folders } from '../Folders'
-import { homeFolders } from '../homeFolders'
-import { vocabulary } from '../vocabulary'
-import { conventionsOnBase } from '../conventions'
-import { Instance } from '../Instance'
-import { Launches } from '../Launches'
-import { Terminals } from '../Terminals'
-import { LeftBehind } from '../LeftBehind'
-import { localTasksIn } from '../local'
-import { PARENT_KEPT, tellOf, toldOf } from '../forks'
-import { namedRemotes } from '../git'
-import { PullRequestScreenshots } from '../PullRequestScreenshots'
+import { Changes } from '../workflow/changes/changes'
+import { CloneRefused, NotFound, ProjectRefused } from '../kit/errors/errors'
+import { cloneFolderOf, cloneRepository, prepareFolder } from '../workspace/projects/folderSetup'
+import { publishRepository } from '../workflow/changes/publish'
+import { refreshRemotes } from '../connections/codeHosts/recordedRemotes'
+import { Connections } from '../connections/connections'
+import { Folders } from '../workspace/projects/folders'
+import { homeFolders } from './clients/homeFolders'
+import { vocabulary } from '../workspace/projects/vocabulary'
+import { conventionsOnBase } from '../policy/conventions'
+import { Instance } from '../store/instance/instance'
+import { Launches } from '../workspace/launches/launches'
+import { Terminals } from '../workspace/launches/terminals'
+import { LeftBehind } from '../workflow/tasks/leftBehind'
+import { localTasksIn } from '../workspace/worktrees/local'
+import { PARENT_KEPT, tellOf, toldOf } from '../kit/git/forks'
+import { namedRemotes } from '../kit/git/git'
+import { PullRequestScreenshots } from '../workflow/pullRequests/pullRequestScreenshots'
 import {
   accountsOf,
   accountStrategyOf,
@@ -42,22 +42,22 @@ import {
   trustedBotsOf,
   usageLimitOf,
   afterMergeReviewOf,
-} from '../Policies'
-import { botLogin, botName } from '../reviewerBots'
-import { Permissions } from '../Permissions'
-import { dropNote, editNote, notesOf } from '../notes'
-import { agentSettingsOf, decideAgentSettings } from '../repositoryTrust'
-import { type ProjectRepository, Projects } from '../Projects'
-import { projectTracker } from '../projectTracker'
-import { applyRules } from '../rulesChange'
-import { Queries } from '../Queries'
-import { withEdits, workedOutReach } from '../sandboxReach'
-import { tallyOf } from '../tally'
-import { Runs } from '../Runs'
-import { Sessions } from '../Sessions'
-import { makeRepository, placeRepository } from '../newRepository'
-import { makeBranch } from '../newBranch'
-import { Elsewhere } from '../Elsewhere'
+} from '../policy/policies'
+import { botLogin, botName } from '../connections/codeHosts/reviewerBots'
+import { Permissions } from '../policy/permissions/permissions'
+import { dropNote, editNote, notesOf } from '../store/threads/notes'
+import { agentSettingsOf, decideAgentSettings } from '../policy/rules/repositoryTrust'
+import { type ProjectRepository, Projects } from '../workspace/projects/projects'
+import { projectTracker } from '../connections/issues/projectTracker'
+import { applyRules } from '../workflow/changes/rulesChange'
+import { Queries } from '../read/queries/queries'
+import { withEdits, workedOutReach } from '../policy/rules/sandboxReach'
+import { tallyOf } from '../policy/permissions/tally'
+import { Runs } from '../workflow/runs/runs'
+import { Sessions } from '../sessions/sessions'
+import { makeRepository, placeRepository } from '../workspace/projects/newRepository'
+import { makeBranch } from '../workspace/projects/newBranch'
+import { Elsewhere } from '../workflow/tasks/elsewhere'
 import type { ApiKit } from './kit'
 
 /** How long what a host said about who can push to a repository is kept: opening a project again soon after doesn't ask again. */
@@ -160,7 +160,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
     /**
      * Asks the host of a repository's `origin` whether it is a fork, and of
      * which repository, through the connection that reaches it, and keeps the
-     * answer (forks.ts) for PARENT_KEPT, so reading the project again doesn't
+     * answer (kit/git/forks.ts) for PARENT_KEPT, so reading the project again doesn't
      * ask again. A host that can't be reached, or doesn't say, leaves what was
      * known: the remotes' names, or what a host said before; and isn't asked
      * again for PARENT_RETRY, so one that hangs holds up reading a project's

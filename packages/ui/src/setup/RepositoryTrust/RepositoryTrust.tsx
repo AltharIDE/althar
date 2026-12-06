@@ -1,7 +1,7 @@
 import { type ComponentType, type ReactNode, useId, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Brand } from '../../foundations/brands/brands'
 import { AskCard, AskFoot } from '../../primitives/Ask/Ask'

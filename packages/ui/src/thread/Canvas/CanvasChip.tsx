@@ -1,5 +1,5 @@
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import s from './Canvas.module.css'
 

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect, type Page, test } from '@playwright/test'
 
-import { CHRISTMAS_ENDS } from '../src/main/appIcons'
+import { CHRISTMAS_ENDS } from '../src/main/system/appIcons'
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, still } from './support'
 
@@ -47,7 +47,7 @@ test('offers Christmas’s six icons and puts one on the Dock, and from 15 Janua
   const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // What main puts on the Dock from here, as the PNG it is given.
     await electronApp.evaluate(({ app }) => {

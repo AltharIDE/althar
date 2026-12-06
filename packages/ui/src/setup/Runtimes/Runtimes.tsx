@@ -5,7 +5,7 @@ import { BrandMark } from '../../foundations/Marks/Marks'
 import { Icon } from '../../foundations/Icon/Icon'
 import type { Brand } from '../../foundations/brands/brands'
 import { RuntimeState, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Button } from '../../primitives/Button/Button'
 import { Problem } from '../../primitives/Problem/Problem'
@@ -43,7 +43,7 @@ export type RuntimeEntry = RuntimeBase &
   (
     | {
         state: RuntimeState.Ready
-        /** Who it is signed in as, and on what, as the runtime reports it: you@meridian.dev · Max. */
+        /** Who it is signed in as, and on what, as the runtime reports it: you@kestrel.dev · Max. */
         account?: string
       }
     | { state: RuntimeState.Checking }

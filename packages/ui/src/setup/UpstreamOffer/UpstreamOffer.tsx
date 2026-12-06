@@ -1,4 +1,4 @@
-import type { RootProps } from '../../lib/props'
+import type { RootProps } from '../../lib/dom/props'
 import { AskCard, AskFoot } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
 import { Problem } from '../../primitives/Problem/Problem'

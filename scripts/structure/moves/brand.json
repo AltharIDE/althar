@@ -1,0 +1,23 @@
+{
+  "moves": {
+    "brand/scripts/seal-glyphs.ts": "brand/scripts/sealGlyphs.ts",
+    "brand/src/aurora.ts": "brand/src/pages/aurora.ts",
+    "brand/src/avatar.ts": "brand/src/assets/avatar.ts",
+    "brand/src/banners.ts": "brand/src/pages/banners.ts",
+    "brand/src/catalog.ts": "brand/src/pack/catalog.ts",
+    "brand/src/drawings.ts": "brand/src/pages/drawings.ts",
+    "brand/src/emoji.ts": "brand/src/assets/emoji.ts",
+    "brand/src/files.ts": "brand/src/pack/files.ts",
+    "brand/src/fonts.ts": "brand/src/drawing/fonts.ts",
+    "brand/src/geometry.ts": "brand/src/drawing/geometry.ts",
+    "brand/src/ico.ts": "brand/src/pack/ico.ts",
+    "brand/src/lockup.ts": "brand/src/assets/lockup.ts",
+    "brand/src/mark.ts": "brand/src/assets/mark.ts",
+    "brand/src/palette.ts": "brand/src/drawing/palette.ts",
+    "brand/src/reels.ts": "brand/src/pages/reels.ts",
+    "brand/src/screenshots.ts": "brand/src/pages/screenshots.ts",
+    "brand/src/svg.ts": "brand/src/drawing/svg.ts",
+    "brand/src/wallpapers.ts": "brand/src/pages/wallpapers.ts",
+    "brand/src/wawoff2.d.ts": "brand/src/drawing/wawoff2.d.ts"
+  }
+}

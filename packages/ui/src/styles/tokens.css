@@ -261,7 +261,7 @@
      (enter), goes, quicker than it came (exit), already on screen goes
      somewhere else (move, a spring), or is pressed. Hover and colour stay
      quick (fast). Only transform and opacity move. The springs are
-     lib/motion.ts's, sampled as linear() curves; tests/tokens keeps them
+     lib/motion/motion.ts's, sampled as linear() curves; tests/tokens keeps them
      the same. */
   --ease: cubic-bezier(0.22, 0.61, 0.24, 1);
   --fast: 110ms; /* hover, colour, a control's state */

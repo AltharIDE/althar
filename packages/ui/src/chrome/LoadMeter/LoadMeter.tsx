@@ -1,9 +1,9 @@
 import { useState } from 'react'
 
 import { device } from '../../foundations/device'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Popover } from '../../primitives/Popover/Popover'
 import { heldSteps, type LoadAgents, type LoadGlance, type LoadWorker, percent, STEPS, strained } from './load'

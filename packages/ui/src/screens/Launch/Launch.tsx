@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import { reducedMotion } from '../../lib/motion'
-import type { RootProps } from '../../lib/props'
-import { useTheme } from '../../lib/theme'
+import { cx } from '../../lib/dom/cx'
+import { reducedMotion } from '../../lib/motion/motion'
+import type { RootProps } from '../../lib/dom/props'
+import { useTheme } from '../../lib/dom/theme'
 import { BORE, DOTS, PARTICLES } from '../../foundations/HalftoneMark/halftone'
 import { COLUMNS, drawColumn, drawGrain, PICTURE } from '../../foundations/Light/columns'
 import { arrivalOf, AT, clamp, dotAt, lightAt, particleAt, pointAt, SETTLED, type Speck, springEasing } from './timeline'

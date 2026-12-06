@@ -21,7 +21,7 @@ import { Duration, Effect, Layer } from 'effect'
  * A code host for the end-to-end tests: GitHub, answered by the connectors'
  * fake service in the runtime's own process, on an instance at
  * https://github.test, which no network reaches. Its repositories are
- * meridian/api, with one issue, and meridian/web where
+ * kestrel/api, with one issue, and kestrel/web where
  * ALTHAR_FAKE_REMOTE_WEB is set, with the pull requests ALTHAR_FAKE_PULLS
  * lists for a test to review, its token said to reach only some of the
  * account's where ALTHAR_FAKE_LIMITED is set; what is pushed to one goes to the bare
@@ -71,18 +71,18 @@ const github = makeFakeService({
     return gate === undefined ? Effect.void : untilThere(gate)
   },
 })
-github.addRepository(['meridian', 'api'])
+github.addRepository(['kestrel', 'api'])
 if (process.env.ALTHAR_FAKE_QUEUE !== undefined) github.mergeQueue()
 // Only for a test that gives it somewhere to push: every other sees the one repository it always did.
-if (process.env.ALTHAR_FAKE_REMOTE_WEB !== undefined) github.addRepository(['meridian', 'web'])
+if (process.env.ALTHAR_FAKE_REMOTE_WEB !== undefined) github.addRepository(['kestrel', 'web'])
 // A token made for some of the account's repositories, for a test that sees it said (ALTHAR_FAKE_LIMITED).
 if (process.env.ALTHAR_FAKE_LIMITED !== undefined)
   github.limitReach({ by: 'token', url: `${HOST}/settings/personal-access-tokens`, owner: null })
-github.addIssue({ ref: 'meridian/api#12', title: 'Checkout gives up after one try', body: 'It should retry.' })
-// Pull requests someone else opened on meridian/api, for a test that reviews them: each its title, author and head commit, which
+github.addIssue({ ref: 'kestrel/api#12', title: 'Checkout gives up after one try', body: 'It should retry.' })
+// Pull requests someone else opened on kestrel/api, for a test that reviews them: each its title, author and head commit, which
 // the test pushed to the remote as refs/pull/<n>/head, numbered from 1 in the order given.
 for (const pull of JSON.parse(process.env.ALTHAR_FAKE_PULLS ?? '[]') as ReadonlyArray<{ title: string; author: string; headSha: string }>)
-  github.addPullRequest({ path: ['meridian', 'api'], ...pull })
+  github.addPullRequest({ path: ['kestrel', 'api'], ...pull })
 
 /**
  * Where a test pushes over HTTP to a server of its own on loopback (ALTHAR_FAKE_REMOTE), GitHub's check asks it git's first
@@ -100,7 +100,7 @@ const checkedPush: Access = (input) =>
             lines: report.lines.map((said) =>
               said.need === 'push'
                 ? line('push', 'no', {
-                    reason: { kind: 'no_push', names: ['meridian/api'], url: 'https://github.com/settings/personal-access-tokens' },
+                    reason: { kind: 'no_push', names: ['kestrel/api'], url: 'https://github.com/settings/personal-access-tokens' },
                   })
                 : said,
             ),
@@ -162,8 +162,8 @@ const fake = (
 
 const demo = {
   github: fake('github', 'balazs', [
-    ['northwind', 'meridian-api'],
-    ['northwind', 'meridian-web'],
+    ['northwind', 'kestrel-api'],
+    ['northwind', 'kestrel-web'],
   ]),
   gitlab: fake('gitlab', 'balazs.k', [['halyard', 'gateway']]),
   bitbucket_cloud: fake('bitbucket_cloud', 'balazs@tessera.studio', [['tessera-studio', 'tessera-app']]),

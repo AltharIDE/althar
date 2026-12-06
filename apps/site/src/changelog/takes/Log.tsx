@@ -19,7 +19,7 @@ import { Night, night as n, Readout, Window } from '../../shared/night/Night'
 import { OS_NAME, OsMark } from '../../shared/OsMark'
 import { Out } from '../../shared/Out'
 import s from './Log.module.css'
-import { type Highlight, HIGHLIGHTS, PUBLISHED } from './LogData'
+import { type Highlight, HIGHLIGHTS, PUBLISHED } from './logData'
 import { LogPicture } from './LogPictures'
 
 /*

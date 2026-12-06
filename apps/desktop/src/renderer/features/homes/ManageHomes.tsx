@@ -3,11 +3,11 @@ import { Icon, ProjectMark } from '@althar/ui/foundations'
 import { ListMotion } from '@althar/ui/lib'
 import { Button, Dialog, IconButton, LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, Problem, Spinner } from '@althar/ui/primitives'
 
-import type { HomeProjects, HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes'
-import { kitInk } from '../../shared/inks'
+import type { HomeProjects, HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes/homes'
+import { kitInk } from '../../shared/words/inks'
 import { ConnectionFields, useEdit } from './EditConnection'
 import { Identity } from './ConnectHome'
-import { type ExperimentalStore, useExperimental } from './Experimental'
+import { type ExperimentalStore, useExperimental } from './experimental'
 import { homeProblem, homesUi, keyOf, type Liveness, livenessOf, openedAgo } from './useHomes'
 import s from './ManageHomes.module.css'
 
@@ -536,7 +536,15 @@ function Connection({ home, homes, onDone }: { home: RemoteHome; homes: HomesHos
   return <SshConnection home={home} homes={homes} onDone={onDone} />
 }
 
-function SshConnection({ home, homes, onDone }: { home: import('../../../homes').SshRemoteHome; homes: HomesHost; onDone: () => void }) {
+function SshConnection({
+  home,
+  homes,
+  onDone,
+}: {
+  home: import('../../../homes/homes').SshRemoteHome
+  homes: HomesHost
+  onDone: () => void
+}) {
   const edit = useEdit(homes, home)
   return (
     <div className={s.edit}>

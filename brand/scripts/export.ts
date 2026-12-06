@@ -7,9 +7,9 @@
 import { copyFile, readFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
-import { catalog } from '../src/catalog'
-import { ico } from '../src/ico'
-import { EXPORT, png, rasterise, write, writeAll } from '../src/files'
+import { catalog } from '../src/pack/catalog'
+import { ico } from '../src/pack/ico'
+import { EXPORT, png, rasterise, write, writeAll } from '../src/pack/files'
 
 const only = process.argv[2]
 const repo = resolve(import.meta.dirname, '../..')

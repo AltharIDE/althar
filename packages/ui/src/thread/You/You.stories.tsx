@@ -3,8 +3,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { Issue, IssueRef } from '../../coordinator/Issue/Issue'
-import { FROM_231, MER_231 } from '../../fixtures/coordinator'
-import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/shots'
+import { FROM_231, KES_231 } from '../../fixtures/work/coordinator'
+import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { Brand } from '../../foundations/brands/brands'
 import { AttachmentKind, Delivery } from '../../foundations/vocabulary'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -141,6 +141,16 @@ export const NotSent: Story = {
     await expect(args.onSendAgain).toHaveBeenCalledOnce()
   },
 }
+/** Its turn failed with the lead's service out of reach, and it waits for you: Try again sends it, as nothing else does. */
+export const Held: Story = {
+  args: { delivery: Delivery.Held, at: undefined, children: 'Push the fix to main.', onSendAgain: fn() },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByText('Waiting for you')).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }))
+    await expect(args.onSendAgain).toHaveBeenCalledOnce()
+  },
+}
 /** With no shell to open images in, and nothing to open files: every chip is still. */
 export const NothingOpens: Story = {
   decorators: [(Story) => <ThreadShellProvider value={{}}>{Story()}</ThreadShellProvider>],
@@ -158,8 +168,8 @@ const PR_1184 = {
   source: 'GitHub',
   id: 'PR #1184',
   title: 'Add idempotency keys to charges',
-  href: 'https://github.com/meridian/api/pull/1184',
-  meta: 'meridian/api · Merged',
+  href: 'https://github.com/kestrel/api/pull/1184',
+  meta: 'kestrel/api · Merged',
 }
 
 /** A link you pasted: its key where you pasted it, and its card in the bubble under what you said, as part of the message. */
@@ -170,7 +180,7 @@ export const WithLink: Story = {
         Take <IssueRef {...FROM_231} /> next, once the limiter is in.
       </>
     ),
-    unfurl: <Issue {...MER_231} />,
+    unfurl: <Issue {...KES_231} />,
   },
 }
 /** Two links: a card each, one under the other, in the order they were pasted. */
@@ -183,7 +193,7 @@ export const WithLinks: Story = {
     ),
     unfurl: (
       <>
-        <Issue {...MER_231} />
+        <Issue {...KES_231} />
         <Issue {...PR_1184} />
       </>
     ),
@@ -200,6 +210,7 @@ export const AllStates: Story = {
         { state: 'queued', node: <You {...args} delivery={Delivery.Queued} at={undefined} /> },
         { state: 'interrupting', node: <You {...args} delivery={Delivery.Interrupting} at={undefined} /> },
         { state: 'not sent', node: <You {...args} delivery={Delivery.NotSent} at={undefined} onSendAgain={fn()} /> },
+        { state: 'waiting for you', node: <You {...args} delivery={Delivery.Held} at={undefined} onSendAgain={fn()} /> },
         { state: 'attachments', node: <You {...args} {...WithAttachments.args} /> },
         { state: 'images', node: <You {...args} {...WithImages.args} /> },
         { state: 'images only', node: <You {...args} {...ImagesOnly.args} /> },

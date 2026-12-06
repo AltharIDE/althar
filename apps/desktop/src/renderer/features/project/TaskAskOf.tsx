@@ -4,8 +4,8 @@ import { TaskAsk } from '@althar/ui/coordinator'
 import { Problem } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
-import { useServices } from '../../data/services'
-import type { TaskAskContent } from '../../shared/thread'
+import { useServices } from '../../data/Services'
+import type { TaskAskContent } from '../../shared/thread/thread'
 import s from './TaskAskOf.module.css'
 
 /*

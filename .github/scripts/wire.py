@@ -11,7 +11,7 @@ contract by a test. This compares it with main's and judges each change three wa
 - An older client reading a newer home's answer (its success, each element of a stream, its error): what the home
   sends must still read. A closed union with a new member, a field it reads left out or made null, or a field's type
   changed, breaks it. A field added doesn't: Effect's structs drop keys they don't know on decode. Nor does a member
-  added to an open union (packages/contracts/src/open.ts), which an older client reads as its fallback.
+  added to an open union (packages/contracts/src/versions/open.ts), which an older client reads as its fallback.
 - A newer client reading an older home's answer, for a call both have: what the older home sends must still read. A
   call the home doesn't have, the client knows from what the home said it has (`GetConnectionInfo`'s `has`), and
   doesn't make. A field added to an answer as required, or made required, breaks it: the older home leaves it out. So
@@ -63,7 +63,11 @@ class Problem:
 
 # A rule taken from a call that no client of another release could meet, by the call and the rule, each with why: it
 # passes with a notice, and nothing else does, on that call or another. Reviewed as it's added; taken out once main has it.
-ACKNOWLEDGED = {}
+ACKNOWLEDGED = {
+    ('SetPostTeamReviews', 'socket'): 'turned on, a team review a lead drafts posts with no press of the person\'s, which is '
+                                      'their word, so a socket may not turn it on; a window on another computer of an '
+                                      'older release that offers the switch is refused, and a newer one shows none.',
+}
 
 
 @dataclass(frozen=True)
@@ -746,7 +750,7 @@ ADVICE = ('A desktop or phone of another release can\'t survive this. Open a uni
           'own, so the clients out there read the member when it comes; add a field to a payload, or to an answer, as '
           'optional, and say what a client does without it; keep a call, a socket\'s right to make it, and a member of '
           'an answer\'s union that isn\'t open, until no client or home needs them. Or, for a change no client of another '
-          'release survives, raise API_VERSION in packages/contracts/src/Api.ts: clients and homes of another one refuse '
+          'release survives, raise API_VERSION in packages/contracts/src/protocol/api.ts: clients and homes of another one refuse '
           'each other then, saying which to update (docs/decisions/foundations.md, "Clients of another version").')
 
 

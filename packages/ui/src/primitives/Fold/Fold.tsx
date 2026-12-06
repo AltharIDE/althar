@@ -2,10 +2,10 @@ import { Collapsible as C } from 'radix-ui'
 import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import type { Rhythm } from '../../lib/rhythm'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import type { Rhythm } from '../../lib/dom/rhythm'
 import s from './Fold.module.css'
 
 /*

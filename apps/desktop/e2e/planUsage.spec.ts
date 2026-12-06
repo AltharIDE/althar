@@ -19,7 +19,7 @@ test('shows the plan gauge once a plan is read, says who is nearly out, and open
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_PLAN: '97' })
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const gauge = page.getByRole('button', { name: /^Plan usage: .* has 3% left/ })
     await expect(gauge).toBeVisible()
     await gauge.click()

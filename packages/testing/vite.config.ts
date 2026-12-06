@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite-plus'
 
-import { testing } from './src/vitest'
+import { testing } from './src/setup/vitest'
 
 export default defineConfig({
   test: {

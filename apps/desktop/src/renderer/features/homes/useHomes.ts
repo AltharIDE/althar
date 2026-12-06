@@ -11,10 +11,10 @@ import {
   type HomesOverview,
   type RemoteHome,
   type WindowHome,
-} from '../../../homes'
+} from '../../../homes/homes'
 
-import { useServices } from '../../data/services'
-import { useFollowed, useHomeName, useHomeState } from '../../shared/homeName'
+import { useServices } from '../../data/Services'
+import { useFollowed, useHomeName, useHomeState } from '../../shared/words/homeName'
 
 /*
  * What the window's homes share: where its own home stands, what main knows
@@ -27,7 +27,7 @@ export const homeProblem = (error: unknown) =>
     ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
     : 'The home connection could not be changed. Try again.'
 
-// The window's own home, by its state and its name: what several features say of where things are (shared/homeName.ts).
+// The window's own home, by its state and its name: what several features say of where things are (shared/words/homeName.ts).
 export { useHomeName, useHomeState }
 
 /** The launcher a home's SSH connection runs where none is saved for it (transport-node's sshArguments): where Althar installs one. */

@@ -298,6 +298,29 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
+A task's plan is proposed, and waits on the person, counting down or held:
+holding it, changing it or placing it keeps it proposed. A new proposal for
+its task replaces it, a start accepts it, and letting its task go, or
+removing its project, declines it. An acceptance that made no run, as where
+Althar stopped between them, or one held while its first step waited for a
+place, is proposed again, held, for the person to start. A plan replaced or
+declined stays so: a task reopened before its plan started proposes it anew.
+The lifecycle is data in `@althar/domain` (`planLifecycle`), and a plan's
+state is written only by the runtime's `planStates.ts`, each move with the
+fact that says it.
+
+```mermaid
+stateDiagram-v2
+    [*] --> proposed
+    proposed --> accepted: started
+    proposed --> replaced: another proposed for its task
+    proposed --> declined: its task let go, or its project removed
+    accepted --> proposed: held, its run not made, or unmade as its first step waited
+    accepted --> declined: its task let go before its run was made
+    replaced --> [*]
+    declined --> [*]
+```
+
 - **Start now** applies while the task's plan waits to start, counting down
   or held.
 - **Stop** applies while the task's run runs or an agent is on any of its

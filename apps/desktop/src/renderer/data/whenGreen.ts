@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ChangeSummary } from '@althar/contracts'
 
 import { messageOf } from './client'
-import { useServices } from './services'
+import { useServices } from './Services'
 
 /*
  * Merge when checks pass, kept by the window rather than by the screen it

@@ -33,14 +33,14 @@ const outlined = (page: Page) => page.evaluate(() => (window as unknown as { out
 
 test('going back to the home shows the home it kept, without the outline', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home)
-  const project = page.getByRole('heading', { name: 'meridian', level: 1 })
+  const project = page.getByRole('heading', { name: 'kestrel', level: 1 })
   // The home's side list of projects, which shows once the home does.
   const projects = page.getByRole('complementary', { name: 'Projects' })
   const toHome = () => page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
   try {
-    await openFirstProject(electronApp, page, meridian)
+    await openFirstProject(electronApp, page, kestrel)
     await expect(project).toBeVisible()
     // Its address: its tab goes back to the task last open in it, and each return starts on the project itself.
     const at = await page.evaluate(() => location.hash.split('?')[0] ?? '')

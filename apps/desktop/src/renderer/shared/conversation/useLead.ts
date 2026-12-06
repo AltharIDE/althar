@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 
 import type { SessionSummary } from '@althar/contracts'
 
-import { type Choice, runningOn, upcomingOn } from '../models'
+import { type Choice, runningOn, upcomingOn } from '../models/models'
 
 /*
  * Who leads a conversation, as its composer's picker says it, and its header
