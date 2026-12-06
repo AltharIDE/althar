@@ -126,7 +126,7 @@ import { ConnectPanel } from '../connections/ConnectPanel'
 import { serviceOfProduct } from '../connections/ways'
 import { reads } from '../../data/reads'
 import { hostChoices, PutOnHost, thingOn } from '../../shared/cards/PutOnHost'
-import { setsGoals as goalsSet } from '../../data/client'
+import { canCall, setsGoals as goalsSet } from '../../data/client'
 import { useServices } from '../../data/Services'
 import { text as reportText } from '../report/reportWords'
 import { BackgroundOutput } from './thread/BackgroundOutput'
@@ -1970,11 +1970,16 @@ export function TaskView({
                   onPushHere={() => void model.pushHere()}
                   onPushBranch={() => void model.pushBranch()}
                   onConnect={() => setConnecting(true)}
-                  putOnHost={putOnHostOf(snapshot, connectionList, {
-                    putting,
-                    onPut: (id, connected) => (connected ? setPutting(id) : setConnectService(id as Service)),
-                    onEnd: () => setPutting(null),
-                  })}
+                  // Only where this window may put it on a host: an older home doesn't let a window on another computer.
+                  putOnHost={
+                    canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
+                      ? putOnHostOf(snapshot, connectionList, {
+                          putting,
+                          onPut: (id, connected) => (connected ? setPutting(id) : setConnectService(id as Service)),
+                          onEnd: () => setPutting(null),
+                        })
+                      : undefined
+                  }
                   // So is a conflict to settle, in words the lead acts on.
                   onResolve={() => {
                     model.dismissConflict()

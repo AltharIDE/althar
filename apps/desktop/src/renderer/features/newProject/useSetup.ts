@@ -117,12 +117,12 @@ const nameOf = (connection: ConnectionSummary, all: ReadonlyArray<ConnectionSumm
 
 export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList | null): SetupModel & SetupActions => {
   const { client, host: system } = useServices()
-  // On another computer's home, a code host is connected there from this window, where the home allows it (an older home
-  // doesn't): those it isn't connected to are offered then, and only then. Its trackers stay with the person's own window.
+  // On another computer's home, a code host or a tracker is connected there from this window, where the home allows it (an
+  // older home doesn't): those it isn't connected to are offered then, and only then.
   const remoteHome = client.connection !== undefined
   const connects = !remoteHome || canCall(client, 'ConnectToken')
   const here = useHomeName()
-  // Put on a host, or given a tracker, only where this window may: a window on another computer's home may not yet.
+  // Put on a host, or given a tracker, only where this window may: an older home doesn't let a window on another computer.
   const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
   const tracks = canCall(client, 'ListContainers') && canCall(client, 'SetProjectTracker')
   const read = reads(client)

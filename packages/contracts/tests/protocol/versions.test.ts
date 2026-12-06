@@ -70,10 +70,21 @@ describe('what a home has', () => {
     const older = { identity, has: ['GetConnectionInfo'] }
     // A socket may make GetMachine on a newer home: updating this one would give it.
     assert.isTrue(homeTooOldFor(older, 'GetMachine'))
-    // It may make GetAgentCatalog on none, so the home's age isn't why it can't here.
-    assert.isFalse(homeTooOldFor(older, 'GetAgentCatalog'))
-    assert.isTrue(homeTooOldFor({ ...older, identity: { ...identity, role: 'paired_device' } }, 'GetAgentCatalog'))
+    // It may make Merge on none, so the home's age isn't why it can't here.
+    assert.isFalse(homeTooOldFor(older, 'Merge'))
+    assert.isTrue(homeTooOldFor({ ...older, identity: { ...identity, role: 'paired_device' } }, 'Merge'))
     assert.isFalse(homeTooOldFor({ identity }, 'GetMachine'))
+  })
+
+  it('is too old for a call a socket may make that the home doesn’t list for it, whether or not it says what it has', () => {
+    // A home from before SetProjectRules came to a socket: it has the call, yet doesn't list it in what this socket may make.
+    const before = { identity, calls: ['GetConnectionInfo', 'GetMachine'] }
+    assert.isTrue(homeTooOldFor(before, 'SetProjectRules'))
+    assert.isTrue(homeTooOldFor({ ...before, has: ['GetConnectionInfo', 'GetMachine', 'SetProjectRules'] }, 'SetProjectRules'))
+    // Listed, it can make it; one a socket can make on none, and one only the person's own clients may, aren't for its age.
+    assert.isFalse(homeTooOldFor(before, 'GetMachine'))
+    assert.isFalse(homeTooOldFor(before, 'Merge'))
+    assert.isFalse(homeTooOldFor(before, 'AddWorker'))
   })
 })
 

@@ -1679,4 +1679,5 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   usageData: 'window: kept in the window on this computer',
   crashReports: 'window: kept in the window on this computer',
   openInEditor: 'window: opens a file in the person’s editor; no setting',
+  placeInTask: 'window: where a task’s file is on its home, for an editor here to open it; no setting',
 }

@@ -22,8 +22,8 @@ import {
   panelMode,
 } from '@althar/ui/thread'
 
-import { useServices } from '../../data/Services'
-import { text as openInText, useEditorList } from './OpenIn'
+import { type Services, useServices } from '../../data/Services'
+import { openOnHome, text as openInText, useEditorList } from './OpenIn'
 import { ago } from '../words/time'
 import { usePreferences } from '../window/usePreferences'
 import { CODE_FRESH, codeKeys, foundRead, placeRead, useImagesFollow } from './finds'
@@ -60,9 +60,24 @@ export const whereOf = (place: CodePlace | undefined, found: FoundCode): CodeWhe
   return { kind: place.kind, branch: repository?.branch ?? '', ...(said === undefined ? {} : { said }) }
 }
 
+/**
+ * Opens a thread's file in an editor here at a line: by this computer's own runtime, or, on another computer's home, where
+ * the home says it is, over SSH. Whether it opened.
+ */
+export const openCodeIn = (
+  services: Pick<Services, 'client' | 'host'>,
+  at: { readonly threadId: string; readonly editor: string; readonly path: string; readonly line?: number },
+): Promise<boolean> =>
+  services.client.connection === undefined
+    ? services.client.openCode(at)
+    : services.client
+        .placeOfCode({ threadId: at.threadId, path: at.path })
+        .then((place) => openOnHome(services, at.editor, place, at.line))
+        .catch(() => false)
+
 /** The editors here, the one files open in, and opening a thread's file in one, which then becomes the one. */
 export const useCodeEditors = (threadId: string) => {
-  const { client } = useServices()
+  const services = useServices()
   const { preferences, set } = usePreferences()
   const editors = useEditorList()
   const main = editors.find((editor) => editor.id === preferences.editor) ?? editors[0]
@@ -70,7 +85,7 @@ export const useCodeEditors = (threadId: string) => {
     if (found.kind === 'several') return
     if (editor !== preferences.editor) set('editor', editor)
     const line = found.kind === 'file' ? lineToOpen(found) : undefined
-    void client.openCode({ threadId, editor, path: found.path, ...(line === undefined ? {} : { line }) })
+    void openCodeIn(services, { threadId, editor, path: found.path, ...(line === undefined ? {} : { line }) })
   }
   return { editors, main, open }
 }

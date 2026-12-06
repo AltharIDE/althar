@@ -1183,8 +1183,29 @@ describe('a new project on a home on another computer', () => {
     expect(at.host.pickPlace).not.toHaveBeenCalled()
   })
 
+  it('puts its new repository on GitHub there before the project is made, as this computer’s window does', async () => {
+    const at = onHome({
+      listConnections: vi.fn(async () => connected),
+      listRepositoryOwners: vi.fn(async () => [{ id: 'ada', name: 'ada', kind: 'user' as const }]),
+      publishRepository: vi.fn(async () => ({ remote: 'ada/tide-tables', webUrl: 'https://github.com/ada/tide-tables', branch: 'main' })),
+    })
+    await userEvent.click(way(/^Start empty/))
+    await named('Tide Tables')
+    await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))
+    const code = await screen.findByRole('radiogroup', { name: 'Where its code lives' })
+    expect(within(code).getByRole('radio', { name: /A new repository on GitHub/ })).toBeTruthy()
+    await create('Tide Tables')
+    await waitFor(() => expect(at.onCreated).toHaveBeenCalled())
+    expect(at.client.publishRepository).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionId: 'conn1', owner: { id: 'ada', name: 'ada', kind: 'user' }, name: 'tide-tables' }),
+    )
+  })
+
   it('makes it with a code host and a tracker connected there, offering neither where the home won’t let this window use them', async () => {
-    const at = onHome({ listConnections: vi.fn(async () => connected) })
+    // A home of a release before a window on another computer could set a project's tracker, nor publish its code there.
+    const later = ['SetProjectTracker', 'ListContainers', 'PublishRepository', 'ListRepositoryOwners']
+    const before = SOCKET_CALLS.filter((tag) => !later.includes(tag))
+    const at = onHome({ listConnections: vi.fn(async () => connected) }, before)
     await userEvent.click(way(/^Start empty/))
     await named('Tide Tables')
     await userEvent.click(screen.getByRole('button', { name: 'Start it on this home' }))

@@ -53,7 +53,7 @@ describe('what a new project’s card offers', () => {
     })
   })
 
-  it('offers on another computer’s home only what its window may connect: its code host where the home allows, never a tracker', () => {
+  it('offers on another computer’s home only what its window may connect, nothing where an older home can’t', () => {
     const offer = firstConnectionsOf(connectionList, 'meridian', { hosts: true, trackers: false })
     expect(offer.host).toBeDefined()
     expect(offer.trackers).toEqual([])

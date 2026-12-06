@@ -14,6 +14,8 @@ import { productBrand } from '../../shared/words/products'
 import { hostChoices, PutOnHost, thingOn } from '../../shared/cards/PutOnHost'
 import { serviceOfProduct } from '../connections/ways'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
+import { canCall } from '../../data/client'
+import { useServices } from '../../data/Services'
 import { useHomeName } from '../homes/useHomes'
 import { HEADING } from '../projectSettings/sections'
 import { CloneInto } from './CloneInto'
@@ -139,7 +141,10 @@ export function Repositories({
   /** Connects a host the work goes to, over the page: its walk in, or all of them where it is connected. */
   onConnect: (opening: Opening) => void
 }) {
+  const { client } = useServices()
   const where = useHomeName()
+  // Put on a host only where this window may: an older home doesn't let a window on another computer.
+  const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
   // A repository only on this computer being put on a host: which, and through which connection.
   const [putting, setPutting] = useState<{ readonly repository: string; readonly connection: string } | null>(null)
   // A repository being chosen to clone into it.
@@ -174,7 +179,7 @@ export function Repositories({
         const product = host?.product ?? null
         onConnect(host === undefined || product === null ? 'all' : openingFor(connections, product, host.instance))
       }}
-      {...(model.projectId === null
+      {...(model.projectId === null || !publishes
         ? {}
         : { putOnHost: putOnHostIn(model.projectId, repositories, connections, putting, setPutting, onConnect) })}
       {...(model.error === null && toward.failed === null ? {} : { error: model.error ?? toward.failed?.message })}

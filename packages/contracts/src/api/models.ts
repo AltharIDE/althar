@@ -133,8 +133,8 @@ export const ModelsApi = RpcGroup.make(
 
 /** External ACP connections share the API's authority boundary, with a small handler group of their own. */
 export const AcpApi = RpcGroup.make(
-  call('GetAgentCatalog', { refresh: Schema.optional(Schema.Boolean) }, AcpCatalog),
-  command('SaveAcpConnection', { connection: AcpConnection }, Schema.Number),
-  command('CheckAcpConnection', { agentId: Schema.String }, Schema.Number),
-  command('RemoveAcpConnection', { agentId: Schema.String }, Schema.Number),
+  call('GetAgentCatalog', { refresh: Schema.optional(Schema.Boolean) }, AcpCatalog, { socket: true }),
+  command('SaveAcpConnection', { connection: AcpConnection }, Schema.Number, { socket: true }),
+  command('CheckAcpConnection', { agentId: Schema.String }, Schema.Number, { socket: true }),
+  command('RemoveAcpConnection', { agentId: Schema.String }, Schema.Number, { socket: true }),
 ).middleware(ClientAuthority)

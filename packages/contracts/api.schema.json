@@ -7758,6 +7758,26 @@
       "required": ["agentId", "model", "effort"],
       "type": "object"
     },
+    "EditorPlace": {
+      "additionalProperties": true,
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "folder": {
+          "type": "string"
+        }
+      },
+      "required": ["folder", "file"],
+      "type": "object"
+    },
     "Elsewhere": {
       "additionalProperties": true,
       "properties": {
@@ -28902,7 +28922,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -28930,7 +28950,7 @@
         "required": ["commandId", "projectId", "grant"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -29849,7 +29869,7 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -29953,7 +29973,7 @@
         "required": ["commandId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/FoldersFreed"
       }
@@ -30350,7 +30370,7 @@
         "required": ["commandId", "projectId", "repositoryId", "branch"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
@@ -31250,7 +31270,7 @@
         },
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AcpCatalog"
       }
@@ -33059,7 +33079,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33243,7 +33263,7 @@
         "required": ["connectionId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/TrackerContainer"
@@ -33323,7 +33343,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/IssueList"
       }
@@ -33466,7 +33486,7 @@
         "required": ["connectionId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/RepositoryOwner"
@@ -34530,6 +34550,77 @@
         "type": "null"
       }
     },
+    "PlaceInTask": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": ["taskId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EditorPlace"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "PlaceOfCode": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EditorPlace"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
     "PlacePlan": {
       "admin": false,
       "error": {
@@ -34835,7 +34926,7 @@
         "required": ["commandId", "at", "connectionId", "owner", "name", "private"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/PublishedRepository"
       }
@@ -35458,7 +35549,7 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -35491,7 +35582,7 @@
         "required": ["commandId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35516,7 +35607,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35576,7 +35667,7 @@
         "required": ["commandId", "taskId", "seen"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/FoldersFreed"
       }
@@ -36221,7 +36312,7 @@
         "required": ["commandId", "connection"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -36678,7 +36769,7 @@
         "required": ["commandId", "projectId", "home"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -37547,7 +37638,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ProjectRulesView"
       }
@@ -37582,7 +37673,7 @@
         "required": ["commandId", "projectId", "tracker"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -37666,7 +37757,7 @@
         "required": ["commandId", "projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -37778,7 +37869,7 @@
         "required": ["commandId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }

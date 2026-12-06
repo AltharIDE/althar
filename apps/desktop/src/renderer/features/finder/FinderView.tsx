@@ -7,6 +7,7 @@ import type { FinderQuery, SearchDocument } from '@althar/contracts'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { draftKey, setDraftText } from '../../shared/composer/drafts'
+import { openCodeIn } from '../../shared/code/codeHost'
 import { useEditorList } from '../../shared/code/OpenIn'
 import { usePreferences } from '../../shared/window/usePreferences'
 import { useNewTab } from '../tabs/TabsFrame'
@@ -33,7 +34,8 @@ const remoteAction = (go: Go, takes: (tag: string) => boolean) => {
     case 'merge':
       return takes('Merge')
     case 'file':
-      return takes('OpenCode')
+      // Opened in an editor here, where the home says the file is.
+      return takes('PlaceOfCode')
     default:
       return true
   }
@@ -144,7 +146,7 @@ export function FinderView({
       .filter((one) => one.kind === 'task' || one.id.startsWith('project:'))
       .map((one) => ({ ...one, acts: one.acts?.filter((act) => act.id === 'open').map((act) => ({ ...act, title: 'Place it here' })) }))
   }, [entries, actionRead.data, place, host.dictation, remote, takes])
-  const editors = useEditorList(!remote)
+  const editors = useEditorList()
   const { preferences } = usePreferences()
   const newTab = useNewTab()
   const [error, setError] = useState<string | null>(null)
@@ -245,7 +247,7 @@ export function FinderView({
           await navigate({ to: '/settings/$section', params: { section: 'editor-and-browser' } })
           return
         }
-        if (!(await client.openCode({ threadId: go.threadId, path: go.path, editor: editor.id })))
+        if (!(await openCodeIn({ client, host }, { threadId: go.threadId, path: go.path, editor: editor.id })))
           throw new Error('The file could not be opened. Check your editor in Settings.')
         return
       }
