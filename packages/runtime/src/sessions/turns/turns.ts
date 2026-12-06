@@ -963,6 +963,31 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         ...(errorClass === undefined || typeof said !== 'string' || said === '' ? {} : { failure: said }),
         ...(ended === undefined ? {} : { stopReason: ended.stopReason }),
       }
+      // What the turn did to its agent's context is in its thread before the turn reads as over, so one that reads the
+      // thread once it is over reads that too: its compaction's line, settled and saying how far it took the context, or one
+      // that says so.
+      // A compaction the agent left under way ends with its turn: done where the turn was, stopped otherwise.
+      if (items.compaction() === 'in_progress') {
+        running.nativeCompacting = false
+        if (state === 'completed') markCompacted(running)
+        yield* Effect.ignore(items.settleCompaction(state === 'completed' ? 'completed' : 'cancelled'))
+      }
+      // A compaction the agent reported as one has its own line already: how far it took the context goes under it.
+      const reported = items.compaction()
+      const span = compactedSpan(before, running.context)
+      // Some adapters finish the command without a lifecycle update. Others may leave one in progress as the turn ends.
+      if (compacting && state === 'completed' && !compactFailed && (reported === undefined || reported === 'completed'))
+        markCompacted(running)
+      if (compacting && reported === 'completed' && span !== null) yield* Effect.ignore(items.describeCompaction(span))
+      // Otherwise a compaction says how far it took the context, as the agent says it; or that it didn't.
+      if (compacting && state === 'completed' && reported === undefined)
+        yield* addItem(
+          { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
+          'notice',
+          compactFailed
+            ? { source: 'runtime', severity: 'warning', title: `${running.entry.definition.name} couldn't compact its context.` }
+            : { source: 'runtime', severity: 'info', title: compactedWords(running.entry.definition.name, before, running.context) },
+        ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say how a compaction went', cause)))
       yield* sql.withTransaction(
         Effect.gen(function* () {
           const revision = yield* change('turn_deliveries', turnId, {
@@ -1076,12 +1101,6 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const resetsAt =
         Option.isSome(failure) && failure.value._tag === 'AgentRequestFailed' ? failure.value.resetsAt : ended?.failure?.resetsAt
       if (errorClass === 'usage_limit') yield* dependencies.accountLimited(running, resetsAt)
-      // A compaction the agent left under way ends with its turn: done where the turn was, stopped otherwise.
-      if (items.compaction() === 'in_progress') {
-        running.nativeCompacting = false
-        if (state === 'completed') markCompacted(running)
-        yield* Effect.ignore(items.settleCompaction(state === 'completed' ? 'completed' : 'cancelled'))
-      }
       // The person stopped it: the thread says so where it stopped.
       if (state === 'interrupted' && running.stoppedByPerson)
         yield* addItem(
@@ -1090,9 +1109,6 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           { source: 'runtime', severity: 'info', role: 'interrupted', title: INTERRUPTED },
         )
       running.stoppedByPerson = false
-      // A compaction the agent reported as one has its own line already: how far it took the context goes under it.
-      const reported = items.compaction()
-      const span = compactedSpan(before, running.context)
       if (
         compacted !== undefined &&
         running.compacted === compacted &&
@@ -1101,19 +1117,6 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         (state === 'completed' || (received && state === 'interrupted'))
       )
         delete running.compacted
-      // Some adapters finish the command without a lifecycle update. Others may leave one in progress as the turn ends.
-      if (compacting && state === 'completed' && !compactFailed && (reported === undefined || reported === 'completed'))
-        markCompacted(running)
-      if (compacting && reported === 'completed' && span !== null) yield* Effect.ignore(items.describeCompaction(span))
-      // Otherwise a compaction says how far it took the context, as the agent says it; or that it didn't.
-      if (compacting && state === 'completed' && reported === undefined)
-        yield* addItem(
-          { projectId: thread.projectId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId },
-          'notice',
-          compactFailed
-            ? { source: 'runtime', severity: 'warning', title: `${running.entry.definition.name} couldn't compact its context.` }
-            : { source: 'runtime', severity: 'info', title: compactedWords(running.entry.definition.name, before, running.context) },
-        )
       yield* (state === 'failed' ? Effect.logWarning : Effect.logInfo)('Turn ended').pipe(
         Effect.annotateLogs({
           ...turnLog,
