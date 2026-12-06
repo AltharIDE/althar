@@ -1,6 +1,5 @@
 import { HalftoneMark } from '../../src/foundations/HalftoneMark/HalftoneMark'
 import { Button } from '../../src/primitives/Button/Button'
-import { BrowserPeek } from './BrowserPeek'
 import { CodePanel } from './CodePanel'
 import s from './lab.module.css'
 import { PersonRow } from './PersonRow'
@@ -55,9 +54,8 @@ export function OfferRow({
         )}
       </div>
       {state.kind !== 'offer' && (
-        <div className={`${s.offerUnder} ${s.codeWithPeek}`}>
+        <div className={s.offerUnder}>
           <CodePanel state={state} onReopen={onReopen} onCancel={onCancel} onNew={onNew} compact />
-          {state.kind === 'code' && <BrowserPeek code={state.code} />}
         </div>
       )}
     </div>

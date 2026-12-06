@@ -24,12 +24,10 @@ import { Welcome, type WelcomeStep, welcomeText } from '../../src/screens/Welcom
 import w from '../../src/screens/Welcome/Welcome.module.css'
 import s from './lab.module.css'
 import { Benefits } from './Benefits'
-import { BrowserPeek } from './BrowserPeek'
 import { CodePanel } from './CodePanel'
 import { DoorTiles } from './DoorTiles'
 import { InvitePanel } from './InvitePanel'
 import { OfferRow } from './OfferRow'
-import { PersonRow } from './PersonRow'
 import { RelaySwitch } from './RelaySwitch'
 import { CODE, INVITE, NEXT_CODE, PERSON, type SignIn, words } from './signIn'
 
@@ -206,6 +204,8 @@ function LabPage() {
       if (nextWho !== undefined) setLab((was) => ({ ...jump(atOf(was) === 'start' ? 'door' : atOf(was), was), who: nextWho.who }))
       else if (nextAt !== undefined) setLab((was) => jump(nextAt.at, was))
       else if (k === 'Y') confirm()
+      else if (event.key === 'Escape')
+        setLab((was) => (was.signIn.kind === 'code' || was.signIn.kind === 'ranOut' ? { ...was, signIn: { kind: 'offer' } } : was))
       else if (k === 'W') setLab((was) => ({ ...was, narrow: !was.narrow }))
       else if (k === 'T') setLab((was) => ({ ...was, dark: !was.dark }))
     }
@@ -347,7 +347,7 @@ function LabPage() {
 
 /**
  * The door, before the welcome: on the welcome's own light, the two ways in, and beside them why to sign in, or, opened
- * from an invitation, the team. Signing in turns it to the code with the browser's page beside it; signed in, the relay
+ * from an invitation, the team. Signing in turns it to the code, alone and centred; signed in, the relay
  * is on at once and the welcome goes on.
  */
 function Door({
@@ -408,20 +408,27 @@ function Door({
         </section>
       </div>
     )
-  const title = state.kind === 'signedIn' ? (invited ? `You’ve joined ${INVITE.team}` : words.signedIn) : words.finish
-  const line =
-    state.kind === 'signedIn'
-      ? invited
-        ? 'Its projects open once setup is done. Nothing on this computer was uploaded.'
-        : words.signedInLine
-      : words.finishLine
+  const signedIn = state.kind === 'signedIn'
+  const first = PERSON.name.split(' ')[0] ?? PERSON.name
+  const title = signedIn ? (invited ? `You’ve joined ${INVITE.team}` : `Welcome, ${first}`) : words.finish
+  const line = signedIn
+    ? invited
+      ? `Signed in as ${PERSON.email}. Its projects open once setup is done.`
+      : `Signed in as ${PERSON.email}. Nothing on this computer was uploaded.`
+    : words.finishLine
   return (
     <div className={`${w.welcome} ${s.doorPage}`}>
       <div className={w.field} aria-hidden="true">
         <Light height={0.5} motion="drift" />
       </div>
       <section className={`${s.door} ${s.doorMid}`} aria-labelledby="door-title">
-        <HalftoneMark size={40} rise={false} />
+        {signedIn ? (
+          <span className={s.signedInFace} aria-hidden="true">
+            {PERSON.initials}
+          </span>
+        ) : (
+          <HalftoneMark size={40} rise={false} />
+        )}
         <div key={state.kind} className={s.doorBody}>
           <div className={s.doorWords}>
             <h1 id="door-title" className={s.doorTitle}>
@@ -430,27 +437,14 @@ function Door({
             <p className={s.doorLine}>{line}</p>
           </div>
           {(state.kind === 'code' || state.kind === 'ranOut') && (
-            <>
-              <div className={s.codeWithPeek}>
-                <CodePanel state={state} onReopen={onReopen} onCancel={onCancel} onNew={onNew} />
-                {state.kind === 'code' && <BrowserPeek code={state.code} />}
-              </div>
-              <p className={s.doorAside}>
-                <button type="button" className={s.textButton} onClick={onLocal}>
-                  {words.local} instead
-                </button>
-              </p>
-            </>
+            <CodePanel state={state} onReopen={onReopen} onCancel={onCancel} onNew={onNew} centred />
           )}
-          {state.kind === 'signedIn' && (
+          {signedIn && (
             <>
-              <PersonRow large />
               <RelaySwitch on={relay} onChange={onRelay} />
-              <div className={s.doorFoot}>
-                <Button variant="signal" onClick={onContinue}>
-                  {welcomeText.agents.go}
-                </Button>
-              </div>
+              <Button variant="signal" className={s.doorGo} onClick={onContinue}>
+                {welcomeText.agents.go}
+              </Button>
             </>
           )}
         </div>
