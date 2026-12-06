@@ -5,8 +5,8 @@
 > November 2026 from the coordinator's first draft (the `whole-team-flow`
 > canvas) and a reading of the code, for Balázs to review and work on before
 > anything is built. Its decisions are proposals:
-> [ADR-108](../decisions/proposed/108-a-role-is-a-lens-not-a-separate-app.md) to
-> [ADR-112](../decisions/proposed/112-panels-are-read-only-connectors-with-a-view-devops-first.md).
+> [ADR-109](../decisions/proposed/109-a-role-is-a-lens-not-a-separate-app.md) to
+> [ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md).
 > What lasts folds into the decision documents as each phase ships, and
 > this file is deleted when the last one does.
 
@@ -22,34 +22,34 @@ Three things are decided, and the rest follows from them:
 
 1. **A role is a lens, not a separate app.** Everyone has the same shell,
    board, cards, threads and canvases. A role changes only defaults, and
-   nothing is hidden or forbidden by it ([ADR-108](../decisions/proposed/108-a-role-is-a-lens-not-a-separate-app.md)).
+   nothing is hidden or forbidden by it ([ADR-109](../decisions/proposed/109-a-role-is-a-lens-not-a-separate-app.md)).
 2. **Althar enforces no gates.** Approval belongs to the code host and the
    tracker, where the team sets it. A stage is done when its artefact has
    merged on the default branch, which carries the host's gates already
-   ([ADR-111](../decisions/proposed/111-gates-live-on-the-code-host-and-the-tracker.md)).
+   ([ADR-112](../decisions/proposed/112-gates-live-on-the-code-host-and-the-tracker.md)).
 3. **The repository and the tracker are the source of truth.** A feature's
    stage is read from its files and `spec.md`'s frontmatter, with an
    optional mirror in the tracker. Shared team state through the
    self-hosted Althar Cloud comes later and is out of scope
-   ([ADR-109](../decisions/proposed/109-a-feature-moves-through-stages-kept-in-the-repository.md)).
+   ([ADR-110](../decisions/proposed/110-a-feature-moves-through-stages-kept-in-the-repository.md)).
 
 The third has a consequence worth saying first: **with no server, each
 person's own Althar reads the repository and carries on its part.** When
 the spec merges, nobody's Althar sends the designer anything; the
 designer's Althar hears main, sees that the feature's next stage is theirs,
 and its coordinator proposes their tasks
-([ADR-110](../decisions/proposed/110-a-stage-hands-over-when-its-artefact-merges.md)).
+([ADR-111](../decisions/proposed/111-a-stage-hands-over-when-its-artefact-merges.md)).
 
 ## New words
 
 | Word | What it is | Where it lives |
 |---|---|---|
 | **Role** | product, design, engineering, devops, or the project's own. A person picks one or more per project, and looks through one at a time. | Which roles a person has: their Althar, per project. A custom role's definition: `.althar/flow.yaml`. |
-| **Lens** | The defaults a role brings: landing view, pinned panels, board grouping and filters, preset order, notification defaults, sandbox profile, models. | Althar ([ADR-108](../decisions/proposed/108-a-role-is-a-lens-not-a-separate-app.md)). |
+| **Lens** | The defaults a role brings: landing view, pinned panels, board grouping and filters, preset order, notification defaults, sandbox profile, models. | Althar ([ADR-109](../decisions/proposed/109-a-role-is-a-lens-not-a-separate-app.md)). |
 | **Feature** | One intent across its whole life, above tasks. May span repositories. | `specs/<feature>/` in its home repository, optionally mirrored to a tracker project or issue. |
 | **Stage** | Spec → Design → Build → Ship → Operate by default. Each has an owner role, an artefact and the next stage. | `.althar/flow.yaml`, or the default when the file is absent. |
 | **Handoff** | A stage's artefact merged on the default branch: the next stage's owners hear it, and their coordinator proposes their tasks. | Read from the repository; shown on the feature's timeline. |
-| **Panel** | A read-only connector and a view: a cluster's health, a metric, an alert. | Althar's connectors ([ADR-112](../decisions/proposed/112-panels-are-read-only-connectors-with-a-view-devops-first.md)). |
+| **Panel** | A read-only connector and a view: a cluster's health, a metric, an alert. | Althar's connectors ([ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md)). |
 
 The canvas had six stages (Intent, then Spec). Here they are five: the
 intent is the first section of `spec.md`, merged with it. A project that
@@ -72,7 +72,7 @@ In several repositories the feature lives in its home repository's
 `feature:<slug>:<stage>` label; `spec.md` may list a stage's pull requests
 instead. A stage whose merges Althar can't all confirm, as in a
 repository the project doesn't bind, is unverified and hands over nothing
-([ADR-109](../decisions/proposed/109-a-feature-moves-through-stages-kept-in-the-repository.md)).
+([ADR-110](../decisions/proposed/110-a-feature-moves-through-stages-kept-in-the-repository.md)).
 
 **A worked example,** Saved carts, the prototype's feature, has every file
 filled in: `spec.md` with its frontmatter, `design/`, `build.md`,
@@ -174,7 +174,7 @@ Reading the code moved a few things against the canvas:
 - **Nothing reads every repository's main today.** The merge line watches
   main only for an hour after this Althar's own merge (`redWatch` in
   `MergeLine.ts`), so handoffs need a feature sweep of their own, with a
-  catch-up on start ([ADR-110](../decisions/proposed/110-a-stage-hands-over-when-its-artefact-merges.md)).
+  catch-up on start ([ADR-111](../decisions/proposed/111-a-stage-hands-over-when-its-artefact-merges.md)).
 - **The host's gates are read already.** `githubRules.ts`,
   `gitlabRules.ts` and `bitbucketRules.ts` read branch protection,
   rulesets, required checks, required reviews and merge queues into
@@ -218,19 +218,19 @@ flowchart LR
 0. **Prerequisites.** Ops A ([DEV-283](https://linear.app/althar/issue/DEV-283)), the Ops sandbox profile, so the
    devops lens has a profile to default to. DEV-267, which the canvas
    listed here too, is done (#1103).
-1. **Lenses** ([ADR-108](../decisions/proposed/108-a-role-is-a-lens-not-a-separate-app.md)).
+1. **Lenses** ([ADR-109](../decisions/proposed/109-a-role-is-a-lens-not-a-separate-app.md)).
    A role per person per project, a switch in the project's header, and
    each lens's landing view, preset order and notification defaults first:
    cheap, and felt at once. Board grouping by feature and filters next, as
    they need features to group by. Role presets (Spec draft, Runbook,
    Incident look) are built-ins with a brief, model-free like the rest.
-2. **Features and stages** ([ADR-109](../decisions/proposed/109-a-feature-moves-through-stages-kept-in-the-repository.md)).
+2. **Features and stages** ([ADR-110](../decisions/proposed/110-a-feature-moves-through-stages-kept-in-the-repository.md)).
    Read `.althar/flow.yaml` and `specs/*/spec.md` from the default branch;
    a feature card and its timeline, read-only; `Feature:` links, with
    their stage, across the project's repositories; unverified stages; the
    optional tracker mirror. Nothing here acts.
-3. **Handoffs** ([ADR-110](../decisions/proposed/110-a-stage-hands-over-when-its-artefact-merges.md),
-   [ADR-111](../decisions/proposed/111-gates-live-on-the-code-host-and-the-tracker.md)).
+3. **Handoffs** ([ADR-111](../decisions/proposed/111-a-stage-hands-over-when-its-artefact-merges.md),
+   [ADR-112](../decisions/proposed/112-gates-live-on-the-code-host-and-the-tracker.md)).
    The feature sweep reads every bound repository's main and the marked
    pull requests, catching up on start; the coordinator of each next-stage
    owner proposes their tasks, held. "Ready for next" as a soft signal. The host's gates
@@ -240,7 +240,7 @@ flowchart LR
    (a document, as today), a canvas exported into `specs/<feature>/design/`
    on the person's word, Figma links and screenshots there. A Figma
    connector only if links and screenshots fall short (open question 1).
-5. **DevOps** ([ADR-112](../decisions/proposed/112-panels-are-read-only-connectors-with-a-view-devops-first.md)).
+5. **DevOps** ([ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md)).
    Kubernetes and Prometheus panels, read-only, and the tools agents read
    them with; [Ops B, DEV-284](https://linear.app/althar/issue/DEV-284) (environments, the plan/apply gate,
    locks, a run log);
@@ -260,16 +260,16 @@ canvas group).
 ## Decided, from the canvas's questions
 
 - **The team model:** the repository and the tracker are the source, and
-  the Cloud syncs later ([ADR-109](../decisions/proposed/109-a-feature-moves-through-stages-kept-in-the-repository.md)).
+  the Cloud syncs later ([ADR-110](../decisions/proposed/110-a-feature-moves-through-stages-kept-in-the-repository.md)).
 - **Where a stage's state lives:** read from the artefacts and `spec.md`'s
-  frontmatter, mirrored to the tracker where the project says so (ADR-109).
+  frontmatter, mirrored to the tracker where the project says so (ADR-110).
 - **Roles:** per person per project, several allowed, one looked through at
-  a time ([ADR-108](../decisions/proposed/108-a-role-is-a-lens-not-a-separate-app.md)).
+  a time ([ADR-109](../decisions/proposed/109-a-role-is-a-lens-not-a-separate-app.md)).
 - **Gates and CODEOWNERS:** gates are the host's and the tracker's; Althar
   reads CODEOWNERS to show who owns what, and suggests the lines, but
-  enforces nothing ([ADR-111](../decisions/proposed/111-gates-live-on-the-code-host-and-the-tracker.md)).
+  enforces nothing ([ADR-112](../decisions/proposed/112-gates-live-on-the-code-host-and-the-tracker.md)).
 - **The first devops sources:** Kubernetes and Prometheus, read-only
-  ([ADR-112](../decisions/proposed/112-panels-are-read-only-connectors-with-a-view-devops-first.md)).
+  ([ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md)).
 
 ## Open questions, for Balázs
 
@@ -281,7 +281,7 @@ Each has a recommendation; none is decided.
    every agent and reviewer can read today, offline and in the diff. A
    connector (reading frames and comments, exporting on change) comes
    once teams say the screenshots go stale. It would be a read-only
-   connector of [ADR-112](../decisions/proposed/112-panels-are-read-only-connectors-with-a-view-devops-first.md)'s
+   connector of [ADR-113](../decisions/proposed/113-panels-are-read-only-connectors-with-a-view-devops-first.md)'s
    kind. **Open.**
 2. **Which role comes after engineering?** *Recommended: product.* The
    chain starts with the spec, and without product's lens and stage there
@@ -305,7 +305,7 @@ Each has a recommendation; none is decided.
    prototype draws them apart, with Intent as the tracker issue and Spec
    as `spec.md`. *Recommended: five by default, six where a project's
    `flow.yaml` says so,* since a tracker issue merges nowhere and so can't
-   hand over by the rule in ADR-110. **Open.**
+   hand over by the rule in ADR-111. **Open.**
 
 Two smaller ones came up while reading the code:
 

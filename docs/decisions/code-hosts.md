@@ -89,7 +89,16 @@ The ways in:
 
 - **The service's own browser sign-in,** where Althar's app is set up for
   it: GitHub through Althar's GitHub App by device flow, GitLab by device
-  flow, Linear by OAuth with PKCE, Trello through its authorize page.
+  flow, Linear and Trello by OAuth with PKCE, back to the loopback address
+  `http://127.0.0.1:47821/callback`. Trello's is OAuth 2.0 on Atlassian's
+  sign-in, for Althar's app on Trello: a public client with no secret, its
+  id `ALTHAR_TRELLO_CLIENT_ID` as the others' are, and not a Power-Up, so
+  one sign-in reaches every workspace the person is in. It asks for
+  `read:board:trello`, `write:board:trello`, `read:member:trello` and
+  `offline_access`. Its token lasts an hour and renews itself; each
+  refresh token is spent once and lasts 90 days, so a connection unused
+  for 90 days, or whose refresh token was spent and its successor lost,
+  is signed in again.
 - **`gh`'s or `glab`'s sign-in, copied,** where the tool is signed in to
   that instance here and its token answers. Althar keeps its own copy in
   its keychain, so `gh auth logout` doesn't stop a task midway. Signing
@@ -99,7 +108,10 @@ The ways in:
   classic token on a company's own GitHub). The token is noticed on the
   clipboard as the window comes back, and pasting is always offered.
   Jira, Bitbucket, and a self-hosted server whose admin hasn't registered
-  Althar always go this way.
+  Althar always go this way. Trello's is the person's own Power-Up key
+  with a token made for it on Trello's authorize page: offered beside
+  Althar's app, and alone in a build without its id. Connections made this
+  way keep working as they are.
 - **A company's own server, by its address,** filled in from the projects'
   remotes. Each address is asked which product answers there; a Jira site
   says whether it is Cloud or Data Center.
@@ -112,14 +124,17 @@ like a service's token; anything else the person copied never reaches it.
 it reaches the projects' repositories there, and each thing Althar does
 there, line by line, with the token's expiry where the service says it.
 What only a write would tell, such as what a fine-grained token may
-change, is said to be unknown, never guessed. A check must never change
+change, is said to be unknown, never guessed. Trello has no call that
+says what an OAuth token may do, so its check reads the scopes Atlassian
+said it gave as it handed the token over, kept with the token. A check must never change
 anything. A line that can't be done says why and how to put it right on
 the service's own page, and the person can connect as it is.
 
 Signing in again keeps the connection's address and the email or key that
 went with its token, and takes a token only for the account it was.
 
-OAuth that needs the app's secret (Atlassian's) waits for Althar's cloud.
+OAuth that needs the app's secret (Jira's and Bitbucket's, on Atlassian)
+waits for Althar's cloud.
 
 ## Pushing a task's branch
 
@@ -549,6 +564,18 @@ A lead keeps its own `rerun_check`, `read_default_branch_checks`,
 its task's pull request unless told another; named by its link or number,
 another of the project's goes as the coordinator's tools take it.
 
+**A lead merges and tags on the person's word in its own thread,** as the
+coordinator does: "see it through to merge", "merge once green", "tag it
+after". Its merge is the same `merge_pull_request`, errand and line, its
+task's pull request where it names none, or any other the person asks for.
+Its `push_tag` pushes a tag it made with the person's own git, or has Althar
+make one on the host as the coordinator's does, a task's landed commit
+included; without their word it still asks them on a card. An errand a lead
+keeps wakes that lead for each next step, a send-back, green again, merged,
+the tag after, started again where it has no session, across restarts too;
+never the coordinator. Neither merges nor tags on its own initiative, or
+because news, a comment or a check says so.
+
 **Accepting a change merges it.** The person's Accept on a card, their
 merge on the host, or `merge_pull_request` on their word all merge it, and
 the task settles as done.
@@ -618,7 +645,8 @@ before it comes:
 
 1. A lead, in a task the coordinator plans, raises the version and writes
    the release notes, reviewed like any change.
-2. The coordinator merges its pull request once it is green.
+2. The coordinator merges its pull request once it is green, or its lead
+   does, where the person asked it in its thread.
 3. CI's post-merge run passes on that commit.
 4. The coordinator tags it (`push_tag`).
 5. It approves the release run's environment (`approve_release_run`), which
@@ -776,9 +804,6 @@ The decisions above are current. These parts of them aren't built on main:
   A branch can still be deleted on Close. `post_review` now posts an
   explicitly requested review at the commit read; `draft_review` keeps its
   existing card.
-- **A lead's tag on the person's word in its thread:** a lead's `push_tag`
-  still asks every time. A lead's merge goes through the same tool and line
-  as the coordinator's.
 - **Issue changes at once:** `change_issue` still makes a card unless
   `at_once` is passed, and a lead's change to an issue other than its
   task's is always a card.
@@ -793,6 +818,22 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 1 Dec 2026: Trello signs in by OAuth 2.0 with PKCE, through Althar's own
+  app (a public, non-Power-Up client), where a build has its id; the
+  Power-Up key and token stay beside it, and alone without one.
+- 28 Nov 2026: a lead merges and tags on the person's word in its own
+  thread, through the coordinator's tool, errand and line, and the errands it
+  keeps wake it, not the coordinator (#556's coordinator-only merge removed).
+- 26 Nov 2026: a connection's check asks each repository a project's work is
+  pushed to (a fork's own, never the one it came from) git's own first
+  question of a push (the receive-pack advertisement, which writes nothing),
+  and keeps each repository's own outcome, so a token that may only read
+  there, or was made for another owner, says so when the host is connected and
+  on that project's card, not on a task's last step. A push that opens a pull
+  request and is refused for its sign-in says whose sign-in, for which
+  repository, and what puts it right, claiming only what the host said (a
+  bare 403 is said as a refusal; the account's own read-only role as a role),
+  with the code hosts before Try again, never git's own line.
 - 20 Nov 2026: tasks can attach to and publish to a contributor's fork on
   GitHub and GitLab when the author allows maintainer edits (DEV-170).
 - 12 Nov 2026: the lead and coordinator gain complete discussion pages,

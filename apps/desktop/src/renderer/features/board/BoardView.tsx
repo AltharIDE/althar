@@ -4,9 +4,9 @@ import {
   type BoardTask,
   type ChangeSummary,
   type HeldForShip,
-  type WorkPlaces,
   issuesWordOf,
   type PlanStep,
+  type HomeWorkers,
   type ReviewBrief,
 } from '@althar/contracts'
 import {
@@ -18,49 +18,58 @@ import {
   BoardDivider,
   BoardEmpty,
   type BoardFolds,
-  BoardLane,
   BoardList,
   BranchChip,
-  Button,
   CallCard,
-  CommandChip,
   Fact,
   FactLine,
   FileChips,
   Findings,
+  FoldedRow,
   KeptRow as KitKeptRow,
-  LinkButton,
-  MenuItem,
-  MergeButton,
   NextLine,
   NextRow as KitNextRow,
-  NextStep,
-  Outcome,
   PullChip,
   SettledRow as KitSettledRow,
   ScratchShelf,
   SettleWays,
   StartedBy,
-  TaskKind,
-  TaskStatus,
   Thumbs,
-  trackOf as trackItems,
   type ChangeMarkTone,
-  unreachable,
-  Wait,
-  Problem,
-} from '@althar/ui'
-import { type ComponentProps, Fragment, type ReactNode, useEffect, useState } from 'react'
+} from '@althar/ui/board'
+import { AbandonTask, heldBackWords } from '@althar/ui/chrome'
+import { BoardLane, Outcome, TaskKind, TaskStatus, taskStatusText, unreachable, Wait } from '@althar/ui/foundations'
+import { Button, LinkButton, MenuItem, MergeButton, NextStep, trackOf as trackItems, Problem } from '@althar/ui/primitives'
+import { type ComponentProps, createContext, Fragment, type ReactNode, useContext, useEffect, useState } from 'react'
 
-import { pictureUrl } from '../../../main/pictureAddress'
-import { abandonedBlocker, blockerText, blockerWords } from '../../shared/blockers'
+import { pictureUrl } from '../../../main/places/pictureAddress'
+import { abandonedBlocker, blockerText, blockerWords } from '../../shared/tasks/blockers'
 import { MERGE_QUEUE_STEP, MERGING_STEP } from '../../data/merges'
-import { taskStatusOf } from '../../shared/taskStatus'
-import { busyWords, externalWaitWords, inLineWords, reconnectsWords, waitsWords } from '../../shared/agents'
-import { localText } from '../../shared/local'
-import { askOf, callKindOf, isAnswered, isSettleable, kindWords, takesDone, takesKeep, whereOf } from '../../shared/calls'
-import { moreOf as questionMore } from '../../shared/questions'
-import { productBrand, productName } from '../../shared/products'
+import { taskStatusOf } from '../../shared/tasks/taskStatus'
+import {
+  atOnceWords,
+  busyWords,
+  externalWaitWords,
+  heldWhyWords,
+  inLineWords,
+  reconnectsWords,
+  waitsWords,
+  workerWaitWords,
+} from '../../shared/models/agents'
+import { localText } from '../../shared/tasks/local'
+import {
+  askOf,
+  callKindOf,
+  isAnswered,
+  isSettleable,
+  isUndrafted,
+  kindWords,
+  takesDone,
+  takesKeep,
+  whereOf,
+} from '../../shared/calls/calls'
+import { moreOf as questionMore } from '../../shared/calls/questions'
+import { productBrand, productName } from '../../shared/words/products'
 import {
   checkFailuresOf,
   doingWords,
@@ -74,17 +83,21 @@ import {
   shipText,
   standingOf,
   standingText,
-} from '../../shared/standing'
-import { afterSteps, isAutomatedStep, stepNow, stepText } from '../../shared/steps'
-import { useTaskTitle } from '../../shared/taskTitle'
-import { ago, clock, runningCalmly } from '../../shared/time'
-import { text as stuckText } from '../task/StuckCall'
+} from '../../shared/tasks/standing'
+import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/tasks/steps'
+import { useTaskTitle } from '../../shared/tasks/taskTitle'
+import { ago, clock, runningCalmly } from '../../shared/words/time'
+import { runsOnOf, useWorkers } from '../../shared/computers/useWorkers'
+import { text as stuckText } from '../task/calls/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
+import { ArtifactAsk, ArtifactOnBoard, askedIn, StandaloneAsk } from '../canvases/ArtifactOnBoard'
 import { arrivesQuietly, markArrived, watch } from './arrived'
 import s from './Board.module.css'
-import { type Lanes, movesInLine, type Waiting, yoursOf } from './lanes'
+import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } from './lanes'
+import { useRunningOrder } from './runningOrder'
 import type { LineActions } from './useBoard'
 import type { WorkActions } from './useWorkActions'
+import { useHomeName } from '../../shared/words/homeName'
 
 /*
  * The project's work, as the kit's board lays it out: up next, running,
@@ -113,6 +126,10 @@ export const text = {
   oldestFirst: 'Back to oldest first',
   /** In a row's menu, where Althar asked its agent a turn that waits for a place: let it go, read with the agent's next turn. */
   cancelTurn: 'Cancel this turn',
+  /** In a row held back while the computer lets fewer agents work than the number, where its line was: it starts now. */
+  startAnyway: 'Start anyway',
+  /** The divider over the rows after those held back: they would wait with the person's number too. */
+  waitsAnyway: 'Waiting for an agent to finish',
   /** The quiet divider over work under way held for a usage limit or the connection: it goes on by itself once it can. */
   paused: 'Paused',
   /** The one over tasks started Local that wait for the checkout: another task's there, or the person's changes (ADR-091). */
@@ -128,14 +145,7 @@ export const text = {
   /** A round of work after its plan, in place of Implement, as the person asked its lead for more. */
   followUp: 'Follow-up',
   conversation: 'Conversation',
-  status: {
-    [TaskStatus.Running]: 'Running',
-    [TaskStatus.Yours]: 'Waiting on you',
-    [TaskStatus.Done]: 'Done',
-    [TaskStatus.Paused]: 'Paused',
-    [TaskStatus.Queued]: 'Waiting',
-    [TaskStatus.Stopped]: 'Stopped',
-  } satisfies Record<TaskStatus, string>,
+  status: taskStatusText,
   /** Why a stopped task's lead stopped, in a card's words, where something says; else the card says nothing more. */
   stoppedBy: stepText.stoppedBy,
   carryOn: 'Resume',
@@ -162,6 +172,8 @@ export const text = {
   /** A review at work, reading someone else's pull request. */
   reading: 'Reading',
   reviewDrafted: 'Review drafted',
+  /** A review whose lead finished with nothing drafted to post, as where its draft couldn't be saved: Done settles it. */
+  noDraft: 'No draft to post',
   /** A conflict Althar didn't ask its lead to resolve, though the rules say to: asks it anyway (ADR-030). */
   resolveNow: 'Resolve now',
   resolvingNow: 'Asking the lead',
@@ -179,8 +191,8 @@ export const text = {
     NonNullable<ReviewBrief['verdict']>,
     string
   >,
-  allow: 'Allow',
-  deny: 'Don’t allow',
+  /** Before the command a permission's card says it asks to run. */
+  wantsToRun: 'Wants to run',
   /** What a question's card offers: to answer it, in its task. */
   answer: 'Answer',
   /** A stuck step whose agent is signed out, from its card: Settings, at its sign-in, started. */
@@ -197,6 +209,8 @@ export const text = {
   keepHint: 'Take it out of Needs you as it is, with its page still up. Writing to it brings it back.',
   /** The two the Settled lane's head names, while something is kept for later; the one showing in ink. */
   settledOrKept: 'Settled or kept for later',
+  /** Running's orders, from the menu on its head: the oldest first, as it is until the person picks, or by where each stands. */
+  runningOrder: { label: 'Order', oldest: 'Oldest first', status: 'Status' },
   settledShelf: 'Settled',
   keptShelf: 'Kept',
   /** When a kept task was kept, under its title. */
@@ -222,6 +236,8 @@ export interface TeamActions {
   /** Holds it, out of the line, until it is started. */
   readonly hold: (planId: string) => Promise<void>
   readonly change: (taskId: string) => void
+  /** Abandons a task, asked first here: its row leaves Up next at once; whether it went through. */
+  readonly abandon?: (taskId: string) => Promise<boolean>
 }
 
 /** What the home's dock holds: a task, by its id, or a call. */
@@ -421,10 +437,17 @@ const findingsOf = (reviewing: ReviewBrief) => {
 }
 
 /** The card's own props, without how it opens. */
-/** The kit's card, its title typed in where an agent renames the task (the person's own rename shows at once). */
-function BoardCard({ taskId, ...props }: BoardCardProps & { taskId: string }) {
-  return <KitBoardCard {...props} title={useTaskTitle(taskId, props.title)} />
+/**
+ * The kit's card, its title typed in where an agent renames the task (the person's own rename shows at once), and the
+ * worker it runs on named on hover, where one holds it (ADR-103).
+ */
+function BoardCard({ taskId, workerId, ...props }: BoardCardProps & { taskId: string; workerId?: string | undefined }) {
+  const runsOn = runsOnOf(useContext(Workers), workerId)
+  return <KitBoardCard {...props} title={useTaskTitle(taskId, props.title)} runsOn={runsOn} />
 }
+
+/** The home's workers, read once for the whole board, for each card to name the one its task runs on. */
+const Workers = createContext<HomeWorkers | null>(null)
 
 /** The kit's settled and kept rows, typed in the same way. */
 function SettledRow({ taskId, ...props }: ComponentProps<typeof KitSettledRow> & { taskId: string }) {
@@ -506,29 +529,47 @@ export const runningCardOf = (work: BoardTask, now: string, name: (id: string | 
   return card
 }
 
-const runningCard = (work: BoardTask, now: string, name: (id: string | null) => string): Card => {
-  // Held for a usage limit or the connection, waiting for a free agent, or stopped, it says so rather than that it runs: where it
-  // stands is its card's, as its header and the home say it (`taskStatusOf`).
+/**
+ * Where a card in Running stands and the word it says: all Status sorts by, so apart from the rest of its card, which is
+ * costly to build. Held for a usage limit or the connection, waiting for a free agent, or stopped, it says so rather than
+ * that it runs: where it stands is its card's, as its header and the home say it (`taskStatusOf`).
+ */
+const runningSaid = (work: BoardTask): { readonly status: TaskStatus; readonly word: string } => {
   const status = taskStatusOf(work)
-  const still: Pick<Card, 'status' | 'word' | 'why'> | null =
-    status === TaskStatus.Running && work.externalWait !== undefined
-      ? { status, word: 'Waiting', why: externalWaitWords(work.externalWait, clock) }
-      : status === TaskStatus.Paused && work.waits !== null
-        ? {
-            status,
-            word: text.status[status],
-            why: waitsWords(name(work.waits.agentId), clock(work.waits.until), undefined, work.waits.left),
-          }
-        : status === TaskStatus.Paused && work.reconnects != null
-          ? { status, word: text.status[status], why: reconnectsWords(work.reconnects, clock) }
-          : status === TaskStatus.Queued
-            ? { status, word: text.status[status], ...(work.queued === null ? {} : { why: busyWords(work.queued) }) }
-            : status === TaskStatus.Stopped
-              ? { status, word: text.status[status], ...(work.stopped?.by == null ? {} : { why: text.stoppedBy[work.stopped.by] }) }
-              : // Its folder set up before its lead starts: what holds it, in place of the step its lead hasn't begun.
-                work.settingUp != null
-                ? { status: TaskStatus.Running, word: text.settingUp[work.settingUp] }
-                : null
+  if (status === TaskStatus.Running && work.externalWait !== undefined) return { status, word: text.status[TaskStatus.Queued] }
+  if (
+    (status === TaskStatus.Paused && (work.waits !== null || work.reconnects != null)) ||
+    status === TaskStatus.Queued ||
+    status === TaskStatus.Stopped
+  )
+    return { status, word: text.status[status] }
+  // Its folder set up before its lead starts: what holds it, in place of the step its lead hasn't begun.
+  if (work.settingUp != null) return { status: TaskStatus.Running, word: text.settingUp[work.settingUp] }
+  switch (work.kind) {
+    case 'plain':
+      return { status: TaskStatus.Running, word: text.working }
+    case 'review':
+      return { status: TaskStatus.Running, word: text.reading }
+    case 'change':
+      return { status: TaskStatus.Running, word: stepWordOf(work) }
+    default:
+      return unreachable(work.kind)
+  }
+}
+
+/** Under its word, why it stands still, where it does. */
+const runningWhy = (work: BoardTask, status: TaskStatus, name: (id: string | null) => string): Pick<Card, 'why'> => {
+  if (status === TaskStatus.Running) return work.externalWait === undefined ? {} : { why: externalWaitWords(work.externalWait, clock) }
+  if (status === TaskStatus.Paused) {
+    if (work.waits !== null) return { why: waitsWords(name(work.waits.agentId), clock(work.waits.until), undefined, work.waits.left) }
+    return work.reconnects == null ? {} : { why: reconnectsWords(work.reconnects, clock) }
+  }
+  if (status === TaskStatus.Queued) return work.queued === null ? {} : { why: busyWords(work.queued) }
+  return status === TaskStatus.Stopped ? whyStopped(work) : {}
+}
+
+const runningCard = (work: BoardTask, now: string, name: (id: string | null) => string): Card => {
+  const said = { ...runningSaid(work), ...runningWhy(work, taskStatusOf(work), name) }
   const beforeWork = work.queued !== null && work.inLine === true
   const base = {
     kind: kindOf(work),
@@ -541,13 +582,11 @@ const runningCard = (work: BoardTask, now: string, name: (id: string | null) => 
   }
   switch (work.kind) {
     case 'plain':
-      return { ...base, status: TaskStatus.Running, word: text.working, ...still }
+      return { ...base, ...said }
     case 'review':
       return {
         ...base,
-        status: TaskStatus.Running,
-        word: text.reading,
-        ...still,
+        ...said,
         ...(work.reviewing == null
           ? {}
           : { object: theirs(work.reviewing), foot: <Fact>{text.findingsSoFar(work.reviewing.findings)}</Fact> }),
@@ -555,12 +594,9 @@ const runningCard = (work: BoardTask, now: string, name: (id: string | null) => 
     case 'change': {
       const { steps, at, done } = trackOf(work)
       const change = work.change
-      const status = still?.status ?? TaskStatus.Running
       return {
         ...base,
-        status,
-        word: stepWordOf(work),
-        ...still,
+        ...said,
         // A track of one step says nothing more than its word; before any work it has no progress to show.
         ...(steps.length > 1 && !beforeWork ? { track: trackItems(steps, at, at, done) } : {}),
         ...(beforeWork
@@ -582,6 +618,91 @@ const runningCard = (work: BoardTask, now: string, name: (id: string | null) => 
 }
 
 /**
+ * The words a card in Running says, in the order Status puts them: what an agent or Althar is at work on, in the order the
+ * work goes; then what waits on something. "Waiting" is what waits outside and what waits for a free agent alike.
+ */
+const SAID_IN_ORDER: ReadonlyArray<string | undefined> = [
+  text.settingUp.install,
+  text.settingUp.kept,
+  text.conversation,
+  text.step.implement,
+  text.followUp,
+  text.working,
+  text.step.review,
+  text.reading,
+  stepNow('conflict'),
+  stepNow('checks'),
+  stepNow('publish'),
+  stepNow('publish', 'ready'),
+  stepNow('pushing'),
+  stepNow('merging'),
+  stepNow('checks_running'),
+  stepNow('publish', 'merge'),
+  stepNow('merge_queue'),
+  text.status[TaskStatus.Queued],
+  text.status[TaskStatus.Paused],
+]
+
+/** Where a card in Running goes by Status, from what it says: by its word; after those, one that needs the person; stopped last. */
+const saidRank = (work: BoardTask): number => {
+  const { status, word } = runningSaid(work)
+  if (status === TaskStatus.Stopped) return SAID_IN_ORDER.length + 1
+  // A conflict its lead wasn't asked to resolve: its card says why, with Resolve now for the person.
+  if (work.conflictUnsent != null) return SAID_IN_ORDER.length
+  return SAID_IN_ORDER.indexOf(word)
+}
+
+/** Running's cards in the order the person picked; by status, each keeps its place among those that say what it does. */
+export const runningIn = (running: ReadonlyArray<BoardTask>, order: RunningOrder): ReadonlyArray<BoardTask> =>
+  order === 'oldest'
+    ? running
+    : running
+        .map((work) => ({ work, rank: saidRank(work) }))
+        .toSorted((a, b) => a.rank - b.rank)
+        .map(({ work }) => work)
+
+/** Who stopped a task and the reason they gave, or the task its work went on in, under its title; nothing where nothing says. */
+const whyStopped = (work: BoardTask): Pick<Card, 'why'> => {
+  const why = stoppedWords(work.stopped)
+  return why === undefined ? {} : { why }
+}
+
+/**
+ * A task stopped because its work went on in another (`stopped.into`): one quiet row, its title, when, and that task, which
+ * opens it; Resume at its end on hover, which tells its lead to go on, as a stopped card's does.
+ */
+function Folded({
+  work,
+  now,
+  actions,
+  onOpen,
+}: {
+  work: BoardTask
+  now: string
+  actions: CardActions | undefined
+  onOpen: (threadId: string) => void
+}) {
+  const into = work.stopped?.into
+  const sendBack = actions?.sendBack
+  return (
+    <FoldedRow
+      data-move={work.taskId}
+      title={useTaskTitle(work.taskId, work.title)}
+      into={into?.title ?? ''}
+      {...(into === undefined ? {} : { onOpenInto: () => onOpen(into.threadId) })}
+      {...(work.stopped?.at == null ? {} : { at: ago(work.stopped.at, new Date(now)) })}
+      onOpen={() => onOpen(work.threadId)}
+      {...(sendBack === undefined
+        ? {}
+        : {
+            onResume: () => void sendBack(work, work.conflictUnsent == null ? text.carryOnNote : text.carryOnMergingNote, true),
+            resuming: actions?.sending?.has(work.taskId) ?? false,
+          })}
+    />
+  )
+}
+
+/**
  * A task whose lead stopped with no agent on it: the person's to carry on or abandon. When it stopped, not a running time, and why
  * in plain words, with its branch and what changed in it, and Carry on, which tells the lead to go on. A conflict with the default
  * branch is one line under that, not why it waits: Carry on tells the lead to merge it in first.
@@ -599,8 +720,8 @@ export const stoppedCardOf = (work: BoardTask, now: string, actions?: CardAction
     status: TaskStatus.Stopped,
     // A draft whose plan never came didn't stop: it has no plan, and nothing stopped it.
     word: work.unplanned === true ? text.unplanned : text.status[TaskStatus.Stopped],
-    // What stopped it, where something says; the word Stopped says the rest.
-    ...(work.stopped?.by == null || work.unplanned === true ? {} : { why: text.stoppedBy[work.stopped.by] }),
+    // Who stopped it and why, where something says; the word Stopped says the rest.
+    ...(work.unplanned === true ? {} : whyStopped(work)),
     // When, where something says; else no time.
     ...(work.stopped?.at == null ? {} : { at: ago(work.stopped.at, new Date(now)) }),
     ...(sendBack === undefined && work.conflictUnsent == null
@@ -668,6 +789,7 @@ const FAILED: ReadonlySet<string> = new Set([
   'failed_to_start',
   'not_connected',
   'transient',
+  'push_refused',
 ])
 
 /** A stuck step that signing its agent in again puts right: whose agent, by id; null for any other. */
@@ -675,21 +797,44 @@ const signInFor = (stuck: BoardCall['stuck']): string | null =>
   stuck !== null && (stuck.why === 'signed_out' || stuck.why === 'sign_in_ended') ? stuck.agentId : null
 
 /**
- * A task that waits on a call of the person's: the call's kind, and why, under its title; a permission's command under that.
+ * What a permission asks to be allowed, in a line: the command it would run; what can't be undone, by its name; else what
+ * the agent said it wants to do. A Local task's ask for its checkout says what Althar asks.
+ */
+const askedOf = (call: BoardCall): Pick<Card, 'why' | 'command' | 'commandWhole'> =>
+  call.irreversible !== undefined
+    ? { why: call.irreversible.verb }
+    : call.kind === 'permission' && call.command !== null
+      ? { why: text.wantsToRun, command: call.label ?? call.command, commandWhole: call.command }
+      : { why: call.title }
+
+/**
+ * A permission, or a checkout ask, of a task the board shows no card of as waiting: an artifact's chat, or a plan not
+ * started. The same card as a waiting task's: its task's title, what it asks, and its task a press away, to decide there.
+ */
+export const permissionCardOf = (call: BoardCall, artifact = false): Card => ({
+  status: TaskStatus.Yours,
+  word: callKindOf(call),
+  title: whereOf(call),
+  at: ago(call.createdAt),
+  // An artifact's chat never has its command on the board: it is in its chat.
+  ...(artifact ? { why: askedIn(call), whyOneLine: true } : askedOf(call)),
+})
+
+/** Whether a call asks for an answer of yes or no: a permission, or a checkout; not a question or a stuck step. */
+const isAsk = (call: BoardCall) => call.stuck === null && call.kind !== 'question'
+
+/**
+ * A task that waits on a call of the person's: the call's kind, and why, under its title; for a permission, what it asks to
+ * be allowed, in a line. It is answered in its task.
  * A step stuck because something failed says so as a problem, and where signing its agent in again puts it right, its strip
  * does that, in place (`onSignIn`); once signed in, its task's Try again picks up where it stopped.
  */
 export const waitingCardOf = ({ task, call }: Waiting, name: (id: string | null) => string, onSignIn?: (agentId: string) => void): Card => {
   const base = { status: TaskStatus.Yours, kind: kindOf(task), ...localOf(task), ...towardOf(task), title: task.title, ...fromOf(task) }
-  // What it asks, or what it wants to do; for a step that needs the person, what stopped it.
+  // What it asks; for a step that needs the person, what stopped it.
   const why =
     call.stuck === null
-      ? call.kind === 'permission' && call.command !== null
-        ? // What it asks is often the command itself, which the chip below shows, once.
-          call.command === call.title || call.title.includes('\n') || call.title.length > 120
-          ? ''
-          : call.title
-        : call.title
+      ? call.title
       : call.stuck.step === 'publish' && call.stuck.why !== 'not_connected'
         ? stuckText.publishing(call.stuck)
         : stuckText.what(call.stuck, name(call.stuck.agentId) || 'The agent')
@@ -699,7 +844,7 @@ export const waitingCardOf = ({ task, call }: Waiting, name: (id: string | null)
     ...base,
     word: callKindOf(call),
     at: ago(call.createdAt),
-    ...(failed ? { problem: why } : { why }),
+    ...(failed ? { problem: why } : isAsk(call) ? askedOf(call) : { why }),
     ...(signIn !== null && onSignIn !== undefined
       ? {
           next: (
@@ -708,9 +853,6 @@ export const waitingCardOf = ({ task, call }: Waiting, name: (id: string | null)
             </NextStep>
           ),
         }
-      : {}),
-    ...(call.kind === 'permission' && call.command !== null
-      ? { object: <CommandChip title={call.command}>{call.label ?? call.command}</CommandChip> }
       : {}),
     // A question's one step is to answer it, in its task.
     ...(call.kind === 'question' ? { next: <NextStep signal>{text.answer}</NextStep> } : {}),
@@ -757,14 +899,17 @@ const readyCard = (work: BoardTask, actions?: CardActions): Card => {
   // What its review after a merge found comes first: the person's Fix it or Leave it, for the change that merged.
   if (work.afterMerge?.state === 'found')
     return { ...base, word: afterMergeText.word(work.afterMerge.findings), ...afterMergeOf(work, actions) }
-  // Held for Ship, whatever kind it is: what waits, and Ship, which is all the person has to do for it.
+  // Held for Ship, whatever kind it is: what waits, and Ship, which is all the person has to do for it; and Keep for later in
+  // its corner where no pull request of it is open, its commits staying held.
   if (work.held !== undefined && work.kind !== 'review') {
     const change = work.change?.state === 'open' ? work.change : null
+    const corner = settleWaysOf(work, actions)
     return {
       ...base,
       word: shipText.word,
       ...(change === null ? (work.branch === null ? {} : { object: <BranchChip name={work.branch} /> }) : { object: pullChip(change) }),
       ...shipOf(work, work.held, change, actions),
+      ...(corner === null ? {} : { corner }),
     }
   }
   switch (work.kind) {
@@ -789,7 +934,11 @@ const readyCard = (work: BoardTask, actions?: CardActions): Card => {
       const findings = work.reviewing == null ? null : findingsOf(work.reviewing)
       return {
         ...base,
-        word: isAnswered(work.reviewing) ? text.finished : text.reviewDrafted,
+        word: isAnswered(work.reviewing)
+          ? text.finished
+          : isUndrafted(work.reviewing) && work.phase === 'ready'
+            ? text.noDraft
+            : text.reviewDrafted,
         ...(work.reviewing == null ? {} : { object: theirs(work.reviewing) }),
         ...(findings === null ? {} : { foot: findings }),
         ...(ways === null ? {} : { corner: ways }),
@@ -1009,7 +1158,7 @@ const settleWaysOf = (work: BoardTask, actions: CardActions | undefined): ReactN
   const { markDone, keep } = actions ?? {}
   if (markDone === undefined || keep === undefined) return null
   const done = isSettleable(work) && takesDone(work)
-  const keeps = takesKeep({ phase: work.phase, state: work.state, pullOpen: work.change?.state === 'open', held: work.held })
+  const keeps = takesKeep({ phase: work.phase, state: work.state, pullOpen: work.change?.state === 'open' })
   if (!done && !keeps) return null
   return (
     <SettleWays
@@ -1105,42 +1254,8 @@ const readyOf = (work: BoardTask, change: ChangeSummary, actions: CardActions | 
   }
 }
 
-const roleWords = { lead: 'Lead', reviewer: 'Reviewer', helper: 'Helper' } as const
-const placeWords = { starting: 'Starting', turn: 'In a turn', background: 'Background work' } as const
-
-function AgentPlaces({ places, name }: { readonly places: WorkPlaces; readonly name: (id: string) => string }) {
-  const limit = places.atOnce < places.configured ? ` · Temporarily limited to ${places.atOnce}` : ''
-  const title = `${places.busy} of ${places.configured} agent places in use`
-  if (places.holders.length === 0 && limit === '' && !places.offline) return <p className={s.places}>{title}</p>
-  return (
-    <details className={s.places}>
-      <summary>
-        {title}
-        {limit}
-      </summary>
-      {places.offline && <p>Waiting for the connection</p>}
-      {limit !== '' && <p>New work is paced while this computer is under load.</p>}
-      {places.holders.length > 0 && (
-        <ul aria-label="Agents using a place">
-          {places.holders.map((holder) => (
-            <li key={`${holder.taskId}/${holder.role ?? ''}/${holder.threadId ?? ''}`}>
-              <span className={s.placeTask} title={holder.title}>
-                {holder.title || 'Untitled task'}
-              </span>
-              <span className={s.placeRole}>
-                {roleWords[holder.role ?? 'lead']}
-                {holder.agentId === undefined ? '' : ` · ${name(holder.agentId)}`} ·{' '}
-                {placeWords[holder.reason ?? (holder.kept ? 'background' : 'turn')]}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </details>
-  )
-}
-
 export function BoardView({
+  projectId,
   lanes,
   agents,
   now,
@@ -1154,7 +1269,10 @@ export function BoardView({
   onTalk,
   team,
   onSignIn,
+  onPlaces,
 }: {
+  /** The project it is the board of: an artifact's card reads the artifact from it. Without it, an artifact's card is its chat's. */
+  projectId?: string
   lanes: Lanes
   agents: ReadonlyArray<AgentStatus>
   /** The time now, for countdowns and how long work has run. */
@@ -1182,12 +1300,20 @@ export function BoardView({
   team?: TeamActions
   /** Opens Settings at an agent's sign-in, started: a step stuck on it offers that from its card. Without it, the card only opens its task. */
   onSignIn?: (agentId: string) => void
+  /**
+   * Opens this computer's load and agents, from Up next's line over what is held back (how many may work for now, of the
+   * number); without it, that is words alone, as where the meter is off.
+   */
+  onPlaces?: () => void
 }) {
   const name = (id: string | null) => agents.find((agent) => agent.id === id)?.name ?? id ?? ''
   // Clearing a chat off Scratch settles it, as Done does a task.
   const clear = actions?.markDone
   // Which of Settled's tabs shows, while something is kept for later.
   const [shelf, setShelf] = useState<'settled' | 'kept'>('settled')
+  const [order, setOrder] = useRunningOrder()
+  const workers = useWorkers(true)
+  const running = runningIn(lanes.running, order)
   // What Settled draws has moved into it: once drawn, it arrives there no more, whatever the board does next. What is drawn
   // outside it is watched: only a task that settles while watched moves in.
   const settledShown = shelf === 'settled' || lanes.kept.length === 0
@@ -1214,9 +1340,18 @@ export function BoardView({
 
   // The plans starting from their rows, by id, until the runtime has answered.
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
+  // The row whose Abandon is being asked about, and the last one the runtime wouldn't abandon, which says why over the line.
+  const [asking, setAsking] = useState<string | null>(null)
+  const [unabandoned, setUnabandoned] = useState<string | null>(null)
+  const abandonFailed = unabandoned === null ? undefined : actions?.failed[unabandoned]?.message
   const { continuing, free, paused } = lanes
   // What waits for an agent's place, what continues and the line in the one order places are given in; then the plans.
   const waitingRows = lanes.next.slice(0, continuing + free)
+  // Of those, the ones held back for now: they would be at work with the person's number, but memory or the CPU lets fewer
+  // work. They are the first in line; a heading over them says so, and how many may work, and one over the rest that they
+  // would wait anyway.
+  const heldRows = waitingRows.filter((work) => work.queued?.held !== undefined)
+  const heldBy = heldRows[0]?.queued ?? null
   const planRows = lanes.next.slice(continuing + free, lanes.next.length - paused)
   // What is paused for a limit or the connection, and, under a divider of its own, what waits for its checkout (ADR-091).
   const pausedRows = lanes.next.slice(lanes.next.length - paused)
@@ -1231,12 +1366,17 @@ export function BoardView({
     // Under way, it goes on with its step: a change's, as its card in Running would say it; a plain task or a review just goes on.
     // Not one that waits for its checkout: nothing of it has begun (ADR-091).
     const goesOn = (waits && work.inLine !== true) || (pausedRow && work.waitsForCheckout == null)
+    const held = waits && work.queued?.held !== undefined
+    // Held back, a row that goes on says its place, as one in line does: its busy agents' count, under the number, would
+    // read as room to spare.
     const reason = waits
       ? work.queued === null
         ? text.startsIn(0)
-        : work.inLine === true
-          ? inLineWords(index + 1)
-          : busyWords(work.queued)
+        : work.queued.worker !== undefined
+          ? workerWaitWords(work.queued.worker, work.queued)
+          : work.inLine === true || held
+            ? inLineWords(index + 1)
+            : busyWords(work.queued)
       : pausedRow
         ? work.waitsForCheckout != null
           ? localText.after(work.waitsForCheckout)
@@ -1274,7 +1414,9 @@ export function BoardView({
         reason={after ?? reason}
         onOpen={() => onOpen(work.threadId)}
         {...teamOf(work)}
-        text={{ task: unnamed }}
+        // Held back, it starts now as the person's own start, whatever is free: in its line's place, as Start is for a plan.
+        {...(held && line !== undefined ? { onStart: () => line.startAnyway(work.taskId) } : {})}
+        text={{ task: unnamed, ...(held ? { start: text.startAnyway } : {}) }}
       />
     )
   }
@@ -1308,120 +1450,149 @@ export function BoardView({
           {...(start === undefined ? {} : { onStart: start })}
           {...(hold === undefined ? {} : { onHold: hold })}
           onChange={() => team.change(work.taskId)}
+          {...(team.abandon === undefined ? {} : { onAbandon: () => setAsking(work.taskId) })}
         />
       ),
     }
   }
 
+  // Who holds work back, by the window's name for it: This Mac, or the home's.
+  const { title: home } = useHomeName()
   return (
-    <Board
-      label={text.label}
-      {...(folds === undefined ? {} : { folds })}
-      {...(onFoldsChange === undefined ? {} : { onFoldsChange })}
-      // What moves its cards: the lanes as shown, the shelf Settled shows, and what grows or shrinks a card (a press under
-      // way, what failed); not the clock, nor anything drawn again around it.
-      version={[
-        lanes,
-        shelf,
-        starting,
-        closing?.busy,
-        closing?.failed,
-        actions?.failed,
-        actions?.merging,
-        actions?.pushing,
-        actions?.settling,
-        actions?.resolving,
-        actions?.sending,
-        actions?.shipping,
-        actions?.answeringAfterMerge,
-      ]}
-    >
-      <BoardColumn
-        lane={BoardLane.Next}
-        count={lanes.upNext}
-        filled={lanes.next.length > 0 || lanes.stopped.length > 0}
-        // Chats on Scratch, off the lanes: one chip, opened in place, by their latest exchange; Clear settles one. It heads
-        // Up next whether anything waits there or not.
-        lead={
-          <ScratchShelf
-            chats={lanes.scratch.map((chat) => ({
-              id: chat.taskId,
-              title: chat.title,
-              ...(chat.latest === undefined ? {} : { said: { by: chat.latest.by, text: chat.latest.said } }),
-              at: ago(chat.latest?.at ?? chat.createdAt, new Date(now)),
-              ...(chat.phase === 'running' ? { running: true } : {}),
-            }))}
-            onOpen={(taskId) => {
-              const chat = lanes.scratch.find((one) => one.taskId === taskId)
-              if (chat !== undefined) onOpen(chat.threadId)
-            }}
-            {...(clear === undefined ? {} : { onClear: (taskId: string) => void clear(taskId) })}
-            text={{ chip: text.scratch, label: text.scratchLabel }}
-          />
-        }
-        // Whenever nothing is in Up next, it says where work comes from.
-        {...(lanes.next.length === 0 && lanes.stopped.length === 0
-          ? {
-              empty: (
-                <BoardEmpty
-                  title={text.upNextEmpty.title}
-                  {...(onTalk === undefined ? {} : { action: <LinkButton onClick={onTalk}>{text.upNextEmpty.talk}</LinkButton> })}
-                >
-                  {text.upNextEmpty.how}
-                </BoardEmpty>
-              ),
-            }
-          : {})}
+    <Workers.Provider value={workers}>
+      <Board
+        label={text.label}
+        {...(folds === undefined ? {} : { folds })}
+        {...(onFoldsChange === undefined ? {} : { onFoldsChange })}
+        // What moves its cards: the lanes as shown, the shelf Settled shows, and what grows or shrinks a card (a press under
+        // way, what failed); not the clock, nor anything drawn again around it.
+        version={[
+          lanes,
+          shelf,
+          order,
+          starting,
+          closing?.busy,
+          closing?.failed,
+          actions?.failed,
+          actions?.merging,
+          actions?.pushing,
+          actions?.settling,
+          actions?.resolving,
+          actions?.sending,
+          actions?.shipping,
+          actions?.answeringAfterMerge,
+        ]}
       >
-        {waitingRows.length > 0 && lanes.workPlaces !== undefined && <AgentPlaces places={lanes.workPlaces} name={name} />}
-        {line?.failed != null && <Problem className={s.failure}>{line.failed}</Problem>}
-        {line !== undefined && lanes.reordered && waitingRows.length > 1 && (
-          <BoardDivider end={<LinkButton onClick={line.oldestFirst}>{text.oldestFirst}</LinkButton>}>{text.yourOrder}</BoardDivider>
-        )}
-        {waitingRows.length + planRows.length > 0 && (
-          // One order, the one places are given in: a row goes anywhere in it, a plan starting where it is put or where a row
-          // is put below it. Planned heads the first plan after what waits.
-          <NextLine
-            rows={[...waitingRows, ...planRows].map((work) => ({
-              id: work.taskId,
-              title: work.title,
-              group: planRows.includes(work) ? 'planned' : 'waiting',
-            }))}
-            heads={{ planned: <BoardDivider>{text.planned}</BoardDivider> }}
-            // While a row is dragged, each says the place it would take.
-            render={(id, place) => {
-              const work = lanes.next.find((one) => one.taskId === id)
-              return work === undefined ? null : nextRow(work, place - 1)
-            }}
-            {...(line === undefined
-              ? {}
-              : {
-                  // A row put below plans starts them, each at its place, so the order shown is the one places are given in.
-                  onMove: async (id: string, to: number) => {
-                    const ids = (rows: ReadonlyArray<BoardTask>) => rows.map((work) => work.taskId)
-                    for (const [one, at] of movesInLine(ids(waitingRows), ids(planRows), id, to)) await line.move(one, at)
-                  },
-                  // A plan moves only where it starts: among what waits, or at the head of the plans.
-                  place: (id: string, to: number, others: ReadonlyArray<string>) => {
-                    const waits = others.filter((one) => waitingRows.some((work) => work.taskId === one)).length
-                    return waitingRows.some((work) => work.taskId === id) || to <= waits ? to : null
-                  },
-                  more: (id: string) => {
-                    const work = lanes.next.find((one) => one.taskId === id)
-                    return work?.turnWaits === true && waitingRows.includes(work) ? (
-                      <MenuItem icon="close" onSelect={() => line.cancelTurn(work.threadId)}>
-                        {text.cancelTurn}
-                      </MenuItem>
-                    ) : null
-                  },
-                })}
-          />
-        )}
-        {lanes.stopped.length > 0 && (
-          <BoardList>
-            {lanes.stopped.map((work) => (
+        <BoardColumn
+          lane={BoardLane.Next}
+          count={lanes.upNext}
+          filled={lanes.next.length > 0 || lanes.stopped.length > 0}
+          // Chats on Scratch, off the lanes: one chip, opened in place, by their latest exchange; Clear settles one. It heads
+          // Up next whether anything waits there or not.
+          lead={
+            <ScratchShelf
+              chats={lanes.scratch.map((chat) => ({
+                id: chat.taskId,
+                title: chat.title,
+                ...(chat.latest === undefined ? {} : { said: { by: chat.latest.by, text: chat.latest.said } }),
+                at: ago(chat.latest?.at ?? chat.createdAt, new Date(now)),
+                ...(chat.phase === 'running' ? { running: true } : {}),
+              }))}
+              onOpen={(taskId) => {
+                const chat = lanes.scratch.find((one) => one.taskId === taskId)
+                if (chat !== undefined) onOpen(chat.threadId)
+              }}
+              {...(clear === undefined ? {} : { onClear: (taskId: string) => void clear(taskId) })}
+              text={{ chip: text.scratch, label: text.scratchLabel }}
+            />
+          }
+          // Whenever nothing is in Up next, it says where work comes from.
+          {...(lanes.next.length === 0 && lanes.stopped.length === 0
+            ? {
+                empty: (
+                  <BoardEmpty
+                    title={text.upNextEmpty.title}
+                    {...(onTalk === undefined ? {} : { action: <LinkButton onClick={onTalk}>{text.upNextEmpty.talk}</LinkButton> })}
+                  >
+                    {text.upNextEmpty.how}
+                  </BoardEmpty>
+                ),
+              }
+            : {})}
+        >
+          {line?.failed != null && <Problem className={s.failure}>{line.failed}</Problem>}
+          {abandonFailed !== undefined && <Problem className={s.failure}>{abandonFailed}</Problem>}
+          {line !== undefined && lanes.reordered && waitingRows.length > 1 && (
+            <BoardDivider end={<LinkButton onClick={line.oldestFirst}>{text.oldestFirst}</LinkButton>}>{text.yourOrder}</BoardDivider>
+          )}
+          {heldBy?.held !== undefined && (
+            <BoardDivider
+              whole
+              end={
+                onPlaces === undefined ? (
+                  atOnceWords(heldBy)
+                ) : (
+                  <LinkButton className={s.heldLink} onClick={onPlaces}>
+                    {atOnceWords(heldBy)}
+                  </LinkButton>
+                )
+              }
+            >
+              <span className={s.held} title={heldWhyWords(heldBy, home)}>
+                {heldBackWords(heldBy.held)}
+              </span>
+            </BoardDivider>
+          )}
+          {waitingRows.length + planRows.length > 0 && (
+            // One order, the one places are given in: a row goes anywhere in it, a plan starting where it is put or where a row
+            // is put below it. Planned heads the first plan after what waits; while some are held back, what waits past them
+            // has a heading of its own, by place, so it stays put as rows move.
+            <NextLine
+              rows={[...waitingRows, ...planRows].map((work) => ({
+                id: work.taskId,
+                title: work.title,
+                group: planRows.includes(work) ? 'planned' : 'waiting',
+              }))}
+              heads={{ planned: <BoardDivider>{text.planned}</BoardDivider>, after: <BoardDivider>{text.waitsAnyway}</BoardDivider> }}
+              {...(heldRows.length > 0 && heldRows.length < waitingRows.length
+                ? { split: { group: 'waiting', first: heldRows.length, rest: 'after' } }
+                : {})}
+              // While a row is dragged, each says the place it would take.
+              render={(id, place) => {
+                const work = lanes.next.find((one) => one.taskId === id)
+                return work === undefined ? null : nextRow(work, place - 1)
+              }}
+              {...(line === undefined
+                ? {}
+                : {
+                    // A row put below plans starts them, each at its place, so the order shown is the one places are given in.
+                    onMove: async (id: string, to: number) => {
+                      const ids = (rows: ReadonlyArray<BoardTask>) => rows.map((work) => work.taskId)
+                      for (const [one, at] of movesInLine(ids(waitingRows), ids(planRows), id, to)) await line.move(one, at)
+                    },
+                    // A plan moves only where it starts: among what waits, or at the head of the plans.
+                    place: (id: string, to: number, others: ReadonlyArray<string>) => {
+                      const waits = others.filter((one) => waitingRows.some((work) => work.taskId === one)).length
+                      return waitingRows.some((work) => work.taskId === id) || to <= waits ? to : null
+                    },
+                    more: (id: string) => {
+                      const work = lanes.next.find((one) => one.taskId === id)
+                      return work?.turnWaits === true && waitingRows.includes(work) ? (
+                        <MenuItem icon="close" onSelect={() => line.cancelTurn(work.threadId)}>
+                          {text.cancelTurn}
+                        </MenuItem>
+                      ) : null
+                    },
+                  })}
+            />
+          )}
+          {/* Cards apart, as the lane's others are; a list rules rows, not cards. */}
+          {lanes.stopped
+            .filter((work) => !isFolded(work.stopped))
+            .map((work) => (
               <BoardCard
                 taskId={work.taskId}
+                workerId={work.workerId}
                 key={work.taskId}
                 data-move={work.taskId}
                 {...stoppedCardOf(work, now, actions)}
@@ -1430,173 +1601,266 @@ export function BoardView({
                 onOpen={() => onOpen(work.threadId)}
               />
             ))}
-          </BoardList>
-        )}
-        {[halted, forLocal].map(
-          (rows, at) =>
-            rows.length > 0 && (
-              <Fragment key={at === 0 ? 'paused' : 'local'}>
-                <BoardDivider>{at === 0 ? text.paused : text.forLocal}</BoardDivider>
-                <BoardList>{rows.map((work) => nextRow(work, lanes.next.indexOf(work)))}</BoardList>
-              </Fragment>
-            ),
-        )}
-      </BoardColumn>
-
-      <BoardColumn lane={BoardLane.Running} count={lanes.atWork} filled={lanes.running.length > 0}>
-        {lanes.running.map((work) => (
-          <BoardCard
-            taskId={work.taskId}
-            key={work.taskId}
-            data-move={work.taskId}
-            {...runningCardOf(work, now, name, actions)}
-            {...parentOf(work, onOpen)}
-            errands={work.errands}
-            onOpen={() => onOpen(work.threadId)}
-          />
-        ))}
-      </BoardColumn>
-
-      <BoardColumn lane={BoardLane.Yours} count={yoursOf(lanes)}>
-        {asks.map((ask) =>
-          ask.waiting !== null ? (
-            <BoardCard
-              taskId={ask.waiting.task.taskId}
-              key={ask.waiting.task.taskId}
-              data-move={ask.waiting.task.taskId}
-              {...waitingCardOf(ask.waiting, name, onSignIn)}
-              {...parentOf(ask.waiting.task, onOpen)}
-              errands={ask.waiting.task.errands}
-              onOpen={() => onOpen(ask.waiting.task.threadId)}
-            />
-          ) : (
-            <CallCard
-              key={ask.call.id}
-              data-move={ask.call.id}
-              {...callCardOf(ask.call, name, onSignIn)}
-              onOpen={() => onOpen(ask.call.threadId)}
-            />
-          ),
-        )}
-        {lanes.issues.map((work) => (
-          <BoardCard
-            taskId={work.taskId}
-            key={work.taskId}
-            data-move={work.taskId}
-            {...issuesCardOf(work)}
-            {...parentOf(work, onOpen)}
-            errands={work.errands}
-            onOpen={() => onOpen(work.threadId)}
-          />
-        ))}
-        {lanes.abandoned.map((work) => (
-          <BoardCard
-            taskId={work.taskId}
-            key={work.taskId}
-            data-move={work.taskId}
-            {...abandonedCardOf(work)}
-            {...parentOf(work, onOpen)}
-            errands={work.errands}
-            onOpen={() => onOpen(work.threadId)}
-          />
-        ))}
-        {lanes.ready.map((work) => (
-          <BoardCard
-            taskId={work.taskId}
-            key={work.taskId}
-            data-move={work.taskId}
-            {...readyCardOf(work, actions)}
-            {...parentOf(work, onOpen)}
-            errands={work.errands}
-            onOpen={() => onOpen(work.threadId)}
-          />
-        ))}
-      </BoardColumn>
-
-      <BoardColumn
-        lane={BoardLane.Settled}
-        count={lanes.settledTotal}
-        filled={lanes.settledTotal > 0 || lanes.kept.length > 0}
-        // What was kept for later, named beside Settled in its head while there is some; pressing it shows it in Settled's place.
-        {...(lanes.kept.length === 0
-          ? {}
-          : {
-              shelves: {
-                label: text.settledOrKept,
-                value: shelf,
-                onChange: (value: string) => setShelf(value === 'kept' ? 'kept' : 'settled'),
-                options: [
-                  { value: 'settled', label: text.settledShelf, count: lanes.settledTotal },
-                  { value: 'kept', label: text.keptShelf, count: lanes.kept.length, icon: 'pin' as const },
-                ],
-              },
-            })}
-      >
-        {shelf === 'kept' && lanes.kept.length > 0 ? (
-          <BoardList>
-            {lanes.kept.map((work) => (
-              <Kept key={work.taskId} work={work} now={now} onOpen={() => onOpen(work.threadId)} actions={actions} />
-            ))}
-          </BoardList>
-        ) : (
-          <>
-            {lanes.settled.length === 0 && <p className={s.shelfNote}>{text.nothingSettled}</p>}
+          {/* Its work gone on in another task: settled in all but name, a quiet row, Resume there on hover. */}
+          {lanes.stopped.some((work) => isFolded(work.stopped)) && (
             <BoardList>
-              {lanes.settled.map((work) => {
-                const change = work.change
-                const outcome = change?.state === 'merged' ? Outcome.Merged : work.state === 'abandoned' ? Outcome.Abandoned : Outcome.Done
-                const named = change === null ? null : `${change.short} ${change.prefix}${change.number}`
-                const kind = kindWordOf(work)
-                return (
-                  <SettledRow
-                    key={work.taskId}
-                    taskId={work.taskId}
-                    data-move={work.taskId}
-                    // Moved into Settled before, or settled before this window looked: drawn there without moving or coming in.
-                    {...(arrivesQuietly(work.taskId) ? { 'data-move-seen': '' } : {})}
-                    outcome={outcome}
-                    task={work.slug}
-                    {...(kind === undefined ? {} : { kind })}
-                    title={work.title}
-                    // Its pull request as its host last said: open is open, whatever became of the task (an abandoned one's is left open).
-                    {...(named === null || change === null
-                      ? work.branch === null
-                        ? {}
-                        : { meta: work.branch }
-                      : {
-                          meta:
-                            change.state === 'merged'
-                              ? text.merged(named)
-                              : change.state === 'closed'
-                                ? text.closed(named)
-                                : text.stillOpen(named),
-                        })}
-                    {...(named !== null && change?.state === 'open' && closing !== undefined
-                      ? {
-                          action: {
-                            label: text.closeChange(named),
-                            onAction: () => closing.close(work.taskId, change.url),
-                            busy: closing.busy === work.taskId,
-                          },
-                          ...(closing.failed?.taskId === work.taskId ? { error: closing.failed.message } : {}),
-                        }
-                      : {})}
-                    at={work.settledAt === null ? '' : ago(work.settledAt, new Date(now))}
-                    onOpen={() => onOpen(work.threadId)}
-                    text={{ task: unnamed }}
-                  />
-                )
-              })}
+              {lanes.stopped
+                .filter((work) => isFolded(work.stopped))
+                .map((work) => (
+                  <Folded key={work.taskId} work={work} now={now} actions={actions} onOpen={onOpen} />
+                ))}
             </BoardList>
-            {onShowOlder !== undefined && (
-              <Button variant="quiet" size="small" onClick={onShowOlder}>
-                {text.showOlder}
-              </Button>
-            )}
-          </>
+          )}
+          {[halted, forLocal].map(
+            (rows, at) =>
+              rows.length > 0 && (
+                <Fragment key={at === 0 ? 'paused' : 'local'}>
+                  <BoardDivider>{at === 0 ? text.paused : text.forLocal}</BoardDivider>
+                  <BoardList>{rows.map((work) => nextRow(work, lanes.next.indexOf(work)))}</BoardList>
+                </Fragment>
+              ),
+          )}
+        </BoardColumn>
+
+        <BoardColumn
+          lane={BoardLane.Running}
+          count={lanes.atWork}
+          filled={lanes.running.length > 0}
+          order={{
+            label: text.runningOrder.label,
+            options: [
+              { value: 'oldest', label: text.runningOrder.oldest },
+              { value: 'status', label: text.runningOrder.status },
+            ],
+            value: order,
+            onChange: (value: string) => setOrder(value === 'status' ? 'status' : 'oldest'),
+          }}
+        >
+          {running.map((work) =>
+            // An artifact's own chat at work: the artifact, still (ADR-104).
+            work.artifact !== undefined && projectId !== undefined ? (
+              <ArtifactOnBoard key={work.taskId} data-move={work.taskId} projectId={projectId} work={work} />
+            ) : (
+              <BoardCard
+                taskId={work.taskId}
+                workerId={work.workerId}
+                key={work.taskId}
+                data-move={work.taskId}
+                {...runningCardOf(work, now, name, actions)}
+                {...parentOf(work, onOpen)}
+                errands={work.errands}
+                onOpen={() => onOpen(work.threadId)}
+              />
+            ),
+          )}
+        </BoardColumn>
+
+        <BoardColumn lane={BoardLane.Yours} count={yoursOf(lanes)}>
+          {asks.map((ask) =>
+            // An artifact's own chat asking: the artifact, its question answered on it (ADR-104).
+            ask.waiting !== null && ask.waiting.task.artifact !== undefined && projectId !== undefined ? (
+              isAsk(ask.waiting.call) ? (
+                <ArtifactAsk
+                  key={ask.waiting.task.taskId}
+                  data-move={ask.waiting.task.taskId}
+                  projectId={projectId}
+                  taskId={ask.waiting.task.taskId}
+                  work={ask.waiting.task}
+                  card={permissionCardOf(ask.waiting.call, true)}
+                />
+              ) : (
+                <ArtifactOnBoard
+                  key={ask.waiting.task.taskId}
+                  data-move={ask.waiting.task.taskId}
+                  projectId={projectId}
+                  work={ask.waiting.task}
+                  call={ask.waiting.call}
+                />
+              )
+            ) : ask.waiting !== null ? (
+              <BoardCard
+                taskId={ask.waiting.task.taskId}
+                workerId={ask.waiting.task.workerId}
+                key={ask.waiting.task.taskId}
+                data-move={ask.waiting.task.taskId}
+                {...waitingCardOf(ask.waiting, name, onSignIn)}
+                {...parentOf(ask.waiting.task, onOpen)}
+                errands={ask.waiting.task.errands}
+                onOpen={() => onOpen(ask.waiting.task.threadId)}
+              />
+            ) : isAsk(ask.call) && projectId !== undefined && ask.call.taskId !== null ? (
+              <StandaloneAsk
+                key={ask.call.id}
+                projectId={projectId}
+                taskId={ask.call.taskId}
+                data-move={ask.call.id}
+                artifact={permissionCardOf(ask.call, true)}
+                other={
+                  <BoardCard
+                    taskId={ask.call.taskId}
+                    data-move={ask.call.id}
+                    {...permissionCardOf(ask.call)}
+                    onOpen={() => onOpen(ask.call.threadId)}
+                  />
+                }
+              />
+            ) : isAsk(ask.call) ? (
+              <BoardCard
+                taskId={ask.call.taskId ?? ''}
+                key={ask.call.id}
+                data-move={ask.call.id}
+                {...permissionCardOf(ask.call)}
+                onOpen={() => onOpen(ask.call.threadId)}
+              />
+            ) : (
+              <CallCard
+                key={ask.call.id}
+                data-move={ask.call.id}
+                {...callCardOf(ask.call, name, onSignIn)}
+                onOpen={() => onOpen(ask.call.threadId)}
+              />
+            ),
+          )}
+          {lanes.issues.map((work) => (
+            <BoardCard
+              taskId={work.taskId}
+              workerId={work.workerId}
+              key={work.taskId}
+              data-move={work.taskId}
+              {...issuesCardOf(work)}
+              {...parentOf(work, onOpen)}
+              errands={work.errands}
+              onOpen={() => onOpen(work.threadId)}
+            />
+          ))}
+          {lanes.abandoned.map((work) => (
+            <BoardCard
+              taskId={work.taskId}
+              workerId={work.workerId}
+              key={work.taskId}
+              data-move={work.taskId}
+              {...abandonedCardOf(work)}
+              {...parentOf(work, onOpen)}
+              errands={work.errands}
+              onOpen={() => onOpen(work.threadId)}
+            />
+          ))}
+          {lanes.ready.map((work) => (
+            <BoardCard
+              taskId={work.taskId}
+              workerId={work.workerId}
+              key={work.taskId}
+              data-move={work.taskId}
+              {...readyCardOf(work, actions)}
+              {...parentOf(work, onOpen)}
+              errands={work.errands}
+              onOpen={() => onOpen(work.threadId)}
+            />
+          ))}
+        </BoardColumn>
+
+        <BoardColumn
+          lane={BoardLane.Settled}
+          count={lanes.settledTotal}
+          filled={lanes.settledTotal > 0 || lanes.kept.length > 0}
+          // What was kept for later, named beside Settled in its head while there is some; pressing it shows it in Settled's place.
+          {...(lanes.kept.length === 0
+            ? {}
+            : {
+                shelves: {
+                  label: text.settledOrKept,
+                  value: shelf,
+                  onChange: (value: string) => setShelf(value === 'kept' ? 'kept' : 'settled'),
+                  options: [
+                    { value: 'settled', label: text.settledShelf, count: lanes.settledTotal },
+                    { value: 'kept', label: text.keptShelf, count: lanes.kept.length, icon: 'pin' as const },
+                  ],
+                },
+              })}
+        >
+          {shelf === 'kept' && lanes.kept.length > 0 ? (
+            <BoardList>
+              {lanes.kept.map((work) => (
+                <Kept key={work.taskId} work={work} now={now} onOpen={() => onOpen(work.threadId)} actions={actions} />
+              ))}
+            </BoardList>
+          ) : (
+            <>
+              {lanes.settled.length === 0 && <p className={s.shelfNote}>{text.nothingSettled}</p>}
+              <BoardList>
+                {lanes.settled.map((work) => {
+                  const change = work.change
+                  const outcome =
+                    change?.state === 'merged' ? Outcome.Merged : work.state === 'abandoned' ? Outcome.Abandoned : Outcome.Done
+                  const named = change === null ? null : `${change.short} ${change.prefix}${change.number}`
+                  const kind = kindWordOf(work)
+                  return (
+                    <SettledRow
+                      key={work.taskId}
+                      taskId={work.taskId}
+                      data-move={work.taskId}
+                      // Moved into Settled before, or settled before this window looked: drawn there without moving or coming in.
+                      {...(arrivesQuietly(work.taskId) ? { 'data-move-seen': '' } : {})}
+                      outcome={outcome}
+                      task={work.slug}
+                      {...(kind === undefined ? {} : { kind })}
+                      title={work.title}
+                      // Its pull request as its host last said: open is open, whatever became of the task (an abandoned one's is left open).
+                      {...(named === null || change === null
+                        ? work.branch === null
+                          ? {}
+                          : { meta: work.branch }
+                        : {
+                            meta:
+                              change.state === 'merged'
+                                ? text.merged(named)
+                                : change.state === 'closed'
+                                  ? text.closed(named)
+                                  : text.stillOpen(named),
+                          })}
+                      {...(named !== null && change?.state === 'open' && closing !== undefined
+                        ? {
+                            action: {
+                              label: text.closeChange(named),
+                              onAction: () => closing.close(work.taskId, change.url),
+                              busy: closing.busy === work.taskId,
+                            },
+                            ...(closing.failed?.taskId === work.taskId ? { error: closing.failed.message } : {}),
+                          }
+                        : {})}
+                      at={work.settledAt === null ? '' : ago(work.settledAt, new Date(now))}
+                      onOpen={() => onOpen(work.threadId)}
+                      text={{ task: unnamed }}
+                    />
+                  )
+                })}
+              </BoardList>
+              {onShowOlder !== undefined && (
+                <Button variant="quiet" size="small" onClick={onShowOlder}>
+                  {text.showOlder}
+                </Button>
+              )}
+            </>
+          )}
+        </BoardColumn>
+        {/* Abandoning a row up next, asked first: nothing of it has begun, so there is no branch, worktree or pull request to say. */}
+        {asking !== null && team?.abandon !== undefined && (
+          <AbandonTask
+            worktree={null}
+            branch={null}
+            onAbandon={() => {
+              const abandon = team.abandon!
+              setAsking(null)
+              setUnabandoned(null)
+              void abandon(asking).then((through) => {
+                if (!through) setUnabandoned(asking)
+              })
+            }}
+            onClose={() => setAsking(null)}
+          />
         )}
-      </BoardColumn>
-    </Board>
+      </Board>
+    </Workers.Provider>
   )
 }
 
@@ -1623,7 +1887,7 @@ function Kept({ work, now, onOpen, actions }: { work: BoardTask; now: string; on
   )
 }
 
-/** A call no task on the board waits on, as its card says it: the coordinator's question, with its options; or a held plan's call. */
+/** A call no task on the board waits on, as its card says it: a question, with its options; or a stuck step. */
 export const callCardOf = (waiting: BoardCall, name: (id: string | null) => string, onSignIn?: (agentId: string) => void) => {
   // An agent's question, with its options where it asks one thing: answered where it was asked.
   if (waiting.kind === 'question') {
@@ -1665,11 +1929,12 @@ export const callCardOf = (waiting: BoardCall, name: (id: string | null) => stri
         : {}),
     }
   }
+  // A permission or a checkout, as the bar's preview says it; its card on the board is `permissionCardOf`.
   return {
-    kind: kindWords.permission,
+    kind: callKindOf(waiting),
     title: waiting.title,
     because: waiting.reason,
-    options: [text.allow, text.deny],
+    options: [],
     from: whereOf(waiting),
     at: ago(waiting.createdAt),
   }

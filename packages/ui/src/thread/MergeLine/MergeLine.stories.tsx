@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, within } from 'storybook/test'
 
-import { OPUS } from '../../fixtures/models'
+import { OPUS } from '../../fixtures/world/models'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Markdown } from '../Markdown/Markdown'
@@ -20,7 +20,7 @@ const pull = (number: number, title: string, state: MergeLineRow['state'], reaso
   number,
   title,
   state,
-  url: `https://github.com/meridian/api/pull/${number}`,
+  url: `https://github.com/kestrel/api/pull/${number}`,
   ...(reason === undefined ? {} : { reason }),
 })
 
@@ -44,7 +44,7 @@ type Story = StoryObj<typeof meta>
 export const FourInTheLine: Story = {
   play: async ({ canvasElement }) => {
     const card = within(canvasElement)
-    await expect(card.getByRole('link', { name: /#778/ })).toHaveAttribute('href', 'https://github.com/meridian/api/pull/778')
+    await expect(card.getByRole('link', { name: /#778/ })).toHaveAttribute('href', 'https://github.com/kestrel/api/pull/778')
     await expect(card.getByText('Merged')).toBeVisible()
     await expect(card.getByText('In the queue')).toBeVisible()
     await expect(card.getByText('Checks running')).toBeVisible()

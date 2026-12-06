@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Path } from '../../primitives/Path/Path'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Button } from '../../primitives/Button/Button'

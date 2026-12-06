@@ -5,10 +5,10 @@ import type { ChangeTarget, ProjectRepository } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { device } from '../../shared/device'
-import { shortFolder } from '../../shared/folders'
-import type { CloneChoice } from '../../shared/hostRepositories'
+import { useServices } from '../../data/Services'
+import { device } from '../../shared/words/device'
+import { shortFolder } from '../../shared/words/folders'
+import type { CloneChoice } from '../../shared/repositories/hostRepositories'
 
 /*
  * A project's repositories screen's view model: its repositories as this
@@ -25,7 +25,7 @@ import type { CloneChoice } from '../../shared/hostRepositories'
 export interface ReadingFolder {
   readonly id: string
   readonly name: string
-  /** Where it is, as the person knows the place: ~/code/meridian-infra. */
+  /** Where it is, as the person knows the place: ~/code/kestrel-infra. */
   readonly where: string
 }
 
@@ -161,7 +161,7 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
         return Promise.resolve()
       }
       return queued(async () => {
-        const folder = await client.readFolder(grant)
+        const folder = await client.readFolder({ grant })
         const have = new Set((cache.getQueryData<ReadonlyArray<ProjectRepository>>(key) ?? []).map((repository) => repository.path))
         // Each comes whole, by its own name, as the runtime adds it: a folder inside one adds the repository it is in.
         setReading(
@@ -169,7 +169,7 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
             .filter((repository) => !have.has(repository.path))
             .map((repository) => ({ id: repository.path, name: repository.name, where: shortFolder(repository.path) })),
         )
-        await client.addRepositories(projectId, grant)
+        await client.addRepositories({ projectId, grant })
       })
     },
     [client, cache, key, projectId, queued],
@@ -189,13 +189,13 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
       return queued(async () => {
         setReading([shown])
         if ('checkout' in to) {
-          await client.addRepositories(projectId, to.checkout)
+          await client.addRepositories({ projectId, grant: to.checkout })
           return
         }
-        const cloned = await client.cloneRepository(to.grant, choice.from)
+        const cloned = await client.cloneRepository({ grant: to.grant, from: choice.from })
         // An empty repository clones too, with no commit to branch from: it gets its first, as a folder with no commit does.
-        await client.prepareFolder(cloned.grant, cloned.path)
-        await client.addRepositories(projectId, cloned.grant)
+        await client.prepareFolder({ grant: cloned.grant, path: cloned.path })
+        await client.addRepositories({ projectId, grant: cloned.grant })
       })
     },
     [client, projectId, queued],
@@ -210,9 +210,13 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
     adding: waiting > 0,
     error,
     setTarget: (repositoryId, target) => change(repositoryId, { target }),
-    leaveOut: (repositoryId) => doing(() => client.leaveOutRepository(projectId, repositoryId)),
-    addParentRemote: (repositoryId) => doing(() => client.addParentRemote(projectId, repositoryId)),
+    /* oxlint-disable althar/press-at-once -- Not instant yet: the repository changes once the runtime has it and they are read again. */
+    leaveOut: (repositoryId) => doing(() => client.leaveOutRepository({ projectId, repositoryId })),
+    addParentRemote: (repositoryId) => doing(() => client.addParentRemote({ projectId, repositoryId })),
+    /* oxlint-enable althar/press-at-once */
+    // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once; each repository in it shows coming as it is read.
     add: async () => addGranted(await host.pickFolder('project')),
+    // oxlint-disable-next-line althar/press-at-once -- What was dropped is a folder only once the main process grants it; each repository in it shows coming as it is read.
     addDropped: async (files) => {
       for (const file of files) await addGranted(await host.grantDropped(file), file.name)
     },

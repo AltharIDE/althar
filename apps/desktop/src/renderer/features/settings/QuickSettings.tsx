@@ -1,29 +1,22 @@
-import { useQuery } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 
 import { MOST_AT_ONCE } from '@althar/contracts'
-import {
-  AgentsAtOnce,
-  AppVersion,
-  Button,
-  ControlCenter,
-  ControlFoot,
-  ControlFootStart,
-  ControlSheet,
-  IconButton,
-  LinkButton,
-  Problem,
-} from '@althar/ui'
+import { fewerOf } from '@althar/ui/chrome'
+import { Button, IconButton, LinkButton, Problem } from '@althar/ui/primitives'
+import { AgentsAtOnce, AppVersion, ControlCenter, ControlFoot, ControlFootStart, ControlSheet } from '@althar/ui/setup'
 
-import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { CHANGELOG } from '../../shared/links'
-import { usePreferences } from '../../shared/usePreferences'
-import { useSounds } from '../../shared/useSounds'
+import { useServices } from '../../data/Services'
+import { useAppVersion } from '../../shared/window/appVersion'
+import { CHANGELOG } from '../../shared/window/links'
+import { usePlaces } from '../../shared/computers/usePlaces'
+import { usePreferences } from '../../shared/window/usePreferences'
+import { useSounds } from '../../shared/window/useSounds'
 import { QuickCards } from './QuickCards'
-import type { Section } from './sections'
-import s from './Settings.module.css'
-import { text } from './text'
-import { useAgentsAtOnce } from './useAgentsAtOnce'
+import type { Section } from './setting/sections'
+import s from './setting/Settings.module.css'
+import { text } from './setting/text'
+import { useAgentsAtOnce } from './computer/useAgentsAtOnce'
+import { useSettingsHome } from './setting/home'
 
 /*
  * Althar's quick settings, from the gear at the end of the window's bar, on
@@ -33,8 +26,9 @@ import { useAgentsAtOnce } from './useAgentsAtOnce'
  * how many agents work at once, on a track of its own. In the foot, at its
  * start, which Althar this is with Report a problem (DEV-61) under it, which
  * closes the panel for its dialog, and at its end, on the same row, All settings, which opens the Settings tab beside the home's;
- * a card's name opens it at that card's section. Nothing in it says what is
- * running: settings are calm.
+ * a card's name opens it at that card's section. Of what is running it says
+ * only, at the number, that fewer agents may work for now while this
+ * computer is under load, and why: settings are calm.
  */
 
 export interface QuickSettingsProps {
@@ -45,12 +39,15 @@ export interface QuickSettingsProps {
 }
 
 export function QuickSettings({ open, onOpenChange, onSettings }: QuickSettingsProps) {
-  const { client, host } = useServices()
+  const { host } = useServices()
   const { reportProblem } = host
   const preferences = usePreferences()
   const sounds = useSounds()
   const atOnce = useAgentsAtOnce()
-  const version = useQuery(reads(client).status()).data?.appVersion
+  const home = useSettingsHome()
+  const places = usePlaces(open)
+  const version = useAppVersion()
+  const navigate = useNavigate()
   // Leaving for the Settings tab closes the panel.
   const settings = (section: Section | null) => {
     onOpenChange(false)
@@ -79,7 +76,9 @@ export function QuickSettings({ open, onOpenChange, onSettings }: QuickSettingsP
               machine={atOnce.atOnce.machine}
               most={MOST_AT_ONCE}
               onChange={atOnce.set}
-              text={{ value: text.atOnceValue }}
+              disabled={!atOnce.canSet}
+              fewer={places === null ? null : fewerOf(places)}
+              text={{ value: text.atOnce(home.name).value }}
             />
             {atOnce.failed && (
               <Problem size="small" className={s.failed}>
@@ -91,7 +90,18 @@ export function QuickSettings({ open, onOpenChange, onSettings }: QuickSettingsP
       </div>
       <ControlFoot>
         <ControlFootStart>
-          {version !== undefined && <AppVersion version={version} notes={CHANGELOG} text={{ name: text.version }} />}
+          {version !== undefined && (
+            <AppVersion
+              version={version}
+              notes={CHANGELOG}
+              // What's new is Althar's own page, in the window; leaving for it closes the panel.
+              onNotes={() => {
+                onOpenChange(false)
+                void navigate({ to: '/althar' })
+              }}
+              text={{ name: text.version }}
+            />
+          )}
           {reportProblem !== undefined && (
             <LinkButton
               onClick={() => {

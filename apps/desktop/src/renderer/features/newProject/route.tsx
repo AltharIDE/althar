@@ -2,7 +2,7 @@ import { createRoute } from '@tanstack/react-router'
 
 import { held, readFirst, reads } from '../../data/reads'
 import { rootRoute } from '../../root'
-import { PagePending } from '../../shared/Pending'
+import { PagePending } from '../../shared/window/Pending'
 import { useConnections } from '../connections/useConnections'
 import { useNewTab } from '../tabs/TabsFrame'
 import { draftsOf } from './draft'

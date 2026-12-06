@@ -4,7 +4,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { device } from '../../foundations/device'
 import { SignInWay } from '../../foundations/vocabulary'
-import { ACCOUNTS, FOUND } from '../../fixtures/setup'
+import { ACCOUNTS, FOUND } from '../../fixtures/setup/setup'
 import { States } from '../../storybook/States'
 import { AgentTabList, AgentTabPanel, AgentTabs } from '../AgentTabs/AgentTabs'
 import { ModelSwitches } from '../ModelSwitches/ModelSwitches'
@@ -56,7 +56,7 @@ const meta = {
     position: 5,
     step: { kind: 'choose' },
     ways: { browser: 'ChatGPT', code: true, terminal: true, key: 'OpenAI API key', console: 'OpenAI Platform', found: FOUND, choose: true },
-    holds: 'you@meridian.dev',
+    holds: 'you@kestrel.dev',
     onWay: fn(),
     onOpen: fn(),
     onCheck: fn(),
@@ -110,7 +110,7 @@ export const Choosing: Story = {
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('New account')).toBeInTheDocument()
-    await expect(c.getByText(/may still be signed in as you@meridian\.dev/)).toBeInTheDocument()
+    await expect(c.getByText(/may still be signed in as you@kestrel\.dev/)).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Continue with ChatGPT' }))
     await expect(args.onWay).toHaveBeenCalledWith(SignInWay.Browser)
     await userEvent.click(c.getByRole('button', { name: 'A code' }))
@@ -170,10 +170,10 @@ export const InTerminalFirst: Story = {
 
 /** Signing one in again, in its own line: as whoever it was, and only the ways that keep it the same account. */
 export const SigningInAgain: Story = {
-  args: { position: 4, account: { name: 'side', who: 'side@meridian.dev' } },
+  args: { position: 4, account: { name: 'side', who: 'side@kestrel.dev' } },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('button', { name: 'Sign in as side@meridian.dev' })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Sign in as side@kestrel.dev' })).toBeInTheDocument()
     await expect(c.getByRole('button', { name: 'A code' })).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: 'OpenAI API key' })).toBeNull()
     await expect(c.queryByText(/may still be signed in/)).toBeNull()
@@ -388,7 +388,7 @@ export const NamingAgain: Story = {
   args: {
     position: 4,
     account: { name: 'side' },
-    step: { kind: 'named', name: 'side', who: 'side@meridian.dev', paid: 'ChatGPT Plus', saving: true },
+    step: { kind: 'named', name: 'side', who: 'side@kestrel.dev', paid: 'ChatGPT Plus', saving: true },
   },
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
@@ -410,12 +410,12 @@ export const SameAccount: Story = {
   },
 }
 
-/** The agent stopped, in its own words. */
+/** Why it stopped, in one short line, beside Try again. */
 export const Failed: Story = {
-  args: { step: { kind: 'failed', said: 'error: login timed out after 300s' } },
+  args: { step: { kind: 'failed', said: 'No reply. Check the connection.' } },
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('error: login timed out after 300s')).toBeInTheDocument()
+    await expect(c.getByText('No reply. Check the connection.')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Try again' }))
     await expect(args.onBack).toHaveBeenCalled()
   },
@@ -521,7 +521,7 @@ const STEPS: { state: string; step: AccountSignInStep }[] = [
     step: { kind: 'named', name: 'weekend', who: 'you@weekend.dev', paid: 'ChatGPT Plus', placed: 'After your plans, before the key' },
   },
   { state: 'the same account', step: { kind: 'same', name: 'Personal' } },
-  { state: 'failed', step: { kind: 'failed', said: 'error: login timed out after 300s' } },
+  { state: 'failed', step: { kind: 'failed', said: 'No reply. Check the connection.' } },
 ]
 
 /** Every step, each in its line. */

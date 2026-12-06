@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { PROJECT, STAGING } from '../../fixtures/meridian'
+import { PROJECT, STAGING } from '../../fixtures/world/kestrel'
 import { Decision, PermissionScope } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { PermissionAnswers } from './PermissionAnswers'

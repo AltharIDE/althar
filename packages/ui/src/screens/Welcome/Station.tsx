@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
 import s from './Station.module.css'
 
 /*

@@ -2,7 +2,7 @@
 
 Devops's artefact. The Ship stage is done when this file merges. A
 rollout's progress is shown beside the stage from the panels and moves
-nothing (ADR-112).
+nothing (ADR-113).
 
 ## Rollout
 

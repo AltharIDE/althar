@@ -13,7 +13,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'board/Board/CardTitle.tsx': 'a card’s or row’s title, stretched over it',
   'board/Board/Board.tsx': 'a collapsed lane’s rail, the whole of which opens it',
   'dock/ListPeek/ListPeek.tsx': 'an entry of the list',
-  'outputs/ArtifactCard/ArtifactCard.tsx': 'the card’s title, which opens it',
+  'screens/HomeWelcome/HomeWelcome.tsx': 'a way in, a card with its picture, the whole of which starts it',
+  'screens/AccountDoor/AccountDoor.tsx': 'a way in at the door, a tile with its mark and words, the whole of which takes it',
   'outputs/ChangeSet/ChangeSet.tsx': 'the line of its checks, which folds their list; a folder’s row, which folds its files',
   'outputs/ChangeSet/MergeNeeds.tsx':
     'the line of its checks among its needs, which folds their list; its met needs’ line, which folds them',
@@ -21,9 +22,11 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/External/External.tsx': 'the row of an external call',
   'thread/NoteDetails/NoteDetails.tsx': 'the Details row of a note, which folds the raw answer under it',
   'thread/FileArtifact/FileArtifact.tsx': 'the preview, which opens the file',
+  'thread/Canvas/ArtifactPicture.tsx': 'an artifact’s picture, which opens it; folded, its title and version in a line, which do the same',
   'thread/Markdown/Markdown.tsx': 'a link in a document to a file, set in its prose as a link, which opens that file',
   'thread/StartedTask/StartedTask.tsx': 'a started task’s chip, the whole of which opens that task',
   'thread/Canvas/CanvasLine.tsx': 'a canvas’s title and version in its line, which opens it beside the conversation',
+  'thread/Canvas/CanvasChip.tsx': 'a canvas’s chip, its mark and title, the whole of which opens it',
   'screens/Artifacts/Artifacts.tsx': 'an artifact’s row, the whole of which opens it',
   'chrome/ProjectSwitcher/ProjectSwitcher.tsx': 'the switcher’s trigger and its project rows',
   'home/SinceRow/SinceRow.tsx': 'what happened, stretched over its row',
@@ -42,6 +45,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/StepGraph/StepGraph.tsx': 'a step’s card, the whole of which opens its report; a round’s marker, a pill over the lanes',
   'screens/Automations/Automations.tsx': 'an automation’s name, stretched over its card, which opens its page',
   'screens/Automations/AutomationPage.tsx': 'a run’s row, which opens its task',
+  'setup/TaskFolderPlace/TaskFolderPlace.tsx':
+    'the place at the row’s end, its crumbs as a file manager says them, quiet till the pointer comes, which opens its menu',
   'setup/TaskFolders/TaskFolders.tsx':
     'the disk’s legend, the whole of which opens the list of folders; a folder’s row, which opens its task',
   'thread/Reviewer/Reviewer.tsx': 'a finding’s row, which opens it under its line in the code',
@@ -49,15 +54,20 @@ const PLAIN: Readonly<Record<string, string>> = {
   'outputs/LineComments/LineComments.tsx': 'a sent comment’s file and lines, heading its excerpt, which open the diff at its line',
   'chrome/TaskParts/TaskParts.tsx':
     'the parts’ marks in the bar, the whole of which opens them; a part’s row or chip, which opens it in place; Add and Back, a popover’s own head',
+  'chrome/TaskParts/WorktreeBody.tsx':
+    'the branch it goes into, a chip in its line that opens Work toward in place; the bar of what it changed, which folds its files',
   'setup/ToolTiles/ToolParts.tsx':
     'a dashed tile, the whole of which adds one; a role’s round switch with its name under it; a project’s mark and name, pressed in or out',
   'setup/ToolTiles/AddServerDialog.tsx': 'an agent’s mark and name, pressed in or out, as a project’s are',
   /* opens and closes what is below it */
   'thread/Reasoning/Reasoning.tsx': 'the row that folds the reasoning',
+  'screens/WhatsNew/Releases.tsx': 'a release’s row, which folds its notes under it',
   'outputs/Usage/Usage.tsx': 'the card’s head, which folds its lines',
   'thread/WorkedFor/WorkedFor.tsx': 'the row that folds the work',
   'thread/ReviewLine/ReviewLine.tsx': 'the line that folds a review round’s findings and words',
   'thread/WorkLine/WorkLine.tsx': 'the line that folds a round’s work; what it looked at, as thumbnails',
+  'composer/MergingPill/MergingPill.tsx':
+    'the pill of what is merging, its marks in a row, which opens into its card; the card’s head, which folds it back',
   'thread/Checked/Checked.tsx': 'the row of a check, which folds what it printed',
   'thread/Tool/Tool.tsx': 'the rows that fold a call or a run of them, and the path as a link',
   'thread/Terminal/Terminal.tsx': 'the line over a command’s output that folds its earlier lines',
@@ -70,6 +80,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'screens/Home/Home.tsx': 'the line that folds what the loop did since you looked',
   'chrome/PlanGauge/PlanPeek.tsx': 'an agent’s row, which folds its accounts; the line of agents with no reading, which folds why',
   /* an option in a list or a rail */
+  'board/ArtifactTile/ArtifactTile.tsx': 'an answer to what its chat asks, one of a row of small chips on the tile',
   'thread/ThreadNavigator/ThreadNavigator.tsx': 'a message’s navigation mark, drawn as a compact tick rather than a labelled action',
   'composer/ModelPick/ModelPick.tsx': 'the picker and its options',
   'composer/ModelBrowser/ModelBrowser.tsx': 'the rail and a model’s row',
@@ -78,20 +89,22 @@ const PLAIN: Readonly<Record<string, string>> = {
   'setup/ProjectSetup/ProjectSetup.tsx':
     'a new project’s ways in, and where its code lives, as large options; a repository’s row, the whole of which chooses it',
   'setup/SettingsNav/SettingsNav.tsx': 'a section in the list down the side of Settings',
+  'thread/Canvas/SaveToRepo.tsx': 'a folder’s row in the tree of where to save, which chooses it, and its caret, which folds it',
   /* a shape of its own */
   'outputs/ShipButton/ShipButton.tsx':
     'a stop’s round mark on How Ship works’ path, joined to the next by its line, which turns that stop on or off',
   'composer/ContextRing/ContextRing.tsx': 'the ring',
   'chrome/LoadMeter/LoadMeter.tsx': 'the meters, drawn in steps as the ring is drawn',
   'chrome/PlanGauge/PlanGauge.tsx': 'the plan gauge, drawn in steps as the load meters are',
+  'chrome/Updates/Updates.tsx': 'the updates glyph, drawn turning, marked or as the problem mark by what is under it, beside the meters',
   'composer/Composer/Composer.tsx': 'the dictation button, drawn as your voice',
   'thread/Shots/Shots.tsx': 'a screenshot’s thumbnail',
   'thread/Gallery/Gallery.tsx': 'a screenshot, large, which opens full size',
+  'thread/ComputerUse/ComputerUse.tsx': 'the latest view a task took of an app or the display, which opens full size',
   'thread/Inline/Inline.tsx': 'a reference or citation inside prose',
   'thread/Code/CodeRef.tsx': 'a name that names code inside prose, as a chip or as its underlined words',
   'thread/Code/CodeView.tsx': 'a file to open instead, as a path’s chip; the way to the other version, a word at the end of a note',
   'thread/You/You.tsx': 'an attachment’s chip',
-  'thread/Steer/Steer.tsx': 'a step’s name inside a sentence',
   'setup/Charter/Charter.tsx': 'a built-in setting, as an underlined word inside a sentence',
   'coordinator/AutomationCard/AutomationCard.tsx': 'a day of the week, toggled in a row of seven',
   'thread/Furniture/Furniture.tsx': 'the floating jump to the latest',
@@ -100,6 +113,9 @@ const PLAIN: Readonly<Record<string, string>> = {
   'composer/DictationPill/DictationPill.tsx': 'the words carried in the pill, stretched across it, which open it',
   'composer/Running/Running.tsx': 'the running pill, and its actions on the sunk bar',
   'setup/ControlCenter/ControlCenter.tsx': 'a module, the whole of which opens it out, and a round switch',
+  'setup/Computers/Computers.tsx': 'a home’s or a worker’s module, as Control Center draws one, the whole of which opens it',
+  'setup/Computers/Cloud.tsx':
+    'Althar Cloud’s line, a module as Control Center draws one, the whole of which opens its page; the way back to Computers at that page’s head, a chevron and the word in a pill',
   'home/Island/Island.tsx': 'the mark and the count, on the notch’s black',
   'board/NextRow/NextRow.tsx': 'Start, in a held row’s line, in the line’s own place, words and colour while the row is pointed at',
   'board/SettleWays/SettleWays.tsx': 'Done and the pin in a task’s header, segments of the chip that says where it stands',
@@ -112,6 +128,8 @@ const PLAIN: Readonly<Record<string, string>> = {
     'a pill over the coordinator’s conversation, a tab with its mark or a live dot, the × inside an aside’s pill that clears it, and the older ones’ pill, which opens their menu',
   'coordinator/TaskLaunch/TaskLaunch.tsx': 'the preset, the kicker’s first word in the kicker’s own type, which opens the others',
   'chrome/ProjectHeader/ProjectHeader.tsx': 'the project’s mark and name, the whole of which goes to its board',
+  'thread/Canvas/ArtifactHead.tsx': 'the artifact’s title in its head, in the head’s own type, which opens the others',
+  'thread/Canvas/CanvasPanel.tsx': 'a comment’s numbered pin, the mark it has on the page, which shows it there',
   /* close to a primitive, not yet moved onto one */
   'chrome/BackCrumb/BackCrumb.tsx': 'a ChromeButton that is never pressed',
 }

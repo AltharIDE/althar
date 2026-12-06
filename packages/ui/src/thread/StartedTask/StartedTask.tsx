@@ -1,8 +1,8 @@
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskStatus } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { Rhythm } from '../../lib/rhythm'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { Rhythm } from '../../lib/dom/rhythm'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskGlyph } from '../../primitives/TaskGlyph/TaskGlyph'
 import s from './StartedTask.module.css'
@@ -51,7 +51,11 @@ export function StartedTask({ title, tone, word, detail, model, className, ...re
         {word}
       </span>
       <span className={s.title}>{title}</span>
-      {detail !== undefined && detail !== '' && <span className={s.detail}>{detail}</span>}
+      {detail !== undefined && detail !== '' && (
+        <span className={s.detail} title={detail}>
+          {detail}
+        </span>
+      )}
       {model !== undefined && <Model model={model} short className={s.model} />}
     </button>
   )

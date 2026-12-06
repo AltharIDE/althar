@@ -12,10 +12,28 @@ import { defineConfig, loadEnv } from 'vite-plus'
  * pseudo-terminals, does, and electron-updater, whose
  * CommonJS would otherwise share a chunk with the runtime's process.
  */
-/** PostHog's project key and host for usage data (src/main/usageData.ts), for a packaged build; empty for any other. */
+/** PostHog's project key and host for usage data (src/main/diagnostics/usageData.ts), for a packaged build; empty for any other. */
 const usageFor = (mode: string) => {
   const env = mode === 'package' ? loadEnv(mode, import.meta.dirname, 'ALTHAR_POSTHOG_') : {}
   return { key: env.ALTHAR_POSTHOG_KEY ?? '', host: env.ALTHAR_POSTHOG_HOST ?? '' }
+}
+
+/**
+ * The public ids of Althar's own apps on code hosts and trackers, for their browser sign-in, from the environment or
+ * apps/desktop/.env; the release workflow gives the repository variables of the same names. An empty one leaves its
+ * service to gh's or glab's sign-in and a pasted token. None is a secret: each is in every build of the app.
+ */
+const signInFor = (mode: string) => {
+  const env = loadEnv(mode, import.meta.dirname, 'ALTHAR_')
+  return {
+    github: env.ALTHAR_GITHUB_CLIENT_ID ?? '',
+    githubApp: env.ALTHAR_GITHUB_APP ?? '',
+    gitlab: env.ALTHAR_GITLAB_CLIENT_ID ?? '',
+    linear: env.ALTHAR_LINEAR_CLIENT_ID ?? '',
+    trello: env.ALTHAR_TRELLO_CLIENT_ID ?? '',
+    // Copilot's own app, never the GitHub App sign-in's: its token is the OAuth app's, which Copilot takes.
+    copilot: env.ALTHAR_COPILOT_CLIENT_ID || 'Ov23liI3MfkqFXCKYuNh',
+  }
 }
 
 export default defineConfig(({ mode }) => ({
@@ -28,12 +46,7 @@ export default defineConfig(({ mode }) => ({
     __ALTHAR_REPORT_URL__: JSON.stringify(process.env.ALTHAR_REPORT_URL ?? ''),
     __ALTHAR_REPORT_EMAIL__: JSON.stringify(process.env.ALTHAR_REPORT_EMAIL ?? 'reports@althar.ai'),
     // Public application identity travels with the app; people signing in never have to configure an environment variable.
-    __ALTHAR_COPILOT_CLIENT_ID__: JSON.stringify(
-      (() => {
-        const env = loadEnv(mode, import.meta.dirname, 'ALTHAR_')
-        return env.ALTHAR_COPILOT_CLIENT_ID || env.ALTHAR_GITHUB_CLIENT_ID || 'Ov23liI3MfkqFXCKYuNh'
-      })(),
-    ),
+    __ALTHAR_SIGN_IN__: JSON.stringify(signInFor(mode)),
   },
   build: {
     ssr: true,
@@ -42,12 +55,13 @@ export default defineConfig(({ mode }) => ({
     target: 'node24',
     sourcemap: true,
     rollupOptions: {
-      // The main process and the runtime start from a file that keeps V8's compiled code first, then loads the rest (compileCache.ts).
+      // The main process and the runtime start from a file that keeps V8's compiled code first, then loads the rest (startup/compileCache.ts).
       input: {
         'main/main': 'src/main/boot.ts',
         'runtime/runtime': 'src/runtime/boot.ts',
         'speech/speech': 'src/speech/speech.ts',
         'connection/connection': 'src/connection/connection.ts',
+        'computer/worker': 'src/computer/worker.ts',
       },
       external: [
         'sharp',
@@ -55,6 +69,7 @@ export default defineConfig(({ mode }) => ({
         'sherpa-onnx-node',
         'node-pty',
         'electron-updater',
+        '@trycua/cua-driver',
         ...builtinModules,
         ...builtinModules.map((name) => `node:${name}`),
       ],

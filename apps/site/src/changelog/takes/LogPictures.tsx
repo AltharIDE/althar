@@ -1,4 +1,7 @@
-import { Brand, BrandMark, Icon, Logo, planPeekText, reportProblemText, undoTurnText } from '@althar/ui'
+import { planPeekText, reportProblemText } from '@althar/ui/chrome'
+import { Brand, BrandMark, Icon, Logo } from '@althar/ui/foundations'
+import { undoTurnText } from '@althar/ui/thread'
+import { YourWorkers } from '@althar/ui/screens'
 import { sealSvg } from '@althar/ui/seal'
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 
@@ -8,7 +11,7 @@ import automations from '../../home/bodies/desktop/styled/d-automations.html?raw
 import { cx } from '../../lib/cx'
 import { AgentMark } from '../../shared/AgentMark'
 import { OsMark } from '../../shared/OsMark'
-import type { Picture } from './LogData'
+import type { Picture } from './logData'
 import p from './LogPictures.module.css'
 
 /*
@@ -1166,7 +1169,180 @@ function Undo() {
   )
 }
 
+/* ---- 0.10.0: your own workers ---- */
+
+/*
+ * The kit's drawing of it, as Althar's own What's new and the home page have
+ * it: one worker of yours running a task and sending its commits back, then
+ * a fleet of them round your computer, all at work. On the log's warm dark,
+ * in its colours (LogPictures.module.css .fleet).
+ */
+function Home() {
+  // Not a Frame: the drawing is a figure with its own label, and its pause must be reachable, so nothing around it is hidden.
+  return (
+    <div className={p.frame} data-nosnippet>
+      <div className={p.art} style={{ '--w': 64, '--n': 32 } as CSSProperties}>
+        <YourWorkers className={p.fleet} />
+      </div>
+    </div>
+  )
+}
+
+/* ---- 0.11.0: Althar Design ---- */
+
+/*
+ * The beats: a design is asked for and its three boards are being drawn;
+ * they land as version 1; the person points at B's total and says what to
+ * change; version 2 is drawn; it lands; B is picked to download, at the size
+ * wanted. Then it holds, and clears. It rests on version 2, answered.
+ */
+const DESIGNED: Timeline = { beats: [0, 2000, 3800, 5600, 7000, 9600, 13600], loop: 14400, rest: 4 }
+
+/** A board: its name over a phone's screen, drawn once it has something to show. */
+function Board({ name, drawn, over, children }: { name: string; drawn: boolean; over?: ReactNode; children: ReactNode }) {
+  return (
+    <div className={p.dsBoard}>
+      <span className={p.dsName}>{name}</span>
+      <div className={p.dsScreen} data-drawn={drawn}>
+        <div className={p.dsPage}>{children}</div>
+      </div>
+      {over}
+    </div>
+  )
+}
+
+const Rows = () => (
+  <span className={p.dsRows}>
+    <i />
+    <i />
+    <i />
+  </span>
+)
+
+function Design() {
+  const ref = useRef<HTMLDivElement>(null)
+  const beat = useBeat(ref, DESIGNED)
+  const out = beat === DESIGNED.beats.length - 1
+  const at = (from: number) => beat >= from && !out
+  const v1 = at(1)
+  const v2 = at(4)
+  const drawing = beat === 0 || beat === 3
+  return (
+    <Frame
+      label="Althar Design: three phone screens drawn as boards beside their own chat, a comment pointing at one, version 2 answering it with the total first, and that board downloaded on its own"
+      w={64}
+      n={32}
+    >
+      <div ref={ref} className={p.win}>
+        <Bar>
+          <Tabs />
+        </Bar>
+        <div className={p.dsHead}>
+          <span className={p.mk}>
+            <Icon name="canvas" size={12} />
+          </span>
+          <b>Paying an invoice</b>
+          <span key={String(v2)} className={p.cvVer} data-none={!v1}>
+            {v2 ? 'v2' : 'v1'}
+          </span>
+          <span className={p.cvDrawing} data-shown={drawing}>
+            {v1 ? 'Drawing v2' : 'First version'}
+          </span>
+        </div>
+        <div className={p.dsBody}>
+          <div className={p.dsTalk}>
+            <div className={p.unYou}>
+              <p>Three ways to pay an invoice on a phone.</p>
+            </div>
+            <div className={p.brLead} data-shown={v1}>
+              <span className={p.mk}>
+                <AgentMark agent={Agent.Claude} size={13} />
+              </span>
+              <p>Three directions, A to C.</p>
+            </div>
+            <div className={p.unYou} data-shown={at(2)}>
+              <p>On B, put the total first.</p>
+            </div>
+            <div className={p.brLead} data-shown={v2}>
+              <span className={p.mk}>
+                <AgentMark agent={Agent.Claude} size={13} />
+              </span>
+              <p>Version 2: the total leads, and Pay is under your thumb.</p>
+            </div>
+            <div className={p.unDraft}>Say what to change</div>
+          </div>
+          <div className={p.dsCanvas}>
+            <Board name="A · Receipt" drawn={v1}>
+              <span className={p.dsBrand}>tally</span>
+              <span className={p.dsSmall}>Invoice 2041</span>
+              <Rows />
+              <span className={p.dsSum}>
+                <i>Total</i>€480.00
+              </span>
+              <span className={p.dsPay}>Pay</span>
+            </Board>
+            <Board
+              name="B · Total"
+              drawn={v1 && beat !== 3}
+              over={
+                <>
+                  <div className={p.dsPin} data-shown={at(2) && beat < 5} data-done={v2}>
+                    <i>1</i>
+                    <span>{v2 ? 'Done in v2' : 'Total first'}</span>
+                  </div>
+                  <div className={p.dsGet} data-shown={at(5)}>
+                    <span className={p.dsGetAt}>
+                      <Icon name="download" size={12} />
+                    </span>
+                    <span className={p.dsMenu}>
+                      <span>
+                        <b>PNG</b>
+                        <i>1×</i>
+                        <i>2×</i>
+                        <i data-picked="true">3×</i>
+                      </span>
+                      <span>
+                        <b>JPG</b>
+                        <i>1×</i>
+                        <i>2×</i>
+                        <i>3×</i>
+                      </span>
+                      <span>
+                        <b>PDF</b>
+                      </span>
+                    </span>
+                  </div>
+                </>
+              }
+            >
+              <span className={p.dsBrand}>tally</span>
+              <div className={p.dsB} data-v2={v2}>
+                <span className={p.dsRowsB}>
+                  <Rows />
+                </span>
+                <span className={p.dsBig}>€480.00</span>
+                <span className={p.dsPayB}>Pay</span>
+              </div>
+            </Board>
+            <Board name="C · Wallet" drawn={v1}>
+              <span className={p.dsCard}>
+                <i />
+                •••• 4242
+              </span>
+              <span className={p.dsBig}>€480.00</span>
+              <span className={p.dsSmall}>To Halyard, due Friday</span>
+              <span className={cx(p.dsPay, p.dsDark)}>Pay with card</span>
+            </Board>
+          </div>
+        </div>
+      </div>
+    </Frame>
+  )
+}
+
 const PICTURES: Record<Picture, () => ReactNode> = {
+  design: Design,
+  home: Home,
   undo: Undo,
   browser: Browser,
   canvas: Canvas,

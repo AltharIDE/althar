@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 
-import { CHECKS_FAILED, CHECKS_HELD, CHECKS_PASSED, CHECKS_RUNNING } from '../../fixtures/outputs'
+import { CHECKS_FAILED, CHECKS_HELD, CHECKS_PASSED, CHECKS_RUNNING } from '../../fixtures/work/outputs'
 import { States } from '../../storybook/States'
 import { Checks } from './Checks'
 

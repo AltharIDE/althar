@@ -23,7 +23,7 @@ export interface ElsewhereModel {
   /**
    * Brings in what was picked, into the project; nothing where nothing was. It never fails: the window has moved on by
    * then, so what didn't come in, or a bringing in that failed as a whole, is said in the project's conversation, with
-   * Try again: by the runtime where it got it (Elsewhere.ts), by the window where it never did (unsent.ts); null then,
+   * Try again: by the runtime where it got it (tasks/elsewhere.ts), by the window where it never did (unsent.ts); null then,
    * as where nothing was picked.
    */
   readonly bring: (projectId: string, steps?: ReadonlyArray<PlanStep>) => Promise<BroughtIn | null>
@@ -86,6 +86,7 @@ export const useElsewhere = (
     picked: keys,
     onPick: (some, on) => setKeys((now) => (found === null ? now : picked(found, now, some, on))),
     go: chosen === null ? null : words.bring(chosen.worktrees.length, chosen.setups.length, chosen.conversations.length),
+    // oxlint-disable-next-line althar/press-at-once -- A read, not a press: it gives what it finds to the one that asked.
     load: (projectId) =>
       client.lookElsewhere({ projectId }).then(
         (read) => {

@@ -2,15 +2,15 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
 import type { ConnectionList, ProjectSummary } from '@althar/contracts'
-import type { ProjectInk } from '@althar/ui'
+import type { ProjectInk } from '@althar/ui/foundations'
 import type { NewProjectFinding, NewProjectFolder, NewProjectFound, NewProjectSuggestion } from '@althar/ui/screens'
 
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { useFound } from '../../shared/found'
-import { contractInk, kitInk } from '../../shared/inks'
-import { productBrand } from '../../shared/products'
-import { changesOn, codeHostOf, remoteOf } from '../../shared/remotes'
+import { useServices } from '../../data/Services'
+import { useFound } from '../../shared/repositories/found'
+import { contractInk, kitInk } from '../../shared/words/inks'
+import { productBrand } from '../../shared/words/products'
+import { changesOn, codeHostOf, remoteOf } from '../../shared/repositories/remotes'
 import { type Draft, type DraftFolder, draftActions, draftsOf, inkOf } from './draft'
 import { type SetupActions, type SetupModel, useSetup } from './useSetup'
 
@@ -156,7 +156,7 @@ export const useNewProject = (): NewProjectModel => {
 
   const setup = useSetupOf(draft, store, list)
   const way = setup?.way ?? 'folder'
-  const clone = setup?.clone ?? null
+  const clones = setup?.clones ?? []
   // What it's made of, as the way chosen brings it: the clone, the new repository, or the folders.
   const mine = (came: 'clone' | 'new' | 'folder') => (draft?.folders ?? []).filter((folder) => (folder.came ?? 'folder') === came)
   const folders: ReadonlyArray<NewProjectFolder> =
@@ -165,17 +165,13 @@ export const useNewProject = (): NewProjectModel => {
       : way === 'clone'
         ? mine('clone').length > 0
           ? mine('clone').map((folder) => folderOf(folder, list))
-          : clone === null
-            ? []
-            : [
-                {
-                  id: clone.id,
-                  name: clone.remote.split('/').at(-1) ?? clone.remote,
-                  where: clone.where ?? clone.hostName,
-                  host: { name: clone.hostName, ...(clone.brand === null ? {} : { brand: clone.brand }) },
-                  remote: clone.remote,
-                },
-              ]
+          : clones.map((clone) => ({
+              id: clone.id,
+              name: clone.remote.split('/').at(-1) ?? clone.remote,
+              where: clone.where ?? clone.hostName,
+              host: { name: clone.hostName, ...(clone.brand === null ? {} : { brand: clone.brand }) },
+              remote: clone.remote,
+            }))
         : way === 'new'
           ? [
               ...mine('new').map((folder) => folderOf(folder, list)),
@@ -272,7 +268,7 @@ const PLACEHOLDER: Draft = {
   folders: [],
   fresh: null,
   reading: [],
-  clone: null,
+  clones: [],
   query: '',
   cloneInto: null,
   home: null,

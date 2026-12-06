@@ -1,14 +1,22 @@
 import { type DragEvent, useEffect, useState } from 'react'
 
 import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
-import { type IconName, modKey, PermissionAnswers, type ProjectRef, Problem } from '@althar/ui'
+import { RemoveProject } from '@althar/ui/chrome'
+import { type IconName, modKey } from '@althar/ui/foundations'
+import { type ProjectRef } from '@althar/ui/home'
+import { Problem } from '@althar/ui/primitives'
+import { PermissionAnswers } from '@althar/ui/thread'
 import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type HomeRun } from '@althar/ui/screens'
 
-import { taskStatusOf } from '../../shared/taskStatus'
-import { queuedOfWords } from '../../shared/agents'
-import { permissionOf, type Reply, replyOf } from '../../shared/permissions'
-import type { DoneHere } from '../../shared/standing'
-import { ago, clock, MINUTE, useNow } from '../../shared/time'
+import { canCall, messageOf } from '../../data/client'
+import { keys } from '../../data/reads'
+import { useServices } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
+import { taskStatusOf } from '../../shared/tasks/taskStatus'
+import { queuedCountWords, queuedOfWords } from '../../shared/models/agents'
+import { permissionOf, type Reply, replyOf } from '../../shared/calls/permissions'
+import type { DoneHere } from '../../shared/tasks/standing'
+import { ago, clock, MINUTE, useNow } from '../../shared/words/time'
 import { useNewTab } from '../tabs/TabsFrame'
 import type { StartModel } from '../start/useStart'
 import { yoursByProject } from '../board/lanes'
@@ -16,7 +24,7 @@ import { homeGlanceOf, refOf } from './glance'
 import s from './Home.module.css'
 import type { HomeModel } from './useHome'
 import { type AnsweredCall, needLineOf, needText } from './needs'
-import { useModelNames } from '../../shared/modelNames'
+import { useModelNames } from '../../shared/models/modelNames'
 
 /*
  * The window you come back to, once there are projects: the kit's Home.
@@ -31,7 +39,10 @@ import { useModelNames } from '../../shared/modelNames'
  * free agent stands still in its project's row, which says what it waits
  * for. There is no composer: coordinators belong to projects. A new project
  * starts in a tab of its own, from the projects' +, or with folders dropped
- * on the home.
+ * on the home. Each project's row has a menu, on hover: its conversation,
+ * its settings, and taking it out of Althar, asked first as its settings
+ * ask it; once asked, it goes from the home at once, and comes back, with
+ * why, where it didn't go.
  */
 
 export const text = {
@@ -101,6 +112,7 @@ export function HomeView({
   onProject,
   onTalk,
   onTask,
+  onSettings,
   onSignIn,
 }: {
   model: HomeModel
@@ -109,10 +121,19 @@ export function HomeView({
   /** Open a project's conversation with its coordinator. */
   onTalk: (projectId: string) => void
   onTask: (threadId: string) => void
+  /** Open a project's settings. */
+  onSettings?: (projectId: string) => void
   /** Opens Settings at an agent's sign-in, started: a stuck step's line whose agent is signed out offers it. */
   onSignIn?: (agentId: string) => void
 }) {
-  const home = model.home
+  const { client, cache } = useServices()
+  // The project whose removal is being asked; those removed here, gone from the home until it is read without them.
+  const [asking, setAsking] = useState<string | null>(null)
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
+  const [removeFailed, setRemoveFailed] = useState<string | null>(null)
+  const read = model.home
+  const home =
+    read === null || removed.size === 0 ? read : { ...read, projects: read.projects.filter((project) => !removed.has(project.id)) }
   // The home says only minutes and times of day: it is drawn again once a minute, not each second.
   const now = useNow(true, MINUTE)
   // Calls answered here: each stays its line, quiet, where it was, until the person leaves.
@@ -194,8 +215,18 @@ export function HomeView({
     const status = taskStatusOf(task)
     return project === undefined ? [] : [{ id: task.taskId, project, title: task.title, status }]
   })
-  // What waiting tasks wait for is this computer's, the same for each: its project says it, with how many wait there.
-  const queued = working.find((task) => task.queued !== null)?.queued ?? null
+  // What a project's waiting tasks wait for, as its row says it with how many: this computer's places, the same for each, or
+  // the worker a task's plan placed it on. Where they wait for different things, only how many.
+  const queuedOf = new Map(working.flatMap((task) => (task.queued === null ? [] : [[task.taskId, task.queued] as const])))
+  const queuedWordsOf = (n: number, ids: ReadonlyArray<string>) => {
+    const theirs = ids.flatMap((id) => {
+      const queued = queuedOf.get(id)
+      return queued === undefined ? [] : [queued]
+    })
+    const [first] = theirs
+    const said = new Set(theirs.map((queued) => queued.worker ?? ''))
+    return first === undefined || said.size > 1 ? queuedCountWords(n) : queuedOfWords(n, first)
+  }
 
   const lines: ReadonlyArray<HomeLine> = (home?.events ?? []).flatMap((event) => {
     const line = lineOf(event, refs, new Date(now))
@@ -222,7 +253,24 @@ export function HomeView({
       if (files.length > 0) newTab.start(files)
     },
   }
-  const error = start.error ?? model.error
+  // Gone at once; read again without it, as its settings do. One that didn't go comes back, and says why.
+  const remove = (projectId: string) => {
+    setAsking(null)
+    setRemoveFailed(null)
+    setRemoved((now) => new Set([...now, projectId]))
+    void client
+      .removeProject({ projectId })
+      .then(() =>
+        Promise.all([cache.refetchQueries({ queryKey: keys.projects }), cache.refetchQueries({ queryKey: keys.home, exact: true })]),
+      )
+      .catch((failure: unknown) => {
+        setRemoveFailed(messageOf(failure))
+        setRemoved((now) => new Set([...now].filter((id) => id !== projectId)))
+      })
+  }
+  const askedOf = asking === null ? undefined : projects.find((project) => project.id === asking)
+
+  const error = removeFailed ?? start.error ?? model.error
 
   return (
     <div className={s.window} {...drop}>
@@ -241,7 +289,7 @@ export function HomeView({
               projects: {
                 // The shortcut as this system writes it.
                 newProjectKbd: modKey('N'),
-                ...(queued === null ? {} : { queued: (n: number) => queuedOfWords(n, queued) }),
+                ...(queuedOf.size === 0 ? {} : { queued: queuedWordsOf }),
               },
             }}
             onOpenEvent={(id) => {
@@ -252,9 +300,21 @@ export function HomeView({
             onOpenProject={onProject}
             onTalk={onTalk}
             onNewProject={() => newTab.start()}
+            {...(onSettings === undefined ? {} : { onProjectSettings: onSettings })}
+            // Removed only where the home lets this window, as in the project's settings: another computer's home keeps it.
+            {...(canCall(client, 'RemoveProject') ? { onRemoveProject: setAsking } : {})}
           />
         )}
       </div>
+      {askedOf !== undefined && (
+        <RemoveProject
+          project={askedOf.name}
+          working={askedOf.working}
+          worktrees={askedOf.worktrees === null ? null : shortFolder(askedOf.worktrees)}
+          onRemove={() => remove(askedOf.id)}
+          onClose={() => setAsking(null)}
+        />
+      )}
     </div>
   )
 }

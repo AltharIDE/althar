@@ -1,47 +1,36 @@
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 
-import type { AgentStatus, ProjectSummary } from '@althar/contracts'
-import {
-  BrandMark,
-  Button,
-  CrashReportsLine,
-  Icon,
-  keys,
-  Menu,
-  MenuItem,
-  modKey,
-  OtherTools,
-  primaryDown,
-  RepositoryPick,
-  type RuntimeEntry,
-  RuntimeState,
-  Problem,
-} from '@althar/ui'
-import { Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
+import type { AgentStatus, ProjectSummary, Service } from '@althar/contracts'
+import { BrandMark, Icon, keys, modKey, primaryDown, RuntimeState } from '@althar/ui/foundations'
+import { Button, Dialog, Menu, MenuItem, Problem } from '@althar/ui/primitives'
+import { CrashReportsLine, OtherTools, RepositoryPick, type RuntimeEntry } from '@althar/ui/setup'
+import { AccountDoor, HomeWelcome, Welcome, type WelcomeStep, welcomeText } from '@althar/ui/screens'
 
-import { useHomeState } from '../homes/useHomes'
-import { brandOf, pinnedOf } from '../../shared/agents'
+import { brandOf, pinnedOf } from '../../shared/models/agents'
 import { reads } from '../../data/reads'
-import { hostChoices, PutOnHost, thingOn } from '../../shared/PutOnHost'
+import { hostChoices, PutOnHost, thingOn } from '../../shared/cards/PutOnHost'
 import { type Draft, draftActions, draftsOf, freshDraft, inkOf } from '../newProject/draft'
 import { SetupSide } from '../newProject/SetupSide'
 import { useSetup } from '../newProject/useSetup'
-import { useServices } from '../../data/services'
-import { device } from '../../shared/device'
-import { HomePending } from '../../shared/Pending'
-import { usePreferences } from '../../shared/usePreferences'
+import { useServices } from '../../data/Services'
+import { device } from '../../shared/words/device'
+import { HomePending } from '../../shared/window/Pending'
+import { usePreferences } from '../../shared/window/usePreferences'
 import { AgentSignIn } from '../accounts/AgentAccounts'
 import type { AccountSignInModel } from '../accounts/useAccountSignIn'
+import { ConnectDialog } from '../connections/ConnectDialog'
 import { ConnectionsView } from '../connections/ConnectionsView'
 import { useConnections } from '../connections/useConnections'
 import { hostsCode, serviceOf, serviceOfProduct } from '../connections/ways'
 import { BareBar } from '../tabs/TabsFrame'
 import s from './Start.module.css'
 import { useElsewhere } from '../elsewhere/useElsewhere'
+import { useCloudSignIn } from '../../shared/account/useCloudSignIn'
 import { useFirstProject } from './useFirstProject'
+import { useHomeWelcome } from './useHomeWelcome'
 import type { StartModel } from './useStart'
-import { markToured, toured, useWelcoming, welcome } from './welcome'
+import { doorPassed, markDoorPassed, markToured, toured, useWelcoming, welcome } from './welcome'
 
 /** The longest the welcome waits, as its project is made, to know whether other tools left anything to bring in. */
 const LOOK_MOST = 4_000
@@ -68,6 +57,8 @@ export const text = {
   checkAgain: 'Check again',
   /** An agent signed in, on its row in the welcome. */
   signedIn: 'Signed in',
+  /** Over another computer's home's welcome, an agent signing in there. */
+  signInOn: (agent: string, home: string) => `Sign ${agent} in on ${home}`,
   /** The welcome, in this computer's words, with the keys this system has. */
   first: () => ({
     welcome: {
@@ -116,6 +107,7 @@ export const runtimeEntry = (agent: AgentStatus, detail?: RuntimeEntry['detail']
       ...(agent.download === null ? {} : { download: agent.download.size }),
       ...(pinnedOf(agent) === undefined ? {} : { pinned: pinnedOf(agent) }),
       ...(failed === undefined ? {} : { failed }),
+      ...(agent.noBuild === true ? { noBuild: true } : {}),
     }
   switch (agent.signIn) {
     case 'signed_in':
@@ -193,17 +185,19 @@ export function StartView({
   model,
   accounts,
   onProject,
+  onNew,
   home,
 }: {
   model: StartModel
   /** Signing the agents' accounts in, on the first screen. */
   accounts: AccountSignInModel
   onProject: (projectId: string) => void
+  /** The New project tab, its draft started: where an empty home's welcome goes in. */
+  onNew: () => void
   /** The home, once there are projects. */
   home: () => ReactNode
 }) {
-  const { client, host } = useServices()
-  const here = useHomeState(host.homes)
+  const { client } = useServices()
   const welcoming = useWelcoming()
   // With no project, or none read because the runtime didn't answer, the first screen, which says what went wrong; and the
   // welcome while it is on show, over the project made on its way.
@@ -211,25 +205,108 @@ export function StartView({
 
   if (client.connection !== undefined) {
     if (model.projects === null) return <HomePending />
-    if (model.projects.length === 0)
-      return (
-        <div className={s.window}>
-          <BareBar />
-          <main className={s.remoteEmpty}>
-            <Icon name="home" size={28} className={s.remoteGlyph} />
-            <h1>No projects on {here !== null && here.current.kind !== 'local' ? here.current.home.name : 'this home'} yet</h1>
-            <p>Add a project on the host and it shows here.</p>
-          </main>
-        </div>
-      )
+    if (model.projects.length === 0) return <EmptyHome model={model} accounts={accounts} onNew={onNew} />
     return home()
   }
 
-  if (first) return <First model={model} accounts={accounts} onProject={onProject} />
+  if (first) return <FirstRun model={model} accounts={accounts} onProject={onProject} />
 
   if (model.projects === null) return <HomePending />
 
   return home()
+}
+
+/**
+ * A home on another computer with no projects yet: its welcome, under the window's bar, its ways in opening New project.
+ * An agent signs in there, and a code host connects there, over the welcome, as each would in Settings.
+ */
+function EmptyHome({ model, accounts, onNew }: { model: StartModel; accounts: AccountSignInModel; onNew: () => void }) {
+  const connections = useConnections()
+  const [connecting, setConnecting] = useState<Service | null>(null)
+  const welcome = useHomeWelcome(onNew, {
+    signIn: (agentId) => signInTo(model, accounts, agentId),
+    connect: (service) => setConnecting(service as Service),
+  })
+  if (welcome === null) return <HomePending />
+  return (
+    <div className={s.window}>
+      <BareBar />
+      <HomeWelcome {...welcome} />
+      {connecting !== null && <ConnectDialog model={connections} opening={{ service: connecting }} onClose={() => setConnecting(null)} />}
+      <SigningIn model={model} accounts={accounts} home={welcome.name} />
+    </div>
+  )
+}
+
+/** An agent signing in on the home, over its welcome: its ways, then each step of the one chosen; it closes as it ends. */
+function SigningIn({ model, accounts, home }: { model: StartModel; accounts: AccountSignInModel; home: string }) {
+  const flow = accounts.signingIn
+  const agent = flow === null ? undefined : model.status?.agents.find((one) => one.id === flow.agentId)
+  if (flow === null || agent === undefined) return null
+  const again = flow.again === null ? undefined : agent.accounts.find((account) => account.id === flow.again)
+  const listed = agent.accounts.filter((account) => account.id !== flow.made)
+  return (
+    <Dialog title={text.signInOn(agent.name, home)} width={480} holding onClose={accounts.cancel}>
+      <AgentSignIn
+        agent={agent}
+        signIn={accounts}
+        position={again === undefined ? listed.length + 1 : listed.indexOf(again) + 1}
+        {...(again === undefined ? {} : { account: { name: again.name } })}
+      />
+    </Dialog>
+  )
+}
+
+/*
+ * The door before the welcome, on a first run: using Althar on this computer with no account, or signing in to the
+ * person's Althar account by a code the browser confirms, with what an account brings beside them. Either way the
+ * welcome goes on, and the door is passed for good on this computer; the account is in Settings from then on.
+ */
+function Door({ onPassed }: { onPassed: () => void }) {
+  const account = useCloudSignIn()
+  return (
+    <div className={`${s.window} ${s.bare}`}>
+      <BareBar className={s.over} />
+      <AccountDoor
+        step={account.step}
+        onLocal={() => {
+          // A sign-in under way stops: this computer is used with no account.
+          account.cancel()
+          onPassed()
+        }}
+        onSignIn={account.signIn}
+        onOpenPage={account.openPage}
+        onCancel={account.cancel}
+        onContinue={onPassed}
+      />
+    </div>
+  )
+}
+
+/**
+ * A first run: the door before the welcome, until it has been passed on this computer, then the welcome. A first screen
+ * shown again, or one with no projects read because the runtime didn't answer, goes straight to the welcome.
+ */
+function FirstRun({
+  model,
+  accounts,
+  onProject,
+}: {
+  model: StartModel
+  accounts: AccountSignInModel
+  onProject: (projectId: string) => void
+}) {
+  const [passed, setPassed] = useState(() => doorPassed() || model.projects === null || model.projects.length > 0)
+  if (!passed)
+    return (
+      <Door
+        onPassed={() => {
+          markDoorPassed()
+          setPassed(true)
+        }}
+      />
+    )
+  return <First model={model} accounts={accounts} onProject={onProject} />
 }
 
 /** What the setup reads while the draft is being started: nothing chosen. */
@@ -414,9 +491,7 @@ function First({
           folderWay
             ? project.picked
             : way === 'clone'
-              ? setup.chosen === null
-                ? []
-                : [setup.chosen]
+              ? setup.chosen
               : draft?.fresh != null || draft?.folders.some((folder) => folder.came === 'new') === true
                 ? ['fresh']
                 : []

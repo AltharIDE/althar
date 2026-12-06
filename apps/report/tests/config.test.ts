@@ -32,10 +32,12 @@ describe('the configuration', () => {
     expect(linear.calls).toEqual([])
   })
 
-  it('never says what the key is', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('never says what the key is, nor logs it', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { text } = await run(post(formOf()), { env: envOf({ LINEAR_API_URL: `not a url ${API_KEY}` }) })
     expect(text).not.toContain(API_KEY)
+    expect(errors.mock.calls).toEqual([['report: not configured', { problem: 'LINEAR_API_URL is not an http or https address' }]])
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(API_KEY)
   })
 
   it('reaches Linear at its own address and labels with "From the app" when nothing says otherwise', async () => {

@@ -1,5 +1,5 @@
-import { EASE_OUT, reducedMotion } from '../../lib/motion'
-import { springEasing } from '../../lib/spring'
+import { EASE_OUT, reducedMotion } from '../../lib/motion/motion'
+import { springEasing } from '../../lib/motion/spring'
 
 /*
  * What a merge feels like, as the visual answer a phone gives with a tap

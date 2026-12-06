@@ -271,6 +271,8 @@ export enum TaskEnd {
   ReadyPr = 'ready',
   /** Push the branch; no PR. */
   PushOnly = 'none',
+  /** Keep it on this computer: nothing pushed until the person ships it. */
+  KeepHere = 'here',
 }
 
 /** Who answers a step's permission requests in a project. */
@@ -348,6 +350,8 @@ export enum IssuePriority {
 /** Where an issue the coordinator drafted stands. */
 export enum IssueDraftState {
   Pending = 'pending',
+  /** Filed by the person, waiting before its tracker is asked: its turn on the account, or the time the tracker said. */
+  Waiting = 'waiting',
   Filing = 'filing',
   Filed = 'filed',
   Failed = 'failed',
@@ -413,6 +417,10 @@ export enum Delivery {
   Queued = 'queued',
   /** Sent now, while the agent works: it is stopping at a safe point to read it. */
   Interrupting = 'interrupting',
+  /** No agent is on its way to read it: the one started for it couldn't start. It waits for you to send it again. */
+  NotSent = 'not-sent',
+  /** Its turn failed with the agent's service out of reach: it goes only when you try again, or say something more. */
+  Held = 'held',
 }
 
 /** How far a permission reaches when you allow it always. */
@@ -607,16 +615,6 @@ export enum RuntimeState {
   Unchecked = 'unchecked',
 }
 
-/** How this device gets at a project's source. */
-export enum SourceOrigin {
-  /** A folder already on this device, used as it is. */
-  Existing = 'existing',
-  /** Cloned into Althar's own folder on this device. */
-  Clone = 'clone',
-  /** Part of the project, not yet on this device. */
-  Later = 'later',
-}
-
 /** What a repository is to its project. Tasks and the coordinator are told it. */
 export enum RepositoryRole {
   Service = 'service',
@@ -744,4 +742,16 @@ export enum ShipFar {
   Ready = 'ready',
   /** Merged. */
   Merge = 'merge',
+}
+
+/** Where a task's use of this computer stands. */
+export enum ComputerPhase {
+  /** It asks the person for apps, windows or the desktop, and waits. */
+  Asking = 'asking',
+  /** It uses what it was allowed. */
+  Active = 'active',
+  /** The person took over: it waits until they hand it back. */
+  Paused = 'paused',
+  /** It ended: released, stopped, declined or expired. */
+  Stopped = 'stopped',
 }

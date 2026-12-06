@@ -1,10 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { HoverCardProvider } from '@althar/ui'
-import { createRootRouteWithContext, Outlet, useNavigate } from '@tanstack/react-router'
+import { HoverCardProvider } from '@althar/ui/primitives'
+import { createRootRouteWithContext, Outlet, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect } from 'react'
 
 import type { Client } from './data/client'
-import { useServices } from './data/services'
+import { useServices } from './data/Services'
+import { staysInPlace } from './features/project/asked'
+import { useOrigins } from './features/task/origin'
 import { KeptScreens } from './features/tabs/KeptScreens'
 import { TabsFrame } from './features/tabs/TabsFrame'
 
@@ -19,7 +21,17 @@ import { TabsFrame } from './features/tabs/TabsFrame'
 function Root() {
   const { host } = useServices()
   const navigate = useNavigate()
-  useEffect(() => host.onOpen((threadId) => void navigate({ to: '/threads/$threadId', params: { threadId } })), [host, navigate])
+  // Where each task is opened from, for its way back.
+  useOrigins(useRouter())
+  useEffect(
+    () =>
+      host.onOpen((threadId, asked) => {
+        // A prompt an aside raised shows where the aside is open: the window came forward, and stays where it was.
+        if (asked && staysInPlace(threadId)) return
+        void navigate({ to: '/threads/$threadId', params: { threadId } })
+      }),
+    [host, navigate],
+  )
   return (
     <HoverCardProvider>
       <TabsFrame>

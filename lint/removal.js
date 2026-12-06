@@ -5,7 +5,7 @@ import { defineRule } from 'vite-plus/lint/plugins'
  * that ran in it has gone, as Windows holds one while the process's tree goes, so a removal that runs once and throws
  * loses what the work it followed found: a probe's models (#446), a permission's judgment (#448). The runtime and the
  * agent adapters remove only through `cleanUp`, best effort, which never fails and logs what stays, or `removeFully`,
- * which fails saying what stayed, both tried again over a moment (packages/provider-adapters/src/removal.ts). This
+ * which fails saying what stayed, both tried again over a moment (packages/provider-adapters/src/processes/removal.ts). This
  * fails on `rmSync` and `rmdirSync`, and on `rm` and `rmdir` from `node:fs/promises`, in their `src`. Where the
  * helpers won't do, the line says why with `oxlint-disable-next-line althar/one-removal`:
  *

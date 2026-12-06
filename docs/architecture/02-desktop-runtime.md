@@ -304,7 +304,7 @@ keep working there (DEV-122).
 Quitting (`main.ts`, `before-quit`):
 
 1. every quit, from the menu, ⌘Q, the edge or a window closing, is held while
-   main asks the runtime what it would stop (`work`, `runtime/atWork.ts`):
+   main asks the runtime what it would stop (`work`, `Host.work` in `@althar/runtime/host`):
    the leads and reviews at work as Busy counts them, the project runs still
    going, and what agents left running. With nothing at work it goes on at
    once; a runtime that doesn't answer in time is not nothing: the question
@@ -318,7 +318,7 @@ Quitting (`main.ts`, `before-quit`):
 3. main posts `shutdown` to the runtime;
 4. the runtime closes its scope, which stops every session as Stop does: the
    turn ends, the agent's process group gets TERM, a grace period, then KILL,
-   and both are recorded (`Sessions.ts`, `stopProcessGroup` in
+   and both are recorded (`sessions/sessions.ts`, `stopProcessGroup` in
    `provider-adapters`);
 5. main waits for the runtime to exit, at most 20 seconds, then kills it.
 
@@ -388,7 +388,7 @@ task, holding its title; what the person asked of it, as they asked it and in
 their later messages to its lead; its lead's step summaries and what it said
 it built; its pull requests' numbers, its issue's key and its branches; and
 the files its agents changed, as their tool calls name them. The runtime
-writes a task's row in the transaction that changes one of those (`Search.ts`:
+writes a task's row in the transaction that changes one of those (`tasks/search.ts`:
 the task made or renamed, a message from the person, a step's report, a pull
 request, issue or new branch linked), so the files stand as of the lead's
 last report; tasks made before the index get their rows in the background as
@@ -547,7 +547,7 @@ A provider may launch shells, tools, language servers, or tests. Those form a
 **process tree**. Stopping only the first process can leave descendants running.
 
 On Unix-like systems, Althar uses an owned process group. On Windows it uses
-a Job Object, through a keeper (`packages/provider-adapters/src/keeper.ts`):
+a Job Object, through a keeper (`packages/provider-adapters/src/processes/keeper.ts`):
 a small C# program, built at first use by the .NET Framework 4 compiler that
 comes with Windows, as Node can't make a job without a native module. Althar
 spawns the keeper with the command; the keeper starts it suspended, puts it in
@@ -638,23 +638,30 @@ together:
 apps/
   desktop/
     src/
-      features/<feature>/ # routes, views, view models, tests
-      shared/             # what several features use
-      data/               # the Effect data layer: RPC client, change feed
-  cli/                    # optional diagnostic/control client
+      main/               # Electron's main process: windows, the runtime's process
+      runtime/            # the runtime as the app starts it, in a utility process
+      renderer/
+        features/<feature>/ # routes, views, view models
+        shared/             # what several features use
+        data/               # the RPC client, the change feed, the cache
+  cli/                    # a command-line client of the runtime
+  host/                   # a persistent home on a Linux host
+  worker/                 # an execution worker (Rust)
+  report/                 # the Worker that files a problem report
+  site/
 packages/
   contracts/              # versioned client/runtime schemas
   domain/                 # entities, commands, policies, projections
-  runtime/                # composition root and process supervision
+  runtime/                # composition root, the workflow, Althar's tools
   persistence-sqlite/
-  workflow/
   provider-adapters/      # the ACP adapter, agent registry, native side channels
-  althar-tools/        # the MCP server agents use to reach Althar
-  integration-connectors/
-  mcp-broker/
+  connectors/             # code hosts and trackers, with their fakes
   skills/
+  transport-node/         # local socket and SSH transports
+  worker-protocol/        # the home's contract with its workers
+  testing/                # how the tests run
   ui/
-  testkit/
+brand/
 ```
 
 Runtime-side packages are written with Effect; `ui` never uses it
@@ -666,7 +673,7 @@ These are package boundaries, not network services:
 - adapters depend inward on domain ports and contracts;
 - `runtime` composes implementations and owns side effects;
 - `desktop` speaks through the control-plane contract;
-- contract suites for adapters/connectors live in `testkit`;
+- adapters and connectors keep their fakes and contract suites beside them;
 - production UI primitives stay with the product until they need an independent
   release.
 

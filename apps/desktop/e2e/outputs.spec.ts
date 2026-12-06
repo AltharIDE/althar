@@ -112,7 +112,7 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'Workspaces')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
-  git(repo, 'remote', 'add', 'origin', 'https://github.test/meridian/api.git')
+  git(repo, 'remote', 'add', 'origin', 'https://github.test/kestrel/api.git')
   // The person's own push to origin lands where the fake GitHub's does.
   git(repo, 'config', 'remote.origin.pushurl', remote)
   git(repo, 'push', '-q', remote, 'main')
@@ -120,7 +120,7 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
   try {
     await sizeWindow(electronApp, page, WIDE, 900)
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     // The check's lead works until it is stopped; meanwhile it commits the update, which reaches GitHub, then brings main in after.
@@ -165,7 +165,7 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
     // The person pushes the rest externally: Ship remains the publication action, with no raw push or host-page bypass.
     await expect(branch.getByRole('button', { name: 'Push to origin' })).toHaveCount(0)
     git(nightly.path, 'push', '-q', remote, `HEAD:refs/heads/${nightly.branch}`)
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await page
       .getByRole('button', { name: /Open task/ })
       .first()
@@ -178,7 +178,7 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
     await shoot(electronApp, page, 'branch-pushed')
 
     // A pull request: opened as the lead finishes, then four more files the lead committed, pushed by the person.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await pushByHand(page)
     await startTask(page, 'Rate-limit refunds per partner', '[lead:finish] [lead:edit]')
     await expect(page.getByText('PR #1')).toBeVisible()
@@ -210,7 +210,7 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
     await shoot(electronApp, page, 'merged')
 
     // Stopped, the check's branch still opens its draft pull request, at what it has.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await page
       .getByRole('button', { name: /Open task/ })
       .first()

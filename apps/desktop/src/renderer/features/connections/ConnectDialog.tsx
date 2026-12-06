@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { ConnectionList, Product } from '@althar/contracts'
-import { Button, Dialog, dialogText } from '@althar/ui'
+import { Button, Dialog, dialogText } from '@althar/ui/primitives'
 
-import { hostnameOf } from '../../shared/remotes'
+import { hostnameOf } from '../../shared/repositories/remotes'
 import { ConnectFlow } from './ConnectFlow'
 import { type Connecting, ConnectionsView, text as connectionsText } from './ConnectionsView'
 import s from './Connections.module.css'

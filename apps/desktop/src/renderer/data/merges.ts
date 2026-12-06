@@ -2,13 +2,13 @@ import { type Mutation, useMutation, useMutationState } from '@tanstack/react-qu
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { type BoardTask, type ChangeSummary, queuedToMerge } from '@althar/contracts'
-import type { MergeStanding } from '@althar/ui'
+import type { MergeStanding } from '@althar/ui/primitives'
 
 import { messageOf } from './client'
-import { useServices } from './services'
+import { useServices } from './Services'
 
 // Whether a task is in its merge queue is the one rule every place, the runtime's count too, reads it by.
-export { inMergeQueue, queuedToMerge, shownChangeOf, shownQueued } from '@althar/contracts'
+export { queuedToMerge, shownChangeOf, shownQueued } from '@althar/contracts'
 
 /*
  * Merging a task's pull request, kept by the window rather than by the
@@ -59,10 +59,15 @@ export const useMerge = (): ((merge: Merge) => Promise<void>) => {
     mutationKey: KEY,
     mutationFn: (merge: Merge) =>
       merge.how !== undefined
-        ? client.merge(merge.taskId, merge.head, merge.url, merge.how)
+        ? client.merge({ taskId: merge.taskId, head: merge.head, ...(merge.url === undefined ? {} : { url: merge.url }), how: merge.how })
         : merge.bypassQueue === true
-          ? client.merge(merge.taskId, merge.head, merge.url, undefined, true)
-          : client.merge(merge.taskId, merge.head, merge.url),
+          ? client.merge({
+              taskId: merge.taskId,
+              head: merge.head,
+              ...(merge.url === undefined ? {} : { url: merge.url }),
+              bypassQueue: true,
+            })
+          : client.merge({ taskId: merge.taskId, head: merge.head, ...(merge.url === undefined ? {} : { url: merge.url }) }),
   }).mutateAsync
 }
 

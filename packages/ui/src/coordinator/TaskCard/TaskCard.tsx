@@ -3,7 +3,8 @@ import { useId, type ReactNode, type Ref } from 'react'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { stoppedByYou, taskStatusText } from '../../foundations/vocabularyText'
+import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { NextStep, NextSteps } from '../../primitives/NextStep/NextStep'
@@ -11,7 +12,7 @@ import { StepTrack, trackOf } from '../../primitives/StepTrack/StepTrack'
 import { TaskGlyph } from '../../primitives/TaskGlyph/TaskGlyph'
 import { IssueRef, type IssueRefProps } from '../Issue/Issue'
 import s from './TaskCard.module.css'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 
 /*
  * A task, once it runs: where it is, who leads it, and a way in. There is one
@@ -29,14 +30,7 @@ export interface TaskCardText {
 }
 
 export const taskCardText: TaskCardText = {
-  status: {
-    [TaskStatus.Running]: 'Running',
-    [TaskStatus.Yours]: 'Waiting on you',
-    [TaskStatus.Done]: 'Done',
-    [TaskStatus.Paused]: 'Paused',
-    [TaskStatus.Queued]: 'Waiting',
-    [TaskStatus.Stopped]: 'Stopped by you',
-  },
+  status: { ...taskStatusText, [TaskStatus.Stopped]: stoppedByYou },
   lead: 'Lead',
   answeredBy: 'Answered by',
   open: 'Open task',
@@ -56,6 +50,8 @@ export interface TaskCardProps {
   seen?: number
   /** What it is doing now, in a line. */
   now?: string
+  /** Why it stands where it does, under its title, where a word isn't enough: who stopped it, and why. */
+  why?: string
   /** When it started, short: 12m ago. */
   started: string
   lead: ModelInfo
@@ -92,6 +88,7 @@ export function TaskCard({
   at,
   seen = at,
   now,
+  why,
   started,
   lead,
   effort,
@@ -125,12 +122,21 @@ export function TaskCard({
           <TaskGlyph status={status} />
           {t.status[status]}
         </span>
-        {now && <span className={s.nowText}>{now}</span>}
+        {now && (
+          <span className={s.nowText} title={now}>
+            {now}
+          </span>
+        )}
         {started && <span className={s.at}>{started}</span>}
       </div>
       <p className={s.title} id={titleId}>
         {title}
       </p>
+      {why !== undefined && why !== '' && (
+        <p className={s.why} title={why}>
+          {why}
+        </p>
+      )}
       {errands?.map((line) => (
         <p className={s.errand} key={line} title={line}>
           {line}

@@ -34,7 +34,7 @@ const startAndOpen = async (page: Page, title: string) => {
 const backToProject = async (page: Page) => {
   await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 }
 
 const shots = process.env.ALTHAR_SHOTS
@@ -45,7 +45,7 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
     // Asking about more than what can't be undone, as the person may (ADR-097).
     await page.getByRole('button', { name: 'Ask about more' }).click()
@@ -113,7 +113,7 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
     if (shots) await page.screenshot({ path: join(shots, 'app-home-more-answers.png') })
     await page.getByRole('menuitem', { name: 'Always allow commands starting “git status”' }).click()
     // Answered, its line stays where it was, quiet, saying what was said; the other still waits under it.
-    await expect(status).toHaveAccessibleDescription('Allowed Always · kept in meridian’s rules')
+    await expect(status).toHaveAccessibleDescription('Allowed Always · kept in kestrel’s rules')
     await expect(status.getByRole('button')).toHaveCount(1)
     await expect(tests.getByRole('button', { name: 'Allow once' })).toBeVisible()
     await expect(needs.getByRole('article').nth(0)).toHaveAccessibleName('Run git status -s')

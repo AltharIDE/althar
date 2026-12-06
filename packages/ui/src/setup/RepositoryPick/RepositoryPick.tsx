@@ -4,7 +4,7 @@ import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { modKey } from '../../foundations/keys'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Path } from '../../primitives/Path/Path'
 import { Button } from '../../primitives/Button/Button'
 import s from './RepositoryPick.module.css'
@@ -25,7 +25,7 @@ import s from './RepositoryPick.module.css'
 export interface RepositoryChoice {
   readonly id: string
   readonly name: string
-  /** Where it is, as the person knows the place: ~/Projects/meridian. */
+  /** Where it is, as the person knows the place: ~/Projects/kestrel. */
   readonly where: string
   /** What else says which one it is: its branch and when it was last worked on, or that it was just added. */
   readonly facts?: string
@@ -59,8 +59,8 @@ export interface RepositoryPickProps {
   picked: readonly string[]
   /** Ticks a repository, or unticks it. */
   onPick: (id: string) => void
-  /** Asks for a folder to add. */
-  onAdd: () => void
+  /** Asks for a folder to add; without it, only those found are offered, as on a home on another computer. */
+  onAdd?: () => void
   className?: string
   text?: Partial<RepositoryPickText>
 }
@@ -112,12 +112,14 @@ export function RepositoryPick({ repositories, picked, onPick, onAdd, className,
 
   return (
     <div className={cx(s.pick, className)}>
-      <div className={s.choose}>
-        <Button size="small" icon="folder" kbd={t.add.kbd} onClick={onAdd}>
-          {t.add.title}
-        </Button>
-        <span className={s.note}>{t.add.note}</span>
-      </div>
+      {onAdd !== undefined && (
+        <div className={s.choose}>
+          <Button size="small" icon="folder" kbd={t.add.kbd} onClick={onAdd}>
+            {t.add.title}
+          </Button>
+          <span className={s.note}>{t.add.note}</span>
+        </div>
+      )}
       <label className={s.find}>
         <Icon name="search" size={14} />
         <input

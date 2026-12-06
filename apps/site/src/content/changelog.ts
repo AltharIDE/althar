@@ -5,6 +5,8 @@
  * no internal labels.
  */
 
+import { PUBLISHED } from './published'
+
 export type Kind = 'new' | 'improved' | 'fixed'
 
 export const KIND_WORD: Record<Kind, string> = { new: 'New', improved: 'Improved', fixed: 'Fixed' }
@@ -20,7 +22,7 @@ export interface Change {
 
 export interface Release {
   version: string
-  /** ISO date it was published. */
+  /** ISO date it was published: once its publish time is recorded (published.ts), that time's day, UTC; before, the day it's planned for. */
   date: string
   /** What the release is about, in a few words. */
   title: string
@@ -30,8 +32,371 @@ export interface Release {
 const REPO = 'https://github.com/AltharIDE/althar'
 export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}`
 
-/** The releases, newest first. */
-export const RELEASES: readonly Release[] = [
+/** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
+const WRITTEN: readonly Release[] = [
+  {
+    version: '0.11.0',
+    date: '2026-11-29',
+    title: 'Introducing Althar Design',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Designs in the chat: a design your coordinator or a lead starts shows as a picture in its thread, while it’s drawn and at each new version, to open beside the conversation or in its room.',
+      },
+      {
+        kind: 'new',
+        text: 'Designs on the board: a design being worked on is in Running, and one that asks you something is in Needs you, where you can pick your answer on the card.',
+      },
+      {
+        kind: 'new',
+        text: 'Tasks and Artifacts, side by side: a project’s Home is now Tasks, with Artifacts next to it, and a dot says when one has a version you haven’t seen.',
+      },
+      {
+        kind: 'new',
+        text: 'Download one board: a PNG or a JPG at 1×, 2× or 3×, a PDF, or an SVG board’s own file.',
+      },
+      {
+        kind: 'new',
+        text: 'Checked as it’s drawn: an artifact’s agent can look at each board at its own size before it publishes, without opening a browser on your computer.',
+      },
+      {
+        kind: 'new',
+        text: 'Delete an artifact: from its card’s menu, after a warning.',
+      },
+      {
+        kind: 'new',
+        text: 'Merge when checks pass: press it on a task’s card, and Althar merges it once they’re green, through your code host’s merge queue where it has one.',
+      },
+      {
+        kind: 'new',
+        text: 'Merge from the task: tell a task’s lead to merge its pull request or tag a release, and it does so on your word.',
+      },
+      {
+        kind: 'new',
+        text: 'Tasks side by side on a worker: an updated worker runs several at once, opens terminals, and keeps their folders if the connection drops.',
+      },
+      {
+        kind: 'new',
+        text: 'Ask for a worker: have the coordinator or a lead put a task on a particular one, before it starts or while it’s under way.',
+      },
+      {
+        kind: 'new',
+        text: 'Every update in one place: one icon in the window’s bar gathers Althar’s, your home’s and your workers’.',
+      },
+      {
+        kind: 'new',
+        text: 'Reviews asked of you: an automation that reviews pull requests can take only those asking for your review, or your team’s.',
+      },
+      {
+        kind: 'new',
+        text: 'Task folders where you want them: choose where they go, in Settings.',
+      },
+      {
+        kind: 'new',
+        text: 'A home’s window has the status line, to run its projects and open terminals there.',
+      },
+      {
+        kind: 'improved',
+        text: 'A smaller Althar: Claude Code and Codex download the first time you use them, or your own install runs where its version fits.',
+      },
+      {
+        kind: 'improved',
+        text: 'Workers download far less and offer every agent, not only Claude Code and Codex.',
+      },
+      {
+        kind: 'improved',
+        text: 'Big repositories run on workers: a project’s history goes once, and later tasks send only what’s new.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task on a worker works as one here does: Run, files and copies work while its lead is stopped.',
+      },
+      {
+        kind: 'improved',
+        text: 'Work on a worker is no longer held back by your computer’s memory or load.',
+      },
+      {
+        kind: 'improved',
+        text: 'Settings › Computers says why a worker can’t reach its home, and Check again clears a fixed sandbox at once.',
+      },
+      {
+        kind: 'improved',
+        text: 'A board card names its task’s worker as you hover it.',
+      },
+      {
+        kind: 'improved',
+        text: 'Drag with the middle button, or while holding Space, to move around a canvas of boards from anywhere on it.',
+      },
+      {
+        kind: 'improved',
+        text: 'What’s merging sits above the composer: a pill that opens into each pull request and where it stands.',
+      },
+      {
+        kind: 'improved',
+        text: 'Plan usage shows each account as a card, with Sign in on one that’s signed out.',
+      },
+      {
+        kind: 'improved',
+        text: 'The Worktree popover reads as branch and target, its folder, and one bar of changes.',
+      },
+      {
+        kind: 'improved',
+        text: 'A plan’s card shows each step’s effort.',
+      },
+      {
+        kind: 'improved',
+        text: 'Needs you’s permission card names its task and says what it asks.',
+      },
+      {
+        kind: 'improved',
+        text: 'When something on your computer stops an agent from starting, the task’s card names it and offers Let the coordinator fix it.',
+      },
+      {
+        kind: 'improved',
+        text: 'A model missing from an agent’s list is asked for again, then tried on another agent, before Althar asks you.',
+      },
+      {
+        kind: 'improved',
+        text: 'Web links in a thread open in your browser; local addresses still open beside the conversation.',
+      },
+      {
+        kind: 'improved',
+        text: 'Filing many issues at once waits out a tracker’s rate limit.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task with an agent at work no longer says it’s waiting, and cards and the load meter count the same agents.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A lead that ships in the middle of its turn has the Ship run when the turn ends.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Review steps on Claude Code report again, and one that can’t says why.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A lead lost in the middle of a turn carries on by itself, and a message nothing will read says Not sent, with Send again.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task whose base commit a history rewrite removed finds its base again.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A pull request’s conflict is no longer recorded wrongly until the next look at it.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A held plan’s Runs on offers your free worker, as soon as the card shows.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Sorting Running by status puts the cards in the order they read.',
+      },
+    ],
+  },
+  {
+    version: '0.10.0',
+    date: '2026-11-28',
+    title: 'Althar on your own machines',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Your own workers, in early access: add a Linux machine of yours as a worker, and your tasks’ agents run on it instead of your Mac. Their work comes back to your Mac as commits.',
+      },
+      {
+        kind: 'new',
+        text: 'Add one from Settings › Computers, over SSH or with a one-time code: Althar installs it, signs its agents in, and checks it’s ready for your projects. Settings › Computers then shows what each worker is running and what it has free, and Remove uninstalls it from its machine.',
+      },
+      {
+        kind: 'new',
+        text: 'Choose where each task runs: your Mac, a worker, or Any free worker, which picks the one with the most to spare. Move it later from its menu.',
+      },
+      {
+        kind: 'new',
+        text: 'A task on a worker runs its setup, builds, tests and dev servers there, and you open its dev server’s page in Althar, live reload and all.',
+      },
+      {
+        kind: 'new',
+        text: 'Its helper agents and MCP servers go with it, its skills too with Codex and Claude, and up to eight repositories where its agent supports it.',
+      },
+      {
+        kind: 'new',
+        text: 'For now, workers run on 64-bit Linux with systemd, a task needs a worktree of its own to run on one, and reviews run where the project lives.',
+      },
+      {
+        kind: 'new',
+        text: 'Your own host, experimental: run Althar on a Linux server of yours, so your projects and their agents keep working with your laptop closed, and your workers can work for it too. Expect rough edges.',
+      },
+      {
+        kind: 'new',
+        text: 'Connect a home installs Althar on your server over SSH, step by step, or connects with a one-time code; from Flathub, install the host yourself, then connect. It updates from Althar too.',
+      },
+      {
+        kind: 'new',
+        text: 'In a server’s window, sign its agents and code hosts in, and make projects there: clone repositories, copy this Mac’s over, or start empty.',
+      },
+      {
+        kind: 'new',
+        text: 'From a server’s window, start tasks, talk to their agents and read their changes. Answering an agent’s permission requests there takes a security key; merging there comes later.',
+      },
+      {
+        kind: 'new',
+        text: 'From a terminal: Althar’s command line starts or joins a task on your server over SSH and shows its agent at work. Leave, and it keeps going.',
+      },
+      {
+        kind: 'new',
+        text: 'Computer use: a task’s agent uses the apps on your Mac as you would, opening any app, clicking and typing, with one permission request a turn. Its card shows its latest screenshot, with Take over and Stop.',
+      },
+      {
+        kind: 'new',
+        text: 'Artifacts you talk to: open a design beside its own chat, point at a part and say what to change, and its agent draws a new version. Compare boards side by side, save it to a repository, or download it.',
+      },
+      {
+        kind: 'new',
+        text: 'Goals: type `/goal` and a task’s agent keeps working toward it, turn after turn, until it’s done, stuck, or you pause it.',
+      },
+      { kind: 'new', text: 'Slash commands in every composer: `/goal`, `/compact` and more.' },
+      { kind: 'new', text: 'What’s new: Althar has a tab of its own, with what each version brings and what’s coming next.' },
+      { kind: 'new', text: 'Sign in to GitHub, GitLab and Linear in your browser.' },
+      {
+        kind: 'new',
+        text: 'The thread shows what agents look up and hand off: their web searches, the pages they read, their sub-agents, and a summary each time they compact.',
+      },
+      {
+        kind: 'new',
+        text: 'Work on a contributor’s pull request from their fork, on GitHub or GitLab, where they allow edits from maintainers.',
+      },
+      {
+        kind: 'new',
+        text: 'Review bots you trust, such as CodeRabbit, Copilot or Claude’s review, pass their findings to the task’s agent. Trust one from the thread or the project’s settings.',
+      },
+      { kind: 'new', text: 'GPT-6.2 Sol, through Codex.' },
+      {
+        kind: 'new',
+        text: 'More agents: add any coding agent from the ACP registry, or your own by its command. Althar checks it works before giving it a task.',
+      },
+      {
+        kind: 'new',
+        text: 'Terminals in Althar: your runs and terminals sit along the bottom of the window, each opening in a drawer. Show or hide them from the Layout menu.',
+      },
+      {
+        kind: 'new',
+        text: 'Bring in work from Conductor, Orca, T3 Code, Paradev, Cursor and Codex: their worktrees become tasks, with Claude Code’s and Codex’s conversations as their history.',
+      },
+      { kind: 'new', text: 'Agents run Xcode, the iOS Simulator, the Android emulator and Gradle, to build and try mobile apps.' },
+      { kind: 'new', text: 'Comment on lines of a task’s diff and send them to its agent.' },
+      {
+        kind: 'new',
+        text: 'Dictate from anywhere: press a shortcut on any screen, speak, and put the words in a task or the coordinator after.',
+      },
+      { kind: 'new', text: 'ClickUp as an issue tracker, beside Linear, Jira and Trello.' },
+      {
+        kind: 'new',
+        text: 'One task can cover several issues: each is updated as the task starts, and closed or commented on when it merges.',
+      },
+      {
+        kind: 'new',
+        text: 'New projects three ways: start empty, from a folder, or clone, from your code hosts or a pasted address, several repositories at once.',
+      },
+      { kind: 'new', text: 'A project only on your computer merges its tasks there, and goes on a code host when you like.' },
+      { kind: 'new', text: 'A task stopped at its usage limit carries on by itself once the limit resets.' },
+      { kind: 'new', text: 'Tune the built-in presets: their agent, reviewer, effort and brief, with Reset.' },
+      { kind: 'new', text: 'About Althar shows how much space Althar takes, with Free up space.' },
+      { kind: 'new', text: 'Agents read `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`, to go through a gateway of your own.' },
+      { kind: 'improved', text: 'Althar answers at once however busy your computer is, the model picker, search and the board included.' },
+      { kind: 'improved', text: 'Switching an agent’s model shows the new one at once.' },
+      { kind: 'improved', text: 'Plan usage shows when each limit resets, and how far through it you are.' },
+      {
+        kind: 'improved',
+        text: 'When a plan runs low, Althar keeps the same model, through another account or agent, before it switches models, and the task says which.',
+      },
+      {
+        kind: 'improved',
+        text: 'Althar stays light when nothing’s running: an idle coordinator sleeps after half an hour and wakes when you message it, and Home opens fast in a long-used profile.',
+      },
+      { kind: 'improved', text: 'A full conversation is compacted while it’s idle and carries on, rather than starting over.' },
+      { kind: 'improved', text: 'Agents running at once share the CPU, so none starves the rest.' },
+      { kind: 'improved', text: 'Long threads open and scroll smoothly.' },
+      {
+        kind: 'improved',
+        text: 'The coordinator starts each session knowing the project: its notes, its open tasks, and each repository’s `AGENTS.md` and `CLAUDE.md`.',
+      },
+      { kind: 'improved', text: 'Agents know your local date and time.' },
+      { kind: 'improved', text: 'Up next starts work as soon as an agent is free.' },
+      { kind: 'improved', text: 'A waiting task says what it’s waiting for, on its card, its page and its plan.' },
+      { kind: 'improved', text: 'Up next says when your Mac’s memory or CPU is holding agents back.' },
+      { kind: 'improved', text: 'Abandon a task from its row in Up next.' },
+      { kind: 'improved', text: 'Stopped work waits in Up next with Resume, out of Needs you unless it asks something.' },
+      { kind: 'improved', text: 'A stopped task’s card says who stopped it and why.' },
+      { kind: 'improved', text: 'Sort the Running column by status.' },
+      { kind: 'improved', text: 'Each account offers the models it can really use.' },
+      { kind: 'improved', text: 'An agent that fails to start says why, and tries again by itself.' },
+      { kind: 'improved', text: 'Turn a change back into a prototype and into a change again, keeping its pull request.' },
+      {
+        kind: 'improved',
+        text: 'Choose a task’s reviewer, or none, in Change the team; a small change’s card lets you pick its team too.',
+      },
+      { kind: 'improved', text: 'Markdown files show their HTML as GitHub does: a README’s banner, tables of pictures, and alerts.' },
+      {
+        kind: 'improved',
+        text: 'Running settings: long lists search, each repository’s setup command shows and can be changed, and Ask the coordinator drafts your request to it.',
+      },
+      { kind: 'improved', text: 'An issue’s card says whether merging closes it or is only part of it.' },
+      { kind: 'improved', text: 'Only the checks your code host requires hold a change back; a failing optional one is a quiet note.' },
+      { kind: 'improved', text: 'Ship says what it will do before it does: a review or not, then a push, ready or merged.' },
+      { kind: 'improved', text: 'GitLab reviews post their summary and line comments together.' },
+      { kind: 'improved', text: 'Comments you haven’t sent stay in the composer across restarts.' },
+      { kind: 'improved', text: 'Asides work in projects of several repositories.' },
+      {
+        kind: 'improved',
+        text: 'The coordinator’s follow-ups wait for the right moment: they carry on once a review settles, checks pass or an agent finishes, and a tag waits for its merge.',
+      },
+      { kind: 'improved', text: 'A follow-up the coordinator can’t watch is turned down, with why.' },
+      { kind: 'improved', text: 'The coordinator’s merges and follow-ups sit in one line at the foot of its thread.' },
+      { kind: 'improved', text: 'The thread says what happened in a short line, never the agent’s raw output.' },
+      { kind: 'improved', text: 'A failed usage reading says so in a few words.' },
+      { kind: 'improved', text: 'Screenshots on a pull request sit two to a row, each with its caption.' },
+      {
+        kind: 'improved',
+        text: 'Anonymous usage data, if you leave it on, covers more of how work goes. The privacy page lists every event, and Settings turns it off.',
+      },
+      { kind: 'improved', text: 'When git fails, you see git’s own error, and a worktree whose link broke is repaired.' },
+      { kind: 'improved', text: 'The conversation bar lists recent conversations, with a search.' },
+      { kind: 'improved', text: 'Merging shows the queue at once, with a burst when it lands.' },
+      { kind: 'improved', text: 'A run shows it started at once; a failed one offers Help me fix it.' },
+      { kind: 'improved', text: 'The thread says when a task moves to another agent at a usage limit.' },
+      { kind: 'improved', text: 'Claude Code’s adapter is 0.113.0, and Codex’s is 2.12.1.' },
+      { kind: 'fixed', text: 'Dictation tries a failed transcription again before showing an error.' },
+      { kind: 'fixed', text: 'A lost agent connection ends the turn, rather than showing Following up.' },
+      { kind: 'fixed', text: 'Gemini can use Althar’s tools.' },
+      { kind: 'fixed', text: 'Signing in to Codex no longer fails while your computer’s DNS is slow to answer.' },
+      { kind: 'fixed', text: 'An aside’s permission request no longer moves the window.' },
+      { kind: 'fixed', text: 'The coordinator finds a fork’s pull requests on the repository it came from.' },
+      { kind: 'fixed', text: 'A fork is recognised whatever its remotes are called.' },
+      { kind: 'fixed', text: 'Screenshots over GitHub’s 10 MB limit still reach the pull request.' },
+      { kind: 'fixed', text: 'Ship shows for commits waiting before a task’s first pull request.' },
+      { kind: 'fixed', text: 'Run servers nothing owns any more are stopped, and a task’s runs stop when its worktree is cleaned up.' },
+      { kind: 'fixed', text: 'Board cards stay in their column while you drag the divider.' },
+      { kind: 'fixed', text: 'A message sent to an idle agent no longer flashes as queued.' },
+      { kind: 'fixed', text: 'The chat holds still while nothing changes.' },
+      { kind: 'fixed', text: 'Reviewing your own pull request posts on GitHub as a comment, with its verdict.' },
+      { kind: 'fixed', text: 'GitHub Copilot’s enterprise sign-in goes to your enterprise’s host.' },
+      { kind: 'fixed', text: 'Discarded and unplanned tasks no longer linger as held.' },
+      { kind: 'fixed', text: 'Keep for later is offered for every finished task again, work waiting to be accepted included.' },
+      {
+        kind: 'fixed',
+        text: 'A ready task’s card in the thread says what the board says: Checks running, Not ready to accept with the check that failed, or Merge conflict, rather than Needs you.',
+      },
+      { kind: 'fixed', text: 'Failing checks always reach the agent or you; no card says Fixing the checks while nobody was told.' },
+      { kind: 'fixed', text: 'Canvases step aside for dialogs, and an aside’s canvases and files open beside it.' },
+      { kind: 'fixed', text: 'Closing the browser beside a task brings the board back.' },
+      { kind: 'fixed', text: 'File paths shorten at a folder, never mid-name.' },
+      { kind: 'fixed', text: 'Long sign-in errors stay inside the account panel.' },
+    ],
+  },
   {
     version: '0.9.0',
     date: '2026-11-15',
@@ -167,6 +532,41 @@ export const RELEASES: readonly Release[] = [
       { kind: 'fixed', text: 'A stopped task with a green pull request can still be merged.' },
       { kind: 'fixed', text: 'A conversation Claude Code lost starts afresh.' },
       { kind: 'fixed', text: 'Jira Cloud on its own domain works.' },
+    ],
+  },
+  {
+    version: '0.6.1',
+    date: '2026-10-31',
+    title: 'Fewer things wait on you',
+    changes: [
+      {
+        kind: 'new',
+        text: 'A lead’s commits push on their own: on a task with an open pull request, what it commits goes up when its turn ends, only to the pull request’s own branch and never forced. Project settings turns it off.',
+      },
+      {
+        kind: 'improved',
+        text: 'The sandbox is the line: Claude Code’s leads and the coordinator run what stays inside it without stopping to ask.',
+      },
+      {
+        kind: 'improved',
+        text: 'Git itself stops what can’t be undone: a push to the default branch, a force push, or deleting or rewinding a branch that isn’t the task’s.',
+      },
+      { kind: 'improved', text: 'Project settings › Rules shows how each kind of ask and refusal went over the last 14 days.' },
+      { kind: 'improved', text: 'A failed push says why, in a sentence naming the host, with its way out.' },
+      {
+        kind: 'improved',
+        text: 'A task without a pull request merges past uncommitted changes in your checkout, as long as they’re in files the merge doesn’t touch.',
+      },
+      { kind: 'improved', text: 'A tracker signed in to several workspaces lists each on its own row, with its own Disconnect.' },
+      { kind: 'improved', text: 'Claude Code’s adapter is 0.99.1, and Codex’s is 2.5.0.' },
+      { kind: 'fixed', text: 'Claude Code’s plan usage is fresh again, read from its own sessions as they run.' },
+      { kind: 'fixed', text: 'A pull request queued from GitHub is followed like one Althar queued.' },
+      {
+        kind: 'fixed',
+        text: 'A task just started from its plan no longer shows as Stopped, with “Invalid Date”, while its folder is set up.',
+      },
+      { kind: 'fixed', text: 'On Windows, a permission the coordinator would have allowed no longer comes to you.' },
+      { kind: 'fixed', text: 'Installing or upgrading with Homebrew no longer prints a warning about Althar’s cask.' },
     ],
   },
   {
@@ -405,6 +805,26 @@ export const RELEASES: readonly Release[] = [
   },
 ]
 
+/**
+ * A release as every page tells it: once its publish time is recorded, dated
+ * by that time's day (UTC), whatever day its notes were written for, so the
+ * page's stamp, its Markdown, llms.txt and the structured data all say the
+ * day it went out.
+ */
+export const asPublished = (release: Release, published: Readonly<Record<string, string>> = PUBLISHED): Release => {
+  const at = published[release.version]
+  return at === undefined ? release : { ...release, date: at.slice(0, 10) }
+}
+
+/** The releases, newest first. */
+export const RELEASES: readonly Release[] = WRITTEN.map((release) => asPublished(release))
+
+/** Whether a release is out: its publish time is recorded. The newest entry may be written before it goes out. */
+export const isOut = (release: Release): boolean => release.version in PUBLISHED
+
+/** The newest release that is out: what every page calls the current version. */
+export const CURRENT: Release = RELEASES.find(isOut) ?? RELEASES[RELEASES.length - 1]!
+
 export type Stage = 'now' | 'next' | 'later'
 
 export const STAGE_WORD: Record<Stage, string> = { now: 'Now', next: 'Next', later: 'Later' }
@@ -422,35 +842,35 @@ export interface Planned {
 export const ROADMAP: readonly Planned[] = [
   {
     stage: 'now',
-    title: 'Windows signing',
-    detail: 'A signed installer, so Windows stops warning you the first time you open Althar.',
-  },
-  {
-    stage: 'now',
-    title: 'Event-based automations',
+    title: 'Mobile app',
     detail:
-      'Automations that start when something happens, not only at a time of day: a pull request opened, an issue filed, a check failing on main.',
+      'Pair your phone with your home and follow every task from it. What needs you reaches you as a notification, and you answer it there, while the work runs on your computer or your own server.',
   },
   {
     stage: 'next',
-    title: 'Mobile app',
+    title: 'Event-based automations',
     detail:
-      'See what needs you and answer it from your phone: allow a command, read a finished change, merge it. The work keeps running on your computer.',
+      'Automations that start when something happens, not only at a time of day: main going red, a check that keeps failing, a new security alert.',
   },
   {
     stage: 'next',
     title: 'Integrated simulators',
-    detail: 'Phone simulators beside the task. A lead runs the app it changed, tries the flow and brings back what it saw.',
+    detail: 'iOS simulators beside the task. A lead runs the app it changed, tries the flow and brings back what it saw.',
   },
   {
-    stage: 'later',
+    stage: 'next',
     title: 'Project knowledge store',
     detail:
       'What a project has learned, kept: its decisions, conventions and notes, each with where it came from. Every agent starts from it, whichever one you use next.',
   },
   {
     stage: 'later',
+    title: 'Windows signing',
+    detail: 'A signed installer, so Windows stops warning you the first time you open Althar.',
+  },
+  {
+    stage: 'later',
     title: 'Teams, in the cloud',
-    detail: 'Shared projects and hosted agents, for a team working on the same code.',
+    detail: 'Shared projects, and work that runs on machines in the cloud, for a team on the same code.',
   },
 ]

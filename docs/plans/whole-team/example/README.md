@@ -2,7 +2,7 @@
 
 > Part of the plan [Althar for the whole team](../../whole-team.md), and
 > deleted with it. It shows the convention of
-> [ADR-109](../../../decisions/proposed/109-a-feature-moves-through-stages-kept-in-the-repository.md)
+> [ADR-110](../../../decisions/proposed/110-a-feature-moves-through-stages-kept-in-the-repository.md)
 > filled in, for the same feature the `role-lenses` prototype draws. Every
 > name, number and link in it is made up.
 
@@ -46,13 +46,13 @@ stages in [the example](.althar/flow.yaml) are the default.
 | `specs` | The folder features live in, from the repository's root. | `specs/` |
 | `stages` | The stages, in order. | The five below |
 | `stages[].id` | The stage's name: in `spec.md`'s `owners`, `skip`, `ready` and `pullRequests`, and in a pull request's `Feature: <slug> <stage>` line. | Required |
-| `stages[].owner` | The role that owns it: `product`, `design`, `engineering`, `devops`, or one of `roles`. Whoever has that role in the project hears its handoff (ADR-110). | Required |
+| `stages[].owner` | The role that owns it: `product`, `design`, `engineering`, `devops`, or one of `roles`. Whoever has that role in the project hears its handoff (ADR-111). | Required |
 | `stages[].artefact` | What the stage writes, from the feature's folder: a file, or a folder ending in `/`, done once a file in it has merged. | None |
 | `stages[].done` | When the stage is done: `merged`, its artefact merged on the default branch; `pull-requests`, its artefact and every pull request in its set merged; `never`, ongoing. | `merged`, or `never` with no artefact |
 | `stages[].next` | The stage that comes after it. | The stage below; none after the last |
 | `roles` | The project's own roles. | None |
 | `roles[].id` | The role's name. | Required |
-| `roles[].like` | The built-in role whose lens it starts from (ADR-108). | `engineering` |
+| `roles[].like` | The built-in role whose lens it starts from (ADR-109). | `engineering` |
 
 The default five:
 
@@ -80,5 +80,5 @@ artefact.
 | `repositories` | The repositories it touches, the home one first. One the project doesn't bind leaves its stages unverified. |
 | `tracker` | Optional: a tracker issue or project that mirrors its stage. |
 | `pullRequests` | Optional: per stage, its set of pull requests, repository-qualified. Without it, the set is every pull request marked `Feature: <slug> <stage>`. |
-| `ready` | Optional: a stage whose owner says it is ready for the next, before it merges. A soft signal (ADR-110). |
+| `ready` | Optional: a stage whose owner says it is ready for the next, before it merges. A soft signal (ADR-111). |
 | `skip` | Optional: stages this feature doesn't need. |

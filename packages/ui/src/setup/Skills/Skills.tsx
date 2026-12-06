@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { Field } from '../../primitives/Field/Field'
 import { Problem } from '../../primitives/Problem/Problem'

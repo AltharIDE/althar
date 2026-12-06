@@ -1,4 +1,4 @@
-import { KIND_WORD as CHANGE_WORD, KINDS, RELEASES, releaseUrl, ROADMAP, STAGE_WORD, STAGES } from '../content/changelog'
+import { KIND_WORD as CHANGE_WORD, CURRENT, isOut, KINDS, RELEASES, releaseUrl, ROADMAP, STAGE_WORD, STAGES } from '../content/changelog'
 import { INSTALL, LINKS } from '../content/facts'
 import { DOES, FITS, NOT, STORY, SUMMARY, TAGLINE, WHY } from '../content/llms'
 import { PAGE_META, type PageMeta, type PagePath } from '../content/pages'
@@ -30,7 +30,7 @@ export const robotsTxt = (origin: string): string =>
     '# for search, for answers (ai-input) and for training (ai-train).',
     '# Content signals: https://contentsignals.org',
     `# For AI assistants, what is here: ${urlOf(origin, '/llms.txt')}`,
-    `# The docs, for now: ${LINKS.repo}#readme`,
+    `# The docs: ${urlOf(origin, '/docs')}, and the README for what they don’t cover yet: ${LINKS.repo}#readme`,
     '',
     'User-agent: *',
     'Content-Signal: search=yes, ai-input=yes, ai-train=yes',
@@ -44,7 +44,7 @@ const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt
 
 /** The shifts change when a shift is added, the changelog with each release; the other pages carry no date we can stand behind. */
 const lastModified = (path: string): string | undefined =>
-  path === '/shifts' ? newestFirst(SHIFTS)[0]?.date : path === '/changelog' ? RELEASES[0]?.date : undefined
+  path === '/shifts' ? newestFirst(SHIFTS)[0]?.date : path === '/changelog' ? CURRENT.date : undefined
 
 export const sitemapXml = (origin: string): string => {
   const urls = indexed().map((page) => {
@@ -66,7 +66,7 @@ const stop = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
  * only this file.
  */
 export const llmsTxt = (origin: string): string => {
-  const latest = RELEASES[0]
+  const latest = CURRENT
   const pages = indexed().map((page) => {
     const markdown = MARKDOWN[page.path as PagePath]
     const also = markdown ? ` As Markdown: ${urlOf(origin, markdown)}` : ''
@@ -102,7 +102,7 @@ export const llmsTxt = (origin: string): string => {
     '',
     '- Free and open source, under the Apache License 2.0. For macOS, Windows and Linux, tested most on macOS. Early, and moving fast.',
     `- Download it from [GitHub Releases](${LINKS.releases}); on a Mac, Homebrew installs it from our tap: \`${INSTALL.brew}\`. Or run it from source: see the [README](${LINKS.repo}#readme).`,
-    '- Claude Code, Codex and Google Antigravity sign in from inside Althar; the others sign in with their own tools first (for example `opencode auth login` or `copilot login`). Althar’s first screen finds the agents on your computer and shows which are ready.',
+    `- Claude Code, Codex, GitHub Copilot and Google Antigravity sign in from inside Althar; the others sign in with their own command first, in Terminal (for example \`opencode auth login --standalone\`). Althar’s first screen finds the agents on your computer and shows which are ready. Each agent, what pays for it and how it signs in: ${urlOf(origin, '/docs/agents')}`,
     `- Agents join through the [Agent Client Protocol](${LINKS.acp}). The [README](${LINKS.repo}#your-agents) lists the ones Althar runs today, and the ones on the way.`,
     '- Every page on this site may be read and quoted.',
     '',
@@ -124,7 +124,8 @@ export const llmsTxt = (origin: string): string => {
     '',
     '## Docs',
     '',
-    `- [README](${LINKS.repo}#readme): what Althar does, installing it and signing in your agents`,
+    `- [Install Althar](${urlOf(origin, '/docs')}): macOS, Windows or Linux, from a download or with Homebrew, and the first screen`,
+    `- [README](${LINKS.repo}#readme): what Althar does, and signing in your agents`,
     `- [Architecture](${LINKS.architecture}): how the app is built`,
     `- [Issues](${LINKS.issues}): questions, bugs and requests`,
     '',
@@ -143,10 +144,10 @@ export const shiftsMd = (origin: string, today: string): string => {
   const page = PAGE_META['/shifts']
   const ahead = soonestFirst(stillAhead(UPCOMING, Date.parse(`${today}T00:00:00Z`)))
   const months = byMonth(SHIFTS).flatMap((month) => ['', `## ${month.label}`, '', ...month.items.map(line)])
-  const upcoming = ahead.map(
-    (shift: Upcoming) =>
-      `- **${shift.date} · ${shift.who} · ${KIND_WORD[shift.kind]}.** ${stop(shift.title)} ${shift.what} Announced ${shift.announced}. Source: [${shift.source.name}](${shift.source.url})`,
-  )
+  const upcoming = ahead.map((shift: Upcoming) => {
+    const when = shift.when ? shift.date.slice(0, 7) : shift.date
+    return `- **${when} · ${shift.who} · ${KIND_WORD[shift.kind]}.** ${stop(shift.title)} ${shift.what} Announced ${shift.announced}. Source: [${shift.source.name}](${shift.source.url})`
+  })
   return [
     '# Shifts',
     '',
@@ -166,7 +167,7 @@ export const changelogMd = (origin: string): string => {
     '',
     `## ${release.version} · ${release.title}`,
     '',
-    `Released ${release.date}. [Release notes](${releaseUrl(release.version)})`,
+    isOut(release) ? `Released ${release.date}. [Release notes](${releaseUrl(release.version)})` : 'Not released yet.',
     ...KINDS.flatMap((kind) => {
       const lines = release.changes.filter((change) => change.kind === kind)
       return lines.length ? ['', `### ${CHANGE_WORD[kind]}`, '', ...lines.map((change) => `- ${change.text}`)] : []

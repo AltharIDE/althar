@@ -61,7 +61,7 @@ test('a signed-out coordinator leads to its sign-in in Settings, and back to try
     // Back on the project, where it was, Try again sends what the person said again.
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /meridian/ })
+      .getByRole('button', { name: /kestrel/ })
       .first()
       .click()
     await conversation.getByRole('button', { name: 'Try again' }).click()

@@ -12,10 +12,10 @@ import { Composer } from '../../composer/Composer/Composer'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
 import { TaskMark } from '../../coordinator/TaskCard/TaskCard'
 import { TaskLaunch, type LaunchPick, type LaunchStep } from '../../coordinator/TaskLaunch/TaskLaunch'
-import { FROM_231 } from '../../fixtures/coordinator'
-import { MARKED } from '../../fixtures/marks'
-import { CODEX, OPUS, SONNET, effortFor, useModelPrefs } from '../../fixtures/models'
-import { GITHUB } from '../../fixtures/outputs'
+import { FROM_231 } from '../../fixtures/work/coordinator'
+import { MARKED } from '../../fixtures/world/marks'
+import { CODEX, OPUS, SONNET, effortFor, useModelPrefs } from '../../fixtures/world/models'
+import { GITHUB } from '../../fixtures/work/outputs'
 import { Brand } from '../../foundations/brands/brands'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { BoardLane, Room, TaskKind, TaskStatus, Wait } from '../../foundations/vocabulary'
@@ -32,16 +32,16 @@ import s from './ProjectHome.stories.module.css'
 /*
  * A project's home, as the desktop opens it (apps/desktop's ProjectView): its
  * tabs and header, the coordinator's conversation, and the board beside it.
- * Meridian on an ordinary morning: two tasks the coordinator started earlier,
+ * Kestrel on an ordinary morning: two tasks the coordinator started earlier,
  * a third the person started from the board, one that needs them, and a new
  * ask answered with a plan on its countdown. Drawn from the kit's own pieces,
- * for the README's main picture (brand/src/screenshots.ts, project-home).
+ * for the README's main picture (brand/src/pages/screenshots.ts, project-home).
  */
 
 const PARTS: ProjectPart[] = [
-  { id: 'api', name: 'meridian-api', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
-  { id: 'web', name: 'meridian-web', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
-  { id: 'tracker', name: 'MER issues', brand: Brand.Linear, openLabel: 'Open in Linear', onOpen: fn() },
+  { id: 'api', name: 'kestrel-api', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
+  { id: 'web', name: 'kestrel-web', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
+  { id: 'tracker', name: 'KES issues', brand: Brand.Linear, openLabel: 'Open in Linear', onOpen: fn() },
 ]
 
 type Card = Omit<BoardCardProps, 'onOpen' | 'current' | 'text'>
@@ -54,7 +54,7 @@ const RUNNING: Card[] = [
     at: '38m',
     title: 'Fix the login redirect loop in Safari',
     track: trackOf(['Implement', 'Review'], 1),
-    object: <BranchChip name="meridian/safari-login-loop" add={42} del={11} />,
+    object: <BranchChip name="kestrel/safari-login-loop" add={42} del={11} />,
     foot: <Fact>{OPUS.short} leads</Fact>,
   },
   {
@@ -64,7 +64,7 @@ const RUNNING: Card[] = [
     at: '21m',
     title: 'Export invoices as CSV',
     track: trackOf(['Implement', 'Review'], 0),
-    object: <BranchChip name="meridian/invoice-csv-export" add={186} del={4} />,
+    object: <BranchChip name="kestrel/invoice-csv-export" add={186} del={4} />,
     foot: <Fact>{SONNET.short} leads</Fact>,
   },
   {
@@ -74,7 +74,7 @@ const RUNNING: Card[] = [
     at: '9m',
     title: 'Paginate the customers endpoint',
     track: trackOf(['Implement', 'Review'], 1),
-    object: <PullChip host={GITHUB} repo="meridian-api" number={1191} add={74} del={22} />,
+    object: <PullChip host={GITHUB} repo="kestrel-api" number={1191} add={74} del={22} />,
     foot: <Fact>{CODEX.short} leads</Fact>,
   },
 ]
@@ -168,17 +168,17 @@ function ProjectHome({ conversationWidth }: { conversationWidth?: number }) {
           seed: p.id,
           ink: p.ink,
           running: p.running,
-          yours: p.id === 'meridian' ? 1 : 0,
+          yours: p.id === 'kestrel' ? 1 : 0,
         }))}
-        current="meridian"
+        current="kestrel"
         yours={1}
         onSelect={fn()}
         onClose={fn()}
         end={<IconButton icon="gear" label="Settings" kbd="⌘," size="small" />}
       />
       <ProjectHeader
-        name="Meridian"
-        seed="meridian"
+        name="Kestrel"
+        seed="kestrel"
         ink={ProjectInk.Teal}
         yours={1}
         inProgress={RUNNING.length}
@@ -234,7 +234,7 @@ function ProjectHome({ conversationWidth }: { conversationWidth?: number }) {
                     task="432"
                     title="Fix the VAT rate on EU invoice PDFs"
                     from={FROM_231}
-                    project="Meridian"
+                    project="Kestrel"
                     estimate="About 25 min · about $1 on your subscriptions"
                     steps={steps}
                     onStepsChange={setSteps}
@@ -260,7 +260,7 @@ function ProjectHome({ conversationWidth }: { conversationWidth?: number }) {
           )}
         </div>
         <div className={s.board}>
-          <Board label="Meridian’s work" defaultFolds={FOLDS}>
+          <Board label="Kestrel’s work" defaultFolds={FOLDS}>
             <BoardColumn lane={BoardLane.Next} count={NEXT.length}>
               <BoardList>
                 {NEXT.map((row, i) => (
@@ -301,7 +301,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Meridian at work: the coordinator's plan counting down, three tasks running, one question for you, two up next. */
+/** Kestrel at work: the coordinator's plan counting down, three tasks running, one question for you, two up next. */
 export const Busy: Story = {}
 
 /** A narrow coordinator and a widened one, with the real divider to check where navigation follows. */

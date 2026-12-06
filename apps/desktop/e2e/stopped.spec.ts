@@ -20,7 +20,7 @@ test('a stopped task waits Up next with Resume, and goes back to Running once ca
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(page, 'Keep the session alive', '[lead:wait]')
     await page.getByRole('button', { name: /Open task/ }).click()
     await expect(page.getByText('Implementing', { exact: true }).first()).toBeVisible()
@@ -28,7 +28,7 @@ test('a stopped task waits Up next with Resume, and goes back to Running once ca
     await page.getByRole('menuitem', { name: /Stop the task/ }).click()
     await expect(page.getByText('Stopped', { exact: true }).first()).toBeVisible()
 
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
     const yours = work.getByRole('region', { name: 'Up next' })

@@ -1,17 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
-import { Room } from '@althar/ui'
-import { socketCanCall, type FinderQuery, type SearchDocument } from '@althar/contracts'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Room } from '@althar/ui/foundations'
+import type { FinderQuery, SearchDocument } from '@althar/contracts'
 
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { draftKey, setDraftText } from '../../shared/drafts'
-import { useEditorList } from '../../shared/OpenIn'
-import { usePreferences } from '../../shared/usePreferences'
+import { useServices } from '../../data/Services'
+import { draftKey, setDraftText } from '../../shared/composer/drafts'
+import { openCodeIn } from '../../shared/code/codeHost'
+import { useEditorList } from '../../shared/code/OpenIn'
+import { usePreferences } from '../../shared/window/usePreferences'
 import { useNewTab } from '../tabs/TabsFrame'
-import { showHomes } from '../homes/useHomes'
-import { isSection } from '../settings/sections'
+import { showHomes, useHomeState } from '../homes/useHomes'
+import { canCall } from '../../data/client'
+import { isSection } from '../settings/setting/sections'
 import { isProjectSection } from '../projectSettings/sections'
 import type { Place } from '../../shared/dictation/Loose'
 import { pressDictationShortcut } from '../../shared/dictation/useDictation'
@@ -24,14 +26,16 @@ import type { Context, Entry, Go, Use } from './model'
 const EMPTY_PROJECTS: ReadonlyArray<import('@althar/contracts').ProjectSummary> = []
 const EMPTY_DOCUMENTS: ReadonlyArray<import('@althar/contracts').SearchDocument> = []
 const USES = 'althar.search.uses'
-const remoteAction = (go: Go) => {
+/** Whether an action goes in a window on another computer's home: as that home says it takes the call. */
+const remoteAction = (go: Go, takes: (tag: string) => boolean) => {
   switch (go.to) {
     case 'allow':
-      return socketCanCall('Answer')
+      return takes('Answer')
     case 'merge':
-      return socketCanCall('Merge')
+      return takes('Merge')
     case 'file':
-      return socketCanCall('OpenCode')
+      // Opened in an editor here, where the home says the file is.
+      return takes('PlaceOfCode')
     default:
       return true
   }
@@ -76,6 +80,9 @@ export function FinderView({
 }) {
   const { client, cache, feed, host } = useServices()
   const remote = client.connection !== undefined
+  // A home paired over HTTPS takes a permission's answer once the person confirms it with their security key.
+  const answers = useHomeState(host.homes)?.current.kind === 'https'
+  const takes = useCallback((tag: string) => canCall(client, tag) || (tag === 'Answer' && answers), [client, answers])
   const navigate = useNavigate()
   const path = useRouterState({ select: (state) => state.location.pathname })
   const thread = path.startsWith('/threads/') ? path.slice('/threads/'.length) : null
@@ -96,7 +103,7 @@ export function FinderView({
   const fileThread = thread ?? projects.find((one) => one.id === projectId)?.coordinatorThreadId ?? null
   const files = useQuery({
     queryKey: ['searchFiles', fileThread],
-    queryFn: () => client.getSearchFiles(fileThread!),
+    queryFn: () => client.getSearchFiles({ threadId: fileThread! }),
     enabled: fileThread !== null,
     staleTime: 30_000,
   })
@@ -131,15 +138,15 @@ export function FinderView({
     )
     const all = remote
       ? available
-          .filter((one) => remoteAction(one.go))
-          .map((one) => (one.acts === undefined ? one : { ...one, acts: one.acts.filter((act) => remoteAction(act.go)) }))
+          .filter((one) => remoteAction(one.go, takes))
+          .map((one) => (one.acts === undefined ? one : { ...one, acts: one.acts.filter((act) => remoteAction(act.go, takes)) }))
       : available
     if (place === undefined) return all
     return all
       .filter((one) => one.kind === 'task' || one.id.startsWith('project:'))
       .map((one) => ({ ...one, acts: one.acts?.filter((act) => act.id === 'open').map((act) => ({ ...act, title: 'Place it here' })) }))
-  }, [entries, actionRead.data, place, host.dictation, remote])
-  const editors = useEditorList(!remote)
+  }, [entries, actionRead.data, place, host.dictation, remote, takes])
+  const editors = useEditorList()
   const { preferences } = usePreferences()
   const newTab = useNewTab()
   const [error, setError] = useState<string | null>(null)
@@ -229,7 +236,7 @@ export function FinderView({
         await client.answer({ attentionId: go.attentionId, decision: 'allow' })
         return
       case 'merge':
-        await client.merge(go.taskId, go.head, go.url)
+        await client.merge({ taskId: go.taskId, head: go.head, url: go.url })
         return
       case 'copy':
         await navigator.clipboard.writeText(go.text)
@@ -240,7 +247,7 @@ export function FinderView({
           await navigate({ to: '/settings/$section', params: { section: 'editor-and-browser' } })
           return
         }
-        if (!(await client.openCode({ threadId: go.threadId, path: go.path, editor: editor.id })))
+        if (!(await openCodeIn({ client, host }, { threadId: go.threadId, path: go.path, editor: editor.id })))
           throw new Error('The file could not be opened. Check your editor in Settings.')
         return
       }
@@ -250,7 +257,7 @@ export function FinderView({
           else newTab.start()
         } else if (go.command === 'usage') onUsage?.()
         else if (go.command === 'dictate') pressDictationShortcut()
-        else if (go.command === 'stop' && go.taskId !== undefined) await client.stopTask(go.taskId)
+        else if (go.command === 'stop' && go.taskId !== undefined) await client.stopTask({ taskId: go.taskId })
         else if (go.command === 'resume' && go.taskId !== undefined) await client.resumeTask({ taskId: go.taskId })
     }
   }

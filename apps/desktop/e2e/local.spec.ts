@@ -104,7 +104,7 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     // Committed: it takes the checkout, on a branch of its own, says so, and its composer says Local.
     git(root, 'add', 'NOTES.md')
     git(root, 'commit', '-q', '-m', 'My notes')
-    const checkedOut = shown(page, /^meridian: checked out /)
+    const checkedOut = shown(page, /^kestrel: checked out /)
     await expect(checkedOut).toBeVisible()
     const branch = git(root, 'branch', '--show-current')
     expect(branch).not.toBe('main')
@@ -114,7 +114,7 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     await shoot(page, blockWith(page, page.getByRole('textbox').filter({ visible: true }).last(), local), 'composer')
 
     // A second task waits for the checkout: its plan says for which, and Up next on the board.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await backToWork(page)
     await planTask(page, 'Dark mode for Settings', '[lead:finish]')
     const darkMode = planOf(page, 'Dark mode for Settings')
@@ -135,13 +135,13 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     // The first abandoned: the checkout goes back to main, and the second takes it.
     await work.getByText('Fix the login', { exact: true }).click()
     await abandon(page)
-    await expect(shown(page, 'meridian is back on main')).toBeVisible()
-    await shoot(page, blockWith(page, page.getByText('meridian is back on main')), 'back')
+    await expect(shown(page, 'kestrel is back on main')).toBeVisible()
+    await shoot(page, blockWith(page, page.getByText('kestrel is back on main')), 'back')
     await expect.poll(() => git(root, 'branch', '--show-current')).not.toBe(branch)
     await expect.poll(() => git(root, 'branch', '--show-current')).not.toBe('main')
 
     // The second abandoned too: back on main, with the person's commit, and nothing of theirs stashed.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     await work.getByText('Dark mode for Settings', { exact: true }).click()
     await abandon(page)

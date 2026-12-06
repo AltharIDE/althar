@@ -1,13 +1,17 @@
 import type { DomMessagePort } from '@althar/contracts'
 
-import type { HomeState } from '../../homes'
-import { receivePort } from './client'
-import type { Host } from './services'
+import type { HomeState } from '../../homes/homes'
+import { canCall, type Client, receivePort } from './client'
+import type { Host } from './Services'
 
-/** Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home. */
+/**
+ * Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home, and nothing of this
+ * computer's own (its files, its clipboard's tokens) reaches a window drawing what a home sends. What works on this
+ * computer whatever home the window is on stays: dictation, whose words are made here before they're sent.
+ */
 export const hostForHome = (host: Host, state: HomeState): Host => {
   if (state.current.kind === 'local') return host
-  const { pages: _pages, canvases: _canvases, dictation: _dictation, report: _report, reportProblem: _reportProblem, ...native } = host
+  const { pages: _pages, canvases: _canvases, report: _report, reportProblem: _reportProblem, ...native } = host
   const unavailable = () => Promise.reject(new Error('File transfers and local previews are not available on this connection.'))
   return {
     ...native,
@@ -15,7 +19,8 @@ export const hostForHome = (host: Host, state: HomeState): Host => {
     pickFolders: unavailable,
     pickPlace: unavailable,
     grantDropped: unavailable,
-    attach: unavailable,
+    // A file or folder added to a message says why it isn't, where the window has it: pictures go, read in the window.
+    attach: (file) => Promise.resolve({ ok: false, name: file.name, why: 'elsewhere' }),
     attachPasted: unavailable,
     grantFound: unavailable,
     findRepositories: unavailable,
@@ -23,6 +28,31 @@ export const hostForHome = (host: Host, state: HomeState): Host => {
     tryAgain: unavailable,
     clipboardToken: () => Promise.resolve(null),
     editorPicture: () => Promise.resolve(null),
+  }
+}
+
+/**
+ * A window on another computer makes a project from what the home finds on
+ * its own disk: its repositories, each by a grant the home made, which is
+ * the id it's found by, and the place a clone or a new repository goes. There
+ * is no folder picker there, and nothing dropped from this computer is on it.
+ */
+export const foldersOnHome = (host: Host, client: Pick<Client, 'findHomeFolders' | 'connection'>): Host => {
+  // A home from before windows made projects there can't say: it isn't asked, and its window asks for it to be updated.
+  const says = canCall(client, 'FindHomeFolders')
+  const place = async () => (says ? (await client.findHomeFolders()).place : null)
+  return {
+    ...host,
+    findRepositories: async () => {
+      if (!says) return { lookedIn: [], repositories: [] }
+      const found = await client.findHomeFolders()
+      return { lookedIn: found.lookedIn, repositories: found.repositories.map(({ grant, ...one }) => ({ ...one, id: grant })) }
+    },
+    grantFound: async (id) => id,
+    clonePlace: place,
+    pickClonePlace: place,
+    pickPlace: async () => (await place())?.grant ?? null,
+    openFolderAccess: async () => false,
   }
 }
 

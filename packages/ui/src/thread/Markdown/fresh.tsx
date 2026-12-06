@@ -1,7 +1,7 @@
 import type { Token } from 'marked'
 import { createContext, type ReactNode, useContext, useRef, useState } from 'react'
 
-import { reducedMotion } from '../../lib/motion'
+import { reducedMotion } from '../../lib/motion/motion'
 import s from './Markdown.module.css'
 
 /*

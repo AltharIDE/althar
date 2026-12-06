@@ -1,10 +1,10 @@
 import { memo, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { CHUNK, chunkOf, useNear, widthOf } from '../../lib/chunks'
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
-import { inked, isProse, type TokenLines, useTokens } from '../../lib/syntax'
+import { CHUNK, chunkOf, useNear, widthOf } from '../../lib/code/chunks'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
+import { inked, isProse, type TokenLines, useTokens } from '../../lib/code/syntax'
 import type { CodeRead } from './code'
 import s from './Code.module.css'
 
@@ -89,7 +89,7 @@ const Lines = memo(function Lines({ rows, first, tokens, from, to, mark }: Lines
 
 /**
  * A chunk of a long file's lines: laid out and painted only near the screen, held until then as tall as its lines and as wide
- * as its longest (Code.module.css), and in its colours once near (lib/chunks.ts).
+ * as its longest (Code.module.css), and in its colours once near (lib/code/chunks.ts).
  */
 function Chunk({ initially, ...lines }: LinesProps & { initially: boolean }) {
   const box = useRef<HTMLSpanElement>(null)

@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect } from 'react'
 
-import { MOTION, reducedMotion, SCALE } from '@althar/ui'
+import { MOTION, reducedMotion, SCALE } from '@althar/ui/lib'
 /*
  * The palette's morphs, on the kit's motion: what is chosen keeps its
  * identity as it goes somewhere else. A row's name lifts into the field as a

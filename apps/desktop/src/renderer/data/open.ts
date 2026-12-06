@@ -1,14 +1,15 @@
-import type { HomeState } from '../../homes'
-import { API_VERSION_MISMATCH, ApiError, type DomMessagePort } from '@althar/contracts'
+import type { HomeState } from '../../homes/homes'
+import { ApiError, type DomMessagePort, errorWords, refusedAs } from '@althar/contracts'
 
 import { checkedPosition } from './checkedWatch'
 import { tabsStoreOf } from '../features/tabs/store'
 import { makeRouter } from '../router'
 import { connect } from './client'
+import { foldersOnHome } from './homeConnection'
 import { follow } from './feed'
-import { onModelsRead, readModelsAhead } from './models'
+import { readModelsAhead } from './models'
 import { makeQueryClient, reads } from './reads'
-import type { Host, Services } from './services'
+import type { Host, Services } from './Services'
 
 /*
  * The window opening: it connects to the runtime, reads the projects and
@@ -19,6 +20,10 @@ import type { Host, Services } from './services'
  * agent is asked again, once a launch, without holding up the window. Models
  * are read ahead for a home with projects, and otherwise on demand.
  */
+
+/** Why the window didn't open, in words: a refusal by its code in the window's words, else as it was said. */
+export const failedOpenWords = (failure: unknown): string =>
+  failure instanceof ApiError ? errorWords(failure) : failure instanceof Error && failure.message !== '' ? failure.message : String(failure)
 
 export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeState) => {
   host.startup?.('open-window-start')
@@ -40,18 +45,16 @@ export const openWindow = async (port: DomMessagePort, host: Host, home?: HomeSt
   const listed = await timed('first-projects', () =>
     cache.fetchQuery(read.projects()).catch((failure: unknown) => {
       // A runtime of another API version answers every call the same; the window never half-opens over it.
-      if ((home !== undefined && home.current.kind !== 'local') || (failure instanceof ApiError && failure.reason === API_VERSION_MISMATCH))
-        throw failure
+      if ((home !== undefined && home.current.kind !== 'local') || refusedAs(failure, 'ApiVersionMismatch')) throw failure
       return null
     }),
   )
   const position =
     home !== undefined && home.current.kind !== 'local' ? checkedPosition(listed?.position, home.current.home.homeId) : listed?.cursor
   const feed = follow(client, cache, position)
-  const services: Services = { client, host, cache, feed }
+  // On another computer's home, a new project's folders are the home's own.
+  const services: Services = { client, host: client.connection === undefined ? host : foldersOnHome(host, client), cache, feed }
   const router = makeRouter({ client, cache })
-  // Each model's room follows from which agents are signed in and which models are offered.
-  onModelsRead(client, () => void cache.invalidateQueries({ queryKey: ['modelRooms'] }))
   await timed('first-route', () => router.load())
   host.startup?.('open-window-resolved', Math.round(performance.now() - began))
 

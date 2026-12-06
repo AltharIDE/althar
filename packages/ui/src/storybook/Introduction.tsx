@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-import { MERIDIAN, PROJECTS } from '../fixtures/chrome'
-import { OPUS } from '../fixtures/models'
+import { KESTREL, PROJECTS } from '../fixtures/home/chrome'
+import { OPUS } from '../fixtures/world/models'
 import { ProjectSwitcher } from '../chrome/ProjectSwitcher/ProjectSwitcher'
 import { RoomSwitch } from '../chrome/RoomSwitch/RoomSwitch'
 import { TitleBar } from '../chrome/TitleBar/TitleBar'
@@ -153,7 +153,7 @@ export function Specimen() {
   return (
     <figure className={s.specimen}>
       <TitleBar lights="drawn" className={s.bar} end={<WorkStatus running={3} yours={1} onYours={() => setRoom(Room.Board)} />}>
-        <ProjectSwitcher current={MERIDIAN} projects={PROJECTS} onPick={() => {}} />
+        <ProjectSwitcher current={KESTREL} projects={PROJECTS} onPick={() => {}} />
         <span className={s.rooms}>
           <RoomSwitch value={room} onChange={setRoom} />
         </span>
@@ -233,7 +233,7 @@ export function Notes() {
       <section className={s.note}>
         <h2 className={s.noteTitle}>Using it</h2>
         <pre className={s.code}>
-          <code>{`import '@althar/ui/styles.css'\nimport { Composer } from '@althar/ui'\n\n<div className="ch-root">…</div>`}</code>
+          <code>{`import '@althar/ui/styles.css'\nimport { Composer } from '@althar/ui/composer'\n\n<div className="ch-root">…</div>`}</code>
         </pre>
         <p className={s.noteText}>
           Components take their words through a <code>text</code> prop with English defaults, and their data already resolved: a model, not

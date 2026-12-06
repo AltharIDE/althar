@@ -1,28 +1,30 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 
-import { commandDown, LoadMeter, modKey, Offline, primaryDown, ProjectTabs, Room, TitleBar, UpdateReady } from '@althar/ui'
+import { LoadMeter, Offline, ProjectTabs, TitleBar } from '@althar/ui/chrome'
+import { commandDown, modKey, primaryDown, Room } from '@althar/ui/foundations'
 
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { HomeButton } from '../homes/HomeConnections'
-import { showHomes } from '../homes/useHomes'
 import { shownAddress } from '../../../main/browser/addresses'
 import { pages, usePageTabs } from '../browser/pages'
 import { SearchNotice } from '../finder/SearchNotice'
 import { FinderView } from '../finder/FinderView'
+import { useNews } from '../news/useNews'
 import { QuickSettings } from '../settings/QuickSettings'
 import { CarriedAtFoot, CarriedBack, CarriedPlace } from '../../shared/dictation/Carried'
 import { LooseDictation, type Place, placeLoose } from '../../shared/dictation/Loose'
 import { PlanBar } from '../usage/PlanBar'
 import { SignInEnding } from '../usage/SignInEnding'
-import { useWindowChrome } from '../../shared/useWindowChrome'
-import { useOnline } from '../../shared/useOnline'
-import { useUpdate } from '../../shared/useUpdate'
+import { useWindowChrome } from '../../shared/window/useWindowChrome'
+import { useOnline } from '../../shared/window/useOnline'
 import type { Destination } from '../../shared/dictation/sessions'
 import { tabsStoreOf } from './store'
 import { beside, byNumber } from './tabs'
 import s from './Tabs.module.css'
-import { SLOTS, text as loadText, useLoad } from './useLoad'
+import { setLoadPeek, useLoadPeek } from '../../shared/window/loadPeek'
+import { BarUpdates } from '../updates/BarUpdates'
+import { SLOTS, useLoad } from './useLoad'
 import { useTabs } from './useTabs'
 
 const text = {
@@ -32,7 +34,9 @@ const text = {
 
 /*
  * Every screen under the window's tabs: the home's, Althar's settings' while
- * they are open, then each open project's. ⌘1 goes to the home, ⌘2 to ⌘8 to
+ * they are open, Althar's own (what's new, with a quiet dot after an update
+ * until it's looked at, and what's coming next) until it's closed, then each
+ * open project's. ⌘1 goes to the home, ⌘2 to ⌘8 to
  * the projects in order, ⌘9 to the last, and Control-Tab to the next tab
  * (with Shift, the one before), as in a browser. ⌘N starts a new project in
  * a tab of its own, as the + does. ⌘K finds a task: in the project whose tab
@@ -41,8 +45,9 @@ const text = {
  * window's one bar, with nothing of a screen's own: a project's views and a
  * task's faces are in the bar under it, the screen's header.
  * Before it, on every screen, how hard the computer works, in two short
- * meters the person may turn off (`useLoad`), that the computer is offline,
- * where it is, and a newer Althar ready to install, each in one quiet line; after it, at the very end, Althar's settings'
+ * meters the person may turn off (`useLoad`), and before them every update
+ * under one glyph (`BarUpdates`: Althar's, the window's home's, its
+ * workers'); that the computer is offline, and where it is, each in one quiet line; after it, at the very end, Althar's settings'
  * gear, whose quick settings ⌘, opens and closes, and whose All settings,
  * or ⌘⇧,, opens the settings' tab. Before there is any project there are no
  * tabs: the first screen has the whole window.
@@ -111,13 +116,21 @@ function TabsBar({
 }) {
   const { host, client } = useServices()
   const chrome = useWindowChrome()
-  const update = useUpdate()
   const online = useOnline()
   const load = useLoad(tabs.tabs.length > 0 || tabs.others.length > 0)
+  // Its popover opens from the meter, or from what else says how this computer's agents stand (Up next, held back). The bar
+  // gone, it is closed: a bar that comes back opens without it.
+  const peek = useLoadPeek()
+  useEffect(() => () => setLoadPeek(false), [])
   const { select, current } = tabs
   // Pages in tabs of their own, after the projects': each named by its title, or where it is; closed, the page goes, and its tab takes the window back to where it came from.
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  // Althar's own tab, until it's closed; an update with news brings it back, with its dot. On another computer's home, the
+  // app's news is this computer's window's to tell: its tab shows there only while the window is on it.
+  const news = useNews()
+  const onAlthar = pathname === '/althar'
+  const altharTab = news.tab && (client.connection === undefined || onAlthar)
   const pageTabs = usePageTabs(host.pages).map(({ owner, state }) => ({
     id: owner,
     title: state === null ? text.page : state.title.trim() || shownAddress(state.address) || text.page,
@@ -141,21 +154,47 @@ function TabsBar({
       {...(tabs.settings.open
         ? { settings: { current: tabs.settings.current, onSelect: () => tabs.openSettings(), onClose: tabs.closeSettings } }
         : {})}
+      {...(altharTab
+        ? {
+            althar: {
+              current: onAlthar,
+              news: news.unseen,
+              onSelect: () => void navigate({ to: '/althar' }),
+              onClose: () => {
+                news.close()
+                // The tab after it has the window: the first project's, else the home's.
+                if (onAlthar) select(tabs.tabs[0]?.id ?? null)
+              },
+            },
+          }
+        : {})}
       onSelect={select}
       onPreview={tabs.preview}
       onClose={tabs.close}
       onReorder={tabs.reorder}
       onOpen={tabs.open}
-      onNewProject={client.connection === undefined ? tabs.newProject : showHomes}
+      onNewProject={tabs.newProject}
       end={
         <>
           <HomeButton />
+          {/* Every update under one glyph, left of CPU and MEM: Althar's, the window's home's, its workers'. */}
+          <BarUpdates />
           {load.glance !== null && (
-            <LoadMeter load={load.glance} slots={SLOTS} onOpen={load.open} onHide={load.hide} text={loadText.meter} />
+            <LoadMeter
+              open={peek}
+              onOpenChange={setLoadPeek}
+              load={load.glance}
+              agents={load.agents}
+              workers={load.workers}
+              onWorker={load.openWorker}
+              slots={SLOTS}
+              onOpen={load.open}
+              onHide={load.hide}
+              text={load.text}
+            />
           )}
           <PlanBar open={usage.open} onOpenChange={usage.set} />
           {!online && <Offline />}
-          {update.ready !== null && <UpdateReady {...update.ready} />}
           <SignInEnding />
           <QuickSettings open={quick} onOpenChange={onQuick} onSettings={tabs.openSettings} />
         </>
@@ -197,8 +236,10 @@ export function TabsFrame({ children }: { children: ReactNode }) {
   const tabs = useTabs()
   // A project Manage homes asked for, in this window or another's: its tab, and the window on it.
   const showProject = useEffectEvent((projectId: string) => tabs.open(projectId))
-  const { host: frameHost } = useServices()
+  const showNew = useEffectEvent(() => tabs.newProject())
+  const { host: frameHost, client } = useServices()
   useEffect(() => frameHost.homes?.onProject(showProject), [frameHost.homes])
+  useEffect(() => frameHost.homes?.onNewProject(showNew), [frameHost.homes])
   // Finding a task, in the project with the window or on the home in every one; from a composer too.
   const [finding, setFinding] = useState(false)
   // Where dictation said from anywhere goes, chosen from its pill.
@@ -207,9 +248,7 @@ export function TabsFrame({ children }: { children: ReactNode }) {
   const [usage, setUsage] = useState(false)
   // The quick settings, from the gear at the bar's end, and ⌘, on every screen.
   const [quick, setQuick] = useState(false)
-  const { select, current, newProject: createProject, none, openSettings } = tabs
-  const { client } = useServices()
-  const newProject = client.connection === undefined ? createProject : showHomes
+  const { select, current, newProject, none, openSettings } = tabs
   const { open: settingsOpen, current: onSettings } = tabs.settings
   const open = tabs.tabs.map((tab) => tab.id)
   const order = open.join(' ')
@@ -262,8 +301,15 @@ export function TabsFrame({ children }: { children: ReactNode }) {
         setUsage((open) => !open)
         return
       }
-      // Before there is a project, the first screen has ⌘N for a folder of its own.
-      if (commandDown(event) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'n' && !none) {
+      // Before there is a project, this computer's first screen has ⌘N for a folder of its own; another computer's home's
+      // welcome goes into New project, as its ways in do.
+      if (
+        commandDown(event) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'n' &&
+        (!none || client.connection !== undefined)
+      ) {
         event.preventDefault()
         newProject()
         return
@@ -290,7 +336,7 @@ export function TabsFrame({ children }: { children: ReactNode }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [order, current, select, newProject, openSettings, settingsOpen, onSettings, none, tabs.home])
+  }, [order, current, select, newProject, openSettings, settingsOpen, onSettings, none, tabs.home, client])
   return (
     <CarriedBack.Provider value={back}>
       <CarriedPlace.Provider value={openPlacing}>

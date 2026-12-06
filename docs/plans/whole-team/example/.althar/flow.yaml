@@ -1,5 +1,5 @@
 # The stages of this project's features, read from the default branch
-# (ADR-109). This file states the default five in full; a project with
+# (ADR-110). This file states the default five in full; a project with
 # no flow.yaml gets exactly these. The reference is in ../README.md.
 
 specs: specs/
@@ -29,5 +29,5 @@ stages:
     done: never             # ongoing: questions and incidents go back to spec
 
 roles:
-  - id: data                # a custom role (ADR-108)
+  - id: data                # a custom role (ADR-109)
     like: engineering       # starts from engineering's lens

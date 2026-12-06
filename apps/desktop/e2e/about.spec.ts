@@ -37,7 +37,7 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
   const folder = () => {
     const project = readdirSync(worktrees).find((name) => !name.startsWith('.'))
     const task = project === undefined ? undefined : readdirSync(join(worktrees, project)).find((name) => !name.startsWith('.'))
-    return project === undefined || task === undefined ? null : join(worktrees, project, task, 'meridian')
+    return project === undefined || task === undefined ? null : join(worktrees, project, task, 'kestrel')
   }
   const { electronApp, page } = await launch(home)
   const nav = () => page.getByRole('navigation', { name: 'Settings' })
@@ -59,7 +59,7 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
     await expect(main.getByRole('combobox', { name: ROW })).toHaveText(/Only when I clean up/)
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     await tabs.getByRole('button', { name: 'Close Settings' }).click()
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
 
     // A quick task that finishes, settled with Done; what its install built takes 48 MB of its folder.
     const work = page.getByRole('region', { name: 'The project’s work' })
@@ -78,7 +78,8 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
       await page.emulateMedia({ colorScheme: scheme })
       await section(/^About Althar/)
       await expect(main.getByText('Early access')).toBeVisible()
-      await expect(main.getByRole('link', { name: /What’s new/ })).toHaveAttribute('href', 'https://althar.ai/changelog')
+      // What's new is Althar's own page, in the window: a press, not a link out.
+      await expect(main.getByRole('button', { name: 'What’s new' })).toBeVisible()
       await expect(main.getByRole('switch', { name: 'Usage data' })).toBeVisible()
       await expect(tasksTile).toContainText(/4\d MB/)
       await expect(tasksTile.getByText(/^\d+%$/)).toBeVisible()

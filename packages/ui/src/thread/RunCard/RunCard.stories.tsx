@@ -61,6 +61,9 @@ type Story = StoryObj<typeof meta>
 
 /** Up: what runs, where it answers, to open, Stop, and its console. */
 export const Up: Story = {}
+/** On a worker: where it answers there, its port by the worker's name, which opens beside the conversation. */
+export const OnAWorker: Story = { args: { name: 'Worker row prototype', command: 'bun run dev', url: 'hermes-box:5173' } }
+export const OnAWorkerDark: Story = { ...OnAWorker, globals: { theme: 'dark' } }
 /** Before it says where it answers. */
 export const Starting: Story = { args: { url: undefined, output: { text: '$ vite --config vite.config.mjs\n' } } }
 /** It failed: the line that says why, which opens its console, Help me fix it (a prompt in the composer, unsent) and Run again. */

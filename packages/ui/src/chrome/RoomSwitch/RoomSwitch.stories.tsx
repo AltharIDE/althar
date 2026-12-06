@@ -18,12 +18,26 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Home: Story = {}
-/** The board alone is still the home: Home is on, and says the conversation has news. */
+export const Tasks: Story = {}
+/** The board alone is still Tasks: Tasks is on, and says the conversation has news. */
 export const BoardAloneWithNews: Story = {
   args: { value: Room.Board, news: true },
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByRole('radio', { name: 'Home, new messages' })).toBeChecked()
+    await expect(within(canvasElement).getByRole('radio', { name: 'Tasks, new messages' })).toBeChecked()
+  },
+}
+/** An artifact finished something you haven't opened: Artifacts carries the violet dot, and says so to a screen reader. */
+export const ArtifactNew: Story = {
+  args: { artifacts: 'new' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('radio', { name: 'Artifacts, new to you' })).toBeVisible()
+  },
+}
+/** An artifact is being drawn, none new: Artifacts carries a cobalt dot, turning violet in place once it lands. */
+export const ArtifactDrawing: Story = {
+  args: { artifacts: 'drawing' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('radio', { name: 'Artifacts, being drawn' })).toBeVisible()
   },
 }
 /** The project's settings in place of its work. */
@@ -46,13 +60,13 @@ export const AutomationsNeedYou: Story = {
     await expect(c.getByRole('radio', { name: 'Settings' })).toBeVisible()
   },
 }
-/** Its views in order, its automations between the work and its settings. */
+/** Its views in order: Tasks and Artifacts, the two switched between most, side by side, then automations and settings. */
 export const InOrder: Story = {
   play: async ({ canvasElement }) => {
     const names = within(canvasElement)
       .getAllByRole('radio')
       .map((radio) => radio.textContent)
-    await expect(names).toEqual(['Home', 'Automations', 'Artifacts', 'Settings'])
+    await expect(names).toEqual(['Tasks', 'Artifacts', 'Automations', 'Settings'])
   },
 }
 /** What waits on you in the work is the bar's to say: no view carries a dot for it. */
@@ -84,8 +98,10 @@ export const AllStates: Story = {
     <States
       size="wide"
       cells={[
-        { state: 'home', node: <RoomSwitch value={Room.Both} onChange={() => {}} /> },
-        { state: 'home, news', node: <RoomSwitch value={Room.Board} onChange={() => {}} news /> },
+        { state: 'tasks', node: <RoomSwitch value={Room.Both} onChange={() => {}} /> },
+        { state: 'tasks, news', node: <RoomSwitch value={Room.Board} onChange={() => {}} news /> },
+        { state: 'an artifact new to you', node: <RoomSwitch value={Room.Both} onChange={() => {}} artifacts="new" /> },
+        { state: 'an artifact being drawn', node: <RoomSwitch value={Room.Both} onChange={() => {}} artifacts="drawing" /> },
         { state: 'automations, needs you', node: <RoomSwitch value={Room.Automations} onChange={() => {}} automationsNeedYou /> },
         { state: 'settings, needs you', node: <RoomSwitch value={Room.Settings} onChange={() => {}} needsYou /> },
         { state: 'hover', node: <RoomSwitch value={Room.Both} onChange={() => {}} /> },

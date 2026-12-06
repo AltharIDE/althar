@@ -2,9 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { createRoute, useNavigate } from '@tanstack/react-router'
 
 import { held, readFirst, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { rootRoute } from '../../root'
-import { HomePending } from '../../shared/Pending'
+import { HomePending } from '../../shared/window/Pending'
 import { useAccountSignIn } from '../accounts/useAccountSignIn'
 import { useShown } from '../tabs/kept'
 import { StartView } from './StartView'
@@ -30,6 +30,7 @@ function First() {
       model={start}
       accounts={accounts}
       onProject={(projectId) => void navigate({ to: '/projects/$projectId', params: { projectId } })}
+      onNew={() => void navigate({ to: '/new' })}
       home={() => <ShownHome />}
     />
   )

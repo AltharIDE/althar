@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { ACCOUNTS, AGENT_TABS, CODEX_MODELS } from '../../fixtures/setup'
+import { ACCOUNTS, AGENT_TABS, CODEX_MODELS } from '../../fixtures/setup/setup'
 import { Brand } from '../../foundations/brands/brands'
 import { States, statesOn } from '../../storybook/States'
 import { Accounts } from '../Accounts/Accounts'
@@ -20,15 +20,27 @@ function Agents({
   value: start = 'codex',
   models = true,
   width = 696,
-  agents = AGENT_TABS,
+  agents: given = AGENT_TABS,
+  off: offAtFirst,
 }: {
   value?: string
   models?: boolean
   width?: number
   agents?: ReadonlyArray<AgentTab>
+  /** With a switch on each agent's panel, those turned off at first. */
+  off?: ReadonlyArray<string>
 }) {
   const [value, setValue] = useState(start)
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set(offAtFirst ?? []))
+  const agents = offAtFirst === undefined ? given : given.map((agent) => (off.has(agent.id) ? { ...agent, off: true } : agent))
   const chosen = agents.find((agent) => agent.id === value)
+  const turn = (id: string, on: boolean) =>
+    setOff((was) => {
+      const next = new Set(was)
+      if (on) next.delete(id)
+      else next.add(id)
+      return next
+    })
   return (
     <div
       style={{
@@ -54,6 +66,7 @@ function Agents({
           {chosen && (
             <AgentTabPanel
               agent={chosen}
+              {...(offAtFirst === undefined ? {} : { onUse: (on: boolean) => turn(chosen.id, on) })}
               {...(models
                 ? {
                     aside: <ModelSwitches agent={chosen.name} models={CODEX_MODELS} off={['gpt-5-mini']} onChange={fn()} />,
@@ -69,7 +82,16 @@ function Agents({
                   onInstall={fn()}
                 />
               ) : (
-                <Accounts agent={chosen.name} accounts={ACCOUNTS} onSignIn={fn()} onAdd={fn()} />
+                <Accounts
+                  agent={chosen.name}
+                  accounts={
+                    chosen.id === 'opencode'
+                      ? [{ id: 'acc_main', name: 'main', place: { kind: 'usual' }, state: { kind: 'ready', paid: 'plan' } }]
+                      : ACCOUNTS
+                  }
+                  onSignIn={fn()}
+                  onAdd={fn()}
+                />
               )}
             </AgentTabPanel>
           )}
@@ -115,6 +137,27 @@ export const AccountsAlone: Story = {
     const c = within(canvasElement)
     await expect(c.getByRole('heading', { name: 'OpenCode' })).toBeInTheDocument()
     await expect(c.queryByRole('group', { name: /models/ })).toBeNull()
+  },
+}
+
+/**
+ * One the person turned off: its tab quieter in its place, saying so; its panel's switch off, a line on what that means,
+ * and its models quieter. The switch turns it on again, and off.
+ */
+export const TurnedOff: Story = {
+  render: () => <Agents value="opencode" off={['opencode']} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('tab', { name: 'OpenCode, off' })).toHaveAttribute('aria-selected', 'true')
+    const use = c.getByRole('switch', { name: 'Use OpenCode' })
+    await expect(use).toHaveAttribute('aria-checked', 'false')
+    await expect(c.getByText(/^No work goes to OpenCode/)).toBeVisible()
+    await userEvent.click(use)
+    await expect(use).toHaveAttribute('aria-checked', 'true')
+    await expect(c.queryByText(/^No work goes to OpenCode/)).toBeNull()
+    await expect(c.getByRole('tab', { name: 'OpenCode' })).toBeInTheDocument()
+    await userEvent.click(use)
+    await expect(use).toHaveAttribute('aria-checked', 'false')
   },
 }
 

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 
 import { Effect } from 'effect'
 
-import { ConnectorFailed } from '../errors'
-import { type CheckState, notOurBuild, type Product, type Repository } from '../model'
+import { ConnectorFailed } from '../http/errors'
+import { type CheckState, notOurBuild, type Product, type Repository } from '../model/model'
 import {
   anotherServices,
   type Gate,
@@ -19,7 +19,7 @@ import {
   type ReleaseWay,
   type Run,
   tagTaken,
-} from '../releases'
+} from '../codeHosts/releases'
 
 /*
  * The fake's releases, as each product's adapter has them (ADR-081, "A

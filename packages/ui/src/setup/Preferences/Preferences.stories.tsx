@@ -13,6 +13,7 @@ import { ControlSheet } from '../ControlCenter/ControlCenter'
 import { EdgeMini } from '../EdgeMini/EdgeMini'
 import {
   AgentsAtOnce,
+  type AgentsAtOnceProps,
   BrowserPreferences,
   type CookieKeep,
   CrashReports,
@@ -67,7 +68,7 @@ const island = (
       <span>2 need you</span>
     </div>
     <div style={{ display: 'grid', gap: 8, marginTop: 12, opacity: 0.85 }}>
-      <span>Meridian · Publish to npm asks to run npm publish</span>
+      <span>Kestrel · Publish to npm asks to run npm publish</span>
       <span>Halyard · Retry the checkout call is ready</span>
       <span>Tessera · Name the limits better, running 4 min</span>
     </div>
@@ -86,7 +87,7 @@ const sheet = (
     }}
   >
     <b>Needs you · 2</b>
-    <span>Meridian · Publish to npm asks to run npm publish</span>
+    <span>Kestrel · Publish to npm asks to run npm publish</span>
     <span>Halyard · Retry the checkout call is ready</span>
     <b style={{ marginTop: 6 }}>In progress · 1</b>
     <span>Tessera · Name the limits better</span>
@@ -99,11 +100,12 @@ const menuMark = (
 )
 
 /* How many agents at once, as a consumer keeps it: the person's number, or none for the default. */
-function AtOnce({ compact = false }: { compact?: boolean }) {
+function AtOnce({ compact = false, fewer = null }: { compact?: boolean; fewer?: AgentsAtOnceProps['fewer'] }) {
   const [own, setOwn] = useState<number | null>(null)
   return (
     <AgentsAtOnce
       compact={compact}
+      fewer={fewer}
       count={own ?? MACHINE.count}
       machine={MACHINE}
       onChange={(count) => {
@@ -357,6 +359,30 @@ export const AgentsAtOnceCompact: Story = {
   },
 }
 
+/** This Mac under load: fewer work for now than the number, and the note says so at it, the same in the quick settings; moved under it, the note is the number's again. */
+export const AgentsAtOnceFewerForNow: Story = {
+  render: () => (
+    <div style={{ display: 'grid', gap: 16, width: 416 }}>
+      <SettingList>
+        <AtOnce fewer={{ atOnce: 2, why: 'memory' }} />
+      </SettingList>
+      <ControlSheet>
+        <AtOnce compact fewer={{ atOnce: 2, why: 'cpu' }} />
+      </ControlSheet>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('2 at a time until memory frees up')).toBeInTheDocument()
+    await expect(c.getByText('2 at a time until the CPU frees up')).toBeInTheDocument()
+    const [count] = c.getAllByRole('slider', { name: 'Agents at once' })
+    count?.focus()
+    await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
+    await expect(count).toHaveAttribute('aria-valuenow', '2')
+    await expect(c.getByText('Below the default')).toBeInTheDocument()
+  },
+}
+
 /** What comes as a notification, each switch by its own key, and the sound, heard as it is chosen. */
 export const NotificationChoices: Story = {
   render: () => <Notifications />,
@@ -564,7 +590,7 @@ export const Groups: Story = {
         }
       >
         <SettingList>
-          <SettingRow title="Linear · MER issues" note="Connected as balazs" mark={<BrandMark brand={Brand.Linear} size={18} />}>
+          <SettingRow title="Linear · KES issues" note="Connected as balazs" mark={<BrandMark brand={Brand.Linear} size={18} />}>
             {() => null}
           </SettingRow>
           <SettingRow title="Jira · OPS issues" note="Not connected" mark={<BrandMark brand={Brand.Jira} size={18} />}>
@@ -685,7 +711,7 @@ export const DictationDownloading: Story = {
 }
 
 function Browser() {
-  const [links, setLinks] = useState<LinksOpen>('beside')
+  const [links, setLinks] = useState<LinksOpen>('local')
   const [keep, setKeep] = useState<CookieKeep>('task')
   const [cleared, setCleared] = useState(false)
   return (
@@ -699,9 +725,11 @@ export const BrowserSettings: Story = {
   render: () => <Browser />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('radio', { name: 'Beside the conversation' })).toBeChecked()
-    await userEvent.click(c.getByRole('radio', { name: 'In your browser' }))
-    await expect(c.getByRole('radio', { name: 'In your browser' })).toBeChecked()
+    await expect(c.getByRole('radio', { name: 'Local only' })).toBeChecked()
+    await userEvent.click(c.getByRole('radio', { name: 'All in your browser' }))
+    await expect(c.getByRole('radio', { name: 'All in your browser' })).toBeChecked()
+    await userEvent.click(c.getByRole('radio', { name: 'Local only' }))
+    await expect(c.getByRole('radio', { name: 'Local only' })).toBeChecked()
     await userEvent.click(c.getByRole('button', { name: 'Clear all' }))
     await expect(c.getByText('None kept.')).toBeInTheDocument()
   },
