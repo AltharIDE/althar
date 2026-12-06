@@ -164,7 +164,7 @@ describe('a worker, as the window lists it', () => {
     projects: [],
     task: null,
   }
-  const task = { taskId: 'tsk_1', threadId: 'thr_1', title: 'Fix it', project: 'Meridian' }
+  const task = { taskId: 'tsk_1', threadId: 'thr_1', title: 'Fix it', project: 'Kestrel' }
 
   it('says where each stands, and what it has free', () => {
     expect(workerStateOf({ ...worker, connected: false })).toBe('offline')
@@ -216,7 +216,7 @@ describe('a worker, as the window lists it', () => {
       kind: 'Linux · arm64 · 1 core',
       memoryFree: '2 GB',
       diskFree: '640 MB',
-      tasks: [{ id: 'thr_1', title: 'Fix it', project: 'Meridian' }],
+      tasks: [{ id: 'thr_1', title: 'Fix it', project: 'Kestrel' }],
       managed: true,
       reachable: true,
       stranded: true,

@@ -11,7 +11,7 @@ import { MergingBack, MergingPill, type MergingRow } from '../../../src/composer
  * or Escape; why one came back, on the notice line while it is folded.
  */
 
-const PULL = 'https://github.com/meridian/api/pull/'
+const PULL = 'https://github.com/kestrel/api/pull/'
 const ROWS: ReadonlyArray<MergingRow> = [
   { key: '1', label: '#1224', title: 'Plan card offers Runs on', url: `${PULL}1224`, state: 'merged' },
   {

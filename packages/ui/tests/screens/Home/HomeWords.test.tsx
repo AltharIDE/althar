@@ -1,13 +1,13 @@
 import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { FERROUS, HALYARD, MERIDIAN, PROJECT_LIST, SINCE, TESSERA } from '../../../src/fixtures/home/home'
+import { FERROUS, HALYARD, KESTREL, PROJECT_LIST, SINCE, TESSERA } from '../../../src/fixtures/home/home'
 import { type HomeNeed, type HomeProject, Home } from '../../../src/screens/Home/Home'
 
 /* Home's words, as they count what needs you and what happened, and the calls arriving after rest. */
 
-const need = (key: string, project: typeof MERIDIAN): HomeNeed => ({ key, project, line: <p>A call from {project.name}</p> })
-const fresh = (project: typeof MERIDIAN, id: string): HomeProject => ({ id, project, yours: 0, note: 'No tasks yet', fresh: true })
+const need = (key: string, project: typeof KESTREL): HomeNeed => ({ key, project, line: <p>A call from {project.name}</p> })
+const fresh = (project: typeof KESTREL, id: string): HomeProject => ({ id, project, yours: 0, note: 'No tasks yet', fresh: true })
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -16,7 +16,7 @@ describe('Home’s words', () => {
     render(
       <Home
         waiting={4}
-        needs={[need('a', MERIDIAN), need('b', HALYARD), need('c', TESSERA), need('d', FERROUS)]}
+        needs={[need('a', KESTREL), need('b', HALYARD), need('c', TESSERA), need('d', FERROUS)]}
         running={[]}
         since={[]}
         looked="3 h ago"
@@ -28,7 +28,7 @@ describe('Home’s words', () => {
 
   it('says one thing happened since you looked', () => {
     render(
-      <Home waiting={1} needs={[need('a', MERIDIAN)]} running={[]} since={SINCE.slice(0, 1)} looked="3 h ago" projects={PROJECT_LIST} />,
+      <Home waiting={1} needs={[need('a', KESTREL)]} running={[]} since={SINCE.slice(0, 1)} looked="3 h ago" projects={PROJECT_LIST} />,
     )
     expect(screen.getByRole('button', { name: '1 thing since you looked, 3 h ago' })).toBeInTheDocument()
   })
@@ -40,7 +40,7 @@ describe('Home’s words', () => {
         running={[]}
         since={[]}
         looked="3 h ago"
-        projects={[fresh(MERIDIAN, 'm'), fresh(HALYARD, 'h'), fresh(TESSERA, 't'), fresh(FERROUS, 'f')]}
+        projects={[fresh(KESTREL, 'm'), fresh(HALYARD, 'h'), fresh(TESSERA, 't'), fresh(FERROUS, 'f')]}
         onTalk={() => {}}
       />,
     )
@@ -58,8 +58,8 @@ describe('the calls arriving after rest', () => {
   afterEach(() => void delete (HTMLHeadingElement.prototype as unknown as Record<string, unknown>).animate)
 
   const fromRest = () => {
-    const { rerender } = render(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={[fresh(MERIDIAN, 'm')]} />)
-    rerender(<Home waiting={1} needs={[need('a', MERIDIAN)]} running={[]} since={[]} looked="3 h ago" projects={[fresh(MERIDIAN, 'm')]} />)
+    const { rerender } = render(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={[fresh(KESTREL, 'm')]} />)
+    rerender(<Home waiting={1} needs={[need('a', KESTREL)]} running={[]} since={[]} looked="3 h ago" projects={[fresh(KESTREL, 'm')]} />)
   }
 
   it('arrive one after another', () => {
@@ -77,7 +77,7 @@ describe('the calls arriving after rest', () => {
     const animate = arrivals()
     fromRest()
     expect(screen.getByRole('heading', { name: '1 thing needs you' })).toBeInTheDocument()
-    expect(screen.getByText('A call from Meridian')).toBeInTheDocument()
+    expect(screen.getByText('A call from Kestrel')).toBeInTheDocument()
     expect(animate).not.toHaveBeenCalled()
   })
 })

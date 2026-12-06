@@ -83,7 +83,7 @@ const small = (picture: ReactNode) => <span style={{ display: 'block', width: 36
 const sheet = (
   <div style={{ display: 'grid', gap: 8, padding: 14, borderRadius: 12, background: 'var(--paper)', fontSize: 12 }}>
     <b>2 need you</b>
-    <span>Meridian · Publish to npm asks to run npm publish</span>
+    <span>Kestrel · Publish to npm asks to run npm publish</span>
     <span>Halyard · Retry the checkout call is ready</span>
   </div>
 )
@@ -101,7 +101,7 @@ const island = (
   >
     <div style={{ display: 'grid', gap: 8, marginTop: 30 }}>
       <b>2 need you</b>
-      <span>Meridian · Publish to npm asks to run npm publish</span>
+      <span>Kestrel · Publish to npm asks to run npm publish</span>
       <span>Halyard · Retry the checkout call is ready</span>
     </div>
   </div>
@@ -341,7 +341,7 @@ function Settings({
       {open === 'connect' && (
         <ControlDetail
           title="GitHub"
-          aside="For Meridian"
+          aside="For Kestrel"
           onBack={() => setOpen('hosts')}
           text={{ back: 'Back to code hosts and trackers' }}
         >
@@ -349,7 +349,7 @@ function Settings({
             <ConnectCard
               brand={Brand.GitHub}
               title="Connect GitHub"
-              line="For Meridian: northwind/meridian-api and northwind/meridian-web"
+              line="For Kestrel: northwind/kestrel-api and northwind/kestrel-web"
               foot="Kept encrypted on this Mac. Agents never get it; they reach GitHub through Althar."
             >
               <ConnectWays

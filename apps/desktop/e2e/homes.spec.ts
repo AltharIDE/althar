@@ -118,9 +118,9 @@ test('checks an SSH home, isolates its window and local services, and reconnects
     await expect(remote.getByRole('button', { name: 'My VPS, over SSH. Computers', exact: true })).toBeVisible()
     await remote
       .getByRole('complementary', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
-    await expect(remote.getByRole('heading', { name: 'meridian', exact: true })).toBeVisible()
+    await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
     await still(remote)
     await remote.screenshot({ path: 'test-results/homes-flow-05-remote.png', scale: 'css' })
     expect(await remote.evaluate(() => localStorage.getItem('home-isolation'))).toBeNull()
@@ -147,18 +147,18 @@ test('checks an SSH home, isolates its window and local services, and reconnects
       process.kill(connection.pid, 'SIGTERM')
     })
     await expect(remote.getByRole('button', { name: 'My VPS, disconnected. Computers', exact: true })).toBeVisible()
-    await expect(remote.getByRole('heading', { name: 'meridian', exact: true })).toBeVisible()
+    await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
     await remote.getByRole('button', { name: 'Reconnect', exact: true }).click()
-    await expect(remote.getByRole('heading', { name: 'meridian', exact: true })).toBeVisible()
+    await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
     await remote.reload()
-    await expect(remote.getByRole('heading', { name: 'meridian', exact: true })).toBeVisible()
+    await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
     expect(await remote.evaluate(() => localStorage.getItem('home-isolation'))).toBe('remote-only')
     expect(await page.evaluate(() => localStorage.getItem('home-isolation'))).toBe('local-only')
     // Manage homes, from the chip: each home by its projects, this computer's and the VPS's, live while their windows connect.
     await remote.getByRole('button', { name: 'My VPS, over SSH. Computers', exact: true }).click()
     await remote.getByRole('menuitem', { name: 'Manage homes…' }).click()
     const manage = remote.getByRole('dialog', { name: 'Homes' })
-    await expect(manage.getByRole('button', { name: /^meridian/ })).toHaveCount(2)
+    await expect(manage.getByRole('button', { name: /^kestrel/ })).toHaveCount(2)
     await expect(manage.getByText('This window', { exact: true })).toBeVisible()
     await still(remote)
     await manage.screenshot({ path: 'test-results/homes-manage.png', scale: 'css' })
@@ -172,7 +172,7 @@ test('checks an SSH home, isolates its window and local services, and reconnects
     await expect(
       page.getByRole('region', { name: 'Running', exact: true }).getByRole('button', { name: 'Work over SSH', exact: true }),
     ).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'meridian', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
     expect(await page.evaluate(() => window.althar.homes!.list())).toHaveLength(1)
   } finally {
     await electronApp.close()

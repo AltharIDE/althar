@@ -30,7 +30,7 @@ const runs: CodeFound = { ...retry, name: 'Runs.ts', path: 'src/runs/Runs.ts', b
 /** What the runtime finds: the two files above, by name, and nothing else. */
 const finding = () =>
   vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }> }) => ({
-    place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/add-a-retry' }] },
+    place: { kind: 'task' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'althar/add-a-retry' }] },
     messages: messages.map((message) => ({ found: [retry, runs].filter((one) => message.names.includes(one.name)) })),
   }))
 
@@ -119,7 +119,7 @@ describe('the code a lead names, on a task’s screen', () => {
       getThread: vi.fn(async () => snapshot({ items: [items.you('Where?'), first, items.you('And?'), second] })),
       // Each message's folder tells its model.ts apart.
       findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly itemId?: string }> }) => ({
-        place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/add-a-retry' }] },
+        place: { kind: 'task' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'althar/add-a-retry' }] },
         messages: messages.map((message) => ({ found: [message.itemId === first.id ? inDesktop : inKit] })),
       })),
       readCode,
@@ -164,7 +164,7 @@ describe('the code a lead names, on a task’s screen', () => {
     const { client } = fakeClient({
       getThread: vi.fn(async () => snapshot({ items: [items.you('Notes?'), items.says('See `README.md`.')] })),
       findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }> }) => ({
-        place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/add-a-retry' }] },
+        place: { kind: 'task' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'althar/add-a-retry' }] },
         messages: messages.map(() => ({ found: [readme] })),
       })),
       readCode,
@@ -239,7 +239,7 @@ describe('the code a lead names, on a task’s screen', () => {
     const { client } = fakeClient({
       getThread: vi.fn(async () => snapshot({ items: [items.you('Notes?'), items.says('See `NOTES.md`.')] })),
       findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }> }) => ({
-        place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/add-a-retry' }] },
+        place: { kind: 'task' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'althar/add-a-retry' }] },
         messages: messages.map(() => ({ found: [notes] })),
       })),
       readCode,
@@ -362,7 +362,7 @@ describe('a long file the coordinator named', () => {
     }))
     const { client } = fakeClient({
       findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
-        place: { kind: 'default' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'main' }] },
+        place: { kind: 'default' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'main' }] },
         messages: messages.map(() => ({ found: [moved] })),
       })),
       readCode,

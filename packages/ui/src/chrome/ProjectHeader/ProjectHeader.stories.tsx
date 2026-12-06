@@ -8,13 +8,13 @@ import { RunButton, type RunTarget } from '../RunButton/RunButton'
 import type { WorkNeed } from '../WorkStatus/WorkStatus'
 import { type ProjectPart, ProjectHeader } from './ProjectHeader'
 
-/* Meridian on a Tuesday afternoon: three repositories on GitHub, the Linear issues its tasks name, and two things waiting. */
+/* Kestrel on a Tuesday afternoon: three repositories on GitHub, the Linear issues its tasks name, and two things waiting. */
 const openApi = fn()
 const PARTS: ProjectPart[] = [
-  { id: 'api', name: 'meridian-api', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: openApi },
-  { id: 'web', name: 'meridian-web', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
-  { id: 'infra', name: 'meridian-infra', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
-  { id: 'tracker', name: 'MER issues', brand: Brand.Linear, openLabel: 'Open in Linear', onOpen: fn() },
+  { id: 'api', name: 'kestrel-api', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: openApi },
+  { id: 'web', name: 'kestrel-web', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
+  { id: 'infra', name: 'kestrel-infra', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
+  { id: 'tracker', name: 'KES issues', brand: Brand.Linear, openLabel: 'Open in Linear', onOpen: fn() },
 ]
 
 const NEEDS: WorkNeed[] = [
@@ -43,8 +43,8 @@ const meta = {
   component: ProjectHeader,
   parameters: { layout: 'fullscreen' },
   args: {
-    name: 'Meridian',
-    seed: 'meridian',
+    name: 'Kestrel',
+    seed: 'kestrel',
     ink: ProjectInk.Teal,
     yours: 2,
     needs: NEEDS,
@@ -71,7 +71,7 @@ type Story = StoryObj<typeof meta>
 export const Busy: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('heading', { level: 1, name: 'Meridian' })).toBeInTheDocument()
+    await expect(c.getByRole('heading', { level: 1, name: 'Kestrel' })).toBeInTheDocument()
     await expect(c.getByRole('button', { name: '2 need you' })).toBeInTheDocument()
     // What waits is said; what runs is not said again beside it.
     await expect(c.queryByText(/running/)).toBeNull()
@@ -207,8 +207,8 @@ export const MadeOf: Story = {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent),
-    ).toEqual(['meridian-apiOpen on GitHub', 'meridian-webOpen on GitHub', 'meridian-infraOpen on GitHub', 'MER issuesOpen in Linear'])
-    await userEvent.click(within(menu).getByRole('menuitem', { name: /meridian-api/ }))
+    ).toEqual(['kestrel-apiOpen on GitHub', 'kestrel-webOpen on GitHub', 'kestrel-infraOpen on GitHub', 'KES issuesOpen in Linear'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: /kestrel-api/ }))
     await expect(openApi).toHaveBeenCalledOnce()
   },
 }
@@ -216,12 +216,12 @@ export const MadeOf: Story = {
 /** A repository on a host Althar doesn't know: an empty place where its mark would be, listed but not a way anywhere. */
 export const UnknownHost: Story = {
   args: {
-    parts: [PARTS[0] ?? { id: 'api', name: 'meridian-api' }, { id: 'ops', name: 'meridian-ops' }],
+    parts: [PARTS[0] ?? { id: 'api', name: 'kestrel-api' }, { id: 'ops', name: 'kestrel-ops' }],
   },
   play: async ({ canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'More' }))
     const menu = await screen.findByRole('menu', { name: 'More' })
-    await expect(within(menu).getByRole('menuitem', { name: 'meridian-ops' })).toHaveAttribute('aria-disabled', 'true')
+    await expect(within(menu).getByRole('menuitem', { name: 'kestrel-ops' })).toHaveAttribute('aria-disabled', 'true')
   },
 }
 

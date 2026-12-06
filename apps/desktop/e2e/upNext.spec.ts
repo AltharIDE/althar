@@ -34,7 +34,7 @@ test('lists the tasks that wait for a free agent in Up next, in the order they s
     await expect(slider).toHaveAttribute('aria-valuenow', '1')
     await page.keyboard.press('Escape')
     await expect(settings).toHaveCount(0)
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
 
     await startTask(page, 'Check checkout', '[lead:wait]')
     await expect(page.getByRole('article', { name: 'Check checkout', exact: true })).toContainText('Running')
@@ -67,7 +67,7 @@ test('lists the tasks that wait for a free agent in Up next, in the order they s
     await tabs.getByRole('button', { name: /^Home/ }).click()
     await still(page)
     await page.screenshot({ path: 'test-results/upnext-home.png', animations: 'disabled' })
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
 
     // Up next lists the three in the order they started, then the plan on its countdown, then the held one; none is in Running.
     const rows = next.getByRole('listitem')
@@ -128,7 +128,7 @@ test('lists the tasks that wait for a free agent in Up next, in the order they s
     await running.getByRole('button', { name: 'Check checkout', exact: true }).click()
     await page.getByRole('button', { name: 'More for this task' }).click()
     await page.getByRole('menuitem', { name: /Stop the task/ }).click()
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     await expect(running.getByRole('button', { name: 'Hold this plan' })).toBeVisible()
     await expect(rows.nth(0)).toContainText('Tidy the docs')

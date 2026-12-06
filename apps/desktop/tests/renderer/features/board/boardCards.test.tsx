@@ -70,9 +70,9 @@ const checks = (passed: number, failed: number, total = passed + failed): Change
 
 const reviewing: ReviewBrief = {
   product: 'github',
-  repository: 'meridian/api',
+  repository: 'kestrel/api',
   number: 1199,
-  url: 'https://github.com/meridian/api/pull/1199',
+  url: 'https://github.com/kestrel/api/pull/1199',
   title: 'Send back won’t restart a dead lead session',
   author: 'ninemate',
   outside: true,
@@ -462,7 +462,7 @@ describe('a ready card’s own ways', () => {
     })
     show(lanesOf(board([ready])), { actions })
     await userEvent.click(cardOf('Good to merge').getByRole('button', { name: 'Accept and merge #12' }))
-    expect(actions.merge).toHaveBeenCalledWith('m1', '', 'https://github.com/meridian/api/pull/12')
+    expect(actions.merge).toHaveBeenCalledWith('m1', '', 'https://github.com/kestrel/api/pull/12')
   })
 
   it('shows what was kept for later without when, Done only where it can be, and why Done failed; and Settled again on a press', async () => {
@@ -557,7 +557,7 @@ describe('the dock, for each', () => {
         target={target}
         model={useBoard('p1')}
         agents={agents}
-        project="meridian"
+        project="kestrel"
         now={NOW}
         onClose={vi.fn()}
         onTask={onTask}
@@ -626,9 +626,7 @@ describe('the dock, for each', () => {
     const { client, docked } = dock(board([ready]), { kind: 'task', id: 'r' })
     const shown = await docked()
     await userEvent.click(await shown.findByRole('button', { name: /^Accept/ }))
-    await waitFor(() =>
-      expect(client.merge).toHaveBeenCalledWith({ taskId: 'r', head: '', url: 'https://github.com/meridian/api/pull/12' }),
-    )
+    await waitFor(() => expect(client.merge).toHaveBeenCalledWith({ taskId: 'r', head: '', url: 'https://github.com/kestrel/api/pull/12' }))
   })
 
   it('offers Ship, never Accept or Push, for a pull request whose commits wait for Ship', async () => {
@@ -799,7 +797,7 @@ describe('a card whose task runs on a worker', () => {
     busy: taskId !== null,
     providers: [],
     projects: [],
-    task: taskId === null ? null : { taskId, threadId: `th-${taskId}`, title: taskId, project: 'meridian' },
+    task: taskId === null ? null : { taskId, threadId: `th-${taskId}`, title: taskId, project: 'kestrel' },
   })
 
   it('names the worker its plan places it on, says where that worker is offline, and says nothing of one on the home', async () => {

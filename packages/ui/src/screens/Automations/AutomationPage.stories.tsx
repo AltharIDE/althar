@@ -5,7 +5,7 @@ import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/tes
 import { AutomationCard } from '../../coordinator/AutomationCard/AutomationCard'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
 import { REVIEW_RUNS } from '../../fixtures/work/automations'
-import { PROJECT } from '../../fixtures/world/meridian'
+import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX } from '../../fixtures/world/models'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'

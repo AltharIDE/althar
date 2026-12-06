@@ -33,8 +33,8 @@ const INSTALL = '6f1d3c3e-2b7a-4c55-9a43-2f9c1d6f7e10'
 const HOME = '/Users/ana'
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'
 
-/** The person, as a report hides them: their home, their name, this Mac, and a repository called meridian. */
-const mask = () => masker({ home: HOME, user: 'ana', device: 'anas-mac.local', names: { repository: ['meridian'], project: ['Checkout'] } })
+/** The person, as a report hides them: their home, their name, this Mac, and a repository called kestrel. */
+const mask = () => masker({ home: HOME, user: 'ana', device: 'anas-mac.local', names: { repository: ['kestrel'], project: ['Checkout'] } })
 
 /** PostHog as the sender reaches it: every request it is asked for, answered as PostHog would. */
 const posthog = () => {
@@ -81,10 +81,10 @@ const sent = (requests: ReadonlyArray<{ readonly body: unknown }>): ReadonlyArra
 
 /** An error thrown in the person's own repository, with a token in its message, as a library might say it. */
 const theirs = () => {
-  const error = new TypeError(`Couldn’t read ${HOME}/Projects/meridian/.env with ${TOKEN}`)
+  const error = new TypeError(`Couldn’t read ${HOME}/Projects/kestrel/.env with ${TOKEN}`)
   error.stack = [
-    `TypeError: Couldn’t read ${HOME}/Projects/meridian/.env with ${TOKEN}`,
-    `    at readSettings (${HOME}/Projects/meridian/src/settings.js:12:7)`,
+    `TypeError: Couldn’t read ${HOME}/Projects/kestrel/.env with ${TOKEN}`,
+    `    at readSettings (${HOME}/Projects/kestrel/src/settings.js:12:7)`,
     '    at open (/Applications/Althar.app/Contents/Resources/app/dist/main/main.js:420:15)',
     '    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)',
   ].join('\n')
@@ -271,7 +271,7 @@ describe('what a report carries', () => {
       reports.thrown(theirs(), 'main', 'uncaught')
       // Thrown here, where PostHog could read this file's lines round it, with a cause.
       reports.thrown(
-        new RangeError(`Out of range in ${HOME}/code/meridian`, { cause: new Error(`Can't open ${HOME}/x`) }),
+        new RangeError(`Out of range in ${HOME}/code/kestrel`, { cause: new Error(`Can't open ${HOME}/x`) }),
         'main',
         'uncaught',
       )
@@ -288,7 +288,7 @@ describe('what a report carries', () => {
         events.find((event) => event.properties.$exception_list[0]?.value === 'words alone')?.properties.$exception_list[0]?.stacktrace,
       ).toBeUndefined()
       const words = JSON.stringify(events)
-      for (const hidden of [HOME, 'meridian', TOKEN, 'ana']) expect(words).not.toContain(hidden)
+      for (const hidden of [HOME, 'kestrel', TOKEN, 'ana']) expect(words).not.toContain(hidden)
       expect(events.find((event) => event.properties.$exception_list[0]?.type === 'TypeError')?.properties.$exception_list[0]?.value).toBe(
         'Couldn’t read ~/…/.env with [secret]',
       )
@@ -348,7 +348,7 @@ describe('what a report carries', () => {
     )
     listeners.uncaughtExceptionMonitor?.(new SyntaxError('Unexpected token'))
     listeners.unhandledRejection?.('the store went away')
-    watching.defect(new Error('SessionFailed in meridian'))
+    watching.defect(new Error('SessionFailed in kestrel'))
     for (const message of told) reports.fromRuntime((message as { crash: unknown }).crash)
     reports.fromRuntime(null)
     await reports.stop()
@@ -373,11 +373,11 @@ describe('what a report carries', () => {
 
   it('keeps every name it learned this launch, so a repository renamed or removed is hidden still', () => {
     const none = { projects: [], repositories: [] }
-    const first = namesLearned(none, { projects: ['Checkout'], repositories: ['meridian'] })
-    expect(first).toEqual({ projects: ['Checkout'], repositories: ['meridian'] })
-    // meridian renamed atlas, Checkout removed: both are known still, the new name after them.
+    const first = namesLearned(none, { projects: ['Checkout'], repositories: ['kestrel'] })
+    expect(first).toEqual({ projects: ['Checkout'], repositories: ['kestrel'] })
+    // kestrel renamed atlas, Checkout removed: both are known still, the new name after them.
     const renamed = namesLearned(first, { projects: [], repositories: ['atlas'] })
-    expect(renamed).toEqual({ projects: ['Checkout'], repositories: ['meridian', 'atlas'] })
+    expect(renamed).toEqual({ projects: ['Checkout'], repositories: ['kestrel', 'atlas'] })
     expect(namesLearned(renamed, { projects: ['Checkout'], repositories: ['atlas'] })).toEqual(renamed)
     // A read that failed adds none and takes none away.
     expect(namesLearned(renamed, null)).toBe(renamed)
@@ -385,9 +385,9 @@ describe('what a report carries', () => {
 
   it('hides a repository’s old name in a report made after it was renamed', async () => {
     const { fetch, requests } = posthog()
-    // The store's names as each report asks them, the way main asks the runtime: meridian, then renamed atlas.
+    // The store's names as each report asks them, the way main asks the runtime: kestrel, then renamed atlas.
     const reads = [
-      { projects: ['Checkout'], repositories: ['meridian'] },
+      { projects: ['Checkout'], repositories: ['kestrel'] },
       { projects: ['Checkout'], repositories: ['atlas'] },
     ]
     let known = { projects: [] as ReadonlyArray<string>, repositories: [] as ReadonlyArray<string> }
@@ -402,14 +402,14 @@ describe('what a report carries', () => {
         })
       },
     })
-    reports.thrown(new Error('Couldn’t open meridian'), 'main', 'uncaught')
+    reports.thrown(new Error('Couldn’t open kestrel'), 'main', 'uncaught')
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
     // Something still holding the old name fails after the rename.
-    reports.thrown(new RangeError('meridian is gone; atlas has no worktree'), 'main', 'rejection')
+    reports.thrown(new RangeError('kestrel is gone; atlas has no worktree'), 'main', 'rejection')
     await reports.stop()
     const said = JSON.stringify(sent(requests))
     expect(sent(requests)).toHaveLength(2)
-    expect(said).not.toContain('meridian')
+    expect(said).not.toContain('kestrel')
     expect(said).not.toContain('atlas')
     expect(said).toContain('[repository-1] is gone; [repository-2] has no worktree')
   })
@@ -446,9 +446,9 @@ describe('what a report carries', () => {
   })
 
   it('makes a frame’s file whole again before masking it, where PostHog made it relative to where Althar started', () => {
-    expect(wholePath('Users/ana/Projects/meridian/a.js', '/')).toBe('/Users/ana/Projects/meridian/a.js')
+    expect(wholePath('Users/ana/Projects/kestrel/a.js', '/')).toBe('/Users/ana/Projects/kestrel/a.js')
     expect(wholePath('../../Users/ana/a.js', '/Applications/Althar.app')).toBe('/Users/ana/a.js')
-    expect(mask()(wholePath('Users/ana/Projects/meridian/a.js', '/'))).toBe('~/…/a.js')
+    expect(mask()(wholePath('Users/ana/Projects/kestrel/a.js', '/'))).toBe('~/…/a.js')
     for (const kept of [
       'node:internal/timers',
       '<anonymous>',
@@ -495,7 +495,7 @@ describe('handled failures', () => {
         stack: '',
       }),
     )
-    reports.fromRuntime({ how: 'handled', name: 'Error', message: 'm', stack: '', where: `${HOME}/meridian`, agent: 'Ana' })
+    reports.fromRuntime({ how: 'handled', name: 'Error', message: 'm', stack: '', where: `${HOME}/kestrel`, agent: 'Ana' })
     await reports.stop()
     const events = sent(requests)
     expect(
@@ -622,7 +622,7 @@ describe('what crosses between processes', () => {
       how: 'handled',
       place: { where: 'Status.account', agent: 'codex' },
     })
-    expect(placeOf({ where: `${HOME}/Projects/meridian`, agent: 'Ana’s agent' })).toEqual({})
+    expect(placeOf({ where: `${HOME}/Projects/kestrel`, agent: 'Ana’s agent' })).toEqual({})
     expect(placeOf({ where: 'Status.account.more', agent: 'x'.repeat(41) })).toEqual({})
     expect(placeOf('Status')).toEqual({})
     expect(handledOf({ where: 'agent', agent: null, name: 'AgentLost', message: 'm'.repeat(5_000), stack: 's'.repeat(20_000) })).toEqual({

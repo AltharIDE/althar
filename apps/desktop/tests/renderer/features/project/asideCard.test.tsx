@@ -15,7 +15,7 @@ import { withServices } from '../../../render'
  */
 
 const actions = (over: Partial<CardActions> = {}): CardActions => ({
-  project: 'meridian',
+  project: 'kestrel',
   agents,
   agentName: (id) => id ?? '',
   onStart: vi.fn(),

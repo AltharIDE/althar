@@ -287,7 +287,7 @@ export function ReviewScene({ live, instant }: SceneProps) {
         open={read}
       />
       <div className={s.sealed} data-shown={sealed || undefined} aria-hidden={!sealed || undefined}>
-        <PullChip host={GITHUB} repo="meridian/api" number={1191} />
+        <PullChip host={GITHUB} repo="kestrel/api" number={1191} />
         <span className={s.sealedWords}>{SEALED}</span>
         <ReviewSealGlyph facts={SEAL} size={44} />
       </div>

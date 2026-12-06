@@ -26,7 +26,7 @@ test('Ship to merged waits in place on a required check, nothing to press beside
   // The fake GitHub's check runs until the spec writes this file, once the card has shown Ship waiting on it.
   const passes = join(home, 'checks-pass')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
   const { electronApp, page } = await launch(home, {
     ALTHAR_FAKE_REMOTE: remote,
@@ -39,7 +39,7 @@ test('Ship to merged waits in place on a required check, nothing to press beside
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     // Its plan runs, with no review, and its draft pull request opens.
@@ -91,7 +91,7 @@ test('Ship to merged waits in place on a required check, nothing to press beside
     await expect(page.getByText('Opening the pull request')).toHaveCount(0)
     await page.mouse.move(1400, 300)
     await page.screenshot({ path: 'test-results/ship-route-waiting.png', animations: 'disabled', scale: 'css' })
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const card = page.getByRole('region', { name: 'Running' }).getByRole('article').filter({ hasText: title })
     await expect(card.getByText('Merges once checks pass')).toBeVisible()

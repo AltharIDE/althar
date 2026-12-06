@@ -7,7 +7,7 @@ import { GITHUB } from './outputs'
 import { SHOT_AFTER, SHOT_BEFORE, SHOT_RUN } from '../thread/shots'
 
 /*
- * Meridian's board, a card for each kind in each lane it reaches: a change
+ * Kestrel's board, a card for each kind in each lane it reaches: a change
  * running and needing you, a review of someone else's pull request, and
  * plain tasks, which say only where they stand and what they handed back.
  * Every card has nothing to press: the whole of it opens its task.
@@ -29,7 +29,7 @@ export const CHANGE_RUNNING: Card = {
   at: '9m',
   title: 'Return 409 when a refund idempotency key is reused',
   track: trackOf(['Implement', 'Review'], 0),
-  object: <BranchChip name="meridian/return-409-on-reused-idempotency-key" add={84} del={6} />,
+  object: <BranchChip name="kestrel/return-409-on-reused-idempotency-key" add={84} del={6} />,
 }
 
 /** A follow-up on a change whose pull request is open: the pull request, and its checks so far. */
@@ -40,7 +40,7 @@ export const CHANGE_RUNNING_PR: Card = {
   at: '14m',
   title: 'Sign webhook v2 payloads with rotating keys',
   track: trackOf(['Follow-up', 'Review'], 0),
-  object: <PullChip host={GITHUB} repo="meridian-api" number={1194} add={395} del={83} />,
+  object: <PullChip host={GITHUB} repo="kestrel-api" number={1194} add={395} del={83} />,
   foot: <Fact>6 of 8 checks passed</Fact>,
 }
 
@@ -50,7 +50,7 @@ export const CHANGE_READY: Card = {
   kind: TaskKind.Change,
   at: '31m',
   title: 'Repair token refresh on privilege change',
-  object: <PullChip host={GITHUB} repo="meridian-api" number={1187} add={412} del={37} />,
+  object: <PullChip host={GITHUB} repo="kestrel-api" number={1187} add={412} del={37} />,
   foot: (
     <Fact icon="check" tone="ok">
       All 8 checks passed
@@ -100,7 +100,7 @@ export const CHANGE_CONFLICT: Card = {
   at: '12m',
   title: 'Migrate billing webhooks to the v2 endpoint',
   why: 'The lead couldn’t resolve the conflict with main in README.md and sign.ts.',
-  object: <PullChip host={GITHUB} repo="meridian-api" number={1189} add={998} del={77} />,
+  object: <PullChip host={GITHUB} repo="kestrel-api" number={1189} add={998} del={77} />,
   foot: (
     <Fact icon="branch" tone="warm">
       Conflicts with main in 2 files
@@ -133,7 +133,7 @@ export const CHANGE_STUCK: Card = {
   kind: TaskKind.Change,
   at: '6m',
   title: 'Verify refunds made before PR 1184',
-  why: 'Tried three ways round it. It needs the backfill in MER-231, or a word from you.',
+  why: 'Tried three ways round it. It needs the backfill in KES-231, or a word from you.',
 }
 
 export const REVIEW_RUNNING: Card = {
@@ -203,7 +203,7 @@ export const CHANGE_BRANCH_PICTURES: Card = {
 export const CHANGE_PR_PICTURES: Card = {
   ...CHANGE_READY,
   title: 'Empty state for the refunds page',
-  object: handedPictures(<PullChip host={GITHUB} repo="meridian-api" number={1187} add={412} del={37} />),
+  object: handedPictures(<PullChip host={GITHUB} repo="kestrel-api" number={1187} add={412} del={37} />),
 }
 
 /** Its lead answered, unread: the pictures it handed back, with its branch. */
@@ -248,7 +248,7 @@ export const CHANGE_QUEUED_MIDWAY: Card = {
   title: 'Extract rate-limit policy into a shared module',
   why: '4 of 4 agents busy on this Mac',
   track: trackOf(['Implement', 'Review'], 1),
-  object: <BranchChip name="meridian/extract-rate-limit-policy" add={212} del={48} />,
+  object: <BranchChip name="kestrel/extract-rate-limit-policy" add={212} del={48} />,
 }
 
 export const CHANGE_STOPPED: Card = {

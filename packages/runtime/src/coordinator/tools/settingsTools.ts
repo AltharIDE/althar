@@ -1632,7 +1632,6 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   startCloudSignIn: 'person: signing in to their Althar account is theirs, confirmed in their browser',
   cancelCloudSignIn: 'person: signing in to their Althar account is theirs, confirmed in their browser',
   signOutOfCloud: 'person: signing out of their Althar account is theirs',
-  putCloudEndingAside: 'person: their Althar account is theirs',
   changeCloudProfile: 'person: their Althar account is theirs',
   setCloudPicture: 'person: their Althar account is theirs',
   removeCloudPicture: 'person: their Althar account is theirs',

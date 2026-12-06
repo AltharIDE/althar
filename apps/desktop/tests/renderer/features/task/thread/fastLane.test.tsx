@@ -253,7 +253,7 @@ describe("a small change's team", () => {
 
 describe("a small change's card in the coordinator's thread", () => {
   const actions = (onChangeTeam: (taskId: string) => void): CardActions => ({
-    project: 'meridian',
+    project: 'kestrel',
     agents,
     agentName: (id) => id ?? '',
     onStart: vi.fn(),
@@ -317,7 +317,7 @@ describe('a small change before the runtime knows its final route', () => {
       steps: [{ key: 'changed', what: 'Changed a line', at: when, done: true }],
     })
     await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
-    expect(onMerge).toHaveBeenCalledWith({ head: 'head', url: 'https://github.com/meridian/api/pull/12' })
+    expect(onMerge).toHaveBeenCalledWith({ head: 'head', url: 'https://github.com/kestrel/api/pull/12' })
     expect(screen.queryByText('After merge')).toBeNull()
   })
 
@@ -379,7 +379,7 @@ describe('the fast lane on a task’s screen', () => {
       if (state === 'reported none') {
         await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
         await waitFor(() =>
-          expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' }),
+          expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' }),
         )
       } else expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull()
     },
@@ -393,7 +393,7 @@ describe('the fast lane on a task’s screen', () => {
     expect(screen.getByText('After merge')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
     await waitFor(() =>
-      expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' }),
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' }),
     )
     // No review: at once, the route ends at Merge.
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))

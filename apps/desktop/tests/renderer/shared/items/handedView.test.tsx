@@ -89,12 +89,12 @@ const handing = (overrides: Partial<ThreadSnapshot> = {}) =>
       items.tool({
         title: 'Write docs/notes.md',
         toolKind: 'edit',
-        locations: [{ path: '/w/meridian/docs/notes.md' }],
-        files: [{ path: '/w/meridian/docs/notes.md', how: 'wrote', mediaType: null, bytes: null, title: null }],
+        locations: [{ path: '/w/kestrel/docs/notes.md' }],
+        files: [{ path: '/w/kestrel/docs/notes.md', how: 'wrote', mediaType: null, bytes: null, title: null }],
       }),
       items.hands('Here it is.\n\n| Endpoint | Budget |\n| --- | --: |\n| charges | 600 |', {
         pictures: [picture('b'.repeat(64), 'after.png')],
-        files: [{ path: '/w/meridian/report.csv', how: 'linked', mediaType: 'text/csv', bytes: 2048, title: null }],
+        files: [{ path: '/w/kestrel/report.csv', how: 'linked', mediaType: 'text/csv', bytes: 2048, title: null }],
       }),
     ],
     ...overrides,
@@ -246,15 +246,15 @@ describe('what an agent hands back, on a task', () => {
     withServices(<Task />, client)
     const card = await screen.findByRole('article', { name: 'notes.md' })
     expect(await within(card).findByText(/Refunds share the partner budget/)).toBeTruthy()
-    expect(client.readDocument).toHaveBeenCalledWith({ threadId: 'th1', path: '/w/meridian/docs/notes.md' })
+    expect(client.readDocument).toHaveBeenCalledWith({ threadId: 'th1', path: '/w/kestrel/docs/notes.md' })
     await user.click(within(card).getByRole('button', { name: 'Open in editor' }))
-    expect(client.openInEditor).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/w/meridian/docs/notes.md' }))
+    expect(client.openInEditor).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/w/kestrel/docs/notes.md' }))
     await user.click(within(card).getByRole('button', { name: 'Read in the panel' }))
     const panel = await screen.findByRole('complementary', { name: 'notes.md' })
     expect(within(panel).getByText('docs/notes.md')).toBeTruthy()
     // It opens in the editor files open in, at the file.
     await user.click(within(panel).getByRole('button', { name: 'Open in editor' }))
-    expect(client.openInEditor).toHaveBeenCalledWith(expect.objectContaining({ path: '/w/meridian/docs/notes.md' }))
+    expect(client.openInEditor).toHaveBeenCalledWith(expect.objectContaining({ path: '/w/kestrel/docs/notes.md' }))
     await user.click(within(panel).getByRole('button', { name: /Close the panel/ }))
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'notes.md' })).toBeNull())
   })
@@ -296,7 +296,7 @@ describe('what an agent hands back, on a task', () => {
       place: {
         kind: 'task' as const,
         repositories: [
-          { slug: 'meridian', name: 'meridian', branch: 'althar/retry-the-checkout' },
+          { slug: 'kestrel', name: 'kestrel', branch: 'althar/retry-the-checkout' },
           ...others.map((slug) => ({ slug, name: slug, branch: 'althar/retry-the-checkout' })),
         ],
       },
@@ -332,7 +332,7 @@ describe('what an agent hands back, on a task', () => {
   }
 
   it('opens a changed markdown document with its change marked, its source a key away, and a file it links to on top of it', async () => {
-    const { user, panel, getFileDiff } = await changedDocument('/w/meridian/docs/notes.md', 'docs/notes.md')
+    const { user, panel, getFileDiff } = await changedDocument('/w/kestrel/docs/notes.md', 'docs/notes.md')
     // What the task changed in it, marked on the page.
     expect(await within(panel).findByRole('group', { name: 'Added' })).toBeTruthy()
     expect(within(panel).getByRole('group', { name: 'Removed' }).textContent).toContain('Refunds are paid by hand.')
@@ -369,20 +369,20 @@ describe('what an agent hands back, on a task', () => {
     const user = userEvent.setup()
     // A task of two repositories: the lead wrote the first one's docs/notes.md; the second has one too.
     const two = handing({
-      task: { ...handing().task, worktree: '/t/meridian/task/api' },
+      task: { ...handing().task, worktree: '/t/kestrel/task/api' },
       items: [
         items.you('Write it up'),
         items.tool({
           title: 'Write docs/notes.md',
           toolKind: 'edit',
-          locations: [{ path: '/t/meridian/task/api/docs/notes.md' }],
-          files: [{ path: '/t/meridian/task/api/docs/notes.md', how: 'wrote', mediaType: null, bytes: null, title: null }],
+          locations: [{ path: '/t/kestrel/task/api/docs/notes.md' }],
+          files: [{ path: '/t/kestrel/task/api/docs/notes.md', how: 'wrote', mediaType: null, bytes: null, title: null }],
         }),
         items.says('Done.'),
       ],
     })
     const readDocument = vi.fn(async ({ path }: { path: string }) =>
-      path === '/t/meridian/task/api/docs/notes.md'
+      path === '/t/kestrel/task/api/docs/notes.md'
         ? { path, body: '# The api’s notes\n', bytes: 18, lines: 1 }
         : { path, body: '# The web’s notes\n', bytes: 18, lines: 1 },
     )
@@ -390,21 +390,21 @@ describe('what an agent hands back, on a task', () => {
     withServices(<Task />, client)
     const card = await screen.findByRole('article', { name: 'notes.md' })
     expect(await within(card).findByText('The api’s notes')).toBeTruthy()
-    expect(readDocument.mock.calls.map(([{ path }]) => path)).toEqual(['/t/meridian/task/api/docs/notes.md'])
+    expect(readDocument.mock.calls.map(([{ path }]) => path)).toEqual(['/t/kestrel/task/api/docs/notes.md'])
     // The panel reads it by the same path, again as it opens.
     await user.click(within(card).getByRole('button', { name: 'Read in the panel' }))
     const panel = await screen.findByRole('complementary', { name: 'notes.md' })
     expect(within(panel).getByText('The api’s notes')).toBeTruthy()
-    expect(new Set(readDocument.mock.calls.map(([{ path }]) => path))).toEqual(new Set(['/t/meridian/task/api/docs/notes.md']))
+    expect(new Set(readDocument.mock.calls.map(([{ path }]) => path))).toEqual(new Set(['/t/kestrel/task/api/docs/notes.md']))
     await user.click(within(panel).getByRole('button', { name: 'Open in editor' }))
-    expect(client.openInEditor).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/t/meridian/task/api/docs/notes.md' }))
+    expect(client.openInEditor).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/t/kestrel/task/api/docs/notes.md' }))
   })
 
   it('reads its documents again when a command ends, which may have rewritten one without naming it', async () => {
     const readDocument = vi
       .fn()
-      .mockResolvedValueOnce({ path: '/w/meridian/docs/notes.md', body: '# Notes\n\nFirst.\n', bytes: 16, lines: 3 })
-      .mockResolvedValue({ path: '/w/meridian/docs/notes.md', body: '# Notes\n\nRewritten by a script.\n', bytes: 30, lines: 3 })
+      .mockResolvedValueOnce({ path: '/w/kestrel/docs/notes.md', body: '# Notes\n\nFirst.\n', bytes: 16, lines: 3 })
+      .mockResolvedValue({ path: '/w/kestrel/docs/notes.md', body: '# Notes\n\nRewritten by a script.\n', bytes: 30, lines: 3 })
     const thread = handing()
     // A script rewrites the document: the command says no file it touched. It comes after the thread's last item,
     // however far the fixtures' shared numbering has gone.
@@ -426,8 +426,8 @@ describe('what an agent hands back, on a task', () => {
     const user = userEvent.setup()
     const readDocument = vi
       .fn()
-      .mockResolvedValueOnce({ path: '/w/meridian/docs/notes.md', body: '# Notes\n\nFirst.\n', bytes: 16, lines: 3 })
-      .mockResolvedValue({ path: '/w/meridian/docs/notes.md', body: '# Notes\n\nAs it is now.\n', bytes: 22, lines: 3 })
+      .mockResolvedValueOnce({ path: '/w/kestrel/docs/notes.md', body: '# Notes\n\nFirst.\n', bytes: 16, lines: 3 })
+      .mockResolvedValue({ path: '/w/kestrel/docs/notes.md', body: '# Notes\n\nAs it is now.\n', bytes: 22, lines: 3 })
     const { client } = fakeClient({ getThread: vi.fn(async () => handing()), readDocument })
     withServices(<Task />, client)
     const card = await screen.findByRole('article', { name: 'notes.md' })
@@ -460,7 +460,7 @@ describe('what an agent hands back, on a task', () => {
     const card = await screen.findByRole('article', { name: 'report.csv' })
     expect(within(card).getByText(/CSV · 2 KB/)).toBeTruthy()
     await user.click(within(card).getByRole('button', { name: 'Open in editor' }))
-    expect(client.openInEditor).toHaveBeenCalledWith(expect.objectContaining({ path: '/w/meridian/report.csv' }))
+    expect(client.openInEditor).toHaveBeenCalledWith(expect.objectContaining({ path: '/w/kestrel/report.csv' }))
     expect(screen.getByRole('columnheader', { name: 'Budget' })).toBeTruthy()
     // The document's card copies its markdown; the round's own Copy, after it, what the lead said last.
     const turn = screen.getAllByRole('article').find((article) => article.textContent?.includes('Here it is.'))
@@ -478,7 +478,7 @@ describe('what an agent hands back, elsewhere', () => {
         items.you('What changed lately?'),
         items.hands('Here is the page.', {
           pictures: [picture('c'.repeat(64), 'page.png')],
-          files: [{ path: '/w/meridian/docs/history.md', how: 'linked', mediaType: 'text/markdown', bytes: null, title: null }],
+          files: [{ path: '/w/kestrel/docs/history.md', how: 'linked', mediaType: 'text/markdown', bytes: null, title: null }],
         }),
         run,
       ],
@@ -507,7 +507,7 @@ describe('what an agent hands back, elsewhere', () => {
       .mockResolvedValueOnce({ path: 'docs/notes.md', body: '# Notes\n\nFirst.\n', bytes: 16, lines: 3 })
       .mockRejectedValue(new ApiError({ reason: 'NotFound', message: "That document isn't there any more." }))
     const edit = {
-      ...items.tool({ title: 'Delete docs/notes.md', toolKind: 'delete', locations: [{ path: '/w/meridian/docs/notes.md' }] }),
+      ...items.tool({ title: 'Delete docs/notes.md', toolKind: 'delete', locations: [{ path: '/w/kestrel/docs/notes.md' }] }),
       id: 'i-edit',
       sequence: 1_000,
     }

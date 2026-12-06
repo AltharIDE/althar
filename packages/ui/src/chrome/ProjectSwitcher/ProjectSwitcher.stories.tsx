@@ -1,14 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { MERIDIAN, PROJECTS } from '../../fixtures/home/chrome'
+import { KESTREL, PROJECTS } from '../../fixtures/home/chrome'
 import { States, statesParameters } from '../../storybook/States'
 import { ProjectSwitcher } from './ProjectSwitcher'
 
 const meta = {
   title: 'Chrome/ProjectSwitcher',
   component: ProjectSwitcher,
-  args: { current: MERIDIAN, projects: PROJECTS, onPick: fn(), onRename: fn(), onNew: fn() },
+  args: { current: KESTREL, projects: PROJECTS, onPick: fn(), onRename: fn(), onNew: fn() },
   decorators: [(Story, { parameters }) => (parameters.pseudo ? Story() : <div style={{ minHeight: 440 }}>{Story()}</div>)],
 } satisfies Meta<typeof ProjectSwitcher>
 export default meta
@@ -25,7 +25,7 @@ export const SwitchOnly: Story = { args: { defaultOpen: true, onRename: undefine
 export const Picking: Story = {
   play: async ({ args, canvasElement }) => {
     const page = within(document.body)
-    await userEvent.click(within(canvasElement).getByRole('button', { name: /Meridian/ }))
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /Kestrel/ }))
     await userEvent.click(await page.findByRole('button', { name: /Tessera/ }))
     await expect(args.onPick).toHaveBeenCalledWith('tessera')
     await waitFor(() => expect(page.queryByRole('dialog')).toBeNull())
@@ -36,7 +36,7 @@ export const Picking: Story = {
 export const Finding: Story = {
   play: async ({ canvasElement }) => {
     const page = within(document.body)
-    await userEvent.click(within(canvasElement).getByRole('button', { name: /Meridian/ }))
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /Kestrel/ }))
     await userEvent.type(await page.findByRole('textbox', { name: 'Find a project' }), 'fer')
     await expect(page.getByRole('button', { name: /Ferrous/ })).toBeInTheDocument()
     await expect(page.queryByRole('button', { name: /Halyard/ })).toBeNull()
@@ -48,13 +48,13 @@ export const Finding: Story = {
 export const RenamingIt: Story = {
   play: async ({ args, canvasElement }) => {
     const page = within(document.body)
-    await userEvent.click(within(canvasElement).getByRole('button', { name: /Meridian/ }))
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /Kestrel/ }))
     await userEvent.click(await page.findByRole('button', { name: 'Rename' }))
     const field = page.getByRole('textbox', { name: 'The project’s name' })
     await userEvent.clear(field)
-    await userEvent.type(field, 'Meridian Payments')
+    await userEvent.type(field, 'Kestrel Payments')
     await userEvent.click(page.getByRole('button', { name: 'Save' }))
-    await expect(args.onRename).toHaveBeenCalledWith('Meridian Payments')
+    await expect(args.onRename).toHaveBeenCalledWith('Kestrel Payments')
     await expect(page.getByRole('button', { name: 'Rename' })).toHaveFocus()
     await userEvent.click(page.getByRole('button', { name: 'Rename' }))
     await userEvent.keyboard('{Escape}')

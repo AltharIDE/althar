@@ -27,28 +27,28 @@ const NOW = new Date('2026-11-17T12:00:00.000Z')
 const FOUND: Elsewhere = {
   worktrees: [
     {
-      key: 'worktree:/h/conductor/workspaces/meridian/lima',
+      key: 'worktree:/h/conductor/workspaces/kestrel/lima',
       tool: 'conductor',
       repositoryId: 'b1',
-      repository: 'meridian',
-      path: '/Users/ada/conductor/workspaces/meridian/lima',
+      repository: 'kestrel',
+      path: '/Users/ada/conductor/workspaces/kestrel/lima',
       branch: 'feature/lima',
       name: 'lima',
       uncommitted: 3,
       unpushed: 2,
       ahead: 2,
-      pullRequest: { number: 812, url: 'https://github.com/acme/meridian/pull/812' },
+      pullRequest: { number: 812, url: 'https://github.com/acme/kestrel/pull/812' },
       archived: false,
       lastAt: '2026-11-17T10:00:00.000Z',
       conversations: ['claude_code:s2'],
       taskId: null,
     },
     {
-      key: 'worktree:/h/orca/workspaces/meridian/fix',
+      key: 'worktree:/h/orca/workspaces/kestrel/fix',
       tool: 'orca',
       repositoryId: 'b1',
-      repository: 'meridian',
-      path: '/Users/ada/orca/workspaces/meridian/fix',
+      repository: 'kestrel',
+      path: '/Users/ada/orca/workspaces/kestrel/fix',
       branch: null,
       name: 'Flaky login test',
       uncommitted: 0,
@@ -67,7 +67,7 @@ const FOUND: Elsewhere = {
       key: 'setup:conductor:/m',
       tool: 'conductor',
       repositoryId: 'b1',
-      repository: 'meridian',
+      repository: 'kestrel',
       file: 'conductor.json',
       commands: ['bun install'],
       copy: [],
@@ -77,7 +77,7 @@ const FOUND: Elsewhere = {
       key: 'setup:orca:/m',
       tool: 'orca',
       repositoryId: 'b1',
-      repository: 'meridian',
+      repository: 'kestrel',
       file: 'orca.yaml',
       commands: ['pnpm i\npnpm build'],
       copy: [],
@@ -87,7 +87,7 @@ const FOUND: Elsewhere = {
       key: 'setup:t_three_code:/m',
       tool: 't_three_code',
       repositoryId: 'b1',
-      repository: 'meridian',
+      repository: 'kestrel',
       file: 't3.json',
       commands: ['bun install'],
       copy: [],
@@ -112,7 +112,7 @@ const FOUND: Elsewhere = {
       startedAt: '2026-11-17T09:00:00.000Z',
       lastAt: null,
       prompts: null,
-      worktree: 'worktree:/h/conductor/workspaces/meridian/lima',
+      worktree: 'worktree:/h/conductor/workspaces/kestrel/lima',
       taskId: null,
     },
     {
@@ -130,11 +130,11 @@ const FOUND: Elsewhere = {
 
 function FOUND_BROUGHT() {
   return {
-    key: 'worktree:/h/.t3/worktrees/meridian/t3',
+    key: 'worktree:/h/.t3/worktrees/kestrel/t3',
     tool: 't_three_code' as const,
     repositoryId: 'b1',
-    repository: 'meridian',
-    path: '/Users/ada/.t3/worktrees/meridian/t3',
+    repository: 'kestrel',
+    path: '/Users/ada/.t3/worktrees/kestrel/t3',
     branch: 't3/1a2b',
     name: 'Dark mode',
     uncommitted: 0,
@@ -155,7 +155,7 @@ describe('what other tools left, as tiles', () => {
     const conductor = tiles[0]
     expect(conductor?.size).toBe('1 worktree')
     expect(conductor?.groups.map((group) => [group.title, group.items.map((item) => item.key)])).toEqual([
-      ['Worktrees', ['worktree:/h/conductor/workspaces/meridian/lima']],
+      ['Worktrees', ['worktree:/h/conductor/workspaces/kestrel/lima']],
       ['Setup', ['setup:conductor:/m']],
       ['Conversations', []],
     ])
@@ -173,14 +173,14 @@ describe('what other tools left, as tiles', () => {
 
   it('takes one setup for a repository, and counts what the picks bring in', () => {
     const one = picked(FOUND, new Set(), ['setup:conductor:/m'], true)
-    const other = picked(FOUND, one, ['setup:orca:/m', 'worktree:/h/conductor/workspaces/meridian/lima'], true)
-    expect([...other].toSorted()).toEqual(['setup:orca:/m', 'worktree:/h/conductor/workspaces/meridian/lima'])
+    const other = picked(FOUND, one, ['setup:orca:/m', 'worktree:/h/conductor/workspaces/kestrel/lima'], true)
+    expect([...other].toSorted()).toEqual(['setup:orca:/m', 'worktree:/h/conductor/workspaces/kestrel/lima'])
     expect(picksOf(FOUND, other)).toEqual({
-      worktrees: ['worktree:/h/conductor/workspaces/meridian/lima'],
+      worktrees: ['worktree:/h/conductor/workspaces/kestrel/lima'],
       setups: ['setup:orca:/m'],
       conversations: [],
     })
-    expect([...picked(FOUND, other, ['setup:orca:/m'], false)]).toEqual(['worktree:/h/conductor/workspaces/meridian/lima'])
+    expect([...picked(FOUND, other, ['setup:orca:/m'], false)]).toEqual(['worktree:/h/conductor/workspaces/kestrel/lima'])
     expect(words.bring(1, 1, 2)).toBe('Bring in 1 worktree, 1 setup and 2 conversations')
     expect(words.bring(0, 0, 1)).toBe('Bring in 1 conversation')
     expect(words.bring(0, 0, 0)).toBeNull()
@@ -201,8 +201,8 @@ function Start({ onProject = vi.fn() }: { onProject?: (id: string) => void }) {
 
 const reading: FolderReading = {
   kind: 'repository',
-  name: 'meridian',
-  repositories: [{ path: '/w/meridian', folder: null, name: 'meridian', branch: 'main', remote: null }],
+  name: 'kestrel',
+  repositories: [{ path: '/w/kestrel', folder: null, name: 'kestrel', branch: 'main', remote: null }],
   project: null,
 }
 
@@ -229,7 +229,7 @@ describe('the welcome’s step for what other tools left', () => {
     await waitFor(() =>
       expect(client.bringIn).toHaveBeenCalledWith({
         projectId: expect.any(String),
-        worktrees: ['worktree:/h/conductor/workspaces/meridian/lima'],
+        worktrees: ['worktree:/h/conductor/workspaces/kestrel/lima'],
         setups: ['setup:conductor:/m'],
         conversations: [],
         steps: [],
@@ -300,7 +300,7 @@ describe('what didn’t come in, in the project’s conversation', () => {
       { name: 'lima', why: 'Its branch is “Checkout retry”’s already.' },
       { name: '“Codex conversation”', why: 'Nothing was said in it.' },
     ],
-    worktrees: ['worktree:/h/conductor/workspaces/meridian/lima'],
+    worktrees: ['worktree:/h/conductor/workspaces/kestrel/lima'],
     setups: [],
     conversations: [],
   }
@@ -316,7 +316,7 @@ describe('what didn’t come in, in the project’s conversation', () => {
     expect(screen.getByText('Trying again…')).toBeTruthy()
     expect(client.bringIn).toHaveBeenCalledWith({
       projectId: 'p1',
-      worktrees: ['worktree:/h/conductor/workspaces/meridian/lima'],
+      worktrees: ['worktree:/h/conductor/workspaces/kestrel/lima'],
       setups: [],
       conversations: [],
       steps: [],
@@ -343,9 +343,9 @@ describe('what didn’t come in, in the project’s conversation', () => {
 describe('a bringing in the runtime never got, in the project’s conversation', () => {
   const kept = {
     projectId: 'p1',
-    names: ['lima', 'Conductor’s setup for meridian'],
-    worktrees: ['worktree:/h/conductor/workspaces/meridian/lima'],
-    setups: ['setup:conductor:meridian'],
+    names: ['lima', 'Conductor’s setup for kestrel'],
+    worktrees: ['worktree:/h/conductor/workspaces/kestrel/lima'],
+    setups: ['setup:conductor:kestrel'],
     conversations: [],
     why: "Althar's runtime didn't answer. If it keeps happening, restart Althar.",
   }

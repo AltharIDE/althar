@@ -39,7 +39,7 @@ const draft = (more: Partial<Draft> = {}): Draft => ({
 })
 
 const actions = (more: Partial<CardActions> = {}): CardActions => ({
-  project: 'meridian',
+  project: 'kestrel',
   agents,
   agentName: (id) => id ?? '',
   onStart: vi.fn(),
@@ -56,7 +56,7 @@ describe('a draft whose plan did not come, while the coordinator is still at wor
     const onPlan = vi.fn()
     const onDiscard = vi.fn(async () => {})
     withServices(
-      <DraftingCard draft={draft({ unplanned: true })} project="Meridian" held onHold={vi.fn()} onPlan={onPlan} onDiscard={onDiscard} />,
+      <DraftingCard draft={draft({ unplanned: true })} project="Kestrel" held onHold={vi.fn()} onPlan={onPlan} onDiscard={onDiscard} />,
       fakeClient().client,
     )
     expect(screen.getByText('No plan yet')).toBeTruthy()
@@ -77,7 +77,7 @@ describe('a draft whose plan did not come, while the coordinator is still at wor
     let refuse: (why: Error) => void = () => {}
     const onDiscard = vi.fn(() => new Promise<void>((_, reject) => (refuse = reject)))
     withServices(
-      <DraftingCard draft={draft({ unplanned: true })} project="Meridian" held onHold={vi.fn()} onPlan={vi.fn()} onDiscard={onDiscard} />,
+      <DraftingCard draft={draft({ unplanned: true })} project="Kestrel" held onHold={vi.fn()} onPlan={vi.fn()} onDiscard={onDiscard} />,
       fakeClient().client,
     )
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
@@ -88,7 +88,7 @@ describe('a draft whose plan did not come, while the coordinator is still at wor
 
   it('says it was discarded, wherever that was done, with nothing going on', () => {
     const { container } = withServices(
-      <DraftingCard draft={draft({ discarded: true })} project="Meridian" held onHold={vi.fn()} onPlan={vi.fn()} onDiscard={vi.fn()} />,
+      <DraftingCard draft={draft({ discarded: true })} project="Kestrel" held onHold={vi.fn()} onPlan={vi.fn()} onDiscard={vi.fn()} />,
       fakeClient().client,
     )
     expect(screen.getByText('Discarded')).toBeTruthy()
@@ -198,7 +198,7 @@ describe('Plan it, asked', () => {
     const live = () => (
       <DraftingCard
         draft={draft({ unplanned: true })}
-        project="Meridian"
+        project="Kestrel"
         held
         onHold={vi.fn()}
         onPlan={vi.fn()}

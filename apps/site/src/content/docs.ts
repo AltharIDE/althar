@@ -347,7 +347,7 @@ export const PROJECTS: DocPage = {
         },
         {
           shot: 'project-home',
-          alt: 'Meridian’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
+          alt: 'Kestrel’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
           caption: 'A project’s Tasks view: the coordinator’s conversation beside the board.',
         },
         {

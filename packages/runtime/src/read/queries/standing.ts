@@ -66,6 +66,20 @@ const carriedStep = (shown: { readonly queued?: boolean | undefined; readonly ch
 
 const offering = <A>(presetOffer: A | undefined) => (presetOffer === undefined ? {} : { presetOffer })
 
+/** Why a plan's reviewer isn't the one it had (`PlanParameters.reviewerNote`), while the reviewer put on then still reviews it. */
+const reviewerNoteOf = (
+  parameters: unknown,
+  steps: ReadonlyArray<{ readonly key: string; readonly agentId: string; readonly model: string | null }>,
+) => {
+  const instead = field(parameters, 'reviewerNote')
+  const why = text(instead, 'why')
+  const model = field(instead, 'model')
+  const review = steps.find((step) => step.key === 'review')
+  return why !== '' && review?.agentId === text(instead, 'agentId') && review.model === (typeof model === 'string' ? model : null)
+    ? { reviewerNote: why }
+    : {}
+}
+
 /**
  * How a task another waits for stands, from its card (workspace/tasks/waits.ts): before its lead starts, under way (in review once its pull
  * request is open), stuck where it waits on the person or stopped, and in review once it is the person's to merge.
@@ -924,6 +938,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
                       // Where it works (ADR-091), why where the coordinator said, and who works Local now, while it can change.
                       worksIn: text(parameters, 'worksIn') === 'checkout' ? ('checkout' as const) : ('worktree' as const),
                       worksInWhy: text(parameters, 'worksInWhy') || null,
+                      // Why its reviewer isn't the one planned, while the one put on instead still reviews it.
+                      ...reviewerNoteOf(parameters, planned),
                       // Who works Local now, in any project, moves with no change of this task: a card that says it isn't kept.
                       ...(task.planState === 'proposed' || (yield* planWaits(taskId))
                         ? {

@@ -207,7 +207,7 @@ const openedOutside = (electronApp: ElectronApplication) =>
 test('a task’s run opens beside its thread, isolated; a comment pointed on it reaches the lead with its crop; Viewport, refusals and permissions', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'meridian', private: true, scripts: { dev: 'node serve.js' } }, null, 2))
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.js' } }, null, 2))
   writeFileSync(join(repo, 'serve.js'), SERVER)
   writeFileSync(join(repo, 'page.html'), PAGE)
   const env = {
@@ -432,7 +432,7 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
 test('from the coordinator, the project’s run opens beside its conversation, the board stepping aside', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'meridian', private: true, scripts: { dev: 'node serve.js' } }, null, 2))
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.js' } }, null, 2))
   writeFileSync(join(repo, 'serve.js'), SERVER)
   writeFileSync(join(repo, 'page.html'), PAGE)
   const env = {

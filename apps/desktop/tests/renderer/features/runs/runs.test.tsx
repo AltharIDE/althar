@@ -85,7 +85,7 @@ describe('what the project runs, from its front', () => {
           launch({
             id: 'proc_2',
             runnableId: 'rnbl_storybook',
-            command: 'bun --filter @meridian/ui storybook',
+            command: 'bun --filter @kestrel/ui storybook',
             startedAt: new Date().toISOString(),
           }),
         ],
@@ -112,7 +112,7 @@ describe('what the project runs, from its front', () => {
       projectId: 'p1',
       name: 'Tests, watching',
       command: 'bun run test:watch',
-      repository: 'meridian-api',
+      repository: 'kestrel-api',
     })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add something to run' })).toBeNull())
 
@@ -128,7 +128,7 @@ describe('what the project runs, from its front', () => {
       projectId: 'p1',
       name: 'Test watch',
       command: 'bun run test:watch',
-      repository: 'meridian-api',
+      repository: 'kestrel-api',
     })
 
     // The coordinator is asked in the project's conversation: its composer holds the ask, unsent.
@@ -153,19 +153,19 @@ describe('what the project runs, from its front', () => {
   })
 
   it('offers a script kept in one repository again in another, saying which', async () => {
-    const web = { ...repositories[0]!, id: 'repo_web', name: 'meridian-web', path: '/Users/me/code/meridian-web' }
+    const web = { ...repositories[0]!, id: 'repo_web', name: 'kestrel-web', path: '/Users/me/code/kestrel-web' }
     await shown([], {
       getRepositories: vi.fn(async () => [repositories[0]!, web]),
-      getRepositoryScripts: vi.fn(async () => [...scripts, { ...scripts[2]!, repository: 'meridian-web' }]),
+      getRepositoryScripts: vi.fn(async () => [...scripts, { ...scripts[2]!, repository: 'kestrel-web' }]),
     })
     await userEvent.click((await listed()).getByRole('button', { name: 'Add something to run' }))
     const pick = within(await screen.findByRole('dialog', { name: 'Add something to run' }))
     await userEvent.click(pick.getByRole('radio', { name: 'From package.json' }))
-    // Storybook is kept in meridian-api, not in meridian-web; its dev server is kept.
+    // Storybook is kept in kestrel-api, not in kestrel-web; its dev server is kept.
     const offered = await pick.findAllByRole('checkbox')
     expect(offered.map((one) => one.closest('label')?.textContent)).toEqual([
-      'bun run test:watch  ·  vitest  ·  meridian-api',
-      'bun --filter @meridian/ui storybook  ·  storybook dev  ·  meridian-web',
+      'bun run test:watch  ·  vitest  ·  kestrel-api',
+      'bun --filter @kestrel/ui storybook  ·  storybook dev  ·  kestrel-web',
     ])
   })
 
@@ -182,7 +182,7 @@ describe('what the project runs, from its front', () => {
   it('orders, edits and removes them in the whole list, the first its default', async () => {
     const { client } = await shown()
     await userEvent.click((await listed()).getByRole('button', { name: 'Edit the list' }))
-    const list = within(await screen.findByRole('dialog', { name: 'What meridian runs' }))
+    const list = within(await screen.findByRole('dialog', { name: 'What kestrel runs' }))
     await userEvent.click(list.getByRole('button', { name: 'Make default' }))
     expect(client.orderRunnables).toHaveBeenCalledWith({ projectId: 'p1', ids: ['rnbl_storybook', 'rnbl_dev'] })
     // A grip moves its row with the arrow keys, as dragging it does.
@@ -204,15 +204,15 @@ describe('what the project runs, from its front', () => {
       id: 'rnbl_dev',
       name: 'API',
       command: null,
-      repository: 'meridian-api',
+      repository: 'kestrel-api',
     })
     // Back to the list once kept; from there, adding opens too.
-    const again = within(await screen.findByRole('dialog', { name: 'What meridian runs' }))
+    const again = within(await screen.findByRole('dialog', { name: 'What kestrel runs' }))
     await userEvent.click(again.getByRole('button', { name: 'Edit bun run dev' }))
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Edit bun run dev' })).getByRole('button', { name: 'Remove' }))
     expect(client.dropRunnable).toHaveBeenLastCalledWith({ projectId: 'p1', id: 'rnbl_dev' })
     await userEvent.click(
-      within(await screen.findByRole('dialog', { name: 'What meridian runs' })).getByRole('button', { name: 'Add something to run' }),
+      within(await screen.findByRole('dialog', { name: 'What kestrel runs' })).getByRole('button', { name: 'Add something to run' }),
     )
     expect(await screen.findByRole('dialog', { name: 'Add something to run' })).toBeTruthy()
   })
@@ -224,7 +224,7 @@ describe('what the project runs, from its front', () => {
       text === undefined
         ? [
             {
-              repository: 'meridian-api',
+              repository: 'kestrel-api',
               pullRequests: [
                 {
                   number: 41,
@@ -244,7 +244,7 @@ describe('what the project runs, from its front', () => {
           ]
         : [
             {
-              repository: 'meridian-api',
+              repository: 'kestrel-api',
               pullRequests: text === 'older' ? [older] : [],
               branches: [],
               note: null,
@@ -328,13 +328,13 @@ describe('what the project runs, from its front', () => {
       new ApiError({ reason: 'SqlError', message: 'Storybook is running; stop it first.' }),
     )
     await userEvent.click((await listed()).getByRole('button', { name: 'Edit the list' }))
-    const list = within(await screen.findByRole('dialog', { name: 'What meridian runs' }))
+    const list = within(await screen.findByRole('dialog', { name: 'What kestrel runs' }))
     await userEvent.click(list.getByRole('button', { name: 'Remove Storybook' }))
     expect((await list.findByRole('alert')).textContent).toBe('Storybook is running; stop it first.')
     // Done, and opened again, it starts afresh.
     await userEvent.click(list.getByRole('button', { name: 'Done' }))
     await userEvent.click((await listed()).getByRole('button', { name: 'Edit the list' }))
-    expect(within(await screen.findByRole('dialog', { name: 'What meridian runs' })).queryByRole('alert')).toBeNull()
+    expect(within(await screen.findByRole('dialog', { name: 'What kestrel runs' })).queryByRole('alert')).toBeNull()
   })
 })
 
@@ -369,7 +369,7 @@ describe('where Run runs with no task, by name', () => {
       kept = kept.map((each) => (each.id === input.repositoryId ? { ...each, workToward: input.workToward ?? null } : each))
     })
     const getRunnableRefs = vi.fn(async () => [
-      { repository: 'meridian-api', pullRequests: [], branches: ['main', 'release/0.8.0'], note: null, unconnected: null, more: false },
+      { repository: 'kestrel-api', pullRequests: [], branches: ['main', 'release/0.8.0'], note: null, unconnected: null, more: false },
     ])
     const { client } = await shown([], { setRepository, getRunnableRefs, getRepositories: vi.fn(async () => kept) })
     await userEvent.click(await screen.findByRole('button', { name: 'main' }))
@@ -407,7 +407,7 @@ describe('where Run runs with no task, by name', () => {
       kept[0] = { ...kept[0]!, workToward: input.workToward ?? null }
     })
     const getRunnableRefs = vi.fn(async () => [
-      { repository: 'meridian-api', pullRequests: [], branches: ['main', 'release/0.8.0'], note: null, unconnected: null, more: false },
+      { repository: 'kestrel-api', pullRequests: [], branches: ['main', 'release/0.8.0'], note: null, unconnected: null, more: false },
     ])
     await shown([launch({ branch: 'release/0.8.0', where: 'release/0.8.0' })], {
       setRepository,
@@ -444,34 +444,34 @@ describe('where Run runs with no task, by name', () => {
       kept = kept.map((each) => (each.id === input.repositoryId ? { ...each, workToward: input.workToward ?? null } : each))
     })
     const getRunnableRefs = vi.fn(async () => [
-      { repository: 'meridian-api', pullRequests: [], branches: ['main', 'fix/redirects'], note: null, unconnected: null, more: false },
+      { repository: 'kestrel-api', pullRequests: [], branches: ['main', 'fix/redirects'], note: null, unconnected: null, more: false },
       {
-        repository: 'meridian-web',
+        repository: 'kestrel-web',
         pullRequests: [],
         branches: ['develop', 'fix/redirects'],
         note: null,
         unconnected: 'gitlab.fnt.example',
         more: false,
       },
-      { repository: 'meridian-infra', pullRequests: [], branches: ['master'], note: null, unconnected: 'gitlab.fnt.example', more: false },
+      { repository: 'kestrel-infra', pullRequests: [], branches: ['master'], note: null, unconnected: 'gitlab.fnt.example', more: false },
     ])
     const connect = vi.fn()
     await shown([], { setRepository, getRunnableRefs, getRepositories: vi.fn(async () => kept) }, connect)
     // Not one of them is “main”: the one moved is named, the others counted.
-    await userEvent.click(await screen.findByRole('button', { name: 'meridian-api: fix/redirects · 2 on defaults' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'kestrel-api: fix/redirects · 2 on defaults' }))
     const picker = within(await screen.findByRole('dialog', { name: 'Where Run runs' }))
-    await picker.findByRole('group', { name: 'meridian-web' })
+    await picker.findByRole('group', { name: 'kestrel-web' })
     // Each repository is a group with its own branches; a branch of the same name in two is two rows.
-    const web_ = within(picker.getByRole('group', { name: 'meridian-web' }))
+    const web_ = within(picker.getByRole('group', { name: 'kestrel-web' }))
     expect(web_.getAllByRole('option').map((one) => one.textContent)).toEqual(['developDefault', 'fix/redirects'])
-    expect(within(picker.getByRole('group', { name: 'meridian-api' })).getAllByRole('option')).toHaveLength(2)
+    expect(within(picker.getByRole('group', { name: 'kestrel-api' })).getAllByRole('option')).toHaveLength(2)
     // The host is named once, with the way to connect it; there is no footer sentence about it.
     expect(picker.getAllByText('gitlab.fnt.example')).toHaveLength(1)
     expect(picker.queryByText(/Connect its host/)).toBeNull()
     await userEvent.click(picker.getByRole('button', { name: 'Connect gitlab.fnt.example' }))
     expect(connect).toHaveBeenCalledOnce()
     // A branch picked in one repository is that repository's Work toward, and no other's.
-    await userEvent.click(within(picker.getByRole('group', { name: 'meridian-web' })).getByRole('option', { name: /fix\/redirects/ }))
+    await userEvent.click(within(picker.getByRole('group', { name: 'kestrel-web' })).getByRole('option', { name: /fix\/redirects/ }))
     expect(setRepository).toHaveBeenCalledOnce()
     expect(setRepository).toHaveBeenCalledWith(expect.objectContaining({ repositoryId: 'repo_web', workToward: 'fix/redirects' }))
     expect(await screen.findByRole('button', { name: '2 moved · 1 on default' })).toBeTruthy()
@@ -583,7 +583,7 @@ describe('what the Run button says of each', () => {
     expect(targetsOf(runnables, [], task, now)[1]).toEqual({
       id: 'rnbl_storybook',
       name: 'Storybook',
-      command: 'bun --filter @meridian/ui storybook',
+      command: 'bun --filter @kestrel/ui storybook',
       from: 'person',
     })
   })

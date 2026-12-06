@@ -21,10 +21,10 @@ function Task() {
 
 const issue = (overrides: Partial<IssueSummary> = {}): IssueSummary => ({
   product: 'jira_cloud',
-  ref: 'MER-12',
-  key: 'MER-12',
+  ref: 'KES-12',
+  key: 'KES-12',
   title: 'Refunds skip the rate limiter',
-  url: 'https://meridian.atlassian.net/browse/MER-12',
+  url: 'https://kestrel.atlassian.net/browse/KES-12',
   status: { name: 'In Progress', category: 'started' },
   priority: { level: 'high', name: 'High' },
   container: 'Payments',
@@ -36,7 +36,7 @@ describe('the issue a task came from', () => {
     const { client } = fakeClient({ getThread: vi.fn(async () => snapshot({ task: { ...snapshot().task, issue: issue() } })) })
     withServices(<Task />, client)
     const card = (await screen.findByText('Refunds skip the rate limiter')).closest('a')
-    expect(card?.getAttribute('href')).toBe('https://meridian.atlassian.net/browse/MER-12')
+    expect(card?.getAttribute('href')).toBe('https://kestrel.atlassian.net/browse/KES-12')
     expect(card?.textContent).toContain('High')
     expect(card?.textContent).toContain('Payments')
   })

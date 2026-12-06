@@ -104,6 +104,11 @@ export const scenarios = {
    * `althar: report_review`, of kind `other`, the tool's name only in `_meta.claudeCode`.
    */
   claudeMcpAsk: 'claude-mcp-ask',
+  /**
+   * Asks for one of Althar's own tools as Codex's bridge does (codex-acp 2.13.0): titled `althar: report_review`, of kind
+   * `execute`, nothing in `_meta`, its input the call itself, `{ server, tool, arguments }`.
+   */
+  codexMcpAsk: 'codex-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
   updates: 'updates',
   /** Usage updates that carry Claude Code's rate-limit event in `_meta`: the five-hour window at 82 percent, then the weekly at 40. */
@@ -1052,10 +1057,15 @@ const playTurn = async (
     readonly step: (title: string) => Promise<void>
     /** Closes its connection, as an agent that crashes goes. */
     readonly gone: () => void
+    /** Sends a session update of its own, such as a tool call. */
+    readonly update: (update: Record<string, unknown>) => Promise<void>
+    /** Asks permission for a tool call: the option chosen, or `cancelled` or `withdrawn`. */
+    readonly ask: (toolCall: acp.ToolCallUpdate, offered: Array<acp.PermissionOption>) => Promise<string>
   },
 ): Promise<acp.PromptResponse> => {
   script.given.push({ role, prompt: given })
   const client = session.tools === undefined || !turn.some((act) => 'call' in act) ? undefined : await toolsClient(session.tools)
+  let asked = 0
   try {
     for (const act of turn) {
       if ('say' in act) await aloud.say(act.say)
@@ -1063,6 +1073,29 @@ const playTurn = async (
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
         const input = typeof act.input === 'function' ? act.input(given) : act.input
+        if (act.asks === 'codex') {
+          // As codex-acp 2.13.0 asks for an MCP tool: nothing in `_meta`, the call itself as its input.
+          const toolCall = {
+            toolCallId: `codex-mcp-${++asked}`,
+            title: `althar: ${act.call}`,
+            kind: 'execute' as const,
+            rawInput: { server: 'althar', tool: act.call, arguments: { ...input } },
+          }
+          await aloud.update({ sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
+          const chosen = await aloud.ask(toolCall, [
+            { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'allow_session', name: 'Allow for this session', kind: 'allow_always' },
+            { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
+            { optionId: 'cancel', name: 'Cancel', kind: 'reject_once' },
+          ])
+          if (!chosen.startsWith('allow')) {
+            await aloud.update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: 'failed' })
+            const answer = session.told ?? `Not allowed: ${chosen}`
+            script.answered.push({ role, call: act.call, answer, refused: true })
+            if (act.refused !== true) script.wrong.push(`The ${role}'s ${act.call} was refused: ${answer}`)
+            continue
+          }
+        }
         const result = await client.callTool({ name: act.call, arguments: { ...input } })
         const content = Array.isArray(result.content) ? result.content : []
         const answer = content
@@ -2185,6 +2218,27 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         },
         update: (value: Record<string, unknown>) => update(value as unknown as acp.SessionUpdate),
       }
+      // How many asks wait at once, as several do from `run each`: they share one abort, let go as the last is answered.
+      let asking = 0
+      /** Asks permission; cancelling the turn withdraws the request, and any asked with it. */
+      const ask = async (toolCall: acp.ToolCallUpdate, offered: Array<acp.PermissionOption>) => {
+        const abort = (session.abort ??= new AbortController())
+        asking += 1
+        const answer = await client
+          .request<acp.RequestPermissionResponse, acp.RequestPermissionRequest>(
+            acp.methods.client.session.requestPermission,
+            { sessionId: params.sessionId, toolCall, options: offered },
+            { cancellationSignal: abort.signal },
+          )
+          .catch(() => undefined)
+        asking -= 1
+        if (asking === 0) session.abort = undefined
+        if (answer === undefined) return 'withdrawn'
+        const told = answer._meta?.[REFUSAL_META]
+        if (typeof told === 'string') session.told = told
+        return answer.outcome.outcome === 'selected' ? answer.outcome.optionId : 'cancelled'
+      }
+
       // Who it is, by the tools it is offered; then the turn the test scripted for that role, if any, whatever it was sent.
       await learnRole(session)
       const { role } = session
@@ -2193,6 +2247,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       if (scripted !== undefined && role !== undefined && script !== undefined)
         return await playTurn(session, role, scripted, prompted, script, {
           ...aloud,
+          ask,
           gone: () => connections.get(shared(client))?.close(),
         })
       // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).
@@ -2304,27 +2359,6 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       // What files it was sent, in order: each linked one opened by its path, as an agent reads one with its own tools.
       const sent = params.prompt.flatMap((block) => (block.type === 'resource_link' || block.type === 'resource' ? [block] : []))
       if (sent.length > 0) await say(`saw files: ${sent.map(sawFile).join('; ')}\n\n`)
-
-      // How many asks wait at once, as several do from `run each`: they share one abort, let go as the last is answered.
-      let asking = 0
-      /** Asks permission; cancelling the turn withdraws the request, and any asked with it. */
-      const ask = async (toolCall: acp.ToolCallUpdate, offered: Array<acp.PermissionOption>) => {
-        const abort = (session.abort ??= new AbortController())
-        asking += 1
-        const answer = await client
-          .request<acp.RequestPermissionResponse, acp.RequestPermissionRequest>(
-            acp.methods.client.session.requestPermission,
-            { sessionId: params.sessionId, toolCall, options: offered },
-            { cancellationSignal: abort.signal },
-          )
-          .catch(() => undefined)
-        asking -= 1
-        if (asking === 0) session.abort = undefined
-        if (answer === undefined) return 'withdrawn'
-        const told = answer._meta?.[REFUSAL_META]
-        if (typeof told === 'string') session.told = told
-        return answer.outcome.outcome === 'selected' ? answer.outcome.optionId : 'cancelled'
-      }
 
       /**
        * Asks the person: one plain question, as an MCP server's form asks it; or, as Claude Code asks,
@@ -2793,6 +2827,18 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             kind: 'other' as const,
             rawInput: { verdict: 'pass', summary: 'Fine.' },
             _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'sdk' } } },
+          }
+          await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
+          const chosen = await ask(asked, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.codexMcpAsk: {
+          const asked = {
+            toolCallId: 'call-6',
+            title: 'althar: report_review',
+            kind: 'execute' as const,
+            rawInput: { server: 'althar', tool: 'report_review', arguments: { verdict: 'pass', summary: 'Fine.' } },
           }
           await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
           const chosen = await ask(asked, permissionOptions(false))

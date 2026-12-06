@@ -76,7 +76,7 @@ function Header(props: Partial<TaskHeaderProps<Face>>) {
         />
       }
     >
-      <BackCrumb to="meridian" kbd="esc" title={title} titleLevel={1} onBack={fn()} />
+      <BackCrumb to="kestrel" kbd="esc" title={title} titleLevel={1} onBack={fn()} />
     </TitleBar>
   )
 }

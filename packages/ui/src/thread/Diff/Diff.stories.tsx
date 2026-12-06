@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { COMMENT_DIFF, CSS_DIFF, JSON_DIFF, LONG_DIFF, MARKDOWN_DIFF, TSX_DIFF } from '../../fixtures/thread/diffs'
-import { ROUTER_DIFF } from '../../fixtures/world/meridian'
+import { ROUTER_DIFF } from '../../fixtures/world/kestrel'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Diff } from './Diff'
 import { States } from '../../storybook/States'

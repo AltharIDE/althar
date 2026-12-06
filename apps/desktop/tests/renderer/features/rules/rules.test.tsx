@@ -90,7 +90,7 @@ describe('a project’s rules', () => {
     await screen.findByRole('heading', { name: 'Finished', level: 3 })
     expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Finished', 'Limits'])
     expect(says('Finished')).toBe(
-      'A finished task opens a draft pull request, on a branch named althar/MER-128-fix-login and titled Fix login, described in Althar’s own words.',
+      'A finished task opens a draft pull request, on a branch named althar/KES-128-fix-login and titled Fix login, described in Althar’s own words.',
     )
   })
 
@@ -482,7 +482,7 @@ describe('a project’s rules', () => {
     await choose(await screen.findByRole('button', { name: 'a draft pull request' }), 'Push the branch only')
     await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', end: 'none' }))
     expect(says('Finished')).toContain(
-      'A finished task pushes its branch alone, named althar/MER-128-fix-login. A pull request opened from it is titled Fix login',
+      'A finished task pushes its branch alone, named althar/KES-128-fix-login. A pull request opened from it is titled Fix login',
     )
     await userEvent.click(screen.getByRole('button', { name: 'moves to the strongest model with usage left' }))
     expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
@@ -552,7 +552,7 @@ describe('a project’s rules', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'each repository’s template' }))
     expect(await screen.findByText('.github/pull_request_template.md, filled in by the lead')).toBeTruthy()
     await userEvent.keyboard('{Escape}')
-    await userEvent.click(screen.getByRole('button', { name: 'feature/MER-128-fix-login' }))
+    await userEvent.click(screen.getByRole('button', { name: 'feature/KES-128-fix-login' }))
     expect(await screen.findByText('CONTRIBUTING.md says feature/{key}-{slug}')).toBeTruthy()
     const branches = screen.getByRole('textbox', { name: 'Branch names' })
     await userEvent.type(branches, 'team/{{key}{Enter}')
@@ -561,7 +561,7 @@ describe('a project’s rules', () => {
     await userEvent.type(branches, '-{{slug}{Enter}')
     await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', branchPattern: 'team/{key}-{slug}' }))
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('button', { name: 'team/MER-128-fix-login' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'team/KES-128-fix-login' })).toBeTruthy()
   })
 
   it('says the repositories each name their own, where they differ', async () => {

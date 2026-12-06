@@ -499,7 +499,7 @@ export function SetupRepositories({
   onConnect: (host: string) => void
   /** A host being connected, in place: its walk, in the room the list had. */
   connecting?: ReactNode
-  /** Where the one chosen lands, said on its row in place of when it was pushed: ~/code/meridian-web. */
+  /** Where the one chosen lands, said on its row in place of when it was pushed: ~/code/kestrel-web. */
   landing?: string | null
   height: number
   /** What is done with the one chosen, at the end of the last row; a list that couldn't be read is said before them, on the same row. */

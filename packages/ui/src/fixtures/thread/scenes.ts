@@ -62,7 +62,7 @@ const REFUNDS = [
   { id: 're_3Po', who: 'Ferrous', sum: '€28.00', state: 'Refunded', tone: 'ok', now: true },
   { id: 're_3Pp', who: 'Halyard', sum: '€35.00', state: 'Refunded', tone: 'ok' },
   { id: 're_3Pn', who: 'Tessera', sum: '€21.00', state: 'Refunded', tone: 'ok' },
-  { id: 're_3Pm', who: 'Meridian', sum: '€14.00', state: 'Refunded', tone: 'ok' },
+  { id: 're_3Pm', who: 'Kestrel', sum: '€14.00', state: 'Refunded', tone: 'ok' },
   { id: 're_3Pl', who: 'Northwind', sum: '€61.50', state: 'Refunded', tone: 'ok' },
   { id: 're_3Pk', who: 'Ferrous', sum: '€9.90', state: 'Refunded', tone: 'ok' },
 ] as const

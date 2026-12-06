@@ -40,7 +40,7 @@ test('draws the window’s own chrome off a Mac, and its buttons reach the windo
     await expect(page.getByRole('button', { name: 'Maximize the window' })).toHaveCount(1)
 
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // The tabs' bar draws them now; the first screen's overlay is gone, not a second bar.
     await expect(page.getByRole('button', { name: 'Close the window' })).toHaveCount(1)
 
@@ -99,7 +99,7 @@ test('on KDE: one bar, the strip’s, with KDE’s buttons in KWin’s order at 
   )
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // One set of buttons, drawn by the strip (a window with KWin's frame would draw none), in KWin's order: minimize, maximize, close.
     const strip = page.locator('header').filter({ has: page.getByRole('button', { name: 'Close the window' }) })
     await expect(strip).toHaveCount(1)

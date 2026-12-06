@@ -151,25 +151,25 @@ beforeEach(() => window.localStorage.clear())
 describe('the window’s tabs', () => {
   it('open with the projects where something goes on, and go back to where each was', async () => {
     const { go } = windowAt('/')
-    // Meridian runs a task; Tessera has a call and a ready task. Halyard is quiet, so it waits under the +.
+    // Kestrel runs a task; Tessera has a call and a ready task. Halyard is quiet, so it waits under the +.
     await waitFor(() =>
-      expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'meridian, work running', 'tessera, 2 calls wait on you']),
+      expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'kestrel, work running', 'tessera, 2 calls wait on you']),
     )
     expect(tab('Home').getAttribute('aria-current')).toBe('page')
 
-    // Into a task of Meridian's, then home: Meridian's tab goes back to the task.
+    // Into a task of Kestrel's, then home: Kestrel's tab goes back to the task.
     go('/threads/th1')
-    await waitFor(() => expect(tab('meridian').getAttribute('aria-current')).toBe('page'))
+    await waitFor(() => expect(tab('kestrel').getAttribute('aria-current')).toBe('page'))
     await userEvent.click(tab('Home'))
     expect(where()).toBe('/')
-    await userEvent.click(tab('meridian'))
+    await userEvent.click(tab('kestrel'))
     expect(where()).toBe('/threads/th1')
 
     // The + gives Halyard a tab, at the end, and takes the window there.
     await userEvent.click(nav().getByRole('button', { name: 'Open a project' }))
     await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'halyard' }))
     expect(where()).toBe('/projects/p2')
-    expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'meridian, work running', 'tessera, 2 calls wait on you', 'halyard'])
+    expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'kestrel, work running', 'tessera, 2 calls wait on you', 'halyard'])
 
     // Kept for the next launch.
     expect(keptFrom(window.localStorage.getItem('althar.tabs'))).toEqual({
@@ -198,9 +198,9 @@ describe('the window’s tabs', () => {
     fireEvent.keyDown(window, { key: '7', metaKey: true })
     expect(where()).toBe('/projects/p1')
 
-    await userEvent.click(nav().getByRole('button', { name: 'Close meridian' }))
+    await userEvent.click(nav().getByRole('button', { name: 'Close kestrel' }))
     await waitFor(() => expect(where()).toBe('/projects/p2'))
-    expect(nav().queryByRole('button', { name: /^meridian/ })).toBeNull()
+    expect(nav().queryByRole('button', { name: /^kestrel/ })).toBeNull()
     // Closing one without the window leaves the window where it is.
     await userEvent.click(nav().getByRole('button', { name: 'Close tessera' }))
     expect(where()).toBe('/projects/p2')
@@ -211,28 +211,28 @@ describe('the window’s tabs', () => {
   it('reorder the projects’ tabs by key, keep the order for the next launch, and never move the home’s', async () => {
     window.localStorage.setItem('althar.tabs', JSON.stringify({ open: ['p1', 'p2', 'p3'], places: {} }))
     windowAt('/projects/p1')
-    await waitFor(() => expect(tab('meridian').getAttribute('aria-current')).toBe('page'))
+    await waitFor(() => expect(tab('kestrel').getAttribute('aria-current')).toBe('page'))
     const order = () => keptFrom(window.localStorage.getItem('althar.tabs'))?.open
     // ⌥⇧→ moves the focused tab one place along.
-    await userEvent.type(tab('meridian'), '{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}')
+    await userEvent.type(tab('kestrel'), '{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}')
     await waitFor(() => expect(order()).toEqual(['p2', 'p1', 'p3']))
-    expect(names().map((name) => name.replace(/, .*/, ''))).toEqual(['Home', 'Althar', 'halyard', 'meridian', 'tessera'])
+    expect(names().map((name) => name.replace(/, .*/, ''))).toEqual(['Home', 'Althar', 'halyard', 'kestrel', 'tessera'])
     // The last has nowhere further, and the first none before it: it stays after the home's.
     await userEvent.type(tab('tessera'), '{Alt>}{Shift>}{ArrowRight}{/Shift}{/Alt}')
     await userEvent.type(tab('halyard'), '{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}')
     expect(order()).toEqual(['p2', 'p1', 'p3'])
     // Plain arrows move nothing.
-    await userEvent.type(tab('meridian'), '{ArrowLeft}')
+    await userEvent.type(tab('kestrel'), '{ArrowLeft}')
     expect(order()).toEqual(['p2', 'p1', 'p3'])
   })
 
   it('keep the tab that had the window while a task is read, give a project reached from anywhere a tab, and show its work as it changes', async () => {
     window.localStorage.setItem('althar.tabs', JSON.stringify({ open: ['p1'], places: {} }))
     const { go, client, emit } = windowAt('/projects/p1')
-    await waitFor(() => expect(tab('meridian').getAttribute('aria-current')).toBe('page'))
+    await waitFor(() => expect(tab('kestrel').getAttribute('aria-current')).toBe('page'))
     // A task not read yet, of another project: the tab stays, then Halyard's opens once it is.
     go('/threads/th8')
-    expect(tab('meridian').getAttribute('aria-current')).toBe('page')
+    expect(tab('kestrel').getAttribute('aria-current')).toBe('page')
     go('/threads/th9')
     await waitFor(() => expect(tab('halyard').getAttribute('aria-current')).toBe('page'))
 
@@ -279,7 +279,7 @@ describe('the window’s tabs', () => {
     window.localStorage.setItem('althar.tabs', JSON.stringify({ open: ['gone', 'also-gone'], places: {} }))
     windowAt('/')
     await waitFor(() =>
-      expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'meridian, work running', 'tessera, 2 calls wait on you']),
+      expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'kestrel, work running', 'tessera, 2 calls wait on you']),
     )
   })
 
@@ -288,7 +288,7 @@ describe('the window’s tabs', () => {
     await waitFor(() => expect(screen.getByTestId('last').textContent).toBe('none'))
     await userEvent.click(await screen.findByRole('button', { name: 'To the board' }))
     go('/threads/th1')
-    await waitFor(() => expect(tab('meridian').getAttribute('aria-current')).toBe('page'))
+    await waitFor(() => expect(tab('kestrel').getAttribute('aria-current')).toBe('page'))
     go('/projects/p1')
     await waitFor(() => expect(screen.getByTestId('last').textContent).toBe('board'))
     expect(keptFrom(window.localStorage.getItem('althar.tabs'))?.rooms).toEqual({ p1: 'board' })
@@ -325,7 +325,7 @@ describe('the window’s tabs', () => {
     let asked: () => void = () => {}
     const homes = { onProject: () => () => {}, onNewProject: (listener: () => void) => ((asked = listener), () => {}) }
     const { client } = windowAt('/projects/p1', [project], fakeHost({ homes: homes as unknown as Host['homes'] }))
-    await waitFor(() => expect(names()).toEqual(['Home', 'Althar', 'meridian, work running']))
+    await waitFor(() => expect(names()).toEqual(['Home', 'Althar', 'kestrel, work running']))
     act(() => asked())
     await waitFor(() => expect(where()).toBe('/new'))
     expect(draftsOf(client).get()).not.toBeNull()
@@ -335,18 +335,18 @@ describe('the window’s tabs', () => {
     const { client } = windowAt('/projects/p1', [project])
     const drafts = draftsOf(client)
     // No other project to open: the + is New project itself.
-    await waitFor(() => expect(names()).toEqual(['Home', 'Althar', 'meridian, work running']))
+    await waitFor(() => expect(names()).toEqual(['Home', 'Althar', 'kestrel, work running']))
     await userEvent.click(nav().getByRole('button', { name: 'New project' }))
     await waitFor(() => expect(where()).toBe('/new'))
     const id = drafts.get()?.id ?? ''
     expect(id).toMatch(/^proj_[0-9a-f]{32}$/)
-    expect(names()).toEqual(['Home', 'Althar', 'meridian, work running', 'New project'])
+    expect(names()).toEqual(['Home', 'Althar', 'kestrel, work running', 'New project'])
     expect(nav().getAllByRole('listitem').at(-1)?.querySelector('[aria-current="page"]')).not.toBeNull()
     act(() => drafts.change(id, (now) => ({ ...now, name: '  Northwind ' })))
-    expect(names()).toEqual(['Home', 'Althar', 'meridian, work running', 'Northwind'])
+    expect(names()).toEqual(['Home', 'Althar', 'kestrel, work running', 'Northwind'])
 
     // Away and back, it is the same; ⌘N goes to it rather than starting another.
-    await userEvent.click(tab('meridian'))
+    await userEvent.click(tab('kestrel'))
     await waitFor(() => expect(where()).toBe('/projects/p1'))
     expect(tab('Northwind').getAttribute('aria-current')).toBeNull()
     fireEvent.keyDown(window, { key: 'n', metaKey: true })
@@ -358,12 +358,12 @@ describe('the window’s tabs', () => {
     await userEvent.click(nav().getByRole('button', { name: 'Close Northwind' }))
     await waitFor(() => expect(where()).toBe('/projects/p1'))
     expect(drafts.get()).toBeNull()
-    expect(names()).toEqual(['Home', 'Althar', 'meridian, work running'])
+    expect(names()).toEqual(['Home', 'Althar', 'kestrel, work running'])
 
     // Closed from another tab, it goes at once; Escape on its page goes back as closing it does.
     await userEvent.click(nav().getByRole('button', { name: 'New project' }))
     await waitFor(() => expect(where()).toBe('/new'))
-    await userEvent.click(tab('meridian'))
+    await userEvent.click(tab('kestrel'))
     await userEvent.click(nav().getByRole('button', { name: 'Close New project' }))
     expect(drafts.get()).toBeNull()
     await userEvent.click(nav().getByRole('button', { name: 'New project' }))
@@ -391,7 +391,7 @@ describe('the window’s tabs', () => {
     // No view is named: a project with none kept opens on Home.
     expect(router.state.location.search).toEqual({})
     expect(drafts.get()).toBeNull()
-    expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'meridian, work running', 'tessera, 2 calls wait on you', 'Northwind'])
+    expect(names()).toEqual(['Home, 2 calls wait on you', 'Althar', 'kestrel, work running', 'tessera, 2 calls wait on you', 'Northwind'])
     expect(tab('Northwind').getAttribute('aria-current')).toBe('page')
   })
 
@@ -507,7 +507,7 @@ describe('Althar’s settings, in the window', () => {
     await userEvent.click(within(await quick()).getByRole('button', { name: /^All settings/ }))
     await waitFor(() => expect(where()).toBe('/settings/agents'))
     await noQuick()
-    expect(names().map((name) => name.split(',')[0])).toEqual(['Home', 'Settings', 'Althar', 'meridian', 'halyard'])
+    expect(names().map((name) => name.split(',')[0])).toEqual(['Home', 'Settings', 'Althar', 'kestrel', 'halyard'])
     expect(tab('Settings').getAttribute('aria-current')).toBe('page')
     expect(tab('halyard').getAttribute('aria-current')).toBeNull()
 
@@ -517,7 +517,7 @@ describe('Althar’s settings, in the window', () => {
     await waitFor(() => expect(where()).toBe('/settings/this-mac'))
 
     // To a project and back: the tab is where it was.
-    await userEvent.click(tab('meridian'))
+    await userEvent.click(tab('kestrel'))
     expect(where()).toBe('/projects/p1')
     expect(tab('Settings').getAttribute('aria-current')).toBeNull()
     await userEvent.click(tab('Settings'))
@@ -587,12 +587,12 @@ describe('how hard the Mac works, in the bar', () => {
     await waitFor(() => expect(where()).toBe('/threads/th1'))
     expect(client.getLoad).toHaveBeenCalled()
 
-    await userEvent.click((await peek()).getByRole('button', { name: /^Coordinator\s*meridian · Codex · 1 process/ }))
+    await userEvent.click((await peek()).getByRole('button', { name: /^Coordinator\s*kestrel · Codex · 1 process/ }))
     await waitFor(() => expect(where()).toBe('/projects/p1'))
     expect(router.state.location.search).toEqual({ room: Room.Talk })
 
     await act(() => router.navigate({ to: '/projects/$projectId', params: { projectId: 'p2' } }))
-    await userEvent.click((await peek()).getByRole('button', { name: /^Default branch\s*meridian · 3 processes/ }))
+    await userEvent.click((await peek()).getByRole('button', { name: /^Default branch\s*kestrel · 3 processes/ }))
     await waitFor(() => expect(where()).toBe('/projects/p1'))
     expect(router.state.location.search).toEqual({})
   })
@@ -632,8 +632,8 @@ describe('how hard the Mac works, in the bar', () => {
         busy: true,
         capacity,
         providers: ['codex'],
-        projects: [{ id: 'p1', name: 'meridian' }],
-        task: { taskId: 't1', threadId: 'th1', title: 'Fix the login redirect', project: 'meridian' },
+        projects: [{ id: 'p1', name: 'kestrel' }],
+        task: { taskId: 't1', threadId: 'th1', title: 'Fix the login redirect', project: 'kestrel' },
       },
       { workerId: `wrk_${'1'.repeat(32)}`, connected: true, busy: false, capacity, providers: ['codex'], projects: [], task: null },
       { workerId: `wrk_${'3'.repeat(32)}`, connected: false, busy: false, providers: [], projects: [], task: null },
@@ -662,7 +662,7 @@ describe('how hard the Mac works, in the bar', () => {
       busy: true,
       providers: ['codex'],
       projects: [],
-      task: { taskId: 't1', threadId: 'th1', title: 'Fix the login redirect', project: 'meridian' },
+      task: { taskId: 't1', threadId: 'th1', title: 'Fix the login redirect', project: 'kestrel' },
     }
     const { router } = windowAt('/projects/p2', undefined, fakeHost({ homes: studio.homes }), undefined, {
       connection: studio.connection,
@@ -710,10 +710,10 @@ describe('how hard the Mac works, in the bar', () => {
     expect(glance.work).toBeCloseTo(0.345)
     expect(glance.workMemory).toBeCloseTo((1.5 * 1024 + 520 + 700) / (32 * 1024))
     expect(glance.rows?.map((row) => [row.id, row.title, row.project, row.agent, row.mark, row.memory, row.opens])).toEqual([
-      ['task t1', 'Add a retry', 'meridian', 'Claude Code', brandOf('claude-code'), '1.5 GB', undefined],
-      ['coordinator p1', 'Coordinator', 'meridian', 'Codex', brandOf('codex'), '300 MB', undefined],
+      ['task t1', 'Add a retry', 'kestrel', 'Claude Code', brandOf('claude-code'), '1.5 GB', undefined],
+      ['coordinator p1', 'Coordinator', 'kestrel', 'Codex', brandOf('codex'), '300 MB', undefined],
       ['althar', 'Althar', undefined, undefined, undefined, '700 MB', false],
-      ['run p1', 'Default branch', 'meridian', undefined, undefined, '220 MB', undefined],
+      ['run p1', 'Default branch', 'kestrel', undefined, undefined, '220 MB', undefined],
     ])
     // Without its work's processes, nor Althar's own: the rows are what there is.
     expect(glanceOf({ ...load, althar: null }).rows?.map((row) => row.id)).toEqual(['task t1', 'coordinator p1', 'run p1'])
@@ -772,7 +772,7 @@ describe('dismissing Home', () => {
   it('falls back to Home, shown again, when no project tab remains', async () => {
     window.localStorage.setItem('althar.tabs', JSON.stringify({ home: false, open: ['p1'], places: {} }))
     windowAt('/projects/p1')
-    await userEvent.click(await screen.findByRole('button', { name: 'Close meridian' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Close kestrel' }))
     await waitFor(() => expect(where()).toBe('/'))
     expect(tab('Home')).toBeTruthy()
     expect(nav().queryByRole('button', { name: 'Close Home' })).toBeNull()

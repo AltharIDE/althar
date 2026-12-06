@@ -4,7 +4,6 @@ import {
   type CheckFailures,
   type ChangeSummary,
   checkFailuresOf,
-  mergesWhenGreen,
   type ThreadItem,
   type ThreadSnapshot,
   workerNameOf,
@@ -15,6 +14,7 @@ import { Button, Field, mergeButtonText, Segmented } from '@althar/ui/primitives
 
 import type { MergeStanding } from '../../data/merges'
 import { outcomeOf } from '../../shared/tasks/outcome'
+import { offersMergeWhenGreen } from '../../shared/tasks/standing'
 import { productBrand } from '../../shared/words/products'
 import { addressOf } from '../../shared/tasks/running'
 import s from './parts.module.css'
@@ -383,12 +383,12 @@ export const partsOf = (snapshot: ThreadSnapshot, act: PartsActions): ReadonlyAr
     const offersGreen =
       green !== undefined &&
       !waitsGreen &&
-      merge === null &&
-      act.mergeAwaits?.(change.url) !== true &&
-      change.unpushed === 0 &&
-      task.held === undefined &&
-      line?.waiting !== true &&
-      mergesWhenGreen(change)
+      offersMergeWhenGreen(change, {
+        merging: merge,
+        awaits: act.mergeAwaits?.(change.url) === true,
+        held: task.held !== undefined,
+        waitsOnShip: line?.waiting === true,
+      })
     const back = change.state === 'open' ? (green?.back(change) ?? null) : null
     const greenAct =
       green === undefined

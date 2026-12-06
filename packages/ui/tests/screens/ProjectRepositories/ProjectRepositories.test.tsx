@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { MAP_HOSTS, MAP_MERIDIAN } from '../../../src/fixtures/setup/setup'
+import { MAP_HOSTS, MAP_KESTREL } from '../../../src/fixtures/setup/setup'
 import { ProjectRepositories } from '../../../src/screens/ProjectRepositories/ProjectRepositories'
 
 /* A project's repositories on its settings page: the map, with only what the page gives it. */
@@ -11,8 +11,8 @@ describe('a project’s repositories', () => {
   it('offers no way to connect, open or leave one out where the page gives none, and says its worktrees aren’t made yet', () => {
     render(
       <ProjectRepositories
-        project="Meridian"
-        repositories={MAP_MERIDIAN}
+        project="Kestrel"
+        repositories={MAP_KESTREL}
         hosts={MAP_HOSTS}
         onTargetChange={() => {}}
         text={{ note: 'Where its tasks work.' }}
@@ -37,12 +37,12 @@ describe('choosing one to clone, put away', () => {
         life.stopped += 1
       }
     }, [])
-    return <button type="button">Clone meridian/mobile</button>
+    return <button type="button">Clone kestrel/mobile</button>
   }
   const page = (open: boolean) => (
     <ProjectRepositories
-      project="Meridian"
-      repositories={MAP_MERIDIAN}
+      project="Kestrel"
+      repositories={MAP_KESTREL}
       hosts={MAP_HOSTS}
       onTargetChange={() => {}}
       onClone={() => {}}
@@ -61,13 +61,13 @@ describe('choosing one to clone, put away', () => {
     expect(life.stopped).toBe(1)
     // What folds away is a picture: there to see, nothing in it to press or read out.
     const picture = container.querySelector('[inert][aria-hidden]')
-    expect(picture?.textContent).toBe('Clone meridian/mobile')
+    expect(picture?.textContent).toBe('Clone kestrel/mobile')
     expect(picture?.getAttribute('aria-hidden')).toBe('true')
-    expect(screen.queryByRole('button', { name: 'Clone meridian/mobile' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Clone kestrel/mobile' })).toBeNull()
     // Opened again before it has folded: a new one, and the picture gone with it.
     rerender(page(true))
     expect(life).toEqual({ started: 2, stopped: 1 })
-    expect(screen.getAllByText('Clone meridian/mobile')).toHaveLength(1)
+    expect(screen.getAllByText('Clone kestrel/mobile')).toHaveLength(1)
     rerender(page(false))
     act(() => {
       vi.advanceTimersByTime(400)

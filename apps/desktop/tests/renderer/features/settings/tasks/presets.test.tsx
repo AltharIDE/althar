@@ -23,8 +23,8 @@ const own: Preset = {
   builtin: false,
   projectId: 'prj_1',
   about: 'a worktree, no review, a draft pull request, led by gpt-5',
-  keptTo: 'Meridian',
-  from: 'Meridian',
+  keptTo: 'Kestrel',
+  from: 'Kestrel',
   parts: { workspace: 'worktree', checked: 'none', end: 'draft', shelf: 'board', lead: 'codex/gpt-5', reviewer: null, brief: '' },
 }
 const builtIn: Preset = {
@@ -40,7 +40,7 @@ describe('presets in Settings', () => {
   it('edits one of the person’s own: its name, parts and brief, and keeps it to every project', async () => {
     const { client } = fakeClient({ listPresets: vi.fn(async () => [builtIn, own]) })
     withServices(<PresetsSection />, client)
-    expect(await screen.findByText(/Only in Meridian\. a worktree, no review/)).toBeTruthy()
+    expect(await screen.findByText(/Only in Kestrel\. a worktree, no review/)).toBeTruthy()
     // A built-in one is tuned, not edited.
     expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: 'Tune' })).toHaveLength(1)
@@ -50,7 +50,7 @@ describe('presets in Settings', () => {
     await userEvent.type(name, 'Reviewed change')
     await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Checked by' })).getByRole('radio', { name: 'After it merges' }))
     await userEvent.type(screen.getByLabelText(/Brief/), 'Keep it small.')
-    await userEvent.click(screen.getByRole('switch', { name: 'Only in Meridian' }))
+    await userEvent.click(screen.getByRole('switch', { name: 'Only in Kestrel' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(client.editPreset).toHaveBeenCalledWith({

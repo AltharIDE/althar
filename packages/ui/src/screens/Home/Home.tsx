@@ -49,7 +49,7 @@ export interface HomeText {
   title: string
   /** How many calls wait on you, over them. */
   yours: (n: number) => string
-  /** Under it, where: in Halyard and Meridian, or in 4 projects. */
+  /** Under it, where: in Halyard and Kestrel, or in 4 projects. */
   where: (projects: readonly string[]) => string
   /** The line that opens what the loop did: how many things, since when you last looked (3 h ago). */
   since: (n: number, when: string) => string

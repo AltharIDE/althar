@@ -3,7 +3,7 @@ import { Brand } from '../../foundations/brands/brands'
 import { MemoryPressure } from '../../foundations/vocabulary'
 
 /*
- * A 32 GB MacBook Pro on a Tuesday afternoon, while Meridian's work runs
+ * A 32 GB MacBook Pro on a Tuesday afternoon, while Kestrel's work runs
  * beside Halyard's and Tessera's: how hard it works, for the load meter.
  * Every number is made up, and the same on every run.
  */
@@ -73,7 +73,7 @@ export const LOAD_IDLE: LoadGlance = {
   memory: 0.42,
   workMemory: 0.03,
   memoryUsed: '13.4 GB',
-  rows: [row('task 418', 'Repair token refresh on privilege change', 'Meridian', 0.02, '0.9 GB', 3)],
+  rows: [row('task 418', 'Repair token refresh on privilege change', 'Kestrel', 0.02, '0.9 GB', 3)],
   history: history(at(0.08, 0.02), at(0.07, 0.02), 1, 0.025),
 }
 
@@ -85,7 +85,7 @@ export const LOAD_ONE_TASK: LoadGlance = {
   memory: 0.47,
   workMemory: 0.07,
   memoryUsed: '15.0 GB',
-  rows: [row('task 418', 'Repair token refresh on privilege change', 'Meridian', 0.27, '2.1 GB', 14)],
+  rows: [row('task 418', 'Repair token refresh on privilege change', 'Kestrel', 0.27, '2.1 GB', 14)],
   history: history(at(0.08, 0.02), at(0.34, 0.27), 0.5),
 }
 
@@ -98,10 +98,10 @@ export const LOAD_BUSY: LoadGlance = {
   workMemory: 0.21,
   memoryUsed: '19.5 GB',
   rows: [
-    row('task 419', 'Migrate billing webhooks to the v2 endpoint', 'Meridian', 0.22, '2.8 GB', 18),
-    row('task 418', 'Repair token refresh on privilege change', 'Meridian', 0.14, '2.1 GB', 14),
+    row('task 419', 'Migrate billing webhooks to the v2 endpoint', 'Kestrel', 0.22, '2.8 GB', 18),
+    row('task 418', 'Repair token refresh on privilege change', 'Kestrel', 0.14, '2.1 GB', 14),
     row('task h12', 'Cache upstream health checks', 'Halyard', 0.1, '1.2 GB', 9, true),
-    row('coordinator meridian', 'Coordinator', 'Meridian', 0.05, '0.8 GB', 4),
+    row('coordinator kestrel', 'Coordinator', 'Kestrel', 0.05, '0.8 GB', 4),
     althar(0.03, '1.1 GB', 9),
   ],
   history: history(at(0.3, 0.2), at(0.63, 0.54), 0.35, 0.06),
@@ -117,12 +117,12 @@ export const LOAD_NEAR_MAX: LoadGlance = {
   workMemory: 0.5,
   memoryUsed: '29.1 GB',
   rows: [
-    row('task 419', 'Migrate billing webhooks to the v2 endpoint', 'Meridian', 0.31, '6.4 GB', 31),
-    row('task 418', 'Repair token refresh on privilege change', 'Meridian', 0.21, '3.9 GB', 22),
+    row('task 419', 'Migrate billing webhooks to the v2 endpoint', 'Kestrel', 0.31, '6.4 GB', 31),
+    row('task 418', 'Repair token refresh on privilege change', 'Kestrel', 0.21, '3.9 GB', 22),
     row('task h12', 'Cache upstream health checks', 'Halyard', 0.14, '2.2 GB', 12, true),
     row('task t7', 'Name the limits better', 'Tessera', 0.11, '1.6 GB', 9, true),
-    row('task 424', 'Find a shape for webhook queue sharding', 'Meridian', 0.05, '0.9 GB', 4),
-    { id: 'run meridian', title: 'Default branch', project: 'Meridian', cpu: 0.02, memory: '0.4 GB', processes: 2 },
+    row('task 424', 'Find a shape for webhook queue sharding', 'Kestrel', 0.05, '0.9 GB', 4),
+    { id: 'run kestrel', title: 'Default branch', project: 'Kestrel', cpu: 0.02, memory: '0.4 GB', processes: 2 },
     althar(0.04, '1.3 GB', 11),
   ],
   history: history(at(0.62, 0.5), at(0.96, 0.88), 0.25, 0.05),

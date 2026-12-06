@@ -46,7 +46,7 @@ export const EveryField: Story = {
         mark: Brand.Linear,
         source: 'Linear',
         key: 'DEV-67',
-        href: 'https://linear.app/meridian/issue/DEV-67',
+        href: 'https://linear.app/kestrel/issue/DEV-67',
         title: 'Refunds skip the rate limiter',
         changes: [
           { field: 'milestone', to: 'Beta' },
@@ -84,7 +84,7 @@ export const ToReview: Story = {
   args: CHANGES_IN_REVIEW,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('link', { name: /PR #212 opened/ })).toHaveAttribute('href', 'https://github.com/meridian/api/pull/212')
+    await expect(c.getByRole('link', { name: /PR #212 opened/ })).toHaveAttribute('href', 'https://github.com/kestrel/api/pull/212')
     await expect(c.getByText('In Progress')).toBeInTheDocument()
     await expect(c.getByText('In Review')).toBeInTheDocument()
   },
@@ -106,7 +106,7 @@ export const Failed: Story = {
     state: IssueChangesState.Failed,
     issues: [
       { ...CHANGES_LINEAR.issues[0]!, applied: true },
-      { ...CHANGES_LINEAR.issues[1]!, applied: false, error: 'Linear has no member called Ana Ruiz on the team Meridian.' },
+      { ...CHANGES_LINEAR.issues[1]!, applied: false, error: 'Linear has no member called Ana Ruiz on the team Kestrel.' },
     ],
   },
   play: async ({ canvasElement }) => {
@@ -163,7 +163,7 @@ export const Commented: Story = {
 export const Linked: Story = {
   args: {
     state: IssueChangesState.Applied,
-    issues: [{ ...CHANGES_IN_REVIEW.issues[0]!, changes: [{ field: 'link', to: 'https://github.com/meridian/api/pull/212' }] }],
+    issues: [{ ...CHANGES_IN_REVIEW.issues[0]!, changes: [{ field: 'link', to: 'https://github.com/kestrel/api/pull/212' }] }],
   },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByText('Linked the pull request to')).toBeInTheDocument()

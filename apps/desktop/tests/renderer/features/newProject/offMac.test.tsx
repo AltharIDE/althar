@@ -54,8 +54,8 @@ describe('the first screen off a Mac', () => {
       listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
       readFolder: vi.fn(async () => ({
         kind: 'repository' as const,
-        name: 'meridian',
-        repositories: [{ path: '/w/meridian', folder: null, name: 'meridian', branch: 'main', remote: null }],
+        name: 'kestrel',
+        repositories: [{ path: '/w/kestrel', folder: null, name: 'kestrel', branch: 'main', remote: null }],
         project: null,
       })),
     })

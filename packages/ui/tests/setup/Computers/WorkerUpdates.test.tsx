@@ -25,7 +25,7 @@ const hermes = (update: WorkerUpdateView, task: ComputerWorker['tasks'][number] 
   state: task === null ? 'free' : 'working',
   update,
 })
-const refresh = { id: 'task_1', title: 'Repair token refresh', project: 'Meridian' }
+const refresh = { id: 'task_1', title: 'Repair token refresh', project: 'Kestrel' }
 
 describe('the fleet’s update, said', () => {
   it('says one worker’s update through each of its states', () => {

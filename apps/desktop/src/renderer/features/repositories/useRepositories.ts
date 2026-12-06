@@ -25,7 +25,7 @@ import type { CloneChoice } from '../../shared/repositories/hostRepositories'
 export interface ReadingFolder {
   readonly id: string
   readonly name: string
-  /** Where it is, as the person knows the place: ~/code/meridian-infra. */
+  /** Where it is, as the person knows the place: ~/code/kestrel-infra. */
   readonly where: string
 }
 

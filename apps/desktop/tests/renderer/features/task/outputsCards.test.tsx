@@ -23,10 +23,10 @@ const task = (overrides: Partial<ThreadSnapshot['task']>, rest: Partial<ThreadSn
 /** A pull request in a repository of the task's, open and ready unless told otherwise, with its checks passed. */
 const pr = (repository: string, number: number, overrides: Partial<ChangeSummary> = {}): ChangeSummary =>
   change({
-    repository: `meridian/${repository}`,
+    repository: `kestrel/${repository}`,
     slug: repository,
     number,
-    url: `https://github.com/meridian/${repository}/pull/${number}`,
+    url: `https://github.com/kestrel/${repository}/pull/${number}`,
     draft: false,
     checks: {
       outcome: 'passed',
@@ -49,6 +49,7 @@ const show = (
     doing?: string | null
     pending?: boolean
     ship?: Partial<ShipModel>
+    whenGreen?: React.ComponentProps<typeof Outputs>['whenGreen']
   } = {},
 ) => {
   const handlers = {
@@ -83,6 +84,7 @@ const show = (
       error={props.error ?? null}
       merging={props.merging ?? null}
       mergeRefused={props.mergeRefused ?? null}
+      {...(props.whenGreen === undefined ? {} : { whenGreen: props.whenGreen })}
       {...handlers}
     />,
     fakeClient().client,
@@ -163,7 +165,7 @@ describe('what a task changed, card by card', () => {
   })
 
   it('makes merging here the quieter choice under Ship, and the main one without it', () => {
-    const here = [{ repository: 'meridian', name: 'meridian', branch: 'main', head: 'abc111' }]
+    const here = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', head: 'abc111' }]
     const made = { end: 'none' as const, commits: 3, files: [FILE], here }
     show(task({ ...made, held: { since: '2026-11-28T10:00:00.000Z', commits: 3 } }))
     expect(screen.getByRole('button', { name: /^Ship/ }).className).toContain('signal')
@@ -177,8 +179,8 @@ describe('what a task changed, card by card', () => {
   it.each(['draft', 'ready'] as const)('offers Ship for committed work ending in a %s pull request before any hold exists', async (end) => {
     const here = [
       {
-        repository: 'meridian',
-        name: 'meridian',
+        repository: 'kestrel',
+        name: 'kestrel',
         branch: 'main',
         head: 'abc111',
         remote: { name: 'origin', branch: 'althar/add-a-retry', pushed: false, ahead: 9, newPullRequest: null },
@@ -242,7 +244,7 @@ describe('what a task changed, card by card', () => {
           end: 'draft',
           changes: [pr('api', 1, { state })],
           unshipped: { commits: 2, add: 5, del: 0 },
-          here: [{ repository: 'meridian/web', name: 'web', branch: 'main', head: 'abc111' }],
+          here: [{ repository: 'kestrel/web', name: 'web', branch: 'main', head: 'abc111' }],
           ...(held ? { held: { since: '2026-11-10T09:00:00.000Z', commits: 2 } } : {}),
         },
         { host: { product: 'github', name: 'GitHub', webUrl: 'https://github.com', connected: false } },
@@ -256,7 +258,7 @@ describe('what a task changed, card by card', () => {
   })
 
   it('keeps first-pull-request commits behind Ship while work runs, and offers connecting an unconnected host', () => {
-    const here = [{ repository: 'meridian', name: 'meridian', branch: 'main', head: 'abc111' }]
+    const here = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', head: 'abc111' }]
     show(task({ end: 'draft', phase: 'running', commits: 9, files: [FILE], here }))
     expect(screen.queryByRole('button', { name: /^Ship/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Open a .*pull request|Merge into|Push to/ })).toBeNull()
@@ -340,10 +342,10 @@ describe('what a task changed, card by card', () => {
     expect(screen.queryByRole('button', { name: /^docs’s checks/ })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Accept and merge api, web and docs' }))
     expect(onAccept).toHaveBeenCalledWith([
-      { head: 'abc123', url: 'https://github.com/meridian/api/pull/1' },
+      { head: 'abc123', url: 'https://github.com/kestrel/api/pull/1' },
       // One whose head Althar never saw goes as none, for the host to refuse.
-      { head: '', url: 'https://github.com/meridian/web/pull/2' },
-      { head: 'abc123', url: 'https://github.com/meridian/docs/pull/3' },
+      { head: '', url: 'https://github.com/kestrel/web/pull/2' },
+      { head: 'abc123', url: 'https://github.com/kestrel/docs/pull/3' },
     ])
   })
 
@@ -399,10 +401,10 @@ describe('what a task changed, card by card', () => {
     const changes = [pr('api', 1, { draft: true }), pr('web', 2, { draft: true }), pr('docs', 3)]
     const { onMarkAllReady, onMarkReady } = show(task({ phase: 'waiting', changes }))
     await userEvent.click(screen.getByRole('button', { name: 'Mark 2 drafts ready for review' }))
-    expect(onMarkAllReady).toHaveBeenCalledWith(['https://github.com/meridian/api/pull/1', 'https://github.com/meridian/web/pull/2'])
+    expect(onMarkAllReady).toHaveBeenCalledWith(['https://github.com/kestrel/api/pull/1', 'https://github.com/kestrel/web/pull/2'])
     await userEvent.click(screen.getByRole('button', { name: 'Each on its own' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark web ready for review' }))
-    expect(onMarkReady).toHaveBeenCalledWith('https://github.com/meridian/web/pull/2')
+    expect(onMarkReady).toHaveBeenCalledWith('https://github.com/kestrel/web/pull/2')
   })
 
   it('says both where every one left is a draft, and holds the others while it works', () => {
@@ -416,12 +418,12 @@ describe('what a task changed, card by card', () => {
     const { onAccept } = show(task({ changes: [pr('engine', 52), pr('frontend', 27)] }))
     await userEvent.click(screen.getByRole('button', { name: 'Each on its own' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Merge engine only' }))
-    expect(onAccept).toHaveBeenCalledWith([{ head: 'abc123', url: 'https://github.com/meridian/engine/pull/52' }])
+    expect(onAccept).toHaveBeenCalledWith([{ head: 'abc123', url: 'https://github.com/kestrel/engine/pull/52' }])
   })
 
   it('shows which merges now and which waits, and why the host refused one, on its own repository', () => {
     const changes = [pr('engine', 52), pr('frontend', 27)]
-    show(task({ changes }), { pending: true, doing: 'accept', merging: 'https://github.com/meridian/engine/pull/52' })
+    show(task({ changes }), { pending: true, doing: 'accept', merging: 'https://github.com/kestrel/engine/pull/52' })
     let [engine, frontend] = within(screen.getByRole('list', { name: 'In the order they merge' })).getAllByRole('listitem')
     expect(engine?.textContent).toMatch(/Merging into main/)
     expect(frontend?.textContent).toMatch(/Merges after engine/)
@@ -430,7 +432,7 @@ describe('what a task changed, card by card', () => {
     const merged = [pr('engine', 52, { state: 'merged' }), pr('frontend', 27)]
     show(task({ changes: merged }), {
       error: 'GitLab refused: main moved on.',
-      mergeRefused: 'https://github.com/meridian/frontend/pull/27',
+      mergeRefused: 'https://github.com/kestrel/frontend/pull/27',
     })
     ;[engine, frontend] = within(screen.getByRole('list', { name: 'In the order they merge' })).getAllByRole('listitem')
     expect(engine?.textContent).toMatch(/Merged into main/)
@@ -473,7 +475,7 @@ describe('what a task changed, card by card', () => {
     const stopped = { phase: 'stopped' as const, stopped: { by: 'althar' as const, at: null } }
     const { onAccept } = show(task({ ...stopped, mergeable: true, changes: [pr('api', 1)] }))
     await userEvent.click(screen.getByRole('button', { name: 'Accept and merge' }))
-    expect(onAccept).toHaveBeenCalledWith([{ head: 'abc123', url: 'https://github.com/meridian/api/pull/1' }])
+    expect(onAccept).toHaveBeenCalledWith([{ head: 'abc123', url: 'https://github.com/kestrel/api/pull/1' }])
     cleanup()
     show(task({ ...stopped, changes: [pr('api', 1, { conflicts: true })] }))
     expect(screen.queryByRole('button', { name: 'Accept and merge' })).toBeNull()
@@ -502,14 +504,14 @@ describe('what a task changed, card by card', () => {
   })
 
   it('shows its review on its branch where it has no pull request yet', async () => {
-    const here = [{ repository: 'meridian', name: 'meridian', branch: 'main', head: 'abc111' }]
+    const here = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', head: 'abc111' }]
     show(task({ files: [FILE], commits: 1, here }, { items: [items.step({ step: 'review', verdict: 'pass', agentId: 'codex' })] }))
     expect(await screen.findByText(/Reviewed by/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Merge into main on this Mac' })).toBeTruthy()
   })
 
   it('says a merge here with no remote is merged here, and no more, with its review and what went wrong', async () => {
-    const merged = [{ repository: 'meridian', name: 'meridian', branch: 'main', remote: null, ahead: 0 }]
+    const merged = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', remote: null, ahead: 0 }]
     show(
       task(
         { phase: 'settled', files: [FILE], commits: 1, merged },
@@ -529,7 +531,7 @@ describe('what a task changed, card by card', () => {
     const { onBringIn } = show(task({ changes }))
     expect(await screen.findByText(/^Api’s pull request has 2 commits pushed from elsewhere/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Bring in api’s pull request’s commits' }))
-    expect(onBringIn).toHaveBeenCalledWith('https://github.com/meridian/api/pull/1')
+    expect(onBringIn).toHaveBeenCalledWith('https://github.com/kestrel/api/pull/1')
   })
 
   it('names the earlier pull requests of each repository, and counts commits in none yet across them', async () => {
@@ -546,5 +548,23 @@ describe('what a task changed, card by card', () => {
     expect(screen.getByText('PR #5 was closed on GitHub.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Open a new draft pull request' }))
     expect(onOpenChange).toHaveBeenCalled()
+  })
+
+  it('offers Merge when checks pass on a card whose task is not ready, by its pull request alone, as the parts menu does', async () => {
+    const one = pr('api', 12, {
+      checks: {
+        outcome: 'running',
+        passed: 0,
+        failed: 0,
+        running: 1,
+        total: 1,
+        failing: [],
+        list: [{ name: 'test', state: 'running', summary: null }],
+      },
+    })
+    const whenGreen = { waiting: vi.fn(() => false), back: vi.fn((): string | null => null), onPress: vi.fn(), onLeave: vi.fn() }
+    show(task({ changes: [one], phase: 'running' }), { whenGreen })
+    await userEvent.click(screen.getByRole('button', { name: 'Merge when checks pass' }))
+    expect(whenGreen.onPress).toHaveBeenCalledWith(one.url, one.head ?? '')
   })
 })

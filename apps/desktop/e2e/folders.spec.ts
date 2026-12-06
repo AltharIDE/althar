@@ -48,7 +48,7 @@ test('a finished task’s folder goes from Settings, its work still reads, and i
     join(repo, 'package.json'),
     JSON.stringify(
       {
-        name: 'meridian',
+        name: 'kestrel',
         private: true,
         scripts: { preinstall: 'node held.js', dev: 'node serve.js' },
         dependencies: { status: 'file:./status' },
@@ -75,7 +75,7 @@ test('a finished task’s folder goes from Settings, its work still reads, and i
   /** Back to the project, where the person was, the Settings tab closed. */
   const backToProject = async () => {
     await tabs.getByRole('button', { name: 'Close Settings' }).click()
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
   }
   try {
     await (await electronApp.browserWindow(page)).evaluate((window) => window.setSize(1280, 860))

@@ -14,12 +14,12 @@ import type { ChangedFile } from '../../../src/primitives/FileChanges/FileChange
 
 const files = (...paths: string[]): ChangedFile[] => paths.map((path) => ({ path, add: 3, del: 1 }))
 const one = (more: Partial<PullRequest> = {}): PullRequest[] => [
-  { repo: 'stripe-internal/meridian-api', number: 1191, files: files('src/refunds/create.ts'), ...more },
+  { repo: 'stripe-internal/kestrel-api', number: 1191, files: files('src/refunds/create.ts'), ...more },
 ]
 
 describe('where a change stands', () => {
   it('names its pull request without a link where it has no host', () => {
-    render(<ChangeSet state={ChangeState.Ready} prs={one({ url: 'https://github.com/stripe-internal/meridian-api/pull/1191' })} />)
+    render(<ChangeSet state={ChangeState.Ready} prs={one({ url: 'https://github.com/stripe-internal/kestrel-api/pull/1191' })} />)
     expect(screen.getByText('PR #1191')).toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
@@ -133,7 +133,7 @@ describe('its files, under their folders where that helps', () => {
         onOpenFile={vi.fn()}
       />,
     )
-    expect(screen.getByText('meridian-api')).toBeInTheDocument()
+    expect(screen.getByText('kestrel-api')).toBeInTheDocument()
     expect(screen.getByText('src')).toBeInTheDocument()
     expect(screen.queryByText('Top level')).not.toBeInTheDocument()
   })

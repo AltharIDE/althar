@@ -8,6 +8,7 @@ import {
   isBlocked,
   labelWords,
   nextWords,
+  offersMergeWhenGreen,
   shipText,
   standingOf,
 } from '../../../../src/renderer/shared/tasks/standing'
@@ -281,5 +282,30 @@ describe('the next thing, in words', () => {
     expect(labelWords({ kind: 'push', commits: 5 }, 'PR #12')).toBe('Push 5 commits to PR #12')
     expect(labelWords({ kind: 'push', commits: 1 }, 'PR #12', true)).toBe('Try pushing 1 commit to PR #12 again')
     expect(labelWords({ kind: 'push', commits: 5 }, 'PR #12', true)).toBe('Try pushing 5 commits to PR #12 again')
+  })
+})
+
+describe('where Merge when checks pass is offered', () => {
+  const running = change({
+    draft: false,
+    checks: checks({ outcome: 'running', passed: 1, running: 1, list: [{ name: 'test', state: 'running', summary: null }] }),
+  })
+  const idle = { merging: null, awaits: false, held: false, waitsOnShip: false }
+
+  it('goes by the pull request alone: a task whose phase isn’t ready still has it where only checks wait', () => {
+    // The rule takes no phase, so the card and the parts menu can't differ by it.
+    expect(offersMergeWhenGreen(running, idle)).toBe(true)
+  })
+
+  it('is held back by a press under way, a hold, commits waiting on Ship or commits not on the pull request', () => {
+    expect(offersMergeWhenGreen(running, { ...idle, merging: 'merging' })).toBe(false)
+    expect(offersMergeWhenGreen(running, { ...idle, awaits: true })).toBe(false)
+    expect(offersMergeWhenGreen(running, { ...idle, held: true })).toBe(false)
+    expect(offersMergeWhenGreen(running, { ...idle, waitsOnShip: true })).toBe(false)
+    expect(offersMergeWhenGreen({ ...running, unpushed: 1 }, idle)).toBe(false)
+  })
+
+  it('is not offered once its checks pass or one fails', () => {
+    expect(offersMergeWhenGreen(change({ checks: checks() }), idle)).toBe(false)
   })
 })

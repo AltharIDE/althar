@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, fireEvent, fn, userEvent, within } from 'storybook/test'
 
 import { device } from '../../foundations/device'
-import { CLONE_HOSTS, CLONE_REPOSITORIES, MAP_HALYARD, MAP_HOSTS, MAP_MERIDIAN } from '../../fixtures/setup/setup'
+import { CLONE_HOSTS, CLONE_REPOSITORIES, MAP_HALYARD, MAP_HOSTS, MAP_KESTREL } from '../../fixtures/setup/setup'
 import { RepositoryClone } from '../../setup/RepositoryClone/RepositoryClone'
 import type { MapRepository, ReadingFolder } from '../../setup/RepositoryMap/RepositoryMap'
 import { States } from '../../storybook/States'
@@ -22,10 +22,10 @@ const meta = {
     ),
   ],
   args: {
-    project: 'Meridian',
-    repositories: MAP_MERIDIAN,
+    project: 'Kestrel',
+    repositories: MAP_KESTREL,
     hosts: MAP_HOSTS,
-    worktrees: '~/Althar/meridian',
+    worktrees: '~/Althar/kestrel',
     onTowardChange: fn(),
     onTowardCreate: fn(),
     onTargetChange: fn(),
@@ -43,7 +43,7 @@ type Story = StoryObj<typeof meta>
 /** The repositories themselves, which take the drops. */
 const regionOf = (canvasElement: HTMLElement) => within(canvasElement).getByRole('region', { name: 'Repositories' })
 
-/** Meridian's three: where each is on this computer, and where its work goes. */
+/** Kestrel's three: where each is on this computer, and where its work goes. */
 export const Default: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
@@ -59,8 +59,8 @@ export const OneFork: Story = { args: { project: 'Halyard', repositories: MAP_HA
 /** A folder picked, being read: the button says it is busy, and the folder waits on the left. */
 export const Adding: Story = {
   args: {
-    repositories: MAP_MERIDIAN.slice(0, 2),
-    reading: [{ id: 'reading', name: 'meridian-infra', where: '~/code/meridian-infra' }],
+    repositories: MAP_KESTREL.slice(0, 2),
+    reading: [{ id: 'reading', name: 'kestrel-infra', where: '~/code/kestrel-infra' }],
     adding: true,
   },
 }
@@ -74,7 +74,7 @@ export const Cloning: Story = {
         repositories={CLONE_REPOSITORIES}
         query=""
         onQuery={fn()}
-        chosen="gh:meridian/web"
+        chosen="gh:kestrel/web"
         onChoose={fn()}
         onConnect={fn()}
         where="~/code"
@@ -106,7 +106,7 @@ const failing = (repositories: typeof CLONE_REPOSITORIES) => (
     onRetry={fn()}
     query=""
     onQuery={fn()}
-    chosen="gh:meridian/web"
+    chosen="gh:kestrel/web"
     onChoose={fn()}
     onConnect={fn()}
     where="~/code"
@@ -137,7 +137,7 @@ export const CloningShort: Story = {
         repositories={CLONE_REPOSITORIES.slice(0, 2)}
         query=""
         onQuery={fn()}
-        chosen="gh:meridian/web"
+        chosen="gh:kestrel/web"
         onChoose={fn()}
         onConnect={fn()}
         where="~/code"
@@ -155,7 +155,7 @@ function Live(args: Parameters<typeof ProjectRepositories>[0]) {
   const [query, setQuery] = useState('')
   const [chosen, setChosen] = useState<string | null>(null)
   const [where, setWhere] = useState('~/code')
-  const [repositories, setRepositories] = useState<readonly MapRepository[]>(MAP_MERIDIAN.slice(0, 2))
+  const [repositories, setRepositories] = useState<readonly MapRepository[]>(MAP_KESTREL.slice(0, 2))
   const [reading, setReading] = useState<readonly ReadingFolder[]>([])
   const offered = CLONE_REPOSITORIES.filter((one) => !repositories.some((have) => have.remote?.path === `${one.owner}/${one.name}`))
   const put = () => {
@@ -220,7 +220,7 @@ export const Try: Story = { render: (args) => <Live {...args} /> }
 /** Cloned: being cloned, it waits on the left as a folder being read does, until it joins them. */
 export const ClonedJoining: Story = {
   args: {
-    reading: [{ id: 'reading', name: 'meridian-web', where: '~/code/meridian-web' }],
+    reading: [{ id: 'reading', name: 'kestrel-web', where: '~/code/kestrel-web' }],
     adding: true,
   },
 }
@@ -244,7 +244,7 @@ export const DroppingAFolder: Story = {
   play: async ({ args, canvasElement }) => {
     const page = within(canvasElement)
     const root = regionOf(canvasElement)
-    const folder = new File([], 'meridian-infra')
+    const folder = new File([], 'kestrel-infra')
     const dataTransfer = { types: ['Files'], files: [folder] }
     await fireEvent.dragEnter(root, { dataTransfer })
     await expect(page.getByText('Let go to add it')).toBeVisible()
