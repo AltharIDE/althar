@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 
-import { API_VERSION, ClientDeviceId, ClientIdentity, HomeId, PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
+import { API_VERSION, ClientDeviceId, ClientIdentity, HomeId, homeVersionWords, PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
 import { Schema } from 'effect'
 
-import type { CheckedHome, HomeProjects, HomeState, HomesOverview, RemoteHome, SshHomeTarget, WindowHome } from '../../homes'
+import type { CheckedHome, HomeProjects, HomeState, HomesOverview, RemoteHome, SshHomeTarget, WindowHome } from '../../homes/homes'
 import { type HomeGlances, reportedProjects } from './glances'
 import { homeName, homeTarget, type homeStore } from './store'
 
@@ -199,8 +199,8 @@ export const homeController = ({
       try {
         const status = Schema.decodeUnknownSync(statusSchema)(await inspect(target, stop.signal))
         if (stop.signal.aborted || !windows.has(owner)) throw notAvailable()
-        if (status.apiVersion !== API_VERSION)
-          throw new Error(`This host uses API ${status.apiVersion}; this app uses API ${API_VERSION}. Update them before connecting.`)
+        // A home of another major version says which of the two to update.
+        if (status.apiVersion !== API_VERSION) throw new Error(homeVersionWords(status.apiVersion))
         const checkId = randomUUID()
         checks.set(checkId, { owner, target, status, expires: now() + 5 * 60_000 })
         verified = true
@@ -360,4 +360,3 @@ export const homeController = ({
     },
   }
 }
-export type HomeController = ReturnType<typeof homeController>

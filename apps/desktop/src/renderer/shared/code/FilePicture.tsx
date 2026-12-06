@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { CODE_FRESH, codeKeys } from './finds'
 
 /*
@@ -27,7 +27,7 @@ export function FilePicture({
   const { client } = useServices()
   const read = useQuery({
     queryKey: codeKeys.image(threadId, path),
-    queryFn: () => client.readCode(threadId, path, { image: true }),
+    queryFn: () => client.readCode({ threadId, path, image: true }),
     staleTime: CODE_FRESH,
     gcTime: 5 * 60_000,
     retry: false,

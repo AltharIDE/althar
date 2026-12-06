@@ -1,21 +1,20 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, within } from 'storybook/test'
 
-import { PUBLISH } from '../../fixtures/home'
-import { SCRIPT } from '../../fixtures/longCommand'
+import { PUBLISH } from '../../fixtures/home/home'
+import { SCRIPT } from '../../fixtures/thread/longCommand'
 import { TaskKind, TaskStatus } from '../../foundations/vocabulary'
 import { NeedLine } from '../../home/NeedLine/NeedLine'
 import { laneDecorator } from '../../storybook/lane'
 import { BoardCard } from './BoardCard'
-import { CommandChip } from './Chips'
 
-/* A permission that asks to run a long script: its command said once, short, with the rest one click away. */
+/* A permission that asks to run a long script: its command said once, in one short line, with the rest one click away. */
 
 const meta = { title: 'Board/LongCommand', component: BoardCard, decorators: [laneDecorator] } satisfies Meta<typeof BoardCard>
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** On the board: the command's first two commands, and what is left out. The task shows it whole. */
+/** On the board: the script's first command, marked as going on. The task shows it whole. */
 export const OnTheBoard: Story = {
   args: {
     status: TaskStatus.Yours,
@@ -23,12 +22,13 @@ export const OnTheBoard: Story = {
     word: 'Permission',
     at: '2m',
     title: 'Prototype: tasks waiting for a free agent',
-    object: <CommandChip>{SCRIPT}</CommandChip>,
+    why: 'Wants to run',
+    command: SCRIPT,
     onOpen: fn(),
   },
   play: async ({ canvasElement }) => {
     const card = within(canvasElement)
-    await expect(card.getByText(/and 2 more/)).toBeInTheDocument()
+    await expect(card.getByText(/^python3 - .*…$/)).toBeInTheDocument()
   },
 }
 

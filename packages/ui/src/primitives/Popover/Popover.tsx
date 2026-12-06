@@ -1,8 +1,8 @@
 import { Popover as P } from 'radix-ui'
 import { type PointerEvent, type ReactElement, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import { OverlayBoundary, radixSide, type OverlayAlign, type OverlayPlacement } from '../../lib/overlay'
+import { cx } from '../../lib/dom/cx'
+import { OverlayBoundary, radixSide, type OverlayAlign, type OverlayPlacement } from '../../lib/dom/overlay'
 import s from './Popover.module.css'
 
 /*
@@ -12,7 +12,7 @@ import s from './Popover.module.css'
  * ours, from the module.
  */
 
-export type { OverlayAlign, OverlayPlacement } from '../../lib/overlay'
+export type { OverlayAlign, OverlayPlacement } from '../../lib/dom/overlay'
 
 export interface PopoverProps {
   /** The button that opens it. It must accept a ref and spread its props onto a button. */

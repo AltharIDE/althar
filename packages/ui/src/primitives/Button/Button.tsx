@@ -1,7 +1,7 @@
 import type { ComponentProps, MouseEvent, ReactNode } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Kbd } from '../Kbd/Kbd'
 import { Spinner } from '../Spinner/Spinner'
 import s from './Button.module.css'

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { REVIEW_FINDINGS, REVIEW_FINDINGS_SETTLED, REVIEW_KEPT } from '../../fixtures/reviewFindings'
+import { REVIEW_FINDINGS, REVIEW_FINDINGS_SETTLED, REVIEW_KEPT } from '../../fixtures/thread/reviewFindings'
 import { States } from '../../storybook/States'
 import { FindingNote } from './FindingNote'
 

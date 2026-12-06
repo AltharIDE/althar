@@ -1,5 +1,5 @@
 import { PROJECT_SETTINGS_SECTIONS } from '@althar/contracts'
-import type { IconName } from '@althar/ui'
+import type { IconName } from '@althar/ui/foundations'
 
 /*
  * A project's settings, by what each is about, as its Settings view lists

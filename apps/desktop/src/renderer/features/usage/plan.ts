@@ -1,9 +1,11 @@
 import type { AccountUsage, ModelRoom as Room, PlanUsage, UsageWindow } from '@althar/contracts'
-import type { ModelInfo, ModelRoom, PlanAccount, PlanAgent, PlanWindow } from '@althar/ui'
+import type { PlanAccount, PlanAgent, PlanWindow } from '@althar/ui/chrome'
+import type { ModelRoom } from '@althar/ui/composer'
+import type { ModelInfo } from '@althar/ui/primitives'
 
-import { brandOf } from '../../shared/agents'
-import { choiceOf } from '../../shared/models'
-import { ago, clock, timeLeft } from '../../shared/time'
+import { brandOf } from '../../shared/models/agents'
+import { choiceOf } from '../../shared/models/models'
+import { ago, clock, timeLeft } from '../../shared/words/time'
 
 /*
  * Plan usage as the window shows it (docs/plans/plan-usage.md): a gauge in
@@ -26,7 +28,7 @@ export const text = {
   /** A model's own window: Opus week. */
   named: (label: string, kind: string) => `${label} ${kind.toLowerCase()}`,
   limitOf: { five_hour: 'five-hour', weekly: 'weekly', monthly: 'monthly', other: '' },
-  read: (age: string) => `read ${age}`,
+  read: (age: string) => `Last read ${age}`,
   /** An agent all of whose accounts read are signed out: no work starts on it. */
   signedOut: 'Signed out',
   /** An agent every window read of which has reset since: how much is used no one has said yet. */
@@ -98,8 +100,19 @@ const tightest = (account: AccountUsage): UsageWindow | undefined => {
   )
 }
 
-/** A read that failed for a moment (a rate limit, no answer, an error) and will pass on its own: nothing the person can do, so the peek keeps to the last numbers and how old they are. */
-const passing = (account: AccountUsage) => account.fault?.kind === 'unreachable'
+/** Why an account's numbers are missing or old, in the runtime's one short line (`usageSaid`), or why nothing reads them. */
+const faultOf = (account: AccountUsage) => account.fault?.message ?? null
+
+/**
+ * Accounts of one agent that all failed for the same reason say it once, for the agent, rather than under each: the
+ * line, and the accounts without it. One alone says it under itself, as it is the agent's anyway.
+ */
+const collapsed = (accounts: PlanAccount[]): { fault?: string; accounts: PlanAccount[] } => {
+  const [first] = accounts
+  const same = first?.fault ?? null
+  if (accounts.length < 2 || same === null || accounts.some((account) => account.fault !== same)) return { accounts }
+  return { fault: same, accounts: accounts.map((account) => ({ ...account, fault: null })) }
+}
 
 /**
  * How far through its window now is, 0 to 100, where the window's start is known: it ends at `resetsAt` and runs the length
@@ -141,29 +154,35 @@ const resetsOf = (window: UsageWindow, now: Date, reset: boolean): Pick<PlanWind
 }
 
 /** `account` has only the windows not reset since; `read` is as it was read, to show those that have, as not read since. */
-const accountOf = (account: AccountUsage, several: boolean, now: Date, read: AccountUsage = account): PlanAccount => ({
-  id: account.accountId,
-  name: several ? account.accountName : null,
-  // Old numbers say how old; so do any that a passing fault left unrefreshed, as the fault itself isn't shown.
-  age:
-    account.observedAt !== null && (passing(account) || now.getTime() - Date.parse(account.observedAt) > OLD)
-      ? text.read(ago(account.observedAt, now))
-      : null,
-  fault: passing(account) ? null : (account.fault?.message ?? null),
-  windows: [...read.windows, ...(read.resetWindows ?? [])].map((window): PlanWindow => {
-    // Reset by the runtime's clock (sent apart), or by this one, which has moved on since it was sent.
-    const reset = (read.resetWindows ?? []).includes(window) || past(window.resetsAt, now)
-    return {
-      id: window.label === null ? window.kind : `${window.kind}:${window.label}`,
-      label: windowName(window),
-      left: reset ? 0 : leftOf(window),
-      until: window.resetsAt === null ? null : clock(window.resetsAt, now),
-      ...resetsOf(window, now, reset),
-      ...(reset || elapsedOf(window, now) === undefined ? {} : { elapsed: elapsedOf(window, now) }),
-      ...(reset ? { unread: true } : {}),
-    }
-  }),
-})
+const accountOf = (account: AccountUsage, several: boolean, now: Date, read: AccountUsage = account): PlanAccount => {
+  // Numbers a failed read left are the last good ones, not now's: they say how old, drawn quieter, with no tick for the time.
+  const stale = account.fault !== null
+  return {
+    id: account.accountId,
+    name: several ? account.accountName : null,
+    age:
+      account.observedAt !== null && (stale || now.getTime() - Date.parse(account.observedAt) > OLD)
+        ? text.read(ago(account.observedAt, now))
+        : null,
+    fault: faultOf(account),
+    ...(stale && read.windows.length > 0 ? { stale: true } : {}),
+    // Its sign-in gone: no work starts on it, and its card in the peek says so, with its own Sign in.
+    ...(account.fault?.kind === 'sign_in_again' ? { signedOut: true } : {}),
+    windows: [...read.windows, ...(read.resetWindows ?? [])].map((window): PlanWindow => {
+      // Reset by the runtime's clock (sent apart), or by this one, which has moved on since it was sent.
+      const reset = (read.resetWindows ?? []).includes(window) || past(window.resetsAt, now)
+      return {
+        id: window.label === null ? window.kind : `${window.kind}:${window.label}`,
+        label: windowName(window),
+        left: reset ? 0 : leftOf(window),
+        until: window.resetsAt === null ? null : clock(window.resetsAt, now),
+        ...resetsOf(window, now, reset),
+        ...(reset || stale || elapsedOf(window, now) === undefined ? {} : { elapsed: elapsedOf(window, now) }),
+        ...(reset ? { unread: true } : {}),
+      }
+    }),
+  }
+}
 
 /** Every agent read, least room first. */
 export const planOf = (usage: PlanUsage | null, now: Date): { readonly agents: PlanAgent[] } => {
@@ -204,29 +223,47 @@ export const planOf = (usage: PlanUsage | null, now: Date): { readonly agents: P
         limit: '',
         until: null,
         account: null,
-        accounts: shown.map((account) => ({
-          ...accountOf(account, several, now, asRead.get(account.accountId)),
-          fault: account.fault?.message ?? account.noReading ?? null,
-        })),
+        ...collapsed(
+          shown.map((account) => ({
+            ...accountOf(account, several, now, asRead.get(account.accountId)),
+            fault: faultOf(account) ?? account.noReading,
+          })),
+        ),
         ...(out ? { stopped: text.signedOut, signIn: true } : reset.length > 0 ? { unread: text.unread } : { connected: text.connected }),
       })
       continue
     }
+    // An account read before, every window of which has reset since: its rows say so, beside the accounts still read.
+    const reset = accounts.filter((account) => wasRead.has(account.accountId) && !read.some((one) => one.account === account))
     // Another account on the plan, connected but unread (a fresh OpenCode Go key in a new account), is in the detail too.
     const named = accounts.filter((account) => !wasRead.has(account.accountId) && namedUnread(account))
-    const each = [
-      ...read
-        .toSorted((a, b) => leftOf(a.window) - leftOf(b.window))
-        .map(({ account }) => accountOf(account, several, now, asRead.get(account.accountId))),
-      ...named.map((account) => ({
-        ...accountOf(account, several, now, asRead.get(account.accountId)),
-        fault: account.fault?.message ?? account.noReading ?? null,
-      })),
-    ]
     // The figure is of the account new work would start on: one signed out keeps its last numbers in the peek, but runs nothing, as the runtime skips it.
-    const usable = read.filter(({ account }) => account.fault?.kind !== 'sign_in_again')
-    // None read can run, but one unread can: the runtime starts work there, so the plan is connected, with no figure.
-    if (usable.length === 0 && named.some((account) => account.fault?.kind !== 'sign_in_again')) {
+    const runs = (account: AccountUsage) => account.fault?.kind !== 'sign_in_again'
+    const usable = read.filter(({ account }) => runs(account))
+    const route = usable.length === 0 ? undefined : usable.reduce((most, one) => (leftOf(one.window) > leftOf(most.window) ? one : most))
+    // With no figure of its own, an account says why: its fault, or why nothing reads it.
+    const unnumbered = (account: AccountUsage) => ({
+      ...accountOf(account, several, now, asRead.get(account.accountId)),
+      fault: faultOf(account) ?? account.noReading,
+    })
+    // The peek lists that account first, then the rest tightest first, then those with no figure, and those signed out last.
+    const each = [
+      ...[
+        ...(route === undefined ? [] : [route]),
+        ...read.filter((one) => one !== route).toSorted((a, b) => leftOf(a.window) - leftOf(b.window)),
+      ].map(({ account }) => accountOf(account, several, now, asRead.get(account.accountId))),
+      ...reset.map(unnumbered),
+      ...named.map(unnumbered),
+    ].toSorted((a, b) => Number(a.signedOut === true) - Number(b.signedOut === true))
+    const detail = collapsed(each)
+    if (route === undefined) {
+      // None read can run. One reset since, or never read, that can is where the runtime starts work: no figure, and the
+      // row says why (not read since reset, or connected). Only where none can is it signed out, with its saved numbers.
+      const instead = reset.some(runs)
+        ? { unread: text.unread }
+        : named.some(runs)
+          ? { connected: text.connected }
+          : { stopped: text.signedOut, signIn: true }
       agents.push({
         id: agentId,
         name: nameOf(first),
@@ -235,28 +272,11 @@ export const planOf = (usage: PlanUsage | null, now: Date): { readonly agents: P
         limit: '',
         until: null,
         account: null,
-        accounts: each,
-        connected: text.connected,
+        ...detail,
+        ...instead,
       })
       continue
     }
-    if (usable.length === 0) {
-      // None signed in: no room to give it, only why, with its saved numbers in the detail.
-      agents.push({
-        id: agentId,
-        name: nameOf(first),
-        ...(brand === undefined ? {} : { brand }),
-        left: 0,
-        limit: '',
-        until: null,
-        account: null,
-        accounts: each,
-        stopped: text.signedOut,
-        signIn: true,
-      })
-      continue
-    }
-    const route = usable.reduce((most, one) => (leftOf(one.window) > leftOf(most.window) ? one : most))
     agents.push({
       id: agentId,
       name: nameOf(first),
@@ -266,7 +286,7 @@ export const planOf = (usage: PlanUsage | null, now: Date): { readonly agents: P
       until: route.window.resetsAt === null ? null : clock(route.window.resetsAt, now),
       ...(elapsedOf(route.window, now) === undefined ? {} : { elapsed: elapsedOf(route.window, now) }),
       account: several ? route.account.accountName : null,
-      accounts: each,
+      ...detail,
     })
   }
   // Least room first, an agent that can't run, or has no figure, after every one that can.

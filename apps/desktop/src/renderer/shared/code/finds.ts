@@ -60,10 +60,13 @@ const send = (client: Client, cache: QueryClient, threadId: string, asked: reado
   for (let at = 0; at < asked.length; at += CODE_NAMES.messages) {
     const part = asked.slice(at, at + CODE_NAMES.messages)
     client
-      .findCode(
+      .findCode({
         threadId,
-        part.map((one) => ({ ...(one.itemId === null ? {} : { itemId: one.itemId }), names: one.names.slice(0, CODE_NAMES.perMessage) })),
-      )
+        messages: part.map((one) => ({
+          ...(one.itemId === null ? {} : { itemId: one.itemId }),
+          names: one.names.slice(0, CODE_NAMES.perMessage),
+        })),
+      })
       .then(
         (answer) => {
           cache.setQueryData(codeKeys.place(threadId), answer.place)
@@ -109,6 +112,6 @@ export const foundRead = (client: Client, cache: QueryClient, threadId: string, 
 export const placeRead = (client: Client, threadId: string) =>
   queryOptions<CodePlace>({
     queryKey: codeKeys.place(threadId),
-    queryFn: async () => (await client.findCode(threadId, [])).place,
+    queryFn: async () => (await client.findCode({ threadId, messages: [] })).place,
     staleTime: Number.POSITIVE_INFINITY,
   })

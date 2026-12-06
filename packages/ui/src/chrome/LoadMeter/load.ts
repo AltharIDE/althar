@@ -75,13 +75,13 @@ export interface LoadAgents {
   /** Why fewer, while it is. */
   why: AgentsWhy | null
   waiting: number
-  /** Of `busy`, those on the home's workers: the number counts every agent the home starts, wherever it runs. */
+  /** Besides `busy`, the agents at work on the home's workers: they take none of this computer's places. */
   onWorkers?: number | undefined
 }
 
 /**
- * Where one of the home's workers stands: at work on a task (one at a time), free for the next, out of memory or disk
- * space, or not connected.
+ * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, out of
+ * memory or disk space, or not connected.
  */
 export type WorkerState = 'working' | 'free' | 'full' | 'offline'
 
@@ -91,7 +91,7 @@ export interface LoadWorker {
   /** As the person knows it: Linux worker 3f9a2c. */
   name: string
   state: WorkerState
-  /** Under the name: the task it runs and its project, or what it has free. */
+  /** Under the name: how busy it is against its own number, and what it has free. */
   detail: string
 }
 
@@ -99,9 +99,14 @@ export interface LoadWorker {
 export const fewerOf = ({ atOnce, configured, why }: Pick<LoadAgents, 'atOnce' | 'configured' | 'why'>) =>
   why !== null && atOnce < configured ? { atOnce, why } : null
 
+/** Until when fewer may work: “until memory frees up”. */
+export const freesUpWords = (why: AgentsWhy) => `until ${why === 'memory' ? 'memory' : 'the CPU'} frees up`
+
 /** Fewer for now, and until when, as the peek and the slider say it: “1 at a time until memory frees up”. */
-export const fewerWords = (atOnce: number, why: AgentsWhy) =>
-  `${atOnce} at a time until ${why === 'memory' ? 'memory' : 'the CPU'} frees up`
+export const fewerWords = (atOnce: number, why: AgentsWhy) => `${atOnce} at a time ${freesUpWords(why)}`
+
+/** A task held back by it, as Up next and the task say it: “Held back until memory frees up”. */
+export const heldBackWords = (why: AgentsWhy) => `Held back ${freesUpWords(why)}`
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 

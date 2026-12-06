@@ -69,7 +69,7 @@
       The loop is write, look, fix.
     - **A tool call that waits on the person holds the turn**
       (Claude Code's `openDiff`; Althar's own lesson in
-      [ADR-087](087-a-lead-starts-helpers-on-any-agent-in-copies-of-their-own.md)).
+      [ADR-087](../tasks.md#helpers)).
   - **The research doesn't show another renderer can replace what pages
     already have.** Pages beside the conversation already have the guards,
     point and comment, and the driving machinery leads use (#723). So the
@@ -195,7 +195,7 @@ What being the project's means:
 ### The tools
 
 All the canvas tools are Althar's own, served over the runtime's MCP server
-(`ToolServer.ts`) like `screenshot` and the `page_*` tools. They are listed
+(`toolServer.ts`) like `screenshot` and the `page_*` tools. They are listed
 and called the same way on every agent.
 
 | Tool | Who | What it does |
@@ -700,17 +700,18 @@ design tool lays out frames.
 
 **An artifact is something you talk to.** Opened from the project's
 Artifacts, it has a chat of its own beside it, where anyone who opens it
-asks about it or has it changed. That chat is never a task on the board and
-never an aside: it has no lanes, no step and no state such as Ready or
-Needs you, and nothing of it waits on the person. A designer's workflow is
-looking at a design and saying what they think of it, not moving a card.
+asks about it or has it changed. That chat is never a task and never an
+aside: it has no step and no state such as Ready. A designer's workflow is
+looking at a design and saying what they think of it, not moving a card. It
+shows on the board only while its chat works or asks the person something
+(below).
 
 - **What it is.** A chat on Scratch, as an aside is (a conversation and a
   copy of the default branch, nothing installed, nothing leaving this
   computer), marked as an artifact's (`tasks.artifact_chat`) with the
-  canvas it is about (`tasks.artifact_canvas_id`). The board, the home and
-  the asides' pills leave it out, and it never moves to the board, whatever
-  it writes. A canvas has one open chat; asked for again, the runtime
+  canvas it is about (`tasks.artifact_canvas_id`). The home and the asides'
+  pills leave it out, and it never moves to the board as a task, whatever it
+  writes. A canvas has one open chat; asked for again, the runtime
   answers with it (`StartTask` with `chat` and `artifact`), and the canvas's
   summary names it (`CanvasSummary.chat`).
 - **When it starts.** As the person shows they mean to talk: they go to its
@@ -733,6 +734,34 @@ looking at a design and saying what they think of it, not moving a card.
   chat draws it, and it shows among the project's artifacts from the moment
   it starts (`ListArtifactsDrawing`), until its first version makes it the
   canvas the chat is about.
+- **In the thread that started it.** `start_artifact` posts an `artifact`
+  item in the thread that called it, the coordinator's or a lead's, holding
+  only which (its chat's task and thread, its project and title); what it
+  shows is read live. It is a picture as large as the conversation, under
+  what the agent said: the room's first minutes, small, while its chat
+  draws the first version; then a picture of its latest version, with where
+  it stands (Drawing v3 while its chat works), Beside and Open. A later
+  version its chat publishes arrives there as an item of its own, saying
+  which; the earlier fold to a line that points on. One started from the
+  Artifacts view has no such thread. Where its chat stopped before drawing
+  anything, the picture stands still and says it isn't drawn yet; where it
+  asks first, it says so.
+- **Its first minutes.** While its chat draws the first version, the room's
+  canvas is boards printed in the halftone of Althar's mark, rings going out
+  from its cobalt point across them, and what it is under them. It lays
+  itself out for its place's size (a row where wide, two by two where tall),
+  draws at most thirty times a second and nothing out of sight, and is still
+  where motion is reduced.
+- **On the board.** An open artifact chat is on the board's read, its card
+  saying the canvas it is about (`BoardTask.artifact`). The window shows it
+  in Running while its chat works and in Needs you while it asks the person
+  something, on no lane otherwise, and never among the asides; answering
+  doesn't make it vanish. Before anything is drawn it is the board's own
+  card, said to be an artifact; once drawn, a tile that is mostly the
+  artifact, still, with what its chat asks under it. A question with
+  choices is answered on the tile: it goes to Running at once, and back with
+  a line where the answer couldn't go. Pressed, it opens the artifact in its
+  room.
 
 ### Saving one to a repository
 
@@ -780,10 +809,20 @@ a board, for a canvas of boards), a PDF (a page a board), or a diagram's
 SVG. The main process draws what it needs in a hidden view in the canvas's
 partition, and writes where the person picks.
 
+One board of a canvas of boards downloads on its own too: the board under
+the pointer has a small download button over its top right, beside its
+name (or beside the board where its name has no room) and never on a
+board, so pointing, using the boards and moving around go on as before. Its menu picks a PNG or a JPG at the board's own size, twice or
+three times it (each with the pixels it gives, a 440 × 956 screen at 3×
+the store's 1320 × 2868), a PDF a page at its own size, and an SVG board's
+own file. The ground asks; the main process checks the ask against the
+version's boards, draws that board alone from the same page of boards at
+exactly those pixels, and tells the ground how it went.
+
 ### A person's word back: comments and picks
 
 **Comments on a canvas are Point and comment's,** gathered by the same code
-(`renderer/shared/comments.ts`, the kit's `CommentChip` and `CommentCard`),
+(`renderer/shared/composer/comments.ts`, the kit's `CommentChip` and `CommentCard`),
 which was meant for every comment made beside a conversation.
 
 | Kind | Point at | The anchor kept |
@@ -847,6 +886,22 @@ which was meant for every comment made beside a conversation.
 
 `canvas_look` draws a version where no one sees it, as `screenshot` does,
 and returns the picture and what went wrong.
+
+- **What is built.** It draws the caller's working copy as it stands,
+  published or not, or a published version: a board at its own width and
+  height (by its name, and its page's where two pages share one), or any
+  page, SVG or picture of the canvas at the size asked, laid out at that
+  size however large, its picture scaled down whole to at most
+  3840 × 8000. The files are served on loopback, under a path no one can
+  guess, resolved as the canvas view resolves them, with the kit's tokens
+  at `.althar/tokens.css`, for that one picture, and drawn in `screenshot`'s
+  offscreen window, in a session of its own that holds the page off
+  Althar's own listeners as the canvas view does: a request there is
+  cancelled, and a navigation there ends the look. The server closes once
+  the picture is taken. So an agent
+  never starts a server or a browser of its own to see what it draws, and
+  an artifact's own chat is told so. Markdown, Mermaid, the errors and the
+  snapshot bridge below are still to come.
 
 - **How it draws.** A window offscreen, in a fresh partition that keeps no
   browser storage, with the canvas's scheme handled for that one version
@@ -1066,7 +1121,7 @@ CREATE TABLE canvas_state (
 |---|---|
 | `@althar/domain` | `CanvasId`, `CanvasName`, `CanvasKind`; the anchor, manifest and copy schemas; comment, pick and state commands |
 | `@althar/persistence-sqlite` | The tables above and their migration; `ArtifactSubject` gains `canvas_version` |
-| `@althar/runtime` | `Canvases.ts`: the store; publishing (read inside the copy, hash, manifest, commit); working copies and their records (reuse, replace, set aside); the base check; comments and picks kept with their message; state with revisions. `canvasTools.ts`: the eight tools, served to the pool, and the reading four to reviewers. `PageTools.ts`: `on: "canvas"`. The brief's lines on canvases. |
+| `@althar/runtime` | `coordinator/canvases/canvases.ts`: the store; publishing (read inside the copy, hash, manifest, commit); working copies and their records (reuse, replace, set aside); the base check; comments and picks kept with their message; state with revisions. `canvasTools.ts`: the eight tools, served to the pool, and the reading four to reviewers. `pageTools.ts`: `on: "canvas"`. The brief's lines on canvases. |
 | `@althar/contracts` | Reads for the project's canvases, a canvas and its versions, sent comments, picks and state; the live event when a version is published; a message's comments and picks with the message it is sent with; commands for resolving, reopening, deleting and shared writes |
 | `apps/desktop` main | `canvases/`: the scheme, handled in the canvas partition's protocol, by version; the views, each bound to window, conversation and version, reusing `pages.ts`'s guards, overlay, devices and driving engine; the debugger binding for the bridge; the partition's `webRequest` refusals; offscreen drawing with a snapshot bridge, beside `screenshots.ts` |
 | `apps/desktop` renderer | The workbench's canvas kind; the project's canvases; the line and chips in the thread; Outputs' canvases; draft comments on passages and areas into `comments.ts`; draft picks; "v4 is out" |
@@ -1134,13 +1189,14 @@ The second slice, on 22 November 2026, for design work:
 | Boards | The `boards` kind from `canvas.json`, checked at publish; the ground in the canvas's view; every board, every page and one at a time, with the panel's bar; pointing at a part to comment, with its crop; numbered pins; the brief and the publish tool say when and how |
 | The Artifacts view | Cards with a picture of each (a page's and a canvas of boards' as last drawn), or the table; Filter by saved and by open comments; one opened as itself with its own chat beside it, under the artifact's top row; those still drawing their first version among them |
 | Saving to a repository | The project's place for artifacts, as a setting the first save makes; Save to repo with the tree for somewhere else; commits in a pull request of its own or to the default branch, each version or the one saved; stopping |
-| Downloads | Source, files, PNG, PDF and a diagram's SVG |
+| Downloads | Source, files, PNG, PDF and a diagram's SVG; one board as a PNG or JPG at 1×, 2× or 3×, a PDF, or its SVG |
 | Proof | `apps/desktop/e2e/boards.spec.ts`, which lays out boards, shows them every way, and comments on a part, light and dark |
 
 **Not built yet:**
 
-- `canvas_look`, and the offscreen drawing with a snapshot bridge it
-  needs.
+- `canvas_look`'s drawing of Markdown and Mermaid, the errors it returns,
+  and the snapshot bridge it needs once the bridge is built; it draws
+  boards, pages and pictures headless now.
 - The `page_*` tools on a canvas (`on: "canvas"`).
 - The bridge: `althar.state`, `althar.shared` and `althar.send`, over the
   view's debugger.
@@ -1248,7 +1304,7 @@ The second slice, on 22 November 2026, for design work:
   partition is reachable by nothing else.
 - **A tool that waits on the person,** like `openDiff`. It holds the turn,
   hides what comes after and holds the person's next message
-  ([ADR-087](087-a-lead-starts-helpers-on-any-agent-in-copies-of-their-own.md)).
+  ([ADR-087](../tasks.md#helpers)).
 - **The publishing session watching its canvases,** like Claude Code. A
   session ends, and a canvas is the project's. The person's comment goes
   where the person is.

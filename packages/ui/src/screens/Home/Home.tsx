@@ -7,9 +7,9 @@ import { NeedList } from '../../home/NeedLine/NeedLine'
 import { type ProjectListItem, ProjectList, type ProjectListText } from '../../home/ProjectList/ProjectList'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
 import { SinceRow, type SinceRowProps } from '../../home/SinceRow/SinceRow'
-import { cx } from '../../lib/cx'
-import { ListMotion } from '../../lib/ListMotion'
-import { reducedMotion } from '../../lib/motion'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
+import { reducedMotion } from '../../lib/motion/motion'
 import { Button } from '../../primitives/Button/Button'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import { Heading } from '../../primitives/Heading/Heading'
@@ -49,7 +49,7 @@ export interface HomeText {
   title: string
   /** How many calls wait on you, over them. */
   yours: (n: number) => string
-  /** Under it, where: in Halyard and Meridian, or in 4 projects. */
+  /** Under it, where: in Halyard and Kestrel, or in 4 projects. */
   where: (projects: readonly string[]) => string
   /** The line that opens what the loop did: how many things, since when you last looked (3 h ago). */
   since: (n: number, when: string) => string
@@ -148,6 +148,9 @@ export interface HomeProps {
   onTalk?: (id: string) => void
   /** Start a new project, in a tab of its own. Without it, no way to from here. */
   onNewProject?: () => void
+  /** From a project's menu in the list: its settings, and taking it out of Althar, which asks first. */
+  onProjectSettings?: (id: string) => void
+  onRemoveProject?: (id: string) => void
   className?: string
   text?: Partial<HomeText>
 }
@@ -180,6 +183,8 @@ export function Home({
   onOpenProject,
   onTalk,
   onNewProject,
+  onProjectSettings,
+  onRemoveProject,
   className,
   text,
 }: HomeProps) {
@@ -270,6 +275,9 @@ export function Home({
         text={t.projects}
         {...(onOpenProject ? { onOpenProject } : {})}
         {...(onNewProject ? { onNewProject } : {})}
+        {...(onTalk ? { onTalk } : {})}
+        {...(onProjectSettings ? { onProjectSettings } : {})}
+        {...(onRemoveProject ? { onRemoveProject } : {})}
       />
     </div>
   )

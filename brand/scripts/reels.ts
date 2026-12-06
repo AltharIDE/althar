@@ -1,4 +1,4 @@
-/* Records the reels in src/reels.ts into export/reels/ as GIFs. Serves the UI package's Storybook (building it first if
+/* Records the reels in src/pages/reels.ts into export/reels/ as GIFs. Serves the UI package's Storybook (building it first if
    it isn't built), and for each scene opens its story, takes frames of it as fast as the browser gives them while the
    pointer does the scene's steps, and keeps when each was taken. Transitions can be played slower while recording and
    sped back up, so a short one still gets its frames. ffmpeg then lays each scene on the reel's ground, cross-fades
@@ -12,9 +12,9 @@ import { join, resolve } from 'node:path'
 
 import { chromium, type Page } from '@playwright/test'
 
-import { write } from '../src/files'
-import { FADE, type Reel, REELS, type Scene, type Step, type Theme } from '../src/reels'
-import { storyUrl } from '../src/screenshots'
+import { write } from '../src/pack/files'
+import { FADE, type Reel, REELS, type Scene, type Step, type Theme } from '../src/pages/reels'
+import { storyUrl } from '../src/pages/screenshots'
 
 const repo = resolve(import.meta.dirname, '../..')
 const built = resolve(repo, 'packages/ui/dist/storybook')

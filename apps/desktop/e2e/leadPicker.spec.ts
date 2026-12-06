@@ -24,11 +24,11 @@ test("a plan card's pickers stay within their row beside the board, through pick
     await toFirstProject(page)
     await page
       .getByRole('list', { name: 'Repositories for the project' })
-      .getByRole('checkbox', { name: /meridian/ })
+      .getByRole('checkbox', { name: /kestrel/ })
       .click()
     await page.getByRole('button', { name: /Make the project/ }).click()
     await openMadeProject(page)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // The conversation at its narrowest, as the person can drag it.
     const edge = page.getByRole('separator', { name: 'Width of the conversation' })
     await edge.focus()

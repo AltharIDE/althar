@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from 'react'
 
-import { useControlled } from '../../lib/controlled'
+import { useControlled } from '../../lib/dom/controlled'
 import { Button } from '../../primitives/Button/Button'
 import { Choices } from '../../primitives/Choices/Choices'
 import { FieldError } from '../../primitives/Field/Field'

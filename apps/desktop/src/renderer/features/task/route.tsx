@@ -1,11 +1,11 @@
 import { createRoute, redirect } from '@tanstack/react-router'
 
 import type { ProjectList } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { held, keys, readFirst, reads, threadReads } from '../../data/reads'
 import { rootRoute } from '../../root'
-import { ThreadPending } from '../../shared/Pending'
+import { ThreadPending } from '../../shared/window/Pending'
 import { useShown } from '../tabs/kept'
 
 /**

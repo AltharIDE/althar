@@ -6,7 +6,7 @@ import { ProjectTabs } from '../../chrome/ProjectTabs/ProjectTabs'
 import {
   DECISION,
   HALYARD,
-  MERIDIAN,
+  KESTREL,
   PROJECT_LIST,
   PROJECTS_QUIET,
   PUBLISH,
@@ -18,8 +18,8 @@ import {
   SINCE_QUIET,
   STUCK,
   TESSERA,
-} from '../../fixtures/home'
-import { MARKED, SEEDS } from '../../fixtures/marks'
+} from '../../fixtures/home/home'
+import { MARKED, SEEDS } from '../../fixtures/world/marks'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { NeedLine, type NeedLineProps } from '../../home/NeedLine/NeedLine'
@@ -293,8 +293,8 @@ export const Quiet: Story = {
 /* Four tasks at work, the four this Mac runs at once, and two more waiting their turn in Halyard. */
 const AT_WORK: HomeRun[] = [
   { id: 't88', project: TESSERA, title: 'Tokens for the project inks' },
-  { id: 'm418', project: MERIDIAN, title: 'Repair token refresh on privilege change' },
-  { id: 'm424', project: MERIDIAN, title: 'Find a shape for webhook queue sharding' },
+  { id: 'm418', project: KESTREL, title: 'Repair token refresh on privilege change' },
+  { id: 'm424', project: KESTREL, title: 'Find a shape for webhook queue sharding' },
   { id: 'h207', project: HALYARD, title: 'Rate-limit the admin routes per token' },
   { id: 'h209', project: HALYARD, title: 'Retry failed upstream calls with backoff', status: TaskStatus.Queued },
   { id: 'h211', project: HALYARD, title: 'Log the retries', status: TaskStatus.Queued },
@@ -379,7 +379,7 @@ export const WithoutOpeningAFolder: Story = {
 
 /* ---- at rest: nothing waits on you and nothing is in progress ---- */
 
-const fresh = (id: string, project: typeof MERIDIAN): HomeProject => ({
+const fresh = (id: string, project: typeof KESTREL): HomeProject => ({
   id,
   project,
   yours: 0,
@@ -397,18 +397,18 @@ function Resting(args: HomeProps) {
 
 /** One project, opened today, with no task yet: Althar's light at the foot, the mark over it, and the way to its coordinator. */
 export const AtRestNewProject: Story = {
-  args: { since: [], projects: [fresh('meridian', MERIDIAN)] },
+  args: { since: [], projects: [fresh('kestrel', KESTREL)] },
   render: (args) => <Resting {...args} />,
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
-    await userEvent.click(canvas.getByRole('button', { name: 'Talk to Meridian’s coordinator' }))
-    await expect(args.onTalk).toHaveBeenCalledWith('meridian')
+    await userEvent.click(canvas.getByRole('button', { name: 'Talk to Kestrel’s coordinator' }))
+    await expect(args.onTalk).toHaveBeenCalledWith('kestrel')
   },
 }
 
 /** Two projects, neither with a task yet: a way to each one's coordinator. */
 export const AtRestNewProjects: Story = {
-  args: { since: [], projects: [fresh('meridian', MERIDIAN), fresh('halyard', HALYARD)] },
+  args: { since: [], projects: [fresh('kestrel', KESTREL), fresh('halyard', HALYARD)] },
   render: (args) => <Resting {...args} />,
 }
 

@@ -161,7 +161,7 @@ export const relayOut = (
  * The commands whose places are looked up on the device: the agents the
  * person may have installed themselves. Claude's status and sign-in run the
  * host's own CLI where there is one; its usual account keeps a home under the
- * app's profile (`Accounts.ts`), so the host CLI and its bundled sessions
+ * app's profile (`accounts/accounts.ts`), so the host CLI and its bundled sessions
  * read the same sign-in.
  */
 export const HOST_COMMANDS = ['opencode', 'claude', 'codex', 'copilot', 'junie', 'grok', 'kimi', 'vibe-acp', 'qwen'] as const

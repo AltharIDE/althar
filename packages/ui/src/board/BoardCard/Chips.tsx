@@ -3,11 +3,9 @@ import { Children, isValidElement, type ReactNode, useLayoutEffect, useRef, useS
 import type { CodeHost } from '../../foundations/codeHost'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { commandGlance } from '../../lib/commandGlance'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Path } from '../../primitives/Path/Path'
-import { Code } from '../../primitives/Code/Code'
 import { Delta } from '../../primitives/FileChanges/FileChanges'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
@@ -15,8 +13,8 @@ import s from './Chips.module.css'
 
 /*
  * What a board card holds under its title: at most one card in the card (a
- * pull request, a branch, the files or pictures a task handed back, the
- * command a permission asks to run) and one fact under it. Words and marks
+ * pull request, a branch, the files or pictures a task handed back) and one
+ * fact under it. Words and marks
  * only: they sit inside the card's one button, and nothing in them is
  * pressed. The accept card draws its pull requests with the same chips.
  */
@@ -32,7 +30,7 @@ export type PullChipProps = RootProps<
   {
     /** Where it lives: its mark shows first. */
     host?: CodeHost
-    /** The repository, without its owner: meridian-api. Someone else's pull request names whose it is instead. */
+    /** The repository, without its owner: kestrel-api. Someone else's pull request names whose it is instead. */
     repo?: string
     number: number
     /** Its lines added and deleted, where the host counts them. */
@@ -162,29 +160,6 @@ export function Thumbs({ pictures, making = 0, text, className, ...rest }: Thumb
         </li>
       ))}
     </ul>
-  )
-}
-
-export type CommandChipProps = RootProps<'code', { children: string }>
-
-/**
- * The command a permission asks to run, once and short: its first command or
- * two, each on a line cut at its end where the card is narrow, and a line
- * for what is left out. The whole command is on hover and in the task.
- */
-export function CommandChip({ className, children, title, ...rest }: CommandChipProps) {
-  const { lines, summary } = commandGlance(children)
-  return (
-    <>
-      <Code className={cx(s.command, className)} title={title ?? children} {...rest}>
-        {lines.map((line, i) => (
-          <span key={i} className={s.commandLine}>
-            {line}
-          </span>
-        ))}
-      </Code>
-      {summary !== null && <span className={s.commandMore}>{summary}</span>}
-    </>
   )
 }
 

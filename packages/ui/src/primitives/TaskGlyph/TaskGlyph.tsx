@@ -1,6 +1,6 @@
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskStatus, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import s from './TaskGlyph.module.css'
 
 /*

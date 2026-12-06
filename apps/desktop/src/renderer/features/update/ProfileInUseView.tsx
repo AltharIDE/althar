@@ -1,7 +1,7 @@
 import { ProfileInUse } from '@althar/ui/screens'
 
-import type { Host, StoreFailure } from '../../data/services'
-import { useHostChrome } from '../../shared/useWindowChrome'
+import type { Host, StoreFailure } from '../../data/Services'
+import { useHostChrome } from '../../shared/window/useWindowChrome'
 
 /*
  * What the window shows instead of opening when another Althar, or the

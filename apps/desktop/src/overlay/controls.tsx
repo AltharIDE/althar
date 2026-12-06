@@ -2,6 +2,7 @@ import inter from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff
 import { createRoot } from 'react-dom/client'
 
 import '../../../../packages/ui/src/styles/base.css'
+import { BoardDownload, type BoardDownloadProps } from '../../../../packages/ui/src/thread/Canvas/BoardDownload'
 import { BoardsControls } from '../../../../packages/ui/src/thread/Canvas/BoardsControls'
 import type { GroundChange, GroundPage, GroundState } from './ground'
 
@@ -26,6 +27,8 @@ export interface Controls {
       readonly onClose: () => void
       readonly onComment?: () => void
     } | null,
+    /** The download button of the board under the pointer, where one shows. */
+    download: BoardDownloadProps | null,
   ) => void
   /** Whether a key is theirs: every key in a menu of theirs, and those that press or move between them where one has the keyboard. */
   readonly owns: (event: KeyboardEvent) => boolean
@@ -54,23 +57,26 @@ export const controlsIn = (layer: HTMLElement, set: (change: GroundChange) => vo
     })
   })
   return {
-    show: (pages, state, chip) =>
+    show: (pages, state, chip, download) =>
       root.render(
-        <BoardsControls
-          pages={pages}
-          view={state.view}
-          page={state.page}
-          board={state.board}
-          zoom={state.zoom}
-          tool={state.tool}
-          onView={(view) => set({ view })}
-          // A page picked shows every board of it.
-          onPage={(page) => set({ page, view: 'every' })}
-          onStep={(step) => set({ step })}
-          onZoom={(zoom) => set({ zoom })}
-          onTool={(tool) => set({ tool })}
-          chip={chip}
-        />,
+        <>
+          <BoardsControls
+            pages={pages}
+            view={state.view}
+            page={state.page}
+            board={state.board}
+            zoom={state.zoom}
+            tool={state.tool}
+            onView={(view) => set({ view })}
+            // A page picked shows every board of it.
+            onPage={(page) => set({ page, view: 'every' })}
+            onStep={(step) => set({ step })}
+            onZoom={(zoom) => set({ zoom })}
+            onTool={(tool) => set({ tool })}
+            chip={chip}
+          />
+          {download !== null && <BoardDownload {...download} />}
+        </>,
       ),
     owns: (event) => {
       const target = event.target

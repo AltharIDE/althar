@@ -40,6 +40,21 @@ readable names and no spaces, `~/Althar/<project>/<task>/<repository>`
 folder, so a task across several repositories opens as one workspace.
 Althar's own data stays in its profile folder.
 
+The person can choose another root in Settings › Work on this computer
+(DEV-145), on every platform. Althar makes a folder named Althar in the one
+they pick, so a folder of their own is never taken as Althar's, and refuses
+one in a git repository, in its profile, in a toolchain's folder or holding
+what isn't Althar's. `ALTHAR_WORKTREES` still wins where it is set, and the
+Flatpak keeps its root beside its profile (ADR-027). The choice is kept in
+the profile's `desktop.json`, which the command line reads too. A new root
+applies to new tasks at once, with no restart. Worktrees already made stay
+where they are (the store holds their paths), and a task's later worktrees
+sit beside its first. The runtime checks the chosen root itself each time it
+makes a task's folder, whether or not Settings is open, and uses it only
+where it holds Althar's marker file, so a drive that isn't connected, or the
+empty mount point it leaves, is never used or created: new tasks go to the
+default meanwhile, and back once it returns.
+
 Why a folder of Althar's own: the person's checkout stays untouched, and
 parallel tasks never collide. Inside the repository, editors, watchers and
 test runners would see every worktree; in a hidden app folder they are hard
@@ -230,36 +245,47 @@ over it.
 ## Finished tasks' folders
 
 A worktree of a JavaScript project can take 2 GB or more, so finished
-tasks' folders go after a wait, and come back when the task needs them.
+tasks' folders go as their tasks finish, and come back when the task needs
+them.
 
-- **A task is finished once it is in Settled:** done or abandoned. A merged
-  task with commits after its pull request isn't.
-- **The wait is the person's choice** (`folder_wait`), in Settings › Work on
-  this computer, "Remove finished tasks' folders". **Smart** is the default:
-
-  | Task | Wait |
-  | --- | --- |
-  | A review | Right away |
-  | A merged change | 3 days |
-  | A done quick task | A week |
-  | An abandoned one | 2 weeks |
-  | Any, below 10% of the disk free | Sooner, oldest first, until 15% is free |
-
-  Or one wait for all (a day, a week, a month), or only on Clean up. The wait
-  runs from the latest of: when it settled, when its screen was last opened,
-  and when its folder was last opened from Althar. A sweep runs two minutes
-  after Althar starts and every hour.
+- **A task is finished once it is in Settled:** merged, done or abandoned. A
+  merged task with commits after its pull request isn't.
+- **When is the person's choice** (`folder_wait`), in Settings › Work on this
+  computer, "Remove finished tasks' folders". **Smart** is the default: each
+  folder goes as its task finishes, unless something still needs it (below).
+  Or one wait for all (a day, a week, a month), sooner, oldest first, while
+  less than 10% of the disk is free, until 15% is; or only on Clean up. A
+  wait runs from the latest of: when it settled, when its screen was last
+  opened, and when its folder was last opened from Althar. A sweep runs two
+  minutes after Althar starts and every five minutes after, so a folder goes
+  within minutes of its task's agents stopping.
 - **What goes:** the folder, its review copy (`.review/<task>`), and the
-  task's folder once empty. The branch stays, and the folder's last commit is
-  kept under `refs/althar/kept/<workspace>`. The thread says so in a line
-  ("Folder removed 3 days after the task finished · 2.3 GB").
+  task's folder once nothing is left in it but what agents' tools keep there
+  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like).
+  The branch stays, and the folder's last commit is kept under
+  `refs/althar/kept/<workspace>`. The thread says so in a line ("Folder
+  removed as the task finished · 2.3 GB"); a folder someone deleted by hand
+  is only marked gone, with no line. Task folders left behind before, holding
+  only what tools kept, go at the next sweep, as do the records of folders
+  deleted by hand.
 - **A folder another tool made never goes** ([bringing in other tools'
   work](#bringing-in-other-tools-work)): it is that tool's to remove.
-- **What holds a folder back:** uncommitted changes; an abandoned change
-  whose commits were pushed nowhere; something running from it or setting it
-  up; being opened from Althar today; or git not being able to say what's in
-  it. This is asked again just before it goes, under the same lock that
-  bringing it back, opening it and running take.
+- **What holds a folder back:** uncommitted changes that never left it (a
+  picture its lead handed as evidence, or showed, did: Althar keeps its own
+  copy); something running from it or setting it up; being opened from
+  Althar today; or git not being able to say what's in it. Its commits never
+  do: they stay on its branch, and the last under its kept ref. An
+  artifact's own chat keeps its folder while the artifact is there, as its
+  canvas's files are drawn there. This is asked again just before it goes,
+  under the same lock that bringing it back, opening it and running take.
+- **Room first.** Before a task's folder is made or put back, the disk it
+  goes on is asked for room: the commit's files and 1 GB beside them for its
+  setup, builds and agent. Without it, the task isn't made, and the person
+  reads what is free and about what it needs (`NoRoom`), never git's "No
+  space left on device" from halfway through a checkout. A worker asks the
+  same before it takes in a run's files from its home, and before it checks
+  them out, and says so in its own words; a run's checkout there goes once
+  the run's end is recorded.
 - **Coming back.** A task whose folder went still shows its diff, commits and
   committed documents from the kept commit, and its screenshots from the
   artifact store. Its folder comes back at the same path before anything
@@ -280,9 +306,12 @@ tasks' folders go after a wait, and come back when the task needs them.
   Remove. Clean up takes what nothing holds, and says what it freed.
 - **It is housekeeping:** nothing in Needs you, no notifications.
 
-Off by default was turned down because nobody would turn it on.
-Right-away removal was turned down because a merged task is often run or
-followed up in the next days.
+Off by default was turned down because nobody would turn it on. Waiting
+days by how a task ended was the first default, as a merged task is often
+run or followed up in the next days; it filled a disk of 460 GB (2 December
+2026), mostly with folders held back for their commits or screenshots, and
+gave way to removal as each task finishes, since a folder comes back by
+itself in about a minute when it is needed.
 
 ## A worktree whose link broke
 
@@ -406,7 +435,7 @@ Before a run, a copy with nothing installed is set up first.
 ### Running a branch or a pull request
 
 A branch or pull request picked beside Run is fetched as something runs on
-it, not as it is picked. Althar fetches it with its own sign-in (`Fetches.ts`)
+it, not as it is picked. Althar fetches it with its own sign-in (`fetches.ts`)
 and makes a copy of its own, detached at that commit, in the project's
 `.runs/<run>`, and runs there. There's no task, no agent and no local
 branch, and the person's checkout is untouched. The copy goes when the run
@@ -499,8 +528,9 @@ PATH, as an xterm-256color terminal with true colour.
   window never reads the clipboard itself: paste goes through the Edit
   menu's own. What a shell prints never reaches the clipboard (no OSC 52):
   copy is only ever the person's selection.
-- **Only the person's own window** opens one: a paired device or another
-  connection can't, as it can't other calls the window alone makes.
+- **The person's windows** open one: this computer's own, and a home's
+  window, over SSH or paired, which opens it on the home, where the
+  project's folders are. The home's status line shows its runs too.
 
 ## Fetching for leads
 
@@ -631,6 +661,32 @@ an aside's first one too. Claude Code's own `--resume` of a copied session
 was turned down for now: it would carry one agent's session only, where the
 brief carries any conversation to any agent.
 
+**A conversation still open in its tool waits** (DEV-264). People who
+switch often still have the conversation open in a terminal, or in an app
+running Claude Code or Codex for them. Carried on in both, it splits, each
+missing the other's turns. So before a send to a thread with a conversation
+brought in, the runtime asks whether another process has it open, and while
+one does the send is refused in the composer's words ("Claude Code still has
+this conversation open in another window. Close it there and send again."):
+the window puts the message back in the composer, and the same send goes
+once it is closed. Reading it is never held back, and nothing of the tool's
+is written, taken or stopped. The press shows at once; the check runs behind
+it, its processes listed through the runner (`elsewhere/open.ts`). Each sign
+is named by the versions it was read from, as the readers are:
+
+| Sign | Read from | Where |
+|---|---|---|
+| Claude Code's `sessions/<pid>.json`, naming the session a process has open, whatever opened it | 2.1.309 | Every platform; counted only while its pid is a Claude Code process, since a crash leaves the record and its pid may be another's |
+| Codex's `thread-writer-locks/<thread>.lock`, held exclusively by whatever writes the thread | 0.167.0 | Linux (`/proc/locks`) and macOS (`lsof`), never by taking it |
+| A Claude Code or Codex process whose arguments name the id (`claude --resume <id>`, `codex resume <id>`) | any | Every platform: `ps`, and on Windows PowerShell's `Win32_Process`, which shows command lines where Git for Windows' `ps` can't |
+
+On Windows a Codex lock can't be read without taking it, which Althar
+doesn't do to another tool's file, so there a Codex thread waits only when
+its process names it, as `codex resume <id>` does; one opened from inside
+Codex isn't seen, and the send goes. Where nothing can be told, as where
+the processes can't be listed or Althar runs in a Flatpak that can't see
+them, the send goes too: a check that fails never holds the person's work.
+
 **Twice is once.** What came in is kept by its key (a worktree's folder, a
 setup's tool and checkout, a conversation's agent and id, in `brought_in`),
 so bringing it in again finds it, and listing again says what it became.
@@ -656,3 +712,5 @@ in its editor's storage.
 - 10 Nov 2026: a running task moves between a worktree and Local, and changes the branch it works toward at any time (a task is a conversation plus parts, [tasks](tasks.md#changing-parts)).
 - 17 Nov 2026: bringing in other tools' worktrees, setups and conversations (DEV-211, DEV-37): each worktree a task in place, which Althar never sets up, moves or removes.
 - 19 Nov 2026: the status line along the foot, and terminals: picked from a prototype of five places for runs and a terminal (beside the conversation, along the foot, in the thread, a tab of its own, and three spin-offs of the foot).
+- 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
+- 28 Nov 2026: a home's window opens terminals on the home and sees its runs; only this computer's own window could, so the status line never showed there.

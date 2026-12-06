@@ -4,8 +4,8 @@ import { Icon } from '../../foundations/Icon/Icon'
 import type { CodeHost } from '../../foundations/codeHost'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { ChangeState, CheckState } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import { safeHref } from '../../lib/safeHref'
+import { cx } from '../../lib/dom/cx'
+import { safeHref } from '../../lib/dom/safeHref'
 import { Button } from '../../primitives/Button/Button'
 import { Checks, type ChangeCheck } from '../../primitives/Checks/Checks'
 import { Delta, FileChanges, type ChangedFile } from '../../primitives/FileChanges/FileChanges'
@@ -56,7 +56,7 @@ export interface ChangeSetText {
   state: Record<ChangeState, string>
   /** A pull request by its number, alone: PR #258. */
   pr: (n: number) => string
-  /** One of several, by its repository: meridian-api #1187. */
+  /** One of several, by its repository: kestrel-api #1187. */
   named: (repo: string, n: number) => string
   onHostLabel: (repo: string, n: number, host: string) => string
   /** Work on its branch: its commits the remote doesn't have, and its files with changes no commit has, which no push takes. */
@@ -251,7 +251,7 @@ const feelOf: Partial<Record<ChangeState, MergeFeelStage>> = {
   [ChangeState.Merged]: 'merged',
 }
 
-/** A repository by its name alone: `meridian-api` for `stripe-internal/meridian-api`. */
+/** A repository by its name alone: `kestrel-api` for `stripe-internal/kestrel-api`. */
 const nameOf = (repo: string) => repo.slice(repo.lastIndexOf('/') + 1)
 
 /**

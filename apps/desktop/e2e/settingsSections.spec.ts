@@ -15,7 +15,7 @@ import { launch, openFirstProject, projectSettings, sizeWindow, still, backToWor
  * kept in test-results/sections. What each says is also checked, so the spec stands as a smoke test of the new structure.
  */
 
-const FAKE_SERVER = join(import.meta.dirname, '..', '..', '..', 'packages', 'runtime', 'tests', 'fixtures', 'mcp', 'server.mjs')
+const FAKE_SERVER = join(import.meta.dirname, '..', '..', '..', 'packages', 'runtime', 'tests', 'support', 'fixtures', 'mcp', 'server.mjs')
 
 const SERVERS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
   ['github', { type: 'stdio', command: 'node', args: [FAKE_SERVER, 'pages'] }],
@@ -48,6 +48,7 @@ const SERVERS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
 const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : process.platform === 'win32' ? 'this PC' : 'this computer'
 
 const GROUPS = [
+  ['Your account', 'account'],
   ['Agents', 'agents'],
   ['MCP servers', 'mcp-servers'],
   ['Skills', 'skills'],
@@ -146,7 +147,7 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
       // The project's own: back to its tab, then its settings.
       await page
         .getByRole('navigation', { name: 'Projects' })
-        .getByRole('button', { name: /^meridian/ })
+        .getByRole('button', { name: /^kestrel/ })
         .click()
       for (const [title, id] of PROJECT) {
         await projectSettings(page, title)

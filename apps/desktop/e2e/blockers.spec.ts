@@ -20,12 +20,12 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `test-results
 
 test('a task that waits for another says so everywhere, and comes to the person once that one is abandoned', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home)
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await showPanes(page, { conversation: true, board: true })
     const conversation = page.getByRole('region', { name: 'Conversation' })
     const work = page.getByRole('region', { name: 'The project’s work' })
@@ -52,7 +52,7 @@ test('a task that waits for another says so everywhere, and comes to the person 
     await expect(page.getByRole('button', { name: 'Start now, without waiting' })).toBeVisible()
     await shot(page, '2-page')
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
 
     // The one it waits for is abandoned.
     await work.getByText('Pair a device', { exact: true }).click()
@@ -64,7 +64,7 @@ test('a task that waits for another says so everywhere, and comes to the person 
     const asked = page.getByRole('dialog', { name: 'Abandon this task?' })
     await asked.getByRole('button', { name: 'Abandon task' }).click()
     await expect(asked).toHaveCount(0)
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
 
     // It is the person's now, in Needs you, saying which, and out of Up next.
     const needs = work.getByRole('region', { name: /^Needs you/ })
@@ -83,7 +83,7 @@ test('a task that waits for another says so everywhere, and comes to the person 
     await page.getByRole('button', { name: /^Pair a device was abandoned/ }).click()
     await page.getByRole('button', { name: 'Start now, without waiting' }).click()
     await expect(page.getByRole('button', { name: /^Pair a device was abandoned/ })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(needs.getByText('Pair a device was abandoned')).toHaveCount(0)
   } finally {
     await electronApp.close()

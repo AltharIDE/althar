@@ -1,6 +1,6 @@
 import { type Planned, type Release, RELEASES, ROADMAP } from '@althar/site/changelog'
 import { HIGHLIGHTS } from '@althar/site/highlights'
-import type { IconName } from '@althar/ui'
+import type { IconName } from '@althar/ui/foundations'
 import {
   compareVersions,
   type FeatureArtKey,
@@ -11,7 +11,7 @@ import {
   type RoadmapPictureKey,
 } from '@althar/ui/screens'
 
-import { COMMUNITY, ISSUES, LINKEDIN, REPOSITORY, X } from '../../shared/links'
+import { COMMUNITY, ISSUES, LINKEDIN, REPOSITORY, X } from '../../shared/window/links'
 
 /*
  * What Althar's page reads from the release notes and the roadmap, both the
@@ -123,7 +123,7 @@ export const betterOf = (release: Release): readonly string[] =>
 export const FOLLOW: readonly FollowLink[] = [
   { kind: 'github', href: REPOSITORY, handle: 'AltharIDE/althar' },
   { kind: 'discord', href: COMMUNITY, handle: 'Althar’s server' },
-  { kind: 'x', href: X, handle: '@AltharAiUS' },
+  { kind: 'x', href: X, handle: '@GetAlthar' },
   { kind: 'linkedin', href: LINKEDIN, handle: 'althar-ai' },
 ]
 

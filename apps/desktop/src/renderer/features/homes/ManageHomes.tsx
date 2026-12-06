@@ -1,24 +1,13 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import {
-  Button,
-  Dialog,
-  Icon,
-  IconButton,
-  LinkButton,
-  ListMotion,
-  LiveDot,
-  Menu,
-  MenuItem,
-  MenuSeparator,
-  Problem,
-  ProjectMark,
-  Spinner,
-} from '@althar/ui'
+import { Icon, ProjectMark } from '@althar/ui/foundations'
+import { ListMotion } from '@althar/ui/lib'
+import { Button, Dialog, IconButton, LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, Problem, Spinner } from '@althar/ui/primitives'
 
-import type { HomeProjects, HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes'
-import { kitInk } from '../../shared/inks'
+import type { HomeProjects, HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes/homes'
+import { kitInk } from '../../shared/words/inks'
 import { ConnectionFields, useEdit } from './EditConnection'
 import { Identity } from './ConnectHome'
+import { type ExperimentalStore, useExperimental } from './experimental'
 import { homeProblem, homesUi, keyOf, type Liveness, livenessOf, openedAgo } from './useHomes'
 import s from './ManageHomes.module.css'
 
@@ -45,6 +34,8 @@ export interface ManageProps {
   readonly here: HomeState | null
   readonly onClose: () => void
   readonly onConnect: () => void
+  /** Where Homes being experimental is kept as said, once for every window. Without it, it isn't said. */
+  readonly said?: ExperimentalStore | undefined
 }
 
 /**
@@ -165,12 +156,13 @@ const useSaved = (homes: HomesHost, overview: HomesOverview | null) => {
   }
 }
 
-export function ManageHomes({ homes, overview, here, onClose, onConnect }: ManageProps) {
+export function ManageHomes({ homes, overview, here, onClose, onConnect, said }: ManageProps) {
   const saved = useSaved(homes, overview)
   const [editing, setEditing] = useState<Editing>(null)
   const list = useRef<HTMLUListElement>(null)
   useQuietFocus(list)
   const ownKey = here !== null && here.current.kind !== 'local' ? here.current.home.homeId : 'local'
+  const experimental = useExperimental(said, s.experimental)
   const open = (id: string, projectId?: string) => {
     onClose()
     void saved
@@ -199,6 +191,7 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect }: Manag
       }}
       actions={<Button onClick={onClose}>Done</Button>}
     >
+      {experimental}
       <ListMotion within={list} enter="grow">
         <ul className={s.homes} ref={list}>
           <li data-move="local" className={s.home}>
@@ -543,7 +536,15 @@ function Connection({ home, homes, onDone }: { home: RemoteHome; homes: HomesHos
   return <SshConnection home={home} homes={homes} onDone={onDone} />
 }
 
-function SshConnection({ home, homes, onDone }: { home: import('../../../homes').SshRemoteHome; homes: HomesHost; onDone: () => void }) {
+function SshConnection({
+  home,
+  homes,
+  onDone,
+}: {
+  home: import('../../../homes/homes').SshRemoteHome
+  homes: HomesHost
+  onDone: () => void
+}) {
   const edit = useEdit(homes, home)
   return (
     <div className={s.edit}>

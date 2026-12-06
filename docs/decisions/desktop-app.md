@@ -188,7 +188,7 @@ agent's words, and one live line (`WorkedFor`).
   question, the findings, the decisions needed, what was built or not. They
   never point back at what folded ("see above"). Each role's brief says so,
   and a lead whose last message, shorter than what folded before it, only
-  points back is told once to say it again (`runtime/src/lastMessage.ts`).
+  points back is told once to say it again (`runtime/src/store/threads/lastMessage.ts`).
 
 The person wanted something to watch while an agent works, without the
 thinking spilling into the thread. Codex's app was the reference.
@@ -197,7 +197,7 @@ thinking spilling into the thread. Codex's app was the reference.
 
 Streamed text is shown on the screen's frames at the pace it has been
 arriving, a whole word at a time, and catches up when it falls behind
-(`packages/ui/src/lib/pace.ts`). Each new stretch comes in dim and brightens
+(`packages/ui/src/lib/motion/pace.ts`). Each new stretch comes in dim and brightens
 over 700 ms, so text flows rather than pops (`Markdown/fresh.tsx`).
 Half-written Markdown is held back where it would change its mind, and only
 the block being written is read again (`Markdown/streaming.ts`,
@@ -286,8 +286,13 @@ the board, where there is no room to share, it opens over the board.
 
 A task's run always opens beside its conversation, on the workbench: from its
 card in the thread, the Running pill, Run's list, and `p`, which also takes it
-away. Links in a thread open there too, unless Settings › Browser keeps them
-in the person's browser; a link pressed with a modifier opens a new tab. From
+away. A link in a thread opens there only where it is a local address (http or
+https on `localhost`, `*.localhost`, `127.0.0.1` or `[::1]`, any port): what
+Althar and its agents build and run here. The web, such as GitHub, Linear or
+docs, opens in the person's browser, where they are signed in. Settings ›
+Browser can keep every link beside or every link in their browser instead; a
+link pressed with a modifier opens a new tab. Agents' page tools drive the
+page beside the conversation whatever its address. From
 the coordinator's thread, a project's run opens beside the coordinator's
 conversation, and the board steps aside. A page starts at half the window.
 The person looks at a page *with* the lead, so it belongs beside the lead's
@@ -357,7 +362,7 @@ page keeps numbered pins.
 Sent, the person's words go first, then each comment: its note, its element
 and words, its size, its selector, the page and the size it was made at, and
 which attached picture is its crop. The gathering
-(`renderer/shared/comments.ts`, the kit's `CommentChip` and `CommentCard`) is
+(`renderer/shared/composer/comments.ts`, the kit's `CommentChip` and `CommentCard`) is
 meant for every comment made beside a conversation.
 
 **Not built yet:** comments on a line of the diff (DEV-175), which would use
@@ -462,7 +467,7 @@ after merge.
   what the plan has and hasn't started, never guessed.
 - **The window adds what each step came to,** from its report, and puts the
   person's waiting calls on the step they hold up
-  (`features/task/graph.ts`).
+  (`features/task/graph/graph.ts`).
 - **The kit's `StepGraph` draws it:** a lane for each agent and model, the
   lead's first and Althar's last; each step a card in the order the steps
   ran; straight lines between lanes; a marker where each round starts. A card
@@ -615,8 +620,8 @@ has one bar wherever it can: Althar's own strip, with the window's buttons
 drawn at its end (or start) in the desktop's manner, as GNOME's own apps
 have it, on KDE and every other stacking desktop too. The person asked for
 this over the window manager's title bar above Althar's strip, for a more
-unified look. The main process reads the desktop (`main/desktop.ts`,
-`main/desktopChrome.ts`) from the environment, the Settings portal, D-Bus,
+unified look. The main process reads the desktop (`main/windows/desktop.ts`,
+`main/windows/desktopChrome.ts`) from the environment, the Settings portal, D-Bus,
 gsettings, the desktop's config files and, on X11, the window manager's name
 and what it supports. The only programs it ever runs are `gdbus`, `xprop`
 and `gsettings`, with a timeout and no shell. Desktop programs
@@ -713,7 +718,7 @@ way of what is done often. The tokens and their values are in
 - **What arrives or goes** uses `--enter` and `--exit` (exits quicker);
   **what moves** uses `--move`, a spring; a selection moving between choices
   uses `--slide`. The springs are sampled as CSS `linear()` curves
-  (`lib/spring.ts`), with the same values in `lib/motion.ts` for script.
+  (`lib/motion/spring.ts`), with the same values in `lib/motion/motion.ts` for script.
 - **Overlays grow from what opened them,** and dialogs from their middle. The
   search palette, opened by key many times a day, is there at once, and so
   is each list a key brings. Only what keeps its identity across a step
@@ -771,6 +776,12 @@ two views: What's new and Coming next (`/althar`, `features/news`).
   reactions on an issue per item, read from GitHub and added with the GitHub
   sign-in Althar already has, with nothing of Althar's own to run.
 
+## Commands in the composer
+
+A slash at the start of a composer opens its commands on the composer's top edge, joined to it as dictation's tray is, with each command saying where it stands now: the goal's state, the model and effort, how full the context is. Typing narrows them; the arrows move, Tab takes one into the field, Enter takes it, and Escape shuts them, the field keeping the focus throughout (a combobox over the list, as the search palette's). A command that takes nothing (`/compact`, `/ship`) is done as it is picked. One that takes something opens into what it acts on: `/goal` shows the goal itself (its objective, its turns, its last progress), then what can be done to it (pause or resume, edit, clear), and the last row says what Enter will do with what is written ("Set the goal", "Replace the goal"). In the field the command reads in cobalt, Althar's colour, since what is done is Althar's and not said to the agent, and what it takes is written ahead of the caret in grey. While `/goal` is open the goal's own line over the composer steps aside, so it isn't shown twice.
+
+Each screen offers what it can already do with a press, at the moment, and does it as that press does: nothing new happens through a command that couldn't happen without it. A task's composer (an aside's and an artifact's chat are tasks) offers `/goal`, `/model`, `/compact`, `/interrupt` while its lead works, `/ship` while it is held for Ship, `/done` and `/keep` where it finished, `/change` where it can be made one, `/board` or `/scratch` for a chat, `/run` where it has a worktree, and `/rename`. The coordinator's offers `/aside` (its words the aside's first), `/model`, `/compact`, `/interrupt`, `/clear`, and `/goal`, which says the objective to the coordinator for a task toward it ([A goal is a task's](coordinator.md#a-goal-is-a-tasks)). A slash that names none of them is sent as words, as is any slash inside ordinary words. The kit's `Composer` takes the commands as data (`commands`), and draws, filters and does them; the screens build them (`shared/composer/composerCommands.ts`).
+
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
@@ -783,3 +794,5 @@ two views: What's new and Coming next (`/althar`, `features/news`).
 - 14 Nov 2026: markdown files open rendered, with what the task changed marked, and Source a key away ([Code beside the conversation](#code-beside-the-conversation)).
 - 14 Nov 2026: one bar on every Linux desktop but a tiling one, KDE and the other frame-drawing desktops included, with the buttons where each desktop puts them; the system's frame only where an X11 window manager can't move a frameless window ([The window on each desktop](#the-window-on-each-desktop)).
 - 22 Nov 2026: Althar's own tab shows what's new after an update, and what's coming next, from the site's notes and roadmap; the version line opens it in the window ([Althar's own tab](#althars-own-tab)).
+- 23 Nov 2026: a slash in a composer opens its commands on the composer's edge, each with where it stands, `/goal` opening into the goal itself; a task's and the coordinator's composers offer what each can do now ([Commands in the composer](#commands-in-the-composer)).
+- 24 Nov 2026: `/goal` in the coordinator's composer says the objective to the coordinator, which plans a task toward it with the goal on it.

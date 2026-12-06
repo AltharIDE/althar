@@ -1,18 +1,20 @@
 import { useState } from 'react'
 
-import { Button, keys, LinkButton, modKey, OtherTools, Problem, RepositoryPick } from '@althar/ui'
-import { CommandText, homeWelcomeText, NewProject } from '@althar/ui/screens'
+import { keys, modKey } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
+import { OtherTools, RepositoryPick } from '@althar/ui/setup'
+import { homeWelcomeText, NewProject, olderLine, UpdateHome } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
-import { device, platform } from '../../shared/device'
-import { codeHostOf } from '../../shared/remotes'
+import { useServices } from '../../data/Services'
+import { device, platform } from '../../shared/words/device'
+import { codeHostOf } from '../../shared/repositories/remotes'
 import { ConnectDialog, type Opening, openingFor } from '../connections/ConnectDialog'
 import type { ConnectionsModel } from '../connections/useConnections'
 import { words as elsewhereWords } from '../elsewhere/tiles'
 import { useElsewhere } from '../elsewhere/useElsewhere'
-import { useHomeName, useHomeUpdate } from '../homes/useHomes'
-import { factsOf, useFound } from '../../shared/found'
+import { useHomeName, useHomeUpdating } from '../homes/useHomes'
+import { factsOf, useFound } from '../../shared/repositories/found'
 import type { DraftError } from './draft'
 import s from './NewProject.module.css'
 import { SetupSide } from './SetupSide'
@@ -102,7 +104,7 @@ export function NewProjectView({
   const home = useHomeName()
   // A home from before windows made projects there is asked to update: nothing on this page would work on it.
   const older = home.remote && !canCall(client, 'FindHomeFolders')
-  const update = useHomeUpdate()
+  const updating = useHomeUpdating(older)
   const found = useFound(!older)
   const [copied, setCopied] = useState(false)
   // When each found was last worked on is said from when the page opened.
@@ -118,25 +120,19 @@ export function NewProjectView({
     return (
       <div className={s.window}>
         <main className={s.older}>
-          <Problem
-            banner
-            action={
-              <Button
-                size="small"
-                icon={copied ? 'check' : 'copy'}
-                onClick={() => {
-                  setCopied(true)
-                  void navigator.clipboard.writeText(update.command).catch(() => setCopied(false))
-                }}
-              >
-                {copied ? homeWelcomeText.copied : homeWelcomeText.copyUpdate}
-              </Button>
-            }
-          >
-            {homeWelcomeText.older(home.name)}
-          </Problem>
-          <CommandText command={update.command} className={s.olderCommand} />
-          {update.installed !== 'known' && <p className={s.olderUnsure}>{homeWelcomeText.updateUnsure(home.name, update.installed)}</p>}
+          <p className={s.olderLine}>{olderLine(homeWelcomeText, home.name, updating.offer)}</p>
+          <UpdateHome
+            name={home.name}
+            update={updating.offer}
+            onUpdate={updating.onUpdate}
+            onCancelUpdate={updating.onCancelUpdate}
+            onCheckAgain={updating.onCheckAgain}
+            copied={copied}
+            onCopy={() => {
+              setCopied(true)
+              void navigator.clipboard.writeText(updating.offer.command).catch(() => setCopied(false))
+            }}
+          />
         </main>
       </div>
     )
