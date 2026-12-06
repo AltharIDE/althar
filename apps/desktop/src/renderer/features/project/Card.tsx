@@ -7,6 +7,7 @@ import { TaskEnd, TaskStatus, taskStatusText, WorksIn } from '@althar/ui/foundat
 import { LinkButton } from '@althar/ui/primitives'
 import { useQueryClient } from '@tanstack/react-query'
 
+import { opens } from '../../data/intent'
 import { useServices } from '../../data/Services'
 import { openBlockers, standsOf } from '../../shared/tasks/blockers'
 import { factsOf, readyText, readyWordOf } from '../../shared/tasks/standing'
@@ -580,6 +581,7 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
     actions.onChangeTeam !== undefined && small && card.phase !== 'drafting' && card.phase !== 'settled' ? actions.onChangeTeam : undefined
   return (
     <TaskCard
+      {...opens(card.threadId)}
       errands={card.errands}
       task={card.slug}
       title={title}
