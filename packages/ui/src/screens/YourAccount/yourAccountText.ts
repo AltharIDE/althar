@@ -59,6 +59,8 @@ export interface YourAccountText {
   signInAgainLine: string
   /** Signed in again, as proof, to another account than the one it was asked of: nothing was done. */
   anotherAccount: string
+  /** Which account is signed in isn't read yet, so nothing that can't be taken back is asked. */
+  accountUnread: string
   banner: (on: string) => string
   cancelDeletion: string
 
@@ -130,6 +132,7 @@ export const yourAccountText: YourAccountText = {
   signInLineAfter: 'Signed out. Your projects here are as they were.',
   signInAgainLine: `You signed in on ${device.this} more than 10 minutes ago. Sign in again, and it’s deleted once you have.`,
   anotherAccount: 'You signed in to another Althar account, so nothing was changed.',
+  accountUnread: 'Althar is still reading which account this is. Try again in a moment.',
   banner: (on) => `Your account will be deleted on ${on}.`,
   cancelDeletion: 'Cancel deletion',
 
