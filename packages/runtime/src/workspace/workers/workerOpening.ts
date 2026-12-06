@@ -1,13 +1,21 @@
 import { basename, dirname, join } from 'node:path'
 
-import { type ProjectWorker, type WorkerReadiness, type WorkerUnfit, workerName, workerNameOf, workerUnfitWords } from '@althar/contracts'
+import {
+  type ProjectWorker,
+  type WorkerReadiness,
+  workerAgentUnfit,
+  workerName,
+  workerNameOf,
+  workerOffersModel,
+  workerUnfitWords,
+} from '@althar/contracts'
 import { WORKER_REPOSITORY_FOLDER, type WorkerSetup } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { Setups } from '../launches/setups'
 import { needsAcross, needsOn, toolsToInstall } from '../launches/toolNeeds'
-import type { AssignedRepository, WorkerExecution } from '../../store/plans/workerExecution'
+import { type AssignedRepository, type WorkerExecution, type WorkerExecutionPlatform, taskWorker } from '../../store/plans/workerExecution'
 
 /** A repository of a task, as its folder on the home has it. */
 export interface TaskRepository {
@@ -81,31 +89,26 @@ export const workerOpeningOf = (input: {
     }
   })
 
-/**
- * What keeps a worker from taking an agent's run, from its own check (ADR-103): it hasn't said, its sandbox can't start,
- * or the agent couldn't start there; none where its check found both start. Not whether it is busy: placement says that.
- */
-export const unreadyFor = (worker: ProjectWorker, agentId: string): WorkerUnfit | undefined => {
-  const readiness = worker.readiness
-  if (readiness === undefined) return { kind: 'unchecked' }
-  if (!readiness.sandbox.starts)
-    return {
-      kind: 'sandbox',
-      problem: readiness.sandbox.problem,
-      ...(readiness.sandbox.fix === undefined ? {} : { fix: readiness.sandbox.fix }),
-    }
-  const started = readiness.agents?.find((agent) => agent.providerId === agentId)
-  return started?.starts === true
-    ? undefined
-    : { kind: 'agentStarts', agentId, ...(started?.problem === undefined ? {} : { problem: started.problem }) }
+/** Why a run cannot start on its assigned worker. */
+export const workerRefusal = (worker: ProjectWorker | undefined, workerId: string, agentId: string, model: string | null = null) => {
+  const reason = workerAgentUnfit(worker, agentId)
+  const name = worker === undefined ? workerNameOf(workerId) : workerName(worker)
+  if (reason !== undefined) return workerUnfitWords(reason, name)
+  return workerOffersModel(worker, agentId, model) ? undefined : `That model isn’t available on ${name}.`
 }
 
-/**
- * Why a run doesn't open on its worker, in words, or none: one not connected to the project now (nothing is known of it,
- * so nothing opens there), or one its own check didn't find ready for this agent (`unreadyFor`).
- */
-export const workerRefusal = (placedOn: ProjectWorker | undefined, workerId: string, agentId: string): string | undefined => {
-  if (placedOn === undefined) return workerUnfitWords({ kind: 'gone' }, workerNameOf(workerId))
-  const refusal = unreadyFor(placedOn, agentId)
-  return refusal === undefined ? undefined : workerUnfitWords(refusal, workerName(placedOn))
-}
+/** A snapshot of what can start where this task is assigned. Undefined means the task runs on the home. */
+export const workerChoiceFor = (platform: WorkerExecutionPlatform | undefined, projectId: string, taskId: string) =>
+  Effect.gen(function* () {
+    if (platform === undefined) return undefined
+    const workerId = yield* taskWorker(taskId)
+    if (workerId === null) return undefined
+    const worker = platform.list(projectId).find((one) => one.workerId === workerId)
+    return {
+      connected: worker !== undefined && worker.offline !== true,
+      refuses: (choice: { readonly agentId: string; readonly model: string | null }) =>
+        workerRefusal(worker, workerId, choice.agentId, choice.model),
+      accepts: (choice: { readonly agentId: string; readonly model: string | null }) =>
+        workerRefusal(worker, workerId, choice.agentId, choice.model) === undefined,
+    }
+  })

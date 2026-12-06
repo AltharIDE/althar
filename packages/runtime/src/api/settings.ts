@@ -1,4 +1,4 @@
-import { type ApiHandlers, ApiError } from '@althar/contracts'
+import { type ApiHandlers, codedError } from '@althar/contracts'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -30,6 +30,7 @@ import {
 import { Plans } from '../workflow/plans/plans'
 import { presetModels } from '../agents/models/presetModels'
 import { usableModels } from '../agents/models/usableModels'
+import { agentsOff } from '../agents/models/preferences'
 import type { ApiKit } from './kit'
 
 /**
@@ -104,7 +105,7 @@ export const settingsHandlers = ({ actorId, api }: ApiKit) =>
           Effect.gen(function* () {
             const all = yield* presetsIn(projectId ?? null)
             // Each lead as people know its model, where the agents offer it.
-            const models = presetModels(yield* usableModels(projectId ?? undefined).pipe(Effect.orElseSucceed(() => [])))
+            const models = presetModels(yield* usableModels(projectId ?? undefined).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
             // The projects they're kept to, or can be, by name, for Settings to say.
             const named = new Map(
               (yield* sql<{ id: string; name: string }>`SELECT id, name FROM projects`).map((one) => [one.id, one.name] as const),
@@ -135,7 +136,7 @@ export const settingsHandlers = ({ actorId, api }: ApiKit) =>
             Effect.gen(function* () {
               const from = taskId === undefined ? null : yield* partsOfTask(taskId)
               const kept = parts ?? from?.parts
-              if (kept === undefined) return yield* new ApiError({ reason: 'Invalid', message: 'Say which task, or what parts, to keep.' })
+              if (kept === undefined) return yield* codedError({ _tag: 'PresetRefused', why: 'nothing_kept' }, { reason: 'Invalid' })
               return yield* savePreset({
                 name,
                 parts: kept,

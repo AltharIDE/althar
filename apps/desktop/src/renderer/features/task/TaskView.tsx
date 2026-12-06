@@ -139,6 +139,7 @@ import { useLineComments } from './outputs/useLineComments'
 import { canHold, ChangeTeam, useTeamed } from '../team/Team'
 import { presses, type TaskModel } from './useTask'
 import { chooseFace, chosenFaces } from './chosenFaces'
+import type { PageRun } from '../../../main/browser/page'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { pages } from '../browser/pages'
@@ -689,7 +690,19 @@ export function TaskView({
   const editor = editors.main
   // A page beside the conversation (ADR-100): the task's run and the thread's links open there, and the conversation comes to the front for it.
   const showTalk = useCallback(() => setFace('talk'), [setFace])
-  const opener = useOpener(taskId ?? null, showTalk)
+  // A run's page beside it says whether its run stopped, and runs it again where it ran.
+  const runProject = model.runProject
+  // Its own run again, its card in this thread; another task's runs from the page itself.
+  const runAgain = useCallback(
+    (run: PageRun) => run.taskId === taskId && void runProject(run.runnableId) === undefined,
+    [runProject, taskId],
+  )
+  const taskLaunches = model.snapshot?.task.launches
+  const pageRuns = useMemo(
+    () => (taskLaunches === undefined ? undefined : { launches: taskLaunches, again: runAgain }),
+    [taskLaunches, runAgain],
+  )
+  const opener = useOpener(taskId ?? null, showTalk, pageRuns)
   const navigate = useNavigate()
   const comments = useComments(kept)
   useDraftCanvasVersions(kept, comments)
@@ -1260,6 +1273,7 @@ export function TaskView({
     postReview: (draftId, revision) => void model.postReview(draftId, revision),
     stopLaunch: (id) => void model.stopLaunch(id),
     openUrl: (url) => void window.open(url, '_blank'),
+    openRun: opener.run,
     toOutputs: () => setFace('out'),
     askLead: (words) => void model.send(words),
     ...(snapshot.task.changes.length === 0 && snapshot.host?.connected === true ? { openChange: () => void model.openChange() } : {}),

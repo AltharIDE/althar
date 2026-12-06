@@ -24,11 +24,41 @@ export type PageLine =
   /** The page's process stopped. */
   | { readonly kind: 'gone' }
 
+/** A run on a worker a page shows, as Althar keeps it beside the page while it may come back to it. */
+export interface PageRun {
+  /** Its launch's id, and the project it runs in. */
+  readonly id: string
+  readonly projectId: string
+  /** Where it answers on its worker, as the person reads it (hermes-box:5173); null where the window didn't say. */
+  readonly shown: string | null
+  /** Where it runs again: its task, or none for a copy of the default branch, and which of the project's runnables. */
+  readonly taskId: string | null
+  readonly runnableId: string | null
+}
+
+const LONGEST = 512
+const textOr = (value: unknown): string | null | undefined =>
+  value === null ? null : typeof value === 'string' && value.length <= LONGEST ? value : undefined
+
+/** What the window says of a run it opens, read as it comes: null for anything else. */
+export const runKnownOf = (value: unknown): Omit<PageRun, 'projectId'> | null => {
+  if (typeof value !== 'object' || value === null) return null
+  const said = value as Record<string, unknown>
+  const id = textOr(said.id)
+  const shown = textOr(said.shown)
+  const taskId = textOr(said.taskId)
+  const runnableId = textOr(said.runnableId)
+  if (typeof id !== 'string' || shown === undefined || taskId === undefined || runnableId === undefined) return null
+  return { id, shown, taskId, runnableId }
+}
+
 export interface PageState {
   /** The task or project whose conversation the page is beside. */
   readonly owner: string
   /** What it shows now; empty before anything loaded. */
   readonly address: string
+  /** The run on a worker it shows, where it shows one through its tunnel: the window says where it answers there, and whether it stopped. */
+  readonly run?: PageRun
   readonly title: string
   readonly loading: boolean
   readonly back: boolean

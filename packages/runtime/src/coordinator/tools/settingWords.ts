@@ -114,6 +114,16 @@ export const modelsTurnedOff = (before: unknown, after: unknown, names: Names): 
   })
 }
 
+/** The agents turned off as a whole, as a list of their ids: Turned OpenCode off; Turned Codex on. */
+export const agentsTurnedOff = (before: unknown, after: unknown, names: Names): ReadonlyArray<string> => {
+  const list = (value: unknown) => new Set(Array.isArray(value) ? value.map(String) : [])
+  const [was, now] = [list(before), list(after)]
+  return [
+    ...[...now].filter((agentId) => !was.has(agentId)).map((agentId) => `Turned ${names.agent(agentId)} off`),
+    ...[...was].filter((agentId) => !now.has(agentId)).map((agentId) => `Turned ${names.agent(agentId)} on`),
+  ]
+}
+
 /** Default efforts, by "agent/model": Default effort for Claude Opus 5.5: high → xhigh. */
 export const defaultEfforts = (before: unknown, after: unknown, names: Names): ReadonlyArray<string> => {
   const was = isMap(before) ? before : {}

@@ -22,7 +22,9 @@ import type {
 } from '../../store/plans/workerExecution'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import {
+  HELPER_GONE,
   isWorkerBusy,
+  KEPT_RUN_GONE,
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_SET_BYTES,
   type AgentRunAssignment,
@@ -291,7 +293,8 @@ export const workerExecution = (
     const found = workspaces.get(input.worktree)
     if (found === undefined || found.hold.closed || found.hold.workerId !== input.workerId || found.hold.projectId !== input.projectId)
       return undefined
-    return found.hold.agent.ownsRun() ? found : undefined
+    // Away, as when the connection to its worker dropped, it is still the task's: the worker keeps it, and its lead in it.
+    return found.hold.agent.ownsRun() || found.hold.agent.away?.() === true ? found : undefined
   }
   /** Whether a worker starts agents beside its run's own for a project: what a shared folder needs. */
   const shares = (workerId: string, projectId: string, providerId: string, skills: boolean) =>
@@ -1146,7 +1149,15 @@ export const workerExecution = (
             exited: Effect.promise(() =>
               child.exit.then(
                 (result) => ({ code: result.exitCode ?? null, signal: result.outcome === AgentRunOutcome.STOPPED ? 'SIGTERM' : null }),
-                () => ({ code: null, signal: null }),
+                // Lost with the folder its worker kept through a dropped connection: said so, rather than gone on its own.
+                (error: unknown) =>
+                  error instanceof Error && (error.message === KEPT_RUN_GONE || error.message === HELPER_GONE)
+                    ? {
+                        code: null,
+                        signal: null,
+                        reason: `${nameOf(hold.workerId, true)} came back without it after the connection dropped, as after a restart.`,
+                      }
+                    : { code: null, signal: null },
               ),
             ),
             stop: stop(child),
@@ -1267,6 +1278,7 @@ export const workerExecution = (
         }
       })
     },
+    wantAgents: (ids) => active()?.wantAgents(ids),
     enrolled: () => {
       const listing = ledger?.()
       if (listing === undefined) return null

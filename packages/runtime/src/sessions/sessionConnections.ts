@@ -337,7 +337,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           source: 'runtime',
           severity: 'error',
           failure: 'agent_exited',
-          title: `${running.entry.definition.name} stopped on its own.`,
+          // Where Althar knows why, as when its worker came back without it, it says so.
+          title:
+            Option.isSome(exit) && exit.value.reason !== undefined
+              ? `${running.entry.definition.name} stopped: ${exit.value.reason}`
+              : `${running.entry.definition.name} stopped on its own.`,
           description: {
             task: 'Start the lead again to carry on.',
             coordinator: 'Say something to start it again.',
@@ -752,7 +756,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             // a worker that hasn't said, or found otherwise, takes none, and says why, before anything opens there.
             // The worker that receives the run is checked again as it does (agentRuns.ts, `requireReady`), in case it was
             // replaced meanwhile.
-            const refusal = workerRefusal(placedOn, selectedWorker, definition.id)
+            const refusal = workerRefusal(placedOn, selectedWorker, definition.id, model ?? null)
             if (refusal !== undefined) return yield* refuse(refusal)
             const assets =
               !workerCanLoadSkills || skills === undefined || skills.given.length === 0

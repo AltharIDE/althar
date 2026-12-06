@@ -6,7 +6,7 @@ import { Cause, Effect, Exit, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { contained } from '../../../src/store/instance/failures'
-import { ForbiddenMove, move, RefuseForbidden } from '../../../src/store/records/records'
+import { ForbiddenMove, make, move, RefuseForbidden } from '../../../src/store/records/records'
 import { moveTask } from '../../../src/store/records/taskStates'
 import { runtime, task } from '../../support/support'
 
@@ -203,6 +203,48 @@ describe('a move of a row’s state', () => {
           [{ id: unknown, from: 'paused', to: 'cancelled', by: 'Projects.remove' }],
         )
       }).pipe(released, Effect.provide(store(layer)))
+    },
+  )
+})
+
+describe('a row made', () => {
+  /** An attempt's columns but its state, alone in the store. */
+  const columns = (n: number) => ({
+    id: `natt_${hex(n)}`,
+    projectId: `proj_${hex(1)}`,
+    nodeId: `node_${hex(n)}`,
+    attemptNumber: 1,
+    runAttemptId: `ratt_${hex(1)}`,
+    controllerGeneration: 1,
+    admittedAt: '2026-11-30T09:00:00.000Z',
+  })
+
+  it.effect(
+    'is made in a state its lifecycle starts in, at its first revision; one it doesn’t start in is refused under the tests, and made in a release, said',
+    () => {
+      const { lines, layer } = logged()
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`PRAGMA foreign_keys = OFF`
+        yield* make(nodeAttemptLifecycle, 'node_attempts', { state: 'admitted', columns: columns(1), by: 'records.test' })
+        assert.deepInclude(yield* row(`natt_${hex(1)}`), { state: 'admitted', revision: 1 })
+        const exit = yield* Effect.exit(
+          make(nodeAttemptLifecycle, 'node_attempts', { state: 'running', columns: columns(2), by: 'Runs.admit' }),
+        )
+        assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ForbiddenMove)
+        assert.deepStrictEqual(takeRefused(), ["A node attempt may not be made running, where its lifecycle doesn't start: by Runs.admit"])
+        assert.isUndefined(yield* row(`natt_${hex(2)}`))
+        assert.lengthOf(lines, 0)
+        yield* released(make(nodeAttemptLifecycle, 'node_attempts', { state: 'running', columns: columns(2), by: 'Runs.admit' }))
+        assert.deepInclude(yield* row(`natt_${hex(2)}`), { state: 'running', revision: 1 })
+        assert.deepStrictEqual(lines, [
+          {
+            message: "A node attempt was made where its lifecycle doesn't start",
+            level: 'Error',
+            annotations: { table: 'node_attempts', state: 'running', by: 'Runs.admit' },
+          },
+        ])
+      }).pipe(Effect.provide(store(layer)))
     },
   )
 })

@@ -11,8 +11,12 @@ import type { AgentDefinition } from '../registry/registry'
  * such command, or it doesn't answer.
  */
 
-/** The first version number in what a CLI printed. */
-export const versionIn = (output: string): string | null => /\d+\.\d+(?:\.\d+)?/.exec(output)?.[0] ?? null
+/**
+ * The first version number in what a CLI printed. It starts where a run of
+ * digits does, so a long run with no dot in it is read once, not again from
+ * each of its digits.
+ */
+export const versionIn = (output: string): string | null => /(?:^|\D)(\d+\.\d+(?:\.\d+)?)/.exec(output)?.[1] ?? null
 
 /** A version's major number: 2 for `2.0.29`; null where it isn't a version. */
 export const majorOf = (version: string): number | null => {

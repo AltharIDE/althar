@@ -27,6 +27,12 @@ describe('reading a GitHub source', () => {
     expect(parseGitHubSource('github.com/obra/superpowers.git')).toEqual({ repo: 'obra/superpowers' })
     expect(parseGitHubSource('obra/superpowers')).toEqual({ repo: 'obra/superpowers' })
     expect(parseGitHubSource('https://gitlab.com/a/b')).toBeNull()
+    expect(parseGitHubSource(' github.com/obra/superpowers/tree/main/skills// ')).toEqual({ repo: 'obra/superpowers', tree: 'main/skills' })
+  })
+
+  it('reads a long run of slashes at once', () => {
+    // A pattern for the slashes at the end went over the run again from each one: seconds for this.
+    expect(parseGitHubSource(`obra/superpowers${'/'.repeat(50_000)}x`)).toBeNull()
   })
 
   it('splits a /tree/ path into the ref GitHub has and the path in it, a branch with a slash too', async () => {
@@ -68,6 +74,15 @@ describe('fetching a skill from GitHub', () => {
       `raw.test/o/r/${A}/skills/alpha/references/more.md`,
     ])
     expect(requests.some((path) => path.includes('hooks') || path.includes('package.json'))).toBe(false)
+  })
+
+  it('takes the directory without the slashes around it, and reads a long run of them at once', async () => {
+    const { access } = fakeGitHub({ 'o/r': repo })
+    const files = await run(fetchSkill(access, 'o/r', A, '//skills/alpha///'))
+    expect([...files.keys()].toSorted()).toEqual(['SKILL.md', 'references/more.md'])
+    // A pattern for the slashes at the end went over the run again from each one: seconds for this, which is no path at all.
+    const long = `skills${'/'.repeat(50_000)}alpha`
+    await expect(run(fetchSkill(access, 'o/r', A, long))).rejects.toThrow('not a path in the repository')
   })
 
   it('takes files through the API with a token, and refuses a file that is not what the commit’s tree names', async () => {

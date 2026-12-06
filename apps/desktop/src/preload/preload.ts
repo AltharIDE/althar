@@ -25,7 +25,7 @@ import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
 import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
 import type { SlowFrames } from '../renderer/shared/window/frames'
-import type { PageKey, PageMove, PagePin, PageState } from '../main/browser/page'
+import type { PageKey, PageMove, PagePin, PageRun, PageState } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../overlay/ground'
 import { ask, hear, say } from './ipc'
@@ -456,7 +456,8 @@ contextBridge.exposeInMainWorld('althar', {
     },
   },
   pages: {
-    open: (owner: string, address: string) => ask('althar:page-open', owner, address),
+    open: (owner: string, address: string, run?: Omit<PageRun, 'projectId'>) =>
+      run === undefined ? ask('althar:page-open', owner, address) : ask('althar:page-open', owner, address, run),
     states: () => ask('althar:pages-states'),
     show: (owner: string, panel: { x: number; y: number; width: number; height: number } | null, where?: 'beside' | 'tab'): void =>
       say('althar:page-show', owner, panel, where),

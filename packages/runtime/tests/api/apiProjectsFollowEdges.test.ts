@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
@@ -483,7 +483,7 @@ const withWorktrees = () => {
   writeFileSync(join(local, 'new.txt'), 'new\n')
   // Detached, as Codex makes them, and marked as its.
   const detached = worktree('detached', '--detach', '<path>', 'main')
-  const dotGit = /gitdir:\s*(.+)/.exec(execFileSync('cat', [join(detached, '.git')], { encoding: 'utf8' }))?.[1]?.trim() ?? ''
+  const dotGit = /gitdir:\s*(.+)/.exec(readFileSync(join(detached, '.git'), 'utf8'))?.[1]?.trim() ?? ''
   writeFileSync(join(dotGit, 'codex-thread.json'), '{}')
   // Locked, and one whose folder is gone.
   const locked = worktree('locked', '-b', 'feature/locked', '<path>', 'main')

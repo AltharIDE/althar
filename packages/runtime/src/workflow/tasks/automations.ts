@@ -13,7 +13,7 @@ import { Clock, Context, Duration, Effect, Layer, Option, Queue, Schema, Semapho
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { moveAttention } from '../../store/records/attentionRequests'
+import { moveAttention, openAttention } from '../../store/records/attentionRequests'
 import { definitionOf, partsOf } from '../../workspace/tasks/automated'
 import { Background, type Loop } from '../../kit/background/background'
 import { RuntimeConfig } from '../../store/instance/config'
@@ -542,16 +542,20 @@ export class Automations extends Context.Service<
 
       /** What stops an agent, as the line says it. */
       const reasonOf = (found: Unable) =>
-        found.why === 'signed_out'
-          ? `${found.agent} is signed out`
-          : found.why === 'out'
-            ? `${found.agent} is out of usage until ${whenWords(found.until ?? '', nowOf())}`
-            : `${found.provider ?? found.agent} refused its sign-in`
+        found.why === 'off'
+          ? `${found.agent} is turned off`
+          : found.why === 'signed_out'
+            ? `${found.agent} is signed out`
+            : found.why === 'out'
+              ? `${found.agent} is out of usage until ${whenWords(found.until ?? '', nowOf())}`
+              : `${found.provider ?? found.agent} refused its sign-in`
 
-      /** What a skipped run says when no plan could take it: why, and what would make it run. */
+      /** What a skipped run says when no plan could take it: why, and what would make it run. Never to sign in to an agent turned off. */
       const unableWords = (found: Unable) =>
         `${reasonOf(found)}, and ${NO_OTHER}. ${
-          found.why === 'out' ? 'It runs again once a plan has room.' : `Sign in to ${found.provider ?? found.agent} in Settings.`
+          found.why === 'out' || found.why === 'off'
+            ? 'It runs again once a plan has room.'
+            : `Sign in to ${found.provider ?? found.agent} in Settings.`
         }`
 
       /** A run's step: where it stands, and the step as it runs, on another plan where its own agent can't take it. */
@@ -1053,7 +1057,7 @@ export class Automations extends Context.Service<
             SELECT id FROM threads WHERE project_id = ${row.projectId} AND kind = 'coordinator' AND owner_actor_id = ${instance.personId}`
           if (thread === undefined) return
           const question =
-            unable.why === 'out'
+            unable.why === 'out' || unable.why === 'off'
               ? `“${definition.name}” skipped its last two runs: ${reasonOf(unable)}. Run it again?`
               : `Sign in to ${unable.provider ?? unable.agent}, then run “${definition.name}” again?`
           const field = {
@@ -1077,26 +1081,28 @@ export class Automations extends Context.Service<
                 toolCallId: null,
                 fields: [field],
               })
-              yield* sql`INSERT INTO attention_requests ${sql.insert({
-                id: attentionId,
-                projectId: row.projectId,
-                taskId: null,
-                kind: 'question',
-                addresseeActorId: instance.personId,
-                // Althar asks, in no session: its payload keeps the thread too, for a release (migration 0110).
-                threadId: thread.id,
-                payload: JSON.stringify({
+              yield* openAttention(
+                {
+                  id: attentionId,
+                  projectId: row.projectId,
+                  taskId: null,
+                  kind: 'question',
+                  addresseeActorId: instance.personId,
+                  // Althar asks, in no session: its payload keeps the thread too, for a release (migration 0110).
                   threadId: thread.id,
-                  sessionId: '',
-                  itemId,
-                  toolCallId: null,
-                  message,
-                  fields: [field],
-                  automationId: row.id,
-                }),
-                state: 'open',
-                createdAt: yield* timestamp,
-              })}`
+                  payload: JSON.stringify({
+                    threadId: thread.id,
+                    sessionId: '',
+                    itemId,
+                    toolCallId: null,
+                    message,
+                    fields: [field],
+                    automationId: row.id,
+                  }),
+                  createdAt: yield* timestamp,
+                },
+                'Automations.askAfterTwoSkips',
+              )
               yield* fact({
                 projectId: row.projectId,
                 aggregateType: 'attention_request',
@@ -1386,6 +1392,8 @@ export class Automations extends Context.Service<
 
       const clock = (loop: Loop) =>
         Effect.gen(function* () {
+          // It looks first, then waits: what wakes it meanwhile is its work already.
+          yield* loop.claim(wake)
           yield* loop.round(recover)
           for (;;) {
             const next = yield* loop.round(Effect.tap(look, () => watch))

@@ -358,6 +358,34 @@ Its first slices start beside Phase 1.
   a review's turn, which read Live as what happens now, and stay; and a
   loop woken by the record growing (the ledger's `listen`) or by a stream,
   whose wake `settle` doesn't see until its round begins.
+  Its fourth slice: those loops take their wake through the registry too.
+  The ledger gives each listener a queue it offers a wake to as what grew
+  the record commits, and Live and the sign-ins say each event to each
+  listener's own queue (`kit/background/listeners.ts`), offered to all
+  before any is woken, rather than through a PubSub, which hands what it
+  publishes straight to a fiber waiting on it, out of the registry's sight
+  until that fiber runs. A loop takes the record's wake with `loop.listen`
+  and each event it hears with `loop.stream`, a round each, as it takes
+  from a queue with `loop.take`, so from the moment a wake comes to the end
+  of the round it starts, `settle` waits. Eleven loops do: the
+  coordinator's drafts and its drafts discarded, Overlaps, Stalls, Busy's
+  hearing, the models' and usage data's sign-ins, usage data's and Nudges'
+  reads of the record, the card watcher, woken by the record or a card
+  asked for, and the relay's renewal, which took from its queue past the
+  registry; and an overlap's look is forked by name, so what an edit
+  starts is waited for too. Each has a test that settles with every round
+  but a timer's begun late (`late`), as on a busy machine, which fails
+  without it. A loop whose first round comes before it waits makes its
+  queue its own first (`claim`), so what comes during that round counts,
+  and the card watcher's back-off after a round that failed rests
+  (`rest`), settled though the record grows meanwhile. The
+  registry sees a wake only once it is offered: what comes from outside, a
+  relay's message on its socket, an agent's on its pipe or a sign-in
+  check's process, is under way before then, and a test waits until it
+  is. Left: the forks that don't start by name, the plans' countdown and
+  the usage-limit holds among them, whose waits `settle` doesn't see; and
+  a timer's wake, between its sleep and its round, which a test ticks
+  rather than moving the clock.
 - **2.3 One writer per aggregate (L).** One helper, extracted from the guarded
   transitions already in Plans, Reviews, IssueDrafts and IssueChanges and the
   worker ledger's fenced compare-and-set. Each aggregate's module alone writes
@@ -467,12 +495,60 @@ Its first slices start beside Phase 1.
   Once every refusal failed its test however it was caught, 41 files across
   runs, reviews, helpers, Ship, changes, FollowUps, the coordinator and
   situations took none either. CI's whole run is the rest's check.
-  Left: Plans, Reviews, IssueDrafts and the worker ledger onto `move`; the fact
-  in the same statement and rows decoded with schemas; an undone turn's calls,
-  once their revision is to move; where a task, a run and a call are made,
-  still in the modules that ask for them, not their own, as `admitAttempt` is
-  for an attempt; and the desktop's end-to-end runs, whose runtime doesn't
-  refuse yet, as their app isn't started with the tests' setup.
+  Its fourth slice finishes it. A plan's, a review draft's and an issue
+  draft's state each have a lifecycle in `@althar/domain`, drawn from what the
+  code does (`planLifecycle`, `reviewDraftLifecycle`, `issueDraftLifecycle`),
+  and a writer of their own in `store/records`: `planStates.ts`,
+  `reviewDraftStates.ts` and `issueDraftStates.ts`, which make each in the
+  state its lifecycle starts in and move it only from where its caller read
+  it stand, in the transaction it moves in (`movePlanFrom`,
+  `moveReviewDraftFrom`, `moveIssueDraftFrom`), each move naming whose it is.
+  Plans', Reviews' and IssueDrafts' guarded changes, which had set the state
+  through a spread no count saw, move it through these, and change what else
+  they change with `change` as before; a plan's other writers (a proposal
+  replacing the one before, an acceptance held, a task let go and a project
+  removed, which declined it) do too. A plan never moves without its fact:
+  its writer records it with the move. Doc 05 draws a plan's lifecycle beside
+  a task's and a run's, and doc 06 each draft's. Their measures are 1
+  (`runtime-plan-writers`, from 5 seen; `runtime-review-draft-writers`,
+  `runtime-issue-draft-writers`). Where a row is made is its writer's too: a
+  task (`newTask`), a run (`newRun`), a call (`openAttention`), a plan
+  (`proposePlan`), a draft and an attempt (`admitAttempt`) are made through
+  `make` (`records.ts`), which refuses under the tests, and logs and makes in
+  a release, a row made in a state its lifecycle doesn't start in, as `move`
+  does an edge.
+  The worker ledger, a file of its own on node:sqlite apart from the store,
+  draws its attempts' and agent runs' lifecycles beside it
+  (`api/workerHome/ledgerStates.ts`), not in `@althar/domain`, where each
+  state would want a table of its words in the store. Its moves were fenced
+  compare-and-sets already; each is now prepared through one writer
+  (`moving`), from the states it names to one, and as a statement's edges are
+  known as it is prepared, they are checked then: one its lifecycle doesn't
+  draw fails the ledger's opening, so every test that opens one refuses it
+  before any row moves. A project command's cancel, one statement that
+  either cancelled it or asked its worker to, is a move and a flag in one
+  transaction. Its measure went from 6 to 1 (`runtime-worker-ledger-writers`).
+  The desktop's end-to-end runs refuse too: their launch starts the app's
+  runtime refusing (`ALTHAR_REFUSE_FORBIDDEN_MOVES`), which a packaged app,
+  a release, never does, and `move` says each refusal in a file the launch
+  names (`ALTHAR_REFUSED_MOVES`), which it reads as the app closes, however
+  it closed, failing the spec softly, so what else failed is said too.
+  Run with forbidden moves refused, 64 files of the runtime's tests across
+  plans, reviews, issue drafts and issue changes, issues, the coordinator,
+  helpers, questions, projects, runs, Ship, changes, tasks, automations and
+  the worker home took no edge beyond what is drawn, the lifecycles here being drawn
+  from what the code does: a draft filed again from failed or uncertain, a
+  filing told to wait by its tracker waiting again, a draft waiting never
+  sent failing, and a review not posted drafted again, pending once more.
+  Nor did the end-to-end specs of a task's course and of one merged in its
+  task (`course`, `merging`); the first, run with a run's edge to suspended
+  taken out of its lifecycle, failed naming it.
+  Left: the fact in the same statement, which SQLite can't write with an
+  UPDATE but through a trigger: a plan's writer records it with each move, and
+  Reviews' and IssueDrafts' one guarded change each in the move's
+  transaction, but a node attempt's, a task's, a run's and a call's callers
+  still record it beside their move; rows decoded with schemas; and an
+  undone turn's calls, once their revision is to move.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
   Landed, its first slice: each kind of thread item keeps what its schema
@@ -848,23 +924,70 @@ process (3.7).
   token refused, a name taken, a folder changed) and pairing a phone say an error
   through `messageOf` or `errorWords` too, so each takes the window's words once
   its error has a code.
-  Left: the other errors. 37 of the reasons words.ts says the person can put
-  right (a folder, a clone or a publish refused, a project's, an image's, a
-  file's and a note's refusals, the issue and review drafts, a code host's
-  sign-in); the runtime's others (a push refused, git's own words, an agent that
-  couldn't start, an account refused); and 65 refusals it makes by hand
-  (`Invalid`, the workers', pairing's, the command receipts'), many with words of
-  their own that want a code of their own. Then a refused pull request's files,
-  which its code carries as the runtime lists them in words, not their paths;
-  the window telling failures apart by `reason` and `why`, where a screen acts on
-  one, rather than by the code; a screen that reads a home's words to decide what
-  to show (`HandedBack` looks for "too large"), and those that show a caught
-  error's own message (a worker's refusals, Settings' tools, skills and presets),
-  whose errors have no code yet, as the home said it; the phone, which shows
-  `message` until its pin moves and it words codes itself; and, should a client's
-  words change, whether a released client reads the new ones from its home, or
-  the runtime keeps the old sentence for it, a decision the test that holds each
-  sentence will ask for.
+  Its second slice: every refusal the runtime makes, and every reason words.ts
+  says the person can put right, has a code, 63 more, each with the facts its
+  words need and no other: a project's and what goes into one (`NotARepository`,
+  `FolderRefused`, `CloneRefused`, `PublishRefused`, `RepositoryRefused`,
+  `RepositoriesNeeded`, `BranchNotFound`, `ProjectRefused`, `UnknownAgent`,
+  `DocumentRefused`, `ImageRefused`, `FileRefused`, `NoteRefused`), a code
+  host's, a tracker's and an account's (`NotConnected`, `NotAnIssue`, the
+  command-line tools' `CliSignedOut`, `CliUnanswered` and `CliElsewhere`,
+  `OtherAccount`, `ConnectorFailed`, `PushRefused`, `GitFailed`,
+  `SignOutFailed`, `AccountRefused`, `OutwardUncertain`, and the drafts'
+  `DraftClosed`, `DraftUntitled`, `ChangesClosed`, `ReviewDraftClosed`,
+  `ReviewDraftIncomplete`), the rules' and the record's (`RuleOnAnotherList`,
+  `CommandIdReused`), the home's own (`SnapshotRequired`, `RequestFailed`,
+  `ConnectionClosed`, `DatabaseInUse`, the receipts' `CommandRefused`,
+  `DeviceRefused`, `ConnectionRefused`, `PairingRefused`, the desktop's
+  `PhonesRefused`, `ApprovalRefused`, `OpenElsewhere`,
+  `WorkersOff`, `WorkerRefused`, `WorkspaceSnapshotRefused`,
+  `AgentConnectionRefused`, `GoalRefused`, `CoordinatorUnavailable`, an agent's
+  `OptionUnavailable` and `TurnInProgress`, and `NotFound` and `Forbidden` for
+  what its workers and windows elsewhere ask of it), and a task's work
+  (`PresetRefused`, `ChangeRefused`, `MergeReviewRefused`, `SkillRefused`,
+  `ServerRefused`, `UndoRefused`, `BranchRefused`, `ScreenshotsRefused`,
+  `AttachRefused`, `ReviewRefused`, `LaunchRefused`, `PlacementRefused`). The
+  refusals that carried their own sentence carry their code whole now, made as
+  they are refused, and their message is its words. Where a sentence names the
+  home's computer, or passes on what another part said (git, a host, a worker,
+  the merge line, an agent's file, the agents' catalog), the code says what
+  was refused and the home says the rest, as a branch missing here did. Each
+  message is what a released client read before, word for word: every new
+  sentence is pinned in the contract's testing module (86 codes), the runtime's
+  tests hold its errors to them, and a corpus of 7,428 of the runtime's errors,
+  said before and after, differs only where an error was made by hand in a
+  shape the runtime doesn't make. Errors the runtime sends with no code fall
+  from 102 to 14, now counting every error words.ts says and the desktop's
+  own part of the home. The window, its main process and the command line decide by
+  an error's code (`refusalOf`, `refusedAs`) wherever a screen acts on one:
+  a name taken, a sign-in to make again, a push behind, a merge that conflicts,
+  undo's files, a document too large, a picture or a run not kept, pairing's
+  final refusals, a snapshot to read again, a connection closed. A home of an
+  older release, which sends no code, is read in that one place by what it
+  sent: its reason, which names the code or one it was renamed to, its why,
+  and else its words, where they are the code's own sentence for a why; a test
+  holds every refusal the release before made by hand, and every pinned one,
+  to the code a home of this release sends for it, never with another why.
+  Decisions by an error's words fall from 40 to none, a measure that only
+  falls.
+  Left: the 14 errors still said only in their words, each worded elsewhere:
+  what an agent said as it couldn't start, was refused or stopped, or kept its
+  model or effort; an install's and the keychain's; the skills package's
+  refusals (but for the two the runtime makes); the agents' tools'
+  (`ToolRefused`, a sentence each, some 300, which the window meets as Keep
+  them together and Drop it); and the fast lane's and automations', worded for
+  the coordinator. Composed names stay facts where splitting them would take a
+  code each: a pull request's (PR #12), a host's noun, a worker's name, the
+  branch or pull request a run is on, and the files a protected push held
+  back, which the runtime keeps as one line; a merge's files and detail, which
+  its code sent before this slice, still go for every why;
+  the errors the window makes itself, as a move it refuses, which it says by
+  their message; a refused pull request's files, which its code carries as the
+  runtime lists them in words, not their paths; the phone, which shows
+  `message` until its pin moves and it words codes itself; and, should a
+  client's words change, whether a released client reads the new ones from its
+  home, or the runtime keeps the old sentence for it, a decision the test that
+  holds each sentence will ask for.
 
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
@@ -901,14 +1024,15 @@ work in flight follows, rather than a refactor under it.
 | `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice, 320 after its second | `measures.json` |
 | Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2; agents' 64 on 1 Dec, 1 after 3.3 | `measures.json`, and lint for both |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
-| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
+| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's, 130 after its fourth | `measures.json` |
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice, 6 after its third | `measures.json` |
-| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second; 12 of an external link's snapshot, 1 after 2.4's second | `measures.json` |
+| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second; 12 of an external link's snapshot, 1 after 2.4's second; 5 plans seen, besides one guarded change of each of plans, review drafts and issue drafts that none saw, and 6 of the worker ledger's, each 1 after 2.3's fourth | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Places the fake agent reads Althar's words to know what turn it is | 36 (1 Dec); 21 after 3.4's first slice | `measures.json` |
-| Errors the runtime sends with no code | 124 on 1 Dec (71 it makes, 53 reasons the person can put right); 102 after 3.6's first slice (65 and 37) | `measures.json` |
+| Errors the runtime sends with no code | 124 on 1 Dec (71 it makes, 53 reasons the person can put right); 102 after 3.6's first slice (65 and 37); 14 after its second, counting every error words.ts says (0 and 14) | `measures.json` |
+| Places a client decides by an error's words, not its code | 40 on 2 Dec; none after 3.6's second slice | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
@@ -975,10 +1099,13 @@ work in flight follows, rather than a refactor under it.
   home has, and one of another major says which to update. Left from it: a
   newer client's payload to an older home, the phone's side once its pin
   moves, and the three unions still closed.
-- **3.6** has its first slice (above): an error carries a code, which the window
-  and the command line say in their own words, and a released client reads the
-  same sentence as before. Left from it: the other errors' codes, the window's
-  switches on `reason`, and the phone.
+- **3.6** has its second slice (above): every refusal the runtime makes and
+  every reason the person can put right carries a code, in the words a
+  released client read, and the window and the command line decide by codes,
+  reading an older home by what it sent, in one place. Left from it: 14 errors
+  worded elsewhere (an agent's, an install's, the keychain's, the skills
+  package's, the agents' tools', the fast lane's and automations'), the
+  window's own, and the phone.
 - **2.4** has its second slice (above): a schema per kind of thread item,
   which every write goes through and every read of an item decodes with, the
   transcript and a task's card too; a card's record, a question's thread and
@@ -987,23 +1114,28 @@ work in flight follows, rather than a refactor under it.
   background. Left from it: the payloads and other fields still read in JSON,
   the nested parts the schemas leave `Unknown`, and dropping the JSON's copies
   a release on.
-- **2.3** has its third slice (above): each edge a lifecycle forbade is
-  decided, the doc following the code for the real flows and the one race
-  that could happen fixed, and what a lifecycle forbids fails the test that
-  made it, however it was caught, while a release logs it and makes it.
-  Left from it: Plans, Reviews, IssueDrafts and the worker ledger onto
-  `move`, the fact in the same statement, where each row is made, and the
-  end-to-end runs, which don't refuse yet.
-- **2.2** has its third slice (above): nothing of what follows a change is
+- **2.3** has landed (above): every state with a lifecycle is written by its
+  own module, plans', review drafts' and issue drafts' too, and the worker
+  ledger's through one writer along lifecycles drawn beside it; each row is
+  made where its lifecycle starts; and what a lifecycle forbids fails the unit
+  test or end-to-end spec that made it, while a release logs it and makes it.
+  Left from it: the fact in the same statement for the older writers, rows
+  decoded with schemas, and an undone turn's calls.
+- **2.2** has its fourth slice (above): nothing of what follows a change is
   heard on Live any more, the person's words and the turn they start owed
   as they are recorded; Busy's end of a waiting session and the
-  coordinator's draft cards hold across a restart; and `settle` sees work
-  queued for a loop. Left from it: the loops woken by the record growing or
-  a stream, whose wake `settle` doesn't see, and what reads Live as what
-  happens now, which stays.
-- **Next:** the rest of 1.5, of 2.2, of 2.3, and 2.4. 1.8 has landed, 1.5's
-  first slice, 2.3's tasks, runs and attention requests and its edges, and
-  2.2's second and third slices: a session's end, a call set aside, the
-  person's words and the turn they start on FollowUps, done work swept, and
-  queued work settled; and 2.4's second: the feed's task and thread, a
-  link's state and a step's in columns (above).
+  coordinator's draft cards hold across a restart; and `settle` sees every
+  wake a loop takes, work queued for it, the record growing and what it
+  hears on Live. Left from it: what reads Live as what happens now, which
+  stays, and the forks not started by name, whose waits `settle` doesn't
+  see.
+- **Where it ends, 2 Dec 2026.** The seventeenth pull request rounds the
+  refactor off. Every item above has landed or has its slices, and every
+  package is in folders by area (ADR-108). What the refactor took apart is
+  held by lint (`althar/calls-in-areas`, `althar/layers`, `althar/structure`,
+  `althar/file-names`, `althar/no-host-names`, `althar/no-agent-ids`,
+  `althar/press-at-once`, `althar/off-the-thread`) and by the measures, which
+  only fall. What each item leaves, above, is no longer a round of its own:
+  the rest of 1.5, of 2.2, 2.4 and 3.6, and the phone's side once its pin
+  moves, are done as the work that touches them comes, to the same rules
+  (AGENTS.md).

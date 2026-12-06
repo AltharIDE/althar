@@ -34,9 +34,7 @@ describe('a run on a worker, as it starts', () => {
         workerId,
         'codex',
       ),
-    ).toBe('The lead’s agent couldn’t start on runner-1: Not logged in.')
-    expect(workerRefusal(worker, workerId, 'claude-code')).toBe(
-      'runner-1 hasn’t started the lead’s agent once yet: it does as the agent signs in there.',
-    )
+    ).toBe('The agent couldn’t start on runner-1. See Settings › Computers for details.')
+    expect(workerRefusal(worker, workerId, 'claude-code')).toBe('runner-1 doesn’t have the lead’s agent.')
   })
 })

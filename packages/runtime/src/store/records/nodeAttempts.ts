@@ -3,7 +3,7 @@ import { RowNotFound } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { change, type Move, move } from './records'
+import { change, make, type Move, move } from './records'
 
 /*
  * A node attempt's state is written here and nowhere else (docs/plans/refactor.md,
@@ -23,19 +23,19 @@ export const admitAttempt = (attempt: {
   readonly input: string
   readonly admittedAt: string
 }) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    yield* sql`INSERT INTO node_attempts ${sql.insert({
+  make(nodeAttemptLifecycle, 'node_attempts', {
+    state: 'admitted',
+    columns: {
       id: attempt.id,
       projectId: attempt.projectId,
       nodeId: attempt.nodeId,
       attemptNumber: attempt.attemptNumber,
       runAttemptId: attempt.runAttemptId,
       controllerGeneration: 1,
-      state: 'admitted',
       input: attempt.input,
       admittedAt: attempt.admittedAt,
-    })}`
+    },
+    by: 'admitAttempt',
   })
 
 /**

@@ -8,7 +8,7 @@ import { SqlClient } from 'effect/sql'
 import { Agents } from '../../store/instance/config'
 import { Limits } from '../accounts/limits'
 import { ModelFacts } from './modelFacts'
-import { Models } from './models'
+import { Models, takesWork } from './models'
 import { addItem } from '../../store/threads/threads'
 
 /*
@@ -107,7 +107,8 @@ export class AutoModels extends Context.Service<
           if (input.model === null) return undefined
           const entry = agents.list.find((one) => one.definition.id === input.agentId)
           const offered = (yield* models.catalog).find((one) => one.agentId === input.agentId)
-          if (entry === undefined || offered === undefined) return undefined
+          // Turned off, its step goes elsewhere as it starts (Limits' `route`): no lighter model of its own is one to move to.
+          if (entry === undefined || offered === undefined || offered.off) return undefined
           const current = offered.models.find((one) => one.id === input.model)
           if (current === undefined) return undefined
           // A model's own window counts beside the plan's, by its id or its name (Limits.room does the naming).
@@ -133,7 +134,7 @@ export class AutoModels extends Context.Service<
               id: model.id,
               name: modelName(entry.definition.name, model).name,
               intelligence: facts.of(entry.definition, model)?.intelligence ?? null,
-              blocked: offered.blocked.includes(model.id),
+              blocked: !takesWork(offered, model.id),
             })),
           )
           if (lighter === undefined) return switched

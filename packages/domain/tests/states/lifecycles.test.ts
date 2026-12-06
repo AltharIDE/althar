@@ -7,16 +7,27 @@ import {
   InvalidTransition,
   isTerminal,
   issueChangeLifecycle,
+  issueDraftLifecycle,
   type Lifecycle,
   NodeAttemptState,
   nodeAttemptLifecycle,
+  planLifecycle,
   ProviderSessionState,
   providerSessionLifecycle,
+  reviewDraftLifecycle,
   runLifecycle,
   taskLifecycle,
   transition,
 } from '../../src/states/lifecycles'
-import { AttentionState, IssueChangeState, RunState, TaskState } from '../../src/states/vocabulary'
+import {
+  AttentionState,
+  IssueChangeState,
+  IssueDraftState,
+  PlanState,
+  ReviewDraftState,
+  RunState,
+  TaskState,
+} from '../../src/states/vocabulary'
 
 const lifecycles = [
   { lifecycle: nodeAttemptLifecycle as Lifecycle<string>, states: NodeAttemptState.literals as ReadonlyArray<string> },
@@ -25,6 +36,9 @@ const lifecycles = [
   { lifecycle: runLifecycle as Lifecycle<string>, states: RunState.literals as ReadonlyArray<string> },
   { lifecycle: issueChangeLifecycle as Lifecycle<string>, states: IssueChangeState.literals as ReadonlyArray<string> },
   { lifecycle: attentionRequestLifecycle as Lifecycle<string>, states: AttentionState.literals as ReadonlyArray<string> },
+  { lifecycle: planLifecycle as Lifecycle<string>, states: PlanState.literals as ReadonlyArray<string> },
+  { lifecycle: issueDraftLifecycle as Lifecycle<string>, states: IssueDraftState.literals as ReadonlyArray<string> },
+  { lifecycle: reviewDraftLifecycle as Lifecycle<string>, states: ReviewDraftState.literals as ReadonlyArray<string> },
 ]
 
 describe('lifecycles', () => {
@@ -136,6 +150,29 @@ describe('lifecycles', () => {
     assert.deepStrictEqual(taskLifecycle.starts, ['draft', 'open'])
     assert.deepStrictEqual(runLifecycle.starts, ['admitted', 'running'])
     assert.isFalse(canTransition(taskLifecycle, 'draft', 'done'))
+  })
+
+  it('proposes a plan again only from an acceptance, and never once it is replaced or declined', () => {
+    assert.deepStrictEqual(planLifecycle.starts, ['proposed'])
+    assert.isTrue(canTransition(planLifecycle, 'accepted', 'proposed'))
+    assert.isTrue(canTransition(planLifecycle, 'accepted', 'declined'))
+    assert.isFalse(canTransition(planLifecycle, 'accepted', 'replaced'))
+    assert.isTrue(isTerminal(planLifecycle, 'replaced'))
+    assert.isTrue(isTerminal(planLifecycle, 'declined'))
+  })
+
+  it('files a draft only after it waits its turn, and discards none being filed or sent', () => {
+    assert.isFalse(canTransition(issueDraftLifecycle, 'pending', 'filing'))
+    assert.isFalse(canTransition(issueDraftLifecycle, 'waiting', 'filed'))
+    assert.isFalse(canTransition(issueDraftLifecycle, 'filing', 'discarded'))
+    assert.isTrue(canTransition(issueDraftLifecycle, 'waiting', 'discarded'))
+    // Only a draft the tracker was asked for may be on it.
+    assert.isFalse(canTransition(issueDraftLifecycle, 'waiting', 'uncertain'))
+    assert.isFalse(canTransition(reviewDraftLifecycle, 'pending', 'posted'))
+    assert.isFalse(canTransition(reviewDraftLifecycle, 'posting', 'discarded'))
+    // Drafted again, a review not posted waits on the person; one perhaps posted keeps its warning.
+    assert.isTrue(canTransition(reviewDraftLifecycle, 'failed', 'pending'))
+    assert.isFalse(canTransition(reviewDraftLifecycle, 'uncertain', 'pending'))
   })
 
   it('reconciles an uncertain attempt before deciding its outcome', () => {

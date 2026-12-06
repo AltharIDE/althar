@@ -6,6 +6,8 @@ import {
   type AcpConnection,
   ApiError,
   AcpApi,
+  codedError,
+  type CodeOf,
 } from '@althar/contracts'
 import {
   ACP_PROFILES,
@@ -27,11 +29,14 @@ import { adapterNode } from '@althar/provider-adapters'
 
 import { Agents, RuntimeConfig, type AgentEntry } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
-import { Installs } from './installs'
+import { Background } from '../../kit/background/background'
+import { Installs, isInstalled } from './installs'
 import { change, timestamp } from '../../store/records/records'
 import { redact } from '../../store/artifacts/diagnostics'
 
-const refused = (message: string) => new ApiError({ reason: 'AcpConnectionRefused', message })
+/** A person's own agent connection not changed, by why; one blocked in the words of the agents' catalog. */
+const refused = (why: Exclude<CodeOf<'AgentConnectionRefused'>['why'], 'unknown'>, said?: string) =>
+  codedError({ _tag: 'AgentConnectionRefused', why }, { reason: 'AcpConnectionRefused', ...(said === undefined ? {} : { said }) })
 const keyOf = (device: string, id: string) => `acp:${device}:${id}`
 const profiles: ReadonlyArray<AcpCatalogItem> = ACP_PROFILES.map((profile) => ({
   ...profile,
@@ -58,6 +63,17 @@ export class AgentCatalog extends Context.Service<
       const agents = yield* Agents
       const installs = yield* Installs
       const config = yield* RuntimeConfig
+      const workers = config.workers
+      if (workers?.wantAgents !== undefined)
+        yield* (yield* Background).every(
+          'AgentCatalog.workerPrograms',
+          '10 seconds',
+          Effect.sync(() => {
+            if (workers.enrolled?.()?.some((worker) => worker.connected) !== true) return
+            workers.wantAgents?.(agents.list.flatMap(({ definition }) => (isInstalled(installs, definition) ? [definition.id] : [])))
+          }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read which agents the home has', cause))),
+          { first: 'now' },
+        )
       const instance = yield* Instance
       const scope = yield* Effect.scope
       const crypto = yield* SecureRandom.SecureRandom
@@ -149,7 +165,7 @@ export class AgentCatalog extends Context.Service<
       const inactive = (id: string) =>
         Effect.gen(function* () {
           const active = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE agent_id = ${id} AND ended_at IS NULL LIMIT 1`
-          if (active.length > 0) return yield* refused('Close this agent’s active conversations before changing its connection.')
+          if (active.length > 0) return yield* refused('active')
         })
       const failure = (cause: Cause.Cause<unknown>) => {
         let error = Cause.squash(cause)
@@ -235,9 +251,7 @@ export class AgentCatalog extends Context.Service<
         ),
       )
       const write = <A, E>(effect: Effect.Effect<A, E>) =>
-        lock
-          .withPermit(effect)
-          .pipe(Effect.mapError((error) => (error instanceof ApiError ? error : refused('The connection could not be saved. Try again.'))))
+        lock.withPermit(effect).pipe(Effect.mapError((error) => (error instanceof ApiError ? error : refused('unsaved'))))
       return AgentCatalog.of({
         read: (again = false) =>
           Effect.gen(function* () {
@@ -250,21 +264,17 @@ export class AgentCatalog extends Context.Service<
         save: (input) =>
           write(
             Effect.gen(function* () {
-              if (agents.register === undefined) return yield* refused('This runtime does not support adding agents.')
-              const connection = yield* Schema.decodeUnknownEffect(ConnectionSchema)(input).pipe(
-                Effect.mapError(() => refused('Check the connection’s name, executable and arguments.')),
-              )
-              if (/\0/.test(connection.command) || connection.command.trim() !== connection.command)
-                return yield* refused('Use the executable’s path without a shell command or surrounding spaces.')
+              if (agents.register === undefined) return yield* refused('unsupported')
+              const connection = yield* Schema.decodeUnknownEffect(ConnectionSchema)(input).pipe(Effect.mapError(() => refused('invalid')))
+              if (/\0/.test(connection.command) || connection.command.trim() !== connection.command) return yield* refused('shell')
               if (
                 [connection.mode, connection.readerMode].some(
                   (mode) =>
                     mode !== null && /yolo|bypass|auto.?approve|auto.?edit|full.?access|always.?allow|unrestricted|brave/i.test(mode),
                 )
               )
-                return yield* refused('Choose modes that ask before commands and prevent a reader from editing.')
-              if (saved.get(connection.id)?.state === 'checking')
-                return yield* refused('Cancel the compatibility check before editing this connection.')
+                return yield* refused('modes')
+              if (saved.get(connection.id)?.state === 'checking') return yield* refused('checking')
               yield* inactive(connection.id)
               const changed = yield* persist({ connection, state: 'unchecked', reason: null, version: null })
               agents.remove?.(connection.id)
@@ -275,9 +285,9 @@ export class AgentCatalog extends Context.Service<
           write(
             Effect.gen(function* () {
               const value = saved.get(id)
-              if (value === undefined) return yield* refused('Save the connection before checking it.')
+              if (value === undefined) return yield* refused('not_saved')
               const blocked = acpBlocker(value.connection)
-              if (blocked !== undefined) return yield* refused(blocked)
+              if (blocked !== undefined) return yield* refused('blocked', blocked)
               if (value.state === 'checking') return revision
               yield* inactive(id)
               const checking = { ...value, state: 'checking' as const, reason: null, version: null }

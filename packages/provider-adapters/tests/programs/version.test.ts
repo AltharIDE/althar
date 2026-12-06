@@ -10,6 +10,13 @@ describe('an agent’s version', () => {
     expect(versionIn('codex-cli 0.159.3')).toBe('0.159.3')
     expect(versionIn('1.18')).toBe('1.18')
     expect(versionIn('no version here')).toBeNull()
+    expect(versionIn('build 20260101, v3..1.2.3.4')).toBe('1.2.3')
+  })
+
+  it('reads a long run of digits at once', () => {
+    // A pattern tried again from each digit went over the rest of the run each time: seconds for these.
+    expect(versionIn('1'.repeat(50_000))).toBeNull()
+    expect(versionIn(`${'1'.repeat(50_000)}.2`)).toBe(`${'1'.repeat(50_000)}.2`)
   })
 
   it('asks the agent, and has none where it can’t say or has no way to', async () => {

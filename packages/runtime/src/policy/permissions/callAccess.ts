@@ -200,6 +200,7 @@ export const callAccess = {
   GetPlanUsage: personal,
   SetDefaultEffort: personal,
   SetModelBlocked: personal,
+  SetAgentOff: personal,
   GetServerDetail: personal,
   CheckServers: personal,
   AddServer: personal,

@@ -324,7 +324,7 @@ export const needsOf = ({
 ]
 
 /** The words of a change whose pull request, or branch, stands to be looked over and accepted. */
-const TO_ACCEPT: ReadonlySet<string> = new Set([kindWords.ready, readyText.blocked, readyText.readyOnPush, readyText.checksRunning])
+const TO_ACCEPT: ReadonlySet<string> = new Set([kindWords.ready, readyText.blocked, readyText.readyOnPush, readyText.checksStuck])
 
 /**
  * Whether a ready task's line opens it to review: a review drafted, or a change to look over and accept, whatever stands in

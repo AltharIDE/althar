@@ -47,7 +47,7 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
-import { moveRun } from '../../store/records/runStates'
+import { moveRun, newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
 import { moveTask } from '../../store/records/taskStates'
@@ -658,17 +658,20 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               })
             }
             const executionId = yield* newId(Ids.workflowExecution)
-            yield* sql`INSERT INTO runs ${sql.insert({
-              id: runId,
-              projectId: task.projectId,
-              taskId,
-              planId: null,
-              workflowVersionId: last.workflowVersionId,
-              policyId,
-              parameters,
-              state: 'running',
-              createdAt: at,
-            })}`
+            yield* newRun(
+              'running',
+              {
+                id: runId,
+                projectId: task.projectId,
+                taskId,
+                planId: null,
+                workflowVersionId: last.workflowVersionId,
+                policyId,
+                parameters,
+                createdAt: at,
+              },
+              'RunShipping.openRound',
+            )
             yield* sql`INSERT INTO run_attempts ${sql.insert({
               id: yield* newId(Ids.runAttempt),
               projectId: task.projectId,
@@ -946,17 +949,20 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                 actorId,
               })
             }
-            yield* sql`INSERT INTO runs ${sql.insert({
-              id: runId,
-              projectId: task.projectId,
-              taskId,
-              planId: null,
-              workflowVersionId: last.workflowVersionId,
-              policyId,
-              parameters: encoded,
-              state: 'running',
-              createdAt: at,
-            })}`
+            yield* newRun(
+              'running',
+              {
+                id: runId,
+                projectId: task.projectId,
+                taskId,
+                planId: null,
+                workflowVersionId: last.workflowVersionId,
+                policyId,
+                parameters: encoded,
+                createdAt: at,
+              },
+              'RunShipping.ship',
+            )
             yield* sql`INSERT INTO run_attempts ${sql.insert({
               id: yield* newId(Ids.runAttempt),
               projectId: task.projectId,

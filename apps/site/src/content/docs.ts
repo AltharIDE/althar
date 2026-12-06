@@ -16,6 +16,8 @@ export type Block =
   | { p: string }
   /** A command, in a terminal, with a copy button. */
   | { terminal: string }
+  /** Several lines to type or keep, as a file or a terminal shows them, with a copy button; `#` lines are comments. */
+  | { code: string; file?: string }
   /** A card for each system, with what it installs from. */
   | { systems: readonly { os: Os; files: string }[] }
   /** Steps in order, numbered. */
@@ -25,13 +27,17 @@ export type Block =
   /** A screen from the brand pack, framed as the home page frames them (src/docs/pictures/). */
   | { shot: Shot; alt: string; caption: string }
   /** A drawing of how Althar's parts fit (src/docs/Drawing.tsx). */
-  | { drawing: 'how-it-fits'; caption: string }
+  | { drawing: Drawing; caption: string }
+  /** A table: its head, then its rows, each cell running text. */
+  | { table: { head: readonly string[]; rows: readonly (readonly string[])[] } }
   /** Words on screen, each with what it means: a board's lanes, a project's views. */
   | { terms: readonly { term: string; says: string }[] }
   /** A card for each agent Althar runs (AGENT_DOCS). */
   | { agents: true }
 
 /** The brand pack's screens the docs show (brand/src/pages/screenshots.ts). */
+export type Drawing = 'how-it-fits' | 'setups' | 'trip'
+
 export type Shot = 'first-run' | 'project-home' | 'plan' | 'graph' | 'review'
 
 export interface Section {
@@ -42,7 +48,7 @@ export interface Section {
 }
 
 export interface DocPage {
-  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/tasks'
+  path: '/docs' | '/docs/agents' | '/docs/projects' | '/docs/coordinator' | '/docs/tasks' | '/docs/homes' | '/docs/workers'
   title: string
   lede: string
   sections: readonly Section[]
@@ -732,9 +738,534 @@ export const TASKS: DocPage = {
   ],
 }
 
+export const HOMES: DocPage = {
+  path: '/docs/homes',
+  title: 'Homes',
+  lede: 'A home is the computer that runs Althar’s runtime for you: your projects, their tasks, the coordinator and the agents at work. This computer is your first. A Linux server that stays on can be another, so work carries on while your computer sleeps.',
+  sections: [
+    {
+      id: 'what-a-home-is',
+      title: 'What a home is',
+      blocks: [
+        {
+          p: 'A home is one runtime and its profile: a SQLite database of its projects, tasks and their history, the tasks’ worktrees, what its agents made, and its backups. The runtime holds the database locked, so one runtime writes a profile at a time. A window is a client of a home: it reads and asks, and the work stays where the home is.',
+        },
+        {
+          note: 'Nothing syncs between homes. A project lives on the home it was made on, its code stays there, and a project doesn’t move from one home to another.',
+        },
+      ],
+    },
+    {
+      id: 'setups',
+      title: 'Four ways to set it up',
+      blocks: [
+        {
+          p: 'Where you look, where the home is, and where its agents work can be one computer or several. Start with the first; each of the others adds a machine for a reason.',
+        },
+        {
+          drawing: 'setups',
+          caption: 'Four setups, from one computer to a server home with workers, and which keep working while your computer sleeps.',
+        },
+      ],
+    },
+    {
+      id: 'connecting',
+      title: 'How a window reaches a home',
+      blocks: [
+        {
+          table: {
+            head: ['', 'How it connects', 'Who it speaks as'],
+            rows: [
+              ['This computer’s window', 'To the runtime in a process of its own beside it.', 'You: what you write there is your word.'],
+              [
+                'Over SSH',
+                'Your own OpenSSH, keys and known hosts, with no forwarding, runs `althar-host connect-stdio` on the server. The home’s ID and API version are checked before any call.',
+                'A socket: it can’t speak for you.',
+              ],
+              [
+                'With a pairing code',
+                'HTTPS and WebSocket to the home’s listener, port 6769 by default, its certificate pinned by the code. Each reconnect signs a fresh challenge with a device key kept in your OS keyring.',
+                'A socket: it can’t speak for you.',
+              ],
+            ],
+          },
+        },
+        {
+          p: 'Disconnecting never cancels anything. Work the home took on carries on, and a window comes back from where its history left off. Each command carries an ID: sent again, it returns the result it had, and one cut off before its result was known is marked unknown rather than run twice.',
+        },
+      ],
+    },
+    {
+      id: 'your-word',
+      title: 'Who may do what',
+      blocks: [
+        {
+          p: 'Who a call comes from is set by the connection, never by the call. Your own window on this computer speaks for you. A socket, which is what a window over SSH, a paired device and the command line are, can’t: nothing on a computer can tell your client apart from an agent running as your user.',
+        },
+        {
+          terms: [
+            {
+              term: 'A socket can',
+              says: 'Read everything, start tasks, talk to leads, make projects, sign the home’s agents in, connect its code hosts, change most of its settings, settle, reshape and stop tasks.',
+            },
+            {
+              term: 'Only your word can',
+              says: 'Answer a permission or a question; push, merge, ship or post; turn an automation on or run it; loosen what agents may do; set a task’s goal; and anything that can’t be undone, such as removing a project or a task’s folder.',
+            },
+          ],
+        },
+        {
+          note: 'On a server’s home, permissions can be answered from a paired window with a FIDO2 security key the server’s administrator registers in `/etc/althar`: each answer is confirmed in the browser with the key and its PIN.',
+          yours: true,
+        },
+      ],
+    },
+    {
+      id: 'this-computer',
+      title: 'This computer as a home',
+      blocks: [
+        {
+          p: 'On this computer, the runtime runs beside the window, in a process of its own. Work outlives the window, not the app: on a Mac, Althar keeps working when its last window closes; on Windows and Linux, when you’ve chosen to keep it working in the background. Quit asks first while leads, reviews, helpers or runs are at work. Quitting stops every agent, and each carries on with its turn at the next launch.',
+        },
+        {
+          p: '**Open Althar at login** starts it with no window on a Mac and on Windows, so automations run. **Keep this computer awake while work runs**, in **Settings › Work on this computer**, stops idle sleep, though not on battery unless you say so. Closing a laptop’s lid still sleeps it, and that stops every agent.',
+        },
+      ],
+    },
+    {
+      id: 'setting-up',
+      title: 'Setting up a home on a server',
+      blocks: [
+        {
+          p: 'A server’s home is `althar-host`: the same runtime, run by Node as a systemd user service of a login on a 64-bit Linux machine, x64 or arm64. It needs that login’s user service manager, and lingering, so it keeps running after you log out and starts after a reboot.',
+        },
+        {
+          steps: [
+            'In Althar, open **File › Computers…** (⌘⇧H, or Ctrl+Shift+H) and choose **Connect a home…**, then **Set one up** and **Over SSH**.',
+            'Type the server’s address as you would after `ssh`. Althar checks a signed release of the host against its pinned release key, installs it there and starts its service, a step at a time. Setting up carries on with the dialog closed, and after Althar restarts.',
+            'The home opens in a window of its own, on its welcome: sign its agents in and connect its code hosts there.',
+          ],
+        },
+        {
+          p: 'By hand, from a release or a checkout built from source, initialise a profile, install the service and wait for it:',
+        },
+        {
+          code: `althar-host init --project /absolute/path/to/repository --json
+althar-host install-service --start
+althar-host status --wait --json   # "state":"ready", and the home's ID`,
+        },
+        { note: 'Homes are still experimental. Expect some rough edges, and use Report a problem to tell us what you run into.' },
+      ],
+    },
+    {
+      id: 'the-service',
+      title: 'The service',
+      blocks: [
+        {
+          p: 'The service is `althar-host.service`, a systemd user unit. systemd delivers its master key, it announces itself ready only once its API answers, restart loops are rate-limited, and stopping it stops its whole process group, detached agents included.',
+        },
+        {
+          code: `journalctl --user -u althar-host.service -n 60
+systemctl --user restart althar-host.service
+sudo loginctl enable-linger <user>   # keep it running after you log out`,
+        },
+        {
+          p: 'As it starts, the home asks its login’s shell what a terminal there has (`$SHELL -i -l`, for up to ten seconds) and runs its agents and their MCP servers with that PATH and those variables. Put what they need in `~/.profile`, `~/.bashrc` or `~/.zshrc`, and restart the home. Each agent’s errors go to the journal:',
+        },
+        { code: `journalctl --user -u althar-host.service -g 'agent stderr' -n 100` },
+        {
+          p: 'Its MCP servers and skills are that login’s own. A window on the home offers the ones your computer has that it hasn’t, at the top of **Settings › MCP servers** and **Settings › Skills**.',
+        },
+      ],
+    },
+    {
+      id: 'files',
+      title: 'Where a server’s home keeps its files',
+      blocks: [
+        {
+          table: {
+            head: ['What', 'Where'],
+            rows: [
+              ['Its profile: database, artifacts, encrypted secrets, backups', '`~/.local/share/althar-host`'],
+              ['Its tasks’ worktrees', '`<profile>/worktrees`'],
+              ['The master key for its secrets', '`~/.config/althar-host/master-key`'],
+              ['Its service', '`~/.config/systemd/user/althar-host.service`'],
+              ['The release it runs, and updates', '`~/.local/share/althar-host-program`'],
+            ],
+          },
+        },
+        {
+          p: 'Each follows `XDG_DATA_HOME` and `XDG_CONFIG_HOME`, and `--profile`, `--worktrees` and `--key-file` move them. The home records its worktrees’ path and expects it at the next start: to move them, stop it, repair git’s worktree links and update the recorded path first.',
+        },
+      ],
+    },
+    {
+      id: 'pairing',
+      title: 'Pairing over HTTPS',
+      blocks: [
+        {
+          p: 'Over a network your computer can reach, such as Tailscale, a home can listen for paired windows and phones. Give it its address and a certificate for it, which can be self-signed:',
+        },
+        {
+          code: `althar-host configure-network --profile /path/to/profile \\
+  --origin https://home.example:6769 --listen-address 0.0.0.0 \\
+  --tls-certificate /private/tls/certificate.pem --tls-key /private/tls/key.pem
+systemctl --user restart althar-host.service
+althar-host pair --profile /path/to/profile`,
+        },
+        {
+          p: '`pair` prints a code. In Althar, **Connect a home…** with the code: it pins the home’s certificate and enrolls one device. A code expires after five minutes, or when the home restarts. `althar-host devices` lists paired devices and `revoke-device` ends one’s connections at once. Changing the TLS key means pairing again; a renewal with the same key doesn’t.',
+        },
+      ],
+    },
+    {
+      id: 'sleep-and-offline',
+      title: 'When a computer sleeps or goes offline',
+      blocks: [
+        {
+          table: {
+            head: ['', 'This computer as home', 'A home on a server'],
+            rows: [
+              [
+                'You close the window',
+                'Work carries on, on a Mac; elsewhere, when Althar keeps working in the background',
+                'Work carries on, and the window reconnects where it was',
+              ],
+              ['You quit Althar', 'Every agent stops, and carries on at the next launch', 'Nothing stops: only your window closes'],
+              ['Your computer sleeps', 'Every agent stops', 'Work carries on'],
+              [
+                'Your computer goes offline',
+                'Work under way waits for the connection, then carries on in the same session; new work waits too',
+                'Your window reconnects when you’re back',
+              ],
+              [
+                'The home restarts',
+                'Interrupted turns carry on; nothing outside is done twice',
+                'The same, and windows reconnect by themselves',
+              ],
+            ],
+          },
+        },
+        { p: 'A worker doesn’t keep work going without its home: see [Workers](/docs/workers#when-a-worker-drops).' },
+      ],
+    },
+    {
+      id: 'updates',
+      title: 'Updates',
+      blocks: [
+        {
+          p: 'Each home updates on its own. A server’s home checks hourly, downloads a release, verifies its Ed25519 signature against the release key it was set up with, and stages it. It applies a release when you say: from its window, under the Updates glyph, which asks first where a restart would stop tasks, or by hand:',
+        },
+        {
+          code: `launcher="$HOME/.local/share/althar-host-program/launcher"
+sh "$launcher" update-status
+sh "$launcher" update --apply --wait`,
+        },
+        {
+          p: 'A release that changes the API or the database’s format is never applied on its own (`--allow-incompatible`); a window over SSH applies one that only moves the data, after asking once. Before applying, the updater snapshots the database and checks storage. If preparing fails, it restores the snapshot and restarts the release before; if a compatible release fails to start, it switches back and keeps newer writes.',
+        },
+        {
+          p: 'A window and a home of the same major version work together, whichever is newer. A newer window greys out what an older home can’t do yet, and says so; across major versions, it says which one to update.',
+        },
+      ],
+    },
+    {
+      id: 'secrets-and-backups',
+      title: 'Secrets and backups',
+      blocks: [
+        {
+          p: 'A server’s home keeps the secrets of its code hosts and trackers in a vault of AES-256-GCM envelopes, encrypted with a 32-byte master key kept outside its profile, backups and worktrees. The home checks the key’s permissions and fingerprint as it starts, and refuses a wrong or missing one rather than start without its secrets. Where `systemd-creds` is available, the key can be sealed to the machine. Agents’ sign-ins aren’t in the vault: each agent keeps its own.',
+        },
+        {
+          p: 'To back a home up, stop it, and copy its profile, its projects’ repositories and its worktrees with their owners and permissions. Keep the master key apart: a copy of both together is a copy anyone can open. On a restored machine, sign the agents in again.',
+        },
+      ],
+    },
+    {
+      id: 'trust',
+      title: 'What a home trusts',
+      blocks: [
+        {
+          p: 'The home and its agents run as the login it’s installed for, and share that login’s files: file modes and a stripped environment don’t isolate one process of a user from another. Give a home a login of its own, with only what its projects need.',
+        },
+      ],
+    },
+    {
+      id: 'troubleshooting',
+      title: 'Troubleshooting',
+      blocks: [
+        {
+          table: {
+            head: ['What you see', 'What to do'],
+            rows: [
+              [
+                'The service doesn’t start',
+                'Read `journalctl --user -u althar-host.service -n 60`. A missing or wrongly owned master key stops it on purpose.',
+              ],
+              ['It stops when you log out', 'Turn lingering on: `sudo loginctl enable-linger <user>`.'],
+              [
+                'An MCP server won’t start in a task',
+                'Look for `agent stderr` in the journal, and check the login shell gives it its PATH and variables.',
+              ],
+              ['The window says the home is older', 'Apply its update from the window, or with `update --apply`.'],
+              [
+                'A paired window can’t connect after a certificate change',
+                'A new TLS key needs a new pairing: run `althar-host pair` again.',
+              ],
+            ],
+          },
+        },
+        { p: 'Every command and option is in the host’s [README](https://github.com/AltharIDE/althar/tree/main/apps/host#readme).' },
+      ],
+    },
+  ],
+}
+
+export const WORKERS: DocPage = {
+  path: '/docs/workers',
+  title: 'Workers',
+  lede: 'A worker is a Linux machine of yours that runs a home’s tasks: their leads, setup, tests and dev servers, there instead of on the home. The home keeps the conversation, the review and every push; the worker sends its work back as it goes. Workers are in early access.',
+  sections: [
+    {
+      id: 'what-runs-where',
+      title: 'What runs where',
+      blocks: [
+        { drawing: 'trip', caption: 'A task on a worker. Everything but the lead’s own work stays on the home.' },
+        {
+          note: 'A worker never speaks for you. It runs what its home sends, for the projects picked for it, and hands back changes for the home to review and publish.',
+        },
+      ],
+    },
+    {
+      id: 'requirements',
+      title: 'What a worker needs',
+      blocks: [
+        {
+          table: {
+            head: ['', 'What it needs'],
+            rows: [
+              ['System', '64-bit Linux, x64 or arm64, with systemd 254 or later and a user service manager'],
+              ['Its login', 'Lingering, so the worker keeps running once setup’s SSH session ends'],
+              ['Network', 'It must reach its home on port 6770; a home on your laptop means the same network, or one such as Tailscale'],
+              ['Disk', 'Room for each project’s history, up to 4 GiB, and a checkout per task'],
+              [
+                'Tools',
+                'Git for projects’ setup; its release brings Node, the agents’ adapters, and bubblewrap, ripgrep and socat for the sandbox',
+              ],
+            ],
+          },
+        },
+      ],
+    },
+    {
+      id: 'adding',
+      title: 'Adding a worker',
+      blocks: [
+        {
+          steps: [
+            'In the home’s window, open **Settings › Computers**, choose [[Add a worker]], and type its SSH address as you would after `ssh`.',
+            'Althar looks the machine over with your own OpenSSH. Logged in as root, it makes a login of its own, `althar`, with your key and lingering on. Otherwise it turns lingering on where `sudo` needs no password, or shows the line for the machine’s administrator.',
+            'It installs the worker’s signed release, which the machine downloads or your computer sends, checked against Althar’s release key before anything runs.',
+            'The release makes the worker’s own key; the home signs it and enrolls the worker under the name you gave. Althar starts `althar-worker.service` and a timer that updates it.',
+            'In **Settings › Computers**, pick the projects it works on and sign its agents in: Codex with a one-time code, Claude Code in your browser. A worker takes no task until it has a project.',
+          ],
+        },
+        {
+          p: 'For a machine you can’t reach over SSH, choose **With a code** and run the line it shows there. The code works once, for ten minutes or until the home restarts. Sign its agents in on the machine, as the worker’s login:',
+        },
+        {
+          code: `program="\${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current"
+"$program/node/bin/node" "$program/dist/althar-worker.js" sign-in --agent codex --way device`,
+        },
+      ],
+    },
+    {
+      id: 'trust',
+      title: 'How a worker and its home trust each other',
+      blocks: [
+        {
+          terms: [
+            {
+              term: 'The home',
+              says: 'Is its workers’ certificate authority. The first time it takes a worker, it makes the authority and its worker port’s certificate, kept in `<profile>/workers/authority.json`, and opens port 6770.',
+            },
+            {
+              term: 'A worker',
+              says: 'Is its key: a P-256 key that never leaves it. The home signs it as a client certificate and enrolls the worker by it. Removing the worker refuses the key.',
+            },
+            {
+              term: 'The connection',
+              says: 'Mutual TLS. The worker checks the home’s certificate names `home.althar.invalid`, whatever address it dials, and tries the home’s addresses in turn.',
+            },
+            {
+              term: 'A code',
+              says: 'Carries the home’s ID, its addresses, its authority’s certificate and a random token, of which the home keeps only a SHA-256 hash, in memory, for ten minutes.',
+            },
+            {
+              term: 'Releases',
+              says: 'Signed. Set up over SSH, your computer checks the release against its pinned key; from a code, the machine trusts the first release’s key, and every update must be signed by it.',
+            },
+          ],
+        },
+        {
+          p: 'Only your own window, or a window on the home over SSH, may add, change or remove workers; a device paired over the network may not.',
+        },
+      ],
+    },
+    {
+      id: 'running-a-task',
+      title: 'Running a task on one',
+      blocks: [
+        {
+          p: 'A plan’s **Runs on** picks a worker, or **Any free worker**, which prefers one that reported in lately, then the most free memory, disk and cores. The home checks the lead and the repositories again at Start, and reserves the worker in its ledger before sending anything. A task with up to eight repositories can run on a worker; its review runs on the home.',
+        },
+        {
+          p: 'Each worker has its own **Agents at once**, so workers add to what a home runs. The task menu’s **Runs on** moves a running task, with its work, once its lead’s turn ends.',
+        },
+      ],
+    },
+    {
+      id: 'what-moves',
+      title: 'What moves between them',
+      blocks: [
+        {
+          terms: [
+            {
+              term: 'Out to the worker',
+              says: 'A git bundle of the task’s tracked and unignored files, with the history the worker lacks. Its copy of each project’s history, `.althar-history.git`, means the first task sends up to 4 GiB of it and the rest only what’s new; the conversation says how much went. Both ends check they have room first.',
+            },
+            {
+              term: 'Back to the home',
+              says: 'Checkpoints: every 15 seconds while the folder is open, and before each turn ends or an Althar tool acts. A checkpoint is the agent’s new commits as a bundle, a patch of its uncommitted files and, where asked, of what it staged, up to 4 GiB each, streamed through files on both sides.',
+            },
+            {
+              term: 'Pushes',
+              says: 'Never from the worker. Its checkout’s git hook sends a push back to the home, which publishes with its own git sign-in and its own rules.',
+            },
+          ],
+        },
+        {
+          p: 'If the home’s copy changed on its own meanwhile, the home says there’s a conflict and the worker keeps its files. A send that’s too large says why: a large file that is neither committed nor ignored, the history, or an older worker, which takes sends of up to 128 MiB.',
+        },
+      ],
+    },
+    {
+      id: 'when-a-worker-drops',
+      title: 'When a worker drops off',
+      blocks: [
+        {
+          p: 'A worker that goes away keeps the task’s folder, with its changes since the last checkpoint, and they come home once it’s back. Before the home starts another run in that folder, the worker must confirm the old run’s processes stopped; it records each run’s control group before its agent starts.',
+        },
+        {
+          p: 'A worker doesn’t keep work going on its own. If its home is this computer and it sleeps or quits, what ran on the worker stops; for work that carries on while your computer sleeps, give it a [home on a server](/docs/homes#setting-up).',
+        },
+      ],
+    },
+    {
+      id: 'agents-and-servers',
+      title: 'Its agents and servers',
+      blocks: [
+        {
+          p: 'A worker’s agents sign in there, on accounts of their own, so what they use counts against those accounts, and a task on it offers only the models signed in there. The worker carries the programs of those agents only, under `~/.local/share/althar-worker/programs`.',
+        },
+        {
+          p: 'MCP servers reached over HTTP connect through the home, where their credentials stay. One that starts as a command must be on the worker too, under the same name, with its own configuration. Skills selected for a lead reach Codex and Claude Code leads there.',
+        },
+        {
+          p: 'Agents on a worker run as its login and can read what that login can. On newer Ubuntu, their sandbox needs an AppArmor rule, which setup adds where it may; **Check again** in **Settings › Computers** reruns the worker’s own check of its sandbox, tools and agents.',
+        },
+      ],
+    },
+    {
+      id: 'previews-and-copies',
+      title: 'Previews and local copies',
+      blocks: [
+        {
+          p: 'A dev server bound to `localhost` on the worker, that prints its HTTP address, opens as **Worker preview**: in a private Althar window, through the home, with forms and WebSocket live reload. Its connections close when the run stops.',
+        },
+        {
+          p: 'To work on a task’s files on your computer, choose **Save a local copy** in its **Worktree** part. Althar verifies the download and saves a fresh checkout with the worker’s commits, staged files and edits; offline, it offers the home’s copy. Each copy carries `althar-snapshot.json`, saying which one it is.',
+        },
+      ],
+    },
+    {
+      id: 'files',
+      title: 'Where a worker keeps its files',
+      blocks: [
+        {
+          table: {
+            head: ['What', 'Where'],
+            rows: [
+              ['Its key, certificate, home’s authority and addresses, journal, and task checkouts', '`~/.local/share/althar-worker`'],
+              ['The release it runs, and the one before', '`~/.local/share/althar-worker-program`'],
+              [
+                'Its services',
+                '`althar-worker.service`, `althar-worker-check.service`, `althar-worker-update.timer`, in `~/.config/systemd/user`',
+              ],
+            ],
+          },
+        },
+        {
+          p: 'A run’s checkout, its helpers’ copies and its scratch go once the home has recorded how the run ended. A worker that stopped mid-run keeps them until its home settles the run, and, as it starts, clears what a crash left of runs its home is done with.',
+        },
+      ],
+    },
+    {
+      id: 'updates-and-removing',
+      title: 'Updates, and removing one',
+      blocks: [
+        {
+          p: 'A worker checks for a newer release hourly, signed by the same key, and switches to it while it runs no task. The window offers one under the Updates glyph and in **Settings › Computers**; a worker set up by hand updates on its timer, or now:',
+        },
+        {
+          code: `systemctl --user start althar-worker-update.service
+journalctl --user -u althar-worker.service        # what the worker did
+journalctl --user -u althar-worker-update.service # what its updates did`,
+        },
+        {
+          p: '**Remove** stops the home giving it work and refuses its key, and the worker takes itself off: its services, its folder and its program. Offline at the time, it does so when it next reaches its home, or now, as its login:',
+        },
+        { code: `"\${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current/althar-worker" uninstall` },
+        { p: 'Its agents’ sign-ins, `~/.codex` and `~/.claude`, stay, since they’re the agents’ own; so do its login and its lingering.' },
+      ],
+    },
+    {
+      id: 'troubleshooting',
+      title: 'Troubleshooting',
+      blocks: [
+        {
+          table: {
+            head: ['What you see', 'What to do'],
+            rows: [
+              [
+                'It never shows in Settings › Computers',
+                'Read `journalctl --user -u althar-worker.service`, and check the worker can reach its home on port 6770.',
+              ],
+              [
+                'It stops when setup’s SSH session ends',
+                'Its login doesn’t linger: run the `loginctl enable-linger` line Althar shows, then **Try again**.',
+              ],
+              [
+                'Its sandbox fails on Ubuntu',
+                'The AppArmor rule is missing: run the line setup showed for the administrator, then **Check again**.',
+              ],
+              ['A start says the send is too large', 'Commit or ignore the large file it names, or update an older worker.'],
+              [
+                'Its changes are stuck on it while it’s offline',
+                'They come home when it’s back; meanwhile, **Save a local copy** offers the home’s.',
+              ],
+            ],
+          },
+        },
+      ],
+    },
+  ],
+}
+
 export const DOC_GROUPS: readonly DocGroup[] = [
   { name: 'Get started', icon: 'goal', pages: [INSTALLING, AGENTS_PAGE], out: [] },
   { name: 'Working in Althar', icon: 'work', pages: [PROJECTS, COORDINATOR, TASKS], out: [] },
+  { name: 'Where work runs', icon: 'computer', pages: [HOMES, WORKERS], out: [] },
   {
     name: 'Building Althar',
     icon: 'terminal',

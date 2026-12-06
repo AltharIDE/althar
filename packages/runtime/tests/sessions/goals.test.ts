@@ -75,6 +75,25 @@ describe('thread goals', () => {
     }).pipe(Effect.provide(runtime()), Effect.scoped),
   )
 
+  it.live('reads a socket’s goal as another connection’s, and the window’s, a paired device’s and an older one as the person’s', () =>
+    Effect.gen(function* () {
+      const { threadId } = yield* newTask()
+      const sql = yield* SqlClient.SqlClient
+      const setBy = Effect.map(readGoal(threadId), (goal) => goal?.setBy)
+      yield* controlGoal(threadId, { action: 'set', objective: 'Verify the migration' }, 'socket')
+      assert.strictEqual(yield* setBy, 'anotherConnection')
+      // What the person's own change gives back reads so too, as the window shows it.
+      const { goal } = yield* controlGoal(threadId, { action: 'edit', objective: 'Verify the migration on staging' }, 'window')
+      assert.strictEqual(goal?.setBy, 'person')
+      assert.strictEqual(yield* setBy, 'person')
+      yield* controlGoal(threadId, { action: 'edit', objective: 'Verify the migration everywhere' }, 'paired_device')
+      assert.strictEqual(yield* setBy, 'person')
+      // One set before who set it was kept is the person's.
+      yield* sql`UPDATE thread_goals SET set_by = NULL WHERE thread_id = ${threadId}`
+      assert.strictEqual(yield* setBy, 'person')
+    }).pipe(Effect.provide(runtime()), Effect.scoped),
+  )
+
   it.live('starts the next goal round on a full lead without compacting first', () => {
     const gate = holds()
     return Effect.gen(function* () {

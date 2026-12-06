@@ -65,6 +65,7 @@ const hello = (workerId: string): AgentWorkerHello => ({
     folderFiles: false,
     folderRuns: false,
     refPuts: false,
+    keptHelpers: false,
   })),
 })
 
@@ -159,15 +160,37 @@ it.live('opens its worker port when asked, signs a worker’s own key, and takes
         anyProject: true,
         projectIds: [],
       })
+      home.wantAgents?.(['codex', 'claude', 'codex', 'not an agent'])
       // Signed in on it later, even while it runs a task: its next heartbeat says so.
       connected.send({
         case: 'heartbeat',
-        value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', sequence: 1, reportsSignIn: true, signedIn: ['codex', 'claude'] },
+        value: {
+          $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
+          wantedAgents: [],
+          sequence: 1,
+          reportsSignIn: true,
+          signedIn: ['codex', 'claude'],
+        },
       })
       yield* until(
         Effect.sync(() => home.enrolled?.()?.[0]?.signedIn),
         (signedIn) => signedIn?.length === 2,
       )
+      const firstInventory = yield* Effect.promise(connected.read)
+      assert.deepStrictEqual(firstInventory?.case === 'heartbeat' ? firstInventory.value.wantedAgents : null, ['codex', 'claude'])
+      home.wantAgents?.(['codex', 'claude', 'opencode'])
+      connected.send({
+        case: 'heartbeat',
+        value: {
+          $typeName: 'althar.worker.v1.AgentWorkerHeartbeat',
+          wantedAgents: [],
+          sequence: 2,
+          reportsSignIn: false,
+          signedIn: [],
+        },
+      })
+      const nextInventory = yield* Effect.promise(connected.read)
+      assert.deepStrictEqual(nextInventory?.case === 'heartbeat' ? nextInventory.value.wantedAgents : null, ['codex', 'claude', 'opencode'])
       // No project picked: it takes no work. Picked, it takes that project's, by its name.
       assert.deepStrictEqual(home.list(projectId), [])
       yield* home.admin!.assign(grant.workerId, [projectId])

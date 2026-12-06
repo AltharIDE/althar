@@ -4,7 +4,7 @@ import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-
 import { Duration, Effect, Option, Queue, type Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
-import { moveAttention } from '../../store/records/attentionRequests'
+import { moveAttention, openAttention } from '../../store/records/attentionRequests'
 import type { Busy } from '../busy/busy'
 import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
@@ -122,17 +122,19 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
             SELECT id FROM attention_requests WHERE task_id = ${run.taskId} AND kind = 'checkout' AND state = 'open'`
         if (open !== undefined) return
         const id = yield* newId(Ids.attentionRequest)
-        yield* sql`INSERT INTO attention_requests ${sql.insert({
-          id,
-          projectId: run.projectId,
-          taskId: run.taskId,
-          nodeAttemptId: attemptId,
-          kind: 'checkout',
-          addresseeActorId: instance.personId,
-          payload: JSON.stringify({ ...ask, seen }),
-          state: 'open',
-          createdAt: yield* timestamp,
-        })}`
+        yield* openAttention(
+          {
+            id,
+            projectId: run.projectId,
+            taskId: run.taskId,
+            nodeAttemptId: attemptId,
+            kind: 'checkout',
+            addresseeActorId: instance.personId,
+            payload: JSON.stringify({ ...ask, seen }),
+            createdAt: yield* timestamp,
+          },
+          'RunCheckouts.askCheckout',
+        )
         yield* fact({
           projectId: run.projectId,
           aggregateType: 'attention_request',

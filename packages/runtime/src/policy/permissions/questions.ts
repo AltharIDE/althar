@@ -13,7 +13,7 @@ import { Cause, Context, Deferred, Effect, Layer, Schema } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { moveAttention } from '../../store/records/attentionRequests'
+import { moveAttention, openAttention } from '../../store/records/attentionRequests'
 import { AttentionClosed, NotFound, QuestionUnanswered } from '../../kit/errors/errors'
 import { Instance } from '../../store/instance/instance'
 import { Live } from '../../store/instance/live'
@@ -268,19 +268,21 @@ export class Questions extends Context.Service<
                 fields: question.fields,
                 ...(why === undefined ? {} : { why }),
               }
-              yield* sql`INSERT INTO attention_requests ${sql.insert({
-                id: attentionId,
-                projectId: askContext.projectId,
-                taskId: askContext.taskId,
-                kind: 'question',
-                addresseeActorId: instance.personId,
-                payload: JSON.stringify(payload),
-                // Its payload keeps them too, for a release (migration 0110).
-                threadId: askContext.threadId,
-                providerSessionId: askContext.sessionId === '' ? null : askContext.sessionId,
-                state: 'open',
-                createdAt: yield* timestamp,
-              })}`
+              yield* openAttention(
+                {
+                  id: attentionId,
+                  projectId: askContext.projectId,
+                  taskId: askContext.taskId,
+                  kind: 'question',
+                  addresseeActorId: instance.personId,
+                  payload: JSON.stringify(payload),
+                  // Its payload keeps them too, for a release (migration 0110).
+                  threadId: askContext.threadId,
+                  providerSessionId: askContext.sessionId === '' ? null : askContext.sessionId,
+                  createdAt: yield* timestamp,
+                },
+                'Questions.ask',
+              )
               yield* fact({
                 projectId: askContext.projectId,
                 aggregateType: 'attention_request',

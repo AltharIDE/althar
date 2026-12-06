@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { ApiError } from '@althar/contracts'
+import { refusedAs } from '@althar/contracts'
 import { BrandMark } from '@althar/ui/foundations'
 import { Button, Problem } from '@althar/ui/primitives'
 import { ConnectActions, ConnectCard, NewRepositoryFields } from '@althar/ui/setup'
@@ -72,7 +72,7 @@ export function PutOnHost({ projectId, repository, name, branch, connection, onD
       ]).catch(() => undefined)
       onDone()
     } catch (failure) {
-      const taken = failure instanceof ApiError && failure.reason === 'PublishRefused' && failure.why === 'taken'
+      const taken = refusedAs(failure, 'PublishRefused', 'taken')
       setError({ at: taken ? 'name' : 'card', said: messageOf(failure) })
       setBusy(false)
     }

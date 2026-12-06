@@ -12,6 +12,7 @@ import {
   ClientSignature,
   type RegisteredClient,
   clientChallengeMessage,
+  codedError,
 } from '@althar/contracts'
 import { Ids, newId, now } from '@althar/domain'
 import { Clock, Context, Deferred, Effect, Layer, PubSub, Schema, Stream, type Scope } from 'effect'
@@ -24,12 +25,8 @@ const AUTHENTICATION_WINDOW = 30_000
 const MAX_CHALLENGES = 512
 const MAX_CHALLENGES_PER_DEVICE = 8
 const MAX_CLIENTS = 100
-const authenticationFailed = () =>
-  new ApiError({
-    reason: 'AuthenticationFailed',
-    message: 'This device could not authenticate. Pair it again with a new code from the home.',
-  })
-const storageFailed = () => new ApiError({ reason: 'IdentityUnavailable', message: 'Althar could not read its device identities.' })
+const authenticationFailed = () => codedError({ _tag: 'DeviceRefused', why: 'unauthenticated' }, { reason: 'AuthenticationFailed' })
+const storageFailed = () => codedError({ _tag: 'DeviceRefused', why: 'unreadable' }, { reason: 'IdentityUnavailable' })
 
 interface Registration {
   readonly name: string
@@ -66,7 +63,7 @@ export class ClientIdentities extends Context.Service<
       const list = (input: ClientListOptions = {}) =>
         Effect.gen(function* () {
           const options = yield* Schema.decodeUnknownEffect(ClientListOptions)(input).pipe(
-            Effect.mapError(() => new ApiError({ reason: 'InvalidRequest', message: 'This device list request is invalid.' })),
+            Effect.mapError(() => codedError({ _tag: 'DeviceRefused', why: 'bad_request' }, { reason: 'InvalidRequest' })),
           )
           const limit = options.limit ?? 50
           const clients = yield* sql<RegisteredClient>`
@@ -94,14 +91,11 @@ export class ClientIdentities extends Context.Service<
                 const { actorId: _actorId, ...client } = registered
                 return client
               }
-              return yield* new ApiError({
-                reason: 'ClientAlreadyRegistered',
-                message: 'This key already belongs to a device. Use a new key to change its authority or pair it again.',
-              })
+              return yield* codedError({ _tag: 'DeviceRefused', why: 'key_taken' }, { reason: 'ClientAlreadyRegistered' })
             }
             const [count] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM client_devices WHERE revoked_at IS NULL`
             if ((count?.count ?? 0) >= MAX_CLIENTS)
-              return yield* new ApiError({ reason: 'ClientLimit', message: 'Revoke an unused device before pairing another.' })
+              return yield* codedError({ _tag: 'DeviceRefused', why: 'too_many' }, { reason: 'ClientLimit' })
             const deviceId = yield* newId(Ids.device).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto))
             const createdAt = yield* now
             yield* sql`INSERT INTO devices ${sql.insert({ id: deviceId, name, createdAt })}`
@@ -113,8 +107,7 @@ export class ClientIdentities extends Context.Service<
       const revoke = (deviceId: string) =>
         Effect.gen(function* () {
           const [client] = yield* find(deviceId)
-          if (client === undefined)
-            return yield* new ApiError({ reason: 'ClientNotFound', message: 'This registered device was not found.' })
+          if (client === undefined) return yield* codedError({ _tag: 'DeviceRefused', why: 'not_found' }, { reason: 'ClientNotFound' })
           yield* sql`UPDATE client_devices SET revoked_at = coalesce(revoked_at, ${yield* now}), revision = revision + 1 WHERE device_id = ${deviceId} AND revoked_at IS NULL`
           for (const [nonce, pending] of challenges) if (pending.challenge.deviceId === deviceId) challenges.delete(nonce)
           for (const watcher of watchers.get(deviceId) ?? []) yield* Deferred.succeed(watcher, undefined)
@@ -186,10 +179,7 @@ export class ClientIdentities extends Context.Service<
           }
           const [client] = yield* find(identity.deviceId)
           if (client === undefined || client.revokedAt !== null || client.actorId !== identity.actorId || client.role !== identity.role)
-            return yield* new ApiError({
-              reason: 'ClientRevoked',
-              message: 'This device no longer has access. Pair it again with a new code from the home.',
-            })
+            return yield* codedError({ _tag: 'DeviceRefused', why: 'revoked' }, { reason: 'ClientRevoked' })
         }).pipe(Effect.mapError((error) => (error instanceof ApiError ? error : storageFailed())))
 
       const watchRevocation = (deviceId: string) =>

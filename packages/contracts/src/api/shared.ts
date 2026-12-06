@@ -224,10 +224,9 @@ export const PlanUsage = Schema.Struct({ accounts: Schema.Array(AccountUsage), e
 export type PlanUsage = typeof PlanUsage.Type
 
 /**
- * When finished tasks' folders go (ADR-056): by how each task ended
- * (`smart`: a review's at once, a merged change's after 3 days, a done
- * task's after a week, an abandoned one's after 2 weeks, sooner when space
- * runs low), one wait for all, or only when the person cleans up.
+ * When finished tasks' folders go (ADR-056): as each task finishes
+ * (`smart`, unless something still needs its folder), one wait for all, or
+ * only when the person cleans up.
  */
 export const FolderWait = Schema.Literals(['smart', 'day', 'week', 'month', 'never'])
 export type FolderWait = typeof FolderWait.Type
@@ -1873,6 +1872,8 @@ export const RunItem = Schema.Struct({
     ref: Schema.optional(Schema.NullOr(Schema.Struct({ kind: Schema.Literals(['branch', 'pull_request']), which: Schema.String }))),
     command: Schema.String,
     url: Schema.NullOr(Schema.String),
+    /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older home. */
+    shown: Schema.optional(Schema.String),
     startedAt: Schema.String,
     /** It ended: by itself, with its exit code where known and its last line; or stopped. Null while it runs. */
     ended: Schema.NullOr(
@@ -2497,6 +2498,8 @@ export const Launch = Schema.Struct({
   /** Where it runs, in words: the task's title, the default branch, or the branch it runs. */
   where: Schema.String,
   workerId: Schema.optional(Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/))),
+  /** Where a run on a worker answers, as the person reads it: its port there, by the worker's name (hermes-box:5173); `url` is then Althar's own address that reaches it. Absent off a worker, and from an older home. */
+  shown: Schema.optional(Schema.String),
   /** The branch or pull request it runs a copy of, at a glance (feature/x, PR #12 · feature/x); none for the default branch or a task's. */
   branch: Schema.optional(Schema.NullOr(Schema.String)),
 })

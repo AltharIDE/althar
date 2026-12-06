@@ -63,7 +63,7 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'deadline'): gate.check('773')
 
     def test_a_pull_requests_own_failed_checks_keep_it_out(self):
-        for name in ('desktop', 'harness', 'ui', 'windows', 'host', 'worker', 'relay', 'site', 'brand', 'report'):
+        for name in ('desktop', 'harness', 'ui', 'windows', 'host', 'worker', 'relay', 'access', 'site', 'brand', 'report'):
             with self.subTest(name=name):
                 gate = self.gate([run(1, conclusion='failure')], {1: [job(conclusion='failure')]}, (name,))
                 gate.smoke_applies.return_value = False

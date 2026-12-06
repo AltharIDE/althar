@@ -336,8 +336,29 @@ export const WorkerJustAdded: Story = {
     await userEvent.click(c.getByRole('checkbox', { name: 'meridian' }))
     await expect(args.onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_meridian'])
     await expect(c.getByText('Signed in')).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'Sign in' }))
+    await userEvent.click(c.getByRole('button', { name: 'Sign in on this worker' }))
     await expect(args.onSignIn).toHaveBeenCalledWith(ADDED.id, 'codex')
+  },
+}
+
+/** A worker's failed check, provider sign-in and unavailable home agent. */
+export const WorkerAgentStatus: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          agents: [
+            { ...ADDED.agents[0]!, started: false },
+            { id: 'opencode', name: 'OpenCode', signedIn: false, providerNames: ['OpenCode Go'] },
+            { id: 'copilot-direct', name: 'Copilot', unsupported: true },
+          ],
+        },
+      ],
+    },
+    onSignIn: fn(),
   },
 }
 

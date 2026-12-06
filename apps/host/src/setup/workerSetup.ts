@@ -455,12 +455,13 @@ const linkAll = async (folder: string, current: string) => {
 }
 
 /** The whole check (worker/workerCheck.ts), said as a step: `check done` with what it found, by agent. */
-export const check = async (out: (text: string) => void) => {
+export const check = async (out: (text: string) => void, wanted: ReadonlyArray<string> = []) => {
   const folder = workerFolder()
   const current = join(programFolder(), 'current')
   say(out, { step: 'check', state: 'started' })
   // An agent signed in here whose program went missing comes back first, as an update would have brought it.
-  await prepareAgents(running(), () => undefined).catch(() => 0)
+  await prepareAgents(running(), out, wanted).catch(() => 0)
+  if (wanted.length > 0) await writeAgents(folder, current)
   const listed = (await checkAgents(folder)).agents
   const signedIn = new Set(listed.flatMap((agent) => (agent.signedIn ? [agent.id] : [])))
   // One that can't say is tried: started, it is signed in; not, it isn't.
@@ -710,14 +711,14 @@ export const bringAgent = async (id: string, out: (text: string) => void) => {
  * are the ones it needs; the hourly check runs it too, for one that went missing. An agent that can't be brought is
  * said, and the rest go on; how many couldn't is what it returns.
  */
-export const prepareAgents = async (release: string, out: (text: string) => void) => {
+export const prepareAgents = async (release: string, out: (text: string) => void, wanted: ReadonlyArray<string> = []) => {
   const folder = workerFolder()
   const signedIn = ((await readPrivate(join(folder, 'signed-in'), 4096))?.toString('utf8') ?? '').split('\n').filter((line) => line !== '')
   const listed = system.agents(release)
   const program = programFolder()
   const current = await fs.realpath(join(program, 'current')).catch(() => undefined)
   let missing = 0
-  for (const id of signedIn) {
+  for (const id of new Set([...signedIn, ...wanted])) {
     const agent = listed.find((one) => one.id === id)
     if (agent === undefined || agent.installed !== false || agent.downloadable !== true) continue
     say(out, { step: 'prepare', state: 'started', agent: id })
@@ -937,9 +938,18 @@ export const workerMain = async (
       case 'update':
         await update(out)
         return 0
-      case 'check':
-        await check(out)
-        return 0
+      case 'check': {
+        const wanted = rest[0] === '--agents' ? rest.slice(1) : []
+        if (wanted.length > 32 || wanted.some((id) => !/^[a-z][a-z0-9-]{0,47}$/u.test(id)))
+          throw failed('InvalidRequest', 'The home asked for an invalid agent list.', 'check')
+        const found = await check(out, wanted)
+        // A later check retries programs still missing without repeatedly probing an agent whose sign-in is local.
+        return wanted.length > 0 &&
+          (!found.sandbox.starts ||
+            system.agents().some((agent) => wanted.includes(agent.id) && agent.downloadable && agent.installed === false))
+          ? 1
+          : 0
+      }
       case 'reach': {
         // Each address after --add, up to the next flag; --worker, the worker the window asks about.
         const at = rest.indexOf('--add')

@@ -8,6 +8,7 @@ import {
   AgentHomeHelloSchema,
   AgentRunReconcileSchema,
   AgentRunResumeSchema,
+  AgentHelperResumeSchema,
   AgentRunBytesSchema,
   AgentRunOutcome,
   AgentRunStartSchema,
@@ -56,6 +57,7 @@ import {
 import { makePreviewTunnels } from './agentPreviews.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { deferred, type Deferred } from './deferred.ts'
+import { AWAY, HELPER_GONE, KEPT_RUN_GONE, keptProcessOf, makeKeptRun, settleKeptRun, type KeptRun } from './agentKept.ts'
 import { framesInOrder, LEDGER_BUSY, recordWhenFree } from './ledgerFrames.ts'
 
 export {
@@ -70,6 +72,7 @@ export {
   type WorkerRefsBundle,
 } from './agentFiles.ts'
 export { readBytes, sizeOfBytes, type ReceivedFile, type WorkerBytes } from './agentReceived.ts'
+export { HELPER_GONE, KEPT_RUN_GONE } from './agentKept.ts'
 export {
   OLDER_WORKER_COMMANDS,
   type WorkerManagedCommand,
@@ -248,7 +251,7 @@ export const unreadyOf = (readiness: WorkerReadiness | undefined, providerId: st
   if (readiness === undefined) return 'The worker hasn’t checked it can run a task yet.'
   if (!readiness.sandbox.starts) return 'The worker’s agents’ sandbox can’t start there.'
   const started = readiness.agents.find((agent) => agent.providerId === providerId)
-  return started?.starts === true ? undefined : 'The worker hasn’t started this agent there, or it couldn’t.'
+  return started?.starts === true ? undefined : 'This agent isn’t ready on the worker. See Settings › Computers.'
 }
 
 /** A worker's check as it reported it, kept to what can be shown and trusted. */
@@ -350,6 +353,11 @@ export interface WorkerAgentProcess {
    */
   readonly bringRefs?: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, workspaceId?: string) => Promise<void>
   readonly readPatch: (baseTree: string, baseHead: string, workspaceId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
+  /**
+   * Its worker keeps it through a connection that drops, its helpers at work in it too, and no stream has it now: the
+   * home takes it up again as the worker's next stream says it kept it. Meanwhile what reaches the worker waits or fails.
+   */
+  readonly away?: () => boolean
 }
 
 export interface WorkerCapacity {
@@ -403,6 +411,7 @@ export interface AvailableAgentWorker {
           | 'folderFiles'
           | 'folderRuns'
           | 'refPuts'
+          | 'keptHelpers'
         >
       >
   >
@@ -449,6 +458,8 @@ interface Slot {
   readonly reconcile: (run: AgentRunAssignment) => void
   /** Takes up a run its worker kept going, as `AgentKeptRuns` wants it. Only while it waits for work. */
   readonly takeUp: (run: AgentRunAssignment, wanted: { readonly toolPort?: number; readonly repositories?: ReadonlyArray<string> }) => void
+  /** Takes up again a run the home kept through its last stream ending, its helpers with it. Only while it waits for work. */
+  readonly reattach: (run: KeptRun) => void
   /**
    * Tells it to update now, where it is idle, says it can, and its home holds it for no task: busy until it says how that
    * went, or restarts. The update counts as started from then: it can't be taken back.
@@ -495,6 +506,8 @@ interface Run {
   readonly refPuts: boolean
   /** A kept run taken up on this stream: it is ready once the worker says it resumed it. */
   readonly resumed: boolean
+  /** A task's folder its worker keeps through a dropped connection, helpers and all, as the home holds it across streams. */
+  readonly kept?: KeptRun
   /** What its send carried into the worker's copy of the project's history, once it is ready there. */
   readonly sent?: { readonly projectId: string; readonly commits: ReadonlyArray<string> }
   readonly tunnels: Set<() => void>
@@ -597,6 +610,7 @@ export const makeAgentWorkerPool = (
 ) => {
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
+  let wantedAgents: ReadonlyArray<string> = []
   const streamsOf = (workerId: string): ReadonlyArray<Slot> => [...(slots.get(workerId) ?? [])]
   /** The stream that said last what its worker is: each says the same, the latest most recently. */
   const latest = (workerId: string): Slot | undefined => streamsOf(workerId).at(-1)
@@ -630,6 +644,22 @@ export const makeAgentWorkerPool = (
   }
   /** The runs each worker kept going, as its latest stream said them, and whether it keeps more than it said. */
   const keptBy = new Map<string, ReadonlySet<string>>()
+  /**
+   * Task folders kept through a dropped connection, helpers and all, by run: what the home was given of each lasts while a
+   * worker's next stream takes it up again (`reattach`), and it is lost once one comes back without it.
+   */
+  const keptRuns = new Map<string, KeptRun>()
+  const loseKeptRun = (keptRun: KeptRun, error: Error) => {
+    if (keptRuns.get(keptRun.assignment.runId) === keptRun) keptRuns.delete(keptRun.assignment.runId)
+    settleKeptRun(keptRun, { error })
+  }
+  /** Stops a kept run on the stream that has it; with none, it ends here, and its worker stops it as its next stream says it kept it. */
+  const stopKept = (keptRun: KeptRun): Promise<AgentRunExit> => {
+    const process = keptRun.process
+    if (process !== undefined) return process.stop()
+    loseKeptRun(keptRun, new Error(AWAY))
+    return keptRun.exit.promise
+  }
   const keepsMore = new Set<string>()
   /**
    * Gives what a worker may still be at, and no stream of it holds, to its streams waiting for work: a run it kept going
@@ -644,6 +674,22 @@ export const makeAgentWorkerPool = (
       if (theirs.has(owed.runId)) continue
       const waiting = streams.find((one) => one.idle())
       if (waiting === undefined) return
+      // One the home kept through its last stream ending, its helpers with it: taken up again as it was, where the worker
+      // still keeps it; lost where it came back without it.
+      const held = keptRuns.get(owed.runId)
+      if (held !== undefined && held.workerId === workerId && held.process === undefined) {
+        if (keptThere.has(owed.runId)) {
+          waiting.reattach(held)
+          theirs.add(owed.runId)
+          continue
+        }
+        if (keepsMore.has(workerId)) continue
+        loseKeptRun(held, new Error(KEPT_RUN_GONE))
+        lose(workerId, owed.runId)
+        waiting.reconcile(owed)
+        theirs.add(owed.runId)
+        continue
+      }
       if (keptThere.has(owed.runId)) {
         if (kept === undefined) continue
         const wanted = kept.wants(workerId, owed)
@@ -755,8 +801,23 @@ export const makeAgentWorkerPool = (
           reportConnection('disconnected', slot.workerId)
         }
       }
-      if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting')
+      const keptRun = run?.kept
+      if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting' && keptRun?.given === undefined)
         lose(slot.workerId, resuming.runId)
+      // Kept by its worker, its helpers at work in it: held here for the worker's next stream to take up again, nothing of
+      // it ended but what was of this stream. One stopping, or not yet the home's, ends as any run does.
+      if (run !== undefined && keptRun !== undefined && keptRun.given !== undefined && run.phase !== 'stopping') {
+        clearTimeout(run.starting)
+        run.cleanup()
+        closeTools(run)
+        run.files.close(error)
+        run.managed.detach(error)
+        interruptSnapshot(run, error)
+        if (keptRun.given.output !== run.output) run.output.destroy()
+        delete keptRun.process
+        return
+      }
+      if (keptRun !== undefined && keptRun.given !== undefined) loseKeptRun(keptRun, error)
       if (run !== undefined) {
         clearTimeout(run.starting)
         clearTimeout(run.stopping)
@@ -923,12 +984,23 @@ export const makeAgentWorkerPool = (
         accept?.resolve(false)
       }
       const capability = capabilitiesFor(slot, placement.projectId, placement.providerId)[0]
+      // A folder kept through a dropped connection, helpers and all, where its worker keeps them.
+      const keptRun =
+        keep === true && capability?.keptHelpers === true
+          ? makeKeptRun(
+              slot.workerId,
+              { ...placement, runId: id },
+              toolPort,
+              (repositories ?? []).map((one) => one.workspaceId),
+            )
+          : undefined
       const current = newRun(id, capability, {
         starting,
         output,
         exit,
         cleanup,
         toolPort,
+        ...(keptRun === undefined ? {} : { kept: keptRun }),
         requiresSetup: plan !== undefined,
         requiresSkills: assets !== undefined,
         setupRepositories: new Set(group?.map((entry) => entry.workspaceId)),
@@ -1002,6 +1074,7 @@ export const makeAgentWorkerPool = (
         | 'resumed'
         | 'accept'
         | 'sent'
+        | 'kept'
       >,
     ): Run => {
       if (slot === undefined) throw new Error('The worker stream has no hello yet.')
@@ -1044,6 +1117,7 @@ export const makeAgentWorkerPool = (
           ? { terminals: capability.terminals }
           : { terminals: capability?.terminals === true, most: OLDER_WORKER_COMMANDS },
         busy,
+        given.kept?.helpers,
       )
       const files = makeWorkerFiles(
         id,
@@ -1083,6 +1157,9 @@ export const makeAgentWorkerPool = (
       )
       starting.unref()
       const capability = capabilitiesFor(slot, assignment.projectId, assignment.providerId)[0]
+      // Held from here on through a dropped connection, helpers and all, where its worker keeps them.
+      const keptRun =
+        capability?.keptHelpers === true ? makeKeptRun(slot.workerId, assignment, wanted.toolPort, wanted.repositories ?? []) : undefined
       const current = newRun(assignment.runId, capability, {
         starting,
         output,
@@ -1094,6 +1171,7 @@ export const makeAgentWorkerPool = (
         setupRepositories: new Set(),
         repositories: new Set(wanted.repositories ?? []),
         resumed: true,
+        ...(keptRun === undefined ? {} : { kept: keptRun }),
       })
       run = current
       const workerId = slot.workerId
@@ -1108,6 +1186,46 @@ export const makeAgentWorkerPool = (
         () => lose(workerId, assignment.runId),
       )
       sendControl({ case: 'resume', value: create(AgentRunResumeSchema, { runId: assignment.runId }) })
+    }
+    /**
+     * Takes up again on this stream a run the home kept through its last stream ending, helpers and all: each helper still
+     * at work is named with what the home has of what it said, for the worker to say the rest; nothing of it is the
+     * runtime's to take up, as what it was given of it lasts. One lost again before the worker says so stays held.
+     */
+    const reattach = (keptRun: KeptRun) => {
+      if (slot === undefined) return
+      const output = new PassThrough({ highWaterMark: MAX_BUFFERED_BYTES })
+      output.on('error', () => undefined)
+      // Its own agent is none: anything it prints is let go.
+      output.resume()
+      const exit = deferred<AgentRunExit>()
+      void exit.promise.catch(() => undefined)
+      const starting = setTimeout(
+        () => fail(status.DEADLINE_EXCEEDED, 'The worker did not take up its kept run in time.'),
+        START_TIMEOUT_MS,
+      )
+      starting.unref()
+      const { assignment } = keptRun
+      const current = newRun(assignment.runId, capabilitiesFor(slot, assignment.projectId, assignment.providerId)[0], {
+        starting,
+        output,
+        exit,
+        cleanup: () => undefined,
+        toolPort: keptRun.toolPort,
+        requiresSetup: false,
+        requiresSkills: false,
+        setupRepositories: new Set(),
+        repositories: new Set(keptRun.repositories),
+        resumed: true,
+        kept: keptRun,
+      })
+      void current.ready.promise.catch(() => undefined)
+      run = current
+      resuming = assignment
+      const helpers = [...keptRun.helpers.values()]
+        .filter((helper) => !helper.settled())
+        .map((helper) => create(AgentHelperResumeSchema, { commandId: helper.id, outputReceived: BigInt(helper.received()) }))
+      sendControl({ case: 'resume', value: create(AgentRunResumeSchema, { runId: assignment.runId, helpers }) })
     }
     /** What a run ready on this stream does, as a start or a take-up gives it. */
     const processOf = (current: Run, ready: AgentRunReady): WorkerAgentProcess => {
@@ -1322,6 +1440,7 @@ export const makeAgentWorkerPool = (
               resuming = owed
               resume(owed, wanted)
             },
+            reattach,
             update: () => {
               if (
                 closed ||
@@ -1359,6 +1478,8 @@ export const makeAgentWorkerPool = (
               reserveBeforeTransfer,
               // What comes back goes through its disk (agentReceived.ts): each part up to the protocol's 4 GiB.
               takesLargeCheckpoints: true,
+              // A kept run's helpers are taken up again with it (reattach): its worker keeps them through the stream ending.
+              keepsHelpers: true,
             }),
           })
           // What its worker may still be at, and no stream of it holds: taken up, or reconciled, on this stream.
@@ -1431,7 +1552,13 @@ export const makeAgentWorkerPool = (
             sampledAt = performance.now()
           }
           renew(AGENT_WORKER_LEASE_MS)
-          sendControl({ case: 'heartbeat', value: create(AgentWorkerHeartbeatSchema, { sequence }) })
+          sendControl({
+            case: 'heartbeat',
+            value: create(AgentWorkerHeartbeatSchema, {
+              sequence,
+              wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
+            }),
+          })
           return
         }
         if (recovering !== undefined) {
@@ -1534,12 +1661,42 @@ export const makeAgentWorkerPool = (
             (current.toolPort === undefined ? payload.value.toolsPort !== 0 : !hasPort)
           )
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid agent readiness.')
+          const keptRun = current.kept
+          const named = payload.value.helpers
+          if (
+            named.length > 0 &&
+            (keptRun === undefined ||
+              payload.case !== 'resumed' ||
+              new Set(named.map(({ commandId }) => commandId)).size !== named.length ||
+              named.some(
+                ({ commandId, inputReceived }) => !keptRun.helpers.has(commandId) || inputReceived > BigInt(Number.MAX_SAFE_INTEGER),
+              ))
+          )
+            return fail(status.INVALID_ARGUMENT, 'The worker took up helpers it wasn’t asked to.')
           clearTimeout(current.starting)
           current.cleanup()
           current.phase = 'running'
           // Taken into its copy of the history: the next send to it leaves that out, whatever its waiting stream said.
           if (current.sent !== undefined && slot !== undefined) noteSent(slot.workerId, current.sent.projectId, current.sent.commits)
-          current.ready.resolve(processOf(current, payload.value))
+          const process = processOf(current, payload.value)
+          if (keptRun === undefined) {
+            current.ready.resolve(process)
+            return
+          }
+          // Its helpers taken up go on from here, what they were sent and the worker didn't take sent again; the rest are gone.
+          for (const helper of keptRun.helpers.values()) {
+            const taken = named.find(({ commandId }) => commandId === helper.id)
+            if (taken === undefined || !current.managed.adopt(helper, Number(taken.inputReceived))) {
+              keptRun.helpers.delete(helper.id)
+              helper.lose(new Error(HELPER_GONE))
+            }
+          }
+          keptRun.process = process
+          if (keptRun.given === undefined) {
+            keptRun.given = keptProcessOf(keptRun, process, () => stopKept(keptRun))
+            keptRuns.set(keptRun.assignment.runId, keptRun)
+          }
+          current.ready.resolve(keptRun.given)
           return
         }
         if (payload.case === 'output') {
@@ -1651,6 +1808,11 @@ export const makeAgentWorkerPool = (
         interruptSnapshot(current, new Error('The agent ended before its changes were received.'))
         current.output.end()
         current.exit.resolve(payload.value)
+        const keptRun = current.kept
+        if (keptRun !== undefined) {
+          if (keptRuns.get(keptRun.assignment.runId) === keptRun) keptRuns.delete(keptRun.assignment.runId)
+          settleKeptRun(keptRun, { exit: payload.value })
+        }
         run = undefined
         resuming = undefined
         lost()
@@ -1713,6 +1875,9 @@ export const makeAgentWorkerPool = (
   return {
     connect,
     connectPreview: previews.connect,
+    wantAgents: (ids: ReadonlyArray<string>): void => {
+      wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
+    },
     /** What takes up the runs workers kept going after their streams ended (`AgentKeptRuns`). */
     keepRuns: (handlers: AgentKeptRuns): void => {
       kept = handlers
@@ -1862,7 +2027,7 @@ export const makeAgentWorkerPool = (
           new Error(
             placement.providerId === '' && known !== undefined && supports(known, placement.projectId, placement.providerId) === false
               ? 'Update this worker to open a task’s folder there with no agent of its own.'
-              : 'This worker is unavailable for that project and provider.',
+              : 'This agent isn’t available on the worker. See Settings › Computers.',
           ),
         )
       if (!validWorkerProtocolId(placement.workspaceId, 'ws_')) return Promise.reject(new Error('The worker needs a valid workspace ID.'))

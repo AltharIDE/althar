@@ -1,6 +1,7 @@
+import { Schema } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { GOAL_ROUNDS, goalCommand, nextGoal, type ThreadGoal } from '../../src/messages/goals'
+import { GOAL_ROUNDS, goalCommand, nextGoal, ThreadGoal } from '../../src/messages/goals'
 
 describe('goal commands', () => {
   it('recognizes the whole command, with an optional multiline objective', () => {
@@ -37,6 +38,16 @@ const active: ThreadGoal = {
   detail: 'Waiting for the browser',
   waiting: true,
 }
+
+describe('who set a goal, as a client reads it', () => {
+  const read = Schema.decodeUnknownSync(ThreadGoal)
+
+  it('reads none from a home of an older release, and one a newer home says that it doesn’t know as unknown', () => {
+    expect(read(active)).not.toHaveProperty('setBy')
+    expect(read({ ...active, setBy: 'anotherConnection' }).setBy).toBe('anotherConnection')
+    expect(read({ ...active, setBy: 'automation' }).setBy).toBe('unknown')
+  })
+})
 
 describe('goal transitions shared by the window and the runtime', () => {
   it('starts a trimmed objective with a fresh round budget and advances an existing revision', () => {
@@ -87,5 +98,21 @@ describe('goal transitions shared by the window and the runtime', () => {
     expect(nextGoal(paused, { action: 'resume' })).toEqual({ ...paused, status: 'active', revision: 6 })
     const exhausted: ThreadGoal = { ...paused, status: 'limited', rounds: paused.roundLimit }
     expect(nextGoal(exhausted, { action: 'resume' })).toEqual({ ...paused, status: 'active', revision: 6, rounds: 0 })
+  })
+
+  it('says who set it as its home keeps it: whoever sets or changes its objective, and another connection after anything it does', () => {
+    const theirs: ThreadGoal = { ...active, setBy: 'anotherConnection' }
+    expect(nextGoal(null, { action: 'set', objective: 'Verify refunds' }, 'anotherConnection')?.setBy).toBe('anotherConnection')
+    expect(nextGoal(theirs, { action: 'set', objective: 'Verify refunds' }, 'person')?.setBy).toBe('person')
+    expect(nextGoal(theirs, { action: 'edit', objective: 'Verify refunds' }, 'person')?.setBy).toBe('person')
+    // The person's own pause or resume leaves it as it was; another connection's makes it its own.
+    expect(nextGoal(theirs, { action: 'pause' }, 'person')?.setBy).toBe('anotherConnection')
+    const paused = nextGoal({ ...active, setBy: 'person' }, { action: 'pause' }, 'person')
+    expect(paused?.setBy).toBe('person')
+    expect(nextGoal(paused, { action: 'resume' }, 'anotherConnection')?.setBy).toBe('anotherConnection')
+    // Nothing done, nothing changes; without who makes it, who set it is left as it was, as the runtime reads it after.
+    expect(nextGoal(theirs, { action: 'resume' }, 'person')).toBe(theirs)
+    expect(nextGoal(theirs, { action: 'pause' })?.setBy).toBe('anotherConnection')
+    expect(nextGoal(null, { action: 'set', objective: 'Verify refunds' })).not.toHaveProperty('setBy')
   })
 })

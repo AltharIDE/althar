@@ -341,7 +341,7 @@ describe('a worker’s sheet', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'site' }))
     expect(onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_s'])
     expect(screen.getByText('Signed in')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in on this worker' }))
     expect(onSignIn).toHaveBeenCalledWith(ADDED.id, 'codex')
   })
 
@@ -391,7 +391,7 @@ describe('a worker’s sheet', () => {
 
   it('says to sign in on the worker itself where this window can’t reach it', () => {
     sheet({ onSignIn: vi.fn(), workers: { enabled: true, list: [{ ...ADDED, reachable: false }] } })
-    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sign in on this worker' })).toBeNull()
     expect(screen.getByText('Sign in on the worker itself: this window can’t reach it over SSH.')).toBeTruthy()
   })
 

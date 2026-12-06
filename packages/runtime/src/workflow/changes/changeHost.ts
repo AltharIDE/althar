@@ -47,6 +47,7 @@ import {
   CantMerge,
   ChangedSinceSeen,
   type GitFailed,
+  type NoRoom,
   NotFound,
   OutwardUncertain,
   PushRefused,
@@ -234,6 +235,7 @@ export interface ChangeHostDependencies {
     boolean,
     | UnknownAgent
     | GitFailed
+    | NoRoom
     | NotFound
     | SessionRunning
     | SessionFailed

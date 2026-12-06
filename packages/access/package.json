@@ -2,21 +2,20 @@
   "name": "@althar/access",
   "version": "0.0.0",
   "private": true,
-  "description": "Who may do what in a shared project, and which setup reaches whom: the permission catalog, roles, the signed access list a home enforces, and the rules agents keep when they talk across a team. Pure; shared by homes and Althar Cloud.",
+  "description": "Who may do what in a shared project, and which setup reaches whom: the permission catalog, roles, the signed access list a home enforces, and the rules agents keep when they talk across a team. The rules are Rust (core/), built to WebAssembly here and linked by Althar Cloud, so both run the same code.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
+    "build:rules": "bun scripts/build.ts",
+    "check:rules": "bun scripts/build.ts --check",
     "check": "vp check",
     "fix": "vp check --fix",
     "test": "vp test run",
     "test:coverage": "vp test run --coverage",
     "verify": "bun run check && bun run test:coverage"
-  },
-  "dependencies": {
-    "effect": "4.1.7"
   },
   "devDependencies": {
     "@althar/testing": "workspace:*",

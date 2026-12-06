@@ -64,7 +64,7 @@ describe('finished tasks’ folders under Work on this computer', () => {
     const { client } = fakeClient({ getTaskFolders: vi.fn(async () => FOLDERS) })
     withServices(<Settings />, client)
     const page = screen.getByRole('main')
-    expect(await within(page).findByText(/Reviews right away, merged after 3 days/)).toBeTruthy()
+    expect(await within(page).findByText(/As each task finishes, unless something still needs it/)).toBeTruthy()
     const legend = await within(page).findByRole('button', { name: /Can go now 2\.4 GB.*Held back 2\.3 GB/ })
     await userEvent.click(within(page).getByRole('combobox', { name: 'Remove finished tasks’ folders' }))
     await userEvent.click(within(document.body).getByRole('option', { name: 'Only when I clean up' }))

@@ -527,10 +527,11 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
   // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person: why, in its lead's line.
   const why = card.phase === 'ready' ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? null) : null
   // Something in its way is the person's, as the board has it in Needs you: a reason handed back, or its open pull request not
-  // ready to accept, or ready once they push. Its checks still running, it is under way. Nothing asks a question, so its way in
-  // opens it, rather than offering to answer one that was never asked.
-  const inTheWay = why !== null || word === readyText.blocked || word === readyText.readyOnPush
-  const checking = !inTheWay && word === readyText.checksRunning
+  // ready to accept, or ready once they push, or commits only they push while its checks run, or checks Althar gave up waiting
+  // on (checks only running, it is under way, never ready). Nothing asks a question, so its way in opens it, rather than
+  // offering to answer one that was never asked.
+  const asks: ReadonlyArray<string | null> = [readyText.blocked, readyText.readyOnPush, readyText.toPush, readyText.checksStuck]
+  const inTheWay = why !== null || asks.includes(word)
   // Waiting for a free agent, it says so, rather than that it runs.
   // Held for a usage limit, it is paused until the reset, as on the board, unless the person moves it on.
   // Discarded once it had begun: it stopped there, and says it was discarded.
@@ -541,13 +542,11 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
       ? TaskStatus.Queued
       : inTheWay
         ? TaskStatus.Yours
-        : checking
-          ? TaskStatus.Running
-          : (card.waits !== null || card.reconnects != null) && card.phase === 'running'
-            ? TaskStatus.Paused
-            : STATUS[card.phase]
+        : (card.waits !== null || card.reconnects != null) && card.phase === 'running'
+          ? TaskStatus.Paused
+          : STATUS[card.phase]
   // Said as the board says it, where its standing is what it says.
-  const said = (status === TaskStatus.Yours && inTheWay) || (status === TaskStatus.Running && checking) ? word : null
+  const said = status === TaskStatus.Yours && inTheWay ? word : null
   // Beside it, why, or what of its pull request stands first, as the board's card says it: a failed check, checks running.
   const standing = said === null ? undefined : (why ?? (card.change === null ? undefined : factsOf(card.change)[0]?.words))
   // A step held for a usage limit, or waiting for a free agent, says what it waits for, rather than what it does.
