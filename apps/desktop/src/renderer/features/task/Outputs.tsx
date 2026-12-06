@@ -404,6 +404,8 @@ export function Outputs({
           const checked = open.some((one) => one.checks != null)
           // What the lead committed since goes up first: accepting merges what the pull request has.
           // Unshipped commits belong to repositories without an open PR, so they don't hold a sibling's published PR back.
+          // Merge still waits on the task's phase (a lead at work, a task stopped), which tests hold; Merge when checks pass below
+          // goes by the pull request alone.
           const accepting = (ready || task.mergeable === true) && state === ChangeState.Ready && pushes.length === 0 && held === undefined
           const firstStanding = mergeStanding?.(first.url) ?? null
           if (open.length > 1) return track(accepting, state === ChangeState.Ready)
