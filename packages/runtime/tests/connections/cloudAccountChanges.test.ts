@@ -348,6 +348,28 @@ describe('this computer’s Althar account, signed in', () => {
     }).pipe(Effect.provide(layer), onTestClock)
   })
 
+  it.effect('gives the rest of the runtime a call on the session, renewed as its own are, and says when nobody is signed in', () => {
+    const { calls, state, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* CloudAccount
+      expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({ ok: false, reason: 'signed_out' })
+      yield* signedIn
+      yield* TestClock.adjust(Duration.minutes(10))
+      const answered = yield* account.authorized('/me/sessions', { method: 'GET' })
+      expect(answered.ok && Array.isArray(answered.body)).toBe(true)
+      expect(calls.findLast((call) => call.path === '/api/me/sessions')?.authorization).toBe('Bearer access-2')
+      // Refused as the cloud says it, unreached as null, and ended as signed out, which signs this computer out.
+      expect(yield* account.authorized('/me/deletion')).toEqual({ ok: false, reason: 'confirm_it_is_you' })
+      state.unreachable = true
+      expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({ ok: false, reason: null })
+      state.unreachable = false
+      state.ended = true
+      state.renewal = 'session_ended'
+      expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({ ok: false, reason: 'signed_out' })
+      expect((yield* account.account).ended?.why).toBe('elsewhere')
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
   it.effect('unreached, it says so and stays signed in', () => {
     const { state, layer } = cloud()
     return Effect.gen(function* () {

@@ -190,6 +190,13 @@ type Answer =
   | { readonly ok: true; readonly body: unknown }
   | { readonly ok: false; readonly reason: string | null; readonly status: number | null }
 
+/**
+ * What the cloud answered a call made on this computer's session (`authorized`): its body; or why not, as the cloud
+ * said it (`status_…` where it gave no reason), `signed_out` where nobody is signed in or the session ended, and null
+ * where the cloud couldn't be reached.
+ */
+export type CloudAnswer = { readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly reason: string | null }
+
 /** A call to the cloud: its method (POST unless said), a JSON body or raw bytes, and the session's token. */
 interface Ask {
   readonly method?: string
@@ -235,6 +242,12 @@ export class CloudAccount extends Context.Service<
     readonly confirm: Effect.Effect<{ readonly page: string }, CloudRefusal>
     readonly scheduleDeletion: Effect.Effect<{ readonly dueAt: string }, CloudRefusal>
     readonly cancelDeletion: Effect.Effect<void, CloudRefusal>
+    /**
+     * For the rest of the runtime, as the relay's keys and passes: a call to the cloud's API (`/api` before `path`) on
+     * this computer's session, its token renewed as these calls' are. A session that ended meanwhile signs this
+     * computer out, says why, and is told on the feed (`CloudAccount`), as here.
+     */
+    authorized(path: string, init?: { readonly method?: string; readonly body?: unknown }): Effect.Effect<CloudAnswer>
   }
 >()('@althar/runtime/CloudAccount') {
   static readonly layer: Layer.Layer<CloudAccount, never, RuntimeConfig | Secrets | Live> = Layer.effect(
@@ -408,19 +421,33 @@ export class CloudAccount extends Context.Service<
        * A call about the person's account, on the session: what the cloud answered, or why it refused, as the window says
        * it (`also` for what a call's refusals mean besides). A session that ended meanwhile signs this computer out.
        */
-      const authed = (path: string, init: Ask, also: Readonly<Record<string, Why>> = {}) =>
+      /**
+       * A call on the session, as the cloud answered it. Turned down, the token is renewed and it is asked again; a
+       * session that ended meanwhile signs this computer out. Fails only where nobody is signed in any more
+       * (`signed_out`) or the session couldn't be renewed.
+       */
+      const onSession = (path: string, init: Ask): Effect.Effect<Answer, CloudRefusal> =>
         Effect.gen(function* () {
           let answer = yield* ask(path, { ...init, token: (yield* fresh(false)).accessToken })
           // Turned down: the session may have ended meanwhile, which renewing it says.
           if (!answer.ok && answer.status === 401) answer = yield* ask(path, { ...init, token: (yield* fresh(true)).accessToken })
-          if (answer.ok) return answer.body
-          if (answer.status === null || answer.status >= 500) return yield* refused('unreachable')
-          if (answer.status === 401 || answer.reason === 'session_ended') {
+          if (!answer.ok && (answer.status === 401 || answer.reason === 'session_ended')) {
             const session = yield* kept
             if (session !== null) yield* lock.withPermits(1)(endHere('elsewhere', session.person))
             return yield* refused('signed_out')
           }
-          return yield* refused((answer.reason === null ? undefined : (also[answer.reason] ?? REFUSED[answer.reason])) ?? 'refused')
+          return answer
+        })
+
+      /**
+       * A call about the person's account, on the session: what the cloud answered, or why it refused, as the window says
+       * it (`also` for what a call's refusals mean besides).
+       */
+      const authed = (path: string, init: Ask, also: Readonly<Record<string, Why>> = {}) =>
+        Effect.flatMap(onSession(path, init), (answer) => {
+          if (answer.ok) return Effect.succeed(answer.body)
+          if (answer.status === null || answer.status >= 500) return refused('unreachable')
+          return refused((answer.reason === null ? undefined : (also[answer.reason] ?? REFUSED[answer.reason])) ?? 'refused')
         })
 
       const decoded = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, body: unknown) =>
@@ -571,6 +598,18 @@ export class CloudAccount extends Context.Service<
       })
 
       return CloudAccount.of({
+        authorized: (path, init = {}) =>
+          onSession(path, {
+            ...(init.method === undefined ? {} : { method: init.method }),
+            ...(init.body === undefined ? {} : { body: init.body }),
+          }).pipe(
+            Effect.map((answer): CloudAnswer =>
+              answer.ok ? answer : { ok: false, reason: answer.status === null ? null : answer.reason },
+            ),
+            Effect.catch((refusal) =>
+              Effect.succeed<CloudAnswer>({ ok: false, reason: refusal.why === 'signed_out' ? 'signed_out' : null }),
+            ),
+          ),
         account: Effect.gen(function* () {
           const session = yield* kept
           const ended = session === null ? yield* keptEnded : null
