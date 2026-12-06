@@ -170,3 +170,15 @@ export const OfferOn: Story = {
     await expect(canvasElement.textContent).toBe('')
   },
 }
+
+/** Adding a worker with the relay off: a worker away from this Mac's network reaches it once it's on. */
+export const OfferWorkerOff: Story = {
+  render: () => (
+    <div style={{ maxWidth: 620 }}>
+      <RelayOffer {...offerArgs} at="worker" stage={{ kind: 'off' }} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Only a worker on this Mac’s network reaches it.')).toBeVisible()
+  },
+}

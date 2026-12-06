@@ -1,8 +1,9 @@
 import { ApiError, codeWords, type RelayReach } from '@althar/contracts'
 import type { RelayMissedView, RelayStage } from '@althar/ui/setup'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
+import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 
 /*
@@ -63,6 +64,11 @@ export function useRelay() {
     retry: false,
     refetchInterval: (query) => (query.state.data?.state === 'connecting' ? CONNECTING_EVERY : RESTING_EVERY),
   })
+  // Signing in turns it on, and signing out stops it: read again as either happens, not at the next round.
+  const signedIn = useQuery(reads(client).cloudAccount()).data?.person != null
+  useEffect(() => {
+    void queries.invalidateQueries({ queryKey: RELAY })
+  }, [signedIn, queries])
   // Shown as asked at once; the home's answer, or what it was before, once it comes.
   const optimistic = (next: (was: RelayReach) => RelayReach) => {
     setProblem(null)

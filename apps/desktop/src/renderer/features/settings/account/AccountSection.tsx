@@ -16,6 +16,7 @@ import { SettingGroup } from '@althar/ui/setup'
 import { useEffect, useState } from 'react'
 
 import { type CloudAccountModel, useCloudAccount } from '../../../shared/account/useCloudAccount'
+import { AccountRelay } from '../../relay/RelayPlaces'
 import { type CloudSignInModel, useCloudSignIn } from '../../../shared/account/useCloudSignIn'
 import s from './AccountSection.module.css'
 
@@ -50,6 +51,7 @@ export function AccountSection({ signInAsked = false }: { signInAsked?: boolean 
         onRemovePicture={model.removePicture}
         problems={model.problems}
       />
+      <AccountRelay />
       <SignInWays
         ways={model.ways.rows}
         failed={model.ways.failed}

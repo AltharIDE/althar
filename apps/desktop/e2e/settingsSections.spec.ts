@@ -48,7 +48,6 @@ const SERVERS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
 const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : process.platform === 'win32' ? 'this PC' : 'this computer'
 
 const GROUPS = [
-  ['Your account', 'account'],
   ['Agents', 'agents'],
   ['MCP servers', 'mcp-servers'],
   ['Skills', 'skills'],

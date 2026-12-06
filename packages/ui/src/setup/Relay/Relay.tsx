@@ -71,6 +71,10 @@ export interface RelayText extends RelayWireText {
   offerOff: string
   offerCopied: string
   offerOn: string
+  workerOut: string
+  workerAgain: string
+  workerOff: string
+  workerOn: string
 }
 
 export const relayText: RelayText = {
@@ -104,6 +108,10 @@ export const relayText: RelayText = {
   offerOff: `Your phone reaches ${device.this} only on its Wi-Fi.`,
   offerCopied: `Phones can’t reach ${device.this} from away: another computer is using its relay key.`,
   offerOn: 'Reachable from anywhere',
+  workerOut: `Sign in, and a worker away from ${device.this}’s network reaches it through Althar’s relay. Free.`,
+  workerAgain: `A worker away from ${device.this}’s network reaches it again once you sign in.`,
+  workerOff: `Only a worker on ${device.this}’s network reaches it.`,
+  workerOn: `A worker away from ${device.this}’s network reaches it now.`,
   relay: 'Althar’s relay',
   linking: 'linking',
   displaced: 'displaced',
@@ -309,6 +317,8 @@ export function RelayBand({ stage, here, phone, missed, onTurnOn, onSignIn, onNe
 /* ---- the line at the foot of Pair a phone -------------------------------------------------- */
 
 export interface RelayOfferProps extends Omit<Common, 'here' | 'phone'> {
+  /** Whose dialog's foot it's at: Pair a phone's, or Add a worker's. */
+  readonly at?: 'phone' | 'worker'
   readonly onTurnOn: () => void
   readonly onSignIn: () => void
   readonly onNewKey: () => void
@@ -316,8 +326,13 @@ export interface RelayOfferProps extends Omit<Common, 'here' | 'phone'> {
   readonly under?: ReactNode
 }
 
-export function RelayOffer({ stage, onTurnOn, onSignIn, onNewKey, under, text, className }: RelayOfferProps) {
-  const t = { ...relayText, ...text }
+export function RelayOffer({ stage, at = 'phone', onTurnOn, onSignIn, onNewKey, under, text, className }: RelayOfferProps) {
+  const base = { ...relayText, ...text }
+  // A worker's words where it's Add a worker's foot; the rest as Pair a phone's.
+  const t =
+    at === 'worker'
+      ? { ...base, offerOut: base.workerOut, offerAgain: base.workerAgain, offerOff: base.workerOff, offerOn: base.workerOn }
+      : base
   // Turned on from this line: it says so once, rather than vanishing under the press.
   const [pressed, setPressed] = useState(false)
   const press = (act: () => void) => () => {

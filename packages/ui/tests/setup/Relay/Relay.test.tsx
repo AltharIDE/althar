@@ -96,6 +96,13 @@ describe('Pair a phone’s line', () => {
     expect(container.textContent).toBe('')
   })
 
+  it('speaks of a worker at the foot of Add a worker', () => {
+    const { rerender } = render(<RelayOffer at="worker" stage={{ kind: 'out' }} {...handlers()} />)
+    expect(screen.getByText('Sign in, and a worker away from this Mac’s network reaches it through Althar’s relay. Free.')).toBeVisible()
+    rerender(<RelayOffer at="worker" stage={{ kind: 'off' }} {...handlers()} />)
+    expect(screen.getByText('Only a worker on this Mac’s network reaches it.')).toBeVisible()
+  })
+
   it('turned on from it, says so once it’s on, rather than vanishing under the press', async () => {
     const on = handlers()
     const { rerender } = render(<RelayOffer stage={{ kind: 'off' }} {...on} />)

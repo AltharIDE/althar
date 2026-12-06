@@ -39,6 +39,7 @@ export const CLOUD_BENEFITS: readonly CloudBenefit[] = [
     key: 'anywhere',
     title: 'This computer, from anywhere',
     line: 'Your phone and other computers reach it through Althar’s relay, encrypted end to end. Free.',
+    now: 'Now, free',
   },
   { key: 'homes', title: 'Cloud homes', line: 'Your projects in a home Althar runs for you, always on, with your laptop shut.' },
   { key: 'sandboxes', title: 'Cloud sandboxes', line: 'Tasks run in sandboxes of their own in Althar Cloud, while this computer sleeps.' },

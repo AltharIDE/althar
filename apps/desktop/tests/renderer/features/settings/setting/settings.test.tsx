@@ -374,7 +374,6 @@ describe('the Settings tab', () => {
           .getAllByRole('button')
           .map((one) => one.textContent),
       ).toEqual([
-        'Your account',
         'Agents, needs you',
         'MCP servers',
         'Skills',
