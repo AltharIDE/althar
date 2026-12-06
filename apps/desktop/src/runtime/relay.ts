@@ -125,7 +125,8 @@ const refusedAs = (reason: string | null): Standing | 'retry' | 'register' => {
   if (reason === 'no_relay_key') return 'register'
   if (reason === 'unauthenticated' || reason === 'signed_out' || reason === 'status_401')
     return { on: true, state: 'signed_out', why: 'lapsed' }
-  if (reason === 'not_found' || reason === 'removed' || reason === 'status_404') return { on: true, state: 'signed_out', why: 'removed' }
+  // Said by the cloud: a bare 404 is a cloud with no such route, not a computer removed.
+  if (reason === 'not_found' || reason === 'removed') return { on: true, state: 'signed_out', why: 'removed' }
   return { on: true, state: 'stopped', problem: REFUSED }
 }
 
