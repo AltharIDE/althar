@@ -23,7 +23,7 @@ interface Call {
 }
 
 /** Althar Cloud's sign-in by a code, faked as its API answers: the code, each poll in turn, and who is signed in. */
-const cloud = (options: { readonly polls?: ReadonlyArray<Poll>; readonly unreachable?: boolean } = {}) => {
+const cloud = (options: { readonly polls?: ReadonlyArray<Poll>; readonly unreachable?: boolean; readonly accounts?: boolean } = {}) => {
   const kept = new Map<string, string>()
   const calls: Array<Call> = []
   const opened: Array<string> = []
@@ -75,6 +75,7 @@ const cloud = (options: { readonly polls?: ReadonlyArray<Poll>; readonly unreach
         worktreeRoot: tmpdir(),
         appVersion: 'test',
         deviceName: 'Mara’s MacBook Pro',
+        accounts: options.accounts ?? true,
         cloudOrigin: 'https://cloud.test/',
         fetch,
         openUrl: (link) => Effect.sync(() => (opened.push(link), true)),
@@ -251,5 +252,69 @@ describe('this computer’s Althar account', () => {
       yield* after(30)
       expect(polledOf(calls)).toHaveLength(0)
     }).pipe(Effect.provide(layer), onTestClock)
+  })
+
+  describe('behind its feature flag, off', () => {
+    it.effect('reaches nothing, and leaves a session kept from before as it was', () => {
+      const { calls, opened, kept, layer } = cloud({ polls: ['tokens'] })
+      return Effect.gen(function* () {
+        const account = yield* CloudAccount
+        // Signed in while accounts were on, as a developer's computer is.
+        const { flowId } = yield* account.start
+        yield* settle
+        yield* after(5)
+        expect((yield* stateOf(flowId)).state).toBe('done')
+        const was = new Map(kept)
+        const before = calls.length
+
+        yield* account.turn(false)
+        expect(yield* account.on).toBe(false)
+        // Nobody reads as signed in, and nothing of the account can be asked or changed.
+        expect(yield* account.account).toEqual({ person: null })
+        const off = yield* account.start
+        expect(off.state).toEqual({ state: 'failed', message: 'Althar accounts aren’t available yet.' })
+        expect(yield* account.get(off.flowId)).toEqual({ state: 'failed', message: 'Althar accounts aren’t available yet.' })
+        expect((yield* Effect.flip(account.changeProfile({ name: 'Mara' }))).why).toBe('signed_out')
+        expect((yield* Effect.flip(account.places)).why).toBe('signed_out')
+        expect((yield* Effect.flip(account.scheduleDeletion('per_1'))).why).toBe('signed_out')
+        expect(yield* account.authorized('/relay/pass')).toEqual({ ok: false, reason: 'signed_out' })
+        // Signing out, or putting a line aside, forgets nothing.
+        yield* account.signOut
+        yield* account.putEndingAside
+        // Nor is who is signed in read again, however long it runs.
+        yield* after(60 * 60)
+        expect(calls.length).toBe(before)
+        expect(opened).toHaveLength(1)
+        expect(kept).toEqual(was)
+
+        // On again: the same session, its token renewed as an hour has gone, and who it is read again at once.
+        yield* account.turn(true)
+        yield* settle
+        expect(yield* account.account).toMatchObject({ person: { id: 'per_1', name: 'Mara Okafor' } })
+        expect(calls.slice(before).map((call) => call.path)).toEqual(['/api/token', '/api/me'])
+        expect(calls.at(-2)?.body).toMatchObject({ grantType: 'refresh_token', refreshToken: 'refresh-1' })
+      }).pipe(Effect.provide(layer), onTestClock)
+    })
+
+    it.effect('starts off unless the host turns it on, and stops a sign-in under way as it goes off', () => {
+      const { calls, kept, layer } = cloud({ polls: ['pending'], accounts: false })
+      return Effect.gen(function* () {
+        const account = yield* CloudAccount
+        expect(yield* account.on).toBe(false)
+        yield* account.start
+        yield* after(30)
+        expect(calls).toHaveLength(0)
+
+        yield* account.turn(true)
+        const { flowId } = yield* account.start
+        yield* settle
+        expect((yield* stateOf(flowId)).state).toBe('code')
+        yield* account.turn(false)
+        yield* after(30)
+        expect(polledOf(calls)).toHaveLength(0)
+        // The device key made for it stays; no session was kept.
+        expect([...kept.keys()]).toEqual(['cloud-device-key'])
+      }).pipe(Effect.provide(layer), onTestClock)
+    })
   })
 })

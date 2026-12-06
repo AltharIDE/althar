@@ -185,6 +185,7 @@ const cloud = () => {
         worktreeRoot: tmpdir(),
         appVersion: 'test',
         deviceName: 'Mara’s MacBook Pro',
+        accounts: true,
         cloudOrigin: 'https://cloud.test',
         fetch,
         openUrl: (link) => Effect.sync(() => (opened.push(link), true)),
