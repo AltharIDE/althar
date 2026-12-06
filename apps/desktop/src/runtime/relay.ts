@@ -34,6 +34,17 @@ export interface RelayCloud {
   readonly changes: Stream.Stream<void>
 }
 
+/**
+ * The relay's cloud on the person's session here (`Host.cloud`): althar-cloud's routes for a person's own computer,
+ * `PUT /api/me/computers/{home}/relay-key` and `POST /api/me/computers/{home}/relay-pass`.
+ */
+export const relayCloudOf = (cloud: Host['cloud']): RelayCloud => ({
+  signedIn: cloud.signedIn,
+  registerKey: (homeId, key) => cloud.authorized(`/me/computers/${homeId}/relay-key`, { method: 'PUT', body: { key } }),
+  pass: (homeId) => cloud.authorized(`/me/computers/${homeId}/relay-pass`, { method: 'POST' }),
+  changes: cloud.changes,
+})
+
 type Standing = Parameters<Host['relayStands']>[0]
 type RelayHost = Pick<Host, 'homeId' | 'relay' | 'relayStands' | 'serveRelay'>
 
@@ -48,11 +59,15 @@ const KEY = 'relay-key.json'
 /** How long it waits before asking the cloud again after it couldn't reach it, at first and at most. */
 const RETRY_FIRST = Duration.seconds(5)
 const RETRY_MOST = Duration.minutes(5)
+const PAUSED_AGAIN = Duration.hours(1)
 
 const CLOUD_UNREACHED = 'Althar couldn’t reach Althar Cloud for this computer’s pass. It keeps trying.'
 const RELAY_UNREACHED = 'Althar’s relay can’t be reached from this network. It keeps trying.'
 const REFUSED = 'Althar Cloud refused this computer’s pass. Turn it off and on again, or sign in again.'
 const ANOTHER_ACCOUNT = 'This computer’s relay belongs to another Althar account. Sign in with that account to use it here.'
+const TOO_MANY_COMPUTERS = 'Your account reaches 20 computers from anywhere already. Turn it off on one you don’t use, then try again.'
+const TOO_MANY_KEYS = 'This account made too many new relay keys today. Try again tomorrow.'
+const KEYS_PAUSED = 'New relay keys are paused for a while at Althar Cloud. It keeps trying, and goes on by itself.'
 
 /** What is kept of the relay: whether the person wants it (unsaid: on, as signing in turns it on), and whether it ever linked. */
 interface Kept {
@@ -124,16 +139,21 @@ export const relayKeyFor = (profile: string, fresh = false) =>
  * What a refusal from the cloud means for the relay (althar-cloud's `/api/me/computers/{home}/…`): never linked, or the
  * account lost its key (register it); the key is another computer's (a fresh one); signed out (401); this computer
  * removed from the account (`home_removed`); linked to another person's account (`not_found`, which no one else can
- * take over); or refused for another reason.
+ * take over); the account erased while it asked (`unknown_actor`); too many of its computers linked, or keys replaced
+ * today; new keys paused for everyone a while (`key_changes_paused`, which clears by itself: tried again, as a cloud
+ * unreached is); or refused for another reason.
  */
-type Meant = Standing | 'retry' | 'register' | 'fresh'
+type Meant = Standing | 'retry' | 'paused' | 'register' | 'fresh'
 const refusedAs = (reason: string | null): Meant => {
   if (reason === null) return 'retry'
+  if (reason === 'key_changes_paused') return 'paused'
   if (reason === 'no_relay_key') return 'register'
   if (reason === 'key_used') return 'fresh'
   if (reason === 'unauthenticated' || reason === 'signed_out' || reason === 'status_401')
     return { on: true, state: 'signed_out', why: 'lapsed' }
-  if (reason === 'home_removed') return { on: true, state: 'signed_out', why: 'removed' }
+  if (reason === 'home_removed' || reason === 'unknown_actor') return { on: true, state: 'signed_out', why: 'removed' }
+  if (reason === 'too_many_computers') return { on: true, state: 'stopped', problem: TOO_MANY_COMPUTERS }
+  if (reason === 'too_many_key_changes') return { on: true, state: 'stopped', problem: TOO_MANY_KEYS }
   if (reason === 'not_found') return { on: true, state: 'stopped', problem: ANOTHER_ACCOUNT }
   return { on: true, state: 'stopped', problem: REFUSED }
 }
@@ -202,7 +222,9 @@ export const relayIn = (
      * The pass, from the cloud, and the key it is for: registered first where the account doesn't have it yet, again
      * where the account lost it, and a fresh one where the cloud says this one is another computer's. Each once.
      */
-    const passFor = (given: RelayKey): Effect.Effect<{ readonly pass: unknown; readonly key: RelayKey } | Standing | 'retry', ApiError> =>
+    const passFor = (
+      given: RelayKey,
+    ): Effect.Effect<{ readonly pass: unknown; readonly key: RelayKey } | Standing | 'retry' | 'paused', ApiError> =>
       Effect.gen(function* () {
         let key = given
         const register = Effect.gen(function* () {
@@ -251,9 +273,10 @@ export const relayIn = (
         let got: { readonly pass: unknown; readonly key: RelayKey } | undefined
         while (got === undefined) {
           const answer = yield* passFor(made)
-          if (answer === 'retry') {
-            yield* stand({ on: true, state: 'connecting', problem: CLOUD_UNREACHED })
-            yield* Effect.sleep(wait)
+          if (answer === 'retry' || answer === 'paused') {
+            yield* stand({ on: true, state: 'connecting', problem: answer === 'paused' ? KEYS_PAUSED : CLOUD_UNREACHED })
+            // Paused new keys clear as revoked passes age out, over days: asked again each hour, not each few minutes.
+            yield* Effect.sleep(answer === 'paused' ? PAUSED_AGAIN : wait)
             wait = Duration.min(Duration.times(wait, 2), RETRY_MOST)
             continue
           }

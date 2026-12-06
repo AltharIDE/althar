@@ -6,6 +6,7 @@ import type { SqlError } from 'effect/sql'
 import { connection, services } from './api/api'
 import { listenLocalApi } from './api/clients/apiSocket'
 import { Connectivity } from './connections/connectivity'
+import { CloudAccount, type CloudAnswer } from './connections/cloudAccount'
 import { DevicePairings, type PhoneSwitch } from './api/clients/devicePairings'
 import { type RelayControl, RelayReaches, type RelayStanding } from './api/clients/relayReach'
 import { envelope } from './store/records/envelope'
@@ -23,6 +24,7 @@ import {
   storeSize,
 } from './read/host/hostReads'
 import { Instance } from './store/instance/instance'
+import { Live } from './store/instance/live'
 import { MachineLoad } from './read/usage/machineLoad'
 import { listenNetworkApi, type NetworkApiOptions } from './api/clients/networkApi'
 import { type OpenedProject, Projects } from './workspace/projects/projects'
@@ -73,6 +75,15 @@ export interface Host {
    */
   readonly relay: (control: RelayControl, standing: RelayStanding) => Effect.Effect<void>
   readonly relayStands: (standing: RelayStanding) => Effect.Effect<void>
+  /**
+   * This computer's Althar account, as the relay asks it for its key's registration and its pass: whether someone is
+   * signed in, a call on their session (`CloudAccount.authorized`), and a word each time that changes.
+   */
+  readonly cloud: {
+    readonly signedIn: Effect.Effect<boolean>
+    readonly authorized: (path: string, init?: { readonly method?: string; readonly body?: unknown }) => Effect.Effect<CloudAnswer>
+    readonly changes: Stream.Stream<void>
+  }
   /** Opens a folder as a project on the host's own word, as its operator sets a home up: no client's command. */
   readonly openProject: (path: string) => Effect.Effect<OpenedProject, Effect.Error<ReturnType<Projects['Service']['open']>>>
   /** A folder the person chose on the host, allowed: its grant, which a window opens it by. */
@@ -146,6 +157,14 @@ export const startHost = (options: HostOptions) =>
       phones: (change, on) => Context.get(context, DevicePairings).switchable(change, on),
       relay: (control, standing) => Context.get(context, RelayReaches).switchable(control, standing),
       relayStands: (standing) => Context.get(context, RelayReaches).stands(standing),
+      cloud: {
+        signedIn: Effect.map(Context.get(context, CloudAccount).account, (account) => account.person !== null),
+        authorized: (path, init) => Context.get(context, CloudAccount).authorized(path, init),
+        changes: Context.get(context, Live).events.pipe(
+          Stream.filter((event) => event._tag === 'CloudAccount'),
+          Stream.map(() => undefined),
+        ),
+      },
       openProject: (path) =>
         Effect.flatMap(envelope('project.open', { path }), (said) => Context.get(context, Projects).open({ path, envelope: said })).pipe(
           Effect.provideContext(context),

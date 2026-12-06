@@ -9,7 +9,7 @@ import type { RelayLink, RelayLinkEvent } from '@althar/transport-node'
 import { Effect, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { type CloudAnswer, readKept, type RelayCloud, relayIn, relayKeyFor, standingOn } from '../../src/runtime/relay'
+import { type CloudAnswer, readKept, type RelayCloud, relayCloudOf, relayIn, relayKeyFor, standingOn } from '../../src/runtime/relay'
 
 type Standing = Parameters<Host['relayStands']>[0]
 type Control = Parameters<Host['relay']>[0]
@@ -273,6 +273,65 @@ describe('reaching This Mac from anywhere', () => {
       assert.lengthOf(cloud.keys, 2)
       assert.notStrictEqual(cloud.keys[1], cloud.keys[0])
       assert.strictEqual(fake.served[1]?.relayKey.publicKey, cloud.keys[1])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('asks the person’s account by the cloud’s routes for their own computers', () =>
+    Effect.gen(function* () {
+      const asked: Array<{ path: string; method?: string; body?: unknown }> = []
+      const cloud = relayCloudOf({
+        signedIn: Effect.succeed(true),
+        authorized: (path, init) =>
+          Effect.sync((): CloudAnswer => {
+            asked.push({ path, ...init })
+            return { ok: true, body: null }
+          }),
+        changes: Stream.empty,
+      })
+      yield* cloud.registerKey(HOME, 'KEY')
+      yield* cloud.pass(HOME)
+      assert.deepStrictEqual(asked, [
+        { path: `/me/computers/${HOME}/relay-key`, method: 'PUT', body: { key: 'KEY' } },
+        { path: `/me/computers/${HOME}/relay-pass`, method: 'POST' },
+      ])
+    }),
+  )
+
+  it.effect('new keys paused for a while: it keeps trying, an hour apart, and says so', () =>
+    Effect.gen(function* () {
+      const fake = fakeHost()
+      const cloud = fakeCloud()
+      cloud.registrations.push({ ok: false, reason: 'key_changes_paused' })
+      yield* relayIn(profileHere(), fake.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => fake.last()?.problem !== undefined)
+      assert.strictEqual(fake.last()?.state, 'connecting')
+      assert.match(fake.last()?.problem ?? '', /paused for a while/)
+      yield* TestClock.adjust('5 minutes')
+      assert.lengthOf(fake.served, 0)
+      yield* TestClock.adjust('1 hour')
+      yield* until(() => fake.served.length === 1)
+      assert.lengthOf(fake.served, 1)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('too many computers stops it with what to do; an account erased meanwhile is signed out', () =>
+    Effect.gen(function* () {
+      const many = fakeHost()
+      const cloud = fakeCloud()
+      cloud.registrations.push({ ok: false, reason: 'too_many_computers' })
+      yield* relayIn(profileHere(), many.host, cloud.cloud, TLS, 'Althar test')
+      yield* until(() => many.last()?.state === 'stopped')
+      assert.match(many.last()?.problem ?? '', /20 computers/)
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const erased = fakeHost()
+          const gone = fakeCloud()
+          gone.passes.push({ ok: false, reason: 'unknown_actor' })
+          yield* relayIn(profileHere(), erased.host, gone.cloud, TLS, 'Althar test')
+          yield* until(() => erased.last()?.state === 'signed_out')
+          assert.deepStrictEqual(erased.last(), { on: true, state: 'signed_out', why: 'removed' })
+        }),
+      )
     }).pipe(Effect.scoped),
   )
 
