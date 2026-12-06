@@ -2,7 +2,7 @@ import type { CanvasDownload, CanvasDownloaded, PermissionApproval, SyncedAgent 
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from '../homes/homes'
-import type { HostReleaseNews, OwnSkill, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
+import type { HostReleaseNews, OwnSkill, PairingInfo, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../main/preferences/appPreferences'
 import type { Rect, Viewport } from '../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../main/browser/page'
@@ -50,7 +50,7 @@ export interface Asks {
   // Homes, and the window's own (homes/main.ts).
   'althar:homes-state': () => HomeState
   'althar:homes-list': () => ReadonlyArray<RemoteHome>
-  'althar:homes-pairing-info': (code: string) => { readonly origin: string; readonly homeId: string; readonly expiresAt: number }
+  'althar:homes-pairing-info': (code: string) => PairingInfo
   'althar:homes-pair': (code: string, name: string) => void
   'althar:homes-answer-permission': (answer: PermissionApproval) => void
   'althar:homes-enroll-approval-key': () => void

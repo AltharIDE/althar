@@ -200,7 +200,7 @@ export const startHomeConnections = ({
     if (typeof value !== 'string') throw new Error('Paste a pairing code from the host.')
     const code = decodePairingCode(value.trim())
     if (code.expiresAt <= Date.now()) throw new Error('This pairing code expired. Create a new one on the host.')
-    return { origin: code.origin, homeId: code.homeId, expiresAt: code.expiresAt }
+    return { origin: code.origin, homeId: code.homeId, expiresAt: code.expiresAt, relayed: (code.relays?.length ?? 0) > 0 }
   })
   answer('althar:homes-pair', (event, code: unknown, name: unknown) => controller.pair(owner(event), code, name))
   const currentHttpsHome = (caller: number) => {

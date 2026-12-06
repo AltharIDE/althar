@@ -22,6 +22,14 @@ export interface HomeState {
   readonly identity?: ClientIdentity
   readonly problem?: string
 }
+/** What a pairing code says before it's used: where its home is, and whether it's reached away from there too. */
+export interface PairingInfo {
+  readonly origin: string
+  readonly homeId: string
+  readonly expiresAt: number
+  /** It came with the home's relay names: away from its network, it's reached through Althar's relay. Older windows' mains don't say. */
+  readonly relayed?: boolean
+}
 export interface CheckedHome {
   readonly checkId: string
   readonly homeId: string
@@ -234,7 +242,7 @@ export interface HomesHost {
   readonly onSetup?: (listener: (setup: HomeSetup | null) => void) => () => void
   readonly state: () => Promise<HomeState>
   readonly list: () => Promise<ReadonlyArray<RemoteHome>>
-  readonly pairingInfo?: (code: string) => Promise<{ origin: string; homeId: string; expiresAt: number }>
+  readonly pairingInfo?: (code: string) => Promise<PairingInfo>
   readonly pair?: (code: string, name: string) => Promise<void>
   readonly answerPermission?: (answer: PermissionApproval) => Promise<void>
   readonly enrollApprovalKey?: () => Promise<void>
