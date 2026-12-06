@@ -454,15 +454,15 @@ describe('the person’s word through the tool boundary', () => {
       const title = (JSON.parse(line!.content) as { title: string }).title
       assert.match(title, /^Errand on hold: .* — Althar can’t tell when it’s merged\. Ask for it again to keep it another way\.$/)
       assert.notMatch(title, /_|Watched|wait kinds|fresh word/)
-      // Held for another reason with an unwatched wait on it, the same errand says that reason, not the wait; its reminder too.
+      // Held, its line said why: days later, nothing says it again.
       yield* s.sql`UPDATE errands SET reason = '#958 went back to a draft after the person asked.', news_at = '2000-01-01T00:00:00.000Z', reminded_at = NULL WHERE id = ${id}`
       yield* s.errands.remind(s.access.projectId)
-      const lines = (yield* s.sql<{
+      const [last] = (yield* s.sql<{
         content: string
       }>`SELECT content FROM thread_items WHERE thread_id = ${s.access.threadId} AND kind = 'notice' ORDER BY sequence DESC LIMIT 1`).map(
         (item) => (JSON.parse(item.content) as { title: string }).title,
       )
-      assert.match(lines[0]!, /^Errand still on hold: .* — #958 went back to a draft after you asked\. Say go ahead to continue\.$/)
+      assert.strictEqual(last, title)
       assert.include(yield* callTool(s.access, 'test_asked', { errandId: id, step: s.step.key }), 'paused')
       assert.strictEqual(s.counts().acts, 0)
     }).pipe(Effect.provide(runtime())),
@@ -1012,37 +1012,52 @@ describe('the person’s word through the tool boundary', () => {
     }),
   )
 
-  it.live('news touching an errand resets its day without news', () =>
+  it.live('a quiet errand says so once, three days after its last news, and never again while it stays open', () =>
     errandTime((advance) =>
       Effect.gen(function* () {
         const s = yield* setup()
         const id = yield* s.errands.keep(s.access, yield* s.say(), [s.step])
-        yield* advance('23 hours')
+        yield* advance('71 hours')
         yield* s.errands.news(id)
-        yield* advance('1 hour')
+        yield* advance('2 hours')
         yield* s.errands.remind(s.access.projectId)
-        const reminders = s.sql`SELECT id FROM thread_items WHERE thread_id = ${s.access.threadId} AND content LIKE '%Errand still waits%'`
+        const reminders = s.sql<{
+          content: string
+        }>`SELECT content FROM thread_items WHERE thread_id = ${s.access.threadId} AND content LIKE '%Errand still waits%'`
         assert.lengthOf(yield* reminders, 0)
-        yield* advance('23 hours')
+        yield* advance('71 hours')
         yield* s.errands.remind(s.access.projectId)
+        const [said] = yield* reminders
+        assert.match(
+          (JSON.parse(said!.content) as { title: string }).title,
+          /^Errand still waits: .* — nothing new for three days\. Call it off if it’s no longer wanted\.$/,
+        )
+        // Not each day after, as 0.10.0's errand said it for a week; nor after more news.
+        for (let day = 0; day < 8; day++) {
+          yield* advance('25 hours')
+          if (day === 3) yield* s.errands.news(id)
+          yield* s.errands.remind(s.access.projectId)
+        }
         assert.lengthOf(yield* reminders, 1)
       }).pipe(Effect.provide(slowDays())),
     ),
   )
 
-  it.live('a held errand reminds the person once, not every day, and once more only when it is held again', () =>
+  it.live('a held errand says so once, by its hold’s line, and once more only when it is held again', () =>
     errandTime((advance) =>
       Effect.gen(function* () {
         const s = yield* setup()
         const id = yield* s.errands.keep(s.access, yield* s.say(), [s.step])
-        const held = s.sql`SELECT id FROM thread_items WHERE thread_id = ${s.access.threadId} AND content LIKE '%Errand still on hold%'`
+        const held = s.sql`SELECT id FROM thread_items WHERE thread_id = ${s.access.threadId} AND content LIKE '%Errand on hold%'`
+        const still = s.sql`SELECT id FROM thread_items WHERE thread_id = ${s.access.threadId} AND content LIKE '%Errand still%'`
         yield* s.errands.pause(s.access, id, 'The person said to wait.')
         for (let day = 0; day < 13; day++) {
           yield* advance('25 hours')
           yield* s.errands.remind(s.access.projectId)
         }
-        // Its hold said so once, then one reminder: not one each day it stays held, as the errands of 15 Nov did.
+        // Its hold said so once: not again each day it stays held, as the errands of 15 Nov did.
         assert.lengthOf(yield* held, 1)
+        assert.lengthOf(yield* still, 0)
         yield* s.errands.resume(s.access, id, yield* s.say({ kind: 'window' }, 'Go ahead now'))
         yield* s.errands.pause(s.access, id, 'The person said to wait again.')
         for (let day = 0; day < 3; day++) {
@@ -1050,11 +1065,12 @@ describe('the person’s word through the tool boundary', () => {
           yield* s.errands.remind(s.access.projectId)
         }
         assert.lengthOf(yield* held, 2)
+        assert.lengthOf(yield* still, 0)
       }).pipe(Effect.provide(slowDays())),
     ),
   )
 
-  it.live('a quiet errand says what it waits on once a day without a live session', () =>
+  it.live('an errand whose required check is missing says so once, an hour on, without a live session', () =>
     errandTime((advance) =>
       Effect.gen(function* () {
         const s = yield* setup()
@@ -1070,9 +1086,11 @@ describe('the person’s word through the tool boundary', () => {
           yield* s.sql`SELECT id FROM thread_items WHERE thread_id = ${s.access.threadId} AND content LIKE '%Errand still waits%'`,
           1,
         )
-        yield* advance('23 hours')
-        yield* s.errands.remind(s.access.projectId)
-        yield* s.errands.remind(s.access.projectId)
+        // Days on, the other errand, quiet all that time, says so once too; neither again.
+        for (let day = 0; day < 5; day++) {
+          yield* advance('25 hours')
+          yield* s.errands.remind(s.access.projectId)
+        }
         const lines = yield* s.sql<{
           content: string
         }>`SELECT content FROM thread_items WHERE thread_id = ${s.access.threadId} AND content LIKE '%Errand still waits%'`

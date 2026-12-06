@@ -19,6 +19,8 @@ import { forgetUsageOpen } from '../src/renderer/shared/models/usage'
  */
 beforeEach(() => {
   configure({ asyncUtilTimeout: Math.max(0, deadline() - Date.now()) })
+  // The door before the welcome is passed, as on a computer that has used Althar: a test of the door meets it again (meetTheDoor).
+  if (typeof window !== 'undefined') window.localStorage.setItem('althar.door', '1')
 })
 
 /*

@@ -16,6 +16,7 @@ import * as Runtime from '../../../src/runtime'
 import { addItem } from '../../../src/store/threads/threads'
 import { repository, runtime, until } from '../../support/support'
 import { knownModels } from '../../support/knownModels'
+import { KEPT_OR_NOT_PROMISED } from '../../../src/sessions/state'
 
 /*
  * Every coordinator session starts from Althar's record of the project
@@ -88,6 +89,9 @@ describe("a coordinator session's brief", () => {
       )
       const brief = first?.prompt ?? ''
       assert.match(brief, /^You are the coordinator of the project /)
+      // A later step ("I'll tag it once it merges") is kept as an errand in the same turn, or asked about first: host-v0.3.4's wasn't.
+      assert.include(brief, KEPT_OR_NOT_PROMISED)
+      assert.include(brief, 'Tag host-v0.3.4 once #1395 merges?')
       // Not a handover: nothing to take over.
       assert.notInclude(brief, 'You are taking over this conversation')
       assert.include(brief, 'The project, as project_overview gives it:\n\nProject: ')

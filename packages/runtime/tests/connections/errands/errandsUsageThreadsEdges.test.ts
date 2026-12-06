@@ -660,20 +660,45 @@ describe('errands as time and the world move on', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
-  it.live('settles a held errand only as it was read, closing done or calling it off', () =>
+  it.live('settles an errand only as it was read, closing done, going on, or closing where it can’t go on', () =>
     Effect.gen(function* () {
       const s = yield* kept
-      const open = yield* s.keep([plain(s.slug, s.taskId)])
       const revisionOf = (id: string) =>
         Effect.map(s.sql<{ revision: number }>`SELECT revision FROM errands WHERE id = ${id}`, ([row]) => row!.revision)
-      const happened = [{ step: 'merge', says: 'It merged.' }] as never
-      // Not held yet: nothing is settled.
-      yield* s.errands.settle(open, { revision: yield* revisionOf(open), done: ['merge'], happened, left: undefined })
-      assert.strictEqual((yield* stateOf(s, open))?.state, 'open')
-      yield* s.sql`UPDATE errands SET state = 'paused', reason = 'held' WHERE id = ${open}`
+      const happened = [{ said: '#7 merged already', links: [] }]
+      const held = yield* s.keep([plain(s.slug, s.taskId)])
+      yield* s.sql`UPDATE errands SET state = 'paused', reason = 'held' WHERE id = ${held}`
       // Moved since it was read: the person's own.
-      yield* s.errands.settle(open, { revision: -1, done: ['merge'], happened, left: undefined })
-      assert.strictEqual((yield* stateOf(s, open))?.state, 'paused')
+      yield* s.errands.settle(held, { revision: -1, done: ['merge'], happened, left: undefined })
+      assert.strictEqual((yield* stateOf(s, held))?.state, 'paused')
+      // Open, and read as it stands: done.
+      const open = yield* s.keep([{ ...plain(s.slug, s.taskId), key: 'open' }])
+      yield* s.errands.settle(open, { revision: yield* revisionOf(open), done: ['open'], happened, left: undefined })
+      assert.strictEqual((yield* stateOf(s, open))?.state, 'done')
+      // Done already, and done: nothing more.
+      yield* s.errands.settle(open, { revision: yield* revisionOf(open), done: [], happened: [], left: undefined })
+      assert.strictEqual((yield* stateOf(s, open))?.state, 'done')
+      // Its first step done by someone else, it goes on with its next, said once.
+      const two = yield* s.keep([
+        { ...plain(s.slug, s.taskId), key: 'first' },
+        { ...plain(s.slug, s.taskId), key: 'second' },
+      ])
+      yield* s.errands.settle(two, { revision: yield* revisionOf(two), done: ['first'], happened, left: undefined })
+      assert.strictEqual((yield* stateOf(s, two))?.state, 'open')
+      const [line] = yield* s.sql<{ content: string }>`SELECT content FROM thread_items WHERE thread_id = ${s.threadId}
+        AND kind = 'notice' ORDER BY sequence DESC LIMIT 1`
+      assert.match((JSON.parse(line!.content) as { title: string }).title, /^#7 merged already\. Next: /)
+      // One that can't go on closes, with why and what the person can do, which its agents read too.
+      yield* s.errands.settle(two, {
+        revision: yield* revisionOf(two),
+        done: [],
+        happened: [],
+        left: { steps: [], happened: { said: '#8 was closed without merging', links: [] }, can: 'Reopen it and ask again.' },
+      })
+      assert.deepStrictEqual(yield* stateOf(s, two), {
+        state: 'cancelled',
+        reason: 'It can’t go on: #8 was closed without merging. Reopen it and ask again.',
+      })
     }).pipe(Effect.provide(runtime())),
   )
 })
