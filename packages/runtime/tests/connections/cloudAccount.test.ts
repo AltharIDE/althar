@@ -128,7 +128,10 @@ describe('this computer’s Althar account', () => {
       yield* after(5)
       expect(yield* stateOf(flowId)).toMatchObject({ state: 'code' })
       yield* after(5)
-      expect(yield* stateOf(flowId)).toEqual({ state: 'done', person: { name: 'Mara Okafor', email: 'mara@kestrel.dev', handle: 'mara' } })
+      expect(yield* stateOf(flowId)).toEqual({
+        state: 'done',
+        person: { id: 'per_1', name: 'Mara Okafor', email: 'mara@kestrel.dev', handle: 'mara' },
+      })
 
       // Each poll is signed by the device key, over the cloud's own words for it, and names the grant.
       const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: publicKey }, format: 'jwk' })
@@ -140,7 +143,7 @@ describe('this computer’s Althar account', () => {
       // Who it is, asked with the session's token, and kept: the window reads it with no call to the cloud.
       expect(calls.find((call) => call.path === '/api/me')?.authorization).toBe('Bearer access-1')
       const before = calls.length
-      expect(yield* account.account).toEqual({ person: { name: 'Mara Okafor', email: 'mara@kestrel.dev', handle: 'mara' } })
+      expect(yield* account.account).toEqual({ person: { id: 'per_1', name: 'Mara Okafor', email: 'mara@kestrel.dev', handle: 'mara' } })
       expect(calls.length).toBe(before)
       // The tokens and the key are secrets; nothing of them is in what the window reads.
       expect([...kept.keys()].sort()).toEqual(['cloud-device-key', 'cloud-session'])
@@ -165,8 +168,10 @@ describe('this computer’s Althar account', () => {
       expect(keys[0]).toBe(keys[1])
 
       yield* account.signOut
-      expect(calls.at(-1)).toMatchObject({ path: '/api/sign-out', method: 'POST', authorization: 'Bearer access-1' })
       expect(yield* account.account).toEqual({ person: null })
+      // Ended at the cloud behind it.
+      yield* settle
+      expect(calls.at(-1)).toMatchObject({ path: '/api/sign-out', method: 'POST', authorization: 'Bearer access-1' })
       // The device key stays, so this computer is the same device when it signs in again.
       expect([...kept.keys()]).toEqual(['cloud-device-key'])
     }).pipe(Effect.provide(layer), onTestClock)

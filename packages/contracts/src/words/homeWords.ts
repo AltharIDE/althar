@@ -137,6 +137,8 @@ export const cloudRefused = ({ why, handle }: CodeOf<'CloudRefused'>): string | 
       return 'You’re the only owner of an organization. Hand it on, or delete it, first.'
     case 'gone':
       return 'That isn’t on your account any more.'
+    case 'another_account':
+      return 'This computer is signed in to another Althar account now, so nothing was changed.'
     case 'refused':
       return 'Althar Cloud didn’t take that. Try again.'
     default:

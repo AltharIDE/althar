@@ -2,7 +2,6 @@ import type { CloudEnded } from '@althar/contracts'
 import { Button, LinkButton, Problem } from '@althar/ui/primitives'
 import {
   accountDoorText,
-  CloudBenefits,
   DeleteAccount,
   DeleteAccountDialog,
   ProfileHead,
@@ -12,8 +11,7 @@ import {
   SignInWays,
   yourAccountText,
 } from '@althar/ui/screens'
-import { SettingGroup } from '@althar/ui/setup'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { type CloudAccountModel, useCloudAccount } from '../../../shared/account/useCloudAccount'
 import { type CloudSignInModel, useCloudSignIn } from '../../../shared/account/useCloudSignIn'
@@ -23,20 +21,29 @@ const t = yourAccountText
 
 /**
  * Settings › Your account, in this computer's own window: signed in, the person's whole account on one page (who they
- * are, how they sign in, where they're signed in, and deleting it); signed out, the way in, in the same shape, with what
- * an account brings, or why they were signed out and that their projects here still work.
+ * are, how they sign in, where they're signed in, and deleting it); signed out, the way in, in the same shape, or why
+ * they were signed out and that their projects here still work.
  */
-export function AccountSection({ signInAsked = false }: { signInAsked?: boolean }) {
+export function AccountSection({ signInAsked = false, onTaken }: { signInAsked?: boolean; onTaken?: () => void }) {
   const signIn = useCloudSignIn()
   const model = useCloudAccount(signIn)
   const [left, setLeft] = useState(false)
   const account = model.account
-  const signedOut = account !== undefined && account.person === null
-  // Asked from the window's bar: Sign in again opens here with the sign-in started. Once.
+  const read = account !== undefined
+  // Asked from the window's bar: Sign in again opens here with the sign-in started. Once for each ask: taken, the
+  // address forgets it, so signing out later starts nothing; asked while signed in, there's nothing to start.
+  const taken = useRef(false)
   useEffect(() => {
-    if (signInAsked && signedOut) signIn.signIn()
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, as the section opens asked to
-  }, [signInAsked, signedOut])
+    if (!signInAsked) {
+      taken.current = false
+      return
+    }
+    if (taken.current || !read) return
+    taken.current = true
+    if (account.person === null) signIn.signIn()
+    onTaken?.()
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once for each ask, as the account is read
+  }, [signInAsked, read])
   if (account === undefined) return null
   if (account.person === null) return <SignedOut signIn={signIn} ended={account.ended} left={left} />
   const person = account.person
@@ -75,7 +82,18 @@ export function AccountSection({ signInAsked = false }: { signInAsked?: boolean 
           )
         }
       />
-      {person.deletion === undefined && <DeleteAccount onDelete={model.askDelete} />}
+      {person.deletion === undefined && (
+        <DeleteAccount
+          onDelete={model.askDelete}
+          notice={
+            model.deleting.said === undefined ? undefined : (
+              <Problem as="div" size="small">
+                {model.deleting.said}
+              </Problem>
+            )
+          }
+        />
+      )}
       {model.deleting.stage !== null && (
         <DeleteAccountDialog
           stage={model.deleting.stage}
@@ -201,11 +219,6 @@ function SignedOut({ signIn, ended, left }: { signIn: CloudSignInModel; ended: C
           </span>
         )}
       </SignInHero>
-      {ended === undefined && !code && (
-        <SettingGroup title={t.brings}>
-          <CloudBenefits />
-        </SettingGroup>
-      )}
     </>
   )
 }

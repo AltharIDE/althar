@@ -10,11 +10,13 @@ import { type YourAccountText, yourAccountText } from './yourAccountText'
 
 export interface DeleteAccountProps {
   onDelete: () => void
+  /** Under it: why what was asked wasn't done. */
+  notice?: ReactNode
   text?: Partial<YourAccountText>
 }
 
 /** Deleting the account: set apart at the foot of its page, in the danger colour, asked once more before it is. */
-export function DeleteAccount({ onDelete, text }: DeleteAccountProps) {
+export function DeleteAccount({ onDelete, notice, text }: DeleteAccountProps) {
   const t = { ...yourAccountText, ...text }
   return (
     <div className={s.leave}>
@@ -25,6 +27,7 @@ export function DeleteAccount({ onDelete, text }: DeleteAccountProps) {
       <Button size="small" variant="danger" onClick={onDelete}>
         {t.deleteAccount}
       </Button>
+      {notice !== undefined && <span className={s.leaveNotice}>{notice}</span>}
     </div>
   )
 }

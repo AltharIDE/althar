@@ -3,7 +3,7 @@ import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
 
 import { AccountCard } from '../../../src/screens/YourAccount/AccountCard'
-import { DeleteAccountDialog, DeletionBanner } from '../../../src/screens/YourAccount/DeleteAccount'
+import { DeleteAccount, DeleteAccountDialog, DeletionBanner } from '../../../src/screens/YourAccount/DeleteAccount'
 import { handleProblem, nameProblem, ProfileHead } from '../../../src/screens/YourAccount/ProfileHead'
 import { SignedInPlaces } from '../../../src/screens/YourAccount/SignedInPlaces'
 import { SignInHero } from '../../../src/screens/YourAccount/SignInHero'
@@ -27,7 +27,10 @@ describe('the profile at the head of the account', () => {
     expect(onName).not.toHaveBeenCalled()
     await userEvent.clear(name)
     await userEvent.type(name, '  Mara O.  {Enter}')
+    // Enter leaves the field, and it is kept once.
+    expect(onName).toHaveBeenCalledOnce()
     expect(onName).toHaveBeenCalledWith('Mara O.')
+    expect(document.activeElement).not.toBe(name)
   })
 
   it('takes a handle in lowercase, without its @, and says under it what can’t be one, never keeping it', async () => {
@@ -41,6 +44,7 @@ describe('the profile at the head of the account', () => {
     expect(onHandle).not.toHaveBeenCalled()
     await userEvent.clear(handle)
     await userEvent.type(handle, 'mara-o{Enter}')
+    expect(onHandle).toHaveBeenCalledOnce()
     expect(onHandle).toHaveBeenCalledWith('mara-o')
   })
 
@@ -133,6 +137,26 @@ describe('the ways in and where they’re signed in', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Sign out there' }))
     expect(onSignOut).toHaveBeenCalledWith(expect.objectContaining({ id: 'ses_3' }))
   })
+
+  it('offers signing this computer out while the list is read, and where it couldn’t be', async () => {
+    const onSignOutHere = vi.fn()
+    const { rerender } = render(<SignedInPlaces places={undefined} onSignOutHere={onSignOutHere} onSignOut={vi.fn()} />)
+    expect(document.querySelector('[aria-busy="true"]')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    rerender(
+      <SignedInPlaces
+        places={undefined}
+        failed="Althar couldn’t reach Althar Cloud."
+        onRetry={vi.fn()}
+        onSignOutHere={onSignOutHere}
+        onSignOut={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Althar couldn’t reach Althar Cloud.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(onSignOutHere).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('deleting the account', () => {
@@ -167,6 +191,11 @@ describe('deleting the account', () => {
     const asked = screen.getByRole('dialog', { name: 'Sign in again to delete it' })
     expect(within(asked).getByText('The code')).toBeTruthy()
     expect(within(asked).queryByRole('button', { name: 'Delete account' })).toBeNull()
+  })
+
+  it('says under it why what was asked wasn’t done', () => {
+    render(<DeleteAccount onDelete={vi.fn()} notice={<p>You signed in to another Althar account, so nothing was changed.</p>} />)
+    expect(screen.getByText('You signed in to another Althar account, so nothing was changed.')).toBeTruthy()
   })
 
   it('says when across Settings, with Cancel deletion', async () => {

@@ -6398,6 +6398,16 @@
             }
           ]
         },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -10530,6 +10540,7 @@
                     "sign_in_again",
                     "sole_owner",
                     "gone",
+                    "another_account",
                     "refused"
                   ],
                   "type": "string"
@@ -10550,6 +10561,7 @@
                           "sign_in_again",
                           "sole_owner",
                           "gone",
+                          "another_account",
                           "refused"
                         ]
                       }
@@ -36279,6 +36291,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },
@@ -37208,6 +37230,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           }
@@ -40615,6 +40647,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },

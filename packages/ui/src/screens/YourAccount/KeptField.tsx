@@ -40,10 +40,8 @@ export function KeptField({ value, onKeep, problemOf, refused, prefix, shapeOf, 
     setTyped(false)
   }
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') {
-      keep()
-      event.currentTarget.blur()
-    }
+    // Enter leaves the field, which keeps it: one way to keep, so it is kept once.
+    if (event.key === 'Enter') event.currentTarget.blur()
     if (event.key === 'Escape') {
       leaving.current = true
       setDraft(value)

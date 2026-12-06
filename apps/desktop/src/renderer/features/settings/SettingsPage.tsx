@@ -136,6 +136,8 @@ export interface SettingsPageProps {
   worker?: string
   /** Opens a computer out in Computers, or none: all of them. */
   onComputer?: (id: string | null) => void
+  /** Your account's sign-in, asked for in the address (`signIn`), started: the address forgets the ask, so nothing starts it again. */
+  onSignInTaken?: () => void
 }
 
 export function SettingsPage({
@@ -150,6 +152,7 @@ export function SettingsPage({
   agent: shown,
   worker,
   onComputer,
+  onSignInTaken,
 }: SettingsPageProps) {
   const preferences = usePreferences()
   const sounds = useSounds()
@@ -221,6 +224,8 @@ export function SettingsPage({
         looks={looks}
         home={home}
         {...(asked === undefined ? {} : { asked })}
+        accountAsked={signIn === CLOUD_SIGN_IN}
+        {...(onSignInTaken === undefined ? {} : { onSignInTaken })}
         {...(onTask === undefined ? {} : { onTask })}
         {...(onWhatsNew === undefined ? {} : { onWhatsNew })}
         lit={focus === 'task-folders'}
@@ -252,6 +257,8 @@ function SectionBody({
   looks,
   home,
   asked,
+  accountAsked,
+  onSignInTaken,
   onTask,
   onWhatsNew,
   lit,
@@ -268,6 +275,9 @@ function SectionBody({
   home: SettingsHome
   /** The agent the person was sent here to sign in again. */
   asked?: string
+  /** Sent here to sign in to Althar again, as the window's bar does: until it is taken. */
+  accountAsked: boolean
+  onSignInTaken?: () => void
   onTask?: (threadId: string) => void
   onWhatsNew?: () => void
   /** The task folders' row comes into view and lights for a moment: the person was sent there to free space. */
@@ -281,7 +291,7 @@ function SectionBody({
   const { client } = useServices()
   switch (section) {
     case 'account':
-      return <AccountSection signInAsked={asked === CLOUD_SIGN_IN} />
+      return <AccountSection signInAsked={accountAsked} {...(onSignInTaken === undefined ? {} : { onTaken: onSignInTaken })} />
     case 'agents':
       return <AgentsSection start={start} accounts={accounts} {...(asked === undefined ? {} : { asked })} />
     case 'mcp-servers':

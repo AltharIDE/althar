@@ -1,9 +1,16 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { type CloudAccount, type CloudPlace, type CloudSignInWays, codedError } from '@althar/contracts'
+import {
+  type CloudAccount,
+  type CloudPerson,
+  type CloudPlace,
+  type CloudSignInState,
+  type CloudSignInWays,
+  codedError,
+} from '@althar/contracts'
 
 import { SignedOutLine } from '../../../../../src/renderer/shared/account/SignedOutLine'
 import type { Section } from '../../../../../src/renderer/features/settings/setting/sections'
@@ -24,7 +31,26 @@ function Settings({ first = 'account' }: { first?: Section }) {
   return <SettingsPage start={useStart()} section={section} onSection={setSection} />
 }
 
-const MARA = { name: 'Mara Okafor', email: 'mara@kestrel.dev', handle: 'mara' }
+const MARA = { id: 'act_1', name: 'Mara Okafor', email: 'mara@kestrel.dev', handle: 'mara' }
+const LENA = { id: 'act_2', name: 'Lena Brandt', email: 'lena@kestrel.dev', handle: 'lena' }
+const CODE: CloudSignInState = {
+  state: 'code',
+  code: 'KX4-27Q',
+  page: 'https://althar.ai/device',
+  link: 'https://althar.ai/device?code=KX4-27Q',
+  expiresAt: '2026-12-06T09:10:00.000Z',
+}
+/** Signing in by a code, which the browser confirms as `who` once `confirmed` says so. */
+const signingIn = (who: () => CloudPerson | null) => ({
+  startCloudSignIn: vi.fn(async () => ({ flowId: 'cloud_1', state: CODE })),
+  getCloudSignIn: vi.fn(async (): Promise<CloudSignInState> => {
+    const person = who()
+    return person === null ? CODE : { state: 'done', person }
+  }),
+  cancelCloudSignIn: vi.fn(async () => undefined),
+})
+/** The window asks how a sign-in stands each second. */
+const POLLED = { timeout: 3000 }
 const WAYS: CloudSignInWays = {
   email: 'mara@kestrel.dev',
   passkeys: [{ id: 'cred_1', name: 'iCloud Keychain', addedAt: '2026-12-02T09:00:00.000Z' }],
@@ -150,6 +176,8 @@ describe('Settings › Your account', () => {
     act(() => void window.dispatchEvent(new Event('focus')))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(client.scheduleCloudDeletion).toHaveBeenCalledTimes(2)
+    // Both for the account it was asked of.
+    expect(client.scheduleCloudDeletion).toHaveBeenLastCalledWith({ account: 'act_1' })
     expect(await screen.findByText(/Your account will be deleted on (5 November|November 5)\./)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Delete account…' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Cancel deletion' }))
@@ -172,6 +200,82 @@ describe('Settings › Your account', () => {
     expect(await screen.findByText('iCloud Keychain')).toBeTruthy()
   })
 
+  it('with no passkey, deletes once signed in again to the same account', async () => {
+    let again: CloudPerson | null = null
+    const { client } = signedIn({
+      ...signingIn(() => again),
+      scheduleCloudDeletion: vi.fn(async () => {
+        if (again === null) throw codedError({ _tag: 'CloudRefused', why: 'sign_in_again' })
+        kept.account = { person: { ...MARA, deletion: { dueAt: '2026-11-05T10:00:00.000Z' } } }
+        return { dueAt: '2026-11-05T10:00:00.000Z' }
+      }),
+    })
+    withServices(<Settings />, client, fakeHost())
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete account' }))
+    const proving = await screen.findByRole('dialog', { name: 'Sign in again to delete it' })
+    await userEvent.click(within(proving).getByRole('button', { name: 'Sign in again' }))
+    expect(await within(proving).findByText('Waiting for your browser')).toBeTruthy()
+    again = MARA
+    expect(await screen.findByText(/Your account will be deleted on/, {}, POLLED)).toBeTruthy()
+    expect(client.scheduleCloudDeletion).toHaveBeenCalledTimes(2)
+    expect(client.scheduleCloudDeletion).toHaveBeenLastCalledWith({ account: 'act_1' })
+  })
+
+  it('deletes nothing where the browser signed in to another account, and says so', async () => {
+    let again: CloudPerson | null = null
+    const { client } = signedIn({
+      ...signingIn(() => again),
+      scheduleCloudDeletion: vi.fn(async () => {
+        throw codedError({ _tag: 'CloudRefused', why: 'sign_in_again' })
+      }),
+    })
+    withServices(<Settings />, client, fakeHost())
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete account' }))
+    const proving = await screen.findByRole('dialog', { name: 'Sign in again to delete it' })
+    await userEvent.click(within(proving).getByRole('button', { name: 'Sign in again' }))
+    expect(await within(proving).findByText('Waiting for your browser')).toBeTruthy()
+    again = LENA
+    expect(await screen.findByText('You signed in to another Althar account, so nothing was changed.', {}, POLLED)).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(client.scheduleCloudDeletion).toHaveBeenCalledOnce()
+  })
+
+  it('leaving the sign-in for it asks nothing more of the cloud', async () => {
+    const { client } = signedIn({
+      ...signingIn(() => null),
+      scheduleCloudDeletion: vi.fn(async () => {
+        throw codedError({ _tag: 'CloudRefused', why: 'sign_in_again' })
+      }),
+    })
+    withServices(<Settings />, client, fakeHost())
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete account…' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete account' }))
+    const proving = await screen.findByRole('dialog', { name: 'Sign in again to delete it' })
+    await userEvent.click(within(proving).getByRole('button', { name: 'Sign in again' }))
+    expect(await within(proving).findByText('Waiting for your browser')).toBeTruthy()
+    // The code's own Cancel, before the dialog's.
+    await userEvent.click(within(proving).getAllByRole('button', { name: 'Cancel' })[0]!)
+    expect(await within(proving).findByRole('button', { name: 'Sign in again' })).toBeTruthy()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1200)))
+    expect(client.scheduleCloudDeletion).toHaveBeenCalledOnce()
+    expect(screen.getByRole('dialog', { name: 'Sign in again to delete it' })).toBeTruthy()
+  })
+
+  it('offers Sign out here while where they’re signed in is read, and where it can’t be', async () => {
+    const { client } = signedIn({
+      getCloudPlaces: vi.fn(async () => {
+        throw codedError({ _tag: 'CloudRefused', why: 'unreachable' })
+      }),
+    })
+    withServices(<Settings />, client, fakeHost())
+    expect(await screen.findByText('Althar couldn’t reach Althar Cloud. Check your connection, and try again.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in to Althar' })).toBeTruthy()
+    await waitFor(() => expect(client.signOutOfCloud).toHaveBeenCalledWith({}))
+  })
+
   it('signed out from elsewhere: says why and whose, on the card and the page, with Sign in again', async () => {
     const { client } = fakeClient({
       getCloudAccount: vi.fn(async () => ({
@@ -184,6 +288,121 @@ describe('Settings › Your account', () => {
     expect(screen.getByText('Your projects here still work.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Mara Okafor/ }).textContent).toContain('Signed out')
+  })
+})
+
+describe('the picture', () => {
+  /** Files read only when a test says, in the order it says. */
+  const reads: Array<() => void> = []
+  class SlowReader {
+    result: string | null = null
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    readAsDataURL(file: File) {
+      reads.push(() => {
+        this.result = `data:${file.type};base64,${btoa(file.name)}`
+        this.onload?.()
+      })
+    }
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    reads.length = 0
+  })
+  const choose = async (name: string) => {
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    await userEvent.upload(input, new File([name], name, { type: 'image/png' }))
+  }
+  const picturesSent = (client: ReturnType<typeof signedIn>['client']) =>
+    vi.mocked(client.setCloudPicture).mock.calls.map(([sent]) => atob(sent.bodyBase64))
+
+  it('sends the last one chosen, whichever file is read first, and never one removed meanwhile', async () => {
+    vi.stubGlobal('FileReader', SlowReader)
+    const { client } = signedIn({
+      setCloudPicture: vi.fn(async ({ bodyBase64 }: { bodyBase64: string }) => ({
+        ...MARA,
+        picture: `data:image/png;base64,${bodyBase64}`,
+      })),
+      removeCloudPicture: vi.fn(async () => MARA),
+    })
+    withServices(<Settings />, client, fakeHost())
+    await screen.findByRole('textbox', { name: 'Name' })
+    await choose('first.png')
+    await choose('second.png')
+    // The second is read first, then the first: only the second goes.
+    await act(async () => reads[1]?.())
+    await act(async () => reads[0]?.())
+    await waitFor(() => expect(picturesSent(client)).toEqual(['second.png']))
+    // One chosen, then removed before it was read: it never goes, and removing it does.
+    await choose('third.png')
+    await userEvent.click(screen.getByRole('button', { name: 'Your picture' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove picture' }))
+    await act(async () => reads[2]?.())
+    await waitFor(() => expect(client.removeCloudPicture).toHaveBeenCalledOnce())
+    expect(picturesSent(client)).toEqual(['second.png'])
+  })
+
+  it('sends each in turn: one chosen while the one before is sent goes after it', async () => {
+    vi.stubGlobal('FileReader', SlowReader)
+    const answers: Array<() => void> = []
+    const { client } = signedIn({
+      setCloudPicture: vi.fn(
+        ({ bodyBase64 }: { bodyBase64: string }) =>
+          new Promise<CloudPerson>((resolve) => answers.push(() => resolve({ ...MARA, picture: `data:image/png;base64,${bodyBase64}` }))),
+      ),
+    })
+    withServices(<Settings />, client, fakeHost())
+    await screen.findByRole('textbox', { name: 'Name' })
+    await choose('first.png')
+    await act(async () => reads[0]?.())
+    await waitFor(() => expect(picturesSent(client)).toEqual(['first.png']))
+    await choose('second.png')
+    await act(async () => reads[1]?.())
+    // Not sent until the first has been answered.
+    expect(picturesSent(client)).toEqual(['first.png'])
+    await act(async () => answers[0]?.())
+    await waitFor(() => expect(picturesSent(client)).toEqual(['first.png', 'second.png']))
+    await act(async () => answers[1]?.())
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Change your picture' }).querySelector('img')?.getAttribute('src')).toBe(
+        `data:image/png;base64,${btoa('second.png')}`,
+      ),
+    )
+  })
+})
+
+describe('Sign in again, from the window’s bar', () => {
+  function Asked() {
+    const [signIn, setSignIn] = useState<string | undefined>('althar')
+    return (
+      <SettingsPage
+        start={useStart()}
+        section="account"
+        onSection={() => undefined}
+        {...(signIn === undefined ? {} : { signIn })}
+        onSignInTaken={() => {
+          taken.push(signIn)
+          setSignIn(undefined)
+        }}
+      />
+    )
+  }
+  const taken: Array<string | undefined> = []
+
+  it('starts one sign-in, and signing out later starts none', async () => {
+    let confirmed = false
+    const { client } = signedIn({ ...signingIn(() => (confirmed ? MARA : null)) })
+    kept.account = { person: null, ended: { why: 'ran_out', person: MARA, at: '2026-12-06T09:00:00.000Z', aside: false } }
+    withServices(<Asked />, client, fakeHost())
+    expect(await screen.findByText('Waiting for your browser')).toBeTruthy()
+    expect(taken).toEqual(['althar'])
+    confirmed = true
+    kept.account = { person: MARA }
+    const here = await screen.findByText('Mara’s MacBook Pro', {}, POLLED)
+    await userEvent.click(within(here.closest('div')!.parentElement!).getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in to Althar' })).toBeTruthy()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+    expect(client.startCloudSignIn).toHaveBeenCalledOnce()
   })
 })
 

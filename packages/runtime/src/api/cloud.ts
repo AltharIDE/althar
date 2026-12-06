@@ -27,12 +27,12 @@ export const cloudHandlers = Effect.gen(function* () {
     SetCloudPicture: ({ bodyBase64 }) => said(cloud.setPicture(Buffer.from(bodyBase64, 'base64'))),
     RemoveCloudPicture: () => said(cloud.removePicture),
     GetCloudSignInWays: () => said(cloud.ways),
-    RemoveCloudPasskey: ({ passkeyId }) => said(cloud.removePasskey(passkeyId)),
-    UnlinkCloudProvider: ({ provider }) => said(cloud.unlinkProvider(provider)),
+    RemoveCloudPasskey: ({ passkeyId, account }) => said(cloud.removePasskey(passkeyId, account)),
+    UnlinkCloudProvider: ({ provider, account }) => said(cloud.unlinkProvider(provider, account)),
     GetCloudPlaces: () => said(cloud.places),
     EndCloudPlace: ({ placeId }) => said(cloud.endPlace(placeId)),
     ConfirmCloudIdentity: () => said(cloud.confirm),
-    ScheduleCloudDeletion: () => said(cloud.scheduleDeletion),
+    ScheduleCloudDeletion: ({ account }) => said(cloud.scheduleDeletion(account)),
     CancelCloudDeletion: () => said(cloud.cancelDeletion),
   } satisfies Partial<ApiHandlers>
 })

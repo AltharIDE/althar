@@ -8,9 +8,16 @@ import {
   codeWords,
   refusedAs,
 } from '@althar/contracts'
-import { type DeletingStage, PICTURE_TYPES, type ProfileProblems, type SignedInPlace, type SignInWay } from '@althar/ui/screens'
+import {
+  type DeletingStage,
+  PICTURE_TYPES,
+  type ProfileProblems,
+  type SignedInPlace,
+  type SignInWay,
+  yourAccountText,
+} from '@althar/ui/screens'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { messageOf } from '../../data/client'
 import { usePress } from '../../data/press'
@@ -26,11 +33,17 @@ import type { CloudSignInModel } from './useCloudSignIn'
  * handle under their fields, the picture under it, a way in or a place under its list. Removing a way in and deleting
  * the account ask the person to prove it is them, as the cloud does: with a passkey, on a page the runtime opens in
  * their browser, after which coming back to the window tries again; or, with none, by signing in again, after which
- * it goes on by itself.
+ * it goes on by itself, once that sign-in is done, and only where it signed in to the same account: what can't be
+ * taken back is bound to the account it was asked of, here and in the runtime.
+ *
+ * Picture changes reach the cloud in the order they were made: each waits for the one before, and one superseded
+ * before it goes isn't sent, so the last one chosen, or removing it, is what the cloud keeps.
  */
 
-/** What the person did that waits on them proving it is them. */
-type Pending = { readonly kind: 'delete' } | { readonly kind: 'way'; readonly way: SignInWay }
+/** What the person did that waits on them proving it is them, and the account they did it on, where its id is known. */
+type Pending =
+  | { readonly kind: 'delete'; readonly account?: string }
+  | { readonly kind: 'way'; readonly way: SignInWay; readonly account?: string }
 
 /** Waiting on the person to prove it is them: by a passkey in their browser, or by signing in again. */
 export interface Proving {
@@ -133,7 +146,13 @@ export interface CloudAccountModel {
   readonly proveAgain: () => void
   readonly signInToProve: () => void
   readonly stopProving: () => void
-  readonly deleting: { readonly stage: DeletingStage | null; readonly on: string; readonly problem?: string }
+  readonly deleting: {
+    readonly stage: DeletingStage | null
+    readonly on: string
+    readonly problem?: string
+    /** Under Delete, once its dialog is closed: why what was asked wasn't done. */
+    readonly said?: string
+  }
   readonly askDelete: () => void
   readonly deleteAccount: () => void
   readonly closeDelete: () => void
@@ -155,7 +174,13 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
     open: false,
     busy: false,
   })
+  const [deletingSaid, setDeletingSaid] = useState<string>()
   const [asked] = useState(() => Date.now())
+  // The picture's changes, in the order they were made: the latest one's place, and the last one sent.
+  const picturePress = usePress({ latest: true })
+  const pictureTurn = useRef(0)
+  const pictureSent = useRef<Promise<unknown>>(Promise.resolve())
+  const accountId = account?.person?.id
 
   const person = (change: (was: CloudPerson) => CloudPerson) =>
     cache.setQueryData<CloudAccount>(keys.cloudAccount, (was) => (was?.person == null ? was : { ...was, person: change(was.person) }))
@@ -183,18 +208,21 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
       setProving((was) => (was === null ? was : { ...was, problem: messageOf(failure) }))
     })
 
-  const sendOf = (pending: Pending): Promise<unknown> =>
-    pending.kind === 'delete'
-      ? client.scheduleCloudDeletion({})
+  const sendOf = (pending: Pending): Promise<unknown> => {
+    const on = pending.account === undefined ? {} : { account: pending.account }
+    return pending.kind === 'delete'
+      ? client.scheduleCloudDeletion(on)
       : pending.way.kind === 'passkey'
-        ? client.removeCloudPasskey({ passkeyId: pending.way.id })
-        : client.unlinkCloudProvider({ provider: pending.way.kind as CloudProvider })
+        ? client.removeCloudPasskey({ passkeyId: pending.way.id, ...on })
+        : client.unlinkCloudProvider({ provider: pending.way.kind as CloudProvider, ...on })
+  }
 
   /** Does what waits, the first time or again once the person says they proved it is them. */
   const attempt = (pending: Pending, again: boolean) =>
     void press({
       show: () => {
         setProving((was) => (was === null ? was : { ...was, busy: true, started: false }))
+        setDeletingSaid(undefined)
         if (pending.kind === 'delete') setDeleting((was) => ({ ...was, busy: true, problem: undefined }))
         else {
           setWaysSaid(undefined)
@@ -248,14 +276,55 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- asked again for what waits, as it is
   }, [waitingOnPasskey])
 
-  // Signed in again to prove it: what waited goes on by itself.
-  const signedInAgain = proving?.by === 'signIn' && proving.started && !proving.busy && signIn.step.kind === 'signedIn'
+  // Signed in again to prove it, by the sign-in started for it: what waited goes on by itself, where it is the same
+  // account. Left, or signed in to another, nothing goes on.
+  const signedInAgain = proving?.by === 'signIn' && proving.started && !proving.busy ? signIn.done : null
   useEffect(() => {
-    if (!signedInAgain || proving === null) return
+    if (signedInAgain === null || proving === null) return
     signIn.cancel()
+    const asked = proving.pending.account
+    if (asked !== undefined && signedInAgain.id !== asked) {
+      setProving(null)
+      if (proving.pending.kind === 'delete') {
+        setDeleting({ open: false, busy: false })
+        setDeletingSaid(yourAccountText.anotherAccount)
+      } else setWaysSaid(yourAccountText.anotherAccount)
+      return
+    }
     attempt(proving.pending, true)
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, as the sign-in for it is done
   }, [signedInAgain])
+
+  /**
+   * A change of the picture, in its turn: shown at once, its file read at once (`read`), sent once the one before has
+   * gone, and not at all where another was made meanwhile; only the latest one's answer is shown, and only its failure
+   * taken back.
+   */
+  const changePicture = <R>(show: () => void, read: () => Promise<R>, send: (read: R) => Promise<CloudPerson>, done = () => {}) => {
+    const turn = (pictureTurn.current += 1)
+    const current = () => turn === pictureTurn.current
+    void picturePress({
+      show: () => {
+        setProblems((was) => ({ ...was, picture: undefined }))
+        show()
+      },
+      // Called as it is shown, so its place in line is taken at once.
+      send: () => {
+        const sending = Promise.all([read(), pictureSent.current]).then(([body]) => (current() ? send(body) : null))
+        pictureSent.current = sending.catch(() => undefined)
+        return sending
+      },
+      kept: (kept) => {
+        done()
+        if (kept !== null && current()) person(() => kept)
+      },
+      back: (failure) => {
+        done()
+        readAccountAgain()
+        setProblems((was) => ({ ...was, picture: messageOf(failure) }))
+      },
+    })
+  }
 
   const ways = waysRead.data === undefined ? undefined : wayRows(waysRead.data)
   const places = placesRead.data === undefined ? undefined : placeRows(placesRead.data)
@@ -290,37 +359,19 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
         return
       }
       const shown = URL.createObjectURL(file)
-      void press({
-        show: () => {
-          setProblems((was) => ({ ...was, picture: undefined }))
-          person((was) => ({ ...was, picture: shown }))
-        },
-        send: async () =>
-          client.setCloudPicture({ mediaType: file.type as (typeof PICTURE_TYPES)[number], bodyBase64: await base64Of(file) }),
-        kept: (kept) => {
-          person(() => kept)
-          URL.revokeObjectURL(shown)
-        },
-        back: (failure) => {
-          URL.revokeObjectURL(shown)
-          readAccountAgain()
-          setProblems((was) => ({ ...was, picture: messageOf(failure) }))
-        },
-      })
+      changePicture(
+        () => person((was) => ({ ...was, picture: shown })),
+        () => base64Of(file),
+        (bodyBase64) => client.setCloudPicture({ mediaType: file.type as (typeof PICTURE_TYPES)[number], bodyBase64 }),
+        () => URL.revokeObjectURL(shown),
+      )
     },
     removePicture: () =>
-      void press({
-        show: () => {
-          setProblems((was) => ({ ...was, picture: undefined }))
-          person(({ picture: _picture, ...was }) => was)
-        },
-        send: () => client.removeCloudPicture({}),
-        kept: (kept) => person(() => kept),
-        back: (failure) => {
-          readAccountAgain()
-          setProblems((was) => ({ ...was, picture: messageOf(failure) }))
-        },
-      }),
+      changePicture(
+        () => person(({ picture: _picture, ...was }) => was),
+        () => Promise.resolve(),
+        () => client.removeCloudPicture({}),
+      ),
     ways: {
       rows: ways,
       ...(waysRead.isError ? { failed: messageOf(waysRead.error) } : {}),
@@ -329,7 +380,7 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
     readWaysAgain,
     removeWay: (way) => {
       if (way.kind === 'email') return
-      attempt({ kind: 'way', way }, false)
+      attempt({ kind: 'way', way, ...(accountId === undefined ? {} : { account: accountId }) }, false)
     },
     addPasskey: () => {
       const page = waysRead.data?.addPasskey
@@ -370,9 +421,18 @@ export function useCloudAccount(signIn: CloudSignInModel): CloudAccountModel {
       stage,
       on: dayOf(new Date(asked + THIRTY_DAYS).toISOString(), true),
       ...(deletingProblem === undefined ? {} : { problem: deletingProblem }),
+      ...(deletingSaid === undefined ? {} : { said: deletingSaid }),
     },
-    askDelete: () => setDeleting({ open: true, busy: false }),
-    deleteAccount: () => attempt({ kind: 'delete' }, proving !== null),
+    askDelete: () => {
+      setDeletingSaid(undefined)
+      setDeleting({ open: true, busy: false })
+    },
+    // The account it was asked of: what waits on proof keeps it, so it goes on only for that one.
+    deleteAccount: () =>
+      attempt(
+        provingDelete?.pending ?? { kind: 'delete', ...(accountId === undefined ? {} : { account: accountId }) },
+        provingDelete !== null,
+      ),
     closeDelete: () => {
       if (proving?.started === true) signIn.cancel()
       setProving(null)

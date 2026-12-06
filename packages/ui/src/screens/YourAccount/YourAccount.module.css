@@ -191,6 +191,9 @@
   line-height: 1.45;
   color: var(--t-3);
 }
+.leaveNotice {
+  grid-column: 1 / -1;
+}
 .deleting {
   display: grid;
   gap: 12px;

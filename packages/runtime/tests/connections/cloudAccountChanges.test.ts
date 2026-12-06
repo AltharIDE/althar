@@ -2,7 +2,7 @@ import { createPublicKey, verify } from 'node:crypto'
 import { tmpdir } from 'node:os'
 
 import { describe, expect, it } from '@effect/vitest'
-import { Duration, Effect, Layer, Queue } from 'effect'
+import { Duration, Effect, Fiber, Layer, Queue } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { CloudAccount, CloudRefusal } from '../../src/connections/cloudAccount'
@@ -42,6 +42,13 @@ const cloud = () => {
     unreachable: false,
     /** The person proved it is them with their passkey lately. */
     confirmed: false,
+    /** Signed in already: signing in again is a new session, with tokens of its own. */
+    signedIn: false,
+    /**
+     * A call held until a test lets it go: answered as the cloud stands when it is let go (`before`), or as it stood
+     * when it came, its answer then held (`after`).
+     */
+    hold: null as { route: string; at: 'before' | 'after'; until: Promise<void> } | null,
     me: {
       id: 'act_1',
       name: 'Mara Okafor',
@@ -71,6 +78,14 @@ const cloud = () => {
   const fetch = async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname
     const method = init?.method ?? 'GET'
+    const hold = state.hold?.route === `${method} ${path}` ? state.hold : null
+    if (hold !== null) state.hold = null
+    if (hold?.at === 'before') await hold.until
+    const answer = answerOf(path, method, init)
+    if (hold?.at === 'after') await hold.until
+    return answer
+  }
+  const answerOf = (path: string, method: string, init?: RequestInit) => {
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null
     const bytes = init?.body instanceof Uint8Array ? init.body.length : 0
     const authorization = new Headers(init?.headers).get('authorization')
@@ -86,7 +101,11 @@ const cloud = () => {
         interval: 5,
       })
     if (path === '/api/token') {
-      if (body?.deviceCode !== undefined) return tokens()
+      if (body?.deviceCode !== undefined) {
+        if (state.signedIn) state.turn += 1
+        state.signedIn = true
+        return tokens()
+      }
       if (state.renewal !== null) return refuse(state.renewal)
       if (body?.refreshToken !== `refresh-${state.turn}`) return refuse('token_reused')
       state.turn += 1
@@ -150,6 +169,8 @@ const cloud = () => {
         return done()
       case 'DELETE /api/me/sessions/ses_9':
         return refuse('not_found')
+      case 'DELETE /api/me/sessions/ses_1':
+        return done()
       case 'POST /api/sign-out':
         return done()
       default:
@@ -188,6 +209,16 @@ const signedIn = Effect.gen(function* () {
   return account
 })
 const refusalOf = <A, R>(effect: Effect.Effect<A, CloudRefusal, R>) => Effect.flip(effect)
+/** A gate a held call waits at, and the way to open it. */
+const gate = () => {
+  let open = () => {}
+  const until = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { until, open }
+}
+/** Another person, as the browser may be signed in to when the code is confirmed there. */
+const LENA = { id: 'act_2', name: 'Lena Brandt', handle: 'lena', email: 'lena@kestrel.dev' }
 const renewals = (calls: ReadonlyArray<Call>) => calls.filter((call) => call.path === '/api/token' && call.body?.refreshToken !== undefined)
 
 describe('this computer’s Althar account, signed in', () => {
@@ -321,8 +352,9 @@ describe('this computer’s Althar account, signed in', () => {
       // One already ended is as asked.
       yield* account.endPlace('ses_9')
       yield* account.endPlace('ses_1')
-      expect(calls.at(-1)).toMatchObject({ path: '/api/sign-out' })
       expect(yield* account.account).toEqual({ person: null })
+      yield* settle
+      expect(calls.at(-1)).toMatchObject({ path: '/api/sign-out' })
     }).pipe(Effect.provide(layer), onTestClock)
   })
 
@@ -330,13 +362,13 @@ describe('this computer’s Althar account, signed in', () => {
     const { opened, state, layer } = cloud()
     return Effect.gen(function* () {
       const account = yield* signedIn
-      expect(yield* refusalOf(account.scheduleDeletion)).toMatchObject({ why: 'confirm' })
+      expect(yield* refusalOf(account.scheduleDeletion('act_1'))).toMatchObject({ why: 'confirm' })
       expect(yield* refusalOf(account.removePasskey('cred_1'))).toMatchObject({ why: 'confirm' })
       expect(yield* account.confirm).toEqual({ page: 'https://cloud.test/confirm?ceremony=cer_1' })
       expect(opened.at(-1)).toBe('https://cloud.test/confirm?ceremony=cer_1')
       state.confirmed = true
       yield* account.unlinkProvider('github')
-      expect(yield* account.scheduleDeletion).toEqual({ dueAt: '2026-11-05T10:00:00.000Z' })
+      expect(yield* account.scheduleDeletion('act_1')).toEqual({ dueAt: '2026-11-05T10:00:00.000Z' })
       expect((yield* account.account).person?.deletion).toEqual({ dueAt: '2026-11-05T10:00:00.000Z' })
       // A name changed meanwhile keeps the deletion, which the cloud's answer to it doesn't say.
       yield* account.changeProfile({ name: 'Mara' })
@@ -367,6 +399,103 @@ describe('this computer’s Althar account, signed in', () => {
       state.renewal = 'session_ended'
       expect(yield* account.authorized('/me/sessions', { method: 'GET' })).toEqual({ ok: false, reason: 'signed_out' })
       expect((yield* account.account).ended?.why).toBe('elsewhere')
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
+  it.effect('signs this computer out at once, unreached or slow, and ends the session at the cloud behind it', () => {
+    const { calls, kept, state, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* signedIn
+      // Slow: forgotten here before the cloud answers, its token renewed first where it ended.
+      yield* TestClock.adjust(Duration.minutes(10))
+      const slow = gate()
+      state.hold = { route: 'POST /api/sign-out', at: 'before', until: slow.until }
+      yield* account.signOut
+      expect(yield* account.account).toEqual({ person: null })
+      expect(kept.has('cloud-session')).toBe(false)
+      slow.open()
+      yield* settle
+      expect(calls.findLast((call) => call.path === '/api/sign-out')?.authorization).toBe('Bearer access-2')
+      // Unreached: signed out here all the same.
+      state.renewal = null
+      yield* signedIn
+      state.unreachable = true
+      yield* account.signOut
+      expect(yield* account.account).toEqual({ person: null })
+      expect(kept.has('cloud-session')).toBe(false)
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
+  it.effect('a call turned down after another account signed in meanwhile is neither renewed nor made again, and ends nothing', () => {
+    const { calls, kept, state, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* signedIn
+      state.confirmed = true
+      // Deleting, slowly: the cloud reads it only after the browser signed this computer in to Lena's account.
+      const slow = gate()
+      state.hold = { route: 'POST /api/me/deletion', at: 'before', until: slow.until }
+      const deleting = yield* Effect.forkChild(Effect.flip(account.scheduleDeletion('act_1')))
+      yield* settle
+      state.me = { ...state.me, ...LENA }
+      yield* signedIn
+      slow.open()
+      expect(yield* Fiber.join(deleting)).toMatchObject({ why: 'another_account' })
+      // Turned down as Mara's session, which ended: nothing renewed, nothing asked again, and Lena's left signed in.
+      expect(renewals(calls)).toHaveLength(0)
+      expect(calls.filter((call) => call.path === '/api/me/deletion')).toHaveLength(1)
+      expect(state.me.deletion).toBeNull()
+      expect((yield* account.account).person).toMatchObject({ id: 'act_2', name: 'Lena Brandt' })
+      expect(kept.get('cloud-session')).toContain('"refreshToken":"refresh-2"')
+      // Asked of Mara's account now, nothing is asked of the cloud.
+      expect(yield* refusalOf(account.scheduleDeletion('act_1'))).toMatchObject({ why: 'another_account' })
+      expect(yield* refusalOf(account.removePasskey('cred_1', 'act_1'))).toMatchObject({ why: 'another_account' })
+      expect(yield* refusalOf(account.unlinkProvider('github', 'act_1'))).toMatchObject({ why: 'another_account' })
+      expect(calls.filter((call) => call.method === 'DELETE' && call.path !== '/api/me/sessions/ses_1')).toHaveLength(0)
+      expect(calls.filter((call) => call.path === '/api/me/deletion')).toHaveLength(1)
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
+  it.effect('a call turned down after the same person signed in again goes on, on the new session', () => {
+    const { calls, state, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* signedIn
+      // Their places, slowly: the cloud reads them only after they signed in again, as proof, say.
+      const slow = gate()
+      state.hold = { route: 'GET /api/me/sessions', at: 'before', until: slow.until }
+      const reading = yield* Effect.forkChild(account.places)
+      yield* settle
+      yield* signedIn
+      slow.open()
+      expect(yield* Fiber.join(reading)).toHaveLength(3)
+      expect(renewals(calls)).toHaveLength(0)
+      expect(calls.filter((call) => call.path === '/api/me/sessions').map((call) => call.authorization)).toEqual([
+        'Bearer access-1',
+        'Bearer access-2',
+      ])
+      expect((yield* account.account).person?.name).toBe('Mara Okafor')
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
+  it.effect('who they are, read before a deletion is cancelled and answered after, doesn’t bring it back', () => {
+    const { state, layer } = cloud()
+    return Effect.gen(function* () {
+      const account = yield* signedIn
+      state.confirmed = true
+      yield* account.scheduleDeletion('act_1')
+      // Read again, as every quarter of an hour: the cloud answers with the deletion, which reaches this computer late.
+      const late = gate()
+      state.hold = { route: 'GET /api/me', at: 'after', until: late.until }
+      yield* after(Duration.minutes(15))
+      yield* account.cancelDeletion
+      expect((yield* account.account).person?.deletion).toBeUndefined()
+      late.open()
+      yield* settle
+      expect((yield* account.account).person?.deletion).toBeUndefined()
+      // Read again with nothing written meanwhile, it is kept as the cloud says.
+      state.me.name = 'Mara O.'
+      yield* after(Duration.minutes(15))
+      expect((yield* account.account).person).toMatchObject({ name: 'Mara O.' })
+      expect((yield* account.account).person?.deletion).toBeUndefined()
     }).pipe(Effect.provide(layer), onTestClock)
   })
 

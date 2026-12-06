@@ -919,6 +919,10 @@ const WORK: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'CloudRefused', why: 'sign_in_again' }, said: 'Sign in again first: this needs a sign-in from the last 10 minutes.' },
   { code: { _tag: 'CloudRefused', why: 'sole_owner' }, said: 'You’re the only owner of an organization. Hand it on, or delete it, first.' },
   { code: { _tag: 'CloudRefused', why: 'gone' }, said: 'That isn’t on your account any more.' },
+  {
+    code: { _tag: 'CloudRefused', why: 'another_account' },
+    said: 'This computer is signed in to another Althar account now, so nothing was changed.',
+  },
   { code: { _tag: 'CloudRefused', why: 'refused' }, said: 'Althar Cloud didn’t take that. Try again.' },
   { code: { _tag: 'PresetRefused', why: 'nothing_kept' }, said: 'Say which task, or what parts, to keep.' },
   { code: { _tag: 'PresetRefused', why: 'name_taken', name: 'Quick' }, said: 'Another preset is called Quick.' },

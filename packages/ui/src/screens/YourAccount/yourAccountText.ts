@@ -33,6 +33,8 @@ export interface YourAccountText {
 
   places: string
   placesNote: string
+  /** This computer, while the cloud's name for it isn't read. */
+  here: string
   signOut: string
   signOutThere: string
   placesFailed: string
@@ -55,6 +57,8 @@ export interface YourAccountText {
   confirmedDelete: string
   signInAgainTitle: string
   signInAgainLine: string
+  /** Signed in again, as proof, to another account than the one it was asked of: nothing was done. */
+  anotherAccount: string
   banner: (on: string) => string
   cancelDeletion: string
 
@@ -72,7 +76,6 @@ export interface YourAccountText {
   barWhy: { readonly elsewhere: string; readonly ran_out: string }
   barShort: string
   orMake: string
-  brings: string
 }
 
 export const yourAccountText: YourAccountText = {
@@ -99,6 +102,7 @@ export const yourAccountText: YourAccountText = {
 
   places: 'Where you’re signed in',
   placesNote: 'Signing one out ends its sign-in there. Its projects stay on it and keep working.',
+  here: device.This,
   signOut: 'Sign out',
   signOutThere: 'Sign out there',
   placesFailed: 'Althar couldn’t read where you’re signed in.',
@@ -125,6 +129,7 @@ export const yourAccountText: YourAccountText = {
   signInAgainTitle: 'Sign in again to delete it',
   signInLineAfter: 'Signed out. Your projects here are as they were.',
   signInAgainLine: `You signed in on ${device.this} more than 10 minutes ago. Sign in again, and it’s deleted once you have.`,
+  anotherAccount: 'You signed in to another Althar account, so nothing was changed.',
   banner: (on) => `Your account will be deleted on ${on}.`,
   cancelDeletion: 'Cancel deletion',
 
@@ -146,5 +151,4 @@ export const yourAccountText: YourAccountText = {
   },
   barShort: 'Signed out of Althar',
   orMake: 'Or make an account',
-  brings: 'What an account brings',
 }
