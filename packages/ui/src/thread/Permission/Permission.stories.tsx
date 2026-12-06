@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { ALLOWED, BY_RULE, MANY, PROJECT, REQUESTS, STAGING } from '../../fixtures/world/meridian'
+import { ALLOWED, BY_RULE, MANY, PROJECT, REQUESTS, STAGING } from '../../fixtures/world/kestrel'
 import { SCRIPT } from '../../fixtures/thread/longCommand'
 import { OPUS } from '../../fixtures/world/models'
 import { AllowedBy, Decision, PermissionScope } from '../../foundations/vocabulary'
@@ -70,7 +70,7 @@ export const Answered: Story = { args: { defaultAnswer: ALWAYS } }
 
 /** A rule saved meanwhile answered it before you did. Not yours to undo. */
 export const AnsweredByRule: Story = {
-  args: { defaultAnswer: ALWAYS, answeredBy: { by: AllowedBy.Rule, rule: 'Meridian’s staging rule' } },
+  args: { defaultAnswer: ALWAYS, answeredBy: { by: AllowedBy.Rule, rule: 'Kestrel’s staging rule' } },
 }
 
 /** The lead answered while it waited for you. */
@@ -112,7 +112,7 @@ export const HeldForYou: Story = {
     defaultDecision: Decision.DenyAlways,
     held: (
       <>
-        Meridian always asks you about this, so there’s no “always allow”.{' '}
+        Kestrel always asks you about this, so there’s no “always allow”.{' '}
         <LinkButton onClick={fn()}>Allow everything on this task</LinkButton>
       </>
     ),

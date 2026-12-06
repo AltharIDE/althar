@@ -6,10 +6,10 @@ import type { ListEntry } from '../../dock/ListPeek/ListPeek'
 /* The projects on this Mac, as the switcher lists them. */
 export const PROJECTS: ProjectSummary[] = [
   {
-    id: 'meridian',
-    name: 'Meridian',
+    id: 'kestrel',
+    name: 'Kestrel',
     about: 'Billing and payments surface',
-    where: 'meridian-api · meridian-web',
+    where: 'kestrel-api · kestrel-web',
     yours: 4,
     running: 4,
     touched: 'now',
@@ -18,7 +18,7 @@ export const PROJECTS: ProjectSummary[] = [
   { id: 'tessera', name: 'Tessera', about: 'Design system', where: 'tessera-ds', yours: 1, running: 0, touched: 'yesterday' },
   { id: 'ferrous', name: 'Ferrous', about: 'Event ingestion', where: 'ferrous-ingest', yours: 0, running: 0, touched: '11 days ago' },
 ]
-export const [MERIDIAN] = PROJECTS as [ProjectSummary]
+export const [KESTREL] = PROJECTS as [ProjectSummary]
 
 /* Task 418's steps, as the dock lists them. */
 export const STEPS_418: PeekStep[] = [

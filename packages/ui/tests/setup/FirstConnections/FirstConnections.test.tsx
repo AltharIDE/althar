@@ -15,14 +15,14 @@ describe('a new project’s card for its code host and tracker', () => {
     const onConnect = vi.fn()
     render(
       <FirstConnections
-        host={{ service: GITHUB, where: 'northwind/meridian' }}
+        host={{ service: GITHUB, where: 'northwind/kestrel' }}
         trackers={TRACKERS}
         onConnect={onConnect}
         onHide={vi.fn()}
       />,
     )
     expect(screen.getByRole('region', { name: 'Before the first pull request' })).toBeInTheDocument()
-    expect(screen.getByText('northwind/meridian')).toBeInTheDocument()
+    expect(screen.getByText('northwind/kestrel')).toBeInTheDocument()
     expect(screen.getByText('Linear or Jira')).toBeInTheDocument()
     const [host, trackers] = screen.getAllByRole('button', { name: 'Connect' })
     if (host === undefined || trackers === undefined) throw new Error('Two ways to connect')
@@ -67,14 +67,14 @@ describe('a new project’s card for its code host and tracker', () => {
     const why = 'GitHub took sam’s token, but it may only read there.'
     const { rerender } = render(
       <FirstConnections
-        cantPush={[{ id: 'gh', service: GITHUB, names: ['northwind/meridian'], why, onConnectAgain: () => onConnect('github') }]}
+        cantPush={[{ id: 'gh', service: GITHUB, names: ['northwind/kestrel'], why, onConnectAgain: () => onConnect('github') }]}
         onConnect={onConnect}
         onHide={vi.fn()}
       />,
     )
     // Its code isn't ready for a pull request: the card is the code's, though its host is connected.
     expect(screen.getByRole('region', { name: 'Before the first pull request' })).toBeInTheDocument()
-    expect(screen.getByText('Can’t push to northwind/meridian')).toBeInTheDocument()
+    expect(screen.getByText('Can’t push to northwind/kestrel')).toBeInTheDocument()
     expect(screen.getByText(why)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Connect again' }))
     expect(onConnect).toHaveBeenCalledWith('github')

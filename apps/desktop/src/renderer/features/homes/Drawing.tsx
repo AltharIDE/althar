@@ -31,7 +31,7 @@ export type View = 'intro' | 'setup' | 'form'
 export type Route = 'ssh' | 'pair'
 
 const SAMPLE = [
-  { id: 'prj_meridian', ink: ProjectInk.Clay },
+  { id: 'prj_kestrel', ink: ProjectInk.Clay },
   { id: 'prj_ledger', ink: ProjectInk.Moss },
   { id: 'prj_atlas', ink: ProjectInk.Indigo },
 ]

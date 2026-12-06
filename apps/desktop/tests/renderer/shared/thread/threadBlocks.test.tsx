@@ -30,8 +30,8 @@ const show = (
   } = {},
 ) => {
   const { client } = fakeClient()
-  const blocks = blocksOf({ items: thread, turnRunning: false, worktree: '/w/meridian' }, new Map(), () => 'just now')
-  withServices(<ThreadBlocks blocks={blocks} threadId="th1" worktree="/w/meridian" retryable={true} {...props} />, client)
+  const blocks = blocksOf({ items: thread, turnRunning: false, worktree: '/w/kestrel' }, new Map(), () => 'just now')
+  withServices(<ThreadBlocks blocks={blocks} threadId="th1" worktree="/w/kestrel" retryable={true} {...props} />, client)
   return client
 }
 
@@ -46,20 +46,20 @@ const ended = (code: number | null, last: string | null = null) => ({
 describe('Althar setting up a worktree', () => {
   it('says the setup a repository keeps for it, as it runs and once it went through', () => {
     show([items.setup({ kept: true }), items.setup({ kept: true, ended: ended(0) }), items.setup({ ended: ended(0) })])
-    expect(screen.getByText('Setting up meridian…')).toBeTruthy()
-    expect(screen.getByText('Set up meridian')).toBeTruthy()
-    expect(screen.getByText('Installed dependencies in meridian')).toBeTruthy()
+    expect(screen.getByText('Setting up kestrel…')).toBeTruthy()
+    expect(screen.getByText('Set up kestrel')).toBeTruthy()
+    expect(screen.getByText('Installed dependencies in kestrel')).toBeTruthy()
   })
 
   it('shows a setup that failed with nothing printed as its command alone', () => {
     show([items.setup({ kept: true, ended: ended(1) })])
-    expect(screen.getByText('Couldn’t set up meridian.')).toBeTruthy()
+    expect(screen.getByText('Couldn’t set up kestrel.')).toBeTruthy()
     expect(screen.getByText('bun install --frozen-lockfile')).toBeTruthy()
   })
 
   it('shows a recorded setup that couldn’t copy a file as failed, with what it did', () => {
     show([items.setup({ ended: { ...ended(0, 'Not in the checkout: .env\nDone in 2s'), missing: ['.env'] } })])
-    expect(screen.getByText('Couldn’t copy .env into meridian’s folder.')).toBeTruthy()
+    expect(screen.getByText('Couldn’t copy .env into kestrel’s folder.')).toBeTruthy()
     expect(screen.getByText('Not in the checkout: .env')).toBeTruthy()
   })
 })
@@ -86,21 +86,21 @@ describe('the merge line', () => {
     const merged = (number: number) => ({
       number,
       title: `Change ${number}`,
-      url: `https://github.com/meridian/api/pull/${number}`,
+      url: `https://github.com/kestrel/api/pull/${number}`,
       state: 'merged' as const,
     })
     show([items.mergeLine({ rows: [merged(778), merged(783)] })])
     expect(screen.getByText(/Merged/).textContent).toMatch(/^Merged #778.*, #783/)
     expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
-      'https://github.com/meridian/api/pull/778',
-      'https://github.com/meridian/api/pull/783',
+      'https://github.com/kestrel/api/pull/778',
+      'https://github.com/kestrel/api/pull/783',
     ])
     expect(screen.queryByText('Waiting')).toBeNull()
   })
 })
 
 describe('a task’s merge on its way, through the coordinator’s thread', () => {
-  const PULL = 'https://github.com/meridian/api/pull/1231'
+  const PULL = 'https://github.com/kestrel/api/pull/1231'
   const errand = (title: string, quiet: boolean, merges: ReadonlyArray<{ label: string; url: string | null }>) =>
     items.notice(
       {
@@ -195,15 +195,15 @@ describe('a turn’s work', () => {
         }),
         items.tool({
           title: 'Read README.md',
-          locations: [{ path: '/w/meridian/README.md' }],
+          locations: [{ path: '/w/kestrel/README.md' }],
           allowedBy: { pattern: 'README.md', match: 'exact' },
         }),
         items.says('Tidied.'),
       ],
-      { project: 'meridian' },
+      { project: 'kestrel' },
     )
     expect(screen.getByText(/Allowed 2 requests/)).toBeTruthy()
-    expect(screen.getByText(/by meridian’s rules/)).toBeTruthy()
+    expect(screen.getByText(/by kestrel’s rules/)).toBeTruthy()
   })
 
   it('shows an agent’s warning among its work, and a turn that only thought has nothing to copy', async () => {
@@ -214,7 +214,7 @@ describe('a turn’s work', () => {
   })
 
   it('opens a long command’s output to the whole command, as well as what it printed', async () => {
-    const long = 'cd /w/meridian && FORCE_COLOR=0 bun run test -- --reporter=dot --bail'
+    const long = 'cd /w/kestrel && FORCE_COLOR=0 bun run test -- --reporter=dot --bail'
     const client = show([
       items.you('Test it'),
       items.tool({
@@ -242,7 +242,7 @@ describe('a turn’s work', () => {
         title: command,
         toolKind: 'execute',
         command,
-        locations: [{ path: '/w/meridian/docs/plan.md' }],
+        locations: [{ path: '/w/kestrel/docs/plan.md' }],
         output: { kept: true, lines: 2, bytes: 40, dropped: 0, error: null },
         exit: 0,
       }),
@@ -260,13 +260,13 @@ describe('a turn’s work', () => {
       [
         items.you('Export it'),
         items.hands('Here.', {
-          files: [{ path: '/w/meridian/report.csv', how: 'linked', mediaType: 'text/csv', bytes: null, title: null }],
+          files: [{ path: '/w/kestrel/report.csv', how: 'linked', mediaType: 'text/csv', bytes: null, title: null }],
         }),
       ],
       { openFile },
     )
     await userEvent.click(screen.getByRole('button', { name: /Open/ }))
-    expect(openFile).toHaveBeenCalledWith('/w/meridian/report.csv')
+    expect(openFile).toHaveBeenCalledWith('/w/kestrel/report.csv')
   })
 })
 

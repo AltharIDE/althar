@@ -462,7 +462,7 @@ it('refreshes an older home’s catalog after a failed read', async () => {
 it('finds project names and returns all-home search results from Home', async () => {
   windowAt({}, '/')
   const dialog = await open()
-  await userEvent.click(await select(dialog, '>meridian', /^meridian · meridian$/i))
+  await userEvent.click(await select(dialog, '>kestrel', /^kestrel · kestrel$/i))
   await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/projects/p1'))
   const again = await open()
   await userEvent.click(await select(again, '>home', /^Home$/))

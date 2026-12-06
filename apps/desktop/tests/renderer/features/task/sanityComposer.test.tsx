@@ -66,8 +66,8 @@ describe('the model picked for a task with no lead on it', () => {
 
 describe('a recorded setup that couldn’t copy a file it names, in a task’s thread', () => {
   // Finding (sanity pass): rounds.ts folds only a setup that went through into the round's work as "Installed dependencies
-  // in meridian"; a recorded setup that couldn't copy `.env` (failed, as the lead is told), though its command exited 0,
-  // stands alone, with ThreadBlocks' line for it ("Couldn't copy .env into meridian's folder.").
+  // in kestrel"; a recorded setup that couldn't copy `.env` (failed, as the lead is told), though its command exited 0,
+  // stands alone, with ThreadBlocks' line for it ("Couldn't copy .env into kestrel's folder.").
   it('says it couldn’t copy the file, rather than that it went through', async () => {
     const failed = items.setup({
       ended: { at: NOW, code: 0, timedOut: false, stopped: false, last: 'Not in the checkout: .env', missing: ['.env'] },
@@ -77,6 +77,6 @@ describe('a recorded setup that couldn’t copy a file it names, in a task’s t
     })
     withServices(<Task />, client)
     await screen.findByText('Looking at it.')
-    expect(screen.queryByText('Couldn’t copy .env into meridian’s folder.')).not.toBeNull()
+    expect(screen.queryByText('Couldn’t copy .env into kestrel’s folder.')).not.toBeNull()
   })
 })

@@ -11,7 +11,7 @@ import { TaskCard } from '../../src/coordinator/TaskCard/TaskCard'
 
 describe('the coordinator’s cards', () => {
   it('shows an issue whose address isn’t a web page as words, not a link', () => {
-    render(<Issue mark={Brand.Linear} source="Linear" id="MER-231" title="Rate-limit refunds" href="linear://issue/MER-231" />)
+    render(<Issue mark={Brand.Linear} source="Linear" id="KES-231" title="Rate-limit refunds" href="linear://issue/KES-231" />)
     expect(screen.getByText('Rate-limit refunds')).toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })

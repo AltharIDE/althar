@@ -136,9 +136,9 @@ const taskFrom = (key: string, connectionId?: string): BoardTask => ({
   },
 })
 
-/** The board with tasks from MER issues on Linear, which Althar is connected to as these say. */
+/** The board with tasks from KES issues on Linear, which Althar is connected to as these say. */
 const onLinear = (...connections: ReadonlyArray<ConnectionSummary>): Parameters<typeof fakeClient>[0] => ({
-  getBoard: vi.fn(async () => ({ cursor: 1, tasks: [taskFrom('MER-12'), taskFrom('MER-14')], calls: [], settledTotal: 2 })),
+  getBoard: vi.fn(async () => ({ cursor: 1, tasks: [taskFrom('KES-12'), taskFrom('KES-14')], calls: [], settledTotal: 2 })),
   listConnections: vi.fn(async () => ({ ...connectionList, connections: [githubConnection, ...connections] })),
 })
 
@@ -156,7 +156,7 @@ describe('a project’s settings', () => {
   it('open in place of its work, under its front page, on General, with every section down the side', async () => {
     windowAt('/projects/p1')
     const side = await openSettings()
-    expect(screen.getByRole('heading', { level: 1, name: 'meridian' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'kestrel' })).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2, name: 'General' })).toBeTruthy()
     expect(side.getAllByRole('button').map((button) => button.textContent)).toEqual([
       'General',
@@ -183,10 +183,10 @@ describe('a project’s settings', () => {
 
   it('shows how each repository’s new task folders get ready, in Running, and keeps a change as the person leaves the lines', async () => {
     const { client } = windowAt('/projects/p1?room=settings&section=running')
-    const commands = await screen.findByRole('textbox', { name: 'meridian-api: commands' })
+    const commands = await screen.findByRole('textbox', { name: 'kestrel-api: commands' })
     expect(commands).toHaveProperty('value', 'bun install --frozen-lockfile')
-    expect(screen.getByRole('textbox', { name: 'meridian-api: files copied from your checkout' })).toHaveProperty('value', '.env')
-    expect(screen.getByText('~/code/meridian-api')).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'kestrel-api: files copied from your checkout' })).toHaveProperty('value', '.env')
+    expect(screen.getByText('~/code/kestrel-api')).toBeTruthy()
     await userEvent.click(commands)
     await userEvent.type(commands, '{End}\nbunx playwright install chromium')
     await userEvent.tab()
@@ -204,8 +204,8 @@ describe('a project’s settings', () => {
       expect(client.setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: repositories[0]?.id, setup: null }),
     )
     // A repository no lead has set up yet says who fills it in.
-    await userEvent.click(screen.getByRole('tab', { name: 'meridian-web' }))
-    expect(screen.getByRole('textbox', { name: 'meridian-web: commands' })).toHaveProperty(
+    await userEvent.click(screen.getByRole('tab', { name: 'kestrel-web' }))
+    expect(screen.getByRole('textbox', { name: 'kestrel-web: commands' })).toHaveProperty(
       'placeholder',
       'None yet: the first task’s agent sets it.',
     )
@@ -220,25 +220,25 @@ describe('a project’s settings', () => {
     }))
     const setRepository = vi.fn(async (input: { repositoryId: string; workToward?: string | null }) => {
       if (input.workToward === 'release/0.8.0' && input.repositoryId === 'repo_web')
-        throw new ApiError({ reason: 'BranchNotFound', message: 'meridian-web has no branch release/0.8.0, on its remote or here.' })
+        throw new ApiError({ reason: 'BranchNotFound', message: 'kestrel-web has no branch release/0.8.0, on its remote or here.' })
       kept = kept.map((each) => (each.id === input.repositoryId ? { ...each, workToward: input.workToward ?? null } : each))
     })
     windowAt('/projects/p1?room=settings&section=tasks', { setRepository, getRepositories: vi.fn(async () => kept) })
-    await userEvent.click(await screen.findByRole('button', { name: 'Work toward in meridian-api: main' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Work toward in kestrel-api: main' }))
     expect(screen.getByRole('option', { name: 'main default' }).getAttribute('aria-selected')).toBe('true')
     await userEvent.click(screen.getByRole('option', { name: 'release/0.8.0' }))
     await waitFor(() =>
       expect(setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'repo_api', workToward: 'release/0.8.0' }),
     )
     // Back to the default is null: the default branch, as before.
-    await userEvent.click(await screen.findByRole('button', { name: 'Work toward in meridian-api: release/0.8.0' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Work toward in kestrel-api: release/0.8.0' }))
     await userEvent.click(await screen.findByRole('option', { name: 'main default' }))
     await waitFor(() => expect(setRepository).toHaveBeenLastCalledWith({ projectId: 'p1', repositoryId: 'repo_api', workToward: null }))
     // One that didn't hold goes back, and says why at its row.
-    await userEvent.click(screen.getByRole('button', { name: 'Work toward in meridian-web: main' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Work toward in kestrel-web: main' }))
     await userEvent.click(await screen.findByRole('option', { name: 'release/0.8.0' }))
-    expect(await screen.findByText('meridian-web has no branch release/0.8.0, on its remote or here.')).toBeTruthy()
-    expect(await screen.findByRole('button', { name: 'Work toward in meridian-web: main' })).toBeTruthy()
+    expect(await screen.findByText('kestrel-web has no branch release/0.8.0, on its remote or here.')).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Work toward in kestrel-web: main' })).toBeTruthy()
   })
 
   it('makes a branch typed that the remote doesn’t have, from the default branch, and works toward it', async () => {
@@ -276,19 +276,19 @@ describe('a project’s settings', () => {
       setRepository,
       getRepositories: vi.fn(async () => kept),
     })
-    const commands = await screen.findByRole('textbox', { name: 'meridian-api: commands' })
+    const commands = await screen.findByRole('textbox', { name: 'kestrel-api: commands' })
     await userEvent.click(commands)
     await userEvent.type(commands, '{End}\nmake')
     await userEvent.tab()
     await waitFor(() => expect(setRepository).toHaveBeenCalledTimes(1))
-    const files = screen.getByRole('textbox', { name: 'meridian-api: files copied from your checkout' })
+    const files = screen.getByRole('textbox', { name: 'kestrel-api: files copied from your checkout' })
     await userEvent.click(files)
     await userEvent.type(files, '{End}\n.env.local')
     await userEvent.tab()
     // A read while the first is on its way says what was kept before; the newest change still shows.
     await act(() => cache.refetchQueries({ queryKey: ['repositories', 'p1'] }))
     expect(setRepository).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('textbox', { name: 'meridian-api: commands' })).toHaveProperty('value', 'bun install --frozen-lockfile\nmake')
+    expect(screen.getByRole('textbox', { name: 'kestrel-api: commands' })).toHaveProperty('value', 'bun install --frozen-lockfile\nmake')
     expect(files).toHaveProperty('value', '.env\n.env.local')
     act(() => release())
     await waitFor(() => expect(setRepository).toHaveBeenCalledTimes(2))
@@ -315,8 +315,8 @@ describe('a project’s settings', () => {
       )
     })
     windowAt('/projects/p1?room=settings&section=running', { setRepository, getRepositories: vi.fn(async () => kept) })
-    const commandsOf = () => screen.getByRole('textbox', { name: 'meridian-api: commands' })
-    await userEvent.click(await screen.findByRole('textbox', { name: 'meridian-api: commands' }))
+    const commandsOf = () => screen.getByRole('textbox', { name: 'kestrel-api: commands' })
+    await userEvent.click(await screen.findByRole('textbox', { name: 'kestrel-api: commands' }))
     await userEvent.type(commandsOf(), '{End}\nmake')
     await userEvent.tab()
     await waitFor(() => expect(setRepository).toHaveBeenCalledTimes(1))
@@ -327,7 +327,7 @@ describe('a project’s settings', () => {
     await userEvent.click(within(side).getByRole('button', { name: 'General' }))
     await userEvent.click(within(side).getByRole('button', { name: 'Running' }))
     // Back in Running, the change still on its way is what shows, and the next one waits behind it.
-    expect(await screen.findByRole('textbox', { name: 'meridian-api: commands' })).toHaveProperty(
+    expect(await screen.findByRole('textbox', { name: 'kestrel-api: commands' })).toHaveProperty(
       'value',
       'bun install --frozen-lockfile\nmake\nmake test',
     )
@@ -348,7 +348,7 @@ describe('a project’s settings', () => {
         throw new ApiError({ reason: 'ProjectRefused', message: 'Name each file from the repository’s root.' })
       }),
     })
-    const files = await screen.findByRole('textbox', { name: 'meridian-api: files copied from your checkout' })
+    const files = await screen.findByRole('textbox', { name: 'kestrel-api: files copied from your checkout' })
     await userEvent.click(files)
     await userEvent.type(files, '{End}\n../secrets')
     await userEvent.tab()
@@ -362,26 +362,26 @@ describe('a project’s settings', () => {
     const field = sheet('General').getByRole('textbox', { name: 'Name' })
     await userEvent.type(field, ' v2{Enter}')
     // It shows at once, before the runtime has said so.
-    expect(screen.getByRole('heading', { level: 1, name: 'meridian v2' })).toBeTruthy()
-    await waitFor(() => expect(client.renameProject).toHaveBeenCalledWith({ projectId: 'p1', name: 'meridian v2' }))
-    await waitFor(() => expect(tabNamed('meridian v2')).toBeTruthy())
-    expect(field).toHaveProperty('value', 'meridian v2')
+    expect(screen.getByRole('heading', { level: 1, name: 'kestrel v2' })).toBeTruthy()
+    await waitFor(() => expect(client.renameProject).toHaveBeenCalledWith({ projectId: 'p1', name: 'kestrel v2' }))
+    await waitFor(() => expect(tabNamed('kestrel v2')).toBeTruthy())
+    expect(field).toHaveProperty('value', 'kestrel v2')
   })
 
   it('draws the project in another ink, at once and everywhere; another project’s ink says whose it is', async () => {
     const { client } = windowAt('/projects/p1')
-    await screen.findByRole('heading', { level: 1, name: 'meridian' })
-    expect(inkOf('meridian')).toBe('teal')
+    await screen.findByRole('heading', { level: 1, name: 'kestrel' })
+    expect(inkOf('kestrel')).toBe('teal')
     await openSettings()
     const general = sheet('General')
     expect(general.getByRole('radio', { name: 'Teal' })).toHaveProperty('ariaChecked', 'true')
     expect(general.getByRole('radio', { name: 'Clay, Halyard’s' })).toBeTruthy()
     await userEvent.click(general.getByRole('radio', { name: 'Rose' }))
-    expect(inkOf('meridian')).toBe('rose')
+    expect(inkOf('kestrel')).toBe('rose')
     await waitFor(() => expect(client.setProjectInk).toHaveBeenCalledWith({ projectId: 'p1', ink: 'rose' }))
     // The projects are read again, so the tabs and the home draw it in its new ink too.
     await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
-    expect(inkOf('meridian')).toBe('rose')
+    expect(inkOf('kestrel')).toBe('rose')
   })
 
   it('puts the name back and says why when a rename doesn’t hold', async () => {
@@ -395,8 +395,8 @@ describe('a project’s settings', () => {
     await userEvent.type(general.getByRole('textbox', { name: 'Name' }), ' 2{Enter}')
     expect(await general.findByRole('alert')).toHaveProperty('textContent', 'Give the project a name.')
     expect(client.renameProject).toHaveBeenCalledOnce()
-    expect(screen.getByRole('heading', { level: 1, name: 'meridian' })).toBeTruthy()
-    expect(general.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'meridian')
+    expect(screen.getByRole('heading', { level: 1, name: 'kestrel' })).toBeTruthy()
+    expect(general.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'kestrel')
   })
 
   it('says when each switch acts, and has its leads resolve conflicts unasked once turned on', async () => {
@@ -707,19 +707,19 @@ describe('a project’s settings', () => {
 
   it('offers Remove on another computer’s home as on this one, and none on a home too old to take it from here', async () => {
     windowAt('/projects/p1', { connection: remoteConnection() })
-    await waitFor(() => expect(tabNamed('meridian')).toBeTruthy())
+    await waitFor(() => expect(tabNamed('kestrel')).toBeTruthy())
     expect((await openSettings()).getByRole('button', { name: 'Remove from Althar…' })).toBeTruthy()
     cleanup()
     windowAt('/projects/p1', { connection: remoteConnection(SOCKET_CALLS.filter((tag) => tag !== 'RemoveProject')) })
-    await waitFor(() => expect(tabNamed('meridian')).toBeTruthy())
+    await waitFor(() => expect(tabNamed('kestrel')).toBeTruthy())
     expect((await openSettings()).queryByRole('button', { name: 'Remove from Althar…' })).toBeNull()
   })
 
   it('removes the project from the foot of the side, after saying what happens, and goes home; its tab goes', async () => {
     const { client, router } = windowAt('/projects/p1')
-    await waitFor(() => expect(tabNamed('meridian')).toBeTruthy())
+    await waitFor(() => expect(tabNamed('kestrel')).toBeTruthy())
     await userEvent.click((await openSettings()).getByRole('button', { name: 'Remove from Althar…' }))
-    const dialog = within(await screen.findByRole('dialog', { name: 'Remove meridian from Althar?' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Remove kestrel from Althar?' }))
     expect(dialog.getByText(/Its task under way stops/)).toBeTruthy()
     expect(dialog.getByText(/Its folders, worktrees and branches stay/)).toBeTruthy()
     expect(client.removeProject).not.toHaveBeenCalled()
@@ -727,7 +727,7 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(client.removeProject).toHaveBeenCalledWith({ projectId: 'p1' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
     expect(await screen.findByText('The home')).toBeTruthy()
-    await waitFor(() => expect(tabNamed('meridian')).toBeNull())
+    await waitFor(() => expect(tabNamed('kestrel')).toBeNull())
   })
 
   it('says why a removal didn’t happen, and keeps the question open', async () => {
@@ -737,7 +737,7 @@ describe('a project’s settings', () => {
       }),
     })
     await userEvent.click((await openSettings()).getByRole('button', { name: 'Remove from Althar…' }))
-    const dialog = within(await screen.findByRole('dialog', { name: 'Remove meridian from Althar?' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Remove kestrel from Althar?' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Remove project' }))
     expect(await dialog.findByRole('alert')).toHaveProperty('textContent', "That project isn't there any more.")
     await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
@@ -762,7 +762,7 @@ describe('a project’s trackers, in its settings', () => {
     const side = await openSettings()
     await userEvent.click(side.getByRole('button', { name: 'Code and issues, needs you' }))
     const trackers = within(screen.getByRole('region', { name: 'Trackers' }))
-    expect(trackers.getByText('MER issues · Linear')).toBeTruthy()
+    expect(trackers.getByText('KES issues · Linear')).toBeTruthy()
     expect(trackers.getByText('Not connected')).toBeTruthy()
     await userEvent.click(trackers.getByRole('button', { name: 'Connect' }))
     expect(await screen.findByRole('dialog', { name: 'Linear' })).toBeTruthy()
@@ -783,7 +783,7 @@ describe('a project’s trackers, in its settings', () => {
     windowAt('/projects/p1', {
       getBoard: vi.fn(async () => ({
         cursor: 1,
-        tasks: [taskFrom('MER-12', 'conn_work'), taskFrom('MER-14', 'conn_work')],
+        tasks: [taskFrom('KES-12', 'conn_work'), taskFrom('KES-14', 'conn_work')],
         calls: [],
         settledTotal: 2,
       })),
@@ -802,7 +802,7 @@ describe('a project’s trackers, in its settings', () => {
 
   it('says who Althar is there by the account its issues go through, though another there is signed out', async () => {
     windowAt('/projects/p1', {
-      getBoard: vi.fn(async () => ({ cursor: 1, tasks: [taskFrom('MER-12', 'conn_personal')], calls: [], settledTotal: 1 })),
+      getBoard: vi.fn(async () => ({ cursor: 1, tasks: [taskFrom('KES-12', 'conn_personal')], calls: [], settledTotal: 1 })),
       listConnections: vi.fn(async () => ({
         ...connectionList,
         connections: [githubConnection, linear('reauth_required', 'conn_work', 'balazs-work'), linear('ready', 'conn_personal', 'balazs')],
@@ -833,7 +833,7 @@ describe('a project’s trackers, in its settings', () => {
   it('says a tracker isn’t connected once the account its issues go through is removed, though another is signed in there', async () => {
     // Work's account was removed, so listing connections leaves it out; a personal one is signed in on the same Linear.
     windowAt('/projects/p1', {
-      getBoard: vi.fn(async () => ({ cursor: 1, tasks: [taskFrom('MER-12', 'conn_work')], calls: [], settledTotal: 1 })),
+      getBoard: vi.fn(async () => ({ cursor: 1, tasks: [taskFrom('KES-12', 'conn_work')], calls: [], settledTotal: 1 })),
       listConnections: vi.fn(async () => ({
         ...connectionList,
         connections: [githubConnection, linear('ready', 'conn_personal', 'balazs')],
@@ -851,7 +851,7 @@ describe('a project’s trackers, in its settings', () => {
     windowAt('/projects/p1', {
       getBoard: vi.fn(async () => ({
         cursor: 1,
-        tasks: [taskFrom('MER-12', 'conn_personal'), taskFrom('MER-14', 'conn_personal'), taskFrom('MER-15', 'conn_work')],
+        tasks: [taskFrom('KES-12', 'conn_personal'), taskFrom('KES-14', 'conn_personal'), taskFrom('KES-15', 'conn_work')],
         calls: [],
         settledTotal: 3,
       })),
@@ -910,7 +910,7 @@ describe('a project’s trackers, in its settings', () => {
     const trackers = within(screen.getByRole('region', { name: 'Trackers' }))
     expect(trackers.getByText('Connected as balazs')).toBeTruthy()
     await userEvent.click(trackers.getByRole('button', { name: 'Open on Linear' }))
-    expect(opened).toHaveBeenCalledWith('https://linear.app/northwind/team/MER', '_blank')
+    expect(opened).toHaveBeenCalledWith('https://linear.app/northwind/team/KES', '_blank')
     opened.mockRestore()
   })
 
@@ -1044,11 +1044,11 @@ describe('a project’s trackers, in its settings', () => {
     it('bound to a workspace alone, with two teams learned, takes neither for the bound one and does not say drafts go to either', async () => {
       windowAt(
         '/projects/p1',
-        withBoard([taskFrom('MER-12', 'conn_fnt'), taskFrom('FNT-3', 'conn_fnt')], fnt, { connectionId: 'conn_fnt', container: null }),
+        withBoard([taskFrom('KES-12', 'conn_fnt'), taskFrom('FNT-3', 'conn_fnt')], fnt, { connectionId: 'conn_fnt', container: null }),
       )
       await openSettings('Code and issues')
       const trackers = within(screen.getByRole('region', { name: 'Trackers' }))
-      expect(await trackers.findByText('MER issues · Linear')).toBeTruthy()
+      expect(await trackers.findByText('KES issues · Linear')).toBeTruthy()
       expect(trackers.getByText('FNT issues · Linear')).toBeTruthy()
       expect(trackers.getByText('Linear issues')).toBeTruthy()
       expect(trackers.queryByText(/drafts go to/)).toBeNull()
@@ -1057,7 +1057,7 @@ describe('a project’s trackers, in its settings', () => {
 
     it('bound to a signed-out workspace whose team cannot be read, keeps the sign-in prompt and does not take another team for the bound one', async () => {
       windowAt('/projects/p1', {
-        ...withBoard([taskFrom('MER-12', 'conn_fnt')], signedOut, binding),
+        ...withBoard([taskFrom('KES-12', 'conn_fnt')], signedOut, binding),
         listContainers: vi.fn(async () => {
           throw new Error('signed out')
         }),
@@ -1066,7 +1066,7 @@ describe('a project’s trackers, in its settings', () => {
       const trackers = within(screen.getByRole('region', { name: 'Trackers' }))
       expect((await trackers.findAllByText('Signed out as mate')).length).toBeGreaterThan(0)
       expect(trackers.getAllByRole('button', { name: 'Sign in again' }).length).toBeGreaterThan(0)
-      expect(trackers.getByText('MER issues · Linear')).toBeTruthy()
+      expect(trackers.getByText('KES issues · Linear')).toBeTruthy()
       expect(trackers.getByText('Linear issues')).toBeTruthy()
       expect(trackers.getAllByText(/Its drafts go to the tracker above/)).toHaveLength(1)
     })
@@ -1085,10 +1085,10 @@ describe('a project’s trackers, in its settings', () => {
     })
 
     it('learned and not bound, lists it as before, with Connect a tracker', async () => {
-      windowAt('/projects/p1', withBoard([taskFrom('MER-12', 'conn_fnt')], fnt, null))
+      windowAt('/projects/p1', withBoard([taskFrom('KES-12', 'conn_fnt')], fnt, null))
       await openSettings('Code and issues')
       const trackers = within(screen.getByRole('region', { name: 'Trackers' }))
-      expect(await trackers.findByText('MER issues · Linear')).toBeTruthy()
+      expect(await trackers.findByText('KES issues · Linear')).toBeTruthy()
       expect(trackers.getByRole('button', { name: 'Connect a tracker' })).toBeTruthy()
       expect(trackers.queryByText(/drafts go to/)).toBeNull()
     })
@@ -1104,10 +1104,10 @@ describe('a project’s trackers, in its settings', () => {
     })
 
     it('learned on another team of the bound workspace, lists both, the bound first, and says drafts go to the bound one', async () => {
-      windowAt('/projects/p1', withBoard([taskFrom('MER-12', 'conn_fnt')], fnt, binding))
+      windowAt('/projects/p1', withBoard([taskFrom('KES-12', 'conn_fnt')], fnt, binding))
       await openSettings('Code and issues')
       const trackers = within(screen.getByRole('region', { name: 'Trackers' }))
-      expect(await trackers.findByText('MER issues · Linear')).toBeTruthy()
+      expect(await trackers.findByText('KES issues · Linear')).toBeTruthy()
       expect(trackers.getByText('Linear issues')).toBeTruthy()
       expect(trackers.getAllByText(/Its drafts go to the tracker above/)).toHaveLength(1)
     })
@@ -1115,7 +1115,7 @@ describe('a project’s trackers, in its settings', () => {
     it('bound to a workspace that needs signing in, keeps that sign-in prompt where another workspace has an issue with no connection', async () => {
       const other = { ...linear('ready', 'conn_other', 'sam'), workspace: { key: 'other', name: 'other' } }
       windowAt('/projects/p1', {
-        ...withBoard([taskFrom('MER-12')], signedOut, binding),
+        ...withBoard([taskFrom('KES-12')], signedOut, binding),
         listConnections: vi.fn(async () => ({
           ...connectionList,
           connections: [githubConnection, signedOut, other],
@@ -1125,18 +1125,18 @@ describe('a project’s trackers, in its settings', () => {
       const trackers = within(screen.getByRole('region', { name: 'Trackers' }))
       expect(await trackers.findByText('Signed out as mate')).toBeTruthy()
       expect(trackers.getByRole('button', { name: 'Sign in again' })).toBeTruthy()
-      expect(trackers.getByText('MER issues · Linear')).toBeTruthy()
+      expect(trackers.getByText('KES issues · Linear')).toBeTruthy()
     })
 
     it('learned on one workspace and bound to another, lists both and says where drafts do not go', async () => {
       const althar = { ...linear('ready', 'conn_althar', 'mate'), workspace: { key: 'althar', name: 'althar' } }
       windowAt('/projects/p1', {
-        ...withBoard([taskFrom('MER-12', 'conn_althar')], fnt, binding),
+        ...withBoard([taskFrom('KES-12', 'conn_althar')], fnt, binding),
         listConnections: vi.fn(async () => ({ ...connectionList, connections: [githubConnection, fnt, althar] })),
       })
       await openSettings('Code and issues')
       const trackers = within(screen.getByRole('region', { name: 'Trackers' }))
-      expect(await trackers.findByText('MER issues · Linear')).toBeTruthy()
+      expect(await trackers.findByText('KES issues · Linear')).toBeTruthy()
       expect(trackers.getByText('Linear issues')).toBeTruthy()
       expect(trackers.getAllByText(/Its drafts go to the tracker above/)).toHaveLength(1)
     })
@@ -1191,7 +1191,7 @@ describe('what a project runs, in its settings', () => {
     windowAt('/projects/p1', running)
     await openSettings('Running')
     const where = within(screen.getByRole('region', { name: 'Where its work goes' }))
-    expect(where.getByText('~/Althar/meridian')).toBeTruthy()
+    expect(where.getByText('~/Althar/kestrel')).toBeTruthy()
     // How a task ends and how its branches are named are the Tasks', not Running's.
     expect(where.queryByText(/pull request/)).toBeNull()
     expect(screen.queryByText('Branch names')).toBeNull()
@@ -1304,18 +1304,18 @@ describe('a project’s repositories, in its settings', () => {
   it('shows where each one is on this Mac and where its work goes, and keeps each change at once', async () => {
     const { client } = windowAt('/projects/p1')
     const { here } = await openRepositories()
-    expect(here.getByText('~/code/meridian-api')).toBeTruthy()
+    expect(here.getByText('~/code/kestrel-api')).toBeTruthy()
     // Each card's branch is the one its new tasks work toward: its default, as nothing else was chosen.
-    expect(here.getByRole('button', { name: 'Branch new tasks in meridian-infra work toward: main' })).toBeTruthy()
+    expect(here.getByRole('button', { name: 'Branch new tasks in kestrel-infra work toward: main' })).toBeTruthy()
     // On GitHub as you, the fork with the repository it forks; GitLab not connected.
     const github = within(screen.getByRole('region', { name: 'GitHub' }))
     expect(github.getByText('Connected as you')).toBeTruthy()
-    expect(github.getByText('meridian/api')).toBeTruthy()
+    expect(github.getByText('kestrel/api')).toBeTruthy()
     expect(github.getByText('Your fork')).toBeTruthy()
     expect(github.getByText('The repository it forks')).toBeTruthy()
     const gitlab = within(screen.getByRole('region', { name: 'GitLab' }))
     expect(gitlab.getByText('Not connected')).toBeTruthy()
-    expect(gitlab.getByText('meridian-ops/infra')).toBeTruthy()
+    expect(gitlab.getByText('kestrel-ops/infra')).toBeTruthy()
     expect(screen.getByText('Tasks work in their own worktrees, in')).toBeTruthy()
     // A code host never connected is the person's choice: Settings has no dot for it.
     expect((await views()).getByRole('radio', { name: 'Settings' })).toBeTruthy()
@@ -1323,14 +1323,14 @@ describe('a project’s repositories, in its settings', () => {
     // No role to pick: what a repository is to the project isn't asked here.
     expect(here.queryByRole('combobox', { name: /^Role of/ })).toBeNull()
 
-    await userEvent.click(github.getByRole('combobox', { name: 'Where meridian-web’s pull requests open' }))
-    await userEvent.click(await screen.findByRole('option', { name: 'meridian/web' }))
+    await userEvent.click(github.getByRole('combobox', { name: 'Where kestrel-web’s pull requests open' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'kestrel/web' }))
     await waitFor(() =>
       expect(client.setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'repo_web', changeTarget: 'upstream' }),
     )
 
-    await userEvent.click(here.getByRole('button', { name: 'More for meridian-web' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: /Leave out of meridian/ }))
+    await userEvent.click(here.getByRole('button', { name: 'More for kestrel-web' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Leave out of kestrel/ }))
     await waitFor(() => expect(client.leaveOutRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'repo_web' }))
   })
 
@@ -1342,8 +1342,8 @@ describe('a project’s repositories, in its settings', () => {
       {
         readFolder: vi.fn(async () => ({
           kind: 'repository' as const,
-          name: 'meridian-docs',
-          repositories: [{ path: '/Users/me/code/meridian-docs', folder: null, name: 'meridian-docs', branch: 'main', remote: null }],
+          name: 'kestrel-docs',
+          repositories: [{ path: '/Users/me/code/kestrel-docs', folder: null, name: 'kestrel-docs', branch: 'main', remote: null }],
           project: null,
         })),
         addRepositories: vi.fn(() => new Promise<void>((resolve) => (added = resolve))),
@@ -1354,14 +1354,14 @@ describe('a project’s repositories, in its settings', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add a folder' }))
     expect(host.pickFolder).toHaveBeenCalledWith('project')
     expect(await screen.findByText('Reading…')).toBeTruthy()
-    expect(screen.getByText('~/code/meridian-docs')).toBeTruthy()
+    expect(screen.getByText('~/code/kestrel-docs')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Add a folder' }).getAttribute('aria-busy')).toBe('true')
     await waitFor(() => expect(client.addRepositories).toHaveBeenCalledWith({ projectId: 'p1', grant: 'grant_docs' }))
     added()
     await waitFor(() => expect(screen.queryByText('Reading…')).toBeNull())
 
     // Dropped on them, each folder is granted and added the same way.
-    const folder = new File([], 'meridian-docs')
+    const folder = new File([], 'kestrel-docs')
     dropOn(region, folder)
     await waitFor(() => expect(host.grantDropped).toHaveBeenCalledWith(folder))
     await waitFor(() => expect(client.addRepositories).toHaveBeenLastCalledWith({ projectId: 'p1', grant: 'grant_dropped' }))
@@ -1372,9 +1372,9 @@ describe('a project’s repositories, in its settings', () => {
     const opened = vi.spyOn(window, 'open').mockReturnValue(null)
     const { client } = windowAt('/projects/p1', gitlabToo)
     const { here } = await openRepositories()
-    await userEvent.click(here.getByRole('button', { name: 'More for meridian-api' }))
+    await userEvent.click(here.getByRole('button', { name: 'More for kestrel-api' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Open on GitHub' }))
-    expect(opened).toHaveBeenCalledWith('https://github.com/meridian/api', '_blank')
+    expect(opened).toHaveBeenCalledWith('https://github.com/kestrel/api', '_blank')
     opened.mockRestore()
 
     // GitLab's own walk, at its ways: glab's sign-in, or a token.
@@ -1412,17 +1412,17 @@ describe('a project’s repositories, in its settings', () => {
       fakeHost({ grantDropped }),
     )
     const { region } = await openRepositories()
-    dropOn(region, new File([], 'meridian-docs'))
-    expect(await screen.findByText('~/code/meridian-docs')).toBeTruthy()
-    dropOn(region, new File([], 'meridian-sdk'))
+    dropOn(region, new File([], 'kestrel-docs'))
+    expect(await screen.findByText('~/code/kestrel-docs')).toBeTruthy()
+    dropOn(region, new File([], 'kestrel-sdk'))
     await waitFor(() => expect(grantDropped).toHaveBeenCalledTimes(2))
     // The second waits for the first.
     expect(client.addRepositories).toHaveBeenCalledOnce()
     pending[0]?.()
-    expect(await screen.findByText('~/code/meridian-sdk')).toBeTruthy()
-    await waitFor(() => expect(screen.queryByText('~/code/meridian-docs')).toBeNull())
+    expect(await screen.findByText('~/code/kestrel-sdk')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText('~/code/kestrel-docs')).toBeNull())
     expect(screen.getByRole('button', { name: 'Add a folder' }).getAttribute('aria-busy')).toBe('true')
-    await waitFor(() => expect(client.addRepositories).toHaveBeenLastCalledWith({ projectId: 'p1', grant: 'meridian-sdk' }))
+    await waitFor(() => expect(client.addRepositories).toHaveBeenLastCalledWith({ projectId: 'p1', grant: 'kestrel-sdk' }))
     pending[1]?.()
     await waitFor(() => expect(screen.queryByText('Reading…')).toBeNull())
     expect(screen.getByRole('button', { name: 'Add a folder' }).getAttribute('aria-busy')).toBeNull()
@@ -1454,7 +1454,7 @@ describe('a project’s repositories, in its settings', () => {
     )
     const { region, here } = await openRepositories()
     // The last one has no way to be left out: its menu only opens it on GitHub.
-    await userEvent.click(here.getByRole('button', { name: 'More for meridian-api' }))
+    await userEvent.click(here.getByRole('button', { name: 'More for kestrel-api' }))
     expect(screen.queryByRole('menuitem', { name: /Leave out/ })).toBeNull()
     await userEvent.keyboard('{Escape}')
     // Cancelling the picker adds nothing.

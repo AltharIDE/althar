@@ -10,11 +10,11 @@ describe('FileArtifact', () => {
     const openDoc = vi.fn()
     render(
       <ThreadShellProvider value={{ openDoc }}>
-        <FileArtifact path="docs/notes.md" source="/t/meridian/task/api/docs/notes.md" kind="Markdown" body="# Notes" />
+        <FileArtifact path="docs/notes.md" source="/t/kestrel/task/api/docs/notes.md" kind="Markdown" body="# Notes" />
       </ThreadShellProvider>,
     )
     await userEvent.click(screen.getByRole('button', { name: 'Read in the panel' }))
-    expect(openDoc).toHaveBeenCalledWith({ path: 'docs/notes.md', source: '/t/meridian/task/api/docs/notes.md', body: '# Notes' })
+    expect(openDoc).toHaveBeenCalledWith({ path: 'docs/notes.md', source: '/t/kestrel/task/api/docs/notes.md', body: '# Notes' })
   })
 
   it('opens it by its path alone where the host gives no other', async () => {

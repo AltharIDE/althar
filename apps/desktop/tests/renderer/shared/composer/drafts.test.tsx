@@ -407,7 +407,7 @@ describe('dictation carried with the person', () => {
     view.unmount()
     const task = withServices(<Task />, client, host)
     await taskBox()
-    const pill = await screen.findByRole('group', { name: 'To the coordinator · meridian' })
+    const pill = await screen.findByRole('group', { name: 'To the coordinator · kestrel' })
     return { speech, client, host, pill, task }
   }
 
@@ -419,7 +419,7 @@ describe('dictation carried with the person', () => {
     task.unmount()
     withServices(<Task threadId="th2" />, client, host)
     await taskBox()
-    const again = await screen.findByRole('group', { name: 'To the coordinator · meridian' })
+    const again = await screen.findByRole('group', { name: 'To the coordinator · kestrel' })
     act(() => changeSession(thread!, { interim: 'Why is checkout slow on mobile' }))
     expect(within(again).getByText(/slow on mobile/)).toBeTruthy()
     expect(speech.dictation.transcribe).not.toHaveBeenCalled()
@@ -431,7 +431,7 @@ describe('dictation carried with the person', () => {
     vi.mocked(client.send).mockImplementationOnce(() => new Promise<void>((resolve) => void (arrive = resolve)))
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.heard('Why is checkout slow?')
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(card).getByRole('button', { name: 'Send to the coordinator' }))
     // What is being sent stays as it went.
     expect(within(card).getByRole<HTMLTextAreaElement>('textbox', { name: 'What you said' }).readOnly).toBe(true)
@@ -439,7 +439,7 @@ describe('dictation carried with the person', () => {
     task.unmount()
     const next = withServices(<Task threadId="th2" />, client, host)
     await taskBox()
-    const again = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const again = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(again).getByRole('button', { name: 'Send to the coordinator' }))
     expect(client.send).toHaveBeenCalledTimes(1)
     // Back at the coordinator before it is there: nothing of it to send again from its composer.
@@ -452,7 +452,7 @@ describe('dictation carried with the person', () => {
     // What they write there, even starting the same, is theirs once it is there.
     await userEvent.type(box, 'Why is checkout slow? On mobile')
     await act(async () => arrive())
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'To the coordinator · meridian' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'To the coordinator · kestrel' })).toBeNull())
     expect(box.value).toBe('Why is checkout slow? On mobile')
     expect(client.send).toHaveBeenCalledTimes(1)
   })
@@ -463,7 +463,7 @@ describe('dictation carried with the person', () => {
     vi.mocked(client.send).mockImplementationOnce(() => new Promise<void>((resolve) => void (arrive = resolve)))
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.heard('Why is checkout slow?')
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(card).getByRole('button', { name: 'Send to the coordinator' }))
     // Back at the coordinator, they start saying more, and are off to the task again while it listens.
     task.unmount()
@@ -476,7 +476,7 @@ describe('dictation carried with the person', () => {
     await taskBox()
     // The first arrives: the second is still carried, listening.
     await act(async () => arrive())
-    const again = screen.getByRole('group', { name: 'To the coordinator · meridian' })
+    const again = screen.getByRole('group', { name: 'To the coordinator · kestrel' })
     expect(within(again).getByRole('button', { name: /^Stop and write it down/ })).toBeTruthy()
   })
 
@@ -486,7 +486,7 @@ describe('dictation carried with the person', () => {
     vi.mocked(client.send).mockImplementationOnce(() => new Promise<void>((_, reject) => void (fail = () => reject(new Error('offline')))))
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.heard('Use Redis')
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(card).getByRole('button', { name: 'Send to the coordinator' }))
     task.unmount()
     withServices(<Project />, client, host)
@@ -500,7 +500,7 @@ describe('dictation carried with the person', () => {
     const { speech, client, pill } = await toTheTask()
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.heard('Why is checkout slow?')
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     const field = within(card).getByRole('textbox', { name: 'What you said' })
     // Changed before it goes.
     await userEvent.type(field, ' On mobile.')
@@ -513,7 +513,7 @@ describe('dictation carried with the person', () => {
         dictated: true,
       }),
     )
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'To the coordinator · meridian' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'To the coordinator · kestrel' })).toBeNull())
     // Nothing went to the task.
     expect((await taskBox()).value).toBe('')
   })
@@ -523,7 +523,7 @@ describe('dictation carried with the person', () => {
     vi.mocked(client.send).mockRejectedValueOnce(new Error('offline'))
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.heard('Why is checkout slow?')
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(card).getByRole('button', { name: 'Send to the coordinator' }))
     expect(await within(card).findByRole('alert')).toBeTruthy()
     expect(within(card).getByRole<HTMLTextAreaElement>('textbox', { name: 'What you said' }).value).toBe('Why is checkout slow?')
@@ -534,21 +534,21 @@ describe('dictation carried with the person', () => {
     await userEvent.type(await taskBox(), 'First,')
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.heard('check the retry path.')
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(card).getByRole('button', { name: 'Move it to this task' }))
     expect((await taskBox()).value).toBe('First,\n\ncheck the retry path.')
-    expect(screen.queryByRole('region', { name: 'To the coordinator · meridian' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'To the coordinator · kestrel' })).toBeNull()
   })
 
   it('keeps what couldn’t be written down, to try again from the pill', async () => {
     const { speech, pill } = await toTheTask()
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.exhaust()
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     expect(within(card).getByText(/not written down/)).toBeTruthy()
     await userEvent.click(within(card).getByRole('button', { name: 'Try again' }))
     await speech.heard('Why is checkout slow?')
-    const written = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const written = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     expect(within(written).getByRole<HTMLTextAreaElement>('textbox', { name: 'What you said' }).value).toBe('Why is checkout slow?')
   })
 
@@ -556,27 +556,27 @@ describe('dictation carried with the person', () => {
     const { speech, pill } = await toTheTask()
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.exhaust()
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(card).getByRole('button', { name: 'Throw it away' }))
-    expect(screen.queryByRole('region', { name: 'To the coordinator · meridian' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'To the coordinator · kestrel' })).toBeNull()
   })
 
   it('keeps what was written for later, and goes back to its composer', async () => {
     const { speech, pill } = await toTheTask()
     await userEvent.click(within(pill).getByRole('button', { name: /^Stop and write it down/ }))
     await speech.heard('Why is checkout slow?')
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(card).getByRole('button', { name: 'Back to it' }))
     await userEvent.click(within(card).getByRole('button', { name: 'Keep it for later' }))
-    expect(screen.queryByRole('region', { name: 'To the coordinator · meridian' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'To the coordinator · kestrel' })).toBeNull()
   })
 
   it('is thrown away from the pill, and never written down', async () => {
     const { speech, pill } = await toTheTask()
     await userEvent.click(within(pill).getByRole('button', { name: 'Show all of what you said' }))
-    const card = screen.getByRole('region', { name: 'To the coordinator · meridian' })
+    const card = screen.getByRole('region', { name: 'To the coordinator · kestrel' })
     await userEvent.click(within(card).getByRole('button', { name: 'Throw it away' }))
-    expect(screen.queryByRole('region', { name: 'To the coordinator · meridian' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'To the coordinator · kestrel' })).toBeNull()
     expect(speech.dictation.transcribe).not.toHaveBeenCalled()
   })
 
@@ -584,7 +584,7 @@ describe('dictation carried with the person', () => {
     const { speech } = await toTheTask()
     act(() => (document.activeElement as HTMLElement | null)?.blur())
     await userEvent.keyboard('{Escape}')
-    expect(screen.getByRole('group', { name: 'To the coordinator · meridian' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'To the coordinator · kestrel' })).toBeTruthy()
     expect(speech.dictation.transcribe).not.toHaveBeenCalled()
   })
 
@@ -600,7 +600,7 @@ describe('dictation carried with the person', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Dictate' }))
     await screen.findByRole('button', { name: /^Stop dictating/ })
     await speech.heard('Why is checkout slow?')
-    const card = await screen.findByRole('region', { name: 'To the coordinator · meridian' })
+    const card = await screen.findByRole('region', { name: 'To the coordinator · kestrel' })
     expect(within(card).getByRole<HTMLTextAreaElement>('textbox', { name: 'What you said' }).value).toBe('Why is checkout slow?')
   })
 })

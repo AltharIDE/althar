@@ -16,7 +16,7 @@ const project = vocabularyOf([
   'useEffect',
   'idempotency_key',
   'MAX_RETRIES',
-  'meridian-api',
+  'kestrel-api',
   'charges.ts',
   'isOpen',
   'getUser',
@@ -29,7 +29,7 @@ describe('the project’s names in what was said', () => {
     expect(partsOf('RefundLedger')).toEqual(['refund', 'ledger'])
     expect(partsOf('useEffect')).toEqual(['use', 'effect'])
     expect(partsOf('MAX_RETRIES')).toEqual(['max', 'retries'])
-    expect(partsOf('meridian-api')).toEqual(['meridian', 'api'])
+    expect(partsOf('kestrel-api')).toEqual(['kestrel', 'api'])
     expect(partsOf('HTTPServer')).toEqual(['http', 'server'])
     expect(partsOf('v2Client')).toEqual(['v2', 'client'])
   })
@@ -38,8 +38,8 @@ describe('the project’s names in what was said', () => {
     expect(respell('Open use effect in the refund ledger, then refund ledger entry.', project)).toBe(
       'Open useEffect in the RefundLedger, then RefundLedgerEntry.',
     )
-    expect(respell('Check the Idempotency Key and max retries in Meridian API.', project)).toBe(
-      'Check the idempotency_key and MAX_RETRIES in meridian-api.',
+    expect(respell('Check the Idempotency Key and max retries in Kestrel API.', project)).toBe(
+      'Check the idempotency_key and MAX_RETRIES in kestrel-api.',
     )
   })
 

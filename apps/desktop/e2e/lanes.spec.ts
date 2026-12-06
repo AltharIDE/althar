@@ -25,7 +25,7 @@ test('collapses the lanes that don’t fit, and opens Needs you when something a
   try {
     await sized(1440)
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // A task planned, which starts by itself after its countdown and asks the person first.
     await planTask(page, 'Cache the rates', '[lead:ask] [lead:finish]')
 

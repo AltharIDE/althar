@@ -4,7 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { GONE_README_DIFF, NEW_README_DIFF, README_DIFF } from '../../fixtures/thread/diffs'
-import { ROUTER_DIFF } from '../../fixtures/world/meridian'
+import { ROUTER_DIFF } from '../../fixtures/world/kestrel'
 import { REVIEW_DIFFS, REVIEW_FILES, REVIEW_FINDINGS, REVIEW_FINDINGS_SETTLED, REVIEW_LOOSE } from '../../fixtures/thread/reviewFindings'
 import { Button } from '../../primitives/Button/Button'
 import { Menu, MenuItem } from '../../primitives/Menu/Menu'

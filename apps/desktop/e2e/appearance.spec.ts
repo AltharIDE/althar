@@ -31,7 +31,7 @@ test('opens dark when kept dark, and follows Settings › Appearance at once', a
     await page.screenshot({ path: 'test-results/appearance-dark-first-screen.png', scale: 'css', animations: 'disabled' })
 
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Appearance' }).click()
     const choice = page.getByRole('main').getByRole('radiogroup', { name: 'Light or dark' })

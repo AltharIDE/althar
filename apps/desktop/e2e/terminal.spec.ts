@@ -30,9 +30,9 @@ const env = {
 /** Opens a terminal with Ctrl+`, pressed again until the screen has drawn and listens. */
 const openTerminal = async (page: Page) => {
   await expect(async () => {
-    if ((await line(page).getByRole('button', { name: 'meridian', exact: true }).count()) === 0)
+    if ((await line(page).getByRole('button', { name: 'kestrel', exact: true }).count()) === 0)
       await page.keyboard.press('Control+Backquote')
-    await expect(line(page).getByRole('button', { name: 'meridian', exact: true })).toBeVisible({ timeout: budget.small })
+    await expect(line(page).getByRole('button', { name: 'kestrel', exact: true })).toBeVisible({ timeout: budget.small })
   }).toPass()
 }
 
@@ -47,7 +47,7 @@ test('a terminal opens in the project’s repository, says what runs in it, and 
   writeFileSync(
     join(repo, 'package.json'),
     JSON.stringify({
-      name: 'meridian',
+      name: 'kestrel',
       private: true,
       scripts: { dev: 'node -e "console.error(\'error: log file changed but frozen\'); process.exit(1)"' },
     }),
@@ -95,7 +95,7 @@ test('a terminal opens in the project’s repository, says what runs in it, and 
     await page.keyboard.type('printf "\\033[32mgreen\\033[0m and \\033[1mbold\\033[0m\\n"; ls\n', { delay: 5 })
     await expect(
       drawer(page)
-        .getByText(/meridian/)
+        .getByText(/kestrel/)
         .first(),
     ).toBeVisible()
     await still(page)
@@ -103,13 +103,13 @@ test('a terminal opens in the project’s repository, says what runs in it, and 
 
     // Something runs in front of the shell: the line says so, and closing it asks first.
     await page.keyboard.type('sleep 60\n')
-    const item = line(page).getByRole('listitem').filter({ hasText: 'meridian' })
+    const item = line(page).getByRole('listitem').filter({ hasText: 'kestrel' })
     await expect(item).toContainText('sleep')
     // Escape is the shell's while the terminal has the keys: the drawer stays.
     await page.keyboard.press('Escape')
     await expect(drawer(page)).toBeVisible()
     await item.hover()
-    await item.getByRole('button', { name: 'Close meridian' }).click()
+    await item.getByRole('button', { name: 'Close kestrel' }).click()
     const ask = page.getByRole('dialog', { name: 'Close terminal' })
     await expect(ask).toContainText('sleep is still running in it. Closing the terminal stops it.')
     await still(page)
@@ -117,7 +117,7 @@ test('a terminal opens in the project’s repository, says what runs in it, and 
     await ask.getByRole('button', { name: 'Keep' }).click()
     await expect(item).toBeVisible()
     await item.hover()
-    await item.getByRole('button', { name: 'Close meridian' }).click()
+    await item.getByRole('button', { name: 'Close kestrel' }).click()
     await page.getByRole('dialog', { name: 'Close terminal' }).getByRole('button', { name: 'Close terminal' }).click()
     await expect(item).toHaveCount(0)
 
@@ -175,7 +175,7 @@ test('Quit asks first while something runs in a terminal, and not for an idle sh
     await openTerminal(page)
     await expect(terminalKeys(page)).toBeFocused()
     await page.keyboard.type('sleep 60\n')
-    const item = line(page).getByRole('listitem').filter({ hasText: 'meridian' })
+    const item = line(page).getByRole('listitem').filter({ hasText: 'kestrel' })
     await expect(item).toContainText('sleep')
 
     await electronApp.evaluate(({ app }) => app.quit())

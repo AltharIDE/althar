@@ -405,13 +405,13 @@ describe('a task’s issues as parts', () => {
     const parts = partsOf(
       thread({
         issue: issue('linear', 'DEV-211'),
-        fromIssues: [issue('linear', 'DEV-211'), { ...issue('github', '#37', 'meridian/api#37'), partOf: true }],
+        fromIssues: [issue('linear', 'DEV-211'), { ...issue('github', '#37', 'kestrel/api#37'), partOf: true }],
       }),
       actions(),
     )
     expect(parts.filter((part) => part.id.startsWith('issue')).map((part) => [part.id, part.name])).toEqual([
       ['issue', 'DEV-211'],
-      ['issue:github:meridian/api#37', '#37'],
+      ['issue:github:kestrel/api#37', '#37'],
     ])
   })
 

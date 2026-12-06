@@ -49,7 +49,7 @@ describe('Finder', () => {
     const { options } = open({ defaultQuery: '1206', results: ACROSS })
     const [first, second, third] = options()
     expect(first).toHaveTextContent('Retry webhook deliveries with backoffRunning')
-    expect(first).toHaveTextContent(/meridian/i)
+    expect(first).toHaveTextContent(/kestrel/i)
     expect(second?.querySelector('mark')).toHaveTextContent('#1206')
     expect(second).toHaveTextContent('Needs you')
     expect(third).toHaveTextContent('!1206')

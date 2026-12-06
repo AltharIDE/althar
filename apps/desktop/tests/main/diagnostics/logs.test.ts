@@ -8,7 +8,7 @@ describe('masking', () => {
     home: '/Users/dana',
     user: 'dana',
     device: 'Danas-MacBook.local',
-    names: { project: ['Meridian', 'refunds'], repository: ['meridian-api', 'infra', 'api', 'ui'] },
+    names: { project: ['Kestrel', 'refunds'], repository: ['kestrel-api', 'infra', 'api', 'ui'] },
   })
 
   it('keeps a path’s last part and hides the folders under the home folder on the way', () => {
@@ -21,10 +21,8 @@ describe('masking', () => {
   })
 
   it('hides project and repository names wherever they stand alone, each by the same stand-in', () => {
-    expect(mask('git push failed in /Users/dana/Althar/meridian/fix-login/meridian-api')).toBe('git push failed in ~/…/[repository-1]')
-    expect(mask('Meridian: meridian-api and infra; MERIDIAN again')).toBe(
-      '[project-1]: [repository-1] and [repository-2]; [project-1] again',
-    )
+    expect(mask('git push failed in /Users/dana/Althar/kestrel/fix-login/kestrel-api')).toBe('git push failed in ~/…/[repository-1]')
+    expect(mask('Kestrel: kestrel-api and infra; KESTREL again')).toBe('[project-1]: [repository-1] and [repository-2]; [project-1] again')
     // Inside another word it stays: it isn't the name there.
     expect(mask('infrastructure')).toBe('infrastructure')
     // Too common to say whose it is: kept, so the log reads.

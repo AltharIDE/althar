@@ -3,13 +3,13 @@ import { ReviewVerdict } from '../../foundations/vocabulary'
 
 /*
  * A review the task's lead drafted of someone else's pull request on
- * Meridian's API: ninemate's, from a fork, with three comments on its lines.
+ * Kestrel's API: ninemate's, from a fork, with three comments on its lines.
  */
 
 export const REVIEW_DRAFT = {
   mark: Brand.GitHub,
   source: 'GitHub',
-  repository: 'meridian/api',
+  repository: 'kestrel/api',
   number: '#1212',
   title: 'Honour Retry-After on refund webhooks',
   author: 'ninemate',
@@ -45,7 +45,7 @@ export const REVIEW_DRAFT = {
 } as const
 
 /** Where the posted review opens. */
-export const POSTED_REVIEW = { href: 'https://github.com/meridian/api/pull/1212#pullrequestreview-2981' }
+export const POSTED_REVIEW = { href: 'https://github.com/kestrel/api/pull/1212#pullrequestreview-2981' }
 
 /** What a review of ninemate's pull request, from a fork, can reach, as the task's view says it. */
 export const OUTSIDE_REACH = [

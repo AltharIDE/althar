@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { PROJECT } from '../../fixtures/world/meridian'
+import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX, GEMINI_PRO, OPUS } from '../../fixtures/world/models'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Prose, Turn } from '../Turn/Turn'

@@ -11,7 +11,7 @@ export interface MarkedProject {
 }
 
 export const MARKED: MarkedProject[] = [
-  { id: 'meridian', name: 'Meridian', ink: ProjectInk.Teal, running: true, yours: true },
+  { id: 'kestrel', name: 'Kestrel', ink: ProjectInk.Teal, running: true, yours: true },
   { id: 'halyard', name: 'Halyard', ink: ProjectInk.Clay, running: true, yours: false },
   { id: 'tessera', name: 'Tessera', ink: ProjectInk.Moss, running: false, yours: true },
   { id: 'ferrous', name: 'Ferrous', ink: ProjectInk.Ochre, running: false, yours: false },
@@ -21,7 +21,7 @@ export const MARKED: MarkedProject[] = [
 export const SEEDS: readonly string[] = [
   'althar',
   'erza',
-  'meridian-api',
+  'kestrel-api',
   'dotfiles',
   'tastemakers-site',
   'billing-web',

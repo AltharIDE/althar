@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
 
-import { MERIDIAN_KINDS } from '../../../src/fixtures/setup/rules'
+import { KESTREL_KINDS } from '../../../src/fixtures/setup/rules'
 import { CommandMatch, PermissionPolicy, RuleKind, RulePlace } from '../../../src/foundations/vocabulary'
 import { ProjectRules, type ProjectRulesProps, type RuleCommand, sandboxGroups } from '../../../src/screens/ProjectRules/ProjectRules'
 
@@ -23,12 +23,12 @@ const REST = Object.fromEntries(Object.values(RuleKind).map((kind) => [kind, Rul
 
 const rules = (more: Partial<ProjectRulesProps> = {}) => {
   const props: ProjectRulesProps = {
-    project: 'Meridian',
+    project: 'Kestrel',
     mode: PermissionPolicy.Coordinator,
     onModeChange: vi.fn(),
     allowAll: false,
     onAllowAllChange: vi.fn(),
-    kinds: MERIDIAN_KINDS,
+    kinds: KESTREL_KINDS,
     onKindChange: vi.fn(),
     commands: [],
     onRemoveCommand: vi.fn(),

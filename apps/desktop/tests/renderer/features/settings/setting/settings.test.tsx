@@ -696,7 +696,7 @@ describe('the Settings tab', () => {
     expect(within(hosts).getByText('Pull requests, their checks and review comments')).toBeTruthy()
     expect(within(screen.getByRole('region', { name: 'Trackers' })).getByRole('list', { name: 'Trackers' })).toBeTruthy()
     // Where the projects' code is, said once each kind is said.
-    expect(within(hosts).getByText('Not connected · meridian’s code is here')).toBeTruthy()
+    expect(within(hosts).getByText('Not connected · kestrel’s code is here')).toBeTruthy()
     // Connect walks in here, in place of the list, with its way back to it.
     await userEvent.click(within(hosts).getByRole('button', { name: 'Connect' }))
     expect(await screen.findByRole('group', { name: 'Ways to connect GitHub' })).toBeTruthy()
@@ -807,16 +807,16 @@ describe('the Settings tab', () => {
       busy: false,
       capacity,
       providers: ['codex'],
-      projects: [{ id: 'p1', name: 'Meridian' }],
+      projects: [{ id: 'p1', name: 'Kestrel' }],
       task: null,
     }
     // At work on two tasks side by side, of the three it takes.
-    const login = { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Meridian' }
+    const login = { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Kestrel' }
     const working = {
       ...free,
       workerId: `wrk_${'2'.repeat(32)}`,
       busy: false,
-      tasks: [login, { taskId: 't2', threadId: 'thr_2', title: 'Sidebar row shows its load', project: 'Meridian' }],
+      tasks: [login, { taskId: 't2', threadId: 'thr_2', title: 'Sidebar row shows its load', project: 'Kestrel' }],
       atOnce: { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } },
       task: login,
     }
@@ -848,7 +848,7 @@ describe('the Settings tab', () => {
     // Opened out: what it is, the agents it can run and its projects; taken out once the person says so, off the list at once.
     await userEvent.click(tile)
     expect(await within(page).findByRole('heading', { name: 'Linux worker 111111' })).toBeTruthy()
-    expect(within(page).getByText('Meridian')).toBeTruthy()
+    expect(within(page).getByText('Kestrel')).toBeTruthy()
     await userEvent.click(within(page).getByRole('button', { name: 'Remove Linux worker 111111' }))
     await userEvent.click(
       within(screen.getByRole('dialog', { name: 'Remove Linux worker 111111?' })).getByRole('button', { name: 'Remove' }),
@@ -860,8 +860,8 @@ describe('the Settings tab', () => {
     // One at work keeps its tasks: its Remove waits for them. Each opens from it, and its own Agents at once changes at once.
     await userEvent.click(within(page).getByRole('button', { name: /Linux worker 222222/ }))
     expect((within(page).getByRole('button', { name: 'Remove Linux worker 222222' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(within(page).getByText('Fix the login redirect · Meridian')).toBeTruthy()
-    expect(within(page).getByText('Sidebar row shows its load · Meridian')).toBeTruthy()
+    expect(within(page).getByText('Fix the login redirect · Kestrel')).toBeTruthy()
+    expect(within(page).getByText('Sidebar row shows its load · Kestrel')).toBeTruthy()
     const count = within(page).getByRole('slider', { name: 'Agents at once' })
     count.focus()
     await userEvent.keyboard('{ArrowRight}')
@@ -1029,7 +1029,7 @@ describe('the Settings tab', () => {
     // read of the home's, so the slider stays at four.
     await act(async () => {
       services.cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
-        was === undefined ? was : { ...was, workers: was.workers.map((one) => ({ ...one, projects: [{ id: 'p1', name: 'Meridian' }] })) },
+        was === undefined ? was : { ...was, workers: was.workers.map((one) => ({ ...one, projects: [{ id: 'p1', name: 'Kestrel' }] })) },
       )
       // The cache tells what reads it on a timer of its own: let that go.
       await new Promise((resolve) => setTimeout(resolve, 50))
@@ -1335,7 +1335,7 @@ describe('the Settings tab', () => {
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers })),
       addWorker: vi.fn(async () => grant),
-      listProjects: vi.fn(async () => ({ cursor: 0, projects: [{ ...project, id: 'proj_m', name: 'Meridian' }] })),
+      listProjects: vi.fn(async () => ({ cursor: 0, projects: [{ ...project, id: 'proj_m', name: 'Kestrel' }] })),
     })
     withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge }))
     const page = screen.getByRole('main')
@@ -1386,7 +1386,7 @@ describe('the Settings tab', () => {
     expect(await within(page).findByRole('heading', { name: 'box' })).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: 'Add a worker to This Mac' })).toBeNull()
     expect(bridge.act).toHaveBeenCalledWith({ kind: 'dismiss' })
-    await userEvent.click(await within(page).findByRole('checkbox', { name: 'Meridian' }))
+    await userEvent.click(await within(page).findByRole('checkbox', { name: 'Kestrel' }))
     expect(client.setWorkerProjects).toHaveBeenCalledWith({ workerId, projectIds: ['proj_m'] })
     expect(within(page).getByText('Signed in')).toBeTruthy()
   })

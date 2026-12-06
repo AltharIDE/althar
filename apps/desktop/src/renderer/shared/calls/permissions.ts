@@ -15,7 +15,7 @@ import { serverBrand } from './mcpServers'
  */
 
 export const text = {
-  /** Each kind of request, as the scope of an always: "Yes, and always allow ___ in meridian". */
+  /** Each kind of request, as the scope of an always: "Yes, and always allow ___ in kestrel". */
   kinds: ruleKindWords satisfies Record<RuleKind, string>,
   /** A rule that let a request through, as its receipt says it. */
   prefix: (pattern: string) => `commands starting “${pattern}”`,

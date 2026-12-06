@@ -92,15 +92,15 @@ describe('a new project’s draft', () => {
       listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
       getRepositories: vi.fn(async () => [
         { ...repositories[0]!, path: null },
-        { ...repositories[1]!, path: '/opt/code/meridian-web' },
+        { ...repositories[1]!, path: '/opt/code/kestrel-web' },
       ]),
     })
     draftsOf(client).start()
     const found = {
       lookedIn: ['/opt/code'],
-      repositories: [{ id: 'f-web', name: 'meridian-web', where: '/opt/code/meridian-web', branch: 'main', worked: 0 }],
+      repositories: [{ id: 'f-web', name: 'kestrel-web', where: '/opt/code/kestrel-web', branch: 'main', worked: 0 }],
     }
     const { result } = modelOf(client, fakeHost({ findRepositories: vi.fn(async () => found) }))
-    await waitFor(() => expect(result.current.found?.first[0]).toMatchObject({ id: 'f-web', in: 'meridian' }))
+    await waitFor(() => expect(result.current.found?.first[0]).toMatchObject({ id: 'f-web', in: 'kestrel' }))
   })
 })

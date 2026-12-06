@@ -8,32 +8,32 @@ import { Brand } from '../../foundations/brands/brands'
 import { IssuePriority, IssueStatus, TaskStatus } from '../../foundations/vocabulary'
 import { CODEX, GEMINI_PRO, OPUS, SONNET } from '../world/models'
 
-export const MER_231 = {
+export const KES_231 = {
   mark: Brand.Linear,
   source: 'Linear',
-  id: 'MER-231',
+  id: 'KES-231',
   title: 'Backfill idempotency keys on refunds created before PR 1184',
-  href: 'https://linear.app/meridian/issue/MER-231',
+  href: 'https://linear.app/kestrel/issue/KES-231',
   status: { state: IssueStatus.Todo, label: 'Todo' },
   priority: { level: IssuePriority.High, label: 'High' },
   meta: 'Due 2.20 · Partner success',
   tone: 'linear' as const,
 }
 
-export const FROM_231: IssueRefProps = { mark: Brand.Linear, id: 'MER-231', linear: true }
+export const FROM_231: IssueRefProps = { mark: Brand.Linear, id: 'KES-231', linear: true }
 
 export const PLAN_432: LaunchStep[] = [
   { id: 'impl', label: 'Implement', agents: [OPUS], fixed: 'the lead', defaultEffort: 'High' },
   { id: 'dry', label: 'Dry run on a copy', agents: [CODEX], optional: true, defaultEffort: 'High' },
   { id: 'review', label: 'Review', agents: [SONNET, GEMINI_PRO], optional: true, defaultEffort: 'High' },
-  { id: 'sec', label: 'Security review', agents: [SONNET], fixed: 'Meridian’s rule', defaultEffort: 'High' },
+  { id: 'sec', label: 'Security review', agents: [SONNET], fixed: 'Kestrel’s rule', defaultEffort: 'High' },
 ]
 
 /** Claude Code is out, so Codex leads, and Security review waits for the reset. */
 export const PLAN_433: LaunchStep[] = [
   { id: 'impl', label: 'Implement', agents: [CODEX], fixed: 'the lead', defaultEffort: 'High' },
   { id: 'review', label: 'Review', agents: [GEMINI_PRO], optional: true, defaultEffort: 'High' },
-  { id: 'sec', label: 'Security review', agents: [SONNET], fixed: 'Meridian’s rule', waits: true, defaultEffort: 'High' },
+  { id: 'sec', label: 'Security review', agents: [SONNET], fixed: 'Kestrel’s rule', waits: true, defaultEffort: 'High' },
 ]
 
 export const T432 = {
@@ -115,7 +115,7 @@ export const STAGES = [
 export const DRAFT_LINEAR = {
   mark: Brand.Linear,
   source: 'Linear',
-  container: 'Meridian',
+  container: 'Kestrel',
   title: 'Refund webhooks retry too fast after a 429',
   body: 'The partner webhook retries a refund notice after 2s, 4s and 8s, whatever the partner says. Stripe answers 429 with a Retry-After of 30s, so all three retries fail and the refund is marked undelivered.\n\nHonour Retry-After, and cap the wait at 5 minutes.',
   labels: ['refunds', 'webhooks', 'bug'],
@@ -133,7 +133,7 @@ export const DRAFT_JIRA = {
 export const DRAFT_GITHUB = {
   mark: Brand.GitHub,
   source: 'GitHub',
-  container: 'meridian/refunds',
+  container: 'kestrel/refunds',
   title: 'Document the idempotency key on POST /refunds',
   body: '',
   labels: ['docs'],
@@ -158,7 +158,7 @@ export const DRAFT_LONG = {
   ].join('\n'),
 }
 
-export const FILED_LINEAR = { key: 'MER-244', href: 'https://linear.app/meridian/issue/MER-244' }
+export const FILED_LINEAR = { key: 'KES-244', href: 'https://linear.app/kestrel/issue/KES-244' }
 
 /** Changes the coordinator proposed to two issues on Linear, on one card. */
 export const CHANGES_LINEAR = {
@@ -167,7 +167,7 @@ export const CHANGES_LINEAR = {
       mark: Brand.Linear,
       source: 'Linear',
       key: 'DEV-67',
-      href: 'https://linear.app/meridian/issue/DEV-67',
+      href: 'https://linear.app/kestrel/issue/DEV-67',
       title: 'Refunds skip the rate limiter',
       from: 'In Progress',
       changes: [{ field: 'status' as const, to: 'Done' }],
@@ -176,7 +176,7 @@ export const CHANGES_LINEAR = {
       mark: Brand.Linear,
       source: 'Linear',
       key: 'DEV-142',
-      href: 'https://linear.app/meridian/issue/DEV-142',
+      href: 'https://linear.app/kestrel/issue/DEV-142',
       title: 'Nightly partner export takes 40 minutes',
       from: 'Backlog',
       changes: [
@@ -191,14 +191,14 @@ export const CHANGES_LINEAR = {
 /** Althar's offer to move a task's issue to review, as its pull request opened. */
 export const CHANGES_IN_REVIEW = {
   note: 'PR #212 opened',
-  noteHref: 'https://github.com/meridian/api/pull/212',
+  noteHref: 'https://github.com/kestrel/api/pull/212',
   task: 'Rate-limit refunds like charges',
   issues: [
     {
       mark: Brand.Linear,
       source: 'Linear',
-      key: 'MER-231',
-      href: 'https://linear.app/meridian/issue/MER-231',
+      key: 'KES-231',
+      href: 'https://linear.app/kestrel/issue/KES-231',
       title: 'Rate-limit refunds like charges',
       from: 'In Progress',
       changes: [{ field: 'status' as const, to: 'In Review' }],
@@ -209,14 +209,14 @@ export const CHANGES_IN_REVIEW = {
 /** Althar's move of a task's issue to Done, as its pull request merged: it applied at once, and shows as a line. */
 export const CHANGES_DONE = {
   note: 'PR #212 merged',
-  noteHref: 'https://github.com/meridian/api/pull/212',
+  noteHref: 'https://github.com/kestrel/api/pull/212',
   task: 'Rate-limit refunds like charges',
   issues: [
     {
       mark: Brand.Linear,
       source: 'Linear',
-      key: 'MER-231',
-      href: 'https://linear.app/meridian/issue/MER-231',
+      key: 'KES-231',
+      href: 'https://linear.app/kestrel/issue/KES-231',
       title: 'Rate-limit refunds like charges',
       from: 'In Review',
       became: 'Done',
@@ -231,8 +231,8 @@ export const COMMENTED_LINEAR = {
     {
       mark: Brand.Linear,
       source: 'Linear',
-      key: 'MER-231',
-      href: 'https://linear.app/meridian/issue/MER-231',
+      key: 'KES-231',
+      href: 'https://linear.app/kestrel/issue/KES-231',
       title: 'Rate-limit refunds like charges',
       changes: [
         {

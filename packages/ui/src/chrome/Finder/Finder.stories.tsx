@@ -6,7 +6,7 @@ import { ACROSS, LONG, RECENT, RETRY } from '../../fixtures/home/finder'
 import { Button } from '../../primitives/Button/Button'
 import { Finder, type FoundRow } from './Finder'
 
-/* Meridian's tasks as a consumer would search them: by the words in their titles and in what matched. */
+/* Kestrel's tasks as a consumer would search them: by the words in their titles and in what matched. */
 const ALL: FoundRow[] = [...RETRY, ...RECENT.filter((row) => !RETRY.some((one) => one.id === row.id))]
 const search = (query: string) => {
   const words = query.trim().toLowerCase().split(/\s+/)
@@ -36,7 +36,7 @@ function Example({ startOpen = true }: { startOpen?: boolean }) {
             setOpen(false)
           }}
           onClose={() => setOpen(false)}
-          text={{ search: 'Find a task in meridian' }}
+          text={{ search: 'Find a task in kestrel' }}
         />
       )}
     </>
@@ -47,7 +47,7 @@ const meta = {
   title: 'Chrome/Finder',
   component: Finder,
   parameters: { layout: 'fullscreen' },
-  args: { results: RECENT, onOpen: fn(), onClose: fn(), text: { search: 'Find a task in meridian' } },
+  args: { results: RECENT, onOpen: fn(), onClose: fn(), text: { search: 'Find a task in kestrel' } },
   decorators: [(Story) => <div style={{ minHeight: 640 }}>{Story()}</div>],
 } satisfies Meta<typeof Finder>
 export default meta
@@ -102,7 +102,7 @@ export const Keyboard: Story = {
   play: async () => {
     opened.mockClear()
     const page = within(document.body)
-    const field = page.getByRole('combobox', { name: 'Find a task in meridian' })
+    const field = page.getByRole('combobox', { name: 'Find a task in kestrel' })
     await expect(field).toHaveFocus()
     await userEvent.type(field, 'retr')
     const options = page.getAllByRole('option')

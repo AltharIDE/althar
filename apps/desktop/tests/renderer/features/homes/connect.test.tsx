@@ -874,18 +874,18 @@ describe('connecting GitHub', () => {
     {
       check: lacking('reach', {
         kind: 'unseen',
-        names: ['northwind/meridian-api'],
+        names: ['northwind/kestrel-api'],
         url: 'https://github.com/settings/personal-access-tokens/7',
       }),
       title: 'It doesn’t reach every repository',
-      says: ['It doesn’t see northwind/meridian-api.', 'Add northwind/meridian-api under Repository access, then Update.'],
+      says: ['It doesn’t see northwind/kestrel-api.', 'Add northwind/kestrel-api under Repository access, then Update.'],
       press: 'Change it on GitHub',
       opens: 'https://github.com/settings/personal-access-tokens/7',
     },
     {
-      check: lacking('reach', { kind: 'unseen', names: ['northwind/meridian-api', 'northwind/web'], url: null }),
+      check: lacking('reach', { kind: 'unseen', names: ['northwind/kestrel-api', 'northwind/web'], url: null }),
       title: 'It doesn’t reach every repository',
-      says: ['It doesn’t see northwind/meridian-api and northwind/web.'],
+      says: ['It doesn’t see northwind/kestrel-api and northwind/web.'],
       press: 'Check again',
     },
     {
@@ -927,13 +927,13 @@ describe('connecting GitHub', () => {
       // A token kept to reading, or made for another owner, as git's first question of a push was answered.
       check: lacking('push', {
         kind: 'no_push',
-        names: ['northwind/meridian-api'],
+        names: ['northwind/kestrel-api'],
         url: 'https://github.com/settings/personal-access-tokens',
       }),
       title: 'This token can’t push',
       says: [
-        'It can read northwind/meridian-api but not push there.',
-        'Give it Contents: Read and write on northwind/meridian-api, with northwind as its resource owner, then Update.',
+        'It can read northwind/kestrel-api but not push there.',
+        'Give it Contents: Read and write on northwind/kestrel-api, with northwind as its resource owner, then Update.',
       ],
       press: 'Change it on GitHub',
       opens: 'https://github.com/settings/personal-access-tokens',
@@ -1057,7 +1057,7 @@ describe('connecting GitHub', () => {
             {
               product: 'github' as const,
               webUrl: 'https://github.com',
-              project: 'meridian',
+              project: 'kestrel',
               remote: 'origin',
               repositories: ['northwind/api', 'northwind/web', 'northwind/ops'],
             },
@@ -1066,7 +1066,7 @@ describe('connecting GitHub', () => {
       },
       { host: fakeHost({ clipboardToken: vi.fn(async () => 'github_pat_11ABCDEFG0123456789xyz') }) },
     )
-    expect(await within(panel).findByText('For meridian: 3 repositories')).toBeTruthy()
+    expect(await within(panel).findByText('For kestrel: 3 repositories')).toBeTruthy()
     await press(/Make a token/)
     expect(within(panel).getByText('Under Repository access, choose Only select repositories: these 3.')).toBeTruthy()
     expect(
@@ -1100,13 +1100,13 @@ describe('connecting GitHub', () => {
   })
 
   it('signs a connection on a company’s server in again, by gh’s sign-in there or a new classic token', async () => {
-    const meridian = 'https://git.meridian.dev'
-    const stopped = connection('github', meridian, { id: 'conn5', state: 'reauth_required' })
+    const kestrel = 'https://git.kestrel.dev'
+    const stopped = connection('github', kestrel, { id: 'conn5', state: 'reauth_required' })
     const again = {
       getConnectGuide: vi.fn(async () =>
         guideOf('github', {
-          clis: [{ product: 'github' as const, webUrl: meridian, tool: 'gh' as const, account: 'you', scopes: null }],
-          tokenPages: [{ product: 'github' as const, webUrl: meridian, url: `${meridian}/settings/tokens/new` }],
+          clis: [{ product: 'github' as const, webUrl: kestrel, tool: 'gh' as const, account: 'you', scopes: null }],
+          tokenPages: [{ product: 'github' as const, webUrl: kestrel, url: `${kestrel}/settings/tokens/new` }],
         }),
       ),
       connectCli: vi.fn(async () => ({ ...stopped, state: 'ready' as const })),
@@ -1114,13 +1114,13 @@ describe('connecting GitHub', () => {
     }
     const { client, panel, press, heading } = await walk('github', again, { again: 'conn5', connections: [stopped] })
     const ways = await within(panel).findByRole('group', { name: 'Ways to connect GitHub' })
-    expect(within(ways).getByRole('button', { name: /Use gh’s sign-in\s*Signed in to git.meridian.dev as you/ })).toBeTruthy()
-    await userEvent.click(within(ways).getByRole('button', { name: /A new token\s*Made on git.meridian.dev/ }))
-    expect(await heading('Make a token on git.meridian.dev')).toBeTruthy()
+    expect(within(ways).getByRole('button', { name: /Use gh’s sign-in\s*Signed in to git.kestrel.dev as you/ })).toBeTruthy()
+    await userEvent.click(within(ways).getByRole('button', { name: /A new token\s*Made on git.kestrel.dev/ }))
+    expect(await heading('Make a token on git.kestrel.dev')).toBeTruthy()
     expect(within(panel).getByText('Its token stopped working.')).toBeTruthy()
     expect(within(panel).getByText('Opens with the repo and workflow scopes ticked.')).toBeTruthy()
-    await press(`Open git.meridian.dev’s token page`)
-    expect(open).toHaveBeenCalledWith(`${meridian}/settings/tokens/new`, '_blank')
+    await press(`Open git.kestrel.dev’s token page`)
+    expect(open).toHaveBeenCalledWith(`${kestrel}/settings/tokens/new`, '_blank')
     await press('Paste it myself')
     expect(await heading('Paste the new token')).toBeTruthy()
     await userEvent.type(within(panel).getByLabelText('Paste it'), 'ghp_new{Enter}')
@@ -1136,7 +1136,7 @@ describe('connecting GitHub', () => {
     expect(within(panel).queryByText('Scopes')).toBeNull()
     expect(within(panel).getByText('Every repository you can')).toBeTruthy()
     await press('Use this sign-in')
-    expect(client.connectCli).toHaveBeenCalledWith({ product: 'github', webUrl: meridian, connectionId: 'conn5' })
+    expect(client.connectCli).toHaveBeenCalledWith({ product: 'github', webUrl: kestrel, connectionId: 'conn5' })
     expect(await heading('Connected as you')).toBeTruthy()
     expect(within(panel).getByText('gh’s token; it runs out when gh’s does.')).toBeTruthy()
   })
@@ -1156,7 +1156,7 @@ describe('connecting GitHub', () => {
           guideOf('github', {
             clis: [
               { product: 'github', webUrl: 'https://github.com', tool: 'gh', account: 'you', scopes: ['repo'] },
-              { product: 'github', webUrl: 'https://git.meridian.dev', tool: 'gh', account: 'you', scopes: ['repo'] },
+              { product: 'github', webUrl: 'https://git.kestrel.dev', tool: 'gh', account: 'you', scopes: ['repo'] },
             ],
           }),
         ),

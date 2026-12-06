@@ -12,7 +12,7 @@ const review = (chosen: boolean): LaunchStep => ({ id: 'review', label: 'Review'
 
 const card = (more: Partial<TaskLaunchProps>) => {
   const onStart = vi.fn()
-  const view = render(<TaskLaunch task="812" title="" project="Meridian" picker={() => null} onStart={onStart} {...more} />)
+  const view = render(<TaskLaunch task="812" title="" project="Kestrel" picker={() => null} onStart={onStart} {...more} />)
   return { onStart, ...view }
 }
 
@@ -39,7 +39,7 @@ describe('a task card while it is drafted', () => {
         task="812"
         title="Fix the VAT rate"
         preset="Change"
-        project="Meridian"
+        project="Kestrel"
         picker={() => null}
         onStart={onStart}
         steps={[lead(true), review(true)]}

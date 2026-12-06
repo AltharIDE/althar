@@ -84,7 +84,7 @@ export const ChangeRunning: Story = {
     // A change is the usual kind, so it isn't said.
     await expect(card.queryByText('Change')).toBeNull()
     await expect(card.getByRole('list', { name: 'Steps' })).toBeInTheDocument()
-    await expect(card.getByText('meridian/return-409-on-reused-idempotency-key')).toBeInTheDocument()
+    await expect(card.getByText('kestrel/return-409-on-reused-idempotency-key')).toBeInTheDocument()
     // Nothing on it is pressed but the card itself.
     await expect(card.getAllByRole('button')).toHaveLength(1)
   },
@@ -391,7 +391,7 @@ export const ReadyAskTheLead: Story = {
         kind={TaskKind.Change}
         at="1h"
         title="Queue refunds that hit the rate limit"
-        object={<PullChip host={GITHUB} repo="meridian-api" number={1191} add={236} del={41} />}
+        object={<PullChip host={GITHUB} repo="kestrel-api" number={1191} add={236} del={41} />}
         foot={
           <FactLine>
             <Fact icon="close" tone="danger">

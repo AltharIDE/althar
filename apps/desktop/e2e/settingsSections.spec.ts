@@ -146,7 +146,7 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
       // The project's own: back to its tab, then its settings.
       await page
         .getByRole('navigation', { name: 'Projects' })
-        .getByRole('button', { name: /^meridian/ })
+        .getByRole('button', { name: /^kestrel/ })
         .click()
       for (const [title, id] of PROJECT) {
         await projectSettings(page, title)

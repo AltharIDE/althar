@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, userEvent, within } from 'storybook/test'
 
 import { broken, diagramMessage, flowchart, sequence, wide } from '../../fixtures/thread/diagrams'
-import { refDoc } from '../../fixtures/world/meridian'
+import { refDoc } from '../../fixtures/world/kestrel'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Markdown } from './Markdown'
 import { States } from '../../storybook/States'

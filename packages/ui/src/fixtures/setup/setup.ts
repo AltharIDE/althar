@@ -18,7 +18,7 @@ const OLLAMA = { id: 'ollama', name: 'Ollama', brand: Brand.Ollama }
 
 /* What a first run finds on a typical Mac: one signed in, one signed out, one not installed. */
 export const FIRST_RUN: RuntimeEntry[] = [
-  { ...CLAUDE_CODE, state: RuntimeState.Ready, account: 'you@meridian.dev · Max', version: '2.4.1' },
+  { ...CLAUDE_CODE, state: RuntimeState.Ready, account: 'you@kestrel.dev · Max', version: '2.4.1' },
   { ...CODEX, state: RuntimeState.SignedOut },
   { ...GEMINI_CLI, state: RuntimeState.Missing },
 ]
@@ -32,7 +32,7 @@ export const NONE_READY: RuntimeEntry[] = [
 /* Every state a runtime can be in, once work is running on them. */
 export const EVERY_STATE: RuntimeEntry[] = [
   { ...CLAUDE_CODE, state: RuntimeState.OutOfUsage, resets: '16:00', movesTo: 'Codex' },
-  { ...CODEX, state: RuntimeState.Ready, account: 'you@meridian.dev · Pro', version: '0.52.0' },
+  { ...CODEX, state: RuntimeState.Ready, account: 'you@kestrel.dev · Pro', version: '0.52.0' },
   { ...GEMINI_CLI, state: RuntimeState.SignedOut, waiting: 2 },
   { ...OLLAMA, state: RuntimeState.Outdated, version: '0.3.2', needs: '0.5' },
   { id: 'aider', name: 'Aider', state: RuntimeState.Checking },
@@ -40,9 +40,9 @@ export const EVERY_STATE: RuntimeEntry[] = [
 ]
 
 /* The code hosts and trackers a person can connect: GitHub signs in in the browser; Linear, Trello and Jira take a token here. */
-/** The six services, as Settings lists them for Meridian on GitHub and Halyard on a company's GitLab. */
+/** The six services, as Settings lists them for Kestrel on GitHub and Halyard on a company's GitLab. */
 export const SERVICES: ServiceOption[] = [
-  { id: 'github', name: 'GitHub', brand: Brand.GitHub, what: 'Meridian’s code is here', selfHosted: true },
+  { id: 'github', name: 'GitHub', brand: Brand.GitHub, what: 'Kestrel’s code is here', selfHosted: true },
   { id: 'gitlab', name: 'GitLab', brand: Brand.GitLab, what: 'Halyard’s code is on git.halyard.dev', selfHosted: true },
   { id: 'bitbucket', name: 'Bitbucket', brand: Brand.Bitbucket, selfHosted: true },
   { id: 'linear', name: 'Linear', brand: Brand.Linear, workspaces: true },
@@ -53,21 +53,21 @@ export const SERVICES: ServiceOption[] = [
 /** Signed in to GitHub, and to a company's own GitHub; Jira's token stopped working. */
 export const CONNECTED: ServiceConnection[] = [
   { id: 'conn_1', service: 'github', account: 'you' },
-  { id: 'conn_2', service: 'github', account: 'you', instance: 'https://git.meridian.dev' },
-  { id: 'conn_3', service: 'jira', account: 'you@meridian.dev', instance: 'https://meridian.atlassian.net', needsSignIn: true },
+  { id: 'conn_2', service: 'github', account: 'you', instance: 'https://git.kestrel.dev' },
+  { id: 'conn_3', service: 'jira', account: 'you@kestrel.dev', instance: 'https://kestrel.atlassian.net', needsSignIn: true },
 ]
 
 /** Signed in to two of Linear's workspaces as the same person, side by side, and to GitHub. */
 export const WORKSPACES: ServiceConnection[] = [
   { id: 'conn_1', service: 'github', account: 'you' },
-  { id: 'conn_4', service: 'linear', account: 'you', workspace: 'Meridian' },
+  { id: 'conn_4', service: 'linear', account: 'you', workspace: 'Kestrel' },
   { id: 'conn_5', service: 'linear', account: 'you', workspace: 'Halyard' },
 ]
 
 /** Two of Linear's workspaces, as two people; the second's sign-in stopped working. */
 export const WORKSPACE_TO_SIGN_IN: ServiceConnection[] = [
   { id: 'conn_1', service: 'github', account: 'you' },
-  { id: 'conn_4', service: 'linear', account: 'you', workspace: 'Meridian' },
+  { id: 'conn_4', service: 'linear', account: 'you', workspace: 'Kestrel' },
   { id: 'conn_6', service: 'linear', account: 'dana', workspace: 'Halyard', needsSignIn: true },
 ]
 
@@ -78,7 +78,7 @@ export const ACCOUNTS: AccountEntry[] = [
     name: 'Personal',
     place: { kind: 'usual' },
     state: { kind: 'ready', paid: 'plan' },
-    who: 'you@meridian.dev',
+    who: 'you@kestrel.dev',
     plan: 'ChatGPT Pro',
   },
   {
@@ -139,42 +139,42 @@ export const CODEX_MODELS: SwitchedModel[] = [
 /** The line each commit gets while Althar is co-author: its GitHub account's private address, so GitHub shows its picture. */
 export const CO_AUTHOR_TRAILER = 'Co-authored-by: Althar <337922799+AltharAi@users.noreply.github.com>'
 
-/* Meridian's repositories after it is made: two on GitHub, connected, and its infrastructure on GitLab, which isn't. */
+/* Kestrel's repositories after it is made: two on GitHub, connected, and its infrastructure on GitLab, which isn't. */
 export const MAP_HOSTS: MapHost[] = [
   { id: 'github', name: 'GitHub', brand: Brand.GitHub, reach: HostReach.Connected, account: 'balazs' },
   { id: 'gitlab', name: 'GitLab', brand: Brand.GitLab, reach: HostReach.NotConnected },
 ]
 
-export const MAP_MERIDIAN: MapRepository[] = [
+export const MAP_KESTREL: MapRepository[] = [
   {
     id: 'app',
-    name: 'meridian-app',
-    where: '~/code/meridian-app',
+    name: 'kestrel-app',
+    where: '~/code/kestrel-app',
     branch: 'main',
     toward: { branch: 'main', defaultBranch: 'main', branches: ['main', 'next'] },
     role: RepositoryRole.Frontend,
     tasks: 2,
-    remote: { host: 'github', path: 'meridian/app', href: 'https://github.com/meridian/app' },
+    remote: { host: 'github', path: 'kestrel/app', href: 'https://github.com/kestrel/app' },
   },
   {
     id: 'api',
-    name: 'meridian-api',
-    where: '~/code/meridian-api',
+    name: 'kestrel-api',
+    where: '~/code/kestrel-api',
     branch: 'refunds-v2',
     toward: { branch: 'main', defaultBranch: 'main', branches: ['main', 'release/2.4', 'refunds-v2'] },
     role: RepositoryRole.Service,
     tasks: 1,
-    remote: { host: 'github', path: 'meridian/api', href: 'https://github.com/meridian/api' },
+    remote: { host: 'github', path: 'kestrel/api', href: 'https://github.com/kestrel/api' },
   },
   {
     id: 'infra',
-    name: 'meridian-infra',
-    where: '~/code/meridian-infra',
+    name: 'kestrel-infra',
+    where: '~/code/kestrel-infra',
     branch: 'trunk',
     toward: { branch: 'trunk', defaultBranch: 'trunk', branches: ['trunk'] },
     role: RepositoryRole.Infrastructure,
     tasks: 0,
-    remote: { host: 'gitlab', path: 'meridian-ops/infra', href: 'https://gitlab.com/meridian-ops/infra' },
+    remote: { host: 'gitlab', path: 'kestrel-ops/infra', href: 'https://gitlab.com/kestrel-ops/infra' },
   },
 ]
 
@@ -200,7 +200,7 @@ export const REVIEW_SEAL_SAMPLE: ReviewSealSample = {
   facts: { model: 'GPT-6.1 Sol', sha: '4e1c07a', passes: 2, date: '2026-10-31' },
 }
 
-/** A commit as it went to GitHub this afternoon, from Meridian's task, to show the line on. */
+/** A commit as it went to GitHub this afternoon, from Kestrel's task, to show the line on. */
 export const CO_AUTHOR_COMMIT: CoAuthorCommit = {
   subject: 'Retry the checkout call with backoff',
   body: 'Wraps the upstream call in a jittered retry, three tries at most,\nand only for 502, 503 and timeouts.',
@@ -215,13 +215,13 @@ export const CLONE_HOSTS: SetupHost[] = [
   { id: 'bitbucket', name: 'Bitbucket', brand: Brand.Bitbucket, thing: 'repository', connected: false, how: 'With an Atlassian API token' },
 ]
 
-/* Your repositories on GitHub, last pushed to first, as Meridian adds one it doesn't have yet. */
+/* Your repositories on GitHub, last pushed to first, as Kestrel adds one it doesn't have yet. */
 export const CLONE_REPOSITORIES: HostedRepository[] = [
   {
-    id: 'gh:meridian/web',
+    id: 'gh:kestrel/web',
     host: 'github',
-    owner: 'meridian',
-    name: 'meridian-web',
+    owner: 'kestrel',
+    name: 'kestrel-web',
     description: 'The marketing site and docs',
     private: false,
     pushed: '2 h ago',
@@ -229,10 +229,10 @@ export const CLONE_REPOSITORIES: HostedRepository[] = [
     here: null,
   },
   {
-    id: 'gh:meridian/mobile',
+    id: 'gh:kestrel/mobile',
     host: 'github',
-    owner: 'meridian',
-    name: 'meridian-mobile',
+    owner: 'kestrel',
+    name: 'kestrel-mobile',
     description: 'iOS and Android app',
     private: true,
     pushed: 'yesterday',
@@ -240,9 +240,9 @@ export const CLONE_REPOSITORIES: HostedRepository[] = [
     here: null,
   },
   {
-    id: 'gh:meridian/design-tokens',
+    id: 'gh:kestrel/design-tokens',
     host: 'github',
-    owner: 'meridian',
+    owner: 'kestrel',
     name: 'design-tokens',
     description: null,
     private: true,
