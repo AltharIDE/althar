@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react'
 import { PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
+import { Icon, ProjectInk, ProjectMark } from '@althar/ui/foundations'
 import {
   Caret,
   Code,
@@ -8,16 +9,13 @@ import {
   DisclosureTrigger,
   Field,
   Fold,
-  Icon,
   LiveDot,
   Problem,
-  ProjectInk,
-  ProjectMark,
   Segmented,
   Spinner,
-} from '@althar/ui'
+} from '@althar/ui/primitives'
 
-import { device } from '../../shared/device'
+import { device } from '../../shared/words/device'
 import { OptionFields } from './ConnectHome'
 import { HOST_README } from './SetUp'
 import type { Flow } from './useFlow'
@@ -33,7 +31,7 @@ export type View = 'intro' | 'setup' | 'form'
 export type Route = 'ssh' | 'pair'
 
 const SAMPLE = [
-  { id: 'prj_meridian', ink: ProjectInk.Clay },
+  { id: 'prj_kestrel', ink: ProjectInk.Clay },
   { id: 'prj_ledger', ink: ProjectInk.Moss },
   { id: 'prj_atlas', ink: ProjectInk.Indigo },
 ]

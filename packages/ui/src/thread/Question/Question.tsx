@@ -1,15 +1,15 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { AskAnswered, AskCard, AskFoot } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
 import { Field, FieldError } from '../../primitives/Field/Field'
 import { Problem } from '../../primitives/Problem/Problem'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Question.module.css'
-import { focusQuietly, revealInScroller } from '../../lib/focusQuietly'
+import { focusQuietly, revealInScroller } from '../../lib/dom/focusQuietly'
 
 /*
  * An agent asking the person something, as Claude Code's AskUserQuestion

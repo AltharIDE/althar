@@ -5,7 +5,7 @@ import type { BoardSnapshot, BoardTask } from '@althar/contracts'
 
 import { type Client, messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { markArrived } from './arrived'
 import { type WorkActions, useWorkActions } from './useWorkActions'
 
@@ -155,18 +155,19 @@ export const useBoard = (projectId: string): BoardModel => {
     ...actions,
     board,
     moreSettled: readBoard !== null && settled.length < readBoard.settledTotal,
+    // oxlint-disable-next-line althar/press-at-once -- A read, not a press: older work shows as it comes (showOlder).
     showOlder,
     olderError,
     line: {
-      move: (taskId, to) => lined(() => client.moveInLine(taskId, to)),
-      oldestFirst: () => void lined(() => client.lineOldestFirst(projectId)).catch(() => undefined),
+      move: (taskId, to) => lined(() => client.moveInLine({ taskId, to })),
+      oldestFirst: () => void lined(() => client.lineOldestFirst({ projectId })).catch(() => undefined),
       // Stopping its lead's turn between turns lets go of the one that waits (`Interrupt`).
-      cancelTurn: (threadId) => void lined(() => client.interrupt(threadId)).catch(() => undefined),
+      cancelTurn: (threadId) => void lined(() => client.interrupt({ threadId })).catch(() => undefined),
       startAnyway: (taskId) => {
         setAnyway((now) => new Set(now).add(taskId))
         void lined(async () => {
           // Nothing of it waited any more: it shows as the board reads it.
-          if (!(await client.startAnyway(taskId))) unstart(taskId)
+          if (!(await client.startAnyway({ taskId }))) unstart(taskId)
         }).catch(() => unstart(taskId))
       },
       failed: lineFailed,

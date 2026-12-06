@@ -22,7 +22,7 @@ test('adds an account and keeps work on the requested agent without quota notice
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // Another account, added in Settings › Agents, on Claude Code's tab.
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
@@ -42,8 +42,8 @@ test('adds an account and keeps work on the requested agent without quota notice
     await expect(accounts.getByText('main', { exact: true })).toBeVisible()
     await page.screenshot({ path: 'test-results/accounts-added.png', animations: 'disabled' })
     await tabs.getByRole('button', { name: 'Close Settings' }).click()
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // The coordinator on Codex, from the composer: on Claude Code, the first agent, it would run out itself and
     // move on, and the task's lead would skip the exhausted account before this test tried it.

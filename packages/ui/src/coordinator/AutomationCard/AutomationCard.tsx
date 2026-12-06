@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { Rhythm } from '../../lib/rhythm'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { Rhythm } from '../../lib/dom/rhythm'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
@@ -52,7 +52,7 @@ export interface AutomationPick {
 }
 
 export interface AutomationCardText {
-  /** What it is, and whose: Automation · Meridian, or Automation, changed · Meridian. */
+  /** What it is, and whose: Automation · Kestrel, or Automation, changed · Kestrel. */
   kicker: (project: string, changed: boolean) => string
   promptLabel: string
   /** In the prompt's place while it says nothing yet. */

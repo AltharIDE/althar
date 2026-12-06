@@ -1,10 +1,11 @@
 import { useState } from 'react'
 
 import type { ConnectionList, ConnectPlace, Service } from '@althar/contracts'
-import { Connections, Heading, LinkButton, type ServiceConnection, type ServiceOption, Problem } from '@althar/ui'
+import { Heading, LinkButton, Problem } from '@althar/ui/primitives'
+import { Connections, type ServiceConnection, type ServiceOption } from '@althar/ui/setup'
 
-import { PartPending } from '../../shared/Pending'
-import { ReadFailed } from '../../shared/ReadFailed'
+import { PartPending } from '../../shared/window/Pending'
+import { ReadFailed } from '../../shared/window/ReadFailed'
 import { ConnectFlow } from './ConnectFlow'
 import s from './Connections.module.css'
 import { useConnect } from './useConnect'
@@ -50,7 +51,7 @@ export interface Connecting {
 
 const HOSTED = /^https:\/\/(github\.com|gitlab\.com|bitbucket\.org)$/
 
-/** Where the projects' code is on a service, in a few words: Meridian's code is here. */
+/** Where the projects' code is on a service, in a few words: Kestrel's code is here. */
 const whereOf = (places: ReadonlyArray<ConnectPlace>): string | undefined => {
   const [first] = places
   if (first === undefined) return undefined

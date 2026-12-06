@@ -48,18 +48,18 @@ test('makes the first project of a repository it found, starts a task, and talks
     await expect(page.getByText('Claude Code').first()).toBeVisible()
     await page.getByRole('button', { name: /^Continue/ }).click()
     const found = page.getByRole('list', { name: 'Repositories for the project' })
-    await expect(found.getByRole('listitem')).toHaveText([/meridian.*~\/Projects\/meridian/, /halyard/])
+    await expect(found.getByRole('listitem')).toHaveText([/kestrel.*~\/Projects\/kestrel/, /halyard/])
     await still(page)
     await page.screenshot({ path: 'test-results/start.png' })
-    await found.getByRole('checkbox', { name: /meridian/ }).click()
-    await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('meridian')
-    await expect(found.getByRole('checkbox', { name: /meridian/ })).toBeChecked()
+    await found.getByRole('checkbox', { name: /kestrel/ }).click()
+    await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('kestrel')
+    await expect(found.getByRole('checkbox', { name: /kestrel/ })).toBeChecked()
     await still(page)
     await page.screenshot({ path: 'test-results/start-forming.png' })
     await page.getByRole('button', { name: /Make the project/ }).click()
     await openMadeProject(page)
 
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.screenshot({ path: 'test-results/project.png' })
     // Asking about more than what can't be undone, as a person may: a deploy is kept for them, as the call below shows.
     // Allowing everything, which lets a deploy run unasked, is its own test.
@@ -179,7 +179,7 @@ test('asks the coordinator, which plans a task that is implemented, reviewed, se
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     const box = page.getByRole('textbox', { name: /^(Tell the coordinator something|Add to the queue)/ })
     await box.fill('Add a retry to the checkout call. [coordinator:plan] [lead:edit] [lead:finish] [review:findings]')
@@ -228,16 +228,16 @@ test('connects GitHub, and a planned task ends in a draft pull request', async (
   // The project's remote is on the fake GitHub; what is pushed there lands in a bare repository.
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // Its remote is on GitHub, which isn't connected yet: nothing says so up front, and the project's settings connect it.
     await expect(page.getByText(/isn't connected to GitHub/)).toHaveCount(0)
     await page.getByRole('button', { name: 'More', exact: true }).click()
-    await expect(page.getByRole('menu', { name: 'More' }).getByRole('menuitem')).toHaveText([/^meridian/])
+    await expect(page.getByRole('menu', { name: 'More' }).getByRole('menuitem')).toHaveText([/^kestrel/])
     await page.keyboard.press('Escape')
     await projectSettings(page, 'Code and issues')
     const github = page.getByRole('region', { name: 'GitHub' })
@@ -313,7 +313,7 @@ test('connects GitHub, and a planned task ends in a draft pull request', async (
     await expect(changes).toHaveCount(0)
 
     // The task's bar goes back to the project: its board has it ready to accept, and so does the bar.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
     await expect(work.getByText('Ready to accept')).toBeVisible()
@@ -330,7 +330,7 @@ test('connects GitHub, and a planned task ends in a draft pull request', async (
     await page.screenshot({ path: 'test-results/accept.png', animations: 'disabled' })
     await page.getByRole('button', { name: /Accept and merge/ }).click()
     // Back goes to the view it came from, the board.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expectPanes(page, { conversation: false, board: true })
     await expect(work.getByText('PR #1 merged')).toBeVisible()
     await page.screenshot({ path: 'test-results/settled.png', animations: 'disabled' })
@@ -423,7 +423,7 @@ test('tells only what the person keeps on, keeps the Mac awake while work runs, 
     const { electronApp, page } = first
     await catchWhatReachesThem(electronApp)
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // While a task runs, the Mac is held awake, once; stopped, nothing runs and it is let go.
     await startTask(page, 'Keep the session alive', '[lead:wait]')
@@ -480,9 +480,9 @@ test('tells only what the person keeps on, keeps the Mac awake while work runs, 
     // A task ready while the person is elsewhere: it waits, but nothing says so outside the window.
     await page
       .getByRole('complementary', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(page, 'Add a retry to the checkout call')
     await expect(page.getByText('Ready', { exact: true }).first()).toBeVisible()
     await expect.poll(() => electronApp.evaluate(() => globalThis.badge)).toBe(0)

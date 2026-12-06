@@ -100,9 +100,16 @@ test('walks a first run from the tour to the project, which asks for its code ho
   mkdirSync(SHOTS, { recursive: true })
   let { electronApp, page } = await launch(home, ENV)
   try {
+    // Before the tour, the door: using Althar here with no account, or signing in, and what an account brings.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(page.getByRole('heading', { name: 'Welcome to Althar', level: 1 })).toBeVisible()
+    await expect(page.getByRole('list', { name: 'What an Althar account brings' }).getByRole('listitem')).toHaveCount(4)
+    await still(page)
+    await page.screenshot({ path: join(SHOTS, 'welcome-0-door.png'), scale: 'css' })
+    await page.getByRole('button', { name: /^Use Althar on this / }).click()
+
     // The tour: four pages, each a scene of the real components, walked with Next. With reduced motion each arrives as it
     // ends, as the kit's scenes do, so each is shot played out.
-    await page.emulateMedia({ reducedMotion: 'reduce' })
     const pages = [
       ['projects', 'Work happens in projects'],
       ['coordinator', 'Meet the coordinator'],
@@ -151,11 +158,11 @@ test('walks a first run from the tour to the project, which asks for its code ho
     const found = page.getByRole('list', { name: 'Repositories for the project' })
     await expect(page.getByRole('searchbox')).toBeFocused()
     await shoot(electronApp, page, '3-project')
-    await page.keyboard.type('meri')
+    await page.keyboard.type('kest')
     await expect(found.getByRole('checkbox')).toHaveCount(1)
     await page.keyboard.press('Enter')
-    await expect(found.getByRole('checkbox', { name: /meridian/ })).toBeChecked()
-    await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('meridian')
+    await expect(found.getByRole('checkbox', { name: /kestrel/ })).toBeChecked()
+    await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('kestrel')
     await shoot(electronApp, page, '3-project-found')
     await page.getByRole('button', { name: /Make the project/ }).click()
 
@@ -178,10 +185,10 @@ test('walks a first run from the tour to the project, which asks for its code ho
     await page.getByRole('button', { name: 'Not now' }).click()
     await expect(page.getByRole('list', { name: 'Trackers' })).toBeVisible()
     await shoot(electronApp, page, '5-issues')
-    await page.getByRole('button', { name: 'Open meridian' }).click()
+    await page.getByRole('button', { name: 'Open kestrel' }).click()
 
     // The project, ready for its first message, its conversation asking for what the welcome didn't connect.
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const card = page.getByRole('region', { name: 'Before the first pull request' })
     await expect(card).toBeVisible()
     await still(page)

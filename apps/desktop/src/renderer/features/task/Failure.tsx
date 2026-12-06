@@ -1,4 +1,4 @@
-import { Button, LinkButton } from '@althar/ui'
+import { Button, LinkButton } from '@althar/ui/primitives'
 import { useState } from 'react'
 
 import type { ErrorMore } from './useTask'

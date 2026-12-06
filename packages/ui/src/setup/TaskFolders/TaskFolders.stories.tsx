@@ -79,11 +79,11 @@ export const Smart: Story = {
   render: () => <Row />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText(/Reviews right away, merged after 3 days/)).toBeVisible()
+    await expect(c.getByText(/As each task finishes, unless something still needs it/)).toBeVisible()
     await expect(c.getByRole('button', { name: /Can go now 9\.5 GB.*Held back 7\.0 GB/ })).toBeVisible()
     await userEvent.click(c.getByRole('combobox', { name: 'Remove finished tasks’ folders' }))
     await userEvent.click(within(document.body).getByRole('option', { name: 'After a week' }))
-    await expect(c.getByText('Their branches stay.')).toBeVisible()
+    await expect(c.getByText('Sooner when space runs low. Their branches stay.')).toBeVisible()
   },
 }
 

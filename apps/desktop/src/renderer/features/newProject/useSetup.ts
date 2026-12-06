@@ -2,15 +2,16 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { ConnectionList, ConnectionSummary, Product, RepositoryOwner, Service } from '@althar/contracts'
-import { type Brand, type HostedRepository, type SetupHost, type SetupLimited, type SetupStatus, type SetupWay } from '@althar/ui'
+import { type Brand } from '@althar/ui/foundations'
+import { type HostedRepository, type SetupHost, type SetupLimited, type SetupStatus, type SetupWay } from '@althar/ui/setup'
 import { repositoryFolder } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { thingOf, useHostRepositories } from '../../shared/hostRepositories'
-import { productBrand } from '../../shared/products'
-import { changesOn, hostnameOf, remoteOf } from '../../shared/remotes'
+import { useServices } from '../../data/Services'
+import { thingOf, useHostRepositories } from '../../shared/repositories/hostRepositories'
+import { productBrand } from '../../shared/words/products'
+import { changesOn, hostnameOf, remoteOf } from '../../shared/repositories/remotes'
 import { serviceBrand, serviceName, serviceOfProduct } from '../connections/ways'
 import { useHomeName } from '../homes/useHomes'
 import { type Draft, type DraftClone, type DraftHome, type DraftIssues, type DraftPlan, type DraftStore, sameRepository } from './draft'
@@ -116,12 +117,12 @@ const nameOf = (connection: ConnectionSummary, all: ReadonlyArray<ConnectionSumm
 
 export const useSetup = (draft: Draft, store: DraftStore, list: ConnectionList | null): SetupModel & SetupActions => {
   const { client, host: system } = useServices()
-  // On another computer's home, a code host is connected there from this window, where the home allows it (an older home
-  // doesn't): those it isn't connected to are offered then, and only then. Its trackers stay with the person's own window.
+  // On another computer's home, a code host or a tracker is connected there from this window, where the home allows it (an
+  // older home doesn't): those it isn't connected to are offered then, and only then.
   const remoteHome = client.connection !== undefined
   const connects = !remoteHome || canCall(client, 'ConnectToken')
   const here = useHomeName()
-  // Put on a host, or given a tracker, only where this window may: a window on another computer's home may not yet.
+  // Put on a host, or given a tracker, only where this window may: an older home doesn't let a window on another computer.
   const publishes = canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')
   const tracks = canCall(client, 'ListContainers') && canCall(client, 'SetProjectTracker')
   const read = reads(client)

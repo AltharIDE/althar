@@ -63,7 +63,7 @@ test('an explicit review after merge follows a project rule with a default for n
     await shoot(page, 'New projects', 'defaults-dark')
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     await tabs.getByRole('button', { name: 'Close Settings' }).click()
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
     await projectSettings(page, 'Tasks')
     await expect(page.getByRole('region', { name: 'How they go' }).getByRole('combobox', { name: ROW })).toHaveText('Don’t review it')
     await shoot(page, 'How they go', 'project-dark')

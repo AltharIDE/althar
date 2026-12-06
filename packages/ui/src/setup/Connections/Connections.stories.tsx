@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CONNECTED, SERVICES, WORKSPACE_TO_SIGN_IN, WORKSPACES } from '../../fixtures/setup'
+import { CONNECTED, SERVICES, WORKSPACE_TO_SIGN_IN, WORKSPACES } from '../../fixtures/setup/setup'
 import { States } from '../../storybook/States'
 import { Connections } from './Connections'
 
@@ -28,7 +28,7 @@ type Story = StoryObj<typeof meta>
 export const NothingConnected: Story = {
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('Not connected · Meridian’s code is here')).toBeInTheDocument()
+    await expect(c.getByText('Not connected · Kestrel’s code is here')).toBeInTheDocument()
     const [github] = c.getAllByRole('button', { name: 'Connect' })
     if (!github) throw new Error('no Connect')
     await userEvent.click(github)
@@ -47,8 +47,8 @@ export const Connected: Story = {
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('Signed in as you')).toBeInTheDocument()
-    await expect(c.getByText('git.meridian.dev')).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'Sign in again to meridian.atlassian.net' }))
+    await expect(c.getByText('git.kestrel.dev')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Sign in again to kestrel.atlassian.net' }))
     await expect(args.onSignInAgain).toHaveBeenCalledWith('conn_3')
     const [server] = c.getAllByRole('button', { name: 'Add a server' })
     if (!server) throw new Error('no Add a server')
@@ -56,7 +56,7 @@ export const Connected: Story = {
     await expect(args.onAddServer).toHaveBeenCalledWith('github')
     await userEvent.click(c.getByRole('button', { name: 'Disconnect GitHub' }))
     await expect(args.onDisconnect).toHaveBeenCalledWith('conn_1')
-    await userEvent.click(c.getByRole('button', { name: 'Disconnect git.meridian.dev' }))
+    await userEvent.click(c.getByRole('button', { name: 'Disconnect git.kestrel.dev' }))
     await expect(args.onDisconnect).toHaveBeenLastCalledWith('conn_2')
   },
 }
@@ -71,7 +71,7 @@ export const Workspaces: Story = {
     const c = within(canvasElement)
     const linear = within(c.getByRole('list', { name: 'Linear' }))
     await expect(linear.getAllByRole('listitem')).toHaveLength(2)
-    await expect(linear.getByText('Meridian')).toBeInTheDocument()
+    await expect(linear.getByText('Kestrel')).toBeInTheDocument()
     await expect(linear.getByText('Halyard')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Add a workspace' }))
     await expect(args.onAddWorkspace).toHaveBeenCalledWith('linear')
@@ -93,7 +93,7 @@ export const WorkspaceToSignIn: Story = {
     await expect(linear.getAllByRole('button', { name: /^Sign in again/ })).toHaveLength(1)
     await userEvent.click(linear.getByRole('button', { name: 'Sign in again to Halyard' }))
     await expect(args.onSignInAgain).toHaveBeenCalledWith('conn_6')
-    await userEvent.click(linear.getByRole('button', { name: 'Disconnect Meridian' }))
+    await userEvent.click(linear.getByRole('button', { name: 'Disconnect Kestrel' }))
     await expect(args.onDisconnect).toHaveBeenCalledWith('conn_4')
   },
 }

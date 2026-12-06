@@ -1,9 +1,10 @@
 import { type BoardTask, type HomeSnapshot, type HomeTask, type ProjectSummary, standingCalls } from '@althar/contracts'
-import type { ProjectInk, ProjectRef } from '@althar/ui'
+import type { ProjectInk } from '@althar/ui/foundations'
+import type { ProjectRef } from '@althar/ui/home'
 
 import { asMerging } from '../../data/merges'
 import { lanesOf, yoursOf } from '../board/lanes'
-import type { EdgeGlance } from '../settings/EdgePicture'
+import type { EdgeGlance } from '../settings/appearance/EdgePicture'
 import { type AnsweredCall, type Need, needsOf, workOf } from './needs'
 
 /** A project as the home draws it: its mark, from its id, which outlives its name; its ink; its name. */

@@ -167,7 +167,7 @@ const start = async (env: Readonly<Record<string, string>> = {}) => {
 }
 
 const openSetup = async (page: Page) => {
-  await page.getByRole('button', { name: 'Homes', exact: true }).click()
+  await page.getByRole('button', { name: 'Computers', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Connect a home…', exact: true }).click()
 }
 
@@ -230,7 +230,7 @@ test('sets a first home up over SSH, as steps, from what a home is to its own wi
     const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
     await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
     const remote = await opened
-    await expect(remote.getByRole('button', { name: 'My VPS, over SSH. Homes', exact: true })).toBeVisible()
+    await expect(remote.getByRole('button', { name: 'My VPS, over SSH. Computers', exact: true })).toBeVisible()
     expect(await remote.evaluate(async () => (await window.althar.homes!.state()).connection)).toBe('connected')
     await expect.poll(() => existsSync(join(home, 'profile', 'home-setup.json'))).toBe(false)
     for (const scheme of ['light', 'dark'] as const) {
@@ -244,9 +244,9 @@ test('sets a first home up over SSH, as steps, from what a home is to its own wi
 })
 
 test('on the home’s window, a new project finds a repository only on GitHub, and clones several there at once', async () => {
-  // GitHub's meridian/api and meridian/web, its token said to reach only some of the account's: the home's own connection.
+  // GitHub's kestrel/api and kestrel/web, its token said to reach only some of the account's: the home's own connection.
   const remotes = mkdtempSync(join(tmpdir(), 'althar-e2e-remotes-'))
-  const source = repository(remotes, 'meridian')
+  const source = repository(remotes, 'kestrel')
   const api = join(remotes, 'api.git')
   const web = join(remotes, 'web.git')
   execFileSync('git', ['clone', '--quiet', '--bare', source, api])
@@ -265,11 +265,11 @@ test('on the home’s window, a new project finds a repository only on GitHub, a
     const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
     await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
     const remote = await opened
-    await expect(remote.getByRole('button', { name: 'My VPS, over SSH. Homes', exact: true })).toBeVisible()
+    await expect(remote.getByRole('button', { name: 'My VPS, over SSH. Computers', exact: true })).toBeVisible()
 
     // A new project there: GitHub connected on the home, from the clone list, with a token.
     await remote.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
-    await remote.getByRole('textbox', { name: 'Name' }).fill('Meridian')
+    await remote.getByRole('textbox', { name: 'Name' }).fill('Kestrel')
     await remote.getByRole('button', { name: 'Connect GitHub' }).click()
     await remote
       .getByRole('group', { name: 'Ways to connect GitHub' })
@@ -279,19 +279,19 @@ test('on the home’s window, a new project finds a repository only on GitHub, a
     await remote.getByLabel('Paste it').fill('github_pat_e2e')
     await remote.getByRole('button', { name: 'Check' }).click()
     await remote.getByRole('button', { name: 'Done' }).click()
-    // meridian/web is on GitHub alone, on no computer: found by searching for it.
+    // kestrel/web is on GitHub alone, on no computer: found by searching for it.
     const find = remote.getByRole('searchbox', { name: 'Find a repository, or paste its URL' })
     await find.fill('web')
-    await remote.getByRole('button', { name: 'Clone meridian/web' }).click()
+    await remote.getByRole('button', { name: 'Clone kestrel/web' }).click()
     await find.fill('')
-    await remote.getByRole('button', { name: 'Clone meridian/api' }).click()
-    await expect(remote.getByRole('button', { name: 'Chosen meridian/web' })).toBeVisible()
-    await expect(remote.getByText('Create clones meridian/web and meridian/api.')).toBeVisible()
+    await remote.getByRole('button', { name: 'Clone kestrel/api' }).click()
+    await expect(remote.getByRole('button', { name: 'Chosen kestrel/web' })).toBeVisible()
+    await expect(remote.getByText('Create clones kestrel/web and kestrel/api.')).toBeVisible()
     await expect(remote.getByText('Only the repositories your GitHub token was given are listed.')).toBeVisible()
     await still(remote)
     await remote.screenshot({ path: 'test-results/home-clone-several.png', scale: 'css' })
-    await remote.getByRole('button', { name: /^Create Meridian/ }).click()
-    await expect(remote.getByRole('heading', { name: 'Meridian', level: 1 })).toBeVisible()
+    await remote.getByRole('button', { name: /^Create Kestrel/ }).click()
+    await expect(remote.getByRole('heading', { name: 'Kestrel', level: 1 })).toBeVisible()
     await still(remote)
     await remote.screenshot({ path: 'test-results/home-clone-several-made.png', scale: 'css' })
   } finally {

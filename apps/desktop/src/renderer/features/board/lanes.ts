@@ -10,10 +10,7 @@ import {
   waitingOn,
 } from '@althar/contracts'
 
-import { TaskStatus } from '@althar/ui'
-
 import { asMerging } from '../../data/merges'
-import { taskStatusOf } from '../../shared/taskStatus'
 
 /*
  * Which lane of the board each task and call goes in (ADR-065). Up next:
@@ -150,10 +147,13 @@ export const lanesOf = (
   /** Of those, the tasks going into their merge queue, in it from just after the press. */
   queuing: ReadonlySet<string> = new Set(),
 ): Lanes => {
-  const every = asMerging(board.tasks, merging, queuing)
+  const all = asMerging(board.tasks, merging, queuing)
+  // An artifact's own chat is never an aside (ADR-104): in Running while it works, in Needs you while it asks the person,
+  // on no lane otherwise.
+  const every = all.filter((task) => task.artifact === undefined || task.phase === 'running' || task.phase === 'waiting')
   // A chat stays off the lanes, but for a call of its that waits on the person, and once it is settled.
-  const scratch = every.filter(isAside)
-  const tasks = every.filter((task) => !isAside(task))
+  const scratch = every.filter((task) => isAside(task) && task.artifact === undefined)
+  const tasks = every.filter((task) => !isAside(task) || task.artifact !== undefined)
   const of = (...phases: ReadonlyArray<BoardTask['phase']>) => tasks.filter((task) => phases.includes(task.phase))
   const waits = waitingOn(tasks, board.calls)
   const stopped = waits.stopped.toSorted((a, b) => (b.stopped?.at ?? '').localeCompare(a.stopped?.at ?? ''))
@@ -184,26 +184,6 @@ export const lanesOf = (
 
 /** The orders Running can be in, as the person picks one: the oldest first, as the board has it, or by where each stands. */
 export type RunningOrder = 'oldest' | 'status'
-
-/** Where a card in Running stands, as it says it, at work first: waiting on something outside, paused, waiting for an agent, stopped. */
-const standingRank = (task: BoardTask): number => {
-  const status = taskStatusOf(task)
-  if (status === TaskStatus.Running) return task.externalWait === undefined ? 0 : 1
-  return STATUS_RANK[status]
-}
-
-const STATUS_RANK: Record<TaskStatus, number> = {
-  [TaskStatus.Running]: 0,
-  [TaskStatus.Paused]: 2,
-  [TaskStatus.Queued]: 3,
-  [TaskStatus.Stopped]: 4,
-  [TaskStatus.Yours]: 5,
-  [TaskStatus.Done]: 6,
-}
-
-/** Running's cards in the order the person picked; by status, each keeps its place among those that stand as it does. */
-export const runningIn = (running: ReadonlyArray<BoardTask>, order: RunningOrder): ReadonlyArray<BoardTask> =>
-  order === 'oldest' ? running : running.toSorted((a, b) => standingRank(a) - standingRank(b))
 
 /** How many cards are in Needs you: what waits on the person, each once. */
 export const yoursOf = (lanes: Lanes) => waitingCount(lanes)

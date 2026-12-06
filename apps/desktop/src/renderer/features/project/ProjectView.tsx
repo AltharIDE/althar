@@ -1,33 +1,21 @@
-import { MessageMotion } from '../../shared/MessageMotion'
+import { MessageMotion } from '../../shared/thread/MessageMotion'
 import { useSearchReveal } from '../finder/revealSearch'
-import { useCoordinatorWanted } from '../../shared/openCoordinator'
-import { reveal } from '../task/reveal'
-import { EarlierTurns } from '../../shared/EarlierTurns'
+import { useCoordinatorWanted } from '../../shared/composer/openCoordinator'
+import { reveal } from '../task/thread/reveal'
+import { EarlierTurns } from '../../shared/thread/EarlierTurns'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { BoardTask, ThreadItem } from '@althar/contracts'
 
-import {
-  Behind,
-  DictationTray,
-  LinkButton,
-  ResizeHandle,
-  Room,
-  TaskFace,
-  Thread,
-  ThreadMeasure,
-  ThreadShellProvider,
-  ThreadSkeleton,
-  ProjectHeader,
-  type Pane,
-  keys,
-  modKey,
-  Problem,
-} from '@althar/ui'
+import { ProjectHeader, type Pane } from '@althar/ui/chrome'
+import { Behind, DictationTray } from '@althar/ui/composer'
+import { Room, keys, modKey } from '@althar/ui/foundations'
+import { LinkButton, ResizeHandle, Problem } from '@althar/ui/primitives'
+import { TaskFace, Thread, ThreadMeasure, ThreadShellProvider, ThreadSkeleton } from '@althar/ui/thread'
 
-import { contextMeter } from '../../shared/ContextMeter'
+import { contextMeter } from '../../shared/models/contextMeter'
 import {
   asideCommandOf,
   commandsOf,
@@ -37,32 +25,35 @@ import {
   interruptCommandOf,
   modelCommandOf,
   pressOf,
-} from '../../shared/composerCommands'
+} from '../../shared/composer/composerCommands'
 import { useModels } from '../../data/models'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { setsGoals as goalsSet } from '../../data/client'
+import { useServices } from '../../data/Services'
 import { catalogRead } from '../finder/catalog'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, draftOf as draftNow, setDraftDictated, useSetDraft } from '../../shared/drafts'
-import { DraftComposer } from '../../shared/DraftComposer'
-import { pillOf, runIdOf } from '../../shared/running'
-import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items'
-import { ModelChoice } from '../../shared/ModelChoice'
-import { useModelNames } from '../../shared/modelNames'
-import { PartPending, pendingText } from '../../shared/Pending'
-import { type Choice, runningOn, upcomingOn } from '../../shared/models'
+import { draftKey, useSetDraft } from '../../shared/composer/drafts'
+import { DraftComposer } from '../../shared/composer/DraftComposer'
+import { pillOf, runIdOf } from '../../shared/tasks/running'
+import { queuedOf, queueShown, readingLocallyOf, readingNow } from '../../shared/items/items'
+import { ModelChoice } from '../../shared/models/ModelChoice'
+import { useModelNames } from '../../shared/models/modelNames'
+import { PartPending, pendingText } from '../../shared/window/Pending'
+import type { Choice } from '../../shared/models/models'
 import { usualLead } from '../automations/lead'
-import { RunOf } from '../../shared/RunOf'
-import { useHelpMeFix } from '../../shared/helpMeFix'
+import { RunOf } from '../../shared/cards/RunOf'
+import { useHelpMeFix } from '../../shared/composer/helpMeFix'
 import { Runs } from '../runs/Runs'
-import { LiveBlocks } from '../../shared/LiveBlocks'
-import { NOTHING_HEARD } from '../../shared/heard'
-import { Now } from '../../shared/Now'
-import { MINUTE, SECOND } from '../../shared/time'
+import { LiveBlocks } from '../../shared/thread/LiveBlocks'
+import { NOTHING_HEARD } from '../../shared/items/heard'
+import { Now } from '../../shared/words/Now'
+import { useEdge, usePinnedMerges } from '../../shared/merges/pinnedMerges'
+import { MINUTE, SECOND } from '../../shared/words/time'
 import { UnsentBringIn } from '../elsewhere/UnsentBringIn'
-import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/ThreadHost'
-import { type Outgoing, outgoingOf, takesImages, useAttachments } from '../../shared/useAttachments'
+import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/thread/ThreadHost'
+import { takesImages, useAttachments } from '../../shared/composer/useAttachments'
+import type { PageRun } from '../../../main/browser/page'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { useFootShown } from '../foot/shown'
@@ -70,23 +61,17 @@ import { pages, usePage } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
 import { ArtifactsView } from '../canvases/ArtifactsView'
-import {
-  composerComment,
-  cropsOf,
-  drop,
-  takeComments,
-  readingCommentCrops,
-  useComments,
-  withComments,
-  canvasCommentsOf,
-} from '../../shared/comments'
+import { isNew } from '../canvases/seen'
+import { composerComment, drop, useComments } from '../../shared/composer/comments'
+import { useComposer } from '../../shared/conversation/useComposer'
+import { useLead } from '../../shared/conversation/useLead'
 import { AutomationInThread } from '../automations/AutomationInThread'
 import { AutomationsView } from '../automations/AutomationsView'
 import { useAutomationActions, useAutomations } from '../automations/useAutomations'
 import { BoardView } from '../board/BoardView'
 import { TeamOf } from '../team/Team'
-import type { SettingsWays } from '../settings/open'
-import { useSendMidTurn } from '../settings/useSendMidTurn'
+import type { SettingsWays } from '../settings/setting/open'
+import { useSendMidTurn } from '../settings/tasks/useSendMidTurn'
 import { useFolds } from '../board/folds'
 import { useClosePullRequests } from '../board/useClosePullRequests'
 import { lanesOf, yoursOf } from '../board/lanes'
@@ -98,11 +83,11 @@ import { FIRST_PROJECT_SECTION, type ProjectSection } from '../projectSettings/s
 import { connectionsNeedYou } from '../projectSettings/standing'
 import { ForkOffer, useForkOffer } from '../repositories/ForkOffer'
 import type { ProjectSettingsModel } from '../projectSettings/useProjectSettings'
-import { kitInk } from '../../shared/inks'
+import { kitInk } from '../../shared/words/inks'
 import { Card, type CardActions } from './Card'
 import { DraftingCard, useDraftingCards } from './DraftingCard'
-import { planIt, usePlansAsked } from '../../shared/planIt'
-import { useClearChat } from './ClearChat'
+import { planIt, usePlansAsked } from '../../shared/composer/planIt'
+import { useClearChat } from './clearChat'
 import { TaskAskOf } from './TaskAskOf'
 import { FirstConnectionsView } from './FirstConnectionsView'
 import {
@@ -120,17 +105,17 @@ import {
   withOpenAside,
 } from './Asides'
 import { showingAside } from './asked'
-import { coordinatorSigned } from '../../shared/signed'
-import { ChangesCard, type ChangesActions } from '../../shared/ChangesCard'
-import { DraftCard, type DraftActions } from '../../shared/DraftCard'
+import { coordinatorSigned } from '../../shared/thread/signed'
+import { ChangesCard, type ChangesActions } from '../../shared/cards/ChangesCard'
+import { DraftCard, type DraftActions } from '../../shared/cards/DraftCard'
 import { partsOf, tasksOf, trackersOf, trackersWithBinding } from './front'
 import { type HomeRoom, isHome, shownOf, toggled } from './rooms'
 import s from './Project.module.css'
 import type { ProjectModel } from './useProject'
-import { turnsById } from '../../shared/turnTime'
-import { ReadFailed } from '../../shared/ReadFailed'
-import { setLoadPeek } from '../../shared/loadPeek'
-import { usePreferences } from '../../shared/usePreferences'
+import { turnsById } from '../../shared/thread/turnTime'
+import { ReadFailed } from '../../shared/window/ReadFailed'
+import { setLoadPeek } from '../../shared/window/loadPeek'
+import { usePreferences } from '../../shared/window/usePreferences'
 
 /*
  * A project: its header across the top, the bar a task has, then its home:
@@ -183,6 +168,8 @@ const classes = (...names: ReadonlyArray<string | false | undefined>) => names.f
 
 /** Which side of the board the conversation is on, as the person last put it: this window's own, kept across launches. */
 const SWAPPED = 'althar.swapped'
+/** A new aside's composer: nothing on its way in. */
+const NO_MERGES = { pills: null, back: null } as const
 
 const storedSwapped = (): boolean => {
   try {
@@ -345,8 +332,8 @@ export function ProjectView({
   onRoomChange?: (room: Room) => void
   /** The automation open as its own page in Automations, `new` for a new one; null for the tab. */
   automation?: string | null
-  /** The automation open, each time it changes, to be opened on again. */
-  onAutomationChange?: (automation: string | null) => void
+  /** The automation open, with the view it is on, each time either changes, to be opened on again. */
+  onAutomationChange?: (automation: string | null, room: Room) => void
   /** Counts the times its address asked for it, the screen kept in between: each time, it goes to the view, automation or section asked. */
   visit?: number
   /** Where in Althar's settings an error is put right: an agent's sign-in, or the agents. */
@@ -364,7 +351,6 @@ export function ProjectView({
   const both = panes.talk && panes.board
   const coordinatorFace = useRef<HTMLDivElement>(null)
   const [automation, setAutomation] = useState<string | null>(openingAutomation)
-  useEffect(() => onAutomationChange?.(automation), [automation, onAutomationChange])
   // The section its settings show, kept while the person is on another view.
   const [section, setSection] = useState<ProjectSection>(settings.section ?? FIRST_PROJECT_SECTION)
   // Asked for again, kept while the person was elsewhere: what the address asks, it goes to; the rest stays as they left it.
@@ -376,6 +362,7 @@ export function ProjectView({
     if (settings.section !== undefined) setSection(settings.section)
   }
   useEffect(() => onRoomChange?.(room), [room, onRoomChange])
+  useEffect(() => onAutomationChange?.(automation, room), [automation, room, onAutomationChange])
   // The lanes the person collapsed, kept for every project, apart beside the conversation.
   const [folds, setFolds] = useFolds(both ? 'beside' : 'alone')
   // The board as the person's moves on asides leave it, at once: one cleared gone, one made a task on it as work (`useAsideMoves`).
@@ -467,7 +454,14 @@ export function ProjectView({
       return true
     })
   })
-  const opener = useOpener(about, showTalkForPage)
+  // A run's page beside the coordinator's conversation says whether its run stopped, and runs it again where it ran.
+  const runProject = model.runProject
+  const runAgain = useCallback((run: PageRun) => void runProject(run.taskId, run.runnableId) === undefined, [runProject])
+  const pageRuns = useMemo(
+    () => (model.coordinator?.launches === undefined ? undefined : { launches: model.coordinator.launches, again: runAgain }),
+    [model.coordinator?.launches, runAgain],
+  )
+  const opener = useOpener(about, showTalkForPage, pageRuns)
   const { where: pageWhere } = usePage(about, useServices().host.pages)
   const wasBeside = useRef(false)
   useEffect(() => {
@@ -529,12 +523,14 @@ export function ProjectView({
   // Images and files to send with what the person says, and which agents take images.
   const images = useAttachments(draftOf, useServices().host)
   const models = useModels()
-  const [pick, setPick] = useState<Choice | null>(null)
-  // A model or effort of the coordinator's own agent, picked and not yet taken by the runtime.
-  const [moving, setMoving] = useState<Choice | null>(null)
-  // Another agent's model, picked while the coordinator runs: it takes over with what the person says next.
-  const [handover, setHandover] = useState<Choice | null>(null)
   const coordinator = model.coordinator
+  // Who the coordinator runs on, as the picker says it (shared/conversation), and what the composer sends it.
+  const who = useLead(coordinator?.session ?? null, model.choose)
+  const composing = useComposer(draftOf, images, who, {
+    takeBack: model.takeBack,
+    sendQueuedNow: model.sayQueuedNow,
+    handOver: model.handOver,
+  })
   // The tasks the coordinator is drafting, each as its card fills in, in its card's place in the thread once it is a task.
   const drafting = useDraftingCards(coordinator?.threadId ?? null, model.drafts, coordinator?.items ?? NO_DRAFTED_ITEMS, model.holdDraft)
   // Every run in the project, the tasks' too: Run's list and its switcher say them.
@@ -542,6 +538,10 @@ export function ProjectView({
   // Those of no task are the project's own; a task's show over its own composer.
   const projectRuns = launches.filter((launch) => launch.taskId === null)
   const offer = useForkOffer(about ?? '', model.repositories)
+  // What is open on the composer's edge, one at a time: the run chip's list, or a merging pill.
+  const { edge, opens } = useEdge()
+  // What is on its way into a branch, pinned on the composer's edge while the thread scrolls on.
+  const merges = usePinnedMerges(coordinator?.items ?? NO_DRAFTED_ITEMS, edge, opens)
   // A running turn says how long it has worked so far; a plan on its countdown, when it starts; a run, how long it has been up.
   // Each place that says so ticks by itself (Now): the project isn't drawn again each second.
   const ticking =
@@ -591,19 +591,10 @@ export function ProjectView({
     model.agents.find((agent) => agent.id === id)?.name ?? (id === session?.agentId ? session.agentName : (id ?? ''))
   // Whatever it ran on last, while that agent can; otherwise the first that can.
   const first = model.agents[0]
-  const waiting = session === null || !session.held || handover?.agentId === session.agentId ? null : handover
-  // Another session takes it over after the one going out let it go: the picker says who leads as that one will.
-  const taking = session !== null && !session.held && session.handover === true ? upcomingOn(session) : null
+  const { waiting } = who
   const chosen: Choice | null =
-    waiting ??
-    (session === null
-      ? null
-      : session.held
-        ? ((moving === null ? null : { ...moving, agentId: session.agentId }) ?? upcomingOn(session) ?? runningOn(session))
-        : taking === null
-          ? null
-          : ((moving === null ? null : { ...moving, agentId: taking.agentId }) ?? taking)) ??
-    pick ??
+    who.leading ??
+    who.picked ??
     (suggested?.available === true ? { agentId: suggested.agentId, model: suggested.model, effort: suggested.effort } : null) ??
     (first === undefined ? null : { agentId: first.id, model: null, effort: null })
   // What the coordinator's pane shows: its conversation, an aside, or a new one, started as + is pressed on the lead picked here.
@@ -641,7 +632,7 @@ export function ProjectView({
   const { client } = useServices()
   const presets = useQuery({
     queryKey: ['presets', about ?? null],
-    queryFn: () => client.listPresets(about ?? undefined),
+    queryFn: () => client.listPresets(about === null ? {} : { projectId: about }),
   }).data
 
   // The team of a task, open from its row up next or from a small change's card, while it can still change.
@@ -654,6 +645,7 @@ export function ProjectView({
     agents: model.agents,
     agentName,
     workers: model.workers,
+    workersRead: model.workersRead,
     onStart: (planId, workerId) => model.startPlan(planId, workerId),
     onHold: (planId) => void model.holdPlan(planId),
     onPlace: (planId, workerId, chosenAt) => model.placePlan(planId, workerId, chosenAt),
@@ -691,7 +683,7 @@ export function ProjectView({
         }),
   }
   const draftActions: DraftActions = {
-    onFile: (draftId) => void model.fileIssueDraft(draftId),
+    onFile: (draftId, revision, atOnce) => void model.fileIssueDraft(draftId, revision, atOnce),
     onChange: (draftId, edit) => model.changeIssueDraft(draftId, edit),
     onDiscard: (draftId) => void model.discardIssueDraft(draftId),
     onPrefer: (atOnce) => void model.preferIssueCards(atOnce),
@@ -747,96 +739,29 @@ export function ProjectView({
       startAside(body)
       return
     }
-    // Images that can't go yet hold the message back, and the composer says why.
-    const pictures = receiver.takes !== false
-    const own = images.take(receiver, pictures && readingCommentCrops(draftOf))
-    if (own === null) return
-    const batch = takeComments(draftOf)
-    setDraft('')
-    images.clear()
-    const picked = waiting
-    if (picked !== null) setHandover(null)
-    // Sent from under the board, the coordinator's conversation comes back for the answer.
-    if (docked) {
-      asides.back()
-      togglePane('talk')
-    }
-    const gathered = batch.taken
-    const crops = pictures ? cropsOf(gathered) : { sent: [], pictures: [] }
-    const outgoing: Outgoing = {
-      ...own,
-      sent: [...own.sent, ...crops.sent],
-      pictures: [...own.pictures, ...crops.pictures],
-      canvasComments: canvasCommentsOf(gathered),
-      onAccepted: () => batch.finish(true),
-    }
-    const words = withComments(body, gathered, own.sent.length, pictures)
-    const restore = () => {
-      batch.finish(false)
-      setDraft((current) => withQueued(current, body))
-      images.giveBack(own)
-      if (picked !== null) setHandover(picked)
-    }
-    const said =
-      picked !== null ? model.handOver(picked, words, outgoing) : now ? model.sayNow(words, outgoing) : model.say(words, chosen, outgoing)
-    void said.then((accepted) => {
-      if (accepted) batch.finish(true)
-      else restore()
-    }, restore)
-  }
-  // Picking changes nothing that runs: the same agent's model or effort is set for its next turn, another agent waits for what the person says.
-  const choose = (next: Choice) => {
-    if (session === null || !session.held) return setPick(next)
-    if (next.agentId !== session.agentId) return setHandover(next)
-    setHandover(null)
-    setMoving(next)
-    // Only the last pick's end takes the choice shown away: one made after is still on its way.
-    void model.choose(next).then(() => setMoving((now) => (now === next ? null : now)))
-  }
-  // A queued message goes back in the composer to be changed, and out of the queue, unless the coordinator has it already.
-  // Out of the queue and in the composer at once; one the coordinator had already read comes back where it was, said why,
-  // and the composer goes back to what it held, unless written in since.
-  const edit = (id: string) => {
-    const said = queuedOf(coordinator?.items ?? [], queue, readingLocally).find((message) => message.id === id)
-    // One whose images wouldn't fit beside those waiting stays in the queue, and the composer says why.
-    if (said === undefined || !images.fits(said)) return
-    let was: string | null = null
-    let put: string | null = null
-    // Taken back where the lead had it already: the words, images, files and whether it was dictated, as the composer held them.
-    let unrestore: () => void = () => undefined
-    const dictatedBefore = draftNow(draftOf).dictated
-    const refused = () => {
-      setDraft((current) => (current === put && was !== null ? was : current))
-      unrestore()
-      setDraftDictated(draftOf, dictatedBefore)
-    }
-    if (!model.takeBack(id, refused)) return
-    setDraft((current) => {
-      was = current
-      put = withQueued(current, said.text)
-      return put
-    })
-    if (said.dictated === true) setDraftDictated(draftOf, true)
-    unrestore = images.restore(said)
-  }
-
-  // A queued message goes to the coordinator now, interrupting it, rather than when it is done: out of the queue, and said
-  // again, at once. One it has already read stays as it was; one Althar didn't take goes back in the composer.
-  const sendQueuedNow = (id: string) => {
-    const said = queuedOf(coordinator?.items ?? [], queue, readingLocally).find((message) => message.id === id)
-    if (said === undefined) return
-    model.sayQueuedNow(id, said.text, outgoingOf(said), () => {
-      setDraft((current) => withQueued(current, said.text))
-      if (said.dictated === true) setDraftDictated(draftOf, true)
-      images.restore(said)
+    // Images that can't go yet hold the message back, and the composer says why (useComposer).
+    composing.submit(body, now, {
+      receiver,
+      deliver: (words, now, outgoing) => (now ? model.sayNow(words, outgoing) : model.say(words, chosen, outgoing)),
+      taken: () => {
+        // Sent from under the board, the coordinator's conversation comes back for the answer.
+        if (docked) {
+          asides.back()
+          togglePane('talk')
+        }
+      },
     })
   }
+  // What waits its turn, in the composer's queue: taken back to change, or sent now, unless the coordinator has it already.
+  const queued = talkingTo.kind === 'new' ? [] : queuedOf(coordinator?.items ?? [], queue, readingLocally)
+  const edit = (id: string) => composing.edit(id, queued)
+  const sendQueuedNow = (id: string) => composing.sendQueuedNow(id, queued)
 
   const line: ReactNode =
     waiting !== null && session !== null ? (
       <>
         {text.handingOver(named(waiting.agentId, waiting.model).name, named(session.agentId, session.model).name)}{' '}
-        <LinkButton onClick={() => setHandover(null)}>{text.keep(named(session.agentId, session.model).name)}</LinkButton>
+        <LinkButton onClick={who.keep}>{text.keep(named(session.agentId, session.model).name)}</LinkButton>
       </>
     ) : (session === null || !session.held) && model.agentsKnown && model.agents.length === 0 ? (
       <>
@@ -849,20 +774,25 @@ export function ProjectView({
       </>
     ) : null
 
-  // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task.
+  // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task,
+  // where its home takes goals from this window: one of an older release on another computer took none from it.
+  const setsGoals = goalsSet(catalogClient)
   const commands =
     talkingTo.kind === 'new'
       ? []
       : commandsOf(
           asideCommandOf((words) => startAsideFrom(words)),
-          coordinatorGoalOf((body) => send(body, false)),
+          setsGoals && coordinatorGoalOf((body) => send(body, false)),
           model.agents.length > 0 &&
             picking !== null &&
-            modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, choose),
+            modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, who.choose),
           compactCommandOf(session, () => void model.compact()),
           interruptCommandOf(busy, text.coordinator.toLowerCase(), () => void model.interrupt()),
           clearing.ask !== null && pressOf('clear', commandText.clear.does, 'remove', clearing.ask),
         )
+
+  // What the coordinator's thread has on its way in, on its composer's edge; a new aside's composer has none.
+  const { pills, back } = talkingTo.kind === 'new' ? NO_MERGES : merges
 
   const composer = (
     <div className={s.composer}>
@@ -876,7 +806,7 @@ export function ProjectView({
         carried={<CarriedOver here={draftOf} />}
         // The lines about who answers go on the composer's edge, so a running launch's chip and they never overlap.
         notice={
-          model.error !== null || line !== null || asideMoves.failed !== null ? (
+          model.error !== null || line !== null || asideMoves.failed !== null || back !== null ? (
             <>
               <AsideMoveFailed moves={asideMoves} className={s.failure} />
               {model.error !== null && (
@@ -885,19 +815,24 @@ export function ProjectView({
                 </Problem>
               )}
               {line !== null && <div>{line}</div>}
+              {back}
             </>
           ) : null
         }
-        // The project's own runs, the ones of no task, as the task's chip says its own (ADR-096).
+        // The project's own runs, the ones of no task, as the task's chip says its own (ADR-096); what is merging, pinned while the thread scrolls on.
         above={
-          talkingTo.kind === 'new'
-            ? talkingTo.quote !== null && <AsideQuote quote={talkingTo.quote} onDrop={asides.dropQuote} />
-            : (offer.offering !== null || projectRuns.some((launch) => launch.ended === null)) && (
+          talkingTo.kind === 'new' ? (
+            talkingTo.quote !== null && <AsideQuote quote={talkingTo.quote} onDrop={asides.dropQuote} />
+          ) : (
+            <>
+              {(offer.offering !== null || projectRuns.some((launch) => launch.ended === null)) && (
                 <>
                   {offer.offering !== null && <ForkOffer offer={offer} />}
                   <Now ticking={ticking}>
                     {(now) => (
                       <Behind
+                        open={edge === 'runs'}
+                        onOpenChange={opens('runs')}
                         processes={pillOf([], projectRuns, now, { where: true })}
                         onStop={(id) => {
                           const run = runIdOf(id)
@@ -912,7 +847,10 @@ export function ProjectView({
                     )}
                   </Now>
                 </>
-              )
+              )}
+              {pills}
+            </>
+          )
         }
         onSubmit={(body) => send(body, false)}
         onSendNow={(body) => send(body, true)}
@@ -935,7 +873,7 @@ export function ProjectView({
         onRemoveComment={(id) => drop(draftOf, id)}
         {...(busy && talkingTo.kind !== 'new' ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy && talkingTo.kind !== 'new'}
-        queued={talkingTo.kind === 'new' ? [] : queuedOf(coordinator?.items ?? [], queue, readingLocally)}
+        queued={queued}
         onEditQueued={edit}
         onSendQueuedNow={sendQueuedNow}
         onUnqueue={(id) => void model.takeBack(id)}
@@ -966,7 +904,7 @@ export function ProjectView({
               {...(about === null ? {} : { projectId: about })}
               value={picking}
               // A new aside's pick is its own: the coordinator's model, effort or agent stays as it was.
-              onChange={talkingTo.kind === 'new' ? (next) => asides.choose({ key: 'implement', ...next, skipped: false }) : choose}
+              onChange={talkingTo.kind === 'new' ? (next) => asides.choose({ key: 'implement', ...next, skipped: false }) : who.choose}
             />
           )
         }
@@ -999,6 +937,19 @@ export function ProjectView({
     containerKey,
   )
   const settingsNeedYou = connectionsNeedYou(model.repositories, trackers, connections.list)
+  // Its artifacts: violet on their view where one finished something you haven't opened, cobalt while one is drawn.
+  const artifactsList = useQuery(reads(catalogClient).canvases(projectId)).data
+  const artifactsDrawing = useQuery(reads(catalogClient).artifactsDrawing(projectId)).data
+  const artifacts =
+    room === Room.Artifacts
+      ? null
+      : (artifactsList ?? []).some(isNew)
+        ? ('new' as const)
+        : (artifactsDrawing ?? []).some((one) => one.working === true)
+          ? ('drawing' as const)
+          : null
+  // An artifact open in Artifacts takes the window as a task does: its row is in the project's place.
+  const [artifactOpen, setArtifactOpen] = useState(false)
   // Its automations: a dot on their view where one paused itself; and what its cards in the conversation do.
   const automations = useAutomations(projectId)
   const automationActions = useAutomationActions(projectId)
@@ -1028,6 +979,7 @@ export function ProjectView({
       }}
       settingsNeedYou={settingsNeedYou}
       automationsNeedYou={automations.needsYou}
+      artifacts={artifacts}
       parts={partsOf({
         repositories: model.repositories,
         names: model.project?.repositories ?? [],
@@ -1046,10 +998,13 @@ export function ProjectView({
                     projectId={projectId}
                     project={kept.name ?? name}
                     taskId={null}
-                    // Its tasks run in their worktrees: those under way with a branch, not a review, which runs nothing of what it reads.
+                    // Its tasks run in their worktrees: those under way with a branch, not a review, which runs nothing of what it reads,
+                    // nor an artifact's chat, which draws.
                     tasks={
                       board.board?.tasks
-                        .filter((task) => task.settledAt === null && task.branch !== null && task.reviewing == null)
+                        .filter(
+                          (task) => task.settledAt === null && task.branch !== null && task.reviewing == null && task.artifact == null,
+                        )
                         .map((task) => ({ id: task.taskId, title: task.title })) ?? null
                     }
                     {...(ways === undefined ? {} : { onConnect: ways.connections })}
@@ -1087,8 +1042,8 @@ export function ProjectView({
           teamFor,
         ]}
       >
-        {/* An artifact open in Artifacts takes the window as a task does: its row is in the project's place. */}
-        {room === Room.Artifacts ? null : header}
+        {/* One header for every view, so its switch slides and its dots come and go; an open artifact's row takes its place. */}
+        {room === Room.Artifacts && artifactOpen ? null : header}
         {room === Room.Automations ? (
           <AutomationsView
             projectId={projectId}
@@ -1102,7 +1057,7 @@ export function ProjectView({
         ) : room === Room.Artifacts ? (
           <ArtifactsView
             projectId={projectId}
-            header={header}
+            onOpened={setArtifactOpen}
             threadId={coordinator?.threadId ?? null}
             agents={model.agents}
             // An artifact's chat started there is answered as a new aside would be: by the coordinator's composer's pick.
@@ -1301,6 +1256,7 @@ export function ProjectView({
                     <Now ticking every={ticking ? SECOND : MINUTE}>
                       {(now) => (
                         <BoardView
+                          {...(model.project === null ? {} : { projectId: model.project.id })}
                           lanes={boardLanes ?? lanes}
                           agents={model.agents}
                           now={now}

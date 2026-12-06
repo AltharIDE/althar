@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { ResizeHandle } from '../../primitives/ResizeHandle/ResizeHandle'
 import s from './Workbench.module.css'
 

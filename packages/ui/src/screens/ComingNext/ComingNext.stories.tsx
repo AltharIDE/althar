@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, within } from 'storybook/test'
 
-import { ROADMAP } from '../../fixtures/whatsNew'
+import { ROADMAP } from '../../fixtures/setup/whatsNew'
 import { ComingNext } from './ComingNext'
 
 /* Coming next: the roadmap for the person to shape, what's being built largest; narrow; and dark. */

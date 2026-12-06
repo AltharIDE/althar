@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
-import { PlanGauge } from '@althar/ui'
+import { PlanGauge } from '@althar/ui/chrome'
 
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { useSettingsWays } from '../settings/open'
+import { useServices } from '../../data/Services'
+import { useSettingsWays } from '../settings/setting/open'
 import { usePlan } from './usePlan'
 
 /**
@@ -40,9 +40,9 @@ export function PlanBar({ open, onOpenChange }: { readonly open: boolean; readon
       agents={agents}
       open={open}
       onOpenChange={onOpenChange}
-      onSignIn={(agentId) => {
+      onSignIn={(agentId, accountId) => {
         onOpenChange(false)
-        ways.signIn(agentId)
+        ways.signIn(agentId, accountId)
       }}
     />
   )

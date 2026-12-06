@@ -3,20 +3,23 @@ import { createPortal } from 'react-dom'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AgentStatus, ArtifactChat, ArtifactDrawing, CanvasSummary, PlanStep } from '@althar/contracts'
-import { ArtifactHead, type ArtifactHeadArtifact, Button, DictationTray, Problem, ResizeHandle } from '@althar/ui'
+import { DictationTray } from '@althar/ui/composer'
+import { Button, Problem, ResizeHandle } from '@althar/ui/primitives'
+import { ArtifactDrawing as FirstVersion, ArtifactHead, type ArtifactHeadArtifact } from '@althar/ui/thread'
 
 import { messageOf, newTaskId } from '../../data/client'
 import { reads } from '../../data/reads'
 import { useModels } from '../../data/models'
-import { useServices } from '../../data/services'
-import { DraftComposer } from '../../shared/DraftComposer'
+import { useServices } from '../../data/Services'
+import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { ModelChoice } from '../../shared/ModelChoice'
-import type { Choice } from '../../shared/models'
-import { type Outgoing, sentWith, takesImages, useAttachments } from '../../shared/useAttachments'
-import { useKeptWidth } from '../../shared/useKeptWidth'
-import { canvasCommentsOf, composerComment, drop, takeComments, useComments, withComments } from '../../shared/comments'
-import { draftKey, setDraftText } from '../../shared/drafts'
+import { ModelChoice } from '../../shared/models/ModelChoice'
+import type { Choice } from '../../shared/models/models'
+import { sentWith, takesImages, useAttachments } from '../../shared/composer/useAttachments'
+import { useKeptWidth } from '../../shared/window/useKeptWidth'
+import { composerComment, drop, useComments } from '../../shared/composer/comments'
+import { type Message, takeMessage } from '../../shared/conversation/useComposer'
+import { draftKey, setDraftText } from '../../shared/composer/drafts'
 import { TaskView } from '../task/TaskView'
 import { useTask } from '../task/useTask'
 import { CanvasHost } from './CanvasHost'
@@ -44,7 +47,8 @@ export const artifactRoomText = {
   startFailed: (why: string) => `Couldn’t start its chat. ${why}`,
   sendFailed: (why: string) => `Couldn’t send it. ${why}`,
   again: 'Try again',
-  drawing: 'Drawing the first version',
+  drawing: 'First version',
+  undrawn: 'Not drawn yet',
   width: 'Width of its chat',
   lead: 'Lead',
 }
@@ -62,14 +66,16 @@ const starting = new Map<string, Promise<ArtifactChat | null>>()
 export interface OpenArtifact {
   readonly id: string
   readonly version: number | null
+  /** Opened to be saved to a repository or downloaded, from its card's ⋯. */
+  readonly then?: 'save' | 'download'
 }
 
-/** Who made a canvas's latest version, as its room and its card say it. */
+/** Who made a canvas's latest version, as its room and its card say it; '' for its own chat, which goes without saying. */
 export const byOf = (summary: CanvasSummary) =>
   summary.latest.by.role === 'coordinator'
     ? 'Coordinator'
     : summary.latest.by.role === 'chat'
-      ? 'Its chat'
+      ? ''
       : `Lead of ${summary.latest.by.taskTitle ?? 'a task'}`
 
 export function ArtifactRoom({
@@ -158,10 +164,10 @@ export function ArtifactRoom({
    * Words sent before the chat is ready: they go to this artifact's own chat, with the parts pointed at as Send was pressed,
    * as it is ready. Those parts are its from then: one pointed at while it waits stays in the draft, for the next message.
    */
-  const sendSoon = (words: string, outgoing: Outgoing, giveBack: (outgoing: Outgoing) => void) => {
+  const sendSoon = (words: string, message: Message) => {
     // No artifact to talk to yet (its list not read): what went with the words stays in the composer, as they do.
-    if (canvasId === null) return giveBack(outgoing)
-    const to = { canvasId, words, draft, batch: takeComments(draft), outgoing }
+    if (canvasId === null) return message.back()
+    const to = { canvasId, words, draft, message }
     setFailed(null)
     setQueued({ canvasId, words })
     setDraftText(draft, '')
@@ -172,17 +178,13 @@ export function ArtifactRoom({
     void start().then((ready) => {
       if (ready === null) {
         // Its words and parts go back where they were written, for the person to send again.
-        to.batch.finish(false)
         setDraftText(to.draft, (now) => (now.trim() === '' ? to.words : `${to.words}\n\n${now}`))
-        giveBack(to.outgoing)
+        to.message.back()
         return settled(null)
       }
-      return sendFirst(client.send, ready.threadId, to.draft, to.words, to.batch, to.outgoing).then(
+      return sendFirst(client.send, ready.threadId, to.draft, to.words, to.message).then(
         () => settled(null),
-        (error: unknown) => {
-          giveBack(to.outgoing)
-          settled(artifactRoomText.sendFailed(messageOf(error)))
-        },
+        (error: unknown) => settled(artifactRoomText.sendFailed(messageOf(error))),
       )
     })
   }
@@ -191,7 +193,7 @@ export function ArtifactRoom({
   const title = summary?.latest.title ?? drawn?.title ?? ''
   const artifacts: ReadonlyArray<ArtifactHeadArtifact> = useMemo(
     () => [
-      ...drawing.map((one) => ({ id: one.taskId, title: one.title, drawing: true })),
+      ...drawing.map((one) => ({ id: one.taskId, title: one.title, drawing: true, stalled: one.working === false })),
       ...canvases.map((one) => ({ id: one.id, title: one.latest.title })),
     ],
     [canvases, drawing],
@@ -239,9 +241,11 @@ export function ArtifactRoom({
               choice={choice}
               onChoose={setPick}
               queued={waiting}
+              // oxlint-disable-next-line althar/press-at-once -- Opening what only the answer names: the chat's thread. Words written meanwhile wait for it (sendSoon).
               onStart={() => void start()}
               onSend={sendSoon}
               failed={failed}
+              // oxlint-disable-next-line althar/press-at-once -- Opening what only the answer names: the chat's thread, as onStart.
               onAgain={() => void start()}
             />
           )}
@@ -251,15 +255,26 @@ export function ArtifactRoom({
             <CanvasHost
               key={summary.id}
               threadId={shownBy}
-              open={{ canvasId: summary.id, version: open.version, follow: open.version === null }}
+              open={{
+                canvasId: summary.id,
+                version: open.version,
+                follow: open.version === null,
+                ...(open.then === undefined ? {} : { then: open.then }),
+              }}
               draft={draft}
               onVersion={(version) => onOpen({ id: summary.id, version })}
               onClose={onBack}
               actionsIn={actions}
             />
+          ) : drawn?.working === false ? (
+            // One whose chat stopped before publishing isn't busy, and says so.
+            <div className={`${s.drawing} ${s.undrawn}`} aria-busy={false}>
+              <span>{artifactRoomText.undrawn}</span>
+            </div>
           ) : (
-            <div className={s.drawing} aria-busy="true">
-              <span>{artifactRoomText.drawing}</span>
+            // Its chat drawing the first version: the halftone boards, rings going out across them, what it is under them.
+            <div className={s.drawing}>
+              <FirstVersion scale="room" title={title} text={{ kicker: artifactRoomText.drawing }} />
             </div>
           )}
         </div>
@@ -344,8 +359,8 @@ function FirstWords({
   onChoose: (choice: Choice) => void
   queued: string | null
   onStart: () => void
-  /** Sends what is written, with what goes with it; `giveBack` puts that back in the composer where it couldn't go. */
-  onSend: (words: string, outgoing: Outgoing, giveBack: (outgoing: Outgoing) => void) => void
+  /** Sends what is written, as the message taken from the composer (`takeMessage`); its `back` puts that back where it couldn't go. */
+  onSend: (words: string, message: Message) => void
   /** Why its chat couldn't start, or the words couldn't go, in a sentence. */
   failed: string | null
   onAgain: () => void
@@ -401,11 +416,11 @@ function FirstWords({
         onSubmit={(words) => {
           const attached = images.props(receiver)
           if (words.trim() === '' && comments.length === 0 && attached.images.length === 0 && attached.files.length === 0) return
-          // With its images and files, and whether it was dictated; not ready to go yet, the composer says why and keeps it all.
-          const outgoing = images.take(receiver)
-          if (outgoing === null) return
-          images.clear()
-          onSend(words, outgoing, images.giveBack)
+          // With its images and files, the parts pointed at and their pictures, and whether it was dictated, as its chat's
+          // composer sends them; not ready to go yet, the composer says why and keeps it all.
+          const message = takeMessage(draft, images, receiver, words)
+          if (message === null) return
+          onSend(words, message)
         }}
       />
     </div>
@@ -413,36 +428,23 @@ function FirstWords({
 }
 
 /**
- * Sends what was written before the chat was ready, with the parts taken with it as Send was pressed (`batch`), to its
- * thread once it is: kept where it went, given back to the draft, words and parts, where it didn't.
+ * Sends what was written before the chat was ready, as the message taken as Send was pressed, with the parts pointed at
+ * then, to its thread once it is: kept where it went, given back to the draft, words, parts, images and files, where it
+ * didn't.
  */
-export const sendFirst = async (
-  send: (
-    input: {
-      threadId: string
-      body: string
-      disposition: 'after_current'
-      canvasComments?: ReturnType<typeof canvasCommentsOf>
-    } & ReturnType<typeof sentWith>,
-  ) => Promise<void>,
+const sendFirst = async (
+  send: (input: { threadId: string; body: string; disposition: 'after_current' } & ReturnType<typeof sentWith>) => Promise<void>,
   threadId: string,
   draft: string,
   words: string,
-  batch: ReturnType<typeof takeComments>,
-  outgoing?: Outgoing,
+  message: Message,
 ) => {
   try {
-    await send({
-      threadId,
-      body: withComments(words, batch.taken, outgoing?.sent.length ?? 0, false),
-      disposition: 'after_current',
-      ...sentWith(outgoing),
-      canvasComments: canvasCommentsOf(batch.taken),
-    })
-    batch.finish(true)
+    await send({ threadId, body: message.words, disposition: 'after_current', ...sentWith(message.outgoing) })
+    message.kept()
   } catch (error) {
-    batch.finish(false)
     setDraftText(draft, (now) => (now.trim() === '' ? words : `${words}\n\n${now}`))
+    message.back()
     throw error
   }
 }

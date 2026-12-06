@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react'
 
-import { cx } from '../../lib/cx'
-import { reducedMotion } from '../../lib/motion'
-import type { RootProps } from '../../lib/props'
-import { useTheme } from '../../lib/theme'
+import { cx } from '../../lib/dom/cx'
+import { reducedMotion } from '../../lib/motion/motion'
+import type { RootProps } from '../../lib/dom/props'
+import { useTheme } from '../../lib/dom/theme'
 import { BORE, DOTS, POINT_RADIUS } from './halftone'
 import s from './HalftoneMark.module.css'
 

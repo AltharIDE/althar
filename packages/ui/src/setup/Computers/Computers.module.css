@@ -206,11 +206,20 @@
 .sheetReadings .readings {
   margin-top: 4px;
 }
+/* the tasks at work there, a line each, each opening its task */
+.tasks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
 .taskLink {
-  justify-self: start;
-  align-self: flex-start;
-  margin-top: -8px;
-  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* the first fact level with the readings' top */
 .facts {
@@ -649,6 +658,30 @@
   font-size: 12px;
   color: var(--t-3);
 }
+/* An agent's own sign-in, as the line that runs it on the worker: code, wrapping where it is long, its copy beside it. */
+.commandRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.signInCommand {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--t-1);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* Fixed width, so the line stays put as it counts. */
+.percent {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
 .codeWay .waiting {
   display: flex;
   gap: 12px;
@@ -687,6 +720,12 @@
   letter-spacing: 0.08em;
   color: var(--t-1);
 }
+/* What Check again came to, beside it: a line that wraps where the sheet is narrow. */
+.checkNote {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--t-3);
+}
 .signInRow {
   display: flex;
   flex-wrap: wrap;
@@ -712,4 +751,261 @@
   .bar > span {
     transition: none;
   }
+}
+
+/*
+ * The workers' update: a strip flat on the sheet, as a home's update sits in its Settings (HomeWelcome's strip), at the
+ * head of Workers and over a worker opened out; the command to run by hand folded under it.
+ */
+.workers {
+  display: grid;
+  gap: 14px;
+}
+.updateStrip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.update {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 14px;
+  border-radius: 12px;
+  background: var(--sunk);
+}
+.updateTile {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--t-2);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition:
+    color var(--fast) var(--ease),
+    background-color var(--fast) var(--ease);
+}
+.update[data-state='failed'] .updateTile {
+  color: var(--danger);
+  background: var(--danger-dim);
+}
+.update[data-state='done'] .updateTile {
+  color: var(--ok-ink);
+}
+.updateText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.updateTitle {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t-1);
+}
+.updateLine {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-3);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-wrap: pretty;
+}
+.updateEnd {
+  display: flex;
+  justify-content: flex-end;
+}
+.updateTrack {
+  width: 120px;
+}
+/* how many are done of all, its width held as the count moves */
+.updateCount {
+  min-width: 64px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--t-2);
+}
+.byHand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-left: 14px;
+}
+.byHandTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.byHandBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 560px;
+  padding-top: 8px;
+}
+
+/* a worker's update, in a line at its module's foot: the offer in ink, waiting quiet, done in green */
+.release {
+  display: inline-flex;
+  align-self: stretch;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--t-2);
+  white-space: nowrap;
+}
+.release > svg {
+  flex: none;
+  color: var(--t-3);
+}
+.release[data-tone='wait'] {
+  color: var(--t-3);
+}
+.release[data-tone='ok'],
+.release[data-tone='ok'] > svg {
+  color: var(--ok-ink);
+}
+.releaseProblem {
+  align-self: stretch;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* the opened worker's Release fact: the release it runs, and the newest beside it */
+.releaseFact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.factNote {
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+/* ---- A worker that can't reach its home: the update strip's look, with the fix under its head ---- */
+.reach {
+  display: grid;
+  border-radius: 12px;
+  background: var(--sunk);
+}
+.reachHead {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 14px;
+}
+.reachTile {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--danger);
+  background: var(--danger-dim);
+}
+/* not heard from yet, rather than found unable: quiet, as a waiting update's tile is */
+.reachHead[data-tone='waiting'] .reachTile {
+  color: var(--t-2);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.reachLine {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-3);
+  text-wrap: pretty;
+}
+/* under the head, lined up with its words */
+.reachBody {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 0 14px 14px 56px;
+}
+.reachBody > * {
+  max-width: 100%;
+}
+.ways {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ways li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.wayTitle {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t-1);
+}
+.reachFold {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+}
+.reachFoldBody {
+  padding-top: 8px;
+}
+/* each address it tried: where, what it is, and what came back */
+.tried {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tried li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12px;
+}
+.triedMark {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--danger);
+}
+.tried li[data-answered='true'] .triedMark,
+.tried li[data-answered='true'] .triedSaid {
+  color: var(--ok-ink);
+}
+.triedAddress {
+  overflow: hidden;
+  font: 400 11.5px/16px var(--mono);
+  color: var(--t-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.triedVia {
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.triedSaid {
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

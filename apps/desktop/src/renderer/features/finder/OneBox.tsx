@@ -3,7 +3,8 @@ import './morph.css'
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { FinderQuery, SearchDocument } from '@althar/contracts'
-import { Button, Icon, type IconName, Kbd } from '@althar/ui'
+import { Icon, type IconName } from '@althar/ui/foundations'
+import { Button, Kbd } from '@althar/ui/primitives'
 
 import type { Go } from './model'
 import {
@@ -22,7 +23,7 @@ import {
 import { fold, wordsOf } from './match'
 import { arrive, chipOf, drop, into, intoField, leave, lift, measure, MOTION, slideFrom } from './morph'
 import o from './one.module.css'
-import { Box, cx, EntryRow, ENTER, Field, type Item, Label, type List, Row, useList } from './parts'
+import { Box, cx, EntryRow, ENTER, Field, type Item, Label, type List, Row, useList } from './Parts'
 import { useRanked } from './useRanked'
 
 /*

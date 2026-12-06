@@ -4,8 +4,8 @@ import { type CanvasBoards, type CanvasCommentFacts, readBoards } from '@althar/
 
 import type { CanvasGroundNews, CanvasPointed } from '../../../main/canvases/boards'
 import type { GroundChange, GroundPin, GroundState } from '../../../overlay/ground'
-import { useServices } from '../../data/services'
-import type { GatheredComment } from '../../shared/comments'
+import { useServices } from '../../data/Services'
+import type { GatheredComment } from '../../shared/composer/comments'
 
 /*
  * A canvas of boards in the window (ADR-104): its pages and boards, read from
@@ -84,6 +84,9 @@ export const useGround = (
             return handlers.current.pin(news.n)
           case 'key':
             return handlers.current.key(news.key)
+          case 'shown':
+            // Whether it is on screen is the canvas's host's (CanvasHost).
+            return
         }
       }),
     [views, threadId, canvasId],

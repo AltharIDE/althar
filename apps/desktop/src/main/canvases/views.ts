@@ -9,7 +9,10 @@ import type { GroundChange, GroundNews, GroundPart, GroundPin, GroundState } fro
 import { allowed } from '../browser/guards'
 import type { Rect } from '../browser/devices'
 import { cropOf, pickedOf, scaled } from '../browser/picked'
-import { boardsAt, type CanvasGroundNews, type CanvasPointed } from './boards'
+import type { CanvasDownloaded } from '@althar/contracts'
+
+import { boardsAt, type CanvasGroundNews, type CanvasPointed, groundDownloadOf, middlePan } from './boards'
+import type { BoardDownload } from './download'
 import { serveCanvas } from './serve'
 
 /*
@@ -65,6 +68,8 @@ export interface CanvasesOptions {
   readonly tell?: (window: BrowserWindow, key: string, news: CanvasGroundNews) => void
   /** Where pictures of versions as drawn are kept, for the cards of the project's Artifacts view. */
   readonly stills?: string
+  /** Downloads one board, from the button on it: where to save it asked for in its window. */
+  readonly download?: (window: BrowserWindow, request: BoardDownload) => Promise<CanvasDownloaded>
 }
 
 /** How long after a version's page loads its picture is taken, so its boards have drawn and fitted. */
@@ -78,6 +83,8 @@ interface View {
   readonly view: WebContentsView
   target: CanvasTarget
   shown: boolean
+  /** Its load has drawn what it holds: the page, or, for boards, its ground over them. */
+  drawn: boolean
   /** How many times its page has loaded: a ground's news from an earlier load is let go. */
   loads: number
   /** What the window last asked of its ground, kept to lay the boards out the same after a reload. */
@@ -226,6 +233,7 @@ export const startCanvases = (options: CanvasesOptions) => {
       view,
       target,
       shown: false,
+      drawn: false,
       loads: 0,
       wanted: {},
       pins: [],
@@ -234,11 +242,35 @@ export const startCanvases = (options: CanvasesOptions) => {
     }
     guard(one, view.webContents)
     views.set(key, one)
+    const pan = middlePan()
+    view.webContents.on('before-mouse-event', (event, mouse) => {
+      if (one.target.boards !== true) return
+      const { take, hold } = pan(mouse, view.webContents.getZoomFactor())
+      if (take) event.preventDefault()
+      if (hold !== undefined) void run(one, `globalThis.__altharGround?.hold(${JSON.stringify(hold)})`).catch(() => undefined)
+    })
+    // A load that failed, or answered with an error, shows nothing to be seen.
+    let failed = false
+    view.webContents.on('did-start-navigation', (event) => {
+      if (!event.isMainFrame || event.isSameDocument) return
+      failed = false
+      one.drawn = false
+    })
+    view.webContents.on('did-navigate', (_event, _url, status) => {
+      if (status >= 400) failed = true
+    })
+    view.webContents.on('did-fail-load', (_event, _code, _why, _url, isMainFrame) => {
+      if (isMainFrame) failed = true
+    })
     // Each load of a canvas of boards starts its ground afresh, as a load starts its isolated world afresh.
     view.webContents.on('did-finish-load', () => {
       one.loads += 1
+      // Boards are drawn by their ground, over an empty page: not seen until it has started.
       if (one.target.boards === true) void ground(one, one.loads)
-      else if (one.chip !== null) void pageChip(one, one.loads)
+      else {
+        if (!failed) hasDrawn(one)
+        if (one.chip !== null) void pageChip(one, one.loads)
+      }
       keepStill(one, one.loads)
     })
     void view.webContents.loadURL(loadAddress(target)).catch(() => undefined)
@@ -289,6 +321,15 @@ export const startCanvases = (options: CanvasesOptions) => {
     if (!one.window.isDestroyed()) options.tell?.(one.window, one.key, news)
   }
 
+  /** Says what is on screen to be seen: only once it has drawn, and only while its view is in the window. */
+  const tellShown = (one: View) => {
+    if (one.drawn && one.shown) send(one, { kind: 'shown', canvasId: one.target.canvasId, version: one.target.version })
+  }
+  const hasDrawn = (one: View) => {
+    one.drawn = true
+    tellShown(one)
+  }
+
   /** Starts the ground on a load of a canvas of boards, and passes on what it says until the next load. */
   const ground = async (one: View, load: number) => {
     const script = options.ground?.()
@@ -304,6 +345,7 @@ export const startCanvases = (options: CanvasesOptions) => {
     if (one.pins.length > 0) void run(one, `globalThis.__altharGround.pins(${JSON.stringify(one.pins)})`).catch(() => undefined)
     if (one.chip !== null) void run(one, `globalThis.__altharGround.set(${JSON.stringify({ chip: one.chip })})`).catch(() => undefined)
     send(one, { kind: 'state', state: started.state })
+    hasDrawn(one)
     let seq = started.seq
     while (live(one, load)) {
       const news = await run<GroundNews>(one, `globalThis.__altharGround.next(${seq})`).catch(() => null)
@@ -318,10 +360,30 @@ export const startCanvases = (options: CanvasesOptions) => {
             // The comment is written in the window: the keyboard goes back to it.
             one.window.webContents.focus()
           }
-        } else send(one, event)
+        } else if (event.kind === 'download') void downloadOne(one, load, event)
+        else send(one, event)
       }
       send(one, { kind: 'state', state: news.state })
     }
+  }
+
+  /** One board downloaded from the button on it, of the version loaded as it was pressed; its ground is told how it went. */
+  const downloadOne = async (one: View, load: number, asked: unknown) => {
+    const board = groundDownloadOf(asked)
+    if (board === null) return
+    const { projectId, canvasId, version, manifest } = one.target
+    const done: CanvasDownloaded =
+      options.download === undefined
+        ? { kind: 'failed', why: 'Couldn’t download this board.' }
+        : await options
+            .download(one.window, { projectId, canvasId, version, manifest, ...board })
+            .catch(() => ({ kind: 'failed', why: 'Couldn’t download this board.' }) as const)
+    if (!live(one, load)) return
+    const why = done.kind === 'failed' ? done.why : null
+    void run(
+      one,
+      `globalThis.__altharGround?.downloaded(${JSON.stringify({ page: board.page, board: board.board })}, ${JSON.stringify(why)})`,
+    ).catch(() => undefined)
   }
 
   /** A part pointed at, with a crop of it and a picture of the canvas to write over, in the window's pixels. */
@@ -454,6 +516,7 @@ export const startCanvases = (options: CanvasesOptions) => {
     if (one === undefined) one = make(key, window, target)
     else if (!same(one.target, target)) {
       one.target = target
+      one.drawn = false
       void one.view.webContents.loadURL(loadAddress(target)).catch(() => undefined)
     }
     if (panel === null || panel.width < 1 || panel.height < 1) {
@@ -468,9 +531,12 @@ export const startCanvases = (options: CanvasesOptions) => {
       width: Math.round(panel.width * zoom),
       height: Math.round(panel.height * zoom),
     })
+    const was = one.shown
     if (!one.shown) window.contentView.addChildView(one.view)
     one.view.setVisible(!covered.has(key))
     one.shown = true
+    // One that drew while it had no place is seen as it gets one.
+    if (!was) tellShown(one)
   }
 
   /** Takes a conversation's canvas view away, and its process with it. */
@@ -511,7 +577,11 @@ export const startCanvases = (options: CanvasesOptions) => {
     return { session, release: () => void downloads.delete(held) }
   }
 
-  return { show, close, reload, still, cover, opened, change, chip, pins, find, clear, picture, serveDownload }
+  /** A deleted canvas's storage goes with it (ADR-104). */
+  const forget = (projectId: string, canvasId: string) =>
+    sessionOf(projectId).clearStorageData({ origin: `${CANVAS_SCHEME}://${canvasHost(canvasId)}` })
+
+  return { show, close, reload, still, cover, opened, change, chip, pins, find, clear, picture, serveDownload, forget }
 }
 
 export type Canvases = ReturnType<typeof startCanvases>

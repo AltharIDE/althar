@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 
 import type { Brand } from '../../foundations/brands/brands'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Tooltip } from '../HoverCard/HoverCard'
 import { VisuallyHidden } from '../VisuallyHidden/VisuallyHidden'
 import s from './Model.module.css'

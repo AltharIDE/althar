@@ -66,7 +66,7 @@ const crash = async (electronApp: ElectronApplication) => {
 
 /** Opens the task in a window whose app was opened again. */
 const openTask = async (page: Page) => {
-  await page.getByRole('navigation', { name: 'Projects' }).getByText('meridian').click()
+  await page.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
   // The project's tab shows where the person was: the task, or its work with a way into it.
   const open = shown(page, /Open task/).first()
   const carried = shown(page, CARRIED).first()
@@ -86,7 +86,7 @@ const implementing = (page: Page) => page.getByRole('banner', { name: TASK }).ge
 /** Starts a task whose lead works until stopped, and opens it. */
 const working = async (electronApp: ElectronApplication, page: Page, home: string) => {
   await openFirstProject(electronApp, page, repository(home))
-  await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
   await startTask(page, TASK, '[lead:wait]')
   await page.getByRole('button', { name: /Open task/ }).click()
   await expect(implementing(page)).toBeVisible()

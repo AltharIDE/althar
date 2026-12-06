@@ -1,6 +1,8 @@
-import { chord, type DictationSettingsText, type DictationTrayText, keys } from '@althar/ui'
+import { type DictationTrayText } from '@althar/ui/composer'
+import { chord, keys } from '@althar/ui/foundations'
+import { type DictationSettingsText } from '@althar/ui/setup'
 
-import { device } from '../device'
+import { device } from '../words/device'
 
 /** The shortcut that starts and stops dictation anywhere in the window, as this system writes it. It clashes with no default of macOS, Windows or Linux, nor with any of Althar's own (⌘D is a task's diff, ⌘⇧C comments on a page). */
 export const SHORTCUT = chord(keys.mod, keys.shift, 'D')

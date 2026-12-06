@@ -12,7 +12,7 @@ import { defineConfig, loadEnv } from 'vite-plus'
  * pseudo-terminals, does, and electron-updater, whose
  * CommonJS would otherwise share a chunk with the runtime's process.
  */
-/** PostHog's project key and host for usage data (src/main/usageData.ts), for a packaged build; empty for any other. */
+/** PostHog's project key and host for usage data (src/main/diagnostics/usageData.ts), for a packaged build; empty for any other. */
 const usageFor = (mode: string) => {
   const env = mode === 'package' ? loadEnv(mode, import.meta.dirname, 'ALTHAR_POSTHOG_') : {}
   return { key: env.ALTHAR_POSTHOG_KEY ?? '', host: env.ALTHAR_POSTHOG_HOST ?? '' }
@@ -30,6 +30,7 @@ const signInFor = (mode: string) => {
     githubApp: env.ALTHAR_GITHUB_APP ?? '',
     gitlab: env.ALTHAR_GITLAB_CLIENT_ID ?? '',
     linear: env.ALTHAR_LINEAR_CLIENT_ID ?? '',
+    trello: env.ALTHAR_TRELLO_CLIENT_ID ?? '',
     // Copilot's own app, never the GitHub App sign-in's: its token is the OAuth app's, which Copilot takes.
     copilot: env.ALTHAR_COPILOT_CLIENT_ID || 'Ov23liI3MfkqFXCKYuNh',
   }
@@ -54,7 +55,7 @@ export default defineConfig(({ mode }) => ({
     target: 'node24',
     sourcemap: true,
     rollupOptions: {
-      // The main process and the runtime start from a file that keeps V8's compiled code first, then loads the rest (compileCache.ts).
+      // The main process and the runtime start from a file that keeps V8's compiled code first, then loads the rest (startup/compileCache.ts).
       input: {
         'main/main': 'src/main/boot.ts',
         'runtime/runtime': 'src/runtime/boot.ts',

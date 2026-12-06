@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Heading, type HeadingLevel } from '../Heading/Heading'
 import { IconButton } from '../IconButton/IconButton'
 import s from './SidePanel.module.css'

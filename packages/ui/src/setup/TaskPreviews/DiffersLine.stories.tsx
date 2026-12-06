@@ -15,7 +15,7 @@ const TWO: readonly DifferingProject[] = [
 const EIGHT: readonly DifferingProject[] = [
   { id: 'fnt', name: 'fnt', value: 'On' },
   { id: 'althar', name: 'althar', value: 'On' },
-  { id: 'meridian', name: 'meridian', value: 'On' },
+  { id: 'kestrel', name: 'kestrel', value: 'On' },
   { id: 'ledger', name: 'ledger', value: 'On' },
   { id: 'site', name: 'site', value: 'On' },
   { id: 'billing', name: 'billing', value: 'On' },

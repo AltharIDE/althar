@@ -18,11 +18,11 @@ import { launch, openFirstProject } from './support'
 
 test('offers the speech model on the first press, downloads it, listens, and writes at the cursor without sending', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_SPEECH: '1' })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const box = page.getByRole('textbox', { name: /^Tell .* something/ })
     await box.fill('Before the PR, ')
 

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { fn } from 'storybook/test'
 
-import { OPUS, UNKNOWN_MODEL } from '../../fixtures/models'
+import { OPUS, UNKNOWN_MODEL } from '../../fixtures/world/models'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { Cite, FileRef } from '../Inline/Inline'
@@ -29,7 +29,7 @@ export const Coordinator: Story = {
   args: {
     model: undefined,
     voice: 'Coordinator',
-    children: <Prose>Task 432, from MER-231. This is the plan; change anything before it starts.</Prose>,
+    children: <Prose>Task 432, from KES-231. This is the plan; change anything before it starts.</Prose>,
   },
 }
 /** The coordinator signed with Althar's mark: in its conversation, and in an aside beside it. */

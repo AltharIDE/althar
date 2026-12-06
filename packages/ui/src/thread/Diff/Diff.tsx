@@ -1,11 +1,11 @@
 import { Fragment, type KeyboardEvent, memo, type MouseEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 
 import { DiffLineKind, unreachable } from '../../foundations/vocabulary'
-import { CHUNK, chunkOf, useNear, widthOf } from '../../lib/chunks'
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { inked, type Token, type TokenLines, useTokens } from '../../lib/syntax'
+import { CHUNK, chunkOf, useNear, widthOf } from '../../lib/code/chunks'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { inked, type Token, type TokenLines, useTokens } from '../../lib/code/syntax'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Diff.module.css'
 
@@ -365,7 +365,7 @@ const Rows = memo(function Rows({ rows, sides, old, next, under, oldNumbers, pic
 
 /**
  * A chunk of a long diff's rows: laid out and painted only near the screen, held until then at the size its rows take
- * (Diff.module.css), and in its colours once near (lib/chunks.ts).
+ * (Diff.module.css), and in its colours once near (lib/code/chunks.ts).
  */
 function Chunk({ initially, ...drawn }: RowsProps & { initially: boolean }) {
   const box = useRef<HTMLDivElement>(null)

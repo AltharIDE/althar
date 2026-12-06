@@ -69,7 +69,7 @@ error, and started cleanly once the package was back.
 ## What changed
 
 - Every package pins one exact version of each adapter, with its patch,
-  checked by `packages/provider-adapters/tests/adapterPins.test.ts`.
+  checked by `packages/provider-adapters/tests/programs/adapterPins.test.ts`.
 - Before Claude Code or Codex starts, `bundledPrograms.ts` looks for its own
   program as its adapter finds it and checks it against its SDK's version: a
   missing or older copy is looked for again every few seconds for up to a
@@ -85,7 +85,7 @@ error, and started cleanly once the package was back.
   starts again once by itself, afresh, after Althar forgets the agent's
   sign-in as last checked and asks it again for its models, keeping what it
   offered last until it answers (`sessionConnections.ts`). The
-  models probe's own start does the same (`Models.ts`).
+  models probe's own start does the same (`models/models.ts`).
 
 ## Each integration
 
@@ -105,7 +105,7 @@ Each was checked for how it fails to start and what Althar holds of it.
 | Other ACP agents | The person | Whatever they say | The same classes, the retry, and their own first error line |
 
 The agents the person installs are each started afresh at every start; only
-Claude Code and Codex come with Althar, so only they can be at the wrong
+Claude Code and Codex came with Althar then (they now come on first use, pinned to what their adapters need: docs/plans/agents-on-first-use.md), so only they could be at the wrong
 version without the person having changed anything. Kimi Code, Gemini CLI,
 Qwen Code, Mistral Vibe and Junie weren't installed where this was checked:
 their lines are their parsers' own wording rather than recorded.

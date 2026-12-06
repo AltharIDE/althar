@@ -4,7 +4,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { chord, keys } from '../../foundations/keys'
 import { ComputerPhase } from '../../foundations/vocabulary'
-import { COMPUTER_ASK, COMPUTER_ASK_LONG, COMPUTER_LATEST, COMPUTER_LATEST_TALL } from '../../fixtures/computer'
+import { COMPUTER_ASK, COMPUTER_ASK_LONG, COMPUTER_LATEST, COMPUTER_LATEST_TALL } from '../../fixtures/thread/computer'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { type ComputerAnswer, ComputerUse, type ComputerUseProps } from './ComputerUse'

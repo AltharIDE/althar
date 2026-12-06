@@ -20,12 +20,12 @@ test('shows over the composer the server its lead left running and the pull requ
   const repo = repository(home)
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     const box = page.getByRole('textbox', { name: /^(Tell the coordinator something|Add to the queue)/ })
@@ -52,7 +52,7 @@ test('shows over the composer the server its lead left running and the pull requ
     await expect(chip).not.toContainText('localhost:5173')
 
     // The pull request: what it listens for, and Stop; nothing said there after reaches the thread.
-    await expect(list.getByText('meridian/api')).toBeVisible()
+    await expect(list.getByText('kestrel/api')).toBeVisible()
     await list.getByRole('button', { name: 'Stop listening to PR #1' }).click()
     await expect(chip).toHaveCount(0)
     await page.screenshot({ path: 'test-results/behind-quiet.png', animations: 'disabled' })

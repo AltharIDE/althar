@@ -18,21 +18,21 @@ const LONG = 'Show other players walking around with their names over them'
 
 test('comes back to what runs and what waits across projects, with the projects beside it', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const halyard = repository(home, 'halyard')
   const { electronApp, page } = await launch(home)
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
     // A task that keeps working in one project.
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(page, LONG, '[lead:wait]')
     await expect(page.getByText('Running', { exact: true }).first()).toBeVisible()
     await tabs.getByRole('button', { name: /^Home/ }).click()
 
-    // The home has it running in its project, at the side, and nothing in the middle asks for you; meridian's mark stands there instead.
+    // The home has it running in its project, at the side, and nothing in the middle asks for you; kestrel's mark stands there instead.
     const projects = page.getByRole('complementary', { name: 'Projects' })
-    await expect(projects.getByRole('button', { name: /^meridian.*1 task in progress/ })).toBeVisible()
+    await expect(projects.getByRole('button', { name: /^kestrel.*1 task in progress/ })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Nothing needs you' })).toBeVisible()
     await expect(page.getByText('1 task moving in 1 project.')).toBeVisible()
 
@@ -158,17 +158,17 @@ test('comes back to what runs and what waits across projects, with the projects 
     await page.screenshot({ path: 'test-results/settings-connect.png', animations: 'disabled' })
     await page.getByRole('button', { name: 'Back to code hosts and trackers' }).click()
     await expect(page.getByRole('list', { name: 'Code hosts' })).toBeVisible()
-    // Closed, the tab after it has the window: meridian's. The home's is a press away.
+    // Closed, the tab after it has the window: kestrel's. The home's is a press away.
     await tabs.getByRole('button', { name: 'Close Settings' }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await tabs.getByRole('button', { name: /^Home/ }).click()
-    await expect(projects.getByRole('button', { name: /^meridian/ })).toBeVisible()
+    await expect(projects.getByRole('button', { name: /^kestrel/ })).toBeVisible()
 
     // ⌘2 (Ctrl+2 elsewhere) opens the first project's tab, ⌘1 the home's.
     await page.keyboard.press('ControlOrMeta+2')
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.keyboard.press('ControlOrMeta+1')
-    await expect(projects.getByRole('button', { name: /^meridian/ })).toBeVisible()
+    await expect(projects.getByRole('button', { name: /^kestrel/ })).toBeVisible()
   } finally {
     await electronApp.close()
   }

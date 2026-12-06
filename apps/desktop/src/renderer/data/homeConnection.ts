@@ -1,13 +1,17 @@
 import type { DomMessagePort } from '@althar/contracts'
 
-import type { HomeState } from '../../homes'
+import type { HomeState } from '../../homes/homes'
 import { canCall, type Client, receivePort } from './client'
-import type { Host } from './services'
+import type { Host } from './Services'
 
-/** Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home. */
+/**
+ * Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home, and nothing of this
+ * computer's own (its files, its clipboard's tokens) reaches a window drawing what a home sends. What works on this
+ * computer whatever home the window is on stays: dictation, whose words are made here before they're sent.
+ */
 export const hostForHome = (host: Host, state: HomeState): Host => {
   if (state.current.kind === 'local') return host
-  const { pages: _pages, canvases: _canvases, dictation: _dictation, report: _report, reportProblem: _reportProblem, ...native } = host
+  const { pages: _pages, canvases: _canvases, report: _report, reportProblem: _reportProblem, ...native } = host
   const unavailable = () => Promise.reject(new Error('File transfers and local previews are not available on this connection.'))
   return {
     ...native,
@@ -15,7 +19,8 @@ export const hostForHome = (host: Host, state: HomeState): Host => {
     pickFolders: unavailable,
     pickPlace: unavailable,
     grantDropped: unavailable,
-    attach: unavailable,
+    // A file or folder added to a message says why it isn't, where the window has it: pictures go, read in the window.
+    attach: (file) => Promise.resolve({ ok: false, name: file.name, why: 'elsewhere' }),
     attachPasted: unavailable,
     grantFound: unavailable,
     findRepositories: unavailable,

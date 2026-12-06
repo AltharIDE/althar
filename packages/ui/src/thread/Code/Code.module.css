@@ -193,7 +193,7 @@
   white-space: pre;
 }
 
-/* a long file's lines, a chunk at a time (lib/chunks.ts): one away from the screen isn't laid out or painted, and holds
+/* a long file's lines, a chunk at a time (lib/code/chunks.ts): one away from the screen isn't laid out or painted, and holds
    the size its lines take, a line's height each and as wide as its longest with its number and margins, so the scrollbar,
    and where the lines named are, are right before it is drawn; once drawn, the size it was */
 .chunk {

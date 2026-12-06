@@ -7,7 +7,7 @@ import { MessageChannel, Worker } from 'node:worker_threads'
 import { emitterPort } from '@althar/contracts'
 import { Effect, Layer } from 'effect'
 
-import { connection } from '../../src/Api'
+import { connection } from '../../src/api/api'
 import type { Answer, Asked, Features, WindowSetup, WindowStats } from './window'
 
 /*

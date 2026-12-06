@@ -3,14 +3,16 @@ import { createPortal } from 'react-dom'
 import type { QueryClient } from '@tanstack/react-query'
 
 import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
-import { type Aside, AsideMoves, AsideTabs, Button, Icon, IconButton, LinkButton, Problem } from '@althar/ui'
+import { Icon } from '@althar/ui/foundations'
+import { Button, IconButton, LinkButton, Problem } from '@althar/ui/primitives'
+import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
 
 import { type Client, messageOf, newTaskId } from '../../data/client'
 import { useAgentRenames } from '../../data/agentRenames'
 import { keys, reads } from '../../data/reads'
-import { mergeItems, sending, unsent } from '../../shared/items'
-import { coordinatorSigned } from '../../shared/signed'
-import { ago } from '../../shared/time'
+import { mergeItems, sending, unsent } from '../../shared/items/items'
+import { coordinatorSigned } from '../../shared/thread/signed'
+import { ago } from '../../shared/words/time'
 import { TaskView } from '../task/TaskView'
 import { useTask } from '../task/useTask'
 import s from './Asides.module.css'
@@ -135,12 +137,12 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
   /** Tells the runtime of a move, and says why where it didn't take it. */
   const tell = (move: Move, task: Pick<BoardTask, 'taskId' | 'title'>) => {
     const title = task.title === '' ? 'the aside' : `“${task.title}”`
-    void (move === 'clear' ? client.markTaskDone(task.taskId) : client.shelveTask(task.taskId, null)).then(
+    void (move === 'clear' ? client.markTaskDone({ taskId: task.taskId }) : client.shelveTask({ taskId: task.taskId, shelf: null })).then(
       async () => {
         // A clear the runtime answered without settling it (something of it opened meanwhile) says so: a read of the board's
         // own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
         if (move === 'clear' && projectId !== null) {
-          const after = await client.getBoard(projectId).catch(() => null)
+          const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
           const now = after?.tasks.find((one) => one.taskId === task.taskId)
           if (now !== undefined && now.scratch === true && now.phase !== 'settled') {
             drop(task.taskId)
@@ -423,7 +425,7 @@ export function useAsides({
       )
       const titled = asideTitle(words)
       await Promise.all([
-        client.renameTask(taskId, titled).catch(() => undefined),
+        client.renameTask({ taskId, title: titled }).catch(() => undefined),
         sendOn(threadId, said, was, lead).then(() => landed(taskId)),
       ])
       // Keep the person's message on screen until its stored copy arrives. A failed refresh never sends it twice.

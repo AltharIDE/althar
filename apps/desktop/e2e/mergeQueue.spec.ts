@@ -25,7 +25,7 @@ const ready = async (frames: string | null, plan = '') => {
   // The fake GitHub's merge waits for this file, written once the window has shown the merge in its queue.
   const answers = join(home, 'merge-answers')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/api.git'], { cwd: repo })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
   const { electronApp, page } = await launch(home, {
     ALTHAR_FAKE_REMOTE: remote,
@@ -101,7 +101,7 @@ test('merged from its card in Needs you, it goes up into its merge queue on the 
   const frames = framesOf('merge-queue-board')
   const { electronApp, page, answers } = await ready(frames)
   try {
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const lane = (name: string) => page.getByRole('region', { name })
     const merge = lane('Needs you').getByRole('button', { name: /^Accept and merge/ })
