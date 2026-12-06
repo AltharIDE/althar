@@ -1,9 +1,9 @@
 import { useState } from 'react'
 
-import { Button } from '@althar/ui'
+import { Button } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * What a trusted review bot found after its pull request's rounds ran out waits for the person (code-hosts § Review and
@@ -26,7 +26,7 @@ export function BotHoldButtons({ taskId, hold }: { taskId: string; hold: string 
   const answer = (how: 'again' | 'leave') => {
     setError(null)
     setAnswered(how)
-    client.answerBotHold(taskId, hold, how).then(
+    client.answerBotHold({ taskId, hold, answer: how }).then(
       () => void cache.invalidateQueries({ queryKey: ['board'] }),
       (failure: unknown) => {
         setAnswered(null)

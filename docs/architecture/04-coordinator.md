@@ -161,13 +161,13 @@ coordinator's disposable folder, apart.
 | `propose_automation`, `change_automation` | An automation as the person asked for it, or a change to one: a name, the prompt each run is asked, days and a time or every hour, the lead, and what each run ends in (nothing, a draft or ready pull request, or reviews of each new pull request). Each on a card in its thread; nothing runs until the person turns it on, and a change that reaches further needs them to turn it on again, with Undo | Command |
 | `pause_automation` | Pauses one when the person says, since it only stops | Command |
 | `resume_automation`, `run_automation_now` | At once in a turn the person's message started, with a line in the thread; otherwise a small card the person presses, since both spend their plan and the coordinator reads text from outside ([ADR-086](../decisions/coordinator.md#moving-a-task)) | Command |
-| `stop_task`, `hold_task`, `restart_task`, `settle_task` | The person's own buttons on a task, by its slug: Stop (or with `turn`, only its lead's turn), Hold a plan counting down, Start, Resume or Reopen, and done, keep for later or discard (done only for a task that isn't a change; keep for any with no pull request open). In a turn the person's message started, at once, with a line quoting their words in the coordinator's thread and the task's; in any other, a `task_ask` card with one button that does it as their press, and Not now (ADR-097's second phase: at once in any turn, with the lines, since each can be undone). Discarding keeps the worktree and branch (ADR-056). `TaskActions.ts` ([ADR-086](../decisions/coordinator.md#moving-a-task)) | Command |
+| `stop_task`, `hold_task`, `restart_task`, `settle_task` | The person's own buttons on a task, by its slug: Stop (or with `turn`, only its lead's turn), Hold a plan counting down, Start, Resume or Reopen, and done, keep for later or discard (done only for a task that isn't a change; keep for any with no pull request open). In a turn the person's message started, at once, with a line quoting their words in the coordinator's thread and the task's; in any other, a `task_ask` card with one button that does it as their press, and Not now (ADR-097's second phase: at once in any turn, with the lines, since each can be undone). Discarding keeps the worktree and branch (ADR-056). `taskActions.ts` ([ADR-086](../decisions/coordinator.md#moving-a-task)) | Command |
 | `rename_task` | Gives a task another title, as the person can, where its title no longer says what it does; its slug and branch stay, and what the person asked stays in its thread | Command |
 | `make_it_a_change` | A lead's, not the coordinator's: offered only on a quick task not made a change yet, and refused, with why, on any other. Called when the person asks to turn what the lead made into a real thing: a title for what it does now, a reviewer named as `propose_plan` names one (none only where the person said so), and a pull request, a draft or ready for review. Makes its branch where it has none; renames the task and gives its plan, and the run under way, the review and the ending, or opens a round with them where its last run had ended; its thread and the coordinator's news say so. The lead's next `finish_step` goes through the review, then the pull request opens ([ADR-035](../decisions/tasks.md#kinds-read-from-what-a-task-has)) | Command |
 | `run_project` | Runs the project with no agent, its default or one of what it runs by name: the default branch in a copy of its own, or a task's worktree (ADR-023, ADR-044) | Command |
 | `screenshot` | A picture of a page served on this computer (any address, from ADR-097's first phase), a run's or a dev server's, drawn offscreen by the desktop app at a viewport, whole or one element; leads have it too (ADR-057) | Read |
 | `page_state`, `page_snapshot`, `page_screenshot`, `page_logs` | Reads the page the person has beside the conversation, in its own session (a lead's is its task's, the coordinator's its project's): what is open and how it is shown; its accessibility tree, each element with a reference; a picture of it as the person sees it, whole or one element; and its console messages and failed requests since a point. Never asks, though the page's session may be signed in to the dev app or a company's single sign-on; leads have it too (ADR-100) | Read |
-| `page_open`, `page_move`, `page_viewport`, `page_click`, `page_hover`, `page_type`, `page_press`, `page_scroll`, `page_select`, `page_wait`, `page_evaluate`, `page_dialog` | Drives that page: opens an address beside the conversation where none is open, goes back, forward or again, sets the bar's viewport, and clicks, hovers, types, presses keys, scrolls and chooses by a reference from its snapshot, with real input the person sees as it happens; waits for words or an element; runs a script in an isolated world of the page; answers an alert or a confirm the page opened, which the other tools say holds it. The owner is the session's own task or project, never the agent's say; the page's guards hold (only http and https; sign-ins to Claude, GitHub, GitLab and Linear go to the person's browser; no permissions; downloads refused), and an answer says when one refused something. The person using the page comes first: the action in flight stops. Without a window, a page or a task still going, the answer says so. Leads have it too (ADR-100; `PageTools.ts`, `RuntimeOptions.page`) | Command |
+| `page_open`, `page_move`, `page_viewport`, `page_click`, `page_hover`, `page_type`, `page_press`, `page_scroll`, `page_select`, `page_wait`, `page_evaluate`, `page_dialog` | Drives that page: opens an address beside the conversation where none is open, goes back, forward or again, sets the bar's viewport, and clicks, hovers, types, presses keys, scrolls and chooses by a reference from its snapshot, with real input the person sees as it happens; waits for words or an element; runs a script in an isolated world of the page; answers an alert or a confirm the page opened, which the other tools say holds it. The owner is the session's own task or project, never the agent's say; the page's guards hold (only http and https; sign-ins to Claude, GitHub, GitLab and Linear go to the person's browser; no permissions; downloads refused), and an answer says when one refused something. The person using the page comes first: the action in flight stops. Without a window, a page or a task still going, the answer says so. Leads have it too (ADR-100; `pageTools.ts`, `RuntimeOptions.page`) | Command |
 | `set_run_command` | Keeps how a repository runs, its own way to run, for Althar to run it; leads have it too (ADR-023) | Command |
 | `keep_run` | Keeps something more for the project to run by a name and a command, or drops it; leads have it too (ADR-044) | Command |
 | `move_to_front` | Moves a task that waits for a place among the agents at work to the front of the line, as its card's Move to front does | Command |
@@ -231,7 +231,7 @@ holds it and it is on the task's branch: the person's own edits there show
 with it, and once they switch it away, only the branch's commits are read.
 A task whose folder was removed is read from its branch's commits too.
 
-Leads whose work meets get a heads-up (`Overlaps.ts`). When a lead's edit
+Leads whose work meets get a heads-up (`overlaps.ts`). When a lead's edit
 or command ends, or a lead's turn starts or ends, Althar compares
 the paths in its change with those of the project's other running tasks (open,
 with a lead's session here). For each task changing a file it changes too,
@@ -442,9 +442,33 @@ that the errand is done. Task cards show the
 open wait, and fresh coordinator and lead briefs include the open records.
 `read_errands` reads the complete steps. Resuming records the fresh message
 separately, preserving the original request. An objection uses `pause_errand`;
-only fresh word can resume or cancel. The shared change sweep reports a day
-without news, or a `required-check-missing` wait whose `since` marks an hour
-after the other checks finished, at most once a day. The news watch can read
+only fresh word can resume or cancel.
+
+An errand watches what it serves, not only the event it waits for
+(`workflow/pullRequests/errandOutcome.ts`). On the merge line's sweep, an open
+errand's release steps (a tag, an approval, publishing) are read every ten
+minutes, and a held errand's steps every hour, for what has become of them:
+done already by someone else (the release published, the run gone past its
+gate, the tag on the commit asked for, the pull request merged), the steps are
+done with one line, and the errand goes on with its next or ends done; out of
+reach (the approval's own workflow run failed or was cancelled, the pull
+request closed, the tag on another commit than a fixed one asked for), the
+errand closes with one line saying what happened and what the person can do,
+its reason kept for the agents. An approval step names its workflow, since a
+tag's other runs say nothing of it, and one only the person can give is said
+once, with no wakes; publishing is never ended by a run, since which run
+drafts the release isn't known. A step whose own call is under way, or whose
+answer was lost, is left to that call to read back and finish: lost, the
+sweep wakes it once to do so, and `settle` checks again in its transaction.
+An approval kept with no workflow, as older versions kept one, waits for its
+release rather than wake on another workflow's gate. An open merge
+is the merge line's to read.
+Nothing repeats itself: a held errand's line is said once, and an open one says
+it still waits at most once while it stays open, a `required-check-missing`
+wait whose `since` marks an hour after the other checks finished, or three
+days without news. A later step an agent offers is kept as an errand in the
+same turn, on the person's word, or isn't promised (the briefs'
+`KEPT_OR_NOT_PROMISED`). The news watch can read
 `errand_steps.waits` and must call `Errands.news(id)` on every poll change
 touching an errand’s targets. This refreshes the no-news clock only; it does
 not inspect targets or end errands. The news task must also wake the owning
@@ -478,9 +502,11 @@ first acting tool on it is the merge, below.
 
 ## Merging on the person's word
 
-`merge_pull_request` (`MergeLine.ts`) merges any of the project's pull
+`merge_pull_request` (`mergeLine.ts`) merges any of the project's pull
 requests, in any of its repositories, at the head the coordinator read and
-in a way the repository allows. Every merge is an errand kept from the
+in a way the repository allows. A task's lead calls it too, on the person's
+word in its own thread, for its task's pull request where it names none or
+any other they ask for: the same errand and line. Every merge is an errand kept from the
 person's message, with one step, `merge`, so "merge it once it's green" and
 "merge it" are the same call:
 
@@ -513,9 +539,10 @@ person's message, with one step, `merge`, so "merge it once it's green" and
   or the host's own update refused,
   the step steps out of line and it is said, once, to the lead too; a host
   that didn't answer is tried again after a few minutes, and only said). For each step that can't be undone, a merge or a
-  queue, or settling one that landed, closed or moved, it wakes the
-  coordinator with news naming the errand and step, and the coordinator's
-  turn takes it through `Errands.execute`, which reads again before it acts.
+  queue, or settling one that landed, closed or moved, it wakes the thread
+  that kept the errand with news naming the errand and step: the
+  coordinator's, or a lead's, which is started again where it has no session.
+  That turn takes it through `Errands.execute`, which reads again before it acts.
 - **Who moved a head:** the very head Althar's update made, as read back
   after it, or one the task's lead pushed, carries the errand on; anyone
   else's push ends it, even one on top of Althar's update, as the person

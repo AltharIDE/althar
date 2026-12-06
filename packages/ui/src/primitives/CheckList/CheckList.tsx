@@ -2,7 +2,7 @@ import { Checkbox } from 'radix-ui'
 import { useId } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { useControlName } from '../FormRow/FormRow'
 import { VisuallyHidden } from '../VisuallyHidden/VisuallyHidden'
 import s from './CheckList.module.css'

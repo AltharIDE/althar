@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { Brand } from '../../foundations/brands/brands'
-import { CODEX, model } from '../../fixtures/models'
+import { CODEX, model } from '../../fixtures/world/models'
 import type { UsageLine } from '../../outputs/Usage/Usage'
 import { States, statesParameters } from '../../storybook/States'
 import { ContextRing } from './ContextRing'

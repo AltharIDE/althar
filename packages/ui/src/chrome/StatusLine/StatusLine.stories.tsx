@@ -63,6 +63,9 @@ export const OnAWorker: Story = {
   },
 }
 
+/** Nothing runs yet: the line is there all the same, with a plain way to start a terminal. */
+export const Empty: Story = { args: { items: [] } }
+
 export const Starting: Story = { args: { items: [{ kind: 'run', id: 'ios', name: 'iOS simulator', phase: 'starting' }] } }
 
 /** A narrow window: an address and what runs in a terminal give way first, a name keeps a few letters, how a run failed stays whole. */

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { DECISION, PUBLISH, QUESTION, QUESTION_LONG, READY, STATUS, STUCK } from '../../fixtures/home'
+import { DECISION, PUBLISH, QUESTION, QUESTION_LONG, READY, STATUS, STUCK } from '../../fixtures/home/home'
 import { Button } from '../../primitives/Button/Button'
 import { States } from '../../storybook/States'
 import { NeedLine, NeedList } from './NeedLine'

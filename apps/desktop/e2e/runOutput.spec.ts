@@ -24,7 +24,7 @@ process.once('SIGTERM', () => process.stdout.write('FINAL shutdown\\n', () => pr
 test('a real run crosses its output tail limit over several polls, follows, holds the reader’s place and reads its shutdown', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'meridian', private: true, scripts: { dev: 'node serve.cjs' } }))
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.cjs' } }))
   writeFileSync(join(repo, 'serve.cjs'), SERVER)
   const env = {
     ...process.env,

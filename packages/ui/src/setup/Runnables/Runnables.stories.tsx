@@ -177,7 +177,7 @@ export const AddTyped: StoryObj<typeof AddRunnable> = {
 /** In a project of several repositories, which one it runs in. */
 export const AddInOneOfSeveral: StoryObj<typeof AddRunnable> = {
   render: (args) => <AddRunnable {...args} />,
-  args: { ...AddTyped.args, way: 'type', repositories: ['meridian-api', 'meridian-web'] } as StoryObj<typeof AddRunnable>['args'],
+  args: { ...AddTyped.args, way: 'type', repositories: ['kestrel-api', 'kestrel-web'] } as StoryObj<typeof AddRunnable>['args'],
 }
 
 /** Picking from the repository's scripts, several at once. */
@@ -297,8 +297,8 @@ export const EditInOneOfSeveral: StoryObj<typeof EditRunnable> = {
   render: (args) => <EditRunnable {...args} />,
   args: {
     ...Edit.args,
-    repositories: ['meridian-api', 'meridian-web'],
-    repository: 'meridian-web',
+    repositories: ['kestrel-api', 'kestrel-web'],
+    repository: 'kestrel-web',
     error: 'Althar couldn’t keep it.',
   } as StoryObj<typeof EditRunnable>['args'],
 }

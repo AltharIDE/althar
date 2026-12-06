@@ -8,8 +8,8 @@ import { apiClient, openLocalConnection, readLocalEndpoint } from '@althar/trans
 import { expect, type Page, test } from '@playwright/test'
 import { Effect } from 'effect'
 
-import { testAgentWorker } from '../../../packages/worker-protocol/integration/worker-agent-client'
-import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
+import { testAgentWorker } from '../../../packages/worker-protocol/integration/workerAgentClient'
+import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, sizeWindow, still } from './support'
 
@@ -22,6 +22,8 @@ import { launch, openFirstProject, sizeWindow, still } from './support'
 
 const THIS = process.platform === 'darwin' ? 'This Mac' : process.platform === 'win32' ? 'This PC' : 'This computer'
 
+const RELEASE = 'https://releases.althar.invalid/host-v0.2.0'
+
 const shoot = async (page: Page, name: string) => {
   await still(page)
   await page.screenshot({ path: `test-results/computers/${name}.png`, scale: 'css', animations: 'disabled' })
@@ -31,7 +33,8 @@ test('lists the home with its readings, opens it to its Agents at once, and says
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  // A release of its own, so the dialog asks nothing of GitHub: the code's line takes its files from beside its manifest.
+  const { electronApp, page } = await launch(home, { ALTHAR_HOST_RELEASE_MANIFEST: `${RELEASE}/althar-host-linux-x64.json` })
   const main = page.getByRole('main')
   try {
     await sizeWindow(electronApp, page, 1180, 760)
@@ -70,7 +73,13 @@ test('lists the home with its readings, opens it to its Agents at once, and says
     await still(page)
     await dialog.screenshot({ path: 'test-results/computers/add.png', scale: 'css', animations: 'disabled' })
     await dialog.getByRole('radio', { name: 'With a code' }).click()
-    await expect(dialog.getByText(/althar-worker\.sh \| sh -s -- join 'althar-worker1\./)).toBeVisible()
+    await expect(
+      dialog.getByText(`curl -fsSL ${RELEASE}/althar-worker.sh | ALTHAR_RELEASE_BASE=${RELEASE} sh -s -- join 'althar-worker1.`, {
+        exact: false,
+      }),
+    ).toBeVisible()
+    await still(page)
+    await dialog.screenshot({ path: 'test-results/computers/add-with-a-code.png', scale: 'css', animations: 'disabled' })
     await dialog.getByRole('button', { name: 'Close' }).click()
     await expect(dialog).toHaveCount(0)
   } finally {
@@ -138,17 +147,29 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     const name = `Linux worker ${workerId.slice(-6)}`
     const hello: Parameters<ReturnType<typeof testAgentWorker>['hello']>[0] = {
       $typeName: 'althar.worker.v1.AgentWorkerHello',
+      sideBySide: false,
+      detachedRuns: [],
+      moreDetached: false,
       anyProject: false,
       reportsSignIn: false,
       signedIn: [],
       release: '',
       reserveBeforeTransfer: false,
+      keepsHistory: false,
+      histories: [],
+      updatesOnRequest: false,
       version: 1,
       workerId,
       journalId: `wjn_${'3'.repeat(32)}`,
       capabilities: [
         {
           $typeName: 'althar.worker.v1.AgentWorkerCapability',
+          manyCommands: false,
+          terminals: false,
+          folderFiles: false,
+          folderRuns: false,
+          refPuts: false,
+          keptHelpers: false,
           projectId,
           providerId: 'codex',
           workspaceSetup: false,
@@ -161,6 +182,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
           helperCheckouts: false,
           fileReads: false,
           workspaceIndex: false,
+          fileWrites: false,
         },
       ],
     }
@@ -188,10 +210,13 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     await expect(main).toContainText('Codex')
     await shoot(page, 'worker')
 
-    // It drops: Offline, on the next reading.
+    // It drops: Offline since now, on the next reading, told apart from one that never connected; and why, at its head.
     worker.close()
     await expect(main).toContainText('Offline')
-    await expect(main).toContainText('Not connected to this home')
+    await expect(main).toContainText(/Since \d/u)
+    await expect(main).not.toContainText('Never connected')
+    await expect(main.getByRole('region', { name: /has been offline since/u })).toBeVisible()
+    await shoot(page, 'worker-offline')
 
     // Removed: off the list, after a reload too, and its certificate refused.
     await main.getByRole('button', { name: `Remove ${name}` }).click()

@@ -7,7 +7,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { BACKGROUND } from '@althar/provider-adapters'
 import { describe, expect, it } from 'vitest'
 
-import { repository } from '../support'
+import { repository } from '../support/support'
 
 /*
  * What running agents' work in the background buys Althar and costs the

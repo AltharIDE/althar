@@ -226,7 +226,7 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await expect(page.getByText('v1 of 2')).toBeVisible()
     await shoot(page, electronApp, page, 'test-results/canvas-older.png')
     await page.getByRole('button', { name: 'Back to Artifacts' }).click()
-    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Home' }).click()
+    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' }).click()
     await page
       .getByRole('article', { name: 'Redesign sign-in' })
       .getByRole('button', { name: /^(Open task|Answer)/ })
@@ -234,8 +234,8 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await toConversation(page)
 
     // Another task's lead reaches the same canvases: they are the project's.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(page, 'Build sign-in')
     const second = page.getByRole('article', { name: 'Build sign-in' })
     await expect(second.getByText('Ready', { exact: true })).toBeVisible()
@@ -247,8 +247,8 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await shoot(page, electronApp, page, 'test-results/canvas-other-lead.png')
 
     // And the project's Artifacts view has them all, in one table, the newest first; one opened takes the view.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Artifacts' }).click()
     // As cards first; as a list, one table.
     await expect(page.getByRole('list', { name: 'The project’s artifacts' }).getByRole('button', { name: /^Sign-in page/ })).toBeVisible()
@@ -267,7 +267,7 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await expect(page.getByRole('button', { name: /^Sign-in page/ })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Back to Artifacts' })).toBeVisible()
     await expect(page.getByRole('radiogroup', { name: 'View' })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Back to meridian' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Back to kestrel' })).toHaveCount(0)
     await expect(page.getByRole('complementary', { name: 'Sign-in page' }).getByRole('button', { name: 'Close the panel' })).toHaveCount(0)
     await expect(chat.getByPlaceholder('Ask about it, or say what to change')).toBeVisible()
     await expect.poll(async () => (await canvasView(electronApp))?.address).toMatch(/\/v1\/$/)
@@ -287,8 +287,8 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await page.locator('body').press('Escape')
     await expect(table).toBeVisible()
 
-    // Its chat is never a task: not on the board, nor among the asides.
-    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Home' }).click()
+    // Its chat is never a task: no task's card on the board, nor among the asides (once its chat is done, on no lane at all).
+    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' }).click()
     await expect(page.getByText('Redesign sign-in').first()).toBeVisible()
     // (Its name is still in the coordinator's conversation, on the line of the canvas the lead drew.)
     await expect(page.getByRole('article', { name: /Sign-in page/ })).toHaveCount(0)
@@ -335,7 +335,7 @@ test('a coordinator aside opens canvases and files over the board', async () => 
     await shoot(page, electronApp, page, 'test-results/aside-canvas-beside.png')
     await readme.click()
     const file = page.getByRole('complementary', { name: 'README.md' })
-    await expect(file.getByRole('heading', { name: 'meridian' })).toBeVisible()
+    await expect(file.getByRole('heading', { name: 'kestrel' })).toBeVisible()
     await shoot(page, electronApp, page, 'test-results/aside-file-beside.png')
   } finally {
     await electronApp.close()

@@ -1,8 +1,8 @@
 import { type KeyboardEvent, useId, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
 import { branchNameable } from '../../primitives/BranchSelect/BranchSelect'
 import { Button } from '../../primitives/Button/Button'
 import { Popover } from '../../primitives/Popover/Popover'

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type CSSProperties, useState } from 'react'
 import { fn } from 'storybook/test'
 
-import { PROJECTS, MERIDIAN } from '../../fixtures/chrome'
+import { PROJECTS, KESTREL } from '../../fixtures/home/chrome'
 import { Room } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { BackCrumb } from '../BackCrumb/BackCrumb'
@@ -54,7 +54,7 @@ function ProjectBar({
         </>
       }
     >
-      <ProjectSwitcher current={MERIDIAN} projects={PROJECTS} onPick={fn()} onRename={fn()} onNew={fn()} />
+      <ProjectSwitcher current={KESTREL} projects={PROJECTS} onPick={fn()} onRename={fn()} onNew={fn()} />
       <RoomSwitch value={room} onChange={setRoom} news={room === Room.Board} />
     </TitleBar>
   )
@@ -75,7 +75,7 @@ export const ProjectWindow: Story = {}
 export const TaskTakeover: Story = {
   render: () => (
     <TitleBar lights="drawn" end={<WorkStatus running={5} yours={4} onYours={fn()} />}>
-      <BackCrumb to="Meridian" kbd="esc" onBack={fn()} task="418" title="Repair token refresh on privilege change" />
+      <BackCrumb to="Kestrel" kbd="esc" onBack={fn()} task="418" title="Repair token refresh on privilege change" />
     </TitleBar>
   ),
 }
@@ -99,7 +99,7 @@ function TaskBar({ controls, lights = 'drawn' }: { controls?: WindowControls; li
       window={{ onClose: fn(), onMinimize: fn(), onToggleMaximize: fn() }}
       end={<WorkStatus running={5} yours={4} onYours={fn()} />}
     >
-      <BackCrumb to="Meridian" kbd="esc" onBack={fn()} task="418" title="Repair token refresh on privilege change" />
+      <BackCrumb to="Kestrel" kbd="esc" onBack={fn()} task="418" title="Repair token refresh on privilege change" />
     </TitleBar>
   )
 }
@@ -144,7 +144,7 @@ export const AllStates: Story = {
             state: 'task takeover',
             node: (
               <TitleBar lights="drawn">
-                <BackCrumb to="Meridian" kbd="esc" onBack={fn()} task="418" title="Repair token refresh on privilege change" />
+                <BackCrumb to="Kestrel" kbd="esc" onBack={fn()} task="418" title="Repair token refresh on privilege change" />
               </TitleBar>
             ),
           },

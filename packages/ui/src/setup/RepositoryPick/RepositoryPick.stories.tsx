@@ -6,8 +6,8 @@ import { RepositoryPick, type RepositoryChoice, type RepositoryPickProps } from 
 
 /* The repositories a first run finds where people keep code, most recently worked on first. */
 const FOUND: RepositoryChoice[] = [
-  { id: 'meridian', name: 'meridian', where: '~/Projects/meridian', facts: 'main · 2 h ago' },
-  { id: 'meridian-web', name: 'meridian-web', where: '~/Projects/meridian-web', facts: 'checkout-v2 · yesterday' },
+  { id: 'kestrel', name: 'kestrel', where: '~/Projects/kestrel', facts: 'main · 2 h ago' },
+  { id: 'kestrel-web', name: 'kestrel-web', where: '~/Projects/kestrel-web', facts: 'checkout-v2 · yesterday' },
   { id: 'halyard', name: 'halyard', where: '~/Developer/halyard', facts: 'main · 3 days ago' },
   { id: 'dotfiles', name: 'dotfiles', where: '~/code/dotfiles', facts: 'main · in August' },
 ]
@@ -46,9 +46,9 @@ type Story = StoryObj<typeof meta>
 export const Found: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await userEvent.click(c.getByRole('checkbox', { name: /meridian-web/ }))
-    await expect(c.getByRole('checkbox', { name: /meridian-web/ })).toBeChecked()
-    await expect(onPick).toHaveBeenCalledWith('meridian-web')
+    await userEvent.click(c.getByRole('checkbox', { name: /kestrel-web/ }))
+    await expect(c.getByRole('checkbox', { name: /kestrel-web/ })).toBeChecked()
+    await expect(onPick).toHaveBeenCalledWith('kestrel-web')
   },
 }
 
@@ -56,16 +56,16 @@ export const Found: Story = {
 export const Finding: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await userEvent.type(c.getByRole('searchbox'), 'meridian')
+    await userEvent.type(c.getByRole('searchbox'), 'kestrel')
     await expect(c.getAllByRole('checkbox')).toHaveLength(2)
     await userEvent.keyboard('{Enter}')
     await expect(c.getAllByRole('checkbox')[0]).toBeChecked()
-    await expect(onPick).toHaveBeenCalledWith('meridian')
+    await expect(onPick).toHaveBeenCalledWith('kestrel')
   },
 }
 
 /** Two ticked into one project. */
-export const Picked: Story = { args: { picked: ['meridian', 'meridian-web'] } }
+export const Picked: Story = { args: { picked: ['kestrel', 'kestrel-web'] } }
 
 /** Still looking in the usual places. */
 export const Looking: Story = { args: { repositories: null } }

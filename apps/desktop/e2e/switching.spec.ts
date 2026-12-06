@@ -39,14 +39,14 @@ const scroller = (page: Page) => conversation(page).locator('xpath=ancestor::div
 
 test('going back to an open project shows the screen it kept, where the person left it, without reading it again', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const halyard = repository(home, 'halyard')
   const { electronApp, page } = await launch(home)
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   const box = page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // A busy board, and a long conversation with the coordinator.
     for (const title of ['Add a retry to checkout', 'Name the limits better', 'Log the refunds']) await startTask(page, title)
@@ -83,9 +83,9 @@ test('going back to an open project shows the screen it kept, where the person l
     await expect(conversation(page).getByRole('article', { name: 'Coordinator' }).filter({ hasText: 'Halyard first words' })).toBeVisible()
     await expect(page.locator('section[aria-label="Conversation"][aria-busy]:visible')).toHaveCount(0)
 
-    // Back on meridian: said one more thing, then scrolled up, with something half written, as the person leaves it.
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    // Back on kestrel: said one more thing, then scrolled up, with something half written, as the person leaves it.
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await say(page, `More: ${'and another thing. '.repeat(10)}`)
     await expect(
       conversation(page).getByRole('article', { name: 'Coordinator' }).filter({ hasText: 'More: and another thing.' }),
@@ -99,11 +99,11 @@ test('going back to an open project shows the screen it kept, where the person l
     await expect(page.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
     await expect(conversation(page)).toContainText('Halyard first words')
 
-    // Back to meridian with the runtime held: what shows is what the window kept, the conversation the person left.
+    // Back to kestrel with the runtime held: what shows is what the window kept, the conversation the person left.
     await watchOutline(page)
     const release = await holdRuntime(page)
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // The same conversation is visible at the same scroll position while the runtime cannot answer.
     expect(await left.evaluate((element) => element.isConnected && element.checkVisibility())).toBe(true)
     await expect(box).toHaveValue('Half a thought about')
@@ -114,7 +114,7 @@ test('going back to an open project shows the screen it kept, where the person l
     expect(await left.evaluate((element) => element.isConnected && element.checkVisibility())).toBe(true)
     expect(await outlined(page)).toBe(false)
 
-    // What a kept screen costs: the window's memory with meridian's kept, hidden, while halyard shows, and once its tab is
+    // What a kept screen costs: the window's memory with kestrel's kept, hidden, while halyard shows, and once its tab is
     // closed. Said, to read; how much is the performance run's to judge, not this test's.
     const devtools = await page.context().newCDPSession(page)
     const memory = async () => {
@@ -125,11 +125,11 @@ test('going back to an open project shows the screen it kept, where the person l
     }
     await tabs.getByRole('button', { name: /^halyard/ }).click()
     await expect(page.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
-    const withMeridian = await memory()
-    await tabs.getByRole('button', { name: 'Close meridian' }).click()
+    const withKestrel = await memory()
+    await tabs.getByRole('button', { name: 'Close kestrel' }).click()
     await expect(page.locator('section[aria-label="Conversation"]')).toHaveCount(1)
     const without = await memory()
-    process.stdout.write(`memory with meridian kept: ${JSON.stringify(withMeridian)}; its tab closed: ${JSON.stringify(without)}\n`)
+    process.stdout.write(`memory with kestrel kept: ${JSON.stringify(withKestrel)}; its tab closed: ${JSON.stringify(without)}\n`)
   } finally {
     await electronApp.close()
   }

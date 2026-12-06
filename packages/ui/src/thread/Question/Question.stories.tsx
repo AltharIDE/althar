@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useEffect, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { DATABASE, FIRST_PARTNER, OVER_LIMIT, QUEUE_QUESTIONS, WAITING, WHO_HEARS } from '../../fixtures/meridian'
+import { DATABASE, FIRST_PARTNER, OVER_LIMIT, QUEUE_QUESTIONS, WAITING, WHO_HEARS } from '../../fixtures/world/kestrel'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { States, statesOn } from '../../storybook/States'
 import { Question, type QuestionAnswer } from './Question'

@@ -13,7 +13,7 @@
     "test": "vp test run",
     "test:coverage": "vp test run --coverage",
     "verify": "bun run check && bun run test:coverage",
-    "fake-linear": "bun scripts/fake-linear.ts"
+    "fake-linear": "bun scripts/fakeLinear.ts"
   },
   "devDependencies": {
     "@althar/testing": "workspace:*",

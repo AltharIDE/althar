@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
 import type { AccessLine, AccessReason, ConnectionCheck, ConnectPlace, Product, Service } from '@althar/contracts'
+import { CanState } from '@althar/ui/foundations'
+import { Button, CopyButton, LinkButton, Skeleton } from '@althar/ui/primitives'
 import {
-  Button,
-  CanState,
   ConnectActions,
   type ConnectCan,
   ConnectCard,
@@ -19,12 +19,9 @@ import {
   ConnectWaiting,
   type ConnectWayOption,
   ConnectWays,
-  CopyButton,
-  LinkButton,
-  Skeleton,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
-import { device } from '../../shared/device'
+import { useHomeName } from '../../shared/words/homeName'
 import s from './Connections.module.css'
 import type { ConnectModel } from './useConnect'
 import { hostOf, hostsCode, ownerOf, placesAt, serviceBrand, serviceName, type StepKind, type Way } from './ways'
@@ -47,6 +44,11 @@ const repositoriesIn = (places: ReadonlyArray<ConnectPlace>): ReadonlyArray<stri
   const github = places.every((place) => place.product === 'github')
   return !github || ownerOf(places) === undefined ? paths : paths.map((path) => path.split('/').slice(1).join('/'))
 }
+
+/** A repository's owner, from its owner/name. */
+const ownerName = (path: string) => path.split('/', 1).join('')
+/** The owners of some repositories, each once. */
+const ownersOf = (paths: ReadonlyArray<string>) => and([...new Set(paths.map(ownerName))])
 
 /** Repositories by name, two at most; more, as a count. */
 const named = (paths: ReadonlyArray<string>) => (paths.length <= 2 ? and(paths) : `${paths.length} repositories`)
@@ -97,7 +99,7 @@ export const text = {
   forMany: (projects: ReadonlyArray<string>, count: number) => `For ${projectsWords(projects)}: ${count} repositories`,
   hostsFor: 'Pull requests, their checks and review comments',
   trackersFor: 'Issues become tasks, and tasks move their issues',
-  kept: `Kept encrypted on ${device.this}`,
+  kept: (where: string) => `Kept encrypted on ${where}`,
   stopped: 'Its token stopped working.',
   anotherWay: 'Another way',
   ownServer: 'On a company’s own server',
@@ -109,7 +111,7 @@ export const text = {
   approve: 'Approve in your browser',
   inYourBrowser: (host: string) => `${host}, in your browser`,
   useCli: (tool: string) => `Use ${tool}’s sign-in`,
-  cliHere: (account: string) => `Signed in as ${account} on ${device.this}`,
+  cliHere: (account: string, where: string) => `Signed in as ${account} on ${where}`,
   cliAt: (host: string, account: string) => `Signed in to ${host} as ${account}`,
   makeToken: 'Make a token',
   tokenPage: (service: string) => `On ${service}’s token page, opened filled in`,
@@ -141,6 +143,7 @@ export const text = {
     </>
   ),
   install: (owner: string) => `Install Althar on ${owner}`,
+  installIt: 'Install Althar',
   installSteps: (repositories: ReadonlyArray<string>) => [
     'Choose Only select repositories.',
     toPick(repositories, (names) => `Pick ${names}.`),
@@ -149,7 +152,8 @@ export const text = {
   waitingFor: (who: string) => `Waiting for ${who}`,
   ownersApprove: (owner: string) => `If you don’t own ${owner}, its owners approve it first.`,
   approveOn: (service: string) => `Approve Althar on ${service}`,
-  approveOpen: (host: string) => `Pick your workspace on ${host}, then Approve.`,
+  approveOpen: (product: Product, host: string) =>
+    product === 'trello' ? 'Sign in with your Trello account, then Accept.' : `Pick your workspace on ${host}, then Approve.`,
   copyLink: 'Copy the link for another browser',
 
   /* gh's or glab's sign-in */
@@ -241,7 +245,7 @@ export const text = {
   emailFrom: (project: string | null) => (project === null ? 'From your git config' : `From ${project}’s git config`),
   orPaste: 'Or paste it',
   check: 'Check',
-  keptToken: `Kept encrypted on ${device.this}.`,
+  keptToken: (where: string) => `Kept encrypted on ${where}.`,
   looksLike: (service: string, product: Product) =>
     product === 'bitbucket_cloud' || product === 'jira_cloud'
       ? 'An Atlassian token'
@@ -264,6 +268,9 @@ export const text = {
   didntAnswer: (service: string) => `${service} didn’t answer`,
   cantPush: 'This token can’t push',
   roleCantPush: 'Your account can’t push there',
+  /** Where the service says which repositories the account may only read. */
+  cantPushTo: (names: ReadonlyArray<string>) =>
+    names.length === 1 ? `You can’t push to ${and(names)}` : `You can’t push to ${names.length} of these repositories`,
   cantOpen: (noun: string) => `This token can’t open ${noun}`,
   cantReadRuns: 'This token can’t read check runs',
   cantReadChecks: 'This token can’t read checks',
@@ -324,7 +331,13 @@ export const text = {
     scope: (scope: string) => `The token wasn’t given the ${scope} scope.`,
     permission: (permission: string) => `${permission} isn’t allowed on this token.`,
     role: (role: string | null) => (role === null ? 'Your account can’t do this there.' : `As ${role}, your account can’t do this there.`),
+    /** Repositories the account may only read: someone else's, as a project cloned from another's repository is. */
+    readOnly: (names: ReadonlyArray<string>) =>
+      names.length === 1
+        ? `It’s ${ownersOf(names)}’s repository, and your account can only read it.`
+        : `Your account can only read ${ownersOf(names)}’s repositories.`,
     unseen: (names: ReadonlyArray<string>) => `It doesn’t see ${named(names)}.`,
+    noPush: (names: ReadonlyArray<string>) => `It can read ${named(names)} but not push there.`,
     notInstalled: (owner: string) => `Althar isn’t installed on ${owner} yet.`,
     restricted: (owner: string) => `${owner} keeps out apps that sign in with OAuth, gh among them, until its owners approve one.`,
     sso: (owner: string) => `${owner} signs in with SAML: the token needs authorizing for it.`,
@@ -334,12 +347,20 @@ export const text = {
   fix: {
     githubSet: (what: string) => `Set ${what}, then Update.`,
     githubAdd: (names: ReadonlyArray<string>) => `Add ${these(names)} under Repository access, then Update.`,
+    githubPush: (names: ReadonlyArray<string>, owner: string) =>
+      `Give it Contents: Read and write on ${these(names)}, with ${owner} as its resource owner, then Update.`,
+    push: (service: string) => `Give the token write access there on ${service}, or connect with one that has it.`,
+    appPush: (owner: string) => `Let Althar’s app write to these on ${owner}: its owners approve that in its settings there.`,
     githubScope: (scope: string) => `Tick ${scope}, then Update token.`,
     remake: (service: string, scope: string) => `A ${service} token keeps the scopes it was made with: make one with ${scope}.`,
     restricted: (owner: string) => `Its owners can approve GitHub CLI for ${owner}, or you can make a token instead.`,
     sso: (owner: string) => `Authorize the token for ${owner} on GitHub, then check again.`,
     classic: 'A classic token reads them.',
-    role: 'Your account’s role there: its owners can change it.',
+    role: 'Its owners can give your account write access there.',
+    /** For repositories the account may only read: work on a fork of your own, or ask for access; or only read. */
+    readOnly: (names: ReadonlyArray<string>) =>
+      `Fork ${names.length === 1 ? 'it' : 'them'} to work on your own copy, or ask ${ownersOf(names)} for write access. Connected as it is, Althar only reads ${names.length === 1 ? 'it' : 'them'}.`,
+    fork: 'Fork it on GitHub',
     changeOn: (service: string) => `Change it on ${service}`,
     checkAgain: 'Check again',
     asItIs: 'Connect as it is',
@@ -371,7 +392,8 @@ const forLine = (service: Service, places: ReadonlyArray<ConnectPlace>): string 
 }
 
 /** A way in, as the card offers it. */
-const wayOption = (way: Way, model: ConnectModel): ConnectWayOption => {
+/** One way in, as its option says it; `where` is the computer the window's home is on, where a sign-in is kept. */
+const wayOption = (way: Way, model: ConnectModel, where: string): ConnectWayOption => {
   const service = serviceName(model.service)
   const places = model.guide?.places ?? []
   const host = way.webUrl === null ? '' : hostOf(way.webUrl)
@@ -389,7 +411,7 @@ const wayOption = (way: Way, model: ConnectModel): ConnectWayOption => {
       return { id: way.id, title: text.continueWith(service), line, brand: serviceBrand(model.service) }
     }
     case 'cli': {
-      const line = way.webUrl === 'https://github.com' ? text.cliHere(way.cli.account) : text.cliAt(host, way.cli.account)
+      const line = way.webUrl === 'https://github.com' ? text.cliHere(way.cli.account, where) : text.cliAt(host, way.cli.account)
       return { id: way.id, title: text.useCli(way.cli.tool), line, icon: 'terminal' }
     }
     case 'token':
@@ -533,9 +555,11 @@ const whyOf = (reason: AccessReason, line: AccessLine, product: Product, service
     case 'permission':
       return text.why.permission(reason.permission)
     case 'role':
-      return text.why.role(reason.role)
+      return reason.names !== undefined && reason.names.length > 0 ? text.why.readOnly(reason.names) : text.why.role(reason.role)
     case 'unseen':
       return text.why.unseen(reason.names)
+    case 'no_push':
+      return text.why.noPush(reason.names)
     case 'not_installed':
       return text.why.notInstalled(reason.owner)
     case 'restricted':
@@ -562,6 +586,9 @@ const stateOf = (state: AccessLine['state']): CanState => {
   }
 }
 
+/** The levels Bitbucket says a reach at, as its API does: a fact of their own, beside the repositories. */
+const LEVELS = ['read', 'write', 'admin']
+
 /** What was found, at a line's end, as the walk says it. */
 const factOf = (line: AccessLine, product: Product): string | undefined => {
   if (line.count !== null) return text.counted(product, line.count)
@@ -576,19 +603,32 @@ const checkLines = (model: ConnectModel, product: Product): ReadonlyArray<Connec
   const webUrl = model.instance?.webUrl ?? ''
   const places = placesAt(model.guide?.places ?? [], product, webUrl)
   const repositories = named(repositoriesIn(places))
-  const said = (need: AccessLine['need']) => lineText(need, product, model, repositories)
-  if (model.check !== null)
+  // What the check reaches, by owner and name where there are two at most, so the owner isn't a fact beside it.
+  const whole = [...new Set(places.flatMap((place) => place.repositories))]
+  const said = (need: AccessLine['need']) =>
+    lineText(need, product, model, need === 'reach' && whole.length <= 2 ? and(whole) : repositories)
+  if (model.check !== null) {
+    // A reason already said on a line above isn't said again under the next.
+    const told = new Set<string>()
     return model.check.lines.map((line) => {
-      const fact = factOf(line, product)
+      const fact =
+        line.need === 'reach' && whole.length <= 2 && line.count === null && !LEVELS.includes(line.fact ?? '')
+          ? undefined
+          : factOf(line, product)
+      const why = line.reason === null || line.state === 'ok' ? undefined : whyOf(line.reason, line, product, service)
+      const fresh = why !== undefined && !told.has(why)
+      if (why !== undefined) told.add(why)
       return {
         id: line.need,
         text: said(line.need),
         state: stateOf(line.state),
         ...(fact === undefined || line.state === 'no' ? {} : { fact }),
-        ...(line.reason === null || line.state === 'ok' ? {} : { why: whyOf(line.reason, line, product, service) }),
+        ...(fresh ? { why } : {}),
       }
     })
-  const needs = needsOf(product, isHosted(webUrl), places.length > 0)
+  }
+  // Trello's key goes only with a token made for it: Althar's app signs in without one.
+  const needs = needsOf(product, isHosted(webUrl), places.length > 0).filter((need) => need !== 'key' || model.way?.kind !== 'browser')
   // Known before the service is asked: the server answered, the site, the key typed.
   const known = (need: AccessLine['need']): string | undefined =>
     need === 'server' || need === 'site' ? hostOf(webUrl) : need === 'key' ? `····${model.key.value.trim().slice(-4)}` : undefined
@@ -636,7 +676,11 @@ const checkTitle = (model: ConnectModel, product: Product): string => {
           ? text.ssoTitle(reason.owner)
           : text.cantSee
     case 'push':
-      return reason?.kind === 'role' ? text.roleCantPush : text.cantPush
+      return reason?.kind === 'role'
+        ? reason.names !== undefined && reason.names.length > 0
+          ? text.cantPushTo(reason.names)
+          : text.roleCantPush
+        : text.cantPush
     case 'changes':
       return text.cantOpen(changes(product))
     case 'checks':
@@ -660,6 +704,8 @@ export interface ConnectFlowProps {
 
 /** The walk in to a service, as a sign-in card. */
 export function ConnectFlow({ model, compact = false, align = 'centre' }: ConnectFlowProps) {
+  // Where what connects it is kept: this computer, or the home the window is on.
+  const { name: where } = useHomeName()
   const service = serviceName(model.service)
   const brand = serviceBrand(model.service)
   const places = model.guide?.places ?? []
@@ -677,8 +723,8 @@ export function ConnectFlow({ model, compact = false, align = 'centre' }: Connec
 
   if (model.way === null || model.step === null) {
     return (
-      <ConnectCard brand={brand} title={text.connect(service)} line={forLine(model.service, places)} foot={text.kept} align={align}>
-        <ConnectWays label={text.ways(service)} ways={model.ways.map((way) => wayOption(way, model))} onChoose={model.choose} />
+      <ConnectCard brand={brand} title={text.connect(service)} line={forLine(model.service, places)} foot={text.kept(where)} align={align}>
+        <ConnectWays label={text.ways(service)} ways={model.ways.map((way) => wayOption(way, model, where))} onChoose={model.choose} />
         {model.serverWay !== null && (
           <ConnectActions align="start">
             <LinkButton onClick={model.chooseServer}>{text.ownServer}</LinkButton>
@@ -692,14 +738,15 @@ export function ConnectFlow({ model, compact = false, align = 'centre' }: Connec
   const step = model.step
   const first = model.at === 0
   const line =
-    model.again !== null && first ? text.stopped : !many && first && model.again === null ? wayOption(way, model).line : undefined
+    model.again !== null && first ? text.stopped : !many && first && model.again === null ? wayOption(way, model, where).line : undefined
   const done = step === 'check' && model.check !== null && firstNo(model) === undefined && model.refused === null
   return (
     <ConnectCard
       brand={brand}
       align={align}
       title={stepTitle(model, step, way)}
-      pager={{ steps: way.steps.length, at: model.at }}
+      // Where the walk is, while it is under way; the check's answer is where it ends, with nothing left to count.
+      {...(step === 'check' ? {} : { pager: { steps: way.steps.length, at: model.at } })}
       done={done}
       {...(line === undefined ? {} : { line })}
     >
@@ -750,16 +797,25 @@ function StepBody({ model, step, way, compact, many }: { model: ConnectModel; st
   switch (step) {
     case 'code': {
       const signIn = model.signIn
-      if (signIn?.ended != null)
+      if (signIn?.ended != null) {
+        const install = signIn.install
         return (
           <>
             <ConnectFound tone="no">{signIn.ended}</ConnectFound>
+            {install !== undefined && (
+              <ConnectActions primary>
+                <Button trailingIcon="external" onClick={() => model.open(install)}>
+                  {text.installIt}
+                </Button>
+              </ConnectActions>
+            )}
             <ConnectActions>
               <Button onClick={model.retrySignIn}>{text.tryAgain}</Button>
               {another}
             </ConnectActions>
           </>
         )
+      }
       if (signIn === null || signIn.code === null)
         return (
           <ConnectActions>
@@ -794,7 +850,7 @@ function StepBody({ model, step, way, compact, many }: { model: ConnectModel; st
         )
       return (
         <>
-          <ConnectText>{text.approveOpen(host)}</ConnectText>
+          <ConnectText>{text.approveOpen(product, host)}</ConnectText>
           <ConnectActions>
             <ConnectWaiting>{text.waitingFor(host)}</ConnectWaiting>
           </ConnectActions>
@@ -1083,6 +1139,7 @@ function MakeBody({
 }
 
 function PasteBody({ model, product, service }: { model: ConnectModel; product: Product; service: string }) {
+  const { name: where } = useHomeName()
   const clip = model.clip
   const wantsEmail = (product === 'bitbucket_cloud' || product === 'jira_cloud') && model.again === null
   const email = model.guide?.email ?? null
@@ -1125,7 +1182,7 @@ function PasteBody({ model, product, service }: { model: ConnectModel; product: 
         {...(placeholder === undefined ? {} : { placeholder })}
         {...(model.token.error === null ? {} : { error: model.token.error })}
       />
-      <ConnectText tone="note">{text.keptToken}</ConnectText>
+      <ConnectText tone="note">{text.keptToken(where)}</ConnectText>
     </>
   )
 }
@@ -1274,6 +1331,18 @@ function Fix({
       return product === 'github' && reason.url !== null
         ? listed(text.fix.githubAdd(reason.names), reason.names, change(reason.url), checkAgain, asItIs)
         : row(null, checkAgain, asItIs)
+    case 'no_push': {
+      const owner = reason.names[0]?.split('/')[0] ?? ''
+      // Althar's app: its owners let it write there; a token: given write access on its page, or one made that has it.
+      if (reason.url === null) return listed(text.fix.appPush(owner), reason.names, checkAgain, asItIs)
+      return listed(
+        product === 'github' ? text.fix.githubPush(reason.names, owner) : text.fix.push(service),
+        reason.names,
+        change(reason.url),
+        checkAgain,
+        asItIs,
+      )
+    }
     case 'not_installed':
       return row(null, checkAgain, asItIs)
     case 'restricted': {
@@ -1306,8 +1375,20 @@ function Fix({
         </Button>,
         asItIs,
       )
-    case 'role':
-      return row(text.fix.role, checkAgain, asItIs)
+    case 'role': {
+      const names = reason.names ?? []
+      if (names.length === 0) return row(text.fix.role, checkAgain, asItIs)
+      const [only, ...more] = names
+      const web = model.instance?.webUrl
+      // One repository on GitHub: its own fork page, a press away.
+      const fork =
+        product === 'github' && more.length === 0 && only !== undefined && web !== undefined ? (
+          <Button key="fork" trailingIcon="external" onClick={() => model.open(`${web}/${only}/fork`)}>
+            {text.fix.fork}
+          </Button>
+        ) : null
+      return listed(text.fix.readOnly(names), names, fork, checkAgain, asItIs)
+    }
     case 'unreadable':
       return row(null, asItIs)
     case 'failed':

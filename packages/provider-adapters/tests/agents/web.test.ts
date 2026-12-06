@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { assert, it } from '@effect/vitest'
 import { Effect, Ref, Stream } from 'effect'
 
-import { connect } from '../../src/AgentConnection'
-import { agents } from '../../src/registry'
+import { connect } from '../../src/connection/agentConnection'
+import { agents } from '../../src/registry/registry'
 
 /** A native tool input must name the page itself, not merely contain its name. */
 const namesPage = (input: unknown): boolean => {

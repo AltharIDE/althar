@@ -1,4 +1,4 @@
-import { HomePrint, printSeed, wordsOf } from '@althar/ui'
+import { HomePrint, printSeed, wordsOf } from '@althar/ui/setup'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 
 import { PHONE_APP } from '../content/phone'

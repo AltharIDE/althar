@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CROWDED_PROJECTS, filesOf, SERVERS, TOOL_AGENTS, TOOL_COUNTS, TOOL_PROJECTS } from '../../fixtures/tools'
+import { CROWDED_PROJECTS, filesOf, SERVERS, TOOL_AGENTS, TOOL_COUNTS, TOOL_PROJECTS } from '../../fixtures/setup/tools'
 import { ServerSheet } from './ServerSheet'
 import type { ServerTileModel } from './tools'
 

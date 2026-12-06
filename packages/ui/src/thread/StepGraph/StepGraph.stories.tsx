@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { CSSProperties } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { CODEX, OPUS } from '../../fixtures/models'
+import { CODEX, OPUS } from '../../fixtures/world/models'
 import { GraphNodeState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { StepGraph, type StepGraphLane, type StepGraphRound, type StepGraphStep } from './StepGraph'

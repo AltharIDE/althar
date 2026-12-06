@@ -140,7 +140,7 @@ the code at `6fa8c335e`; file and line references were checked there.
   defaults can't pick it now), existing ones given a revision with it on.
   The person's Never, Ask me, command rules and mode under the switch stay.
 - The built-in Ask me list becomes the irreversible list (`rules.ts`'s
-  `RULES`, `MVP_RULES`, `Policies.ts`'s `FIRST`).
+  `RULES`, `MVP_RULES`, `policies.ts`'s `FIRST`).
 - Merging, release tags and speaking for the person are on the list as the
   rules read commands, not only as Althar's asked-for tools.
 - The floor goes in every mode: `Kept.floor` keeps only what is
@@ -155,7 +155,7 @@ the code at `6fa8c335e`; file and line references were checked there.
 **The person's setup.**
 - MCP servers: Claude stops using `strictMcpConfig` (`registry.ts`, four
   roles), and Codex and OpenCode stop switching servers off by name
-  (`ownTools.ts`, `Config.ts`). A repository's own config loads where the
+  (`ownTools.ts`, `config.ts`). A repository's own config loads where the
   agent's trust would load it, never from an outside author's pull request.
   Settings lists each server, with a switch everywhere and per project.
   The switches are the person's on the screen until phase 2's
@@ -163,7 +163,7 @@ the code at `6fa8c335e`; file and line references were checked there.
 - MCP calls and the list: an ask rule per person's server for Claude Code
   (`mcp__<server>`), the agent's own per-tool ask elsewhere where it has
   one, and the adapter keeping the tool and server claude-agent-acp sends
-  in `_meta` (`AgentConnection.ts` drops it now). The rules read a call by
+  in `_meta` (`agentConnection.ts` drops it now). The rules read a call by
   server, tool and arguments: the host and tracker servers people use by
   tool name, any server by what its name says, a general `graphql` or `api`
   tool by its mutation or method and path, as ADR-081's gated call is
@@ -174,7 +174,7 @@ the code at `6fa8c335e`; file and line references were checked there.
   `request_permission` only as a fallback), and write the rest into each
   entry's `knownGaps`.
 - Skills: what the person added on by default, for every role
-  (`Sessions.ts`'s `!reads`); Althar ships none of its own; the person's own skills and plugins load as
+  (`sessions/sessions.ts`'s `!reads`); Althar ships none of its own; the person's own skills and plugins load as
   their agent loads them (they already do for leads, through the agents'
   own folders); `allowed-tools` no longer refused at install, `hooks` still
   is (`validate.ts`).
@@ -198,14 +198,14 @@ lasted of it).
   `message_lead`, the task moves), and the coordinator gets the leads'
   (`install_dependencies` and `run_project` in its copies, `read_task_diff`,
   `show_pictures`). Per role, only what differs: a lead's own task and
-  worktree, the coordinator's edit tools denied (`Coordinator.ts:1873-1928`
+  worktree, the coordinator's edit tools denied (`coordinator/coordinator.ts:1873-1928`
   serves them apart now).
 - **The coordinator's copies** take an install and a test run; its sandbox
   reaches a lead's hosts (ADR-058 kept it offline). Its reader rules where
   no sandbox holds become a lead's, with its copies as its folder.
 - **Task moves at once:** `stop_task`, `hold_task`, `restart_task`,
   `settle_task` act in any turn, with the lines in both threads; the
-  `task_ask` card goes (`TaskActions.ts:201-210`, `:555-576`). Resuming or
+  `task_ask` card goes (`taskActions.ts:201-210`, `:555-576`). Resuming or
   turning on an automation stays on the person's word.
 - **Matching the window.** List every button the person has on a task (the
   task menu, the Change card, a Stuck call's answers, the plan card) and
@@ -213,7 +213,7 @@ lasted of it).
   button does (there is `push_accepted_task`, and only `message_lead`
   otherwise), review again, skip the review, open a new pull request, mark
   ready, rename, attach. What can't be undone (accept and merge) stays on
-  the person's word (`TaskActions.ts:491-506`).
+  the person's word (`taskActions.ts:491-506`).
 - **Tasks start without the coordinator too.** It is always on, with no
   setting to turn it off, but a task starts from the board, the composer
   or a lead without it; its plan and models come from the person's
@@ -223,9 +223,9 @@ lasted of it).
   [Settings](../decisions/what-agents-may-do.md#what-asks)).
   One pair, `read_settings` and `change_settings`, in both roles, beside
   `keep_note`, `set_run_command`, `keep_run` and the automation tools
-  (`Launches.ts:1151-1183`, `Coordinator.ts`), which stay.
+  (`launches/launches.ts:1151-1183`, `coordinator/coordinator.ts`), which stay.
   - **What it covers:** every section the screens list (`SECTIONS` in
-    `settings/sections.ts`, `PROJECT_SECTIONS` in
+    `settings/setting/sections.ts`, `PROJECT_SECTIONS` in
     `projectSettings/sections.ts`), the agent's own project and Althar's,
     through the call each screen makes: `RenameProject`,
     `SetProjectRules` against the revision read, `SetUsageLimit`,
@@ -234,7 +234,7 @@ lasted of it).
     `SetNewProjectDefaults`, `SetPostTeamReviews`, `SetCoAuthor`,
     `SetReviewSeal`, `SetAgentsAtOnce`, `SetFolderWait`,
     `SetAutomationsPaused`, `SetSkillActive`, `SetDefaultEffort`,
-    `SetModelBlocked`, and phase 1's MCP switches (`Api.ts:3577-4427`).
+    `SetModelBlocked`, and phase 1's MCP switches (`api/api.ts:3577-4427`).
     A test walks both lists and fails on a setting a screen shows that
     `read_settings` doesn't.
   - **Loosening is Althar's to read:** the contract marks each setting
@@ -251,7 +251,7 @@ lasted of it).
   - **A line and Undo:** each change is a line in the agent's thread, the
     setting, before and after, with Undo; Settings shows who changed a
     setting last. A rules revision records whose it was (today
-    `SetProjectRules` records the person's, `Api.ts:4187`), and the
+    `SetProjectRules` records the person's, `api/api.ts:4187`), and the
     person's words where it acted on them. An agent's undo goes as any
     change.
   - **Tests:** a tightening and a plain change go at once with their line;
@@ -266,10 +266,10 @@ lasted of it).
 - **Helpers** ([tasks § Helpers](../decisions/tasks.md#helpers)) get their lead's MCP servers and skills.
 
 **As built.** One tool set: each tool is defined once and served to both
-roles (`ToolServer.serve(POOL, …)`); the coordinator has every tool but a
+roles (`defineTool` with `roles: POOL`); the coordinator has every tool but a
 lead's own task's (`finish_step`, its pull request's push and checks,
 `record_setup`, `draft_review`, `make_it_a_change`), and a task's reviewer
-reads the project's tasks only. `runtime/src/windowActions.ts` lists every
+reads the project's tasks only. `runtime/src/api/clients/windowActions.ts` lists every
 action of the window's task model with its tool, or why it has none (the
 person's own, the window's, or a lead's on its own task); the desktop app's
 test checks the list against the model, the runtime's that both roles have
@@ -298,7 +298,7 @@ is built ([what stays and why](../decisions/what-agents-may-do.md#what-stays-and
 The remaining host-tool changes below build on it.
 
 - **The person's own sign-in.** Stop taking `gh`, `glab`, git's credential
-  helpers and the SSH agent out of agents' environment (`Config.ts:329-386`,
+  helpers and the SSH agent out of agents' environment (`config.ts:329-386`,
   `process.ts`'s allowlist), behind a project switch, on by default. The
   rules read `gh` and `glab` as git (`rules.ts:402-449`, `:614-625`): what's
   on the list asks, the rest goes ahead.
@@ -364,7 +364,7 @@ The remaining host-tool changes below build on it.
   sandbox, with the network off for its commands.
 - **A review's lead's tools** grow from today's six (`read_pull_request`,
   `read_checks`, `read_issue`, `find_issues`, `draft_review`,
-  `settle_task`; `Reviews.ts:1148-1158` refuses the rest) to a lead's.
+  `settle_task`; `reviews/reviews.ts:1148-1158` refuses the rest) to a lead's.
 - The draft stays the person's to post, unless they told the lead to post
   it or turned on their team-review setting.
 - Proven by the person's design-review skill posting on a colleague's pull

@@ -1,23 +1,34 @@
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { Cause, Effect, Exit, Logger } from 'effect'
 
-import { clearServiceEnvironment, failureMessage, runCommand } from './commands'
-import { parseOptions } from './options'
-import { workerMain } from './workerSetup'
+import { clearServiceEnvironment, failureMessage, packaged, runCommand } from './commands/commands'
+import { loginEnvironment } from './home/loginEnvironment'
+import { parseOptions } from './config/options'
+import { workerMain } from './setup/workerSetup'
+
+/** OpenRouter's public list of models, with each one's scores and prices, as the desktop reads it (ADR-015). */
+const MODEL_LIST = 'https://openrouter.ai/api/v1/models'
 
 let exitCode = 0
 // A worker's own setup, as the window runs it on a worker: apart from the home's commands.
 if (process.argv[2] === 'worker') {
-  exitCode = await workerMain(process.argv.slice(3), (text) => {
-    process.stdout.write(text)
-  })
+  exitCode = await workerMain(
+    process.argv.slice(3),
+    (text) => {
+      process.stdout.write(text)
+    },
+    (text) => {
+      process.stderr.write(text)
+    },
+  )
 } else
   try {
     const options = parseOptions(process.argv.slice(2))
     const updateLocked = process.env.ALTHAR_HOST_UPDATE_LOCKED
     const releaseSigningKey = options.command === 'package-release' ? process.env.ALTHAR_HOST_RELEASE_SIGNING_KEY : undefined
     const workerBinary = options.command === 'package-release' ? process.env.ALTHAR_WORKER_BINARY : undefined
+    const workerTools = options.command === 'package-release' ? process.env.ALTHAR_WORKER_TOOLS : undefined
     const controls = clearServiceEnvironment(process.env)
     const stop = new AbortController()
     const interrupted = () => stop.abort()
@@ -25,18 +36,26 @@ if (process.argv[2] === 'worker') {
     process.on('SIGTERM', interrupted)
     try {
       const exit = await Effect.runPromiseExit(
-        runCommand(options, {
-          out: (text) => {
-            process.stdout.write(text)
+        runCommand(
+          options,
+          {
+            out: (text) => {
+              process.stdout.write(text)
+            },
+            node: process.execPath,
+            entry: resolve(process.argv[1] ?? 'dist/althar-host.js'),
+            path: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+            ...controls,
+            updateLocked,
+            releaseSigningKey,
+            workerBinary,
+            workerTools,
+            // Only serving reads it, once, with what the service's environment is by then.
+            login: loginEnvironment({ node: process.execPath, env: process.env }),
           },
-          node: process.execPath,
-          entry: resolve(process.argv[1] ?? 'dist/althar-host.js'),
-          path: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-          ...controls,
-          updateLocked,
-          releaseSigningKey,
-          workerBinary,
-        }).pipe(Effect.provide(Logger.layer([Logger.withConsoleError(Logger.formatJson)]))),
+          // What is known of models, for the coordinator to weigh, as on the desktop: fetched as the home starts, kept in its profile.
+          { ...packaged, modelFacts: { url: MODEL_LIST, cache: join(options.profile, 'model-facts.json') } },
+        ).pipe(Effect.provide(Logger.layer([Logger.withConsoleError(Logger.formatJson)]))),
         { signal: stop.signal },
       )
       if (Exit.isFailure(exit)) {

@@ -12,7 +12,7 @@ import type { Message, UnknownEnum } from '@bufbuild/protobuf'
 export const file_althar_worker_v1_control: GenFile =
   /*@__PURE__*/
   fileDesc(
-    'Ch5hbHRoYXIvd29ya2VyL3YxL2NvbnRyb2wucHJvdG8SEGFsdGhhci53b3JrZXIudjEi3wYKEEFnZW50V29ya2VyRnJhbWUSMwoFaGVsbG8YASABKAsyIi5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VySGVsbG9IABIwCgVyZWFkeRgCIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5SZWFkeUgAEjEKBm91dHB1dBgDIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEi4KBGV4aXQYBCABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50UnVuRXhpdEgAEjsKCWhlYXJ0YmVhdBgFIAEoCzImLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJIZWFydGJlYXRIABI5CghzbmFwc2hvdBgGIAEoCzIlLmFsdGhhci53b3JrZXIudjEuQWdlbnRTbmFwc2hvdFJlc3VsdEgAEjAKBXBhdGNoGAcgASgLMh8uYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1bkJ5dGVzSAASMgoHY29tbWl0cxgIIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEjoKDW1hbmFnZWRfcmVhZHkYCSABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZkgAEj4KDm1hbmFnZWRfb3V0cHV0GAogASgLMiQuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRPdXRwdXRIABI6CgxtYW5hZ2VkX2V4aXQYCyABKAsyIi5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZEV4aXRIABI4CgtmaWxlX3Jlc3VsdBgMIAEoCzIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlUmVzdWx0SAASNgoKZmlsZV9jaHVuaxgNIAEoCzIgLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlQ2h1bmtIABI2CgtpbmRleF9wYXRjaBgOIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEjYKCGFjY2VwdGVkGA8gASgLMiIuYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1bkFjY2VwdGVkSABCCQoHcGF5bG9hZCKvCAoOQWdlbnRIb21lRnJhbWUSMQoFaGVsbG8YASABKAsyIC5hbHRoYXIud29ya2VyLnYxLkFnZW50SG9tZUhlbGxvSAASMAoFc3RhcnQYAiABKAsyHy5hbHRoYXIud29ya2VyLnYxLkFnZW50UnVuU3RhcnRIABIwCgVpbnB1dBgDIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEi4KBHN0b3AYBCABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50UnVuU3RvcEgAEjsKCWhlYXJ0YmVhdBgFIAEoCzImLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJIZWFydGJlYXRIABI4CglyZWNvbmNpbGUYBiABKAsyIy5hbHRoYXIud29ya2VyLnYxLkFnZW50UnVuUmVjb25jaWxlSAASMwoIY2hlY2tvdXQYByABKAsyHy5hbHRoYXIud29ya2VyLnYxLkFnZW50UnVuQnl0ZXNIABI6CghzbmFwc2hvdBgIIAEoCzImLmFsdGhhci53b3JrZXIudjEuQWdlbnRTbmFwc2hvdFJlcXVlc3RIABI2CgtzZXR1cF9jaHVuaxgJIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEjwKDW1hbmFnZWRfc3RhcnQYCiABKAsyIy5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFN0YXJ0SAASOQoMbWFuYWdlZF9zdG9wGAsgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRSZWZIABI6CgxwcmV2aWV3X29wZW4YDCABKAsyIi5hbHRoYXIud29ya2VyLnYxLkFnZW50UHJldmlld09wZW5IABI6CgxoZWxwZXJfc3RhcnQYDSABKAsyIi5hbHRoYXIud29ya2VyLnYxLkFnZW50SGVscGVyU3RhcnRIABI7CgxoZWxwZXJfaW5wdXQYDiABKAsyIy5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZElucHV0SAASNwoMc2tpbGxzX2NodW5rGA8gASgLMh8uYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1bkJ5dGVzSAASQgoTaGVscGVyX3NraWxsc19jaHVuaxgQIAEoCzIjLmFsdGhhci53b3JrZXIudjEuQWdlbnRNYW5hZ2VkSW5wdXRIABJEChVoZWxwZXJfY2hlY2tvdXRfY2h1bmsYESABKAsyIy5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZElucHV0SAASOgoMZmlsZV9yZXF1ZXN0GBIgASgLMiIuYWx0aGFyLndvcmtlci52MS5BZ2VudEZpbGVSZXF1ZXN0SABCCQoHcGF5bG9hZCK1AgoQQWdlbnRXb3JrZXJIZWxsbxIRCgl3b3JrZXJfaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoDRI9CgxjYXBhYmlsaXRpZXMYAyADKAsyJy5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VyQ2FwYWJpbGl0eRISCgpqb3VybmFsX2lkGAQgASgJEjcKCGNhcGFjaXR5GAUgASgLMiUuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlckNhcGFjaXR5Eh8KF3Jlc2VydmVfYmVmb3JlX3RyYW5zZmVyGAYgASgIEhMKC2FueV9wcm9qZWN0GAcgASgIEhcKD3JlcG9ydHNfc2lnbl9pbhgIIAEoCBIRCglzaWduZWRfaW4YCSADKAkSDwoHcmVsZWFzZRgKIAEoCSKaAQoTQWdlbnRXb3JrZXJDYXBhY2l0eRIQCghwbGF0Zm9ybRgBIAEoCRIUCgxhcmNoaXRlY3R1cmUYAiABKAkSEQoJY3B1X2NvcmVzGAMgASgNEhcKD2ZyZWVfbWVtb3J5X21pYhgEIAEoDRIVCg1mcmVlX2Rpc2tfbWliGAUgASgNEhgKEGFjY291bnRfcmVzZXJ2ZWQYBiABKAgiswIKFUFnZW50V29ya2VyQ2FwYWJpbGl0eRISCgpwcm9qZWN0X2lkGAEgASgJEhMKC3Byb3ZpZGVyX2lkGAIgASgJEhcKD3dvcmtzcGFjZV9zZXR1cBgDIAEoCBIYChBtYW5hZ2VkX2NvbW1hbmRzGAQgASgIEhcKD21hbmFnZWRfcHJldmlldxgFIAEoCBIWCg53b3Jrc3BhY2Vfc2V0cxgGIAEoCBIVCg1oZWxwZXJfYWdlbnRzGAcgASgIEhMKC3NraWxsX2ZpbGVzGAggASgIEhoKEmhlbHBlcl9za2lsbF9maWxlcxgJIAEoCBIYChBoZWxwZXJfY2hlY2tvdXRzGAogASgIEhIKCmZpbGVfcmVhZHMYCyABKAgSFwoPd29ya3NwYWNlX2luZGV4GAwgASgIIngKDkFnZW50SG9tZUhlbGxvEg8KB2hvbWVfaWQYASABKAkSEQoJd29ya2VyX2lkGAIgASgJEg8KB3ZlcnNpb24YAyABKA0SEAoIbGVhc2VfbXMYBCABKA0SHwoXcmVzZXJ2ZV9iZWZvcmVfdHJhbnNmZXIYBSABKAgi4AIKDUFnZW50UnVuU3RhcnQSDgoGcnVuX2lkGAEgASgJEhIKCnByb2plY3RfaWQYAiABKAkSEwoLcHJvdmlkZXJfaWQYAyABKAkSFAoMd29ya3NwYWNlX2lkGAQgASgJEjYKBnNvdXJjZRgFIAEoCzImLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3Jrc3BhY2VTb3VyY2USDQoFdG9vbHMYBiABKAgSOgoFc2V0dXAYByABKAsyKy5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya3NwYWNlU2V0dXBTb3VyY2USQAoMcmVwb3NpdG9yaWVzGAggAygLMiouYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtzcGFjZVJlcG9zaXRvcnkSOwoGc2tpbGxzGAkgASgLMisuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtzcGFjZVNldHVwU291cmNlInsKGEFnZW50V29ya3NwYWNlUmVwb3NpdG9yeRIUCgx3b3Jrc3BhY2VfaWQYASABKAkSEQoJZGlyZWN0b3J5GAIgASgJEjYKBnNvdXJjZRgDIAEoCzImLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3Jrc3BhY2VTb3VyY2UiOQoZQWdlbnRXb3Jrc3BhY2VTZXR1cFNvdXJjZRIMCgRzaXplGAEgASgNEg4KBnNoYTI1NhgCIAEoDCJCCg9BZ2VudFNraWxsRmlsZXMSLwoFZmlsZXMYASADKAsyIC5hbHRoYXIud29ya2VyLnYxLkFnZW50U2tpbGxGaWxlIkAKDkFnZW50U2tpbGxGaWxlEgwKBHBhdGgYASABKAkSDAoEZGF0YRgCIAEoDBISCgpleGVjdXRhYmxlGAMgASgIIngKE0FnZW50V29ya3NwYWNlU2V0dXASEQoJZGlyZWN0b3J5GAEgASgJEhAKCGNvbW1hbmRzGAIgAygJEjwKDHJlcG9zaXRvcmllcxgDIAMoCzImLmFsdGhhci53b3JrZXIudjEuQWdlbnRSZXBvc2l0b3J5U2V0dXAiUQoUQWdlbnRSZXBvc2l0b3J5U2V0dXASFAoMd29ya3NwYWNlX2lkGAEgASgJEhEKCWRpcmVjdG9yeRgCIAEoCRIQCghjb21tYW5kcxgDIAMoCSJCChRBZ2VudFdvcmtzcGFjZVNvdXJjZRIMCgRzaXplGAEgASgNEg4KBnNoYTI1NhgCIAEoDBIMCgRoZWFkGAMgASgJIiIKEEFnZW50UnVuQWNjZXB0ZWQSDgoGcnVuX2lkGAEgASgJItsBCg1BZ2VudFJ1blJlYWR5Eg4KBnJ1bl9pZBgBIAEoCRIWCg53b3Jrc3BhY2VfcGF0aBgCIAEoCRISCgp0b29sc19wb3J0GAMgASgNEjoKBXNldHVwGAQgASgLMisuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtzcGFjZVNldHVwUmVzdWx0EhMKC3NraWxsc19wYXRoGAUgASgJEj0KDG1jcF9jb21tYW5kcxgGIAMoCzInLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJNY3BDb21tYW5kIjkKFUFnZW50V29ya2VyTWNwQ29tbWFuZBIMCgRuYW1lGAEgASgJEhIKCmV4ZWN1dGFibGUYAiABKAkimgEKGUFnZW50V29ya3NwYWNlU2V0dXBSZXN1bHQSEQoJZXhpdF9jb2RlGAEgASgNEhEKCXRpbWVkX291dBgCIAEoCBITCgtvdXRwdXRfdGFpbBgDIAEoDBJCCgxyZXBvc2l0b3JpZXMYBCADKAsyLC5hbHRoYXIud29ya2VyLnYxLkFnZW50UmVwb3NpdG9yeVNldHVwUmVzdWx0Im0KGkFnZW50UmVwb3NpdG9yeVNldHVwUmVzdWx0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIRCglleGl0X2NvZGUYAiABKA0SEQoJdGltZWRfb3V0GAMgASgIEhMKC291dHB1dF90YWlsGAQgASgMIjUKD0FnZW50TWFuYWdlZFJlZhIOCgZydW5faWQYASABKAkSEgoKY29tbWFuZF9pZBgCIAEoCSJrChFBZ2VudE1hbmFnZWRTdGFydBIyCgdtYW5hZ2VkGAEgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRSZWYSEQoJZGlyZWN0b3J5GAIgASgJEg8KB2NvbW1hbmQYAyABKAkiVgoSQWdlbnRNYW5hZ2VkT3V0cHV0EjIKB21hbmFnZWQYASABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZhIMCgRkYXRhGAIgASgMIuUBChBBZ2VudEhlbHBlclN0YXJ0EjIKB21hbmFnZWQYASABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZhIRCglkaXJlY3RvcnkYAiABKAkSEwoLcHJvdmlkZXJfaWQYAyABKAkSOwoGc2tpbGxzGAQgASgLMisuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtzcGFjZVNldHVwU291cmNlEjgKCGNoZWNrb3V0GAUgASgLMiYuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtzcGFjZVNvdXJjZSJVChFBZ2VudE1hbmFnZWRJbnB1dBIyCgdtYW5hZ2VkGAEgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRSZWYSDAoEZGF0YRgCIAEoDCKgAQoQQWdlbnRNYW5hZ2VkRXhpdBIyCgdtYW5hZ2VkGAEgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRSZWYSMgoHb3V0Y29tZRgCIAEoDjIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5PdXRjb21lEhYKCWV4aXRfY29kZRgDIAEoDUgAiAEBQgwKCl9leGl0X2NvZGUiZwoQQWdlbnRQcmV2aWV3T3BlbhIyCgdtYW5hZ2VkGAEgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRSZWYSEQoJdHVubmVsX2lkGAIgASgJEgwKBHBvcnQYAyABKA0iRQoTQWdlbnRQcmV2aWV3UmVxdWVzdBITCgl0dW5uZWxfaWQYASABKAlIABIOCgRkYXRhGAIgASgMSABCCQoHcGF5bG9hZCIkChRBZ2VudFByZXZpZXdSZXNwb25zZRIMCgRkYXRhGAEgASgMIi0KDUFnZW50UnVuQnl0ZXMSDgoGcnVuX2lkGAEgASgJEgwKBGRhdGEYAiABKAwiHgoMQWdlbnRSdW5TdG9wEg4KBnJ1bl9pZBgBIAEoCSI5ChFBZ2VudFJ1blJlY29uY2lsZRIOCgZydW5faWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJIo0BCgxBZ2VudFJ1bkV4aXQSDgoGcnVuX2lkGAEgASgJEjIKB291dGNvbWUYAiABKA4yIS5hbHRoYXIud29ya2VyLnYxLkFnZW50UnVuT3V0Y29tZRIWCglleGl0X2NvZGUYAyABKA1IAIgBARITCgt3b3JrZXJfYnVzeRgEIAEoCEIMCgpfZXhpdF9jb2RlIo0BChRBZ2VudFdvcmtlckhlYXJ0YmVhdBIQCghzZXF1ZW5jZRgBIAEoDRI3CghjYXBhY2l0eRgCIAEoCzIlLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJDYXBhY2l0eRIXCg9yZXBvcnRzX3NpZ25faW4YAyABKAgSEQoJc2lnbmVkX2luGAQgAygJIi8KDEFnZW50RmlsZVJlZhIOCgZydW5faWQYASABKAkSDwoHZmlsZV9pZBgCIAEoCSJtChBBZ2VudEZpbGVSZXF1ZXN0EiwKBGZpbGUYASABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50RmlsZVJlZhIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSFQoNcmVsYXRpdmVfcGF0aBgDIAEoCSJyCg9BZ2VudEZpbGVSZXN1bHQSLAoEZmlsZRgBIAEoCzIeLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlUmVmEhMKC3VuYXZhaWxhYmxlGAIgASgIEgwKBHNpemUYAyABKA0SDgoGc2hhMjU2GAQgASgMIkwKDkFnZW50RmlsZUNodW5rEiwKBGZpbGUYASABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50RmlsZVJlZhIMCgRkYXRhGAIgASgMInkKFEFnZW50U25hcHNob3RSZXF1ZXN0Eg4KBnJ1bl9pZBgBIAEoCRIRCgliYXNlX3RyZWUYAiABKAkSEQoJYmFzZV9oZWFkGAMgASgJEhQKDHdvcmtzcGFjZV9pZBgEIAEoCRIVCg1jYXB0dXJlX2luZGV4GAUgASgIIu0BChNBZ2VudFNuYXBzaG90UmVzdWx0Eg4KBnJ1bl9pZBgBIAEoCRIMCgR0cmVlGAIgASgJEgwKBHNpemUYAyABKA0SDgoGc2hhMjU2GAQgASgMEhMKC3VuYXZhaWxhYmxlGAUgASgIEgwKBGhlYWQYBiABKAkSFAoMY29tbWl0c19zaXplGAcgASgNEhYKDmNvbW1pdHNfc2hhMjU2GAggASgMEhQKDHdvcmtzcGFjZV9pZBgJIAEoCRIzCgVpbmRleBgKIAEoCzIkLmFsdGhhci53b3JrZXIudjEuQWdlbnRTbmFwc2hvdEluZGV4IkAKEkFnZW50U25hcHNob3RJbmRleBIMCgR0cmVlGAEgASgJEgwKBHNpemUYAiABKA0SDgoGc2hhMjU2GAMgASgMIkAKEUFnZW50VG9vbHNSZXF1ZXN0EhAKBnJ1bl9pZBgBIAEoCUgAEg4KBGRhdGEYAiABKAxIAEIJCgdwYXlsb2FkIiIKEkFnZW50VG9vbHNSZXNwb25zZRIMCgRkYXRhGAEgASgMIsICCgtXb3JrZXJGcmFtZRIuCgVoZWxsbxgBIAEoCzIdLmFsdGhhci53b3JrZXIudjEuV29ya2VySGVsbG9IABI9ChBkaWFnbm9zdGljX2NsYWltGAIgASgLMiEuYWx0aGFyLndvcmtlci52MS5EaWFnbm9zdGljQ2xhaW1IABI/ChFkaWFnbm9zdGljX3Jlc3VsdBgDIAEoCzIiLmFsdGhhci53b3JrZXIudjEuRGlhZ25vc3RpY1Jlc3VsdEgAEj0KEGRpYWdub3N0aWNfcmVuZXcYBCABKAsyIS5hbHRoYXIud29ya2VyLnYxLkRpYWdub3N0aWNSZW5ld0gAEjkKDmRpYWdub3N0aWNfbG9nGAUgASgLMh8uYWx0aGFyLndvcmtlci52MS5EaWFnbm9zdGljTG9nSABCCQoHcGF5bG9hZCKBAgoJSG9tZUZyYW1lEiwKBWhlbGxvGAEgASgLMhsuYWx0aGFyLndvcmtlci52MS5Ib21lSGVsbG9IABI9ChBkaWFnbm9zdGljX29mZmVyGAIgASgLMiEuYWx0aGFyLndvcmtlci52MS5EaWFnbm9zdGljT2ZmZXJIABI9ChBkaWFnbm9zdGljX3N0YXJ0GAMgASgLMiEuYWx0aGFyLndvcmtlci52MS5EaWFnbm9zdGljU3RhcnRIABI9ChBkaWFnbm9zdGljX2xlYXNlGAQgASgLMiEuYWx0aGFyLndvcmtlci52MS5EaWFnbm9zdGljTGVhc2VIAEIJCgdwYXlsb2FkIssBCgtXb3JrZXJIZWxsbxIRCgl3b3JrZXJfaWQYASABKAkSEwoLbWluX3ZlcnNpb24YAiABKA0SEwoLbWF4X3ZlcnNpb24YAyABKA0SGwoTYWNjZXB0c19kaWFnbm9zdGljcxgEIAEoCBIfChdyZW5ld3NfZGlhZ25vc3RpY19sZWFzZRgFIAEoCBIfChdzdHJlYW1zX2RpYWdub3N0aWNfbG9ncxgGIAEoCBIgChhhY2NlcHRzX3Byb2plY3RfY29tbWFuZHMYByABKAgi4gEKCUhvbWVIZWxsbxIPCgdob21lX2lkGAEgASgJEhEKCXdvcmtlcl9pZBgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEg8KB3ZlcnNpb24YBCABKA0SHAoUc3VwcG9ydHNfZGlhZ25vc3RpY3MYBSABKAgSKQohc3VwcG9ydHNfZGlhZ25vc3RpY19sZWFzZV9yZW5ld2FsGAYgASgIEiAKGHN1cHBvcnRzX2RpYWdub3N0aWNfbG9ncxgHIAEoCBIhChlzdXBwb3J0c19wcm9qZWN0X2NvbW1hbmRzGAggASgIIokBCg9EaWFnbm9zdGljT2ZmZXISEgoKYXR0ZW1wdF9pZBgBIAEoCRINCgVmZW5jZRgCIAEoCRIYChBjbGFpbWFibGVfZm9yX21zGAMgASgNEjkKD3Byb2plY3RfY29tbWFuZBgEIAEoCzIgLmFsdGhhci53b3JrZXIudjEuUHJvamVjdENvbW1hbmQiOgoOUHJvamVjdENvbW1hbmQSEgoKcHJvamVjdF9pZBgBIAEoCRIUCgxjb21tYW5kX25hbWUYAiABKAkiNAoPRGlhZ25vc3RpY0NsYWltEhIKCmF0dGVtcHRfaWQYASABKAkSDQoFZmVuY2UYAiABKAkiSAoPRGlhZ25vc3RpY1N0YXJ0EhIKCmF0dGVtcHRfaWQYASABKAkSDQoFZmVuY2UYAiABKAkSEgoKcnVuX2Zvcl9tcxgDIAEoDSJ7ChBEaWFnbm9zdGljUmVzdWx0EhIKCmF0dGVtcHRfaWQYASABKAkSDQoFZmVuY2UYAiABKAkSNAoHb3V0Y29tZRgDIAEoDjIjLmFsdGhhci53b3JrZXIudjEuRGlhZ25vc3RpY091dGNvbWUSDgoGb3V0cHV0GAQgASgMIkYKD0RpYWdub3N0aWNSZW5ldxISCgphdHRlbXB0X2lkGAEgASgJEg0KBWZlbmNlGAIgASgJEhAKCHNlcXVlbmNlGAMgASgNIloKD0RpYWdub3N0aWNMZWFzZRISCgphdHRlbXB0X2lkGAEgASgJEg0KBWZlbmNlGAIgASgJEhAKCHNlcXVlbmNlGAMgASgNEhIKCnJ1bl9mb3JfbXMYBCABKA0iUgoNRGlhZ25vc3RpY0xvZxISCgphdHRlbXB0X2lkGAEgASgJEg0KBWZlbmNlGAIgASgJEg4KBm9mZnNldBgDIAEoDRIOCgZvdXRwdXQYBCABKAwquAEKD0FnZW50UnVuT3V0Y29tZRIhCh1BR0VOVF9SVU5fT1VUQ09NRV9VTlNQRUNJRklFRBAAEhwKGEFHRU5UX1JVTl9PVVRDT01FX0VYSVRFRBABEh0KGUFHRU5UX1JVTl9PVVRDT01FX1NUT1BQRUQQAhIiCh5BR0VOVF9SVU5fT1VUQ09NRV9TVEFSVF9GQUlMRUQQAxIhCh1BR0VOVF9SVU5fT1VUQ09NRV9VTkNPTkZJUk1FRBAEKroBChFEaWFnbm9zdGljT3V0Y29tZRIiCh5ESUFHTk9TVElDX09VVENPTUVfVU5TUEVDSUZJRUQQABIgChxESUFHTk9TVElDX09VVENPTUVfU1VDQ0VFREVEEAESHQoZRElBR05PU1RJQ19PVVRDT01FX0ZBSUxFRBACEh4KGkRJQUdOT1NUSUNfT1VUQ09NRV9VTktOT1dOEAMSIAocRElBR05PU1RJQ19PVVRDT01FX0NBTkNFTExFRBAEMvcCChRXb3JrZXJDb250cm9sU2VydmljZRJJCgdDb25uZWN0Eh0uYWx0aGFyLndvcmtlci52MS5Xb3JrZXJGcmFtZRobLmFsdGhhci53b3JrZXIudjEuSG9tZUZyYW1lKAEwARJUCghSdW5BZ2VudBIiLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJGcmFtZRogLmFsdGhhci53b3JrZXIudjEuQWdlbnRIb21lRnJhbWUoATABElsKCkFnZW50VG9vbHMSIy5hbHRoYXIud29ya2VyLnYxLkFnZW50VG9vbHNSZXF1ZXN0GiQuYWx0aGFyLndvcmtlci52MS5BZ2VudFRvb2xzUmVzcG9uc2UoATABEmEKDEFnZW50UHJldmlldxIlLmFsdGhhci53b3JrZXIudjEuQWdlbnRQcmV2aWV3UmVxdWVzdBomLmFsdGhhci53b3JrZXIudjEuQWdlbnRQcmV2aWV3UmVzcG9uc2UoATABYgZwcm90bzM',
+    'Ch5hbHRoYXIvd29ya2VyL3YxL2NvbnRyb2wucHJvdG8SEGFsdGhhci53b3JrZXIudjEiyQkKEEFnZW50V29ya2VyRnJhbWUSMwoFaGVsbG8YASABKAsyIi5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VySGVsbG9IABIwCgVyZWFkeRgCIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5SZWFkeUgAEjEKBm91dHB1dBgDIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEi4KBGV4aXQYBCABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50UnVuRXhpdEgAEjsKCWhlYXJ0YmVhdBgFIAEoCzImLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJIZWFydGJlYXRIABI5CghzbmFwc2hvdBgGIAEoCzIlLmFsdGhhci53b3JrZXIudjEuQWdlbnRTbmFwc2hvdFJlc3VsdEgAEjAKBXBhdGNoGAcgASgLMh8uYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1bkJ5dGVzSAASMgoHY29tbWl0cxgIIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEjoKDW1hbmFnZWRfcmVhZHkYCSABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZkgAEj4KDm1hbmFnZWRfb3V0cHV0GAogASgLMiQuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRPdXRwdXRIABI6CgxtYW5hZ2VkX2V4aXQYCyABKAsyIi5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZEV4aXRIABI4CgtmaWxlX3Jlc3VsdBgMIAEoCzIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlUmVzdWx0SAASNgoKZmlsZV9jaHVuaxgNIAEoCzIgLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlQ2h1bmtIABI2CgtpbmRleF9wYXRjaBgOIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEjYKCGFjY2VwdGVkGA8gASgLMiIuYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1bkFjY2VwdGVkSAASQAoMdXBkYXRlX3N0YXRlGBAgASgLMiguYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlclVwZGF0ZVN0YXRlSAASPAoPZmlsZV9wdXRfcmVzdWx0GBEgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudEZpbGVSZXN1bHRIABIyCgdyZXN1bWVkGBIgASgLMh8uYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1blJlYWR5SAASPgoOdGVybWluYWxfZnJvbnQYEyABKAsyJC5hbHRoYXIud29ya2VyLnYxLkFnZW50VGVybWluYWxGcm9udEgAEjoKDGZpbGVfbGlzdGluZxgUIAEoCzIiLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlTGlzdGluZ0gAEjgKC3JlZnNfcmVzdWx0GBUgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudFJlZnNSZXN1bHRIAEIJCgdwYXlsb2FkIqENCg5BZ2VudEhvbWVGcmFtZRIxCgVoZWxsbxgBIAEoCzIgLmFsdGhhci53b3JrZXIudjEuQWdlbnRIb21lSGVsbG9IABIwCgVzdGFydBgCIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5TdGFydEgAEjAKBWlucHV0GAMgASgLMh8uYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1bkJ5dGVzSAASLgoEc3RvcBgEIAEoCzIeLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5TdG9wSAASOwoJaGVhcnRiZWF0GAUgASgLMiYuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlckhlYXJ0YmVhdEgAEjgKCXJlY29uY2lsZRgGIAEoCzIjLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5SZWNvbmNpbGVIABIzCghjaGVja291dBgHIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5CeXRlc0gAEjoKCHNuYXBzaG90GAggASgLMiYuYWx0aGFyLndvcmtlci52MS5BZ2VudFNuYXBzaG90UmVxdWVzdEgAEjYKC3NldHVwX2NodW5rGAkgASgLMh8uYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1bkJ5dGVzSAASPAoNbWFuYWdlZF9zdGFydBgKIAEoCzIjLmFsdGhhci53b3JrZXIudjEuQWdlbnRNYW5hZ2VkU3RhcnRIABI5CgxtYW5hZ2VkX3N0b3AYCyABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZkgAEjoKDHByZXZpZXdfb3BlbhgMIAEoCzIiLmFsdGhhci53b3JrZXIudjEuQWdlbnRQcmV2aWV3T3BlbkgAEjoKDGhlbHBlcl9zdGFydBgNIAEoCzIiLmFsdGhhci53b3JrZXIudjEuQWdlbnRIZWxwZXJTdGFydEgAEjsKDGhlbHBlcl9pbnB1dBgOIAEoCzIjLmFsdGhhci53b3JrZXIudjEuQWdlbnRNYW5hZ2VkSW5wdXRIABI3Cgxza2lsbHNfY2h1bmsYDyABKAsyHy5hbHRoYXIud29ya2VyLnYxLkFnZW50UnVuQnl0ZXNIABJCChNoZWxwZXJfc2tpbGxzX2NodW5rGBAgASgLMiMuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRJbnB1dEgAEkQKFWhlbHBlcl9jaGVja291dF9jaHVuaxgRIAEoCzIjLmFsdGhhci53b3JrZXIudjEuQWdlbnRNYW5hZ2VkSW5wdXRIABI6CgxmaWxlX3JlcXVlc3QYEiABKAsyIi5hbHRoYXIud29ya2VyLnYxLkFnZW50RmlsZVJlcXVlc3RIABI3CgdyZW1vdmVkGBMgASgLMiQuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlclJlbW92ZWRIABI1CgZ1cGRhdGUYFCABKAsyIy5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VyVXBkYXRlSAASMgoIZmlsZV9wdXQYFSABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50RmlsZVB1dEgAEjoKDmZpbGVfcHV0X2NodW5rGBYgASgLMiAuYWx0aGFyLndvcmtlci52MS5BZ2VudEZpbGVDaHVua0gAEjIKBnJlc3VtZRgXIAEoCzIgLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5SZXN1bWVIABI+Cg50ZXJtaW5hbF9zdGFydBgYIAEoCzIkLmFsdGhhci53b3JrZXIudjEuQWdlbnRUZXJtaW5hbFN0YXJ0SAASPAoNdGVybWluYWxfc2l6ZRgZIAEoCzIjLmFsdGhhci53b3JrZXIudjEuQWdlbnRUZXJtaW5hbFNpemVIABI8Cg10ZXJtaW5hbF9mbG93GBogASgLMiMuYWx0aGFyLndvcmtlci52MS5BZ2VudFRlcm1pbmFsRmxvd0gAEjQKCWZpbGVfbGlzdBgbIAEoCzIfLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlTGlzdEgAEjIKCHJlZnNfcHV0GBwgASgLMh4uYWx0aGFyLndvcmtlci52MS5BZ2VudFJlZnNQdXRIABI2CgpyZWZzX2NodW5rGB0gASgLMiAuYWx0aGFyLndvcmtlci52MS5BZ2VudEZpbGVDaHVua0gAQgkKB3BheWxvYWQioAQKEEFnZW50V29ya2VySGVsbG8SEQoJd29ya2VyX2lkGAEgASgJEg8KB3ZlcnNpb24YAiABKA0SPQoMY2FwYWJpbGl0aWVzGAMgAygLMicuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlckNhcGFiaWxpdHkSEgoKam91cm5hbF9pZBgEIAEoCRI3CghjYXBhY2l0eRgFIAEoCzIlLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJDYXBhY2l0eRIfChdyZXNlcnZlX2JlZm9yZV90cmFuc2ZlchgGIAEoCBITCgthbnlfcHJvamVjdBgHIAEoCBIXCg9yZXBvcnRzX3NpZ25faW4YCCABKAgSEQoJc2lnbmVkX2luGAkgAygJEg8KB3JlbGVhc2UYCiABKAkSOQoJcmVhZGluZXNzGAsgASgLMiYuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlclJlYWRpbmVzcxIaChJ1cGRhdGVzX29uX3JlcXVlc3QYDCABKAgSFQoNa2VlcHNfaGlzdG9yeRgNIAEoCBI3CgloaXN0b3JpZXMYDiADKAsyJC5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VySGlzdG9yeRIUCgxzaWRlX2J5X3NpZGUYDyABKAgSFQoNZGV0YWNoZWRfcnVucxgQIAMoCRIVCg1tb3JlX2RldGFjaGVkGBEgASgIIjkKEkFnZW50V29ya2VySGlzdG9yeRISCgpwcm9qZWN0X2lkGAEgASgJEg8KB2NvbW1pdHMYAiADKAki/AEKFEFnZW50V29ya2VyUmVhZGluZXNzEhYKDnNhbmRib3hfc3RhcnRzGAEgASgIEhcKD3NhbmRib3hfcHJvYmxlbRgCIAEoCRITCgtzYW5kYm94X2ZpeBgDIAEoCRIwCgV0b29scxgEIAMoCzIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJUb29sEjMKBm1vZGVscxgFIAMoCzIjLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJNb2RlbHMSNwoGYWdlbnRzGAYgAygLMicuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlckFnZW50U3RhcnQiTQoVQWdlbnRXb3JrZXJBZ2VudFN0YXJ0EhMKC3Byb3ZpZGVyX2lkGAEgASgJEg4KBnN0YXJ0cxgCIAEoCBIPCgdwcm9ibGVtGAMgASgJIjAKD0FnZW50V29ya2VyVG9vbBIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAkiXAoRQWdlbnRXb3JrZXJNb2RlbHMSEwoLcHJvdmlkZXJfaWQYASABKAkSMgoGbW9kZWxzGAIgAygLMiIuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlck1vZGVsIiwKEEFnZW50V29ya2VyTW9kZWwSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSK0AQoTQWdlbnRXb3JrZXJDYXBhY2l0eRIQCghwbGF0Zm9ybRgBIAEoCRIUCgxhcmNoaXRlY3R1cmUYAiABKAkSEQoJY3B1X2NvcmVzGAMgASgNEhcKD2ZyZWVfbWVtb3J5X21pYhgEIAEoDRIVCg1mcmVlX2Rpc2tfbWliGAUgASgNEhgKEGFjY291bnRfcmVzZXJ2ZWQYBiABKAgSGAoQdG90YWxfbWVtb3J5X21pYhgHIAEoDSLFAwoVQWdlbnRXb3JrZXJDYXBhYmlsaXR5EhIKCnByb2plY3RfaWQYASABKAkSEwoLcHJvdmlkZXJfaWQYAiABKAkSFwoPd29ya3NwYWNlX3NldHVwGAMgASgIEhgKEG1hbmFnZWRfY29tbWFuZHMYBCABKAgSFwoPbWFuYWdlZF9wcmV2aWV3GAUgASgIEhYKDndvcmtzcGFjZV9zZXRzGAYgASgIEhUKDWhlbHBlcl9hZ2VudHMYByABKAgSEwoLc2tpbGxfZmlsZXMYCCABKAgSGgoSaGVscGVyX3NraWxsX2ZpbGVzGAkgASgIEhgKEGhlbHBlcl9jaGVja291dHMYCiABKAgSEgoKZmlsZV9yZWFkcxgLIAEoCBIXCg93b3Jrc3BhY2VfaW5kZXgYDCABKAgSEwoLZmlsZV93cml0ZXMYDSABKAgSFQoNbWFueV9jb21tYW5kcxgOIAEoCBIRCgl0ZXJtaW5hbHMYDyABKAgSFAoMZm9sZGVyX2ZpbGVzGBAgASgIEhMKC2ZvbGRlcl9ydW5zGBEgASgIEhAKCHJlZl9wdXRzGBIgASgIEhQKDGtlcHRfaGVscGVycxgTIAEoCCKwAQoOQWdlbnRIb21lSGVsbG8SDwoHaG9tZV9pZBgBIAEoCRIRCgl3b3JrZXJfaWQYAiABKAkSDwoHdmVyc2lvbhgDIAEoDRIQCghsZWFzZV9tcxgEIAEoDRIfChdyZXNlcnZlX2JlZm9yZV90cmFuc2ZlchgFIAEoCBIfChd0YWtlc19sYXJnZV9jaGVja3BvaW50cxgGIAEoCBIVCg1rZWVwc19oZWxwZXJzGAcgASgIIu4CCg1BZ2VudFJ1blN0YXJ0Eg4KBnJ1bl9pZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEhMKC3Byb3ZpZGVyX2lkGAMgASgJEhQKDHdvcmtzcGFjZV9pZBgEIAEoCRI2CgZzb3VyY2UYBSABKAsyJi5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya3NwYWNlU291cmNlEg0KBXRvb2xzGAYgASgIEjoKBXNldHVwGAcgASgLMisuYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtzcGFjZVNldHVwU291cmNlEkAKDHJlcG9zaXRvcmllcxgIIAMoCzIqLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3Jrc3BhY2VSZXBvc2l0b3J5EjsKBnNraWxscxgJIAEoCzIrLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3Jrc3BhY2VTZXR1cFNvdXJjZRIMCgRrZWVwGAogASgIIlYKDkFnZW50UnVuUmVzdW1lEg4KBnJ1bl9pZBgBIAEoCRI0CgdoZWxwZXJzGAIgAygLMiMuYWx0aGFyLndvcmtlci52MS5BZ2VudEhlbHBlclJlc3VtZSJAChFBZ2VudEhlbHBlclJlc3VtZRISCgpjb21tYW5kX2lkGAEgASgJEhcKD291dHB1dF9yZWNlaXZlZBgCIAEoBCJAChJBZ2VudEhlbHBlclJlc3VtZWQSEgoKY29tbWFuZF9pZBgBIAEoCRIWCg5pbnB1dF9yZWNlaXZlZBgCIAEoBCJ7ChhBZ2VudFdvcmtzcGFjZVJlcG9zaXRvcnkSFAoMd29ya3NwYWNlX2lkGAEgASgJEhEKCWRpcmVjdG9yeRgCIAEoCRI2CgZzb3VyY2UYAyABKAsyJi5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya3NwYWNlU291cmNlIjkKGUFnZW50V29ya3NwYWNlU2V0dXBTb3VyY2USDAoEc2l6ZRgBIAEoDRIOCgZzaGEyNTYYAiABKAwiQgoPQWdlbnRTa2lsbEZpbGVzEi8KBWZpbGVzGAEgAygLMiAuYWx0aGFyLndvcmtlci52MS5BZ2VudFNraWxsRmlsZSJACg5BZ2VudFNraWxsRmlsZRIMCgRwYXRoGAEgASgJEgwKBGRhdGEYAiABKAwSEgoKZXhlY3V0YWJsZRgDIAEoCCKqAQoTQWdlbnRXb3Jrc3BhY2VTZXR1cBIRCglkaXJlY3RvcnkYASABKAkSEAoIY29tbWFuZHMYAiADKAkSPAoMcmVwb3NpdG9yaWVzGAMgAygLMiYuYWx0aGFyLndvcmtlci52MS5BZ2VudFJlcG9zaXRvcnlTZXR1cBIwCgV0b29scxgEIAMoCzIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3JrZXJUb29sIlEKFEFnZW50UmVwb3NpdG9yeVNldHVwEhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIRCglkaXJlY3RvcnkYAiABKAkSEAoIY29tbWFuZHMYAyADKAkiUQoUQWdlbnRXb3Jrc3BhY2VTb3VyY2USDAoEc2l6ZRgBIAEoDRIOCgZzaGEyNTYYAiABKAwSDAoEaGVhZBgDIAEoCRINCgVpbmRleBgEIAEoCSIiChBBZ2VudFJ1bkFjY2VwdGVkEg4KBnJ1bl9pZBgBIAEoCSKSAgoNQWdlbnRSdW5SZWFkeRIOCgZydW5faWQYASABKAkSFgoOd29ya3NwYWNlX3BhdGgYAiABKAkSEgoKdG9vbHNfcG9ydBgDIAEoDRI6CgVzZXR1cBgEIAEoCzIrLmFsdGhhci53b3JrZXIudjEuQWdlbnRXb3Jrc3BhY2VTZXR1cFJlc3VsdBITCgtza2lsbHNfcGF0aBgFIAEoCRI9CgxtY3BfY29tbWFuZHMYBiADKAsyJy5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VyTWNwQ29tbWFuZBI1CgdoZWxwZXJzGAcgAygLMiQuYWx0aGFyLndvcmtlci52MS5BZ2VudEhlbHBlclJlc3VtZWQiOQoVQWdlbnRXb3JrZXJNY3BDb21tYW5kEgwKBG5hbWUYASABKAkSEgoKZXhlY3V0YWJsZRgCIAEoCSKaAQoZQWdlbnRXb3Jrc3BhY2VTZXR1cFJlc3VsdBIRCglleGl0X2NvZGUYASABKA0SEQoJdGltZWRfb3V0GAIgASgIEhMKC291dHB1dF90YWlsGAMgASgMEkIKDHJlcG9zaXRvcmllcxgEIAMoCzIsLmFsdGhhci53b3JrZXIudjEuQWdlbnRSZXBvc2l0b3J5U2V0dXBSZXN1bHQibQoaQWdlbnRSZXBvc2l0b3J5U2V0dXBSZXN1bHQSFAoMd29ya3NwYWNlX2lkGAEgASgJEhEKCWV4aXRfY29kZRgCIAEoDRIRCgl0aW1lZF9vdXQYAyABKAgSEwoLb3V0cHV0X3RhaWwYBCABKAwiNQoPQWdlbnRNYW5hZ2VkUmVmEg4KBnJ1bl9pZBgBIAEoCRISCgpjb21tYW5kX2lkGAIgASgJImsKEUFnZW50TWFuYWdlZFN0YXJ0EjIKB21hbmFnZWQYASABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZhIRCglkaXJlY3RvcnkYAiABKAkSDwoHY29tbWFuZBgDIAEoCSJWChJBZ2VudE1hbmFnZWRPdXRwdXQSMgoHbWFuYWdlZBgBIAEoCzIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRNYW5hZ2VkUmVmEgwKBGRhdGEYAiABKAwi5QEKEEFnZW50SGVscGVyU3RhcnQSMgoHbWFuYWdlZBgBIAEoCzIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRNYW5hZ2VkUmVmEhEKCWRpcmVjdG9yeRgCIAEoCRITCgtwcm92aWRlcl9pZBgDIAEoCRI7CgZza2lsbHMYBCABKAsyKy5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya3NwYWNlU2V0dXBTb3VyY2USOAoIY2hlY2tvdXQYBSABKAsyJi5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya3NwYWNlU291cmNlIncKEkFnZW50VGVybWluYWxTdGFydBIyCgdtYW5hZ2VkGAEgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRSZWYSEQoJZGlyZWN0b3J5GAIgASgJEgwKBGNvbHMYAyABKA0SDAoEcm93cxgEIAEoDSJjChFBZ2VudFRlcm1pbmFsU2l6ZRIyCgdtYW5hZ2VkGAEgASgLMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudE1hbmFnZWRSZWYSDAoEY29scxgCIAEoDRIMCgRyb3dzGAMgASgNIlcKEUFnZW50VGVybWluYWxGbG93EjIKB21hbmFnZWQYASABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZhIOCgZwYXVzZWQYAiABKAgiVgoSQWdlbnRUZXJtaW5hbEZyb250EjIKB21hbmFnZWQYASABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZhIMCgRuYW1lGAIgASgJIlUKEUFnZW50TWFuYWdlZElucHV0EjIKB21hbmFnZWQYASABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZhIMCgRkYXRhGAIgASgMIqABChBBZ2VudE1hbmFnZWRFeGl0EjIKB21hbmFnZWQYASABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZhIyCgdvdXRjb21lGAIgASgOMiEuYWx0aGFyLndvcmtlci52MS5BZ2VudFJ1bk91dGNvbWUSFgoJZXhpdF9jb2RlGAMgASgNSACIAQFCDAoKX2V4aXRfY29kZSJnChBBZ2VudFByZXZpZXdPcGVuEjIKB21hbmFnZWQYASABKAsyIS5hbHRoYXIud29ya2VyLnYxLkFnZW50TWFuYWdlZFJlZhIRCgl0dW5uZWxfaWQYAiABKAkSDAoEcG9ydBgDIAEoDSJFChNBZ2VudFByZXZpZXdSZXF1ZXN0EhMKCXR1bm5lbF9pZBgBIAEoCUgAEg4KBGRhdGEYAiABKAxIAEIJCgdwYXlsb2FkIiQKFEFnZW50UHJldmlld1Jlc3BvbnNlEgwKBGRhdGEYASABKAwiLQoNQWdlbnRSdW5CeXRlcxIOCgZydW5faWQYASABKAkSDAoEZGF0YRgCIAEoDCIeCgxBZ2VudFJ1blN0b3ASDgoGcnVuX2lkGAEgASgJIjkKEUFnZW50UnVuUmVjb25jaWxlEg4KBnJ1bl9pZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkingEKDEFnZW50UnVuRXhpdBIOCgZydW5faWQYASABKAkSMgoHb3V0Y29tZRgCIAEoDjIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRSdW5PdXRjb21lEhYKCWV4aXRfY29kZRgDIAEoDUgAiAEBEhMKC3dvcmtlcl9idXN5GAQgASgIEg8KB3Byb2JsZW0YBSABKAlCDAoKX2V4aXRfY29kZSLfAQoUQWdlbnRXb3JrZXJIZWFydGJlYXQSEAoIc2VxdWVuY2UYASABKA0SNwoIY2FwYWNpdHkYAiABKAsyJS5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VyQ2FwYWNpdHkSFwoPcmVwb3J0c19zaWduX2luGAMgASgIEhEKCXNpZ25lZF9pbhgEIAMoCRI5CglyZWFkaW5lc3MYBSABKAsyJi5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VyUmVhZGluZXNzEhUKDXdhbnRlZF9hZ2VudHMYBiADKAkiLwoMQWdlbnRGaWxlUmVmEg4KBnJ1bl9pZBgBIAEoCRIPCgdmaWxlX2lkGAIgASgJIm0KEEFnZW50RmlsZVJlcXVlc3QSLAoEZmlsZRgBIAEoCzIeLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlUmVmEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIVCg1yZWxhdGl2ZV9wYXRoGAMgASgJImoKDUFnZW50RmlsZUxpc3QSLAoEZmlsZRgBIAEoCzIeLmFsdGhhci53b3JrZXIudjEuQWdlbnRGaWxlUmVmEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIVCg1yZWxhdGl2ZV9wYXRoGAMgASgJIocBChBBZ2VudEZpbGVMaXN0aW5nEiwKBGZpbGUYASABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50RmlsZVJlZhITCgt1bmF2YWlsYWJsZRgCIAEoCBIwCgVmaWxlcxgDIAMoCzIhLmFsdGhhci53b3JrZXIudjEuQWdlbnRMaXN0ZWRGaWxlIi0KD0FnZW50TGlzdGVkRmlsZRIMCgRwYXRoGAEgASgJEgwKBHNpemUYAiABKA0ihwEKDEFnZW50RmlsZVB1dBIsCgRmaWxlGAEgASgLMh4uYWx0aGFyLndvcmtlci52MS5BZ2VudEZpbGVSZWYSFAoMd29ya3NwYWNlX2lkGAIgASgJEhUKDXJlbGF0aXZlX3BhdGgYAyABKAkSDAoEc2l6ZRgEIAEoDRIOCgZzaGEyNTYYBSABKAwicgoPQWdlbnRGaWxlUmVzdWx0EiwKBGZpbGUYASABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50RmlsZVJlZhITCgt1bmF2YWlsYWJsZRgCIAEoCBIMCgRzaXplGAMgASgNEg4KBnNoYTI1NhgEIAEoDCJMCg5BZ2VudEZpbGVDaHVuaxIsCgRmaWxlGAEgASgLMh4uYWx0aGFyLndvcmtlci52MS5BZ2VudEZpbGVSZWYSDAoEZGF0YRgCIAEoDCKaAQoMQWdlbnRSZWZzUHV0EiwKBGZpbGUYASABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50RmlsZVJlZhIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDAoEc2l6ZRgDIAEoDRIOCgZzaGEyNTYYBCABKAwSKAoEcmVmcxgFIAMoCzIaLmFsdGhhci53b3JrZXIudjEuQWdlbnRSZWYiKAoIQWdlbnRSZWYSDAoEbmFtZRgBIAEoCRIOCgZjb21taXQYAiABKAkiZQoPQWdlbnRSZWZzUmVzdWx0EiwKBGZpbGUYASABKAsyHi5hbHRoYXIud29ya2VyLnYxLkFnZW50RmlsZVJlZhITCgt1bmF2YWlsYWJsZRgCIAEoCBIPCgdwcm9ibGVtGAMgASgJInkKFEFnZW50U25hcHNob3RSZXF1ZXN0Eg4KBnJ1bl9pZBgBIAEoCRIRCgliYXNlX3RyZWUYAiABKAkSEQoJYmFzZV9oZWFkGAMgASgJEhQKDHdvcmtzcGFjZV9pZBgEIAEoCRIVCg1jYXB0dXJlX2luZGV4GAUgASgIIv4BChNBZ2VudFNuYXBzaG90UmVzdWx0Eg4KBnJ1bl9pZBgBIAEoCRIMCgR0cmVlGAIgASgJEgwKBHNpemUYAyABKA0SDgoGc2hhMjU2GAQgASgMEhMKC3VuYXZhaWxhYmxlGAUgASgIEgwKBGhlYWQYBiABKAkSFAoMY29tbWl0c19zaXplGAcgASgNEhYKDmNvbW1pdHNfc2hhMjU2GAggASgMEhQKDHdvcmtzcGFjZV9pZBgJIAEoCRIzCgVpbmRleBgKIAEoCzIkLmFsdGhhci53b3JrZXIudjEuQWdlbnRTbmFwc2hvdEluZGV4Eg8KB3Byb2JsZW0YCyABKAkiQAoSQWdlbnRTbmFwc2hvdEluZGV4EgwKBHRyZWUYASABKAkSDAoEc2l6ZRgCIAEoDRIOCgZzaGEyNTYYAyABKAwiQAoRQWdlbnRUb29sc1JlcXVlc3QSEAoGcnVuX2lkGAEgASgJSAASDgoEZGF0YRgCIAEoDEgAQgkKB3BheWxvYWQiIgoSQWdlbnRUb29sc1Jlc3BvbnNlEgwKBGRhdGEYASABKAwiwgIKC1dvcmtlckZyYW1lEi4KBWhlbGxvGAEgASgLMh0uYWx0aGFyLndvcmtlci52MS5Xb3JrZXJIZWxsb0gAEj0KEGRpYWdub3N0aWNfY2xhaW0YAiABKAsyIS5hbHRoYXIud29ya2VyLnYxLkRpYWdub3N0aWNDbGFpbUgAEj8KEWRpYWdub3N0aWNfcmVzdWx0GAMgASgLMiIuYWx0aGFyLndvcmtlci52MS5EaWFnbm9zdGljUmVzdWx0SAASPQoQZGlhZ25vc3RpY19yZW5ldxgEIAEoCzIhLmFsdGhhci53b3JrZXIudjEuRGlhZ25vc3RpY1JlbmV3SAASOQoOZGlhZ25vc3RpY19sb2cYBSABKAsyHy5hbHRoYXIud29ya2VyLnYxLkRpYWdub3N0aWNMb2dIAEIJCgdwYXlsb2FkIoECCglIb21lRnJhbWUSLAoFaGVsbG8YASABKAsyGy5hbHRoYXIud29ya2VyLnYxLkhvbWVIZWxsb0gAEj0KEGRpYWdub3N0aWNfb2ZmZXIYAiABKAsyIS5hbHRoYXIud29ya2VyLnYxLkRpYWdub3N0aWNPZmZlckgAEj0KEGRpYWdub3N0aWNfc3RhcnQYAyABKAsyIS5hbHRoYXIud29ya2VyLnYxLkRpYWdub3N0aWNTdGFydEgAEj0KEGRpYWdub3N0aWNfbGVhc2UYBCABKAsyIS5hbHRoYXIud29ya2VyLnYxLkRpYWdub3N0aWNMZWFzZUgAQgkKB3BheWxvYWQiywEKC1dvcmtlckhlbGxvEhEKCXdvcmtlcl9pZBgBIAEoCRITCgttaW5fdmVyc2lvbhgCIAEoDRITCgttYXhfdmVyc2lvbhgDIAEoDRIbChNhY2NlcHRzX2RpYWdub3N0aWNzGAQgASgIEh8KF3JlbmV3c19kaWFnbm9zdGljX2xlYXNlGAUgASgIEh8KF3N0cmVhbXNfZGlhZ25vc3RpY19sb2dzGAYgASgIEiAKGGFjY2VwdHNfcHJvamVjdF9jb21tYW5kcxgHIAEoCCLiAQoJSG9tZUhlbGxvEg8KB2hvbWVfaWQYASABKAkSEQoJd29ya2VyX2lkGAIgASgJEhIKCnNlc3Npb25faWQYAyABKAkSDwoHdmVyc2lvbhgEIAEoDRIcChRzdXBwb3J0c19kaWFnbm9zdGljcxgFIAEoCBIpCiFzdXBwb3J0c19kaWFnbm9zdGljX2xlYXNlX3JlbmV3YWwYBiABKAgSIAoYc3VwcG9ydHNfZGlhZ25vc3RpY19sb2dzGAcgASgIEiEKGXN1cHBvcnRzX3Byb2plY3RfY29tbWFuZHMYCCABKAgiiQEKD0RpYWdub3N0aWNPZmZlchISCgphdHRlbXB0X2lkGAEgASgJEg0KBWZlbmNlGAIgASgJEhgKEGNsYWltYWJsZV9mb3JfbXMYAyABKA0SOQoPcHJvamVjdF9jb21tYW5kGAQgASgLMiAuYWx0aGFyLndvcmtlci52MS5Qcm9qZWN0Q29tbWFuZCI6Cg5Qcm9qZWN0Q29tbWFuZBISCgpwcm9qZWN0X2lkGAEgASgJEhQKDGNvbW1hbmRfbmFtZRgCIAEoCSI0Cg9EaWFnbm9zdGljQ2xhaW0SEgoKYXR0ZW1wdF9pZBgBIAEoCRINCgVmZW5jZRgCIAEoCSJICg9EaWFnbm9zdGljU3RhcnQSEgoKYXR0ZW1wdF9pZBgBIAEoCRINCgVmZW5jZRgCIAEoCRISCgpydW5fZm9yX21zGAMgASgNInsKEERpYWdub3N0aWNSZXN1bHQSEgoKYXR0ZW1wdF9pZBgBIAEoCRINCgVmZW5jZRgCIAEoCRI0CgdvdXRjb21lGAMgASgOMiMuYWx0aGFyLndvcmtlci52MS5EaWFnbm9zdGljT3V0Y29tZRIOCgZvdXRwdXQYBCABKAwiRgoPRGlhZ25vc3RpY1JlbmV3EhIKCmF0dGVtcHRfaWQYASABKAkSDQoFZmVuY2UYAiABKAkSEAoIc2VxdWVuY2UYAyABKA0iWgoPRGlhZ25vc3RpY0xlYXNlEhIKCmF0dGVtcHRfaWQYASABKAkSDQoFZmVuY2UYAiABKAkSEAoIc2VxdWVuY2UYAyABKA0SEgoKcnVuX2Zvcl9tcxgEIAEoDSJSCg1EaWFnbm9zdGljTG9nEhIKCmF0dGVtcHRfaWQYASABKAkSDQoFZmVuY2UYAiABKAkSDgoGb2Zmc2V0GAMgASgNEg4KBm91dHB1dBgEIAEoDCIUChJBZ2VudFdvcmtlclJlbW92ZWQiEwoRQWdlbnRXb3JrZXJVcGRhdGUidwoWQWdlbnRXb3JrZXJVcGRhdGVTdGF0ZRI7CgdvdXRjb21lGAEgASgOMiouYWx0aGFyLndvcmtlci52MS5BZ2VudFdvcmtlclVwZGF0ZU91dGNvbWUSDwoHdmVyc2lvbhgCIAEoCRIPCgdtZXNzYWdlGAMgASgJKrgBCg9BZ2VudFJ1bk91dGNvbWUSIQodQUdFTlRfUlVOX09VVENPTUVfVU5TUEVDSUZJRUQQABIcChhBR0VOVF9SVU5fT1VUQ09NRV9FWElURUQQARIdChlBR0VOVF9SVU5fT1VUQ09NRV9TVE9QUEVEEAISIgoeQUdFTlRfUlVOX09VVENPTUVfU1RBUlRfRkFJTEVEEAMSIQodQUdFTlRfUlVOX09VVENPTUVfVU5DT05GSVJNRUQQBCq6AQoRRGlhZ25vc3RpY091dGNvbWUSIgoeRElBR05PU1RJQ19PVVRDT01FX1VOU1BFQ0lGSUVEEAASIAocRElBR05PU1RJQ19PVVRDT01FX1NVQ0NFRURFRBABEh0KGURJQUdOT1NUSUNfT1VUQ09NRV9GQUlMRUQQAhIeChpESUFHTk9TVElDX09VVENPTUVfVU5LTk9XThADEiAKHERJQUdOT1NUSUNfT1VUQ09NRV9DQU5DRUxMRUQQBCrqAQoYQWdlbnRXb3JrZXJVcGRhdGVPdXRjb21lEisKJ0FHRU5UX1dPUktFUl9VUERBVEVfT1VUQ09NRV9VTlNQRUNJRklFRBAAEicKI0FHRU5UX1dPUktFUl9VUERBVEVfT1VUQ09NRV9TVEFSVEVEEAESJwojQUdFTlRfV09SS0VSX1VQREFURV9PVVRDT01FX0NVUlJFTlQQAhInCiNBR0VOVF9XT1JLRVJfVVBEQVRFX09VVENPTUVfV0FJVElORxADEiYKIkFHRU5UX1dPUktFUl9VUERBVEVfT1VUQ09NRV9GQUlMRUQQBDL3AgoUV29ya2VyQ29udHJvbFNlcnZpY2USSQoHQ29ubmVjdBIdLmFsdGhhci53b3JrZXIudjEuV29ya2VyRnJhbWUaGy5hbHRoYXIud29ya2VyLnYxLkhvbWVGcmFtZSgBMAESVAoIUnVuQWdlbnQSIi5hbHRoYXIud29ya2VyLnYxLkFnZW50V29ya2VyRnJhbWUaIC5hbHRoYXIud29ya2VyLnYxLkFnZW50SG9tZUZyYW1lKAEwARJbCgpBZ2VudFRvb2xzEiMuYWx0aGFyLndvcmtlci52MS5BZ2VudFRvb2xzUmVxdWVzdBokLmFsdGhhci53b3JrZXIudjEuQWdlbnRUb29sc1Jlc3BvbnNlKAEwARJhCgxBZ2VudFByZXZpZXcSJS5hbHRoYXIud29ya2VyLnYxLkFnZW50UHJldmlld1JlcXVlc3QaJi5hbHRoYXIud29ya2VyLnYxLkFnZW50UHJldmlld1Jlc3BvbnNlKAEwAWIGcHJvdG8z',
   )
 
 /**
@@ -130,6 +130,63 @@ export type AgentWorkerFrame = Message<'althar.worker.v1.AgentWorkerFrame'> & {
          */
         value: AgentRunAccepted
         case: 'accepted'
+      }
+    | {
+        /**
+         * How an update the home asked for went, where it ended without the
+         * worker restarting: on success it restarts, and its next hello says its
+         * new release.
+         *
+         * @generated from field: althar.worker.v1.AgentWorkerUpdateState update_state = 16;
+         */
+        value: AgentWorkerUpdateState
+        case: 'updateState'
+      }
+    | {
+        /**
+         * Whether a file the home put in the run's checkout was written.
+         *
+         * @generated from field: althar.worker.v1.AgentFileResult file_put_result = 17;
+         */
+        value: AgentFileResult
+        case: 'filePutResult'
+      }
+    | {
+        /**
+         * Its answer to a resume: the run it kept going after its home's last stream for it ended, taken up on this stream,
+         * as its ready said it at its start, with the port of its tools connection on this stream.
+         *
+         * @generated from field: althar.worker.v1.AgentRunReady resumed = 18;
+         */
+        value: AgentRunReady
+        case: 'resumed'
+      }
+    | {
+        /**
+         * What runs in front of a terminal's shell now, by name, each time it changes.
+         *
+         * @generated from field: althar.worker.v1.AgentTerminalFront terminal_front = 19;
+         */
+        value: AgentTerminalFront
+        case: 'terminalFront'
+      }
+    | {
+        /**
+         * The files beneath a folder of the run's checkout, as file_list asked.
+         *
+         * @generated from field: althar.worker.v1.AgentFileListing file_listing = 20;
+         */
+        value: AgentFileListing
+        case: 'fileListing'
+      }
+    | {
+        /**
+         * Whether the refs the home brought (refs_put) are in the checkout now, at the commits it named.
+         *
+         * @generated from field: althar.worker.v1.AgentRefsResult refs_result = 21;
+         */
+        value: AgentRefsResult
+        case: 'refsResult'
       }
     | { case: undefined; value?: undefined }
 }
@@ -274,6 +331,110 @@ export type AgentHomeFrame = Message<'althar.worker.v1.AgentHomeFrame'> & {
         value: AgentFileRequest
         case: 'fileRequest'
       }
+    | {
+        /**
+         * The person removed this worker from its home: it takes itself off its
+         * computer. Sent between runs, or instead of a hello to a worker the home
+         * removed while it was away.
+         *
+         * @generated from field: althar.worker.v1.AgentWorkerRemoved removed = 19;
+         */
+        value: AgentWorkerRemoved
+        case: 'removed'
+      }
+    | {
+        /**
+         * The person asked the worker to update now: it runs its own updater, as
+         * its hourly timer would. Sent between runs, and only to a worker whose
+         * hello says it updates on request.
+         *
+         * @generated from field: althar.worker.v1.AgentWorkerUpdate update = 20;
+         */
+        value: AgentWorkerUpdate
+        case: 'update'
+      }
+    | {
+        /**
+         * A file the home puts in the run's checkout, under its .althar folder, such as a canvas's: its bytes follow in file_put_chunk
+         * frames, and the worker says whether it was written (file_put_result). Sent only to one whose capability says file_writes.
+         *
+         * @generated from field: althar.worker.v1.AgentFilePut file_put = 21;
+         */
+        value: AgentFilePut
+        case: 'filePut'
+      }
+    | {
+        /**
+         * @generated from field: althar.worker.v1.AgentFileChunk file_put_chunk = 22;
+         */
+        value: AgentFileChunk
+        case: 'filePutChunk'
+      }
+    | {
+        /**
+         * Takes up, on this stream, a run the worker kept going after its home's last stream for it ended: sent first, in
+         * place of a start, and only for one its hello says it kept (detached_runs).
+         *
+         * @generated from field: althar.worker.v1.AgentRunResume resume = 23;
+         */
+        value: AgentRunResume
+        case: 'resume'
+      }
+    | {
+        /**
+         * A terminal in the run's folder: a login shell in a pseudo-terminal of the given size, as a managed command. What it
+         * prints comes as managed_output and how it ended as managed_exit; what is typed goes as helper_input. Sent only to a
+         * worker whose capability says terminals.
+         *
+         * @generated from field: althar.worker.v1.AgentTerminalStart terminal_start = 24;
+         */
+        value: AgentTerminalStart
+        case: 'terminalStart'
+      }
+    | {
+        /**
+         * @generated from field: althar.worker.v1.AgentTerminalSize terminal_size = 25;
+         */
+        value: AgentTerminalSize
+        case: 'terminalSize'
+      }
+    | {
+        /**
+         * Holds what a terminal prints while the home's window can't keep up, and lets it go again.
+         *
+         * @generated from field: althar.worker.v1.AgentTerminalFlow terminal_flow = 26;
+         */
+        value: AgentTerminalFlow
+        case: 'terminalFlow'
+      }
+    | {
+        /**
+         * Lists the files beneath a folder of the run's checkout. Sent only to a worker whose capability says folder_files.
+         *
+         * @generated from field: althar.worker.v1.AgentFileList file_list = 27;
+         */
+        value: AgentFileList
+        case: 'fileList'
+      }
+    | {
+        /**
+         * Branches, tags or pull requests the home fetched for the task, brought into a repository of the run's checkout as
+         * its start was: a Git bundle, thin against a commit the checkout holds, whose refs the worker sets there to the
+         * commits named. Its bytes follow in refs_chunk frames, and the worker says whether it took them (refs_result). One
+         * at a time, and sent only to a worker whose capability says ref_puts.
+         *
+         * @generated from field: althar.worker.v1.AgentRefsPut refs_put = 28;
+         */
+        value: AgentRefsPut
+        case: 'refsPut'
+      }
+    | {
+        /**
+         * @generated from field: althar.worker.v1.AgentFileChunk refs_chunk = 29;
+         */
+        value: AgentFileChunk
+        case: 'refsChunk'
+      }
     | { case: undefined; value?: undefined }
 }
 
@@ -343,6 +504,61 @@ export type AgentWorkerHello = Message<'althar.worker.v1.AgentWorkerHello'> & {
    * @generated from field: string release = 10;
    */
   release: string
+
+  /**
+   * What its own check found it can do, where it has checked.
+   *
+   * @generated from field: althar.worker.v1.AgentWorkerReadiness readiness = 11;
+   */
+  readiness?: AgentWorkerReadiness | undefined
+
+  /**
+   * It updates when its home asks (AgentWorkerUpdate): it has its updater's
+   * service. An older worker, or one set up by hand, doesn't.
+   *
+   * @generated from field: bool updates_on_request = 12;
+   */
+  updatesOnRequest: boolean
+
+  /**
+   * It keeps a copy of each project's Git history and takes a send that
+   * carries only what that copy lacks: a bundle whose prerequisites are among
+   * `histories`, up to 4 GiB each. An older worker takes whole bundles of at
+   * most 128 MiB.
+   *
+   * @generated from field: bool keeps_history = 13;
+   */
+  keepsHistory: boolean
+
+  /**
+   * The commits its copies hold, with all their history, for each project.
+   *
+   * @generated from field: repeated althar.worker.v1.AgentWorkerHistory histories = 14;
+   */
+  histories: AgentWorkerHistory[]
+
+  /**
+   * It runs several tasks at once, each on a stream of its own: it keeps one stream waiting beside those at work, and
+   * opens another as one takes a run. An older worker runs one at a time, on one stream.
+   *
+   * @generated from field: bool side_by_side = 15;
+   */
+  sideBySide: boolean
+
+  /**
+   * Runs it kept going after their home's last stream for them ended (AgentRunStart.keep), each waiting for its home to
+   * take it up again (resume).
+   *
+   * @generated from field: repeated string detached_runs = 16;
+   */
+  detachedRuns: string[]
+
+  /**
+   * It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
+   *
+   * @generated from field: bool more_detached = 17;
+   */
+  moreDetached: boolean
 }
 
 /**
@@ -350,6 +566,171 @@ export type AgentWorkerHello = Message<'althar.worker.v1.AgentWorkerHello'> & {
  * Use `create(AgentWorkerHelloSchema)` to create a new message.
  */
 export const AgentWorkerHelloSchema: GenMessage<AgentWorkerHello> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 2)
+
+/**
+ * The newest commits a worker's copy of a project's history holds.
+ *
+ * @generated from message althar.worker.v1.AgentWorkerHistory
+ */
+export type AgentWorkerHistory = Message<'althar.worker.v1.AgentWorkerHistory'> & {
+  /**
+   * @generated from field: string project_id = 1;
+   */
+  projectId: string
+
+  /**
+   * @generated from field: repeated string commits = 2;
+   */
+  commits: string[]
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerHistory.
+ * Use `create(AgentWorkerHistorySchema)` to create a new message.
+ */
+export const AgentWorkerHistorySchema: GenMessage<AgentWorkerHistory> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 3)
+
+/**
+ * A worker's check of itself, as its setup and its hourly timer run it: whether
+ * Claude Code's sandbox starts there, which tools it has, and the models its
+ * signed-in agents offer.
+ *
+ * @generated from message althar.worker.v1.AgentWorkerReadiness
+ */
+export type AgentWorkerReadiness = Message<'althar.worker.v1.AgentWorkerReadiness'> & {
+  /**
+   * @generated from field: bool sandbox_starts = 1;
+   */
+  sandboxStarts: boolean
+
+  /**
+   * Where it doesn't: why, as a code (NoUserNamespaces, NoBubblewrap, NoSocat,
+   * Failed), and the command an administrator runs there to let it, where one would.
+   *
+   * @generated from field: string sandbox_problem = 2;
+   */
+  sandboxProblem: string
+
+  /**
+   * @generated from field: string sandbox_fix = 3;
+   */
+  sandboxFix: string
+
+  /**
+   * @generated from field: repeated althar.worker.v1.AgentWorkerTool tools = 4;
+   */
+  tools: AgentWorkerTool[]
+
+  /**
+   * @generated from field: repeated althar.worker.v1.AgentWorkerModels models = 5;
+   */
+  models: AgentWorkerModels[]
+
+  /**
+   * Each signed-in agent, started once as a run starts it: whether it did, and
+   * where not, why in its own words.
+   *
+   * @generated from field: repeated althar.worker.v1.AgentWorkerAgentStart agents = 6;
+   */
+  agents: AgentWorkerAgentStart[]
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerReadiness.
+ * Use `create(AgentWorkerReadinessSchema)` to create a new message.
+ */
+export const AgentWorkerReadinessSchema: GenMessage<AgentWorkerReadiness> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 4)
+
+/**
+ * @generated from message althar.worker.v1.AgentWorkerAgentStart
+ */
+export type AgentWorkerAgentStart = Message<'althar.worker.v1.AgentWorkerAgentStart'> & {
+  /**
+   * @generated from field: string provider_id = 1;
+   */
+  providerId: string
+
+  /**
+   * @generated from field: bool starts = 2;
+   */
+  starts: boolean
+
+  /**
+   * @generated from field: string problem = 3;
+   */
+  problem: string
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerAgentStart.
+ * Use `create(AgentWorkerAgentStartSchema)` to create a new message.
+ */
+export const AgentWorkerAgentStartSchema: GenMessage<AgentWorkerAgentStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 5)
+
+/**
+ * A program on the worker's PATH, or one a run asks it to have first.
+ *
+ * @generated from message althar.worker.v1.AgentWorkerTool
+ */
+export type AgentWorkerTool = Message<'althar.worker.v1.AgentWorkerTool'> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string
+
+  /**
+   * @generated from field: string version = 2;
+   */
+  version: string
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerTool.
+ * Use `create(AgentWorkerToolSchema)` to create a new message.
+ */
+export const AgentWorkerToolSchema: GenMessage<AgentWorkerTool> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 6)
+
+/**
+ * @generated from message althar.worker.v1.AgentWorkerModels
+ */
+export type AgentWorkerModels = Message<'althar.worker.v1.AgentWorkerModels'> & {
+  /**
+   * @generated from field: string provider_id = 1;
+   */
+  providerId: string
+
+  /**
+   * @generated from field: repeated althar.worker.v1.AgentWorkerModel models = 2;
+   */
+  models: AgentWorkerModel[]
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerModels.
+ * Use `create(AgentWorkerModelsSchema)` to create a new message.
+ */
+export const AgentWorkerModelsSchema: GenMessage<AgentWorkerModels> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 7)
+
+/**
+ * @generated from message althar.worker.v1.AgentWorkerModel
+ */
+export type AgentWorkerModel = Message<'althar.worker.v1.AgentWorkerModel'> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerModel.
+ * Use `create(AgentWorkerModelSchema)` to create a new message.
+ */
+export const AgentWorkerModelSchema: GenMessage<AgentWorkerModel> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 8)
 
 /**
  * @generated from message althar.worker.v1.AgentWorkerCapacity
@@ -386,13 +767,21 @@ export type AgentWorkerCapacity = Message<'althar.worker.v1.AgentWorkerCapacity'
    * @generated from field: bool account_reserved = 6;
    */
   accountReserved: boolean
+
+  /**
+   * All the memory its runs may use, free or not: the machine's, or its cgroup's budget where smaller. What its home's
+   * default for how many tasks it runs at once is worked out from. Zero from an older worker.
+   *
+   * @generated from field: uint32 total_memory_mib = 7;
+   */
+  totalMemoryMib: number
 }
 
 /**
  * Describes the message althar.worker.v1.AgentWorkerCapacity.
  * Use `create(AgentWorkerCapacitySchema)` to create a new message.
  */
-export const AgentWorkerCapacitySchema: GenMessage<AgentWorkerCapacity> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 3)
+export const AgentWorkerCapacitySchema: GenMessage<AgentWorkerCapacity> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 9)
 
 /**
  * A worker can only start a provider that its operator enabled for the project.
@@ -459,13 +848,67 @@ export type AgentWorkerCapability = Message<'althar.worker.v1.AgentWorkerCapabil
    * @generated from field: bool workspace_index = 12;
    */
   workspaceIndex: boolean
+
+  /**
+   * It takes files the home puts under a run checkout's .althar folder (file_put), such as a canvas's version.
+   *
+   * @generated from field: bool file_writes = 13;
+   */
+  fileWrites: boolean
+
+  /**
+   * It runs as many commands, helpers and terminals in a run's folder at once as its computer has room for. An older
+   * worker runs at most eight.
+   *
+   * @generated from field: bool many_commands = 14;
+   */
+  manyCommands: boolean
+
+  /**
+   * It opens terminals in a run's folder (terminal_start).
+   *
+   * @generated from field: bool terminals = 15;
+   */
+  terminals: boolean
+
+  /**
+   * It lists a folder's files (file_list), and reads, writes and lists at a repository set's own folder, above its
+   * repositories, by an empty workspace_id.
+   *
+   * @generated from field: bool folder_files = 16;
+   */
+  folderFiles: boolean
+
+  /**
+   * It opens a run's folder with no agent of its own (an empty provider_id), and keeps one going through its home's
+   * restart, or a connection that drops, for its home to take up again (AgentRunStart.keep).
+   *
+   * @generated from field: bool folder_runs = 17;
+   */
+  folderRuns: boolean
+
+  /**
+   * It takes refs the home brings into a run's checkout (refs_put): a branch, a tag or a pull request fetched for the task.
+   *
+   * @generated from field: bool ref_puts = 18;
+   */
+  refPuts: boolean
+
+  /**
+   * It keeps a kept run's helper agents (its lead among them) going through a connection that drops, holding what they
+   * say for the home, where the home's hello says it takes them up again (keeps_helpers): taken up with their run
+   * (AgentRunResume.helpers), each carries on from what the home last had of it.
+   *
+   * @generated from field: bool kept_helpers = 19;
+   */
+  keptHelpers: boolean
 }
 
 /**
  * Describes the message althar.worker.v1.AgentWorkerCapability.
  * Use `create(AgentWorkerCapabilitySchema)` to create a new message.
  */
-export const AgentWorkerCapabilitySchema: GenMessage<AgentWorkerCapability> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 4)
+export const AgentWorkerCapabilitySchema: GenMessage<AgentWorkerCapability> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 10)
 
 /**
  * @generated from message althar.worker.v1.AgentHomeHello
@@ -495,13 +938,29 @@ export type AgentHomeHello = Message<'althar.worker.v1.AgentHomeHello'> & {
    * @generated from field: bool reserve_before_transfer = 5;
    */
   reserveBeforeTransfer: boolean
+
+  /**
+   * It takes a checkpoint's patch, staged patch and commits each up to 4 GiB,
+   * through its disk. An older home takes a 16 MiB patch and 64 MiB of commits.
+   *
+   * @generated from field: bool takes_large_checkpoints = 6;
+   */
+  takesLargeCheckpoints: boolean
+
+  /**
+   * It takes up a kept run's helper agents again after its stream for them ends (AgentRunResume.helpers), so a worker
+   * that keeps them (kept_helpers) keeps them going meanwhile. An older home doesn't: theirs stop with the stream.
+   *
+   * @generated from field: bool keeps_helpers = 7;
+   */
+  keepsHelpers: boolean
 }
 
 /**
  * Describes the message althar.worker.v1.AgentHomeHello.
  * Use `create(AgentHomeHelloSchema)` to create a new message.
  */
-export const AgentHomeHelloSchema: GenMessage<AgentHomeHello> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 5)
+export const AgentHomeHelloSchema: GenMessage<AgentHomeHello> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 11)
 
 /**
  * Provider executable, provider arguments, and account credentials stay on the worker.
@@ -558,13 +1017,92 @@ export type AgentRunStart = Message<'althar.worker.v1.AgentRunStart'> & {
    * @generated from field: althar.worker.v1.AgentWorkspaceSetupSource skills = 9;
    */
   skills?: AgentWorkspaceSetupSource | undefined
+
+  /**
+   * Kept going, with its folder, for a while after its home's last stream for it ends, for the home to take up again
+   * (AgentRunResume): its commands and terminals stop then, and its helpers too unless both say they keep them
+   * (kept_helpers, keeps_helpers). Only for a run with no agent of its own.
+   *
+   * @generated from field: bool keep = 10;
+   */
+  keep: boolean
 }
 
 /**
  * Describes the message althar.worker.v1.AgentRunStart.
  * Use `create(AgentRunStartSchema)` to create a new message.
  */
-export const AgentRunStartSchema: GenMessage<AgentRunStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 6)
+export const AgentRunStartSchema: GenMessage<AgentRunStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 12)
+
+/**
+ * @generated from message althar.worker.v1.AgentRunResume
+ */
+export type AgentRunResume = Message<'althar.worker.v1.AgentRunResume'> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string
+
+  /**
+   * The helpers of the run the home takes up with it, each with how much of what it said the home has: the worker says
+   * again what comes after that, and stops any other it kept.
+   *
+   * @generated from field: repeated althar.worker.v1.AgentHelperResume helpers = 2;
+   */
+  helpers: AgentHelperResume[]
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentRunResume.
+ * Use `create(AgentRunResumeSchema)` to create a new message.
+ */
+export const AgentRunResumeSchema: GenMessage<AgentRunResume> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 13)
+
+/**
+ * @generated from message althar.worker.v1.AgentHelperResume
+ */
+export type AgentHelperResume = Message<'althar.worker.v1.AgentHelperResume'> & {
+  /**
+   * @generated from field: string command_id = 1;
+   */
+  commandId: string
+
+  /**
+   * @generated from field: uint64 output_received = 2;
+   */
+  outputReceived: bigint
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentHelperResume.
+ * Use `create(AgentHelperResumeSchema)` to create a new message.
+ */
+export const AgentHelperResumeSchema: GenMessage<AgentHelperResume> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 14)
+
+/**
+ * A helper taken up again with its run, with how much the worker has taken of what the home sent it: the home sends
+ * again what comes after that. What it said since output_received follows as managed_output, then its managed_exit
+ * where it ended meanwhile.
+ *
+ * @generated from message althar.worker.v1.AgentHelperResumed
+ */
+export type AgentHelperResumed = Message<'althar.worker.v1.AgentHelperResumed'> & {
+  /**
+   * @generated from field: string command_id = 1;
+   */
+  commandId: string
+
+  /**
+   * @generated from field: uint64 input_received = 2;
+   */
+  inputReceived: bigint
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentHelperResumed.
+ * Use `create(AgentHelperResumedSchema)` to create a new message.
+ */
+export const AgentHelperResumedSchema: GenMessage<AgentHelperResumed> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 15)
 
 /**
  * @generated from message althar.worker.v1.AgentWorkspaceRepository
@@ -592,7 +1130,7 @@ export type AgentWorkspaceRepository = Message<'althar.worker.v1.AgentWorkspaceR
  */
 export const AgentWorkspaceRepositorySchema: GenMessage<AgentWorkspaceRepository> =
   /*@__PURE__*/
-  messageDesc(file_althar_worker_v1_control, 7)
+  messageDesc(file_althar_worker_v1_control, 16)
 
 /**
  * @generated from message althar.worker.v1.AgentWorkspaceSetupSource
@@ -615,7 +1153,7 @@ export type AgentWorkspaceSetupSource = Message<'althar.worker.v1.AgentWorkspace
  */
 export const AgentWorkspaceSetupSourceSchema: GenMessage<AgentWorkspaceSetupSource> =
   /*@__PURE__*/
-  messageDesc(file_althar_worker_v1_control, 8)
+  messageDesc(file_althar_worker_v1_control, 17)
 
 /**
  * @generated from message althar.worker.v1.AgentSkillFiles
@@ -631,7 +1169,7 @@ export type AgentSkillFiles = Message<'althar.worker.v1.AgentSkillFiles'> & {
  * Describes the message althar.worker.v1.AgentSkillFiles.
  * Use `create(AgentSkillFilesSchema)` to create a new message.
  */
-export const AgentSkillFilesSchema: GenMessage<AgentSkillFiles> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 9)
+export const AgentSkillFilesSchema: GenMessage<AgentSkillFiles> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 18)
 
 /**
  * @generated from message althar.worker.v1.AgentSkillFile
@@ -657,7 +1195,7 @@ export type AgentSkillFile = Message<'althar.worker.v1.AgentSkillFile'> & {
  * Describes the message althar.worker.v1.AgentSkillFile.
  * Use `create(AgentSkillFileSchema)` to create a new message.
  */
-export const AgentSkillFileSchema: GenMessage<AgentSkillFile> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 10)
+export const AgentSkillFileSchema: GenMessage<AgentSkillFile> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 19)
 
 /**
  * @generated from message althar.worker.v1.AgentWorkspaceSetup
@@ -679,13 +1217,22 @@ export type AgentWorkspaceSetup = Message<'althar.worker.v1.AgentWorkspaceSetup'
    * @generated from field: repeated althar.worker.v1.AgentRepositorySetup repositories = 3;
    */
   repositories: AgentRepositorySetup[]
+
+  /**
+   * Tools the project needs that the worker installs into its own folder,
+   * without root, before the commands run: bun, node, pnpm or uv, at a version
+   * or the latest.
+   *
+   * @generated from field: repeated althar.worker.v1.AgentWorkerTool tools = 4;
+   */
+  tools: AgentWorkerTool[]
 }
 
 /**
  * Describes the message althar.worker.v1.AgentWorkspaceSetup.
  * Use `create(AgentWorkspaceSetupSchema)` to create a new message.
  */
-export const AgentWorkspaceSetupSchema: GenMessage<AgentWorkspaceSetup> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 11)
+export const AgentWorkspaceSetupSchema: GenMessage<AgentWorkspaceSetup> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 20)
 
 /**
  * @generated from message althar.worker.v1.AgentRepositorySetup
@@ -711,10 +1258,11 @@ export type AgentRepositorySetup = Message<'althar.worker.v1.AgentRepositorySetu
  * Describes the message althar.worker.v1.AgentRepositorySetup.
  * Use `create(AgentRepositorySetupSchema)` to create a new message.
  */
-export const AgentRepositorySetupSchema: GenMessage<AgentRepositorySetup> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 12)
+export const AgentRepositorySetupSchema: GenMessage<AgentRepositorySetup> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 21)
 
 /**
- * A single Git bundle with one scoped snapshot ref, staged before launch.
+ * A single Git bundle with one scoped snapshot ref, staged before launch. To a
+ * worker that keeps history, its prerequisites are commits it said it holds.
  *
  * @generated from message althar.worker.v1.AgentWorkspaceSource
  */
@@ -733,13 +1281,21 @@ export type AgentWorkspaceSource = Message<'althar.worker.v1.AgentWorkspaceSourc
    * @generated from field: string head = 3;
    */
   head: string
+
+  /**
+   * The commit, in the bundle as refs/althar/worker-index, whose tree is what the home has staged: the checkout's index
+   * is made that, so what was staged stays staged. Empty where the home sends none.
+   *
+   * @generated from field: string index = 4;
+   */
+  index: string
 }
 
 /**
  * Describes the message althar.worker.v1.AgentWorkspaceSource.
  * Use `create(AgentWorkspaceSourceSchema)` to create a new message.
  */
-export const AgentWorkspaceSourceSchema: GenMessage<AgentWorkspaceSource> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 13)
+export const AgentWorkspaceSourceSchema: GenMessage<AgentWorkspaceSource> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 22)
 
 /**
  * @generated from message althar.worker.v1.AgentRunAccepted
@@ -755,7 +1311,7 @@ export type AgentRunAccepted = Message<'althar.worker.v1.AgentRunAccepted'> & {
  * Describes the message althar.worker.v1.AgentRunAccepted.
  * Use `create(AgentRunAcceptedSchema)` to create a new message.
  */
-export const AgentRunAcceptedSchema: GenMessage<AgentRunAccepted> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 14)
+export const AgentRunAcceptedSchema: GenMessage<AgentRunAccepted> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 23)
 
 /**
  * @generated from message althar.worker.v1.AgentRunReady
@@ -792,13 +1348,20 @@ export type AgentRunReady = Message<'althar.worker.v1.AgentRunReady'> & {
    * @generated from field: repeated althar.worker.v1.AgentWorkerMcpCommand mcp_commands = 6;
    */
   mcpCommands: AgentWorkerMcpCommand[]
+
+  /**
+   * In a resume's answer: each helper it named that the worker took up again. One it named and left out is gone.
+   *
+   * @generated from field: repeated althar.worker.v1.AgentHelperResumed helpers = 7;
+   */
+  helpers: AgentHelperResumed[]
 }
 
 /**
  * Describes the message althar.worker.v1.AgentRunReady.
  * Use `create(AgentRunReadySchema)` to create a new message.
  */
-export const AgentRunReadySchema: GenMessage<AgentRunReady> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 15)
+export const AgentRunReadySchema: GenMessage<AgentRunReady> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 24)
 
 /**
  * A tool registered by name on the execution worker for this project.
@@ -822,7 +1385,7 @@ export type AgentWorkerMcpCommand = Message<'althar.worker.v1.AgentWorkerMcpComm
  * Describes the message althar.worker.v1.AgentWorkerMcpCommand.
  * Use `create(AgentWorkerMcpCommandSchema)` to create a new message.
  */
-export const AgentWorkerMcpCommandSchema: GenMessage<AgentWorkerMcpCommand> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 16)
+export const AgentWorkerMcpCommandSchema: GenMessage<AgentWorkerMcpCommand> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 25)
 
 /**
  * @generated from message althar.worker.v1.AgentWorkspaceSetupResult
@@ -857,7 +1420,7 @@ export type AgentWorkspaceSetupResult = Message<'althar.worker.v1.AgentWorkspace
  */
 export const AgentWorkspaceSetupResultSchema: GenMessage<AgentWorkspaceSetupResult> =
   /*@__PURE__*/
-  messageDesc(file_althar_worker_v1_control, 17)
+  messageDesc(file_althar_worker_v1_control, 26)
 
 /**
  * @generated from message althar.worker.v1.AgentRepositorySetupResult
@@ -890,7 +1453,7 @@ export type AgentRepositorySetupResult = Message<'althar.worker.v1.AgentReposito
  */
 export const AgentRepositorySetupResultSchema: GenMessage<AgentRepositorySetupResult> =
   /*@__PURE__*/
-  messageDesc(file_althar_worker_v1_control, 18)
+  messageDesc(file_althar_worker_v1_control, 27)
 
 /**
  * Managed commands share the assigned task checkout. They have their own
@@ -914,7 +1477,7 @@ export type AgentManagedRef = Message<'althar.worker.v1.AgentManagedRef'> & {
  * Describes the message althar.worker.v1.AgentManagedRef.
  * Use `create(AgentManagedRefSchema)` to create a new message.
  */
-export const AgentManagedRefSchema: GenMessage<AgentManagedRef> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 19)
+export const AgentManagedRefSchema: GenMessage<AgentManagedRef> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 28)
 
 /**
  * @generated from message althar.worker.v1.AgentManagedStart
@@ -940,7 +1503,7 @@ export type AgentManagedStart = Message<'althar.worker.v1.AgentManagedStart'> & 
  * Describes the message althar.worker.v1.AgentManagedStart.
  * Use `create(AgentManagedStartSchema)` to create a new message.
  */
-export const AgentManagedStartSchema: GenMessage<AgentManagedStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 20)
+export const AgentManagedStartSchema: GenMessage<AgentManagedStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 29)
 
 /**
  * @generated from message althar.worker.v1.AgentManagedOutput
@@ -961,7 +1524,7 @@ export type AgentManagedOutput = Message<'althar.worker.v1.AgentManagedOutput'> 
  * Describes the message althar.worker.v1.AgentManagedOutput.
  * Use `create(AgentManagedOutputSchema)` to create a new message.
  */
-export const AgentManagedOutputSchema: GenMessage<AgentManagedOutput> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 21)
+export const AgentManagedOutputSchema: GenMessage<AgentManagedOutput> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 30)
 
 /**
  * @generated from message althar.worker.v1.AgentHelperStart
@@ -997,7 +1560,106 @@ export type AgentHelperStart = Message<'althar.worker.v1.AgentHelperStart'> & {
  * Describes the message althar.worker.v1.AgentHelperStart.
  * Use `create(AgentHelperStartSchema)` to create a new message.
  */
-export const AgentHelperStartSchema: GenMessage<AgentHelperStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 22)
+export const AgentHelperStartSchema: GenMessage<AgentHelperStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 31)
+
+/**
+ * @generated from message althar.worker.v1.AgentTerminalStart
+ */
+export type AgentTerminalStart = Message<'althar.worker.v1.AgentTerminalStart'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentManagedRef managed = 1;
+   */
+  managed?: AgentManagedRef | undefined
+
+  /**
+   * @generated from field: string directory = 2;
+   */
+  directory: string
+
+  /**
+   * @generated from field: uint32 cols = 3;
+   */
+  cols: number
+
+  /**
+   * @generated from field: uint32 rows = 4;
+   */
+  rows: number
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentTerminalStart.
+ * Use `create(AgentTerminalStartSchema)` to create a new message.
+ */
+export const AgentTerminalStartSchema: GenMessage<AgentTerminalStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 32)
+
+/**
+ * @generated from message althar.worker.v1.AgentTerminalSize
+ */
+export type AgentTerminalSize = Message<'althar.worker.v1.AgentTerminalSize'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentManagedRef managed = 1;
+   */
+  managed?: AgentManagedRef | undefined
+
+  /**
+   * @generated from field: uint32 cols = 2;
+   */
+  cols: number
+
+  /**
+   * @generated from field: uint32 rows = 3;
+   */
+  rows: number
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentTerminalSize.
+ * Use `create(AgentTerminalSizeSchema)` to create a new message.
+ */
+export const AgentTerminalSizeSchema: GenMessage<AgentTerminalSize> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 33)
+
+/**
+ * @generated from message althar.worker.v1.AgentTerminalFlow
+ */
+export type AgentTerminalFlow = Message<'althar.worker.v1.AgentTerminalFlow'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentManagedRef managed = 1;
+   */
+  managed?: AgentManagedRef | undefined
+
+  /**
+   * @generated from field: bool paused = 2;
+   */
+  paused: boolean
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentTerminalFlow.
+ * Use `create(AgentTerminalFlowSchema)` to create a new message.
+ */
+export const AgentTerminalFlowSchema: GenMessage<AgentTerminalFlow> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 34)
+
+/**
+ * @generated from message althar.worker.v1.AgentTerminalFront
+ */
+export type AgentTerminalFront = Message<'althar.worker.v1.AgentTerminalFront'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentManagedRef managed = 1;
+   */
+  managed?: AgentManagedRef | undefined
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentTerminalFront.
+ * Use `create(AgentTerminalFrontSchema)` to create a new message.
+ */
+export const AgentTerminalFrontSchema: GenMessage<AgentTerminalFront> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 35)
 
 /**
  * @generated from message althar.worker.v1.AgentManagedInput
@@ -1018,7 +1680,7 @@ export type AgentManagedInput = Message<'althar.worker.v1.AgentManagedInput'> & 
  * Describes the message althar.worker.v1.AgentManagedInput.
  * Use `create(AgentManagedInputSchema)` to create a new message.
  */
-export const AgentManagedInputSchema: GenMessage<AgentManagedInput> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 23)
+export const AgentManagedInputSchema: GenMessage<AgentManagedInput> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 36)
 
 /**
  * @generated from message althar.worker.v1.AgentManagedExit
@@ -1044,7 +1706,7 @@ export type AgentManagedExit = Message<'althar.worker.v1.AgentManagedExit'> & {
  * Describes the message althar.worker.v1.AgentManagedExit.
  * Use `create(AgentManagedExitSchema)` to create a new message.
  */
-export const AgentManagedExitSchema: GenMessage<AgentManagedExit> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 24)
+export const AgentManagedExitSchema: GenMessage<AgentManagedExit> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 37)
 
 /**
  * @generated from message althar.worker.v1.AgentPreviewOpen
@@ -1070,7 +1732,7 @@ export type AgentPreviewOpen = Message<'althar.worker.v1.AgentPreviewOpen'> & {
  * Describes the message althar.worker.v1.AgentPreviewOpen.
  * Use `create(AgentPreviewOpenSchema)` to create a new message.
  */
-export const AgentPreviewOpenSchema: GenMessage<AgentPreviewOpen> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 25)
+export const AgentPreviewOpenSchema: GenMessage<AgentPreviewOpen> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 38)
 
 /**
  * @generated from message althar.worker.v1.AgentPreviewRequest
@@ -1101,7 +1763,7 @@ export type AgentPreviewRequest = Message<'althar.worker.v1.AgentPreviewRequest'
  * Describes the message althar.worker.v1.AgentPreviewRequest.
  * Use `create(AgentPreviewRequestSchema)` to create a new message.
  */
-export const AgentPreviewRequestSchema: GenMessage<AgentPreviewRequest> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 26)
+export const AgentPreviewRequestSchema: GenMessage<AgentPreviewRequest> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 39)
 
 /**
  * @generated from message althar.worker.v1.AgentPreviewResponse
@@ -1117,7 +1779,7 @@ export type AgentPreviewResponse = Message<'althar.worker.v1.AgentPreviewRespons
  * Describes the message althar.worker.v1.AgentPreviewResponse.
  * Use `create(AgentPreviewResponseSchema)` to create a new message.
  */
-export const AgentPreviewResponseSchema: GenMessage<AgentPreviewResponse> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 27)
+export const AgentPreviewResponseSchema: GenMessage<AgentPreviewResponse> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 40)
 
 /**
  * @generated from message althar.worker.v1.AgentRunBytes
@@ -1138,7 +1800,7 @@ export type AgentRunBytes = Message<'althar.worker.v1.AgentRunBytes'> & {
  * Describes the message althar.worker.v1.AgentRunBytes.
  * Use `create(AgentRunBytesSchema)` to create a new message.
  */
-export const AgentRunBytesSchema: GenMessage<AgentRunBytes> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 28)
+export const AgentRunBytesSchema: GenMessage<AgentRunBytes> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 41)
 
 /**
  * @generated from message althar.worker.v1.AgentRunStop
@@ -1154,7 +1816,7 @@ export type AgentRunStop = Message<'althar.worker.v1.AgentRunStop'> & {
  * Describes the message althar.worker.v1.AgentRunStop.
  * Use `create(AgentRunStopSchema)` to create a new message.
  */
-export const AgentRunStopSchema: GenMessage<AgentRunStop> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 29)
+export const AgentRunStopSchema: GenMessage<AgentRunStop> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 42)
 
 /**
  * @generated from message althar.worker.v1.AgentRunReconcile
@@ -1175,7 +1837,7 @@ export type AgentRunReconcile = Message<'althar.worker.v1.AgentRunReconcile'> & 
  * Describes the message althar.worker.v1.AgentRunReconcile.
  * Use `create(AgentRunReconcileSchema)` to create a new message.
  */
-export const AgentRunReconcileSchema: GenMessage<AgentRunReconcile> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 30)
+export const AgentRunReconcileSchema: GenMessage<AgentRunReconcile> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 43)
 
 /**
  * @generated from message althar.worker.v1.AgentRunExit
@@ -1202,13 +1864,21 @@ export type AgentRunExit = Message<'althar.worker.v1.AgentRunExit'> & {
    * @generated from field: bool worker_busy = 4;
    */
   workerBusy: boolean
+
+  /**
+   * Where it couldn't start: why, in words to show, such as the disk the
+   * task's checkout needs there.
+   *
+   * @generated from field: string problem = 5;
+   */
+  problem: string
 }
 
 /**
  * Describes the message althar.worker.v1.AgentRunExit.
  * Use `create(AgentRunExitSchema)` to create a new message.
  */
-export const AgentRunExitSchema: GenMessage<AgentRunExit> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 31)
+export const AgentRunExitSchema: GenMessage<AgentRunExit> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 44)
 
 /**
  * @generated from message althar.worker.v1.AgentWorkerHeartbeat
@@ -1236,13 +1906,27 @@ export type AgentWorkerHeartbeat = Message<'althar.worker.v1.AgentWorkerHeartbea
    * @generated from field: repeated string signed_in = 4;
    */
   signedIn: string[]
+
+  /**
+   * Its check again, with every fourth heartbeat.
+   *
+   * @generated from field: althar.worker.v1.AgentWorkerReadiness readiness = 5;
+   */
+  readiness?: AgentWorkerReadiness | undefined
+
+  /**
+   * In the home’s reply, the agent programs to have ready on its worker.
+   *
+   * @generated from field: repeated string wanted_agents = 6;
+   */
+  wantedAgents: string[]
 }
 
 /**
  * Describes the message althar.worker.v1.AgentWorkerHeartbeat.
  * Use `create(AgentWorkerHeartbeatSchema)` to create a new message.
  */
-export const AgentWorkerHeartbeatSchema: GenMessage<AgentWorkerHeartbeat> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 32)
+export const AgentWorkerHeartbeatSchema: GenMessage<AgentWorkerHeartbeat> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 45)
 
 /**
  * @generated from message althar.worker.v1.AgentFileRef
@@ -1263,7 +1947,7 @@ export type AgentFileRef = Message<'althar.worker.v1.AgentFileRef'> & {
  * Describes the message althar.worker.v1.AgentFileRef.
  * Use `create(AgentFileRefSchema)` to create a new message.
  */
-export const AgentFileRefSchema: GenMessage<AgentFileRef> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 33)
+export const AgentFileRefSchema: GenMessage<AgentFileRef> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 46)
 
 /**
  * @generated from message althar.worker.v1.AgentFileRequest
@@ -1289,7 +1973,122 @@ export type AgentFileRequest = Message<'althar.worker.v1.AgentFileRequest'> & {
  * Describes the message althar.worker.v1.AgentFileRequest.
  * Use `create(AgentFileRequestSchema)` to create a new message.
  */
-export const AgentFileRequestSchema: GenMessage<AgentFileRequest> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 34)
+export const AgentFileRequestSchema: GenMessage<AgentFileRequest> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 47)
+
+/**
+ * @generated from message althar.worker.v1.AgentFileList
+ */
+export type AgentFileList = Message<'althar.worker.v1.AgentFileList'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentFileRef file = 1;
+   */
+  file?: AgentFileRef | undefined
+
+  /**
+   * @generated from field: string workspace_id = 2;
+   */
+  workspaceId: string
+
+  /**
+   * A folder beneath the checkout, as .althar/canvases/login-flow.
+   *
+   * @generated from field: string relative_path = 3;
+   */
+  relativePath: string
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentFileList.
+ * Use `create(AgentFileListSchema)` to create a new message.
+ */
+export const AgentFileListSchema: GenMessage<AgentFileList> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 48)
+
+/**
+ * Each regular file beneath the folder, by its path from it, at most 512 of them; links and .git folders are left out.
+ *
+ * @generated from message althar.worker.v1.AgentFileListing
+ */
+export type AgentFileListing = Message<'althar.worker.v1.AgentFileListing'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentFileRef file = 1;
+   */
+  file?: AgentFileRef | undefined
+
+  /**
+   * @generated from field: bool unavailable = 2;
+   */
+  unavailable: boolean
+
+  /**
+   * @generated from field: repeated althar.worker.v1.AgentListedFile files = 3;
+   */
+  files: AgentListedFile[]
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentFileListing.
+ * Use `create(AgentFileListingSchema)` to create a new message.
+ */
+export const AgentFileListingSchema: GenMessage<AgentFileListing> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 49)
+
+/**
+ * @generated from message althar.worker.v1.AgentListedFile
+ */
+export type AgentListedFile = Message<'althar.worker.v1.AgentListedFile'> & {
+  /**
+   * @generated from field: string path = 1;
+   */
+  path: string
+
+  /**
+   * @generated from field: uint32 size = 2;
+   */
+  size: number
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentListedFile.
+ * Use `create(AgentListedFileSchema)` to create a new message.
+ */
+export const AgentListedFileSchema: GenMessage<AgentListedFile> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 50)
+
+/**
+ * @generated from message althar.worker.v1.AgentFilePut
+ */
+export type AgentFilePut = Message<'althar.worker.v1.AgentFilePut'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentFileRef file = 1;
+   */
+  file?: AgentFileRef | undefined
+
+  /**
+   * @generated from field: string workspace_id = 2;
+   */
+  workspaceId: string
+
+  /**
+   * Beneath the checkout's .althar folder, as .althar/canvases/login-flow/index.html: never anywhere else.
+   *
+   * @generated from field: string relative_path = 3;
+   */
+  relativePath: string
+
+  /**
+   * @generated from field: uint32 size = 4;
+   */
+  size: number
+
+  /**
+   * @generated from field: bytes sha256 = 5;
+   */
+  sha256: Uint8Array
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentFilePut.
+ * Use `create(AgentFilePutSchema)` to create a new message.
+ */
+export const AgentFilePutSchema: GenMessage<AgentFilePut> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 51)
 
 /**
  * @generated from message althar.worker.v1.AgentFileResult
@@ -1320,7 +2119,7 @@ export type AgentFileResult = Message<'althar.worker.v1.AgentFileResult'> & {
  * Describes the message althar.worker.v1.AgentFileResult.
  * Use `create(AgentFileResultSchema)` to create a new message.
  */
-export const AgentFileResultSchema: GenMessage<AgentFileResult> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 35)
+export const AgentFileResultSchema: GenMessage<AgentFileResult> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 52)
 
 /**
  * @generated from message althar.worker.v1.AgentFileChunk
@@ -1341,7 +2140,95 @@ export type AgentFileChunk = Message<'althar.worker.v1.AgentFileChunk'> & {
  * Describes the message althar.worker.v1.AgentFileChunk.
  * Use `create(AgentFileChunkSchema)` to create a new message.
  */
-export const AgentFileChunkSchema: GenMessage<AgentFileChunk> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 36)
+export const AgentFileChunkSchema: GenMessage<AgentFileChunk> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 53)
+
+/**
+ * Refs for a repository of the run's checkout, and the bundle that carries them: `size` bytes whose SHA-256 is `sha256`.
+ * Each ref is a full name under refs/remotes/, refs/tags/, refs/heads/ or refs/althar/, never the branch checked out.
+ *
+ * @generated from message althar.worker.v1.AgentRefsPut
+ */
+export type AgentRefsPut = Message<'althar.worker.v1.AgentRefsPut'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentFileRef file = 1;
+   */
+  file?: AgentFileRef | undefined
+
+  /**
+   * @generated from field: string workspace_id = 2;
+   */
+  workspaceId: string
+
+  /**
+   * @generated from field: uint32 size = 3;
+   */
+  size: number
+
+  /**
+   * @generated from field: bytes sha256 = 4;
+   */
+  sha256: Uint8Array
+
+  /**
+   * @generated from field: repeated althar.worker.v1.AgentRef refs = 5;
+   */
+  refs: AgentRef[]
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentRefsPut.
+ * Use `create(AgentRefsPutSchema)` to create a new message.
+ */
+export const AgentRefsPutSchema: GenMessage<AgentRefsPut> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 54)
+
+/**
+ * @generated from message althar.worker.v1.AgentRef
+ */
+export type AgentRef = Message<'althar.worker.v1.AgentRef'> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string
+
+  /**
+   * @generated from field: string commit = 2;
+   */
+  commit: string
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentRef.
+ * Use `create(AgentRefSchema)` to create a new message.
+ */
+export const AgentRefSchema: GenMessage<AgentRef> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 55)
+
+/**
+ * @generated from message althar.worker.v1.AgentRefsResult
+ */
+export type AgentRefsResult = Message<'althar.worker.v1.AgentRefsResult'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentFileRef file = 1;
+   */
+  file?: AgentFileRef | undefined
+
+  /**
+   * @generated from field: bool unavailable = 2;
+   */
+  unavailable: boolean
+
+  /**
+   * Where it is unavailable: why, in words to show, such as what the checkout lacks.
+   *
+   * @generated from field: string problem = 3;
+   */
+  problem: string
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentRefsResult.
+ * Use `create(AgentRefsResultSchema)` to create a new message.
+ */
+export const AgentRefsResultSchema: GenMessage<AgentRefsResult> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 56)
 
 /**
  * @generated from message althar.worker.v1.AgentSnapshotRequest
@@ -1379,7 +2266,7 @@ export type AgentSnapshotRequest = Message<'althar.worker.v1.AgentSnapshotReques
  * Describes the message althar.worker.v1.AgentSnapshotRequest.
  * Use `create(AgentSnapshotRequestSchema)` to create a new message.
  */
-export const AgentSnapshotRequestSchema: GenMessage<AgentSnapshotRequest> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 37)
+export const AgentSnapshotRequestSchema: GenMessage<AgentSnapshotRequest> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 57)
 
 /**
  * A Git binary patch against the requested tree. The home verifies its own
@@ -1437,13 +2324,20 @@ export type AgentSnapshotResult = Message<'althar.worker.v1.AgentSnapshotResult'
    * @generated from field: althar.worker.v1.AgentSnapshotIndex index = 10;
    */
   index?: AgentSnapshotIndex | undefined
+
+  /**
+   * Where it is unavailable: why, in words to show, such as what is too large.
+   *
+   * @generated from field: string problem = 11;
+   */
+  problem: string
 }
 
 /**
  * Describes the message althar.worker.v1.AgentSnapshotResult.
  * Use `create(AgentSnapshotResultSchema)` to create a new message.
  */
-export const AgentSnapshotResultSchema: GenMessage<AgentSnapshotResult> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 38)
+export const AgentSnapshotResultSchema: GenMessage<AgentSnapshotResult> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 58)
 
 /**
  * @generated from message althar.worker.v1.AgentSnapshotIndex
@@ -1469,7 +2363,7 @@ export type AgentSnapshotIndex = Message<'althar.worker.v1.AgentSnapshotIndex'> 
  * Describes the message althar.worker.v1.AgentSnapshotIndex.
  * Use `create(AgentSnapshotIndexSchema)` to create a new message.
  */
-export const AgentSnapshotIndexSchema: GenMessage<AgentSnapshotIndex> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 39)
+export const AgentSnapshotIndexSchema: GenMessage<AgentSnapshotIndex> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 59)
 
 /**
  * A connection to just the home tool server for this active run. Tool
@@ -1503,7 +2397,7 @@ export type AgentToolsRequest = Message<'althar.worker.v1.AgentToolsRequest'> & 
  * Describes the message althar.worker.v1.AgentToolsRequest.
  * Use `create(AgentToolsRequestSchema)` to create a new message.
  */
-export const AgentToolsRequestSchema: GenMessage<AgentToolsRequest> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 40)
+export const AgentToolsRequestSchema: GenMessage<AgentToolsRequest> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 60)
 
 /**
  * @generated from message althar.worker.v1.AgentToolsResponse
@@ -1519,7 +2413,7 @@ export type AgentToolsResponse = Message<'althar.worker.v1.AgentToolsResponse'> 
  * Describes the message althar.worker.v1.AgentToolsResponse.
  * Use `create(AgentToolsResponseSchema)` to create a new message.
  */
-export const AgentToolsResponseSchema: GenMessage<AgentToolsResponse> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 41)
+export const AgentToolsResponseSchema: GenMessage<AgentToolsResponse> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 61)
 
 /**
  * @generated from message althar.worker.v1.WorkerFrame
@@ -1571,7 +2465,7 @@ export type WorkerFrame = Message<'althar.worker.v1.WorkerFrame'> & {
  * Describes the message althar.worker.v1.WorkerFrame.
  * Use `create(WorkerFrameSchema)` to create a new message.
  */
-export const WorkerFrameSchema: GenMessage<WorkerFrame> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 42)
+export const WorkerFrameSchema: GenMessage<WorkerFrame> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 62)
 
 /**
  * @generated from message althar.worker.v1.HomeFrame
@@ -1616,7 +2510,7 @@ export type HomeFrame = Message<'althar.worker.v1.HomeFrame'> & {
  * Describes the message althar.worker.v1.HomeFrame.
  * Use `create(HomeFrameSchema)` to create a new message.
  */
-export const HomeFrameSchema: GenMessage<HomeFrame> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 43)
+export const HomeFrameSchema: GenMessage<HomeFrame> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 63)
 
 /**
  * The first worker frame declares an inclusive range of supported versions.
@@ -1665,7 +2559,7 @@ export type WorkerHello = Message<'althar.worker.v1.WorkerHello'> & {
  * Describes the message althar.worker.v1.WorkerHello.
  * Use `create(WorkerHelloSchema)` to create a new message.
  */
-export const WorkerHelloSchema: GenMessage<WorkerHello> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 44)
+export const WorkerHelloSchema: GenMessage<WorkerHello> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 64)
 
 /**
  * The first home frame binds this stream to one authenticated, negotiated session.
@@ -1718,7 +2612,7 @@ export type HomeHello = Message<'althar.worker.v1.HomeHello'> & {
  * Describes the message althar.worker.v1.HomeHello.
  * Use `create(HomeHelloSchema)` to create a new message.
  */
-export const HomeHelloSchema: GenMessage<HomeHello> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 45)
+export const HomeHelloSchema: GenMessage<HomeHello> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 65)
 
 /**
  * A lease of zero requests reconciliation without granting a new start.
@@ -1751,7 +2645,7 @@ export type DiagnosticOffer = Message<'althar.worker.v1.DiagnosticOffer'> & {
  * Describes the message althar.worker.v1.DiagnosticOffer.
  * Use `create(DiagnosticOfferSchema)` to create a new message.
  */
-export const DiagnosticOfferSchema: GenMessage<DiagnosticOffer> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 46)
+export const DiagnosticOfferSchema: GenMessage<DiagnosticOffer> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 66)
 
 /**
  * The worker operator resolves this reference locally. No paths or argv are sent.
@@ -1774,7 +2668,7 @@ export type ProjectCommand = Message<'althar.worker.v1.ProjectCommand'> & {
  * Describes the message althar.worker.v1.ProjectCommand.
  * Use `create(ProjectCommandSchema)` to create a new message.
  */
-export const ProjectCommandSchema: GenMessage<ProjectCommand> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 47)
+export const ProjectCommandSchema: GenMessage<ProjectCommand> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 67)
 
 /**
  * @generated from message althar.worker.v1.DiagnosticClaim
@@ -1795,7 +2689,7 @@ export type DiagnosticClaim = Message<'althar.worker.v1.DiagnosticClaim'> & {
  * Describes the message althar.worker.v1.DiagnosticClaim.
  * Use `create(DiagnosticClaimSchema)` to create a new message.
  */
-export const DiagnosticClaimSchema: GenMessage<DiagnosticClaim> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 48)
+export const DiagnosticClaimSchema: GenMessage<DiagnosticClaim> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 68)
 
 /**
  * A home persists the claim before sending this once. Zero means reconcile.
@@ -1823,7 +2717,7 @@ export type DiagnosticStart = Message<'althar.worker.v1.DiagnosticStart'> & {
  * Describes the message althar.worker.v1.DiagnosticStart.
  * Use `create(DiagnosticStartSchema)` to create a new message.
  */
-export const DiagnosticStartSchema: GenMessage<DiagnosticStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 49)
+export const DiagnosticStartSchema: GenMessage<DiagnosticStart> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 69)
 
 /**
  * @generated from message althar.worker.v1.DiagnosticResult
@@ -1854,7 +2748,7 @@ export type DiagnosticResult = Message<'althar.worker.v1.DiagnosticResult'> & {
  * Describes the message althar.worker.v1.DiagnosticResult.
  * Use `create(DiagnosticResultSchema)` to create a new message.
  */
-export const DiagnosticResultSchema: GenMessage<DiagnosticResult> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 50)
+export const DiagnosticResultSchema: GenMessage<DiagnosticResult> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 70)
 
 /**
  * Available only when both peers negotiate renewal. Sequence starts at one.
@@ -1883,7 +2777,7 @@ export type DiagnosticRenew = Message<'althar.worker.v1.DiagnosticRenew'> & {
  * Describes the message althar.worker.v1.DiagnosticRenew.
  * Use `create(DiagnosticRenewSchema)` to create a new message.
  */
-export const DiagnosticRenewSchema: GenMessage<DiagnosticRenew> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 51)
+export const DiagnosticRenewSchema: GenMessage<DiagnosticRenew> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 71)
 
 /**
  * A renewal confirms the current authority and never authorizes another start.
@@ -1917,7 +2811,7 @@ export type DiagnosticLease = Message<'althar.worker.v1.DiagnosticLease'> & {
  * Describes the message althar.worker.v1.DiagnosticLease.
  * Use `create(DiagnosticLeaseSchema)` to create a new message.
  */
-export const DiagnosticLeaseSchema: GenMessage<DiagnosticLease> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 52)
+export const DiagnosticLeaseSchema: GenMessage<DiagnosticLease> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 72)
 
 /**
  * Raw stdout, emitted before the result on the claiming stream. Offsets are
@@ -1951,7 +2845,61 @@ export type DiagnosticLog = Message<'althar.worker.v1.DiagnosticLog'> & {
  * Describes the message althar.worker.v1.DiagnosticLog.
  * Use `create(DiagnosticLogSchema)` to create a new message.
  */
-export const DiagnosticLogSchema: GenMessage<DiagnosticLog> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 53)
+export const DiagnosticLogSchema: GenMessage<DiagnosticLog> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 73)
+
+/**
+ * @generated from message althar.worker.v1.AgentWorkerRemoved
+ */
+export type AgentWorkerRemoved = Message<'althar.worker.v1.AgentWorkerRemoved'> & {}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerRemoved.
+ * Use `create(AgentWorkerRemovedSchema)` to create a new message.
+ */
+export const AgentWorkerRemovedSchema: GenMessage<AgentWorkerRemoved> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 74)
+
+/**
+ * @generated from message althar.worker.v1.AgentWorkerUpdate
+ */
+export type AgentWorkerUpdate = Message<'althar.worker.v1.AgentWorkerUpdate'> & {}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerUpdate.
+ * Use `create(AgentWorkerUpdateSchema)` to create a new message.
+ */
+export const AgentWorkerUpdateSchema: GenMessage<AgentWorkerUpdate> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 75)
+
+/**
+ * Where an update the home asked for got to, as the worker's updater said.
+ *
+ * @generated from message althar.worker.v1.AgentWorkerUpdateState
+ */
+export type AgentWorkerUpdateState = Message<'althar.worker.v1.AgentWorkerUpdateState'> & {
+  /**
+   * @generated from field: althar.worker.v1.AgentWorkerUpdateOutcome outcome = 1;
+   */
+  outcome: AgentWorkerUpdateOutcome
+
+  /**
+   * The newest release its updater found, where it says.
+   *
+   * @generated from field: string version = 2;
+   */
+  version: string
+
+  /**
+   * Why it failed, in the updater's own words; at most 512 characters.
+   *
+   * @generated from field: string message = 3;
+   */
+  message: string
+}
+
+/**
+ * Describes the message althar.worker.v1.AgentWorkerUpdateState.
+ * Use `create(AgentWorkerUpdateStateSchema)` to create a new message.
+ */
+export const AgentWorkerUpdateStateSchema: GenMessage<AgentWorkerUpdateState> = /*@__PURE__*/ messageDesc(file_althar_worker_v1_control, 76)
 
 /**
  * @generated from enum althar.worker.v1.AgentRunOutcome
@@ -2032,6 +2980,52 @@ export type DiagnosticOutcome = (typeof DiagnosticOutcome)[keyof typeof Diagnost
  * Describes the enum althar.worker.v1.DiagnosticOutcome.
  */
 export const DiagnosticOutcomeSchema: GenEnum<DiagnosticOutcome> = /*@__PURE__*/ enumDesc(file_althar_worker_v1_control, 1)
+
+/**
+ * @generated from enum althar.worker.v1.AgentWorkerUpdateOutcome
+ */
+export const AgentWorkerUpdateOutcome = {
+  /**
+   * @generated from enum value: AGENT_WORKER_UPDATE_OUTCOME_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED: 0,
+
+  /**
+   * Its updater started: it restarts into the new release once it has it.
+   *
+   * @generated from enum value: AGENT_WORKER_UPDATE_OUTCOME_STARTED = 1;
+   */
+  STARTED: 1,
+
+  /**
+   * No newer release it trusts.
+   *
+   * @generated from enum value: AGENT_WORKER_UPDATE_OUTCOME_CURRENT = 2;
+   */
+  CURRENT: 2,
+
+  /**
+   * Something of its own runs: it updates later, between runs.
+   *
+   * @generated from enum value: AGENT_WORKER_UPDATE_OUTCOME_WAITING = 3;
+   */
+  WAITING: 3,
+
+  /**
+   * @generated from enum value: AGENT_WORKER_UPDATE_OUTCOME_FAILED = 4;
+   */
+  FAILED: 4,
+} as const
+
+/**
+ * @generated from enum althar.worker.v1.AgentWorkerUpdateOutcome
+ */
+export type AgentWorkerUpdateOutcome = (typeof AgentWorkerUpdateOutcome)[keyof typeof AgentWorkerUpdateOutcome] | UnknownEnum
+
+/**
+ * Describes the enum althar.worker.v1.AgentWorkerUpdateOutcome.
+ */
+export const AgentWorkerUpdateOutcomeSchema: GenEnum<AgentWorkerUpdateOutcome> = /*@__PURE__*/ enumDesc(file_althar_worker_v1_control, 2)
 
 /**
  * The worker initiates the stream. Authentication belongs to the transport;

@@ -5,7 +5,7 @@ import type { KeptSetup, RepositorySetup } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 
 /*
  * Each repository's setup as the person changes it in Running (ADR-080):

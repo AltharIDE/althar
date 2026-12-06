@@ -1,7 +1,9 @@
-import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+
+import { answer, hear } from '../ipc/ipc'
 
 import { type Rect, isViewport } from './devices'
-import { isPageMove, type PagePin } from './page'
+import { isPageMove, type PagePin, runKnownOf } from './page'
 import type { Pages } from './pages'
 
 /*
@@ -54,80 +56,80 @@ export const handlePages = (pages: Pages, mine: (contents: WebContents) => boole
     return owner
   }
 
-  ipcMain.handle('althar:page-open', (event, owner: unknown, address: unknown) => {
+  answer('althar:page-open', (event, owner: unknown, address: unknown, run: unknown) => {
     from(event)
     const asked = textOf(address, LONGEST_ADDRESS)
     if (asked === null) throw new Error('That isn’t an address.')
-    return pages.open(ownerIn(owner), asked)
+    return pages.open(ownerIn(owner), asked, runKnownOf(run) ?? undefined)
   })
-  ipcMain.handle('althar:pages-states', (event) => {
+  answer('althar:pages-states', (event) => {
     from(event)
     return pages.states()
   })
   // Sent every frame while the person drags the workbench's edge: no answer is waited for.
-  ipcMain.on('althar:page-show', (event, owner: unknown, panel: unknown, where: unknown) => {
+  hear('althar:page-show', (event, owner: unknown, panel: unknown, where: unknown) => {
     if (!mine(event.sender) || typeof owner !== 'string') return
     const window = BrowserWindow.fromWebContents(event.sender)
     // Where the window shows it, so an agent can say; anything else is left out.
     if (window !== null)
       pages.show(window, owner, panel === null ? null : rectOf(panel), where === 'beside' || where === 'tab' ? where : undefined)
   })
-  ipcMain.handle('althar:page-move', (event, owner: unknown, move: unknown) => {
+  answer('althar:page-move', (event, owner: unknown, move: unknown) => {
     from(event)
     if (!isPageMove(move)) throw new Error('A page can’t go there.')
     pages.move(ownerIn(owner), move)
   })
-  ipcMain.handle('althar:page-viewport', (event, owner: unknown, viewport: unknown) => {
+  answer('althar:page-viewport', (event, owner: unknown, viewport: unknown) => {
     from(event)
     if (!isViewport(viewport)) throw new Error('No viewport is named so.')
     pages.viewport(ownerIn(owner), viewport)
   })
-  ipcMain.handle('althar:page-point', (event, owner: unknown) => {
+  answer('althar:page-point', (event, owner: unknown) => {
     from(event)
     return pages.point(ownerIn(owner))
   })
-  ipcMain.handle('althar:page-stop-pointing', (event, owner: unknown) => {
+  answer('althar:page-stop-pointing', (event, owner: unknown) => {
     from(event)
     pages.stopPointing(ownerIn(owner))
   })
-  ipcMain.handle('althar:page-pins', (event, owner: unknown, pins: unknown) => {
+  answer('althar:page-pins', (event, owner: unknown, pins: unknown) => {
     from(event)
     const list = pinsOf(pins)
     if (list === null) throw new Error('Those aren’t pins.')
     return pages.pins(ownerIn(owner), list)
   })
-  ipcMain.handle('althar:page-find', (event, owner: unknown, selector: unknown, address: unknown) => {
+  answer('althar:page-find', (event, owner: unknown, selector: unknown, address: unknown) => {
     from(event)
     const said = textOf(selector, 4_000)
     const at = textOf(address, LONGEST_ADDRESS)
     if (said === null || at === null) throw new Error('That isn’t an element on a page.')
     return pages.find(ownerIn(owner), said, at)
   })
-  ipcMain.handle('althar:page-still', (event, owner: unknown) => {
+  answer('althar:page-still', (event, owner: unknown) => {
     from(event)
     return pages.still(ownerIn(owner))
   })
-  ipcMain.handle('althar:page-cover', (event, owner: unknown, covered: unknown) => {
+  answer('althar:page-cover', (event, owner: unknown, covered: unknown) => {
     from(event)
     pages.cover(ownerIn(owner), covered === true)
   })
-  ipcMain.handle('althar:page-outside', (event, owner: unknown, what: unknown) => {
+  answer('althar:page-outside', (event, owner: unknown, what: unknown) => {
     from(event)
     pages.outside(ownerIn(owner), what === 'download' ? 'download' : 'page')
   })
-  ipcMain.handle('althar:page-dismiss', (event, owner: unknown) => {
+  answer('althar:page-dismiss', (event, owner: unknown) => {
     from(event)
     pages.dismiss(ownerIn(owner))
   })
-  ipcMain.handle('althar:page-close', (event, owner: unknown) => {
+  answer('althar:page-close', (event, owner: unknown) => {
     from(event)
     return pages.close(ownerIn(owner))
   })
-  ipcMain.handle('althar:page-clear', (event, owner: unknown) => {
+  answer('althar:page-clear', (event, owner: unknown) => {
     from(event)
     return pages.clear(ownerIn(owner))
   })
-  ipcMain.handle('althar:pages-clear', (event) => {
+  answer('althar:pages-clear', (event) => {
     from(event)
     return pages.clearAll()
   })

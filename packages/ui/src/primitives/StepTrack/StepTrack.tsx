@@ -1,6 +1,6 @@
 import { TaskStatus, TrackStep } from '../../foundations/vocabulary'
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
 import { VisuallyHidden } from '../VisuallyHidden/VisuallyHidden'
 import s from './StepTrack.module.css'
 

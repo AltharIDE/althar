@@ -1,0 +1,163 @@
+/*
+ * The home page's drawings in their light tone (home/bodies/desktop/styled), for the docs: a lit paper ground, a field
+ * of dots, white nodes with a lit edge, the home ringed, the lines lit cobalt to violet. Sizes are in cqw, of the
+ * scene's width; a scene's height is `--h` in the same units.
+ */
+
+.scene {
+  --ink: #141417;
+  --ink2: #45454c;
+  --ink3: #6f6f77;
+  --cobalt: #2b3bff;
+  --violet: #7a3ff0;
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: 100 / var(--h);
+  overflow: hidden;
+  border-radius: 16px;
+  background: #f6f4ef;
+  box-shadow: 0 0 0 1px rgba(20, 20, 28, 0.07), 0 18px 40px -24px rgba(64, 44, 20, 0.25);
+  color: var(--ink);
+  user-select: none;
+}
+.scene p { margin: 0; }
+
+.ground { position: absolute; inset: 0; background:
+  radial-gradient(ellipse 70% 60% at 50% 30%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 70%),
+  radial-gradient(ellipse 95% 85% at 50% 35%, #fcfbf8 0%, #f8f6f1 50%, #f1eee7 100%); }
+.dots {
+  position: absolute; inset: 0;
+  background-image: radial-gradient(circle, rgba(20, 20, 28, 0.17) 0.6px, transparent 1.15px);
+  background-size: 2.5cqw 2.5cqw;
+  -webkit-mask-image: radial-gradient(ellipse 62% 70% at 50% 45%, #000 15%, rgba(0, 0, 0, 0.45) 55%, transparent 85%);
+  mask-image: radial-gradient(ellipse 62% 70% at 50% 45%, #000 15%, rgba(0, 0, 0, 0.45) 55%, transparent 85%);
+  opacity: 0.6;
+}
+.vig { position: absolute; inset: 0; background: radial-gradient(ellipse 80% 78% at 50% 44%, rgba(120, 96, 60, 0) 62%, rgba(120, 96, 60, 0.07) 100%); pointer-events: none; }
+
+/* The lines: lit, with a soft glow under each. */
+.wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+/* The lines: dotted, quiet, cobalt to violet. */
+.line { fill: none; stroke-width: 0.55; stroke-linecap: round; stroke-dasharray: 0 1.5; opacity: 0.85; }
+
+/* A computer: its node, its name, and what it does there, under it. */
+.place {
+  position: absolute; z-index: 2;
+  left: calc(var(--x) * 1cqw); top: calc(var(--y) * 1cqw);
+  display: flex; flex-direction: column; align-items: center;
+  width: 30cqw; margin-left: -15cqw; margin-top: -5cqw;
+  text-align: center;
+}
+.node {
+  position: relative; display: grid; place-items: center;
+  width: 10cqw; height: 10cqw; border-radius: 50%;
+  background: radial-gradient(circle at 50% 24%, #ffffff 0%, #fbfaf7 55%, #f0ede6 100%);
+  box-shadow: 0 0.1cqw 0.25cqw rgba(64, 44, 20, 0.08), 0 1.1cqw 2.4cqw -0.6cqw rgba(64, 44, 20, 0.22);
+  color: var(--ink);
+}
+.node::before { content: ''; position: absolute; inset: 0; border-radius: 50%; padding: 1px;
+  background: linear-gradient(180deg, rgba(20, 20, 28, 0.06), rgba(43, 59, 255, 0.22) 60%, rgba(122, 63, 240, 0.42));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.node :global(svg) { position: relative; width: 4.2cqw; height: 4.2cqw; }
+/* Several: two more nodes behind, each a step back. */
+.several { box-shadow: 0 0.1cqw 0.25cqw rgba(64, 44, 20, 0.08), 0 1.1cqw 2.4cqw -0.6cqw rgba(64, 44, 20, 0.22),
+  1.6cqw -1.1cqw 0 -0.3cqw #f4f1eb, 1.6cqw -1.1cqw 0 -0.2cqw rgba(20, 20, 28, 0.1),
+  3.2cqw -2.2cqw 0 -0.9cqw #efece5, 3.2cqw -2.2cqw 0 -0.8cqw rgba(20, 20, 28, 0.07); }
+
+/* The home: the light's centre, ringed, its node lit. */
+.home .node { color: var(--cobalt); box-shadow: 0 0 0 0.5cqw rgba(43, 59, 255, 0.08), 0 0 3cqw rgba(43, 59, 255, 0.28), 0 1.1cqw 2.4cqw -0.6cqw rgba(64, 44, 20, 0.2); }
+.ringA, .ringB { position: absolute; left: 50%; top: 5cqw; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%);
+  -webkit-mask: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.5) 55%, transparent 85%); mask: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.5) 55%, transparent 85%); }
+.ringA { width: 17cqw; height: 17cqw; box-shadow: inset 0 0 0 1px rgba(43, 59, 255, 0.16); background: radial-gradient(closest-side, rgba(43, 59, 255, 0.09), rgba(122, 63, 240, 0.04) 60%, transparent); }
+.ringB { width: 25cqw; height: 25cqw; box-shadow: inset 0 0 0 1px rgba(20, 20, 28, 0.06); }
+
+.name { position: relative; margin-top: 1.8cqw; font-size: max(10.5px, 2.7cqw); font-weight: 620; letter-spacing: -0.01em; line-height: 1.2; color: var(--ink); white-space: nowrap; }
+.roles { position: relative; display: grid; justify-items: center; gap: 0.55cqw; margin-top: 1cqw; }
+.role { display: inline-flex; align-items: center; gap: 0.7cqw; font-size: max(9.5px, 2.25cqw); line-height: 1.25; color: var(--ink3); white-space: nowrap; }
+.role :global(svg) { width: max(10px, 2.4cqw); height: max(10px, 2.4cqw); color: var(--ink2); }
+.homeRole { font-weight: 600; color: var(--cobalt); }
+.n { font: 600 max(9px, 1.9cqw) var(--mono); color: var(--cobalt); }
+.homeRole::before { content: ''; width: 0.9em; height: 0.9em; margin-right: 0.15em; border-radius: 0.2em; background: var(--cobalt); box-shadow: 0 0 0 0.2em rgba(43, 59, 255, 0.12), 0 0 0.6em rgba(43, 59, 255, 0.35); transform: scale(0.7); }
+
+/* ---- The four setups: two to a row, each its scene and then its words ---- */
+
+.setups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 20px; }
+.setup { display: grid; gap: 12px; align-content: start; }
+.words { display: grid; gap: 3px; }
+.words p { margin: 0; }
+.title { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 620; color: var(--t-1); }
+.title span { font: 600 11.5px var(--mono); color: var(--live); }
+.says { font-size: 14px; line-height: 1.45; color: var(--t-2); }
+.sleeps { display: flex; align-items: center; gap: 7px; margin-top: 4px !important; font-size: 13px; color: var(--t-3); }
+.sleeps::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--t-4); }
+.awake { color: var(--live); font-weight: 560; }
+.awake::before { background: var(--live); box-shadow: 0 0 0 3px rgba(43, 59, 255, 0.12), 0 0 8px rgba(43, 59, 255, 0.45); }
+
+@media (max-width: 640px) {
+  .setups { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- A task's round trip, as a sequence: the steps in words, then the lanes ---- */
+
+.sequence { display: grid; gap: 18px; }
+.seqSteps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.seqSteps li { display: flex; gap: 12px; font-size: 14.5px; line-height: 1.55; color: var(--t-1); }
+.seqSteps span { display: grid; flex: none; place-items: center; width: 21px; height: 21px; margin-top: 1px; border-radius: 50%; background: var(--n-4); font: 600 11px var(--mono); color: var(--t-2); }
+
+.diagram {
+  --worker: #2e8c46; --home: var(--live); --host: var(--t-1);
+  --x: calc((var(--k) * 2 + 1) / 6 * 100%);
+  padding: 22px 0 18px; border-radius: 10px;
+  background-color: var(--n-1);
+  background-image: radial-gradient(circle, rgba(20, 20, 28, 0.12) 0.7px, transparent 1.2px);
+  background-size: 14px 14px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.worker { --tone: var(--worker); }
+.home { --tone: var(--home); }
+.host { --tone: var(--host); }
+
+/* The parties: a short bar in each one's colour, then its name. */
+.parties { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0 0 6px; list-style: none; }
+.parties li { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 13px; font-weight: 560; color: var(--t-1); }
+.parties li::before { content: ''; width: 3px; height: 14px; border-radius: 2px; background: var(--tone); }
+
+/* The steps, across a line down from each party. */
+.beats { position: relative; margin: 0; padding: 8px 0 6px; list-style: none;
+  background:
+    linear-gradient(var(--line-3), var(--line-3)) calc(100% / 6) 0 / 1px 100% no-repeat,
+    linear-gradient(var(--line-3), var(--line-3)) 50% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--line-3), var(--line-3)) calc(500% / 6) 0 / 1px 100% no-repeat; }
+.beats li { position: relative; height: 54px; }
+
+/* Where a party is at work in a step: a bar on its line, in its colour. */
+.active { position: absolute; top: 11px; bottom: 11px; left: calc((var(--k) * 2 + 1) / 6 * 100% - 1.5px); width: 3px; border-radius: 2px; background: var(--tone); }
+
+/* A card: what passes, or what a party does. */
+.card {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  display: flex; align-items: baseline; justify-content: center; gap: 7px;
+  padding: 7px 10px; border-radius: 7px; background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(20, 20, 28, 0.06);
+  font: 500 12.5px/1.3 var(--mono); letter-spacing: -0.01em; color: var(--t-1); white-space: nowrap;
+}
+.beatN { flex: none; font: 600 10.5px var(--mono); color: var(--t-3); }
+
+/* What passes: the card between the two lines, an arrow from the one acting to it and on to the other. */
+.message .card { left: calc((var(--a) + var(--b) + 1) / 6 * 100%); transform: translate(-50%, -50%); }
+.message::before { content: ''; position: absolute; top: 50%; height: 1px;
+  left: calc((var(--a) * 2 + 1) / 6 * 100% + 6px); right: calc(100% - (var(--b) * 2 + 1) / 6 * 100% + 6px); background: var(--t-4); }
+.often::before { background: repeating-linear-gradient(90deg, var(--t-4) 0 4px, transparent 4px 7px); }
+.message::after { content: ''; position: absolute; top: calc(50% - 4px); border: 4px solid transparent;
+  left: calc((var(--b) * 2 + 1) / 6 * 100% - 12px); border-left: 6px solid var(--t-3); border-right: 0; }
+.back::after { left: calc((var(--a) * 2 + 1) / 6 * 100% + 6px); border-left: 0; border-right: 6px solid var(--t-3); }
+
+/* What a party does by itself: a card on its own line. */
+.self .card { left: calc((var(--k) * 2 + 1) / 6 * 100%); transform: translate(-50%, -50%); }
+
+@media (max-width: 640px) {
+  .beats li { height: 50px; }
+  .card { padding: 5px 6px; font-size: 10.5px; gap: 4px; }
+  .parties li { font-size: 12px; }
+}

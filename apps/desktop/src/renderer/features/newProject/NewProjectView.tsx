@@ -1,18 +1,20 @@
 import { useState } from 'react'
 
-import { keys, LinkButton, modKey, OtherTools, RepositoryPick } from '@althar/ui'
+import { keys, modKey } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
+import { OtherTools, RepositoryPick } from '@althar/ui/setup'
 import { homeWelcomeText, NewProject, olderLine, UpdateHome } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
-import { device, platform } from '../../shared/device'
-import { codeHostOf } from '../../shared/remotes'
+import { useServices } from '../../data/Services'
+import { device, platform } from '../../shared/words/device'
+import { codeHostOf } from '../../shared/repositories/remotes'
 import { ConnectDialog, type Opening, openingFor } from '../connections/ConnectDialog'
 import type { ConnectionsModel } from '../connections/useConnections'
 import { words as elsewhereWords } from '../elsewhere/tiles'
 import { useElsewhere } from '../elsewhere/useElsewhere'
 import { useHomeName, useHomeUpdating } from '../homes/useHomes'
-import { factsOf, useFound } from '../../shared/found'
+import { factsOf, useFound } from '../../shared/repositories/found'
 import type { DraftError } from './draft'
 import s from './NewProject.module.css'
 import { SetupSide } from './SetupSide'
@@ -123,6 +125,7 @@ export function NewProjectView({
             name={home.name}
             update={updating.offer}
             onUpdate={updating.onUpdate}
+            onCancelUpdate={updating.onCancelUpdate}
             onCheckAgain={updating.onCheckAgain}
             copied={copied}
             onCopy={() => {

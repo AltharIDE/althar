@@ -1,9 +1,10 @@
 import type { BoardCall, BoardTask, ChangeSummary } from '@althar/contracts'
-import { TaskStatus, type StartedTone } from '@althar/ui'
+import { TaskStatus, taskStatusText } from '@althar/ui/foundations'
+import { type StartedTone } from '@althar/ui/thread'
 
-import { callKindOf } from '../../shared/calls'
-import { factsOf } from '../../shared/standing'
-import { isFolded } from '../../shared/steps'
+import { callKindOf } from '../../shared/calls/calls'
+import { factsOf } from '../../shared/tasks/standing'
+import { isFolded } from '../../shared/tasks/steps'
 import { readyCardOf, runningCardOf, stoppedCardOf, text } from './BoardView'
 
 /*
@@ -26,7 +27,7 @@ export const startedText = {
   /** A held plan starts only when the person says. */
   held: 'Held',
   heldWhy: 'Starts when you say',
-  needsYou: 'Needs you',
+  needsYou: taskStatusText[TaskStatus.Yours],
   merged: 'Merged',
   kept: 'Kept for later',
   /** Stopped, its work gone on in another task. */

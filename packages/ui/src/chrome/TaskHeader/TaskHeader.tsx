@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskStatus, TrackStep } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { HoverCard, Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Segmented, type SegmentedOption } from '../../primitives/Segmented/Segmented'
 import { StepTrack, type TrackItem } from '../../primitives/StepTrack/StepTrack'

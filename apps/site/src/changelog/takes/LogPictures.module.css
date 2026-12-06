@@ -707,3 +707,138 @@
   .unAsk { transform: translate(-50%, -50%); }
   .unDraftWords, .unSum { animation: none; }
 }
+
+/* ---- 0.10.0: your own workers ---- */
+
+/* The kit's drawing of them (YourWorkers), in the log's colours: the warm dark for its ground, light lines, the pale cobalt. */
+.art .fleet {
+  --yw-ground: #120e0b;
+  --yw-ink: var(--t1);
+  --yw-ink-2: var(--t2);
+  --yw-ink-3: var(--t3);
+  --yw-orbit: rgba(255, 240, 215, 0.17);
+  --yw-live: var(--live);
+  --yw-bezel: #0b0a09;
+  --yw-alu: #3d3a36;
+  --yw-alu-lo: #2a2825;
+  --yw-alu-hi: #6b665e;
+  --yw-shadow: #000;
+  --yw-screen: var(--win);
+  --yw-menu: var(--bar);
+  --yw-chip: var(--raised);
+  --yw-term: #24211d;
+  --yw-term-edge: rgba(255, 240, 215, 0.22);
+  --yw-term-1: #f2f0ea;
+  --yw-term-3: #a9a39a;
+  --yw-term-live: #aab3ff;
+  --yw-term-rule: rgba(255, 240, 215, 0.1);
+  --yw-ok: var(--ok);
+  --yw-del: #e58b7a;
+  max-width: none;
+}
+
+/* ---- 0.11.0: Althar Design ---- */
+
+.dsHead { display: flex; align-items: center; gap: 0.6em; height: 2.7em; padding: 0 1em; border-bottom: 1px solid var(--line); font-size: 0.86em; color: var(--t2); white-space: nowrap; }
+.dsHead b { color: var(--t1); font-weight: 550; }
+/* No version yet while the first is drawn; its room is kept. */
+.dsHead [data-none='true'] { visibility: hidden; }
+.dsBody { display: grid; grid-template-columns: 17em minmax(0, 1fr); height: 28em; }
+.dsTalk { display: flex; flex-direction: column; gap: 1em; min-width: 0; padding: 1.2em 1.2em; border-right: 1px solid var(--line); font-size: 0.9em; }
+/* Each says its piece in its turn, in room already there. */
+.dsTalk > [data-shown] { transition: opacity 0.5s, transform 0.7s var(--ease-out); }
+.dsTalk > [data-shown='false'] { opacity: 0; transform: translateY(0.4em); }
+
+/* The canvas: the boards side by side on its dotted ground. */
+.dsCanvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 11.4em));
+  align-content: center;
+  justify-content: center;
+  gap: 1.5em;
+  min-width: 0;
+  padding: 0 1.2em;
+  background: #141210 radial-gradient(circle, rgba(255, 238, 220, 0.09) 1px, transparent 1.4px) 0 0 / 1.6em 1.6em;
+}
+.dsBoard { position: relative; display: grid; gap: 0.5em; min-width: 0; }
+.dsName { font-size: 0.78em; color: var(--t3); white-space: nowrap; }
+/* A board being drawn: halftone dots in rings of light, until its page lands over them. */
+.dsScreen {
+  position: relative;
+  height: 22em;
+  overflow: hidden;
+  border-radius: 0.9em;
+  background: radial-gradient(circle, rgba(255, 240, 215, 0.22) 1px, transparent 1.5px) 50% 50% / 0.8em 0.8em, #1d1a17;
+  box-shadow: 0 0 0 1px var(--line-2), 0 1.2em 2.4em -1.2em rgba(0, 0, 0, 0.8);
+}
+.dsScreen::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6em;
+  height: 6em;
+  margin: -3em;
+  border-radius: 50%;
+  border: 1px solid var(--live);
+  opacity: 0;
+  animation: dsRing 1.8s ease-out infinite;
+}
+@keyframes dsRing {
+  from { opacity: 0.7; transform: scale(0.2); }
+  to { opacity: 0; transform: scale(2.4); }
+}
+.dsPage { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 0.9em; padding: 1.1em 0.9em 0.9em; background: #f6f2ea; color: #1c1a17; opacity: 0; transition: opacity 0.6s; }
+.dsScreen[data-drawn='true'] .dsPage { opacity: 1; }
+.dsBrand { display: inline-flex; align-items: center; gap: 0.35em; font-size: 0.86em; font-weight: 700; letter-spacing: -0.02em; }
+.dsBrand::before { content: ''; width: 0.75em; height: 0.75em; border-radius: 0.22em; background: #2f6f7a; }
+.dsSmall { font-size: 0.74em; color: #6e695f; }
+.dsRows { display: grid; gap: 0.7em; padding: 0.7em 0; border-block: 1px solid rgba(28, 26, 23, 0.12); }
+.dsRows i { height: 0.45em; border-radius: 1em; background: rgba(28, 26, 23, 0.14); }
+.dsRows i:nth-child(2) { width: 72%; }
+.dsRows i:nth-child(3) { width: 84%; }
+.dsSum { display: flex; justify-content: space-between; font-size: 0.84em; font-weight: 650; }
+.dsSum i { font-style: normal; font-weight: 400; color: #6e695f; }
+.dsPay { margin-top: auto; padding: 0.6em 0; border-radius: 0.55em; background: #2f6f7a; color: #fff; font-size: 0.8em; font-weight: 600; text-align: center; white-space: nowrap; }
+.dsDark { background: #1c1a17; }
+.dsBig { font-size: 1.55em; font-weight: 700; letter-spacing: -0.035em; white-space: nowrap; }
+.dsCard { display: flex; flex-direction: column; justify-content: space-between; height: 6.4em; padding: 0.8em; border-radius: 0.7em; background: linear-gradient(135deg, #b4532a, #7d351b); color: #fff; font-family: var(--mono); font-size: 0.76em; }
+.dsCard i { width: 2em; height: 1.4em; border-radius: 0.3em; background: rgba(255, 255, 255, 0.55); }
+
+/* B, which version 2 changes: its three parts keep their places in one box and move, the total to the top, Pay wide at the foot. */
+.dsB { position: relative; flex: 1; }
+.dsB > * { position: absolute; left: 0; right: 0; transition: top 0.8s var(--ease-out), transform 0.8s var(--ease-out), left 0.8s var(--ease-out); }
+.dsRowsB { top: 0; }
+.dsB .dsBig { top: 7em; transform-origin: 0 0; transform: scale(0.7); }
+.dsPayB { top: 13.2em; left: 52%; padding: 0.6em 0; border-radius: 0.55em; background: #2f6f7a; color: #fff; font-size: 0.8em; font-weight: 600; text-align: center; }
+.dsB[data-v2='true'] .dsRowsB { top: 5.4em; }
+.dsB[data-v2='true'] .dsBig { top: 0.1em; transform: scale(1.12); }
+.dsB[data-v2='true'] .dsPayB { top: 20.6em; left: 0; }
+
+/* The comment on B, under the total wherever it stands, and the download of that board, over its top right beside its name. */
+.dsPin { position: absolute; z-index: 1; top: 18.2em; left: 46%; display: flex; align-items: center; gap: 0.5em; opacity: 0; transform: translateY(0.3em); transition: opacity 0.5s, transform 0.6s var(--ease-out), top 0.8s var(--ease-out); }
+.dsPin[data-shown='true'] { opacity: 1; transform: none; }
+.dsPin[data-done='true'] { top: 8.2em; }
+.dsPin > i { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 50%; background: var(--live); color: #0c0e2a; font-size: 0.8em; font-style: normal; font-weight: 700; box-shadow: 0 0 0 0.2em #f6f2ea, 0 0 1em rgba(90, 104, 255, 0.6); }
+.dsPin > span { padding: 0.45em 0.75em; border-radius: 0.55em; background: var(--raised); color: var(--t1); font-size: 0.82em; white-space: nowrap; box-shadow: 0 0 0 1px rgba(150, 160, 255, 0.4), 0 1em 2em -0.8em rgba(0, 0, 0, 0.6); }
+.dsGet { position: absolute; z-index: 1; top: -0.7em; right: 0; opacity: 0; transform: translateY(0.3em); transition: opacity 0.4s, transform 0.5s var(--ease-out); }
+.dsGet[data-shown='true'] { opacity: 1; transform: none; }
+.dsGetAt { display: inline-grid; place-items: center; width: 2em; height: 2em; border-radius: 0.5em; background: var(--raised); box-shadow: 0 0 0 1px var(--line-3); }
+.dsMenu { position: absolute; top: 2.4em; left: 0; display: grid; gap: 0.15em; padding: 0.4em; border-radius: 0.6em; background: var(--raised); box-shadow: 0 0 0 1px var(--line-3), 0 1.4em 2.4em -0.8em rgba(0, 0, 0, 0.7); font-size: 0.82em; white-space: nowrap; }
+.dsMenu > span { display: flex; align-items: center; gap: 0.3em; padding: 0.25em 0.45em; }
+.dsMenu b { width: 2.8em; font-weight: 550; }
+.dsMenu i { padding: 0.1em 0.4em; border-radius: 0.35em; font-style: normal; color: var(--t3); }
+.dsMenu i[data-picked='true'] { background: rgba(138, 149, 255, 0.22); color: var(--t1); }
+
+/* Narrow: the boards over their chat. */
+@container (max-width: 560px) {
+  .dsBody { grid-template-columns: minmax(0, 1fr); grid-template-rows: 27em 15em; height: auto; }
+  .dsCanvas { order: -1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6em; padding: 0 0.8em; border-bottom: 1px solid var(--line); font-size: 0.8em; }
+  .dsTalk { gap: 0.7em; padding: 0.9em 1em; border-right: 0; font-size: 0.86em; }
+  .dsTalk .unDraft { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsScreen::before { animation: none; }
+  .dsTalk > [data-shown='false'], .dsPin, .dsGet { transform: none; }
+}

@@ -102,8 +102,8 @@ test('adds a fresh Linux machine as a worker over SSH, picks its project and sig
     // A task on it: planned, set to run on build-box, started; its lead answers from the worker.
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     await tabs.getByRole('button', { name: 'Close Settings' }).click()
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await planTask(page, 'Say hello from the worker')
     const plan = page
       .locator('[data-rhythm="card"]')
@@ -137,13 +137,13 @@ test('adds a fresh Linux machine as a worker over SSH, picks its project and sig
     await main.getByRole('button', { name: 'Add a worker', exact: true }).click()
     const codeDialog = page.getByRole('dialog', { name: `Add a worker to ${THIS}` })
     await codeDialog.getByRole('radio', { name: 'With a code' }).click()
-    const line = codeDialog.getByText(/althar-worker\.sh \| sh -s -- join/)
+    const line = codeDialog.getByText(/althar-worker\.sh \| ALTHAR_RELEASE_BASE=\S+ sh -s -- join/)
     await expect(line).toBeVisible({ timeout: 60_000 })
     await shoot(page, '9-with-a-code', codeDialog)
     execFileSync(withCode, [(await line.textContent()) ?? ''], { stdio: 'inherit', timeout: 10 * 60_000 })
     await codeDialog.getByRole('button', { name: 'Close' }).click()
     await expect(main.getByRole('button', { name: /^laptop-box/ })).toBeVisible({ timeout: 120_000 })
-    await expect(main.getByRole('button', { name: /^laptop-box/ })).toContainText('Ready for a task')
+    await expect(main.getByRole('button', { name: /^laptop-box/ })).toContainText(/Takes \d+ tasks? at/)
     await shoot(page, '10-two-workers')
   } finally {
     await electronApp.close()

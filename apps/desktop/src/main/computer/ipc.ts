@@ -1,23 +1,27 @@
 import { computerCallOf, computerDecisionOf, computerOwnerOf, type ComputerDone } from '@althar/runtime/computerBridge'
-import { ipcMain, type WebContents } from 'electron'
+import type { WebContents } from 'electron'
 
+import { answer, type Answering } from '../ipc/ipc'
 import type { ComputerSessions } from './sessions'
 
 const task = (value: unknown): value is string => typeof value === 'string' && /^task_[0-9a-f]{32}$/.test(value)
 
 export const handleComputerWindow = (sessions: ComputerSessions, mine: (sender: WebContents) => boolean) => {
-  const handle = (name: string, use: (...args: ReadonlyArray<unknown>) => unknown) =>
-    ipcMain.handle(`althar:computer-${name}`, (event, ...args: ReadonlyArray<unknown>) => {
+  const handle = <C extends 'althar:computer-states' | 'althar:computer-allow' | 'althar:computer-control'>(
+    channel: C,
+    use: Answering<C>,
+  ) =>
+    answer(channel, (event, ...args) => {
       if (!mine(event.sender) || event.senderFrame !== event.sender.mainFrame)
         throw new Error('This window cannot control computer access.')
-      return use(...args)
+      return use(event, ...args)
     })
-  handle('states', () => sessions.states())
-  handle('allow', (id, raw) => {
+  handle('althar:computer-states', () => sessions.states())
+  handle('althar:computer-allow', (_event, id, raw) => {
     const decision = computerDecisionOf(raw)
     return task(id) && decision !== null && sessions.allow(id, decision)
   })
-  handle('control', (id, action) => {
+  handle('althar:computer-control', (_event, id, action) => {
     if (!task(id)) return false
     if (action === 'stop') return sessions.stop(id)
     if (action === 'pause') return sessions.pause(id)

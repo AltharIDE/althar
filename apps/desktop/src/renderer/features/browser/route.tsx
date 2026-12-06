@@ -1,11 +1,12 @@
 import { createRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useEffect } from 'react'
 
-import { CommentChip, Room } from '@althar/ui'
+import { CommentChip } from '@althar/ui/composer'
+import { Room } from '@althar/ui/foundations'
 
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { rootRoute } from '../../root'
-import { composerComment, drop, useComments } from '../../shared/comments'
+import { composerComment, drop, useComments } from '../../shared/composer/comments'
 import { type Origin, pages, usePage } from './pages'
 import { PageView } from './PageView'
 import s from './PageTab.module.css'
