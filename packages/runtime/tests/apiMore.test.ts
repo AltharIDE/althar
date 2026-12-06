@@ -13,8 +13,9 @@ import { fakeAgentMain, scenarios } from '@althar/provider-adapters/testing'
 import { createDeviceKey } from '@althar/transport-node'
 import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effect'
+import { Context, Deferred, Duration, Effect, Fiber, Layer, Logger, References, Stream } from 'effect'
 import { RpcClient } from 'effect/rpc'
+import type { ActorId } from '@althar/domain'
 import { until } from '@althar/testing/effect'
 
 import { connection, services, text } from '../src/Api'
@@ -25,6 +26,7 @@ import { Folders } from '../src/Folders'
 import { git as gitOf, treeOf, untouched } from '../src/git'
 import { Helpers } from '../src/Helpers'
 import { Secrets } from '../src/Secrets'
+import { workerOpened } from '../src/taskPlaces'
 import type { ToolAccess } from '../src/ToolServer'
 import type { WorkerExecution } from '../src/workerExecution'
 
@@ -44,6 +46,8 @@ const connected = (
     readonly editors?: RuntimeOptions['editors']
     readonly workers?: RuntimeOptions['workers']
     readonly countdown?: Duration.Duration
+    /** Where the runtime logs, in place of the console: its tools and its loops log there too. */
+    readonly logged?: Layer.Layer<never>
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -64,7 +68,7 @@ const connected = (
         ...(options.workers === undefined ? {} : { workers: options.workers }),
         ...(options.editors === undefined ? {} : { editors: options.editors }),
       }),
-    )
+    ).pipe(options.logged === undefined ? (effect) => effect : Effect.provide(options.logged))
     const connect = (kind: 'window' | 'socket', identity?: ClientIdentity) =>
       Effect.gen(function* () {
         const channel = new MessageChannel()
@@ -1536,14 +1540,24 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           readiness: READY,
         })
         // As the home's own platform does: a checkpoint reaches only a checkout its lead has open on the worker now
-        // (workerHome/execution.ts), and a worker may drop off the list of those connected.
+        // (workerHome/execution.ts), and a worker may drop off the list of those connected, or, connected, out of the project.
         const live = new Set<string>()
         let online = true
+        let assigned = true
+        // Holds its lead's start on the worker, once it has chosen it and noted it opens there.
+        let gate: Deferred.Deferred<void> | undefined
+        let opening = 0
         let failing: string | undefined
         let checkpoints = 0
+        // What the runtime logs, with what each line was annotated with.
+        const lines: Array<{ readonly message: unknown; readonly annotations: Readonly<Record<string, unknown>> }> = []
+        const logger = Logger.make((options) =>
+          lines.push({ message: options.message, annotations: { ...options.fiber.getRef(References.CurrentLogAnnotations) } }),
+        )
         const { client, grant, context } = yield* connected({
+          logged: Logger.layer([logger]),
           workers: {
-            list: () => [listed(runner1, 'runner-1'), ...(online ? [listed(runner2, 'runner-2')] : [])],
+            list: () => [listed(runner1, 'runner-1'), ...(online && assigned ? [listed(runner2, 'runner-2')] : [])],
             enrolled: () =>
               [listed(runner1, 'runner-1'), listed(runner2, 'runner-2')].map(({ workerId, name }) => ({
                 workerId,
@@ -1570,6 +1584,8 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
               }),
             open: (request) =>
               Effect.gen(function* () {
+                opening += 1
+                if (gate !== undefined) yield* Deferred.await(gate)
                 live.add(`${request.workerId} ${request.worktree}`)
                 const workerPath = repository()
                 return {
@@ -1609,6 +1625,28 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
         assert.deepStrictEqual(yield* move(runner1), placed('runner-1'))
         assert.deepStrictEqual(yield* move(runner2), placed('runner-2'))
         assert.strictEqual(checkpoints, 0)
+        const workerOf = Effect.map(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.task.workerId ?? null)
+        // Moved while its lead is starting on runner-2: it waits for that start, which opens where it chose, and then brings
+        // its work home from there. A start that had chosen a worker the task has moved from doesn't open there.
+        // Its lead stopped first, so the start is a session of its own, not one taking over from the last.
+        yield* client.StopSession({ commandId: commandId(), threadId: task.threadId })
+        yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session === null)
+        gate = yield* Deferred.make<void>()
+        const started = yield* Effect.forkScoped(client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' }))
+        yield* until(
+          Effect.sync(() => opening),
+          (count) => count === 1,
+        )
+        assert.isFalse(yield* workerOpened(task.id, runner1, 'act_test' as ActorId).pipe(Effect.provideContext(context)))
+        assert.deepStrictEqual(yield* move('home'), { kind: 'waits', why: 'Moves to this home once its lead’s turn ends.' })
+        assert.strictEqual(yield* workerOf, runner2)
+        assert.strictEqual(checkpoints, 0)
+        yield* Deferred.succeed(gate, undefined)
+        gate = undefined
+        yield* Fiber.join(started)
+        yield* until(workerOf, (workerId) => workerId === null)
+        assert.strictEqual(checkpoints, 1)
+        assert.deepStrictEqual(yield* move(runner2), placed('runner-2'))
         // Its lead opens on runner-2 and works there: from now runner-2 may hold work the home hasn't.
         yield* client.Send({
           commandId: commandId(),
@@ -1623,12 +1661,22 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           )
         })
         assert.strictEqual(live.size, 1)
-        // A checkpoint that fails says why, to the person and to the coordinator's tool alike, and the task stays.
+        // A checkpoint that fails says why, to the person and to the coordinator's tool alike, and the task stays. The log
+        // says it too, with the task, the worker and the checkout it couldn't bring home.
         failing = 'The worker did not return its workspace changes.'
         const why =
           'runner-2 couldn’t bring its work home, so it stays there: The worker did not return its workspace changes. Try again, or move it from what its last turn brought home.'
         assert.strictEqual((yield* Effect.flip(move('home'))).message, why)
+        const before = lines.length
         assert.strictEqual(yield* runsOn('home'), `Nothing changed for ${task.slug}: ${why}`)
+        const [folder] = [...live].map((key) => key.slice(runner2.length + 1))
+        assert.deepStrictEqual(
+          lines
+            .slice(before)
+            .filter((line) => String(line.message).includes('A worker couldn’t bring a task’s work home'))
+            .map((line) => line.annotations),
+          [{ task: task.id, worker: runner2, worktree: folder, reason: 'The worker did not return its workspace changes.' }],
+        )
         assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
         // Offline, it is asked nothing, and Reconnect is what puts it right.
         failing = undefined
@@ -1639,13 +1687,16 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           'runner-2 isn’t connected now, so its work stays there. Reconnect it and move it again, or move it from what its last turn brought home.',
         )
         assert.strictEqual(checkpoints, asked)
-        // Back, with its lead's checkout on it gone since: it had one, so its work doesn't count as home.
+        // Back, though no longer one of the project's, with its lead's checkout on it gone since: connected, it is asked, not
+        // told to reconnect; and it had a checkout, so its work doesn't count as home.
         online = true
+        assigned = false
         live.clear()
         assert.strictEqual(
           (yield* Effect.flip(move('home'))).message,
           'runner-2 couldn’t bring its work home, so it stays there: Its lead isn’t running on this worker now, so Althar can’t reach its checkout there. Try again, or move it from what its last turn brought home.',
         )
+        assert.strictEqual(checkpoints, asked + 1)
         assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
         // Asked to, it moves from what its last turn brought home.
         assert.strictEqual((yield* move('home', { fromLastTurn: true })).kind, 'placed')

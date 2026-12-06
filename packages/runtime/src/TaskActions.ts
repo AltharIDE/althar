@@ -41,7 +41,7 @@ import { touchTask } from './cards'
 import { POOL, ToolRefused, ToolServer, type Tool, type ToolAccess } from './ToolServer'
 import { cancelWaitingTurn, upNextMove } from './upNextMoves'
 import { blockersOf, stopWaiting, waitFor } from './waits'
-import { expected, words } from './words'
+import { expected, refusedPlainly, words } from './words'
 
 /*
  * The coordinator and the leads steering a task as the person's buttons do
@@ -1034,6 +1034,11 @@ export class TaskActions extends Context.Service<
             if (error instanceof PushRefused) return Effect.fail(new ToolRefused({ message: pushRefused(error) }))
             if (error instanceof CantMerge) return Effect.fail(new ToolRefused({ message: cantMerge(slug, error) }))
             const said = words(error, (agentId) => agentId)
+            // Refused in the window's words: those, and that nothing changed only where that is certain.
+            if (said.reason === 'ApiError')
+              return Effect.fail(
+                new ToolRefused({ message: refusedPlainly(error) ? `Nothing changed for ${slug}: ${said.message}` : said.message }),
+              )
             return Effect.fail(
               expected.has(said.reason) ? new ToolRefused({ message: `Nothing changed for ${slug}: ${said.message}` }) : error,
             )

@@ -712,9 +712,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               const commands = grouped && layouts.length > 0 ? { repositories: layouts } : plans[0]?.plan?.spec
               const setup = tools.length === 0 ? commands : { ...(commands ?? { directory: '', commands: [] }), tools }
               // From here the worker may hold work the home hasn't: a move away brings it home first (taskPlaces.ts).
-              yield* workerOpened(thread.taskId, instance.systemId).pipe(
+              // Moved since this start chose the worker: it doesn't open there, and its next start goes where it runs now.
+              const still = yield* workerOpened(thread.taskId, selectedWorker, instance.systemId).pipe(
                 Effect.mapError(() => refuse(`Althar couldn’t note that its lead opens on ${workerNameOf(selectedWorker)}.`)),
               )
+              if (!still)
+                return yield* refuse(
+                  `It moved from ${workerNameOf(selectedWorker)} as its lead started, so it doesn’t open there. Send its lead a message to start it where it runs now.`,
+                )
               remote = yield* platform.open({
                 workerId: selectedWorker,
                 projectId: thread.projectId,

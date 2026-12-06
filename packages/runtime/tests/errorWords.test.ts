@@ -7,7 +7,17 @@ import { CoordinatorUnavailable } from '../src/Coordinator'
 import { AlreadyDelivered, ChangedSinceSeen, ImageRefused, RuleOnAnotherList, RulesChanged, SessionFailed } from '../src/errors'
 import { ReviewDraftClosed, ReviewDraftIncomplete } from '../src/Reviews'
 import { StartTimedOut } from '../src/Sessions'
-import { agentSaid, expected, signedOutWords, signInEndedWords, stuckWhyOf, summarize, unreachableWords, words } from '../src/words'
+import {
+  agentSaid,
+  expected,
+  refusedPlainly,
+  signedOutWords,
+  signInEndedWords,
+  stuckWhyOf,
+  summarize,
+  unreachableWords,
+  words,
+} from '../src/words'
 import { thisDevice } from '../src/device'
 
 /*
@@ -123,7 +133,12 @@ describe('the words for what went wrong, for the refusals the API’s tests don�
   it('says a refusal already in the window’s words as it is, to the agents’ tools too, and names one without words by its kind', () => {
     const refused = { _tag: 'ApiError', reason: 'Invalid', message: 'runner-2 isn’t connected now, so its work stays there.' }
     assert.strictEqual(said(refused), 'runner-2 isn’t connected now, so its work stays there.')
-    assert.isTrue(expected.has(words(refused, (id) => id).reason))
+    assert.isTrue(refusedPlainly(refused))
+    // Its outcome not confirmed: said as it is, never as a refusal that changed nothing.
+    assert.isFalse(
+      refusedPlainly({ _tag: 'ApiError', reason: 'CommandOutcomeUnknown', message: 'Althar stopped before it could confirm this action.' }),
+    )
+    assert.isFalse(refusedPlainly({ _tag: 'ApiError', reason: 'CommandUnavailable', message: 'Althar could not record this action.' }))
     assert.strictEqual(
       said({ _tag: 'ApiError', reason: 'Invalid', message: '' }),
       "Althar's runtime couldn't do that. Its log has the details.",

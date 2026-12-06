@@ -822,9 +822,15 @@ const reviewIncomplete = {
   comment: 'Write the comment, or drop it.',
 } as const satisfies Record<ReviewDraftIncomplete['missing'], string>
 
+/**
+ * Refused by a call in the window's own words, where nothing it did is in doubt: every `ApiError` but one that says its
+ * outcome isn't confirmed (ApiCommands.ts).
+ */
+export const refusedPlainly = (error: unknown) =>
+  tagOf(error) === 'ApiError' && !['CommandOutcomeUnknown', 'CommandUnavailable'].includes(text(error, 'reason'))
+
 /** Errors the person caused or can put right; anything else is worth the log. */
 export const expected = new Set([
-  'ApiError',
   'FolderRefused',
   'CloneRefused',
   'PublishRefused',

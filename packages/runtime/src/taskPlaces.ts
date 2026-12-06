@@ -122,18 +122,45 @@ const rewritePlan = (
   })
 
 /**
- * Its lead's folder opens on the worker its plan places it on: from now that worker may hold work the home hasn't, so a
- * move away brings it home first. Noted before the worker is sent anything, so a start that fails on the way still counts.
- * A move to a worker says its lead hasn't opened there yet (`workerOpened: false`); only that lets a move away go without
- * bringing anything home (below).
+ * Whether a session of the thread is on its way, recorded but not yet one `sessions.running` knows: started, or taking the
+ * thread over, as its lead opens wherever its plan placed it.
  */
-export const workerOpened = (taskId: string, actorId: ActorId) =>
+const starting = (threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    yield* sql.withTransaction(
-      rewritePlan(taskId, (now) => (now.workerOpened === true ? undefined : { ...now, workerOpened: true }), actorId, {
-        run: 'run.worker_opened',
-        plan: 'task_plan.worker_opened',
+    const rows = yield* sql<{ id: string }>`
+      SELECT id FROM provider_sessions WHERE thread_id = ${threadId} AND state = 'starting' LIMIT 1`
+    return rows.length > 0
+  })
+
+/** Where the task's accepted plan places it now, and whether its lead has opened there, as read in the caller's transaction. */
+const placedNow = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [plan] = yield* sql<{ parameters: string }>`
+      SELECT parameters FROM task_plans WHERE task_id = ${taskId} AND state = 'accepted' ORDER BY decided_at DESC, rowid DESC LIMIT 1`
+    const parameters = plan === undefined ? {} : (JSON.parse(plan.parameters) as { workerId?: string; workerOpened?: boolean })
+    return { workerId: parameters.workerId ?? null, workerOpened: parameters.workerOpened }
+  })
+
+/**
+ * Its lead's folder opens on `workerId`, the worker its start chose: from now that worker may hold work the home hasn't, so a
+ * move away brings it home first. Noted before the worker is sent anything, so a start that fails on the way still counts.
+ * A move to a worker says its lead hasn't opened there yet (`workerOpened: false`); only that lets a move away go without
+ * bringing anything home (below). False, and nothing noted, where the task has moved since its start chose that worker: its
+ * lead must not open there.
+ */
+export const workerOpened = (taskId: string, workerId: string, actorId: ActorId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        if ((yield* placedNow(taskId)).workerId !== workerId) return false
+        yield* rewritePlan(taskId, (now) => (now.workerOpened === true ? undefined : { ...now, workerOpened: true }), actorId, {
+          run: 'run.worker_opened',
+          plan: 'task_plan.worker_opened',
+        })
+        return true
       }),
     )
   })
@@ -265,8 +292,10 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         const offered = workerModelUnfit(worker, steps)
         if (offered !== undefined) return yield* refuse(workerModelWords(nameOf(input.to), offered.model))
       }
-      // Between its lead's turns: one under way ends first, and the move is tried again as it does.
+      // Between its lead's turns: one under way ends first, and the move is tried again as it does. A lead still starting
+      // has chosen where it opens, or is about to, and isn't one a move can redirect yet: the move waits for it too.
       if (Option.isSome(lead) && lead.value.turnRunning) return yield* waits
+      if (Option.isNone(lead) && (yield* starting(task.threadId))) return yield* waits
       // Its work comes along: from a worker, brought home and checked against what the home has (workerWorkspace.ts) before
       // anything moves. Where it can't be, the task stays where it runs, unless the person said to move from what its last
       // turn brought home. Where its lead never opened its folder on the worker, the worker has none of its work: the home's
@@ -281,7 +310,9 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         const opened = parameters.workerOpened ?? session !== undefined
         if (opened) {
           const checkpoint = config.workers?.checkpointWorktree
-          const online = workers.some((one) => one.workerId === from)
+          // Connected, whether or not the project still has it: only one that isn't is told to reconnect.
+          const enrolled = config.workers?.enrolled?.()?.find((one) => one.workerId === from)
+          const online = enrolled?.connected ?? workers.some((one) => one.workerId === from)
           const folders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
           const reasons: Array<string> = []
           for (const folder of folders) {
@@ -294,7 +325,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
             if (Exit.isSuccess(saved)) continue
             const reason = reasonOf(saved.cause)
             yield* Effect.logWarning('A worker couldn’t bring a task’s work home', saved.cause).pipe(
-              Effect.annotateLogs({ task: input.taskId, worker: from, worktree: folder.path }),
+              Effect.annotateLogs({ task: input.taskId, worker: from, worktree: folder.path, reason }),
             )
             if (!reasons.includes(reason)) reasons.push(reason)
           }
@@ -307,26 +338,36 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
             )
         }
       }
-      yield* sql.withTransaction(
-        rewrite(
-          input.taskId,
-          ({ workerId: _was, movingTo: _done, workerOpened: _opened, ...rest }) => ({
-            ...rest,
-            steps: (rest.steps as ReadonlyArray<PlanStep> | undefined)?.map((step) =>
-              step.key === 'implement' && input.lead !== undefined
-                ? {
-                    ...step,
-                    ...(input.lead.model === undefined ? {} : { model: input.lead.model }),
-                    ...(input.lead.effort === undefined ? {} : { effort: input.lead.effort }),
-                  }
-                : step,
-            ),
-            // Its lead hasn't opened there yet: until it does, the worker has none of its work (above).
-            ...(input.to === 'home' ? {} : { workerId: input.to, workerOpened: false }),
-          }),
-          input.actorId,
-        ),
+      // Moved only where it still stands as read above, with no lead starting meanwhile: in one transaction with a start's
+      // own note that it opens (`workerOpened`), so either that start sees the move and doesn't open where it was, or this
+      // move sees it opened and waits to bring its work home.
+      const stands = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const now = yield* placedNow(input.taskId)
+          if ((now.workerId ?? 'home') !== from || now.workerOpened !== parameters.workerOpened) return false
+          if (yield* starting(task.threadId)) return false
+          yield* rewrite(
+            input.taskId,
+            ({ workerId: _was, movingTo: _done, workerOpened: _opened, ...rest }) => ({
+              ...rest,
+              steps: (rest.steps as ReadonlyArray<PlanStep> | undefined)?.map((step) =>
+                step.key === 'implement' && input.lead !== undefined
+                  ? {
+                      ...step,
+                      ...(input.lead.model === undefined ? {} : { model: input.lead.model }),
+                      ...(input.lead.effort === undefined ? {} : { effort: input.lead.effort }),
+                    }
+                  : step,
+              ),
+              // Its lead hasn't opened there yet: until it does, the worker has none of its work (above).
+              ...(input.to === 'home' ? {} : { workerId: input.to, workerOpened: false }),
+            }),
+            input.actorId,
+          )
+          return true
+        }),
       )
+      if (!stands) return yield* waits
       // Its lead's next turn starts afresh where it runs now, on the model picked for there.
       yield* sessions.moved(task.threadId, input.lead)
       const said =
