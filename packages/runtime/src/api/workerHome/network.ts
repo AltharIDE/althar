@@ -2,6 +2,7 @@ import { X509Certificate, createPrivateKey } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { isAbsolute, join, relative, sep } from 'node:path'
+import type { Duplex } from 'node:stream'
 
 import { bindWorkerHandshake, workerCertificateFingerprint } from '@althar/worker-protocol/grpc'
 import { makeAgentWorkerPool, type AgentWorkerConnectionChanged, type AgentWorkerPool } from '@althar/worker-protocol/agent-runs'
@@ -150,6 +151,8 @@ export interface WorkerListener {
   readonly folders: Awaited<ReturnType<typeof openWorkerStore>>['folders']
   /** The home keeps its own authority: it enrolls workers itself (`managed`), rather than an operator's certificates. */
   readonly managed?: WorkerEnrollment
+  /** Takes a worker's connection that came through Althar's relay, its TLS not yet begun: as one on its port. */
+  readonly inject: (connection: Duplex) => void
   readonly close: () => void
 }
 
@@ -243,6 +246,7 @@ const startListener = async (
         })
       return {
         port: bound.port,
+        inject: bound.inject,
         agentWorkers,
         workers: () => store.workers(),
         addresses: () => homeAddresses(bound.port),

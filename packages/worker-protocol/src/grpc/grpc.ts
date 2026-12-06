@@ -1,4 +1,5 @@
 import { createHash, randomUUID, X509Certificate } from 'node:crypto'
+import type { Duplex } from 'node:stream'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Server, ServerCredentials, status, type MethodDefinition, type ServerDuplexStream } from '@grpc/grpc-js'
 import { removedFrame, runAgentMethod, type AgentWorkerPool } from '../agentRuns/agentRuns.ts'
@@ -105,8 +106,15 @@ const fail = (call: ServerDuplexStream<Buffer, Buffer>, code: status, message: s
   call.emit('error', Object.assign(new Error(message), { code }))
 }
 
-/** Start the worker handshake listener with mutual TLS and explicit enrollment. */
-export const bindWorkerHandshake = async (address: string, home: HomeWorkerTransport): Promise<{ port: number; close: () => void }> => {
+/**
+ * Start the worker handshake listener with mutual TLS and explicit enrollment. `inject` hands it a connection that came
+ * some other way, its TLS not yet begun, as Althar's relay brings a worker's (apps/relay/PROTOCOL.md, section 9): the
+ * same TLS, certificates and services as one on its port.
+ */
+export const bindWorkerHandshake = async (
+  address: string,
+  home: HomeWorkerTransport,
+): Promise<{ port: number; inject: (connection: Duplex) => void; close: () => void }> => {
   if (home.certificateAuthorityPem.length === 0) throw new Error('The home needs a certificate authority for enrolled workers')
   const credentials = ServerCredentials.createSsl(
     home.certificateAuthorityPem,
@@ -377,7 +385,15 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         else resolve(bound)
       })
     })
-    return { port, close: () => server.forceShutdown() }
+    const injector = server.createConnectionInjector(credentials)
+    return {
+      port,
+      inject: (connection) => injector.injectConnection(connection),
+      close: () => {
+        injector.destroy()
+        server.forceShutdown()
+      },
+    }
   } catch (error) {
     server.forceShutdown()
     throw error

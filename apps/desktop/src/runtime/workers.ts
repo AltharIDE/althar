@@ -135,6 +135,8 @@ export const workersForProfile = (
     if (loaded !== undefined) platform(loaded)
     return {
       execution: delegating,
+      /** The worker port's door for a worker that came through Althar's relay: none until the port is open. */
+      inject: () => listener?.inject ?? null,
       listen: (id: string) =>
         Effect.gen(function* () {
           homeId = id

@@ -5,10 +5,11 @@ import { createServer as createHttps, request } from 'node:https'
 import { createServer as createTcp } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { connect } from 'node:tls'
+import type { Duplex } from 'node:stream'
+import { connect, createServer as createTls } from 'node:tls'
 
 import { waitFor } from '@althar/testing'
-import { API_VERSION, canonicalJson, type PairingCode, relayHomeName, relayLinkName } from '@althar/contracts'
+import { API_VERSION, canonicalJson, type PairingCode, relayHomeName, relayLinkName, relayWorkerName } from '@althar/contracts'
 import {
   apiClient,
   completeDevicePairing,
@@ -278,7 +279,7 @@ const paired = (scope: Scope.Scope) =>
   })
 
 /** The home linked to the relay with a pass its trust root vouches for, and what its link told. */
-const linked = (relay: Relay) =>
+const linked = (relay: Relay, workers?: () => ((connection: Duplex) => void) | null) =>
   Effect.gen(function* () {
     const instance = yield* Instance
     const relayed = relayKey(randomBytes(32))
@@ -293,6 +294,7 @@ const linked = (relay: Relay) =>
       ca: relay.authority.certificate,
       nodes: () => Effect.succeed([{ address: relay.host, port: relay.port }]),
       report: (event) => Effect.sync(() => void events.push(event)),
+      ...(workers === undefined ? {} : { workers }),
     })
     yield* awaited(
       relay,
@@ -366,6 +368,75 @@ describe('the home and the relay together', () => {
         assert.isTrue(yield* handshake(relay, name))
       }).pipe(Effect.provide(environment())),
     ),
+  )
+
+  it.live(
+    'take a worker through to its home’s worker port by its w- name, with mutual TLS, and no one without a worker’s certificate',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const relay = yield* aRelay
+          // The home's worker authority, its certificate on the worker port, and a worker's from it, as enrolling gives them.
+          const workerAuthority = testAuthority()
+          const served = newKey()
+          const enrolled = newKey()
+          const now = Date.now()
+          const homeName = 'home.althar.invalid'
+          const port = createTls({
+            cert: issueCertificate({
+              name: homeName,
+              publicKey: served.publicKey,
+              use: { kind: 'server', hosts: [homeName] },
+              issuer: workerAuthority,
+              now,
+            }),
+            key: served.key,
+            ca: workerAuthority.certificate,
+            requestCert: true,
+            rejectUnauthorized: true,
+            ALPNProtocols: ['h2'],
+          })
+          const met: Array<string> = []
+          port.on('secureConnection', (socket) => {
+            met.push(String(socket.getPeerCertificate().subject.CN))
+            socket.end('the worker port')
+          })
+          port.on('tlsClientError', () => undefined)
+          const { homeId } = yield* linked(relay, () => (connection) => port.emit('connection', connection))
+          const name = relayWorkerName(homeId, REGION, DOMAIN)
+          const certificate = issueCertificate({
+            name: 'worker_1',
+            publicKey: enrolled.publicKey,
+            use: { kind: 'client' },
+            issuer: workerAuthority,
+            now,
+          })
+          /** A worker dialling the relay with the home's w- name, checking the home by the name it enrolled with: what it read. */
+          const worker = (withCertificate: boolean) =>
+            Effect.promise(
+              () =>
+                new Promise<string | null>((resolve) => {
+                  let said = ''
+                  const socket = connect({
+                    host: relay.host,
+                    port: relay.port,
+                    servername: name,
+                    ALPNProtocols: ['h2'],
+                    ca: workerAuthority.certificate,
+                    checkServerIdentity: (_given, peer) =>
+                      peer.subject.CN === homeName ? undefined : new Error('Not the home’s worker port'),
+                    ...(withCertificate ? { cert: certificate, key: enrolled.key } : {}),
+                  })
+                  socket.on('data', (data: Buffer) => (said += data.toString()))
+                  socket.once('error', () => resolve(null))
+                  socket.once('close', () => resolve(said === '' ? null : said))
+                }),
+            )
+          assert.strictEqual(yield* worker(true), 'the worker port')
+          assert.isNull(yield* worker(false))
+          assert.deepStrictEqual(met, ['worker_1'])
+        }).pipe(Effect.provide(environment())),
+      ),
   )
 
   it.live('let a home go as soon as a bundle revokes it, and the home waits for a new pass', () =>

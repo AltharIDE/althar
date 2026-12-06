@@ -154,6 +154,8 @@ export const serveHome = (
                 relayKey: relay.key,
                 pass: relay.pass,
                 software: `althar-host ${HOST_VERSION}`,
+                // Its workers away from its network come through the relay too, by its w- name, to its worker port.
+                workers: () => worker?.inject ?? null,
                 renewal: readRelayPassFile(relay.passPath),
                 ...(relay.ca === undefined ? {} : { ca: relay.ca }),
               })

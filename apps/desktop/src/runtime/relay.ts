@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
+import type { Duplex } from 'node:stream'
 
 import { type ApiError, codedError, RELAY_DOMAIN } from '@althar/contracts'
 import type { Host } from '@althar/runtime/host'
@@ -187,6 +188,8 @@ export const relayIn = (
   cloud: RelayCloud | undefined,
   tls: Effect.Effect<RelayTls, ApiError>,
   software: string,
+  /** The home's worker port, for a worker that comes through the relay by the home's w- name: none until it opens. */
+  workers?: () => ((connection: Duplex) => void) | null,
 ) =>
   Effect.gen(function* () {
     if (cloud === undefined) return
@@ -294,6 +297,7 @@ export const relayIn = (
             relayKey: got.key,
             pass: got.pass,
             software,
+            ...(workers === undefined ? {} : { workers }),
             // Each renewal the link asks for, from the cloud; where it's refused, the relay stands as that says.
             renewal: cloud.pass(host.homeId).pipe(
               Effect.flatMap((answer): Effect.Effect<unknown, string> => {

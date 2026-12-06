@@ -342,7 +342,7 @@ describe('the relayed door', () => {
     /** What each stream the door let go was brought as. */
     const cut: Array<string> = []
     const bring = (address: string, label = address) => {
-      const answer = door.answer({ address, node: 'eu-1' })
+      const answer = door.answer({ address, node: 'eu-1', door: 'api' })
       if (answer.status !== 200) return { status: answer.status } as const
       const [ours, theirs] = duplexPair()
       // The door letting its side go ends the phone's, as the relay resets the phone's stream.
@@ -393,6 +393,40 @@ describe('the relayed door', () => {
         )
         assert.isNull(answered)
         assert.deepStrictEqual(cut, ['stranger'])
+      }).pipe(Effect.scoped, Effect.provide(environment())),
+    ),
+  )
+
+  it.effect('hands a worker’s stream to the home’s worker listener as it came, and has no door for workers where it takes none', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const instance = yield* Instance
+        const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
+        const injected: Array<Duplex> = []
+        let takes = true
+        const door = yield* openRelayedDoor({
+          certificate,
+          key,
+          names: [name],
+          workers: () => (takes ? (connection) => void injected.push(connection) : null),
+        })
+        const worker = door.answer({ address: '198.51.100.9', node: 'eu-1', door: 'workers' })
+        if (worker.status !== 200) throw new Error('Turned away')
+        const [ours, theirs] = duplexPair()
+        const cancelled: Array<string> = []
+        worker.take(ours, () => cancelled.push('worker'))
+        assert.deepStrictEqual(injected, [ours])
+        // Its stream counts against its address with the API's: seven more there, then none.
+        for (let i = 0; i < 7; i += 1) assert.strictEqual(door.answer({ address: '198.51.100.9', node: 'eu-1', door: 'api' }).status, 200)
+        assert.strictEqual(door.answer({ address: '198.51.100.9', node: 'eu-1', door: 'api' }).status, 429)
+        // The listener let it go: the door lets it go too.
+        theirs.destroy()
+        ours.destroy()
+        yield* Effect.yieldNow
+        assert.deepStrictEqual(cancelled, ['worker'])
+        // A home that takes no workers now has no door for them.
+        takes = false
+        assert.strictEqual(door.answer({ address: '198.51.100.10', node: 'eu-1', door: 'workers' }).status, 404)
       }).pipe(Effect.scoped, Effect.provide(environment())),
     ),
   )

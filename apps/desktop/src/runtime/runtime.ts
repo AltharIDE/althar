@@ -363,7 +363,7 @@ const program = Effect.gen(function* () {
   // Phones reach This Mac's home once the person lets them in (Settings › Computers), and again after a restart.
   yield* phonesIn(profile, host).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
   // Reached from anywhere, through Althar's relay, once someone is signed in here: its pass from their account.
-  yield* relayIn(profile, host, relayCloudOf(host.cloud), tlsHere(profile), `Althar ${options.appVersion}`)
+  yield* relayIn(profile, host, relayCloudOf(host.cloud), tlsHere(profile), `Althar ${options.appVersion}`, workerHome.inject)
   isReady(host)
   parent.postMessage({ type: 'runtime-ready' })
   // The ports the runtime listens on, which no canvas may reach (ADR-104).
