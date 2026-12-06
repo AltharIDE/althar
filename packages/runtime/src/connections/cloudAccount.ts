@@ -93,13 +93,8 @@ export class CloudAccount extends Context.Service<
       const fetch: Fetch = config.fetch ?? globalThis.fetch
       const flows = new Map<string, Flow>()
       let made = 0
-      // A sign-in still under way when the runtime stops stops with it.
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          for (const flow of flows.values()) if (flow.fiber) Effect.runFork(Fiber.interrupt(flow.fiber))
-          flows.clear()
-        }),
-      )
+      // A sign-in still under way when the runtime stops stops with it: its fiber is the layer's scope's, so it ends with it.
+      yield* Effect.addFinalizer(() => Effect.sync(() => flows.clear()))
 
       /** A call to the cloud's API, with JSON both ways. */
       const ask = (path: string, init: { readonly body?: unknown; readonly token?: string; readonly method?: string }) =>
@@ -231,17 +226,17 @@ export class CloudAccount extends Context.Service<
           ),
         )
 
-      const stop = (flowId: string) => {
-        const flow = flows.get(flowId)
-        if (flow === undefined) return
-        if (flow.fiber) Effect.runFork(Fiber.interrupt(flow.fiber))
-        flows.delete(flowId)
-      }
+      const stop = (flowId: string) =>
+        Effect.suspend(() => {
+          const flow = flows.get(flowId)
+          flows.delete(flowId)
+          return flow?.fiber === undefined ? Effect.void : Fiber.interrupt(flow.fiber)
+        })
 
       return CloudAccount.of({
         account: kept.pipe(Effect.map((session) => ({ person: session === null ? null : personOf(session.person) }))),
         start: Effect.gen(function* () {
-          for (const id of flows.keys()) stop(id)
+          yield* Effect.forEach([...flows.keys()], stop, { discard: true })
           const clock = yield* Clock.Clock
           const flowId = `cloud_${clock.currentTimeMillisUnsafe().toString(36)}_${(made += 1)}`
           const flow: Flow = { state: { state: 'starting' } }
@@ -250,7 +245,7 @@ export class CloudAccount extends Context.Service<
           return { flowId, state: flow.state }
         }),
         get: (flowId) => Effect.sync(() => flows.get(flowId)?.state ?? { state: 'failed', message: LEFT }),
-        cancel: (flowId) => Effect.sync(() => stop(flowId)),
+        cancel: stop,
         signOut: Effect.gen(function* () {
           const session = yield* kept
           if (session !== null) yield* ask('/sign-out', { token: session.accessToken })

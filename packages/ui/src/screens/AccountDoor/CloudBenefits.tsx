@@ -109,17 +109,17 @@ function HomeDrawing() {
         <ul className={s.drawRows}>
           <li>
             <i className={s.drawProject} style={ink('teal')} />
-            <span>api</span>
+            <span className={s.drawName}>api</span>
             <code>3 running</code>
           </li>
           <li>
             <i className={s.drawProject} style={ink('clay')} />
-            <span>web</span>
+            <span className={s.drawName}>web</span>
             <code>1 running</code>
           </li>
           <li>
             <Icon name="cloud" size={11} />
-            <span>Althar Cloud · Frankfurt</span>
+            <span className={s.drawName}>Althar Cloud · Frankfurt</span>
           </li>
         </ul>
       </div>
@@ -144,17 +144,17 @@ function SandboxDrawing() {
         <ul className={s.drawRows}>
           <li>
             <BrandMark brand={Brand.ClaudeCode} size={11} />
-            <span>Partial refunds</span>
+            <span className={s.drawName}>Partial refunds</span>
             <LiveDot />
           </li>
           <li>
             <BrandMark brand={Brand.Codex} size={11} />
-            <span>Webhook retries</span>
+            <span className={s.drawName}>Webhook retries</span>
             <LiveDot />
           </li>
           <li>
             <BrandMark brand={Brand.ClaudeCode} size={11} />
-            <span>Flaky checkout test</span>
+            <span className={s.drawName}>Flaky checkout test</span>
             <LiveDot />
           </li>
         </ul>

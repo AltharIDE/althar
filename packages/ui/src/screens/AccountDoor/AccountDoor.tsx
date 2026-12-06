@@ -61,7 +61,7 @@ export interface AccountDoorText {
 
 export const accountDoorText: AccountDoorText = {
   welcome: 'Welcome to Althar',
-  line: 'Use it on this computer, free and with no account. Or sign in for more.',
+  line: `Use it on ${device.this}, free and with no account. Or sign in for more.`,
   local: `Use Althar on ${device.this}`,
   localNote: 'Free, with no account. You can sign in later, in Settings.',
   signIn: 'Sign in to Althar',

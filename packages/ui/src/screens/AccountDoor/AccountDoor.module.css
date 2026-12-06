@@ -312,7 +312,7 @@
   gap: 7px;
   white-space: nowrap;
 }
-.drawRows li > span {
+.drawName {
   flex: 1;
   min-width: 0;
   overflow: hidden;

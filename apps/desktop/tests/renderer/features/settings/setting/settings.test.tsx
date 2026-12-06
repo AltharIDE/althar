@@ -374,6 +374,7 @@ describe('the Settings tab', () => {
           .getAllByRole('button')
           .map((one) => one.textContent),
       ).toEqual([
+        'Your account',
         'Agents, needs you',
         'MCP servers',
         'Skills',
@@ -412,6 +413,7 @@ describe('the Settings tab', () => {
 
   it('names its sections as the address does, and takes nothing else for one', () => {
     expect(SECTIONS).toEqual([
+      'account',
       'agents',
       'mcp-servers',
       'skills',

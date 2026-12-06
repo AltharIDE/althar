@@ -1076,6 +1076,14 @@ export class SettingsTools extends Context.Service<
           read: () => Effect.succeed({}),
         })),
         {
+          id: 'althar/account',
+          title: 'Your account',
+          scope: 'althar',
+          note: 'The person’s Althar account: they sign in and out there, in their browser.',
+          fields: {},
+          read: () => Effect.succeed({}),
+        },
+        {
           id: 'althar/about',
           title: 'About Althar',
           scope: 'althar',
@@ -1620,6 +1628,10 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   orderAccounts: 'person: an agent’s accounts and their sign-ins',
   removeAccount: 'person: an agent’s accounts and their sign-ins',
   signOutAccount: 'person: an agent’s accounts and their sign-ins',
+  // althar/account
+  startCloudSignIn: 'person: signing in to their Althar account is theirs, confirmed in their browser',
+  cancelCloudSignIn: 'person: signing in to their Althar account is theirs, confirmed in their browser',
+  signOutOfCloud: 'person: signing out of their Althar account is theirs',
   // althar/skills
   stageSkill: 'person: installing a skill is the person’s',
   approveSkill: 'person: installing a skill is the person’s',
