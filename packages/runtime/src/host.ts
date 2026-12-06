@@ -24,7 +24,6 @@ import {
   storeSize,
 } from './read/host/hostReads'
 import { Instance } from './store/instance/instance'
-import { Live } from './store/instance/live'
 import { MachineLoad } from './read/usage/machineLoad'
 import { listenNetworkApi, type NetworkApiOptions } from './api/clients/networkApi'
 import { type OpenedProject, Projects } from './workspace/projects/projects'
@@ -77,7 +76,7 @@ export interface Host {
   readonly relayStands: (standing: RelayStanding) => Effect.Effect<void>
   /**
    * This computer's Althar account, as the relay asks it for its key's registration and its pass: whether someone is
-   * signed in, a call on their session (`CloudAccount.authorized`), and a word each time that changes.
+   * signed in, a call on their session (`CloudAccount.authorized`), and a word each time that changes (`CloudAccount.changes`).
    */
   readonly cloud: {
     readonly signedIn: Effect.Effect<boolean>
@@ -160,10 +159,7 @@ export const startHost = (options: HostOptions) =>
       cloud: {
         signedIn: Effect.map(Context.get(context, CloudAccount).account, (account) => account.person !== null),
         authorized: (path, init) => Context.get(context, CloudAccount).authorized(path, init),
-        changes: Context.get(context, Live).events.pipe(
-          Stream.filter((event) => event._tag === 'CloudAccount'),
-          Stream.map(() => undefined),
-        ),
+        changes: Context.get(context, CloudAccount).changes,
       },
       openProject: (path) =>
         Effect.flatMap(envelope('project.open', { path }), (said) => Context.get(context, Projects).open({ path, envelope: said })).pipe(
