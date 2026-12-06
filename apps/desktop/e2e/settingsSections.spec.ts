@@ -116,6 +116,11 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
       await page.emulateMedia({ colorScheme: scheme })
       await page.keyboard.press('ControlOrMeta+Shift+Comma')
       const nav = page.getByRole('navigation', { name: 'Settings' })
+      // The person's Althar account: the card on top of the side, nobody signed in yet, opening the way in.
+      await page.getByRole('button', { name: /^Sign in to Althar/ }).click()
+      await expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible()
+      await expect(page.getByRole('main').getByRole('heading', { name: 'Sign in to Althar' })).toBeVisible()
+      await shoot(page, `althar-00-account-${scheme}`)
       for (const [title, id] of GROUPS) {
         await nav.getByRole('button', { name: new RegExp(`^${title}`) }).click()
         await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()

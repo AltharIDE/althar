@@ -9,6 +9,7 @@ import { TestClock } from 'effect/testing'
 import { CloudAccount } from '../../src/connections/cloudAccount'
 import { Secrets } from '../../src/connections/secrets'
 import { RuntimeConfig } from '../../src/store/instance/config'
+import { Live } from '../../src/store/instance/live'
 import { onTestClock } from '../support/support'
 
 /** What the fake cloud answers a poll with, in turn; the last one stays. */
@@ -68,6 +69,7 @@ const cloud = (options: { readonly polls?: ReadonlyArray<Poll>; readonly unreach
   }
   const layer = CloudAccount.layer.pipe(
     Layer.provideMerge(Secrets.memory(kept)),
+    Layer.provideMerge(Live.layer),
     Layer.provideMerge(
       Layer.succeed(RuntimeConfig, {
         worktreeRoot: tmpdir(),

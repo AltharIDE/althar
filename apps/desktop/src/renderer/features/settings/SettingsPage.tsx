@@ -72,7 +72,10 @@ import { ComputersSection } from './computer/ComputersSection'
 import { ModelsView } from './agents/ModelsView'
 import { QuickCards } from './QuickCards'
 import { ChangedBy } from './setting/ChangedBy'
+import { AccountDeletionBanner } from './account/AccountDeletionBanner'
 import { AccountSection } from './account/AccountSection'
+import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
+import { YourAccountCard } from './account/YourAccountCard'
 import { groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
 import { type SettingsHome, useSettingsHome } from './setting/home'
 import { HomeSettings } from './computer/HomeSettings'
@@ -198,8 +201,11 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
+      {...(home.remote ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
+          {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
+          {!home.remote && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
           <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />
@@ -275,7 +281,7 @@ function SectionBody({
   const { client } = useServices()
   switch (section) {
     case 'account':
-      return <AccountSection />
+      return <AccountSection signInAsked={asked === CLOUD_SIGN_IN} />
     case 'agents':
       return <AgentsSection start={start} accounts={accounts} {...(asked === undefined ? {} : { asked })} />
     case 'mcp-servers':
