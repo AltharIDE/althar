@@ -9,13 +9,13 @@ import { GEMINI_PRO, OPUS, SONNET } from '../world/models'
 export const GITHUB: CodeHost = { name: 'GitHub', brand: Brand.GitHub }
 export const GITLAB: CodeHost = { name: 'GitLab', brand: Brand.GitLab }
 
-/* Task 418's change, across Meridian's API and web app, at each point on its way to you. */
+/* Task 418's change, across Kestrel's API and web app, at each point on its way to you. */
 
 export const PRS_418: PullRequest[] = [
   {
-    repo: 'stripe-internal/meridian-api',
+    repo: 'stripe-internal/kestrel-api',
     number: 1187,
-    url: 'https://github.com/stripe-internal/meridian-api/pull/1187',
+    url: 'https://github.com/stripe-internal/kestrel-api/pull/1187',
     files: [
       { path: 'src/auth/session.ts', add: 64, del: 22 },
       { path: 'src/auth/principal-cache.ts', add: 31, del: 9 },
@@ -23,18 +23,18 @@ export const PRS_418: PullRequest[] = [
     ],
   },
   {
-    repo: 'stripe-internal/meridian-web',
+    repo: 'stripe-internal/kestrel-web',
     number: 412,
-    url: 'https://github.com/stripe-internal/meridian-web/pull/412',
+    url: 'https://github.com/stripe-internal/kestrel-web/pull/412',
     files: [{ path: 'src/middleware/require-auth.ts', add: 14, del: 3 }],
   },
 ]
 
 export const PR_416: PullRequest[] = [
   {
-    repo: 'stripe-internal/meridian-api',
+    repo: 'stripe-internal/kestrel-api',
     number: 1191,
-    url: 'https://github.com/stripe-internal/meridian-api/pull/1191',
+    url: 'https://github.com/stripe-internal/kestrel-api/pull/1191',
     files: [
       { path: 'src/refunds/create.ts', add: 21, del: 7 },
       { path: 'src/refunds/idempotency.ts', add: 9, del: 2 },
@@ -119,7 +119,7 @@ export const CHANGE_ONE_REPO: Data = {
 
 /** Work that ended on its branch, with no pull request: its repository's files, and the review it passed; it merges on this Mac. */
 export const CHANGE_BRANCH: Data = {
-  prs: [{ repo: 'meridian-api', files: PR_416[0]?.files ?? [] }],
+  prs: [{ repo: 'kestrel-api', files: PR_416[0]?.files ?? [] }],
   state: ChangeState.Branch,
   branch: 'althar/return-409-on-reuse',
   review: { state: CheckState.Passed, by: [SONNET] },
@@ -271,23 +271,23 @@ export const TRACK_REFUSED: TrackStop[] = [
 /** engine in main's merge queue; frontend waits for it to land. */
 export const TRACK_QUEUED: TrackStop[] = [engine({ standing: 'queued' }), frontend()]
 
-/** Meridian's rate limits, across four repositories on GitHub: the shared types first, then the API, the web app and the docs. */
+/** Kestrel's rate limits, across four repositories on GitHub: the shared types first, then the API, the web app and the docs. */
 export const TRACK_FOUR: TrackStop[] = [
   {
-    name: 'meridian-types',
+    name: 'kestrel-types',
     number: '#88',
-    url: 'https://github.com/stripe-internal/meridian-types/pull/88',
+    url: 'https://github.com/stripe-internal/kestrel-types/pull/88',
     host: GITHUB,
     standing: 'merged',
     target: 'main',
     checks: jobs(['build', 'test'], CheckState.Passed),
     files: [{ path: 'src/limits.ts', add: 18, del: 2 }],
-    folder: 'meridian-types',
+    folder: 'kestrel-types',
   },
   {
-    name: 'meridian-api',
+    name: 'kestrel-api',
     number: '#1187',
-    url: 'https://github.com/stripe-internal/meridian-api/pull/1187',
+    url: 'https://github.com/stripe-internal/kestrel-api/pull/1187',
     host: GITHUB,
     standing: 'open',
     target: 'main',
@@ -297,12 +297,12 @@ export const TRACK_FOUR: TrackStop[] = [
       { path: 'src/middleware/rate-limit.test.ts', add: 88, del: 0 },
       { path: 'src/config.ts', add: 6, del: 1 },
     ],
-    folder: 'meridian-api',
+    folder: 'kestrel-api',
   },
   {
-    name: 'meridian-web',
+    name: 'kestrel-web',
     number: '#412',
-    url: 'https://github.com/stripe-internal/meridian-web/pull/412',
+    url: 'https://github.com/stripe-internal/kestrel-web/pull/412',
     host: GITHUB,
     standing: 'draft',
     target: 'main',
@@ -311,17 +311,17 @@ export const TRACK_FOUR: TrackStop[] = [
       { path: 'src/middleware/require-auth.ts', add: 14, del: 3 },
       { path: 'src/components/TooManyRequests.tsx', add: 41, del: 0 },
     ],
-    folder: 'meridian-web',
+    folder: 'kestrel-web',
   },
   {
-    name: 'meridian-docs',
+    name: 'kestrel-docs',
     number: '#203',
-    url: 'https://github.com/stripe-internal/meridian-docs/pull/203',
+    url: 'https://github.com/stripe-internal/kestrel-docs/pull/203',
     host: GITHUB,
     standing: 'draft',
     target: 'main',
     checks: [],
     files: [{ path: 'guides/rate-limits.md', add: 52, del: 4 }],
-    folder: 'meridian-docs',
+    folder: 'kestrel-docs',
   },
 ]

@@ -15,7 +15,7 @@ const meta = {
   title: 'Board/Chips',
   component: PullChip,
   decorators: [laneDecorator],
-  args: { host: GITHUB, repo: 'meridian-api', number: 1187, add: 412, del: 37 },
+  args: { host: GITHUB, repo: 'kestrel-api', number: 1187, add: 412, del: 37 },
 } satisfies Meta<typeof PullChip>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -27,7 +27,7 @@ const narrow = { width: 190 }
 export const PullRequest: Story = {
   play: async ({ canvasElement }) => {
     const chip = within(canvasElement)
-    await expect(chip.getByText('meridian-api')).toBeInTheDocument()
+    await expect(chip.getByText('kestrel-api')).toBeInTheDocument()
     await expect(chip.getByText('#1187')).toBeInTheDocument()
     await expect(chip.getByText('+412')).toBeInTheDocument()
   },
@@ -39,7 +39,7 @@ export const TheirPullRequest: Story = {
     const chip = within(canvasElement)
     await expect(chip.getByText('#1199')).toBeInTheDocument()
     await expect(chip.getByText('ninemate')).toBeInTheDocument()
-    await expect(chip.queryByText('meridian-api')).not.toBeInTheDocument()
+    await expect(chip.queryByText('kestrel-api')).not.toBeInTheDocument()
   },
 }
 /** A host that doesn't count lines: no size, rather than +0 −0. */
@@ -57,9 +57,9 @@ export const NoMarkOtherPrefix: Story = {
   },
 }
 export const Branch: Story = {
-  render: () => <BranchChip name="meridian/return-409-on-reused-idempotency-key" add={84} del={6} />,
+  render: () => <BranchChip name="kestrel/return-409-on-reused-idempotency-key" add={84} del={6} />,
 }
-export const BranchUncounted: Story = { render: () => <BranchChip name="meridian/return-409" /> }
+export const BranchUncounted: Story = { render: () => <BranchChip name="kestrel/return-409" /> }
 export const Files: Story = {
   render: () => (
     <FileChips
@@ -209,7 +209,7 @@ export const AllStates: Story = {
       cells={[
         { state: 'pull request', node: <PullChip {...args} /> },
         { state: 'theirs', node: <PullChip host={GITHUB} number={1199} add={58} del={20} by="ninemate" /> },
-        { state: 'uncounted', node: <PullChip host={GITHUB} repo="meridian-api" number={1187} /> },
+        { state: 'uncounted', node: <PullChip host={GITHUB} repo="kestrel-api" number={1187} /> },
         {
           state: 'theirs, narrow',
           node: (
@@ -218,7 +218,7 @@ export const AllStates: Story = {
             </div>
           ),
         },
-        { state: 'branch', node: <BranchChip name="meridian/return-409-on-reused-idempotency-key" add={84} del={6} /> },
+        { state: 'branch', node: <BranchChip name="kestrel/return-409-on-reused-idempotency-key" add={84} del={6} /> },
         {
           state: 'files, narrow',
           node: (

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, within } from 'storybook/test'
 
-import { PROJECT, STAGING } from '../../fixtures/world/meridian'
+import { PROJECT, STAGING } from '../../fixtures/world/kestrel'
 import { OPUS } from '../../fixtures/world/models'
 import { ToolKind, ToolState } from '../../foundations/vocabulary'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'

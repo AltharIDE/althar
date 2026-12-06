@@ -35,7 +35,7 @@ export interface ListenSource {
   id: string
   /** The service's mark. Without one, a generic glyph. */
   mark?: Brand
-  /** What it is: PR 1206, MER-431. */
+  /** What it is: PR 1206, KES-431. */
   label: string
   /** Where it lives: the repository, the team. */
   where?: string

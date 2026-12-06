@@ -1,5 +1,5 @@
 /*
- * Demo content: one project (Meridian, a payments API) and the task that
+ * Demo content: one project (Kestrel, a payments API) and the task that
  * rate-limits its refunds. Stories and the workbench share it, so every
  * component shows the same world. Not part of the package's API.
  */
@@ -12,7 +12,7 @@ import type { StepRef } from '../../thread/Shell/Shell'
 import { AllowedBy, Decision, DiffLineKind, FindingState, Severity, StepState } from '../../foundations/vocabulary'
 import { CODEX, GEMINI_PRO, GPT_MINI, OPUS, QWEN, SONNET } from './models'
 
-export const PROJECT = 'Meridian'
+export const PROJECT = 'Kestrel'
 
 export const refDoc = {
   title: 'Rate limits on refunds',
@@ -158,7 +158,7 @@ export const TEST_OUTPUT = [
   '      Tests  38 passed (38)',
 ]
 export const TEST_EARLIER = [
-  ' RUN  v3.2.4 /meridian',
+  ' RUN  v3.2.4 /kestrel',
   '',
   ' ✓ charges/limit › counts a charge against the partner bucket',
   ' ✓ charges/limit › answers 429 with Retry-After',
@@ -192,8 +192,8 @@ export const REQUESTS: readonly PermissionRequest[] = [
     step: 'Verify on staging',
     agent: CODEX,
     what: 'Fetch a page on staging',
-    cmd: 'curl https://staging.meridian.dev/health',
-    prefix: 'curl https://staging.meridian.dev',
+    cmd: 'curl https://staging.kestrel.dev/health',
+    prefix: 'curl https://staging.kestrel.dev',
     why: `Staging is on ${PROJECT}’s always-ask list.`,
     kind: 'anything that reaches staging',
   },
@@ -223,8 +223,8 @@ export const MANY: readonly PermissionRequest[] = [
     id: 'comment-issue',
     step: 'Docs',
     agent: GPT_MINI,
-    what: 'Post the preview link on MER-212',
-    cmd: 'linear comment MER-212',
+    what: 'Post the preview link on KES-212',
+    cmd: 'linear comment KES-212',
     why: `Messages to people are on ${PROJECT}’s always-ask list.`,
   },
   {

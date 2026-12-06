@@ -58,7 +58,7 @@ export const Keyboard: Story = {
   },
 }
 
-const pr = [{ repo: 'meridian/api', number: 1191, url: 'https://github.com/meridian/api/pull/1191', files: [] }]
+const pr = [{ repo: 'kestrel/api', number: 1191, url: 'https://github.com/kestrel/api/pull/1191', files: [] }]
 
 export const OnTask: Story = {
   render: (args) => (

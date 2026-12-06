@@ -51,7 +51,7 @@ export interface Connecting {
 
 const HOSTED = /^https:\/\/(github\.com|gitlab\.com|bitbucket\.org)$/
 
-/** Where the projects' code is on a service, in a few words: Meridian's code is here. */
+/** Where the projects' code is on a service, in a few words: Kestrel's code is here. */
 const whereOf = (places: ReadonlyArray<ConnectPlace>): string | undefined => {
   const [first] = places
   if (first === undefined) return undefined

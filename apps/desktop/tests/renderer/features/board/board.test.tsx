@@ -53,7 +53,7 @@ function Docked({
       target={target}
       model={useBoard('p1')}
       agents={agents}
-      project="meridian"
+      project="kestrel"
       now="2026-10-01T10:00:00.000Z"
       onClose={vi.fn()}
       onTask={onTask}
@@ -759,9 +759,9 @@ describe('the board’s lanes', () => {
       branch: null,
       reviewing: {
         product: 'github',
-        repository: 'meridian/api',
+        repository: 'kestrel/api',
         number: 1200,
-        url: 'https://github.com/meridian/api/pull/1200',
+        url: 'https://github.com/kestrel/api/pull/1200',
         title: 'Retry webhooks',
         author: 'ninemate',
         outside: false,
@@ -770,7 +770,7 @@ describe('the board’s lanes', () => {
         findings: 0,
         blocking: 0,
         verdict: 'comment',
-        posted: { url: 'https://github.com/meridian/api/pull/1200#pullrequestreview-1', at: '2026-10-14T09:00:00.000Z' },
+        posted: { url: 'https://github.com/kestrel/api/pull/1200#pullrequestreview-1', at: '2026-10-14T09:00:00.000Z' },
         waiting: false,
       },
     })
@@ -856,9 +856,9 @@ describe('the board’s lanes', () => {
   it('lists a drafted review as one to post, by its pull request and whose it is', () => {
     const reviewing = {
       product: 'github' as const,
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 1199,
-      url: 'https://github.com/meridian/api/pull/1199',
+      url: 'https://github.com/kestrel/api/pull/1199',
       title: 'Retry webhooks',
       author: 'ninemate',
       outside: true,
@@ -973,7 +973,7 @@ describe('the board', () => {
     expect(within(work).getByText('althar/tidy-the-docs')).toBeTruthy()
     expect(within(work).getByText('PR #7 merged')).toBeTruthy()
     // In the header, where it stands is one chip: three things that need you, a way into them; what runs isn't said beside it.
-    const header = screen.getByRole('heading', { level: 1, name: 'meridian' }).closest('header') as HTMLElement
+    const header = screen.getByRole('heading', { level: 1, name: 'kestrel' }).closest('header') as HTMLElement
     expect(within(header).getByRole('button', { name: '3 need you' })).toBeTruthy()
     expect(header.textContent).not.toMatch(/in progress|running|merged/)
     expect(screen.queryByText(/running/)).toBeNull()
@@ -1200,7 +1200,7 @@ describe('the board', () => {
       expect(merge).toHaveBeenCalledWith({
         taskId: 't4',
         head: 'abc123',
-        url: 'https://github.com/meridian/api/pull/12',
+        url: 'https://github.com/kestrel/api/pull/12',
         bypassQueue: true,
       }),
     )
@@ -1239,7 +1239,7 @@ describe('the board', () => {
     await userEvent.click(within(dock).getByRole('button', { name: /Accept and merge/ }))
     await waitFor(() => expect(merge).toHaveBeenCalledTimes(2))
     // At the head the dock showed.
-    expect(merge).toHaveBeenLastCalledWith({ taskId: 't4', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
+    expect(merge).toHaveBeenLastCalledWith({ taskId: 't4', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' })
     // Sent back, its lead, which stopped, starts again with the note as its first turn.
     await userEvent.click(within(dock).getByRole('button', { name: 'Ask for changes' }))
     await userEvent.type(within(dock).getByRole('textbox'), 'Name it better.')
@@ -1251,7 +1251,7 @@ describe('the board', () => {
   })
 
   describe('merged anywhere in the window, as in its task before Back', () => {
-    const url = 'https://github.com/meridian/api/pull/12'
+    const url = 'https://github.com/kestrel/api/pull/12'
     function Elsewhere() {
       const merge = useMerge()
       return (
@@ -1359,7 +1359,7 @@ describe('the board', () => {
 
     it('is the person’s again once its pull request merged and another of its own is open', async () => {
       const merge = vi.fn(async () => undefined)
-      const next = change({ number: 13, url: 'https://github.com/meridian/api/pull/13', head: 'def456', draft: false })
+      const next = change({ number: 13, url: 'https://github.com/kestrel/api/pull/13', head: 'def456', draft: false })
       const getBoard = vi.fn(async () => board())
       const { client, emit } = fakeClient({ merge, getBoard })
       withServices(
@@ -1552,7 +1552,7 @@ describe('the board', () => {
     expect(await within(dock).findByText('It changed since you looked. Look again.')).toBeTruthy()
     await userEvent.click(within(dock).getByRole('button', { name: 'Push' }))
     await waitFor(() => expect(push).toHaveBeenCalledTimes(2))
-    expect(push).toHaveBeenLastCalledWith({ taskId: 't4', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
+    expect(push).toHaveBeenLastCalledWith({ taskId: 't4', head: 'def456', url: 'https://github.com/kestrel/api/pull/12' })
   })
 
   it('offers neither Push nor Accept while what the lead committed goes up on its own (ADR-072)', async () => {
@@ -1611,7 +1611,7 @@ describe('the board', () => {
         }),
       )
       .mockResolvedValue(undefined)
-    const here = [{ repository: 'meridian', name: 'meridian', branch: 'main', head: 'abc111' }]
+    const here = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', head: 'abc111' }]
     const tasks = board().tasks.map((work) => (work.taskId === 't5' ? { ...work, here } : work))
     const { client } = fakeClient({ mergeHere, getBoard: vi.fn(async () => board({ tasks })) })
     withServices(<Docked target={{ kind: 'task', id: 't5' }} />, client)
@@ -1623,7 +1623,7 @@ describe('the board', () => {
     )
     await userEvent.click(within(dock).getByRole('button', { name: 'Merge into main' }))
     await waitFor(() => expect(mergeHere).toHaveBeenCalledTimes(2))
-    expect(mergeHere).toHaveBeenLastCalledWith({ taskId: 't5', heads: [{ repository: 'meridian', head: 'abc111' }] })
+    expect(mergeHere).toHaveBeenLastCalledWith({ taskId: 't5', heads: [{ repository: 'kestrel', head: 'abc111' }] })
   })
 
   it('merges a repository that ended on its branch here, beside the pull request of the rest', async () => {
@@ -1980,7 +1980,7 @@ describe('every state the board shows', () => {
             target={target}
             model={model}
             agents={agents}
-            project="meridian"
+            project="kestrel"
             now={NOW}
             onClose={vi.fn()}
             onTask={vi.fn()}
@@ -2048,9 +2048,9 @@ describe('each kind’s card', () => {
   const NOW = '2026-10-01T10:00:00.000Z'
   const reviewing = {
     product: 'github' as const,
-    repository: 'meridian/api',
+    repository: 'kestrel/api',
     number: 1199,
-    url: 'https://github.com/meridian/api/pull/1199',
+    url: 'https://github.com/kestrel/api/pull/1199',
     title: 'Send back won’t restart a dead lead session',
     author: 'ninemate',
     outside: true,
@@ -2410,7 +2410,7 @@ describe('a ready card’s next step, done from the card', () => {
     const card = await cardOf('Commits to push')
     // A button of its own, named for what it does and to which pull request.
     await userEvent.click(card.getByRole('button', { name: 'Push 3 commits to #12' }))
-    expect(push).toHaveBeenCalledWith({ taskId: 's5', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
+    expect(push).toHaveBeenCalledWith({ taskId: 's5', head: 'def456', url: 'https://github.com/kestrel/api/pull/12' })
     expect(onOpen).not.toHaveBeenCalled()
     // While it runs, it says so, and presses are ignored.
     const busy = await card.findByRole('button', { name: 'Push 3 commits to #12' })
@@ -2502,7 +2502,7 @@ describe('a ready card’s next step, done from the card', () => {
     const merge = vi.fn(async () => {})
     withServices(<Board onOpen={onOpen} />, fakeClient({ merge, getBoard: getBoard() }).client)
     await userEvent.click((await cardOf('Good to merge')).getByRole('button', { name: 'Accept and merge #12' }))
-    expect(merge).toHaveBeenCalledWith({ taskId: 's1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
+    expect(merge).toHaveBeenCalledWith({ taskId: 's1', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' })
     expect(onOpen).not.toHaveBeenCalled()
   })
 
@@ -2533,7 +2533,7 @@ describe('a ready card’s next step, done from the card', () => {
     const green = await cardOf('Stopped with a green pull request')
     expect(green.getByRole('button', { name: 'Resume' })).toBeTruthy()
     await userEvent.click(green.getByRole('button', { name: 'Accept and merge #12' }))
-    expect(merge).toHaveBeenCalledWith({ taskId: 'sm', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
+    expect(merge).toHaveBeenCalledWith({ taskId: 'sm', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' })
     const failing = await cardOf('Stopped with failing checks')
     expect(failing.getByRole('button', { name: 'Resume' })).toBeTruthy()
     expect(failing.queryByRole('button', { name: /Accept and merge/ })).toBeNull()

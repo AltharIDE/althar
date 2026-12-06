@@ -92,9 +92,9 @@ describe('a ready task’s line', () => {
   it('says how many findings a review drafted, none or one', () => {
     const reviewing = {
       product: 'github' as const,
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 1199,
-      url: 'https://github.com/meridian/api/pull/1199',
+      url: 'https://github.com/kestrel/api/pull/1199',
       title: 'Retry webhooks',
       author: 'ninemate',
       outside: true,
@@ -137,7 +137,7 @@ describe('calls answered here', () => {
     const asked = call('x', '2026-10-07T09:10:00.000Z', { title: 'make clean', command: 'make clean' })
     const answered = [{ call: asked, reply: { decision: 'reject' as const, always: 'exact' as const } }]
     const [need] = needsOf({ calls: [], answered, ready: [], refs, agentName })
-    expect(need?.answer).toEqual({ kind: 'Denied', said: 'Never', note: 'kept in meridian’s rules', denied: true })
+    expect(need?.answer).toEqual({ kind: 'Denied', said: 'Never', note: 'kept in kestrel’s rules', denied: true })
     render(<>{needLineOf(need!, { onOpen: vi.fn(), onAnswer: vi.fn() })}</>)
     const line = screen.getByRole('article', { name: 'make clean' })
     expect(line.getAttribute('aria-describedby')).not.toBeNull()
@@ -189,7 +189,7 @@ describe('the home', () => {
     withServices(<Home />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Accept and merge #12' }))
     await waitFor(() =>
-      expect(client.merge).toHaveBeenCalledWith({ taskId: 't5', head: '', url: 'https://github.com/meridian/api/pull/12' }),
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 't5', head: '', url: 'https://github.com/kestrel/api/pull/12' }),
     )
   })
 
@@ -215,7 +215,7 @@ describe('the home', () => {
       title: 'Rename the setting',
       state: 'done',
       change: change({ state: 'merged', draft: false }),
-      afterMerge: { url: 'https://github.com/meridian/api/pull/12', words: '#12', state: 'found', findings: 2 },
+      afterMerge: { url: 'https://github.com/kestrel/api/pull/12', words: '#12', state: 'found', findings: 2 },
     })
     const { client } = fakeClient({ getHome: vi.fn(async () => home({ tasks: [found] })) })
     withServices(<Home />, client)

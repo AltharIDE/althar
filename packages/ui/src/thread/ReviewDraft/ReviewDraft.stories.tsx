@@ -35,7 +35,7 @@ type Story = StoryObj<typeof meta>
 export const Pending: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('article', { name: /Review draft · GitHub · meridian\/api #1212/ })).toBeInTheDocument()
+    await expect(c.getByRole('article', { name: /Review draft · GitHub · kestrel\/api #1212/ })).toBeInTheDocument()
     await expect(c.getByText('ninemate, from a fork · drafted by Claude Code')).toBeInTheDocument()
     await expect(c.getByRole('radio', { name: 'Request changes' })).toBeChecked()
     await expect(c.getByText('Claude Code suggests Request changes')).toBeInTheDocument()

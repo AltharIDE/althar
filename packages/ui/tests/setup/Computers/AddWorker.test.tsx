@@ -296,7 +296,7 @@ const sheet = (props: Partial<ComputersProps> = {}) =>
       onAdd={vi.fn()}
       onRemove={vi.fn()}
       allProjects={[
-        { id: 'proj_m', name: 'meridian' },
+        { id: 'proj_m', name: 'kestrel' },
         { id: 'proj_s', name: 'site' },
       ]}
       {...props}
@@ -346,9 +346,9 @@ describe('a worker’s sheet', () => {
   })
 
   it('names its projects where this connection can’t pick them', () => {
-    sheet({ workers: { enabled: true, list: [{ ...ADDED, projects: ['meridian'], projectIds: ['proj_m'] }] } })
+    sheet({ workers: { enabled: true, list: [{ ...ADDED, projects: ['kestrel'], projectIds: ['proj_m'] }] } })
     expect(screen.queryByRole('checkbox')).toBeNull()
-    expect(screen.getByText('meridian')).toBeTruthy()
+    expect(screen.getByText('kestrel')).toBeTruthy()
   })
 
   it('says each step of a sign-in, a code to enter, a page and a code to paste back, and why it stopped', async () => {

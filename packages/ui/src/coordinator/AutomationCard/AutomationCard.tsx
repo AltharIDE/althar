@@ -52,7 +52,7 @@ export interface AutomationPick {
 }
 
 export interface AutomationCardText {
-  /** What it is, and whose: Automation · Meridian, or Automation, changed · Meridian. */
+  /** What it is, and whose: Automation · Kestrel, or Automation, changed · Kestrel. */
   kicker: (project: string, changed: boolean) => string
   promptLabel: string
   /** In the prompt's place while it says nothing yet. */

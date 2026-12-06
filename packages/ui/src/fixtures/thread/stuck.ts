@@ -11,7 +11,7 @@ export const STUCK = {
   ],
   read: {
     by: OPUS,
-    says: 'Refunds made before PR 1184 have no stored key, so the check never sees a reuse. That is the backfill in MER-231, which hasn’t run. Nothing in this task can fix it without writing to production data.',
+    says: 'Refunds made before PR 1184 have no stored key, so the check never sees a reuse. That is the backfill in KES-231, which hasn’t run. Nothing in this task can fix it without writing to production data.',
   },
   output: {
     command: 'pnpm test refunds/idempotency',

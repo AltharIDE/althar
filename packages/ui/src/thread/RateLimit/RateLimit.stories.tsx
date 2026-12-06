@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { LIMIT_OPTIONS } from '../../fixtures/world/meridian'
+import { LIMIT_OPTIONS } from '../../fixtures/world/kestrel'
 import { CODEX, GEMINI_PRO, OPUS, SONNET } from '../../fixtures/world/models'
 import { LimitAnswer } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'

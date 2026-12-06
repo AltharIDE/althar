@@ -29,5 +29,5 @@ export const pastedIn = (text: string, links: ReadonlyArray<Unfurl>): ReadonlyAr
   return pieces.filter((piece) => piece !== '')
 }
 
-/** A link's key as running text says it: MER-231, or #1206 for a pull request, whose key is "PR #1206" in its host's words. */
+/** A link's key as running text says it: KES-231, or #1206 for a pull request, whose key is "PR #1206" in its host's words. */
 export const keyOf = (link: Unfurl): string => (link.kind === 'change' ? (link.key.split(' ').at(-1) ?? link.key) : link.key)

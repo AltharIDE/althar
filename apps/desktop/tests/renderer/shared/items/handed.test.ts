@@ -36,7 +36,7 @@ const picture = (overrides: Partial<Picture> = {}): Picture => ({
 })
 
 const turnOf = (thread: ReadonlyArray<ThreadItem>, turnRunning = false, outputs = new Map()) => {
-  const turn = blocksOf({ items: thread, turnRunning, worktree: '/w/meridian', outputs }, new Map(), at).find(
+  const turn = blocksOf({ items: thread, turnRunning, worktree: '/w/kestrel', outputs }, new Map(), at).find(
     (block) => block.kind === 'turn',
   )
   if (turn?.kind !== 'turn') throw new Error('Expected a turn')
@@ -46,7 +46,7 @@ const turnOf = (thread: ReadonlyArray<ThreadItem>, turnRunning = false, outputs 
 describe('what a turn hands back', () => {
   it('gathers its pictures once each, in order, at their smaller and full size, named by what made them', () => {
     const turn = turnOf([
-      items.tool({ title: 'Read assets/logo.png', locations: [{ path: '/w/meridian/assets/logo.png' }], pictures: [picture()] }),
+      items.tool({ title: 'Read assets/logo.png', locations: [{ path: '/w/kestrel/assets/logo.png' }], pictures: [picture()] }),
       items.tool({
         title: 'browser_take_screenshot',
         toolKind: 'other',
@@ -76,8 +76,8 @@ describe('what a turn hands back', () => {
         title: 'Write docs/plan.md',
         toolKind: 'edit',
         files: [
-          { path: '/w/meridian/docs/plan.md', how: 'wrote', mediaType: null, bytes: null, title: null },
-          { path: '/w/meridian/src/new.ts', how: 'wrote', mediaType: null, bytes: null, title: null },
+          { path: '/w/kestrel/docs/plan.md', how: 'wrote', mediaType: null, bytes: null, title: null },
+          { path: '/w/kestrel/src/new.ts', how: 'wrote', mediaType: null, bytes: null, title: null },
         ],
       }),
       // A write that was declined wrote nothing.
@@ -86,12 +86,12 @@ describe('what a turn hands back', () => {
         toolKind: 'edit',
         declined: true,
         status: 'failed',
-        files: [{ path: '/w/meridian/docs/denied.md', how: 'wrote', mediaType: null, bytes: null, title: null }],
+        files: [{ path: '/w/kestrel/docs/denied.md', how: 'wrote', mediaType: null, bytes: null, title: null }],
       }),
       items.hands('Here.', {
         files: [
-          { path: 'file:///w/meridian/report.csv', how: 'linked', mediaType: 'text/csv', bytes: 48 * 1024, title: null },
-          { path: '/w/meridian/docs/plan.md', how: 'linked', mediaType: 'text/markdown', bytes: null, title: null },
+          { path: 'file:///w/kestrel/report.csv', how: 'linked', mediaType: 'text/csv', bytes: 48 * 1024, title: null },
+          { path: '/w/kestrel/docs/plan.md', how: 'linked', mediaType: 'text/markdown', bytes: null, title: null },
           { path: '/elsewhere/notes', how: 'linked', mediaType: null, bytes: null, title: null },
         ],
       }),
@@ -110,14 +110,14 @@ describe('what a turn hands back', () => {
       items.tool({
         title: 'Write memory',
         toolKind: 'edit',
-        files: [mention(memory, 'wrote'), mention('/Users/me/.codex/memories/a.md', 'wrote'), mention('/w/meridian/docs/plan.md', 'wrote')],
+        files: [mention(memory, 'wrote'), mention('/Users/me/.codex/memories/a.md', 'wrote'), mention('/w/kestrel/docs/plan.md', 'wrote')],
       }),
       items.hands('Notes are at the link.', { files: [mention(memory, 'linked')] }),
     ])
     expect(turn.handed.documents.map((file) => file.shown)).toEqual(['docs/plan.md'])
     // Pointed at from outside: a plain file with no way to open it, never a document card that fails to read.
     expect(turn.handed.files.map((file) => [file.shown, file.local])).toEqual([[memory, null]])
-    expect(handedBy([{ id: 'p', pictures: [], files: [mention(memory, 'wrote')] }], '/w/meridian')).toBe(NOTHING_HANDED)
+    expect(handedBy([{ id: 'p', pictures: [], files: [mention(memory, 'wrote')] }], '/w/kestrel')).toBe(NOTHING_HANDED)
   })
 
   it('hands back nothing for a turn that only worked', () => {
@@ -181,27 +181,27 @@ describe('a command in its tool call', () => {
 
 describe('files, as people read them', () => {
   it('names paths from the worktree, kinds from their names, and sizes in words', () => {
-    expect(shownPath('/w/meridian/docs/a.md', '/w/meridian')).toBe('docs/a.md')
-    expect(shownPath('file:///w/meridian/docs/a%20b.md', '/w/meridian')).toBe('docs/a b.md')
-    expect(shownPath('/elsewhere/a.md', '/w/meridian')).toBe('/elsewhere/a.md')
+    expect(shownPath('/w/kestrel/docs/a.md', '/w/kestrel')).toBe('docs/a.md')
+    expect(shownPath('file:///w/kestrel/docs/a%20b.md', '/w/kestrel')).toBe('docs/a b.md')
+    expect(shownPath('/elsewhere/a.md', '/w/kestrel')).toBe('/elsewhere/a.md')
     expect(shownPath('docs/a.md', null)).toBe('docs/a.md')
     expect([kindOf('a.md'), kindOf('a.MDX'), kindOf('a.parquet'), kindOf('Makefile')]).toEqual(['Markdown', 'MDX', 'PARQUET', 'File'])
     expect([bytesText(512), bytesText(2048), bytesText(3.5 * 1024 * 1024)]).toEqual(['512 B', '2 KB', '3.5 MB'])
   })
 
   it('knows a file by its whole path, wherever it was named from', () => {
-    expect(wholePath('docs/a.md', '/w/meridian')).toBe('/w/meridian/docs/a.md')
-    expect(wholePath('file:///t/web/a%20b.md', '/w/meridian')).toBe('/t/web/a b.md')
+    expect(wholePath('docs/a.md', '/w/kestrel')).toBe('/w/kestrel/docs/a.md')
+    expect(wholePath('file:///t/web/a%20b.md', '/w/kestrel')).toBe('/t/web/a b.md')
     expect(wholePath('/t/web/c.md', null)).toBe('/t/web/c.md')
     expect(wholePath('docs/a.md', null)).toBe('docs/a.md')
   })
 
   it('opens a file in the editor by its whole path, only inside the task’s folder, where its worktrees are', () => {
-    expect(editorPath('docs/a.md', '/t/meridian/task/api')).toBe('/t/meridian/task/api/docs/a.md')
+    expect(editorPath('docs/a.md', '/t/kestrel/task/api')).toBe('/t/kestrel/task/api/docs/a.md')
     // Another of the task's repositories is beside the first, in the same folder.
-    expect(editorPath('/t/meridian/task/web/b.md', '/t/meridian/task/api')).toBe('/t/meridian/task/web/b.md')
-    expect(editorPath('file:///t/meridian/task/web/c%20d.md', '/t/meridian/task/api')).toBe('/t/meridian/task/web/c d.md')
-    expect(editorPath('/elsewhere/e.md', '/t/meridian/task/api')).toBeNull()
+    expect(editorPath('/t/kestrel/task/web/b.md', '/t/kestrel/task/api')).toBe('/t/kestrel/task/web/b.md')
+    expect(editorPath('file:///t/kestrel/task/web/c%20d.md', '/t/kestrel/task/api')).toBe('/t/kestrel/task/web/c d.md')
+    expect(editorPath('/elsewhere/e.md', '/t/kestrel/task/api')).toBeNull()
     expect(editorPath('docs/a.md', null)).toBeNull()
     expect(editorPath('a.md', 'api')).toBeNull()
   })
@@ -209,20 +209,20 @@ describe('files, as people read them', () => {
   it('knows what each document was last changed by: a call that named it, or any command that ended', () => {
     const versionOf = documentVersions(
       [
-        { kind: 'tool', id: 'one', state: ToolState.Done, toolKind: ToolKind.Edit, touches: ['/w/meridian/docs/a.md'] },
+        { kind: 'tool', id: 'one', state: ToolState.Done, toolKind: ToolKind.Edit, touches: ['/w/kestrel/docs/a.md'] },
         { kind: 'message', id: 'two' },
-        { kind: 'tool', id: 'three', state: ToolState.Running, toolKind: ToolKind.Edit, touches: ['docs/a.md', '/w/meridian/b.ts'] },
+        { kind: 'tool', id: 'three', state: ToolState.Running, toolKind: ToolKind.Edit, touches: ['docs/a.md', '/w/kestrel/b.ts'] },
         // A command that ended may have rewritten anything; one still running, or refused, nothing yet.
         { kind: 'tool', id: 'four', state: ToolState.Failed, toolKind: ToolKind.Run, touches: [] },
         { kind: 'tool', id: 'five', state: ToolState.Running, toolKind: ToolKind.Run },
         { kind: 'tool', id: 'six', state: ToolState.Declined, toolKind: ToolKind.Run },
       ],
-      '/w/meridian',
+      '/w/kestrel',
     )
     // By which file it is: its whole path.
-    expect(versionOf('/w/meridian/docs/a.md')).toBe('three:running four')
-    expect(versionOf('/w/meridian/b.ts')).toBe('three:running four')
-    expect(versionOf('/w/meridian/c.md')).toBe(' four')
+    expect(versionOf('/w/kestrel/docs/a.md')).toBe('three:running four')
+    expect(versionOf('/w/kestrel/b.ts')).toBe('three:running four')
+    expect(versionOf('/w/kestrel/c.md')).toBe(' four')
     expect(documentVersions([], null)('/w/a.md')).toBe(' ')
   })
 })

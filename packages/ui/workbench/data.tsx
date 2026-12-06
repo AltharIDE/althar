@@ -111,8 +111,8 @@ const here = (crowded: boolean): Computer => ({
   since: SINCE,
   looked: '3 h ago',
   open: crowded
-    ? ['meridian', 'halyard', 'tessera', 'ferrous', 'billing-web', 'design-system', 'notifications']
-    : ['meridian', 'halyard', 'tessera'],
+    ? ['kestrel', 'halyard', 'tessera', 'ferrous', 'billing-web', 'design-system', 'notifications']
+    : ['kestrel', 'halyard', 'tessera'],
 })
 
 /* ---- runner-1: a Linux home over SSH, where the long work runs ---- */

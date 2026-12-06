@@ -20,14 +20,14 @@ export const WORKER_AT_WORK: ComputerWorker = {
   kind: 'Linux · arm64 · 16 cores',
   state: 'working',
   tasks: [
-    { id: 'task_418', title: 'Repair token refresh on privilege change', project: 'Meridian' },
+    { id: 'task_418', title: 'Repair token refresh on privilege change', project: 'Kestrel' },
     { id: 'task_421', title: 'Sidebar row shows a worker’s load', project: 'Halyard' },
   ],
   atOnce: { count: 6, own: false, machine: { count: 6, memory: 64, cores: 16 } },
   memoryFree: '41.2 GB',
   diskFree: '186 GB',
   agents: [claude, codex],
-  projects: ['Meridian', 'Halyard'],
+  projects: ['Kestrel', 'Halyard'],
 }
 
 export const WORKER_FREE: ComputerWorker = {
@@ -40,7 +40,7 @@ export const WORKER_FREE: ComputerWorker = {
   memoryFree: '12.4 GB',
   diskFree: '74 GB',
   agents: [codex],
-  projects: ['Meridian'],
+  projects: ['Kestrel'],
 }
 
 export const WORKER_FULL: ComputerWorker = {
@@ -130,7 +130,7 @@ export const CLOUD_USE: CloudUse = {
   daily: dailyOf(12.4),
   running: [
     { id: 'task_flaky', title: 'Find the flaky checkout test', project: 'Halyard', mark: Brand.Codex, time: '14 min' },
-    { id: 'task_docs', title: 'Write the API docs for webhooks', project: 'Meridian', mark: Brand.ClaudeCode, time: '6 min' },
+    { id: 'task_docs', title: 'Write the API docs for webhooks', project: 'Kestrel', mark: Brand.ClaudeCode, time: '6 min' },
   ],
   auto: true,
   rate: '$0.42 an hour a task',

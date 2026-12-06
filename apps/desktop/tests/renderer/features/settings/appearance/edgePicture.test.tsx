@@ -7,7 +7,7 @@ import { EXAMPLE, IslandPicture, MenuPicture, shownGlance } from '../../../../..
 
 /* What Settings draws of the edge of the screen: the home's own work where there is some, a busy moment where there's none. */
 
-const MERIDIAN = { seed: 'meridian', ink: ProjectInk.Clay, name: 'meridian' }
+const KESTREL = { seed: 'kestrel', ink: ProjectInk.Clay, name: 'kestrel' }
 
 describe('the edge, pictured in settings', () => {
   it('draws the home’s own calls and work, and a busy moment only where nothing waits or is in progress', () => {
@@ -24,7 +24,7 @@ describe('the edge, pictured in settings', () => {
       <IslandPicture
         glance={{
           waiting: 1,
-          needs: [{ id: 'c1', kind: 'Permission', project: MERIDIAN, title: 'Retry the checkout call', command: 'npm test' }],
+          needs: [{ id: 'c1', kind: 'Permission', project: KESTREL, title: 'Retry the checkout call', command: 'npm test' }],
           work: { inProgress: 2, held: 1 },
         }}
       />,

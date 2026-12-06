@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { ADDRESSED, GATHERED, ON_BUCKET, ON_OUTERMOST, SENT } from '../../fixtures/work/lineComments'
-import { ROUTER_DIFF } from '../../fixtures/world/meridian'
+import { ROUTER_DIFF } from '../../fixtures/world/kestrel'
 import { You } from '../../thread/You/You'
 import { ChangeView, type ChangeViewProps, type ViewedFile } from '../ChangeView/ChangeView'
 import { CommentExcerpt, type ViewedComment } from './LineComments'

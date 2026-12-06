@@ -26,7 +26,7 @@ test('says over the composer why the task waits, and in the load popover how man
     await page.keyboard.press('Home')
     await expect(slider).toHaveAttribute('aria-valuenow', '1')
     await page.keyboard.press('Escape')
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
 
     // The finished preview takes no place; the next lead runs, and two wait for it.
     await startTask(page, 'Serve the prototype', '[lead:serve] [lead:finish]')
@@ -129,12 +129,12 @@ test('says over the composer why the task waits, and in the load popover how man
 
     // Open the named holder and stop it: the first task in line starts.
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: 'Add a retry', exact: true }).click()
     await page.getByRole('button', { name: 'More for this task' }).click()
     await page.getByRole('menuitem', { name: /Stop the task/ }).click()
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     await expect(page.getByRole('region', { name: 'Running' }).getByText('Tidy the docs')).toBeVisible()
   } finally {

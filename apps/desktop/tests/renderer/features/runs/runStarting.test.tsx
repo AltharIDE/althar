@@ -22,7 +22,7 @@ const launch: Launch = {
 const screenOf = (launches: ReadonlyArray<Launch>, onRun: () => Promise<boolean>) => (
   <Runs
     projectId="proj_1"
-    project="Meridian"
+    project="Kestrel"
     taskId="t1"
     runnables={runnables}
     launches={launches}

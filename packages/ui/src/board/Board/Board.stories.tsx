@@ -43,8 +43,8 @@ const RANKS: Record<TaskStatus, number> = {
 }
 const rankOf = (status: TaskStatus | undefined) => RANKS[status ?? TaskStatus.Running]
 
-/* Meridian's board, with the one you open ringed, as it is while the dock shows it; with lanes collapsed where the person did. */
-function Meridian({
+/* Kestrel's board, with the one you open ringed, as it is while the dock shows it; with lanes collapsed where the person did. */
+function Kestrel({
   empty = false,
   upNextEmpty = false,
   defaultFolds,
@@ -65,7 +65,7 @@ function Meridian({
   const shown = order === 'status' ? running.toSorted((a, b) => rankOf(a.status) - rankOf(b.status)) : running
   return (
     <Board
-      label="Meridian’s work"
+      label="Kestrel’s work"
       {...(defaultFolds === undefined ? {} : { defaultFolds })}
       {...(onPointerLane === undefined ? {} : { onPointerLane })}
     >
@@ -133,7 +133,7 @@ function BusyUpNext() {
   const [line, setLine] = useState(LINE)
   const continuing = 2
   return (
-    <Board label="Meridian’s work">
+    <Board label="Kestrel’s work">
       <BoardColumn lane={BoardLane.Next} count={continuing + line.length + 2}>
         <BoardList>
           <NextRow
@@ -239,7 +239,7 @@ function Kinds({ onWorkers = false }: { onWorkers?: boolean }) {
           ? { runsOn: { name: 'atlas', offline: true } }
           : {}
   return (
-    <Board label="Meridian’s work">
+    <Board label="Kestrel’s work">
       <BoardColumn lane={BoardLane.Next} count={2}>
         <BoardList>
           <NextRow
@@ -314,7 +314,7 @@ function Kinds({ onWorkers = false }: { onWorkers?: boolean }) {
 function Finishing() {
   const [shelf, setShelf] = useState('settled')
   return (
-    <Board label="Meridian’s work">
+    <Board label="Kestrel’s work">
       <BoardColumn lane={BoardLane.Next} count={0} />
       <BoardColumn lane={BoardLane.Running} count={1}>
         <BoardCard {...PLAIN_WORKING} onOpen={() => undefined} />
@@ -441,7 +441,7 @@ function MovingBoard() {
         ))}
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>
-        <Board label="Meridian’s work">
+        <Board label="Kestrel’s work">
           <BoardColumn lane={BoardLane.Next} count={of(BoardLane.Next).length}>
             {/* Its grip's menu, or ⌥⇧↑ and ⌥⇧↓ on it, moves a row in the line. */}
             <NextLine
@@ -492,10 +492,10 @@ function MovingBoard() {
 
 const meta = {
   title: 'Board/Board',
-  component: Meridian,
+  component: Kestrel,
   parameters: { layout: 'fullscreen' },
   decorators: [(Story) => <div style={{ height: '100vh' }}>{Story()}</div>],
-} satisfies Meta<typeof Meridian>
+} satisfies Meta<typeof Kestrel>
 export default meta
 type Story = StoryObj<typeof meta>
 
@@ -638,7 +638,7 @@ export const BesideTheConversation: Story = {
 /** A board of one lane, in a cell: collapsed where the person did. */
 const OneLane = ({ lane, count, collapsed = false }: { lane: BoardLane; count: number; collapsed?: boolean }) => (
   <div style={{ height: 190 }}>
-    <Board label="Meridian’s work" defaultFolds={{ collapsed: collapsed ? [lane] : [], opened: [] }}>
+    <Board label="Kestrel’s work" defaultFolds={{ collapsed: collapsed ? [lane] : [], opened: [] }}>
       <BoardColumn lane={lane} count={count} />
     </Board>
   </div>

@@ -22,7 +22,7 @@ const pull = (number: number, title: string, state: MergingRow['state'], reason?
   key: `#${number}`,
   label: `#${number}`,
   title,
-  url: `https://github.com/meridian/api/pull/${number}`,
+  url: `https://github.com/kestrel/api/pull/${number}`,
   state,
   ...(reason === undefined ? {} : { reason }),
 })

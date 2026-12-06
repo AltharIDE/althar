@@ -49,7 +49,7 @@ export interface AccountEntry {
   name: string
   place: AccountPlace
   state: AccountState
-  /** Who it is signed in as, when the agent says: you@meridian.dev, or a key by its last characters. */
+  /** Who it is signed in as, when the agent says: you@kestrel.dev, or a key by its last characters. */
   who?: string
   /** The plan that pays for it, when the agent says: Claude Max. */
   plan?: string

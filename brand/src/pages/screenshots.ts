@@ -1,6 +1,6 @@
 /*
  * The app's screens as pictures, taken from the UI package's Storybook, where
- * every screen is drawn on the demo cast (Meridian, Halyard, Tessera): the
+ * every screen is drawn on the demo cast (Kestrel, Halyard, Tessera): the
  * same data every time, so a new run changes only what the interface changed.
  * `bun run export:screenshots` takes them; they are not drawn from code, so
  * they are not part of `bun run export`.

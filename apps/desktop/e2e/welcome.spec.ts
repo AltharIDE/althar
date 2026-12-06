@@ -154,8 +154,8 @@ test('walks a first run from the tour to the project, which asks for its code ho
     await page.keyboard.type('meri')
     await expect(found.getByRole('checkbox')).toHaveCount(1)
     await page.keyboard.press('Enter')
-    await expect(found.getByRole('checkbox', { name: /meridian/ })).toBeChecked()
-    await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('meridian')
+    await expect(found.getByRole('checkbox', { name: /kestrel/ })).toBeChecked()
+    await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('kestrel')
     await shoot(electronApp, page, '3-project-found')
     await page.getByRole('button', { name: /Make the project/ }).click()
 
@@ -178,10 +178,10 @@ test('walks a first run from the tour to the project, which asks for its code ho
     await page.getByRole('button', { name: 'Not now' }).click()
     await expect(page.getByRole('list', { name: 'Trackers' })).toBeVisible()
     await shoot(electronApp, page, '5-issues')
-    await page.getByRole('button', { name: 'Open meridian' }).click()
+    await page.getByRole('button', { name: 'Open kestrel' }).click()
 
     // The project, ready for its first message, its conversation asking for what the welcome didn't connect.
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const card = page.getByRole('region', { name: 'Before the first pull request' })
     await expect(card).toBeVisible()
     await still(page)

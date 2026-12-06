@@ -81,7 +81,7 @@ describe('what a home says needs the person, on this computer', () => {
           _tag: 'Nudge',
           kind: 'call',
           key: 'k',
-          title: 'meridian',
+          title: 'kestrel',
           body: 'Codex asks to run tests',
           threadId: 'thr_1',
         }

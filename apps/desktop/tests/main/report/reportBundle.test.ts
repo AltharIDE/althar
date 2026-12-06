@@ -18,8 +18,8 @@ const facts: RuntimeFacts = {
     { id: 1, name: 'initial' },
     { id: 18, name: 'questions' },
   ],
-  projects: ['Meridian', 'meridian'],
-  repositories: ['meridian-api'],
+  projects: ['Kestrel', 'kestrel'],
+  repositories: ['kestrel-api'],
   thread: { taskId: 'task_1', projectId: 'proj_1' },
   turns: [
     {
@@ -51,7 +51,7 @@ const gathered = (overrides: Partial<Gathered> = {}): Gathered => ({
     projectId: null,
     taskId: null,
     threadId: 'thr_1',
-    about: 'the stuck Implement step in\n/Users/dana/Althar/meridian',
+    about: 'the stuck Implement step in\n/Users/dana/Althar/kestrel',
   },
   runtime: facts,
   logs: [
@@ -59,7 +59,7 @@ const gathered = (overrides: Partial<Gathered> = {}): Gathered => ({
       name: 'runtime',
       text:
         '2026-10-11T12:00:00.000Z level=INFO message="Turn started" turn=turn_9\n' +
-        '2026-10-11T12:00:04.000Z level=WARN message="Turn ended" state=failed cwd=/Users/dana/Althar/meridian/fix/meridian-api\n',
+        '2026-10-11T12:00:04.000Z level=WARN message="Turn ended" state=failed cwd=/Users/dana/Althar/kestrel/fix/kestrel-api\n',
     },
     { name: 'agents', text: '2026-10-11T12:00:03.000Z claude-code[7] Error: spawn EPIPE token=ghp_abcdefghijklmnopqrstuvwxyz0123\n' },
     { name: 'main', text: '2026-10-11T11:00:00.000Z level=INFO message="Althar started"\n' },
@@ -92,7 +92,7 @@ describe('a report, put together', () => {
     expect(all.screenshot?.type).toBe('image/png')
     expect(all.logs).toContain('===== runtime.log')
     expect(all.logs).toContain('cwd=~/…/[repository-1]')
-    expect(all.logs).not.toMatch(/dana|meridian|ghp_/i)
+    expect(all.logs).not.toMatch(/dana|kestrel|ghp_/i)
     // The last errors: what logged a warning or error, an agent's line that says error, and the turn that ended in one, in time order.
     expect(all.json.errors).toEqual([
       '2026-10-11T12:00:03.000Z agents: claude-code[7] Error: spawn EPIPE token=[secret]',
@@ -175,8 +175,8 @@ describe('the runtime’s facts', () => {
   })
 
   it('name a repository by the owner and name in its remotes', () => {
-    expect(remoteNames('git@github.com:acme/meridian-api.git')).toEqual(['acme', 'meridian-api'])
-    expect(remoteNames('https://gitlab.example.com/group/meridian/')).toEqual(['group', 'meridian'])
+    expect(remoteNames('git@github.com:acme/kestrel-api.git')).toEqual(['acme', 'kestrel-api'])
+    expect(remoteNames('https://gitlab.example.com/group/kestrel/')).toEqual(['group', 'kestrel'])
     expect(remoteNames('nonsense')).toEqual([])
   })
 })

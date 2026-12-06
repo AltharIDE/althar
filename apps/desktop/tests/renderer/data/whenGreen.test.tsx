@@ -31,10 +31,10 @@ const running = {
 
 const pr = (repository: string, number: number, overrides: Partial<ChangeSummary> = {}): ChangeSummary =>
   change({
-    repository: `meridian/${repository}`,
+    repository: `kestrel/${repository}`,
     slug: repository,
     number,
-    url: `https://github.com/meridian/${repository}/pull/${number}`,
+    url: `https://github.com/kestrel/${repository}/pull/${number}`,
     draft: false,
     head: `head-${number}`,
     checks: running,
@@ -228,7 +228,7 @@ describe('the window’s record of Merge when checks pass', () => {
     await waitFor(() =>
       expect(client.mergeWhenGreen).toHaveBeenCalledWith({
         taskId: 't1',
-        url: 'https://github.com/meridian/api/pull/12',
+        url: 'https://github.com/kestrel/api/pull/12',
         head: 'head-12',
         press: expect.any(String),
       }),

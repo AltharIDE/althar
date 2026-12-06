@@ -30,7 +30,7 @@ import s from './IssueDraft.module.css'
  */
 
 export interface IssueDraftText {
-  /** What it is and where it goes: Issue draft · Linear · Meridian. */
+  /** What it is and where it goes: Issue draft · Linear · Kestrel. */
   kicker: (source: string, container: string) => string
   /** The labels, as quiet text. */
   labelled: (labels: readonly string[]) => string

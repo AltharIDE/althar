@@ -21,15 +21,15 @@ const SLOW = 3_000
 
 test('keeps the draft through the home and back, and dictation finishes while the person is away', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_SPEECH: '1', ALTHAR_FAKE_SPEECH_SLOW: String(SLOW) })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     const box = page.getByRole('textbox', { name: /^Tell .* something/ })
     const toHome = () => tabs.getByRole('button', { name: /^Home/ }).click()
-    const toProject = () => tabs.getByRole('button', { name: /^meridian/ }).click()
+    const toProject = () => tabs.getByRole('button', { name: /^kestrel/ }).click()
 
     // Written, then the home, then back: it is there, the cursor at its end.
     await box.click()
@@ -56,7 +56,7 @@ test('keeps the draft through the home and back, and dictation finishes while th
 
     // Away while it is written down; it lands meanwhile, in the draft, which the pill that carries it to the home reads.
     const both = 'Before the PR, look at why checkout is slow. Also check the webhook retry path.'
-    const card = page.getByRole('region', { name: 'To the coordinator · meridian' })
+    const card = page.getByRole('region', { name: 'To the coordinator · kestrel' })
     await toHome()
     await expect(box).toBeHidden()
     await expect(card.getByRole('textbox', { name: 'What you said' })).toHaveValue(both)
@@ -71,7 +71,7 @@ test('keeps the draft through the home and back, and dictation finishes while th
     await expect(stop).toHaveAccessibleName('Stop dictating, 0:01')
     await toHome()
     await expect(box).toBeHidden()
-    const pill = page.getByRole('group', { name: 'To the coordinator · meridian' })
+    const pill = page.getByRole('group', { name: 'To the coordinator · kestrel' })
     await expect(pill).toBeVisible()
     await expect(pill).toContainText('0:03')
     const width = (await pill.boundingBox())?.width

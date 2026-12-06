@@ -52,7 +52,7 @@ export const NeverSent: Story = {
     title: 'Nothing picked from other tools came in',
     missed: [
       { name: 'lima', why: '' },
-      { name: 'Conductor’s setup for meridian', why: '' },
+      { name: 'Conductor’s setup for kestrel', why: '' },
     ],
     error: "Althar's runtime didn't answer. If it keeps happening, restart Althar.",
   },

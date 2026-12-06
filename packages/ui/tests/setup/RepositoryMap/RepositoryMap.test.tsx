@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { MAP_HALYARD, MAP_HOSTS, MAP_MERIDIAN } from '../../../src/fixtures/setup/setup'
+import { MAP_HALYARD, MAP_HOSTS, MAP_KESTREL } from '../../../src/fixtures/setup/setup'
 import { ChangeTarget } from '../../../src/foundations/vocabulary'
 import { visiblePath } from '../../../src/primitives/Path/Path'
 import { RepositoryMap, type RepositoryMapProps } from '../../../src/setup/RepositoryMap/RepositoryMap'
@@ -14,7 +14,7 @@ import { RepositoryMap, type RepositoryMapProps } from '../../../src/setup/Repos
 
 const map = (more: Partial<RepositoryMapProps> = {}) => {
   const props: RepositoryMapProps = {
-    repositories: MAP_MERIDIAN,
+    repositories: MAP_KESTREL,
     hosts: MAP_HOSTS,
     onTargetChange: () => {},
     ...more,
@@ -57,10 +57,10 @@ describe('where each repository’s work goes', () => {
   it('names a host it has no details of by how the remote names it', () => {
     map({
       repositories: [
-        { ...MAP_MERIDIAN[0]!, remote: { host: 'git.meridian.dev', path: 'meridian/app', href: 'https://git.meridian.dev/meridian/app' } },
+        { ...MAP_KESTREL[0]!, remote: { host: 'git.kestrel.dev', path: 'kestrel/app', href: 'https://git.kestrel.dev/kestrel/app' } },
       ],
     })
-    expect(screen.getByText('Its work goes to meridian/app on git.meridian.dev.')).toBeInTheDocument()
+    expect(screen.getByText('Its work goes to kestrel/app on git.kestrel.dev.')).toBeInTheDocument()
   })
 
   it('hands its element to a ref given as a function or an object', () => {
@@ -160,7 +160,7 @@ describe('a long folder', () => {
 
   it('gives up whole leading folders where it is being read, as where it is read', () => {
     draw()
-    map({ repositories: [{ ...MAP_MERIDIAN[0]!, where }], reading: [{ id: 'reading', name: 'payments', where }] })
+    map({ repositories: [{ ...MAP_KESTREL[0]!, where }], reading: [{ id: 'reading', name: 'payments', where }] })
     const shown = [...document.querySelectorAll(`[title="${where}"]`)].map(visiblePath)
     expect(shown).toHaveLength(2)
     expect(shown[0]).toBe('…/services/payments-service')
@@ -170,9 +170,9 @@ describe('a long folder', () => {
 
 describe('its wires', () => {
   it('draws a wire for a repository added after the map was drawn as new, to draw itself in', () => {
-    const { again } = map({ repositories: MAP_MERIDIAN.slice(0, 2) })
+    const { again } = map({ repositories: MAP_KESTREL.slice(0, 2) })
     expect(wires().map((g) => g.getAttribute('class') ?? '')).toEqual(['', ''])
-    again({ repositories: MAP_MERIDIAN })
+    again({ repositories: MAP_KESTREL })
     expect(wires()).toHaveLength(3)
     /* the GitLab one is dashed, as Althar isn't connected there, and new */
     expect(wires()[2]?.getAttribute('class')).toBe('dashed fresh')
@@ -220,26 +220,26 @@ describe('a repository that joins', () => {
   const card = (name: string) => screen.getByText(name, { selector: 'h4, h3, h5, span, strong' }).closest('li')
 
   it('arrives once it is on the map, the cards already there staying still', () => {
-    const { again } = map({ repositories: MAP_MERIDIAN.slice(0, 2) })
+    const { again } = map({ repositories: MAP_KESTREL.slice(0, 2) })
     // Nothing arrives as the map first draws.
     expect(document.querySelectorAll('.arrives')).toHaveLength(0)
-    again({ repositories: MAP_MERIDIAN.slice(0, 3) })
-    const joined = MAP_MERIDIAN[2]!
+    again({ repositories: MAP_KESTREL.slice(0, 3) })
+    const joined = MAP_KESTREL[2]!
     expect(card(joined.name)?.classList.contains('arrives')).toBe(true)
     expect(document.querySelectorAll('.arrives')).toHaveLength(1)
   })
 
   it('draws its wire again where the card settles once it has arrived, as its slide moves it unseen by a resize', () => {
     resizes()
-    const { again } = map({ repositories: MAP_MERIDIAN.slice(0, 2) })
-    again({ repositories: MAP_MERIDIAN.slice(0, 3) })
+    const { again } = map({ repositories: MAP_KESTREL.slice(0, 2) })
+    again({ repositories: MAP_KESTREL.slice(0, 3) })
     const before = paths()
     // Settled: lower than it started, with nothing resized.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return { top: 48, bottom: 88, height: 40, left: 20, right: 320, width: 300, x: 20, y: 48, toJSON: () => ({}) } as DOMRect
     })
     act(() => {
-      card(MAP_MERIDIAN[2]!.name)?.dispatchEvent(new Event('animationend', { bubbles: true }))
+      card(MAP_KESTREL[2]!.name)?.dispatchEvent(new Event('animationend', { bubbles: true }))
     })
     expect(paths()).not.toEqual(before)
   })

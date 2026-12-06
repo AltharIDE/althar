@@ -41,11 +41,11 @@ describe('signing in without a browser or a terminal', () => {
 
 describe('naming the account signed in', () => {
   it('starts again from the name it comes with when it is signed in again after it stopped', () => {
-    const { again } = signIn({ step: { kind: 'named', name: 'Work', who: 'you@meridian.dev' } })
+    const { again } = signIn({ step: { kind: 'named', name: 'Work', who: 'you@kestrel.dev' } })
     fireEvent.change(screen.getByRole('textbox', { name: 'Name this account' }), { target: { value: 'Personal' } })
     again({ step: { kind: 'failed', said: 'The sign-in page closed.' } })
     expect(screen.queryByRole('textbox', { name: 'Name this account' })).not.toBeInTheDocument()
-    again({ step: { kind: 'named', name: 'Work', who: 'you@meridian.dev' } })
+    again({ step: { kind: 'named', name: 'Work', who: 'you@kestrel.dev' } })
     expect(screen.getByRole('textbox', { name: 'Name this account' })).toHaveValue('Work')
   })
 })

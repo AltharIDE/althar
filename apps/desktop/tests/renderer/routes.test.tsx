@@ -197,10 +197,10 @@ describe('back from a task', () => {
   it('goes back to the view it was opened from, though the project went to another since and the task came back by its tab', async () => {
     const { client, router, settled, views } = windowAt('/projects/p1')
     await screen.findByRole('region', { name: 'Conversation' })
-    // From meridian's conversation into halyard's task, as the window's search does.
+    // From kestrel's conversation into halyard's task, as the window's search does.
     await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th9' } }))
-    await screen.findByRole('button', { name: 'Back to meridian' })
-    // Meridian, by its tab, goes to Automations; then halyard's tab opens on its task.
+    await screen.findByRole('button', { name: 'Back to kestrel' })
+    // Kestrel, by its tab, goes to Automations; then halyard's tab opens on its task.
     await act(() => router.navigate({ to: '/projects/$projectId', params: { projectId: 'p1' } }))
     await userEvent.click(
       await within(await screen.findByRole('radiogroup', { name: 'View' })).findByRole('radio', { name: 'Automations' }),
@@ -208,7 +208,7 @@ describe('back from a task', () => {
     await screen.findByRole('heading', { name: 'Automations' })
     originStoreOf(client).byTab('th9')
     await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th9' } }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Back to meridian' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Back to kestrel' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/projects/p1'))
     await settled()
     expect(await screen.findByRole('region', { name: 'Conversation' })).toBeTruthy()
@@ -235,9 +235,9 @@ describe('back from a task', () => {
     await intoAndBack('th1', 'Home')
     expect(router.state.location.pathname).toBe('/')
 
-    // From meridian, into halyard's task, as the window's search does: back to meridian.
+    // From kestrel, into halyard's task, as the window's search does: back to kestrel.
     await act(() => router.navigate({ to: '/projects/$projectId', params: { projectId: 'p1' } }))
-    await intoAndBack('th9', 'meridian')
+    await intoAndBack('th9', 'kestrel')
     expect(router.state.location.pathname).toBe('/projects/p1')
 
     // Opened over the settings, as a notification does: back to its own project.

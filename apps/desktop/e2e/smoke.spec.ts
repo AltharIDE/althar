@@ -20,7 +20,7 @@ test('starts on the first screen and makes a project of a repository', async () 
   try {
     await expect(page.getByRole('heading', { name: 'Work happens in projects', level: 1 })).toBeVisible()
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
   } finally {
     await electronApp.close()
   }

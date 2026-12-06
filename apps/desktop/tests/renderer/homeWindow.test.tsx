@@ -133,7 +133,7 @@ describe('a window on another computer’s home', () => {
       return (
         <AutomationsView
           projectId="p1"
-          project="meridian"
+          project="kestrel"
           agents={agents.slice(0, 2)}
           lead={{ agentId: 'claude-code', model: null, effort: null }}
           open={open}

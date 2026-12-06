@@ -2,15 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import {
-  FINDINGS,
-  FINDINGS_SETTLED,
-  FINDINGS_SEVERAL_YOURS,
-  FINDINGS_YOURS,
-  PROJECT,
-  reviewDoc,
-  STEPS,
-} from '../../fixtures/world/meridian'
+import { FINDINGS, FINDINGS_SETTLED, FINDINGS_SEVERAL_YOURS, FINDINGS_YOURS, PROJECT, reviewDoc, STEPS } from '../../fixtures/world/kestrel'
 import { GEMINI_PRO, SONNET } from '../../fixtures/world/models'
 import { FindingState, FindingsReach, StepState, ToolState, Verdict } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'

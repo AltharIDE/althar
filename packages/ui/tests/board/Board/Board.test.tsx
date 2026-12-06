@@ -90,7 +90,7 @@ describe('a board that measures itself', () => {
 
   const board = (onFoldsChange = vi.fn()) =>
     render(
-      <Board label="Meridian’s work" onFoldsChange={onFoldsChange}>
+      <Board label="Kestrel’s work" onFoldsChange={onFoldsChange}>
         <BoardColumn lane={BoardLane.Next} count={2} />
         <BoardColumn lane={BoardLane.Running} count={3} />
         <BoardColumn lane={BoardLane.Yours} count={1} />
@@ -103,7 +103,7 @@ describe('a board that measures itself', () => {
     measured()
     board()
     expect(screen.getByRole('button', { name: 'Expand Settled, 40' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Meridian’s work' }).style.gridTemplateColumns).toBe(
+    expect(screen.getByRole('region', { name: 'Kestrel’s work' }).style.gridTemplateColumns).toBe(
       'minmax(var(--lane-min, 260px), 460px) minmax(var(--lane-min, 260px), 460px) minmax(var(--lane-min, 260px), 460px) minmax(40px, 40px)',
     )
     width = 1600
@@ -117,7 +117,7 @@ describe('a board that measures itself', () => {
     const drawn = vi.fn()
     render(
       <Profiler id="board" onRender={drawn}>
-        <Board label="Meridian’s work">
+        <Board label="Kestrel’s work">
           <BoardColumn lane={BoardLane.Next} count={2} />
           <BoardColumn lane={BoardLane.Running} count={3} />
           <BoardColumn lane={BoardLane.Yours} count={1} />
@@ -142,7 +142,7 @@ describe('a board that measures itself', () => {
     width = 1100
     measured()
     const lanes = (settled: boolean) => (
-      <Board label="Meridian’s work">
+      <Board label="Kestrel’s work">
         <BoardColumn lane={BoardLane.Next} count={2} />
         <BoardColumn lane={BoardLane.Running} count={3} />
         <BoardColumn lane={BoardLane.Yours} count={1} />
@@ -172,7 +172,7 @@ describe('a board that measures itself', () => {
   /* 600 px: Up next and Running open, an empty Needs you and Settled as rails, until something waits on the person. */
   const afternoon = (waiting: number) => (
     <>
-      <Board label="Meridian’s work">
+      <Board label="Kestrel’s work">
         <BoardColumn lane={BoardLane.Next} count={2}>
           <button type="button">Add a retry to checkout</button>
         </BoardColumn>
@@ -237,7 +237,7 @@ describe('a board given what its cards stand on', () => {
     const measured = () => found.mock.calls.filter(([selector]) => selector === '[data-move]').length
     // A fresh array of its entries each time, as the app gives it: the same entries are the same version.
     const board = (cards: ReadonlyArray<string>) => (
-      <Board label="Meridian’s work" version={[...cards, cards.length]}>
+      <Board label="Kestrel’s work" version={[...cards, cards.length]}>
         <BoardColumn lane={BoardLane.Running} count={cards.length}>
           {cards.map((card) => (
             <div key={card} data-move={card}>
