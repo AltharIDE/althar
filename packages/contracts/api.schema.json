@@ -4228,7 +4228,7 @@
                     }
                   ]
                 },
-                "reviewerInstead": {
+                "reviewerNote": {
                   "anyOf": [
                     {
                       "type": "string"
@@ -14483,7 +14483,7 @@
                     }
                   ]
                 },
-                "reviewerInstead": {
+                "reviewerNote": {
                   "anyOf": [
                     {
                       "type": "string"
@@ -24522,7 +24522,7 @@
                     }
                   ]
                 },
-                "reviewerInstead": {
+                "reviewerNote": {
                   "anyOf": [
                     {
                       "type": "string"

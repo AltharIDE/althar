@@ -148,7 +148,7 @@ describe('a reviewer a preset needs and doesn’t name', () => {
     assert.deepInclude(reviewerOf([LEAD, own], [OPUS, SOL, GLM]), { agentId: 'opencode', model: 'opencode-go/glm-5.3', effort: 'high' })
     const same = { key: 'review' as const, agentId: 'claude-code', model: 'claude-sonnet-5', effort: 'high', skipped: false }
     assert.deepInclude(reviewerOf([LEAD, same], [OPUS, SONNET, SOL]), { agentId: 'claude-code', model: 'claude-sonnet-5', effort: 'high' })
-    assert.notProperty(planFromPreset(proposed({ steps: [LEAD, same] }), change, presetModels([OPUS, SONNET, SOL])), 'reviewerInstead')
+    assert.notProperty(planFromPreset(proposed({ steps: [LEAD, same] }), change, presetModels([OPUS, SONNET, SOL])), 'reviewerNote')
   })
 
   it('keeps Claude Opus reviewing a Claude Sonnet lead, as planned, over a stronger model of another maker that is signed out', () => {
@@ -158,7 +158,7 @@ describe('a reviewer a preset needs and doesn’t name', () => {
     const opus = { key: 'review' as const, agentId: 'claude-code', model: 'claude-opus-5', skipped: false }
     const plan = planFromPreset(proposed({ steps: [sonnet, opus] }), change, presetModels([OPUS, SONNET, CARBON]))
     assert.deepInclude(plan.steps[1], { agentId: 'claude-code', model: 'claude-opus-5', skipped: false })
-    assert.notProperty(plan, 'reviewerInstead')
+    assert.notProperty(plan, 'reviewerNote')
   })
 
   it('goes to another model of the lead’s maker where it is the only one, and to nobody where only the lead’s can be used', () => {
@@ -201,7 +201,7 @@ describe('a reviewer Althar picks by itself', () => {
     })
     const swapped = pick([OPUS, SOL, TERRA], { agentId: 'opencode', model: 'opencode-go/glm-5.3' }, ['opencode'])
     assert.deepInclude(swapped, { agentId: 'codex', model: 'gpt-6-1-sol' })
-    assert.strictEqual(swapped?.instead, 'Instead of glm-5.3: its agent is off')
+    assert.strictEqual(swapped?.note, 'Instead of glm-5.3: its agent is off')
   })
 
   it('takes no refused way to an off agent’s model, putting another reviewer on and saying why', () => {
@@ -210,19 +210,27 @@ describe('a reviewer Althar picks by itself', () => {
       routes: [{ ...SOL.routes[0]!, agentId: 'opencode', model: 'opencode/gpt-6-1-sol', refusedProvider: 'OpenCode Zen' }],
     }
     const swapped = pick([OPUS, zen, TERRA], { agentId: 'codex', model: 'gpt-6-1-sol' }, ['codex'])
-    assert.deepStrictEqual(swapped, { agentId: 'codex', model: 'gpt-6-1-terra', instead: 'Instead of GPT-6.1 Sol: its agent is off' })
-    // Named by a preset, it stays as named where no way to it can start: the run moves it at its start, saying so.
+    assert.deepStrictEqual(swapped, { agentId: 'codex', model: 'gpt-6-1-terra', note: 'Instead of GPT-6.1 Sol: its agent is off' })
+    // Named by a preset, it stays as named where no way to it can start.
     assert.deepStrictEqual(presetModels([OPUS, zen], ['codex']).named({ agentId: 'codex', model: 'gpt-6-1-sol' }), {
       agentId: 'codex',
       model: 'gpt-6-1-sol',
     })
   })
 
-  it('keeps a reviewer the plan names though its way can’t start now, as named: its run moves it at its start', () => {
+  it('keeps a reviewer the plan names though its way can’t start now, saying on the card what it needs', () => {
     assert.deepStrictEqual(pick([OPUS, CARBON, SOL], { agentId: 'opencode', model: 'opencode/gemini-4-carbon' }), {
       agentId: 'opencode',
       model: 'opencode/gemini-4-carbon',
+      note: 'Needs OpenCode Zen signed in again before it can review',
     })
+    const planned = { key: 'review' as const, agentId: 'opencode', model: 'opencode/gemini-4-carbon', skipped: false }
+    assert.deepStrictEqual(planFromPreset(proposed({ steps: [LEAD, planned] }), change, presetModels([OPUS, CARBON, SOL])).reviewerNote, {
+      agentId: 'opencode',
+      model: 'opencode/gemini-4-carbon',
+      why: 'Needs OpenCode Zen signed in again before it can review',
+    })
+    // Not listed at all, it stays as named, with nothing known to say.
     assert.deepStrictEqual(pick([OPUS, SOL], { agentId: 'opencode', model: 'unlisted' }), { agentId: 'opencode', model: 'unlisted' })
   })
 
@@ -230,17 +238,17 @@ describe('a reviewer Althar picks by itself', () => {
     const itself = { key: 'review' as const, agentId: 'claude-code', model: 'claude-opus-5', skipped: false }
     const plan = planFromPreset(proposed({ steps: [LEAD, itself] }), change, presetModels([OPUS, SOL]))
     assert.deepInclude(plan.steps[1], { agentId: 'codex', model: 'gpt-6-1-sol' })
-    assert.deepStrictEqual(plan.reviewerInstead, {
+    assert.deepStrictEqual(plan.reviewerNote, {
       agentId: 'codex',
       model: 'gpt-6-1-sol',
       why: 'Instead of Claude Opus 5.5, which leads it too',
     })
     // Another preset keeping that reviewer keeps the line; one that puts another on drops it.
     const again = planFromPreset(plan, BUILT_IN.find((preset) => preset.name === 'Small change')!.parts, presetModels([OPUS, SOL]))
-    assert.deepStrictEqual(again.reviewerInstead, plan.reviewerInstead)
+    assert.deepStrictEqual(again.reviewerNote, plan.reviewerNote)
     assert.notProperty(
       planFromPreset(plan, { ...change, reviewer: 'codex/gpt-6-1-terra' }, presetModels([OPUS, SOL, TERRA])),
-      'reviewerInstead',
+      'reviewerNote',
     )
   })
 })

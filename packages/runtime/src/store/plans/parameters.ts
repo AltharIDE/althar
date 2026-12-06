@@ -154,11 +154,11 @@ export const PlanParameters = Schema.Struct({
   /** Why it works there, in the coordinator's words, where that isn't the project's default. */
   worksInWhy: Schema.optional(Schema.NullOr(Schema.String)),
   /**
-   * Where a preset put another reviewer on it than the plan had (its agent turned off, or it was the lead's own model): why,
-   * naming both, and the reviewer it put on: its card says it while that one reviews. Absent where the plan's own stayed, or
-   * Althar picked one for a plan that had none.
+   * A line its card shows under its review row while the reviewer it is about still reviews it: where a preset put another
+   * on than the plan had (its agent turned off, or it was the lead's own model), the one planned and why; where the plan's
+   * own stayed but its way's sign-in was refused lately, what it needs. Absent otherwise.
    */
-  reviewerInstead: Schema.optional(Schema.Struct({ agentId: Schema.String, model: Schema.NullOr(Schema.String), why: Schema.String })),
+  reviewerNote: Schema.optional(Schema.Struct({ agentId: Schema.String, model: Schema.NullOr(Schema.String), why: Schema.String })),
   /**
    * When its lead was last changed after its steps began (`changeTeam`): who leads it is the plan's from then, until a session
    * of the lead starts after, as the thread's lead reads.

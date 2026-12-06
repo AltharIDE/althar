@@ -15,9 +15,12 @@ export interface ModelPick {
   readonly model: string | null
 }
 
-/** A reviewer as `reviewerFor` gives it: `instead`, where it isn't the one the plan had, names that one and why, for under its row. */
+/**
+ * A reviewer as `reviewerFor` gives it, and a line for under its row on the card where the person should know something: where
+ * it isn't the one the plan had, that one and why; where it is, but can't start now, what it needs.
+ */
 export interface ReviewerPick extends ModelPick {
-  readonly instead?: string
+  readonly note?: string
 }
 
 /** What a preset's plan needs of the models Althar can use now. */
@@ -83,10 +86,6 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
     return route === undefined ? pick : { agentId: route.agentId, model: route.model }
   }
   const nameOf = (pick: ModelPick) => modelOf(usable, pick)?.name ?? null
-  const routeOf = (model: UsableModel, agentId?: string): ModelPick => {
-    const route = model.routes.find((one) => one.agentId === agentId) ?? model.routes[0]!
-    return { agentId: route.agentId, model: route.model }
-  }
   return {
     named,
     nameOf,
@@ -112,11 +111,17 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
           instead = `Instead of ${plannedName}, which leads it too`
         } else {
           // Whoever named it, whatever its maker: it stays, as its agent lists it, even where it can't start now (its provider
-          // refused the sign-in, or it isn't listed): the person's or a lead's choice is theirs, and at its start, where it
-          // still can't, the run takes it elsewhere and says so (`Limits.standing`), as for any step planned.
-          // Its agent turned off is the one case it can't stay, being no way at all.
+          // refused the sign-in, or it isn't listed), as the choice is the person's or a lead's. One whose way was refused
+          // lately says so on the card, so they can sign in or pick another before it starts. One its agent turned off can't
+          // stay, being no way at all.
           const kept = modelOf(usable, planned)
-          return kept === undefined ? planned : routeOf(kept, planned.agentId)
+          if (kept === undefined) return planned
+          const route = kept.routes.find((one) => one.agentId === planned.agentId) ?? kept.routes[0]!
+          const pick = { agentId: route.agentId, model: route.model }
+          // Its way refused lately: kept as named, and the card says what it needs before it can review.
+          return route.refusedProvider === undefined
+            ? pick
+            : { ...pick, note: `Needs ${route.refusedProvider} signed in again before it can review` }
         }
       }
       // Althar picks: only a model with a way it can start now, on that way.
@@ -136,7 +141,7 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
       )
       if (best === undefined) return null
       const pick = { agentId: best.route.agentId, model: best.route.model }
-      return instead === undefined ? pick : { ...pick, instead }
+      return instead === undefined ? pick : { ...pick, note: instead }
     },
   }
 }

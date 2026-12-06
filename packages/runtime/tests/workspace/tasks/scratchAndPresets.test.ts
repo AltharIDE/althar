@@ -344,7 +344,7 @@ describe('presets', () => {
       const kept = (yield* until(cards(projectId), (all) =>
         all.some((card) => card.slug === 'merge-when-green' && card.plan?.preset === 'Change'),
       )).find((card) => card.slug === 'merge-when-green')
-      assert.isUndefined(kept?.plan?.reviewerInstead)
+      assert.isUndefined(kept?.plan?.reviewerNote)
       // Reviewed by its lead's own model, which checks nothing: another goes on, and its card says why.
       yield* callTool(coordinator, 'draft_task', { title: 'Own review' })
       yield* callTool(coordinator, 'propose_plan', {
@@ -356,9 +356,9 @@ describe('presets', () => {
       const swapped = yield* reviewOf('own-review')
       assert.isFalse(swapped?.agentId === 'claude-code' && swapped.model === 'large')
       const card = (yield* until(cards(projectId), (all) =>
-        all.some((one) => one.slug === 'own-review' && one.plan?.reviewerInstead !== undefined),
+        all.some((one) => one.slug === 'own-review' && one.plan?.reviewerNote !== undefined),
       )).find((one) => one.slug === 'own-review')
-      assert.strictEqual(card?.plan?.reviewerInstead, 'Instead of Claude Large, which leads it too')
+      assert.strictEqual(card?.plan?.reviewerNote, 'Instead of Claude Large, which leads it too')
     }).pipe(Effect.provide(runtimeWith(github, Duration.hours(1))))
   })
 

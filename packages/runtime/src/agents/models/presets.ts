@@ -603,8 +603,8 @@ export const describe = (parts: PresetParts, models?: Omit<PresetModels, 'named'
 
 /** A plan's parameters, as a preset rewrites them: its steps, how it ends, where it works, and how it's checked. */
 export interface PresetPlan {
-  /** Why its reviewer isn't the one it had, where a preset put another on it (`reviewerFor`'s `instead`), and who that is. */
-  readonly reviewerInstead?: { readonly agentId: string; readonly model: string | null; readonly why: string } | undefined
+  /** A line for under its review row (`reviewerFor`'s `note`): why it isn't the one planned, or what it needs; and which reviewer it is about. */
+  readonly reviewerNote?: { readonly agentId: string; readonly model: string | null; readonly why: string } | undefined
   readonly steps: ReadonlyArray<{
     readonly key: 'implement' | 'review'
     readonly agentId: string
@@ -683,7 +683,7 @@ export const planFromPreset = <P extends PresetPlan>(
           skipped: false,
         }
   const picked = reviewerOfPreset(before, parts, models)
-  const instead = picked?.instead
+  const note = picked?.note
   const reviewing =
     parts.checked === 'none'
       ? // Nothing checks the work, so no review row to add back; a review of a pull request keeps its own second row, skipped.
@@ -709,7 +709,7 @@ export const planFromPreset = <P extends PresetPlan>(
     here: _here,
     worksIn: _worksIn,
     endChosen: _chosen,
-    reviewerInstead: _instead,
+    reviewerNote: _note,
     ...rest
   } = before
   const ending = parts.end ?? (projectEnd === undefined ? before.end : projectEnd)
@@ -722,13 +722,11 @@ export const planFromPreset = <P extends PresetPlan>(
     // Only a preset's own ending is chosen; one taken from the project follows it again when saved.
     ...(parts.end === undefined ? {} : { endChosen: true }),
     ...(parts.checked === 'after' ? { reviewAfterMerge: true } : {}),
-    // A swap, said on its card while the reviewer it put on stays (`reviewerInstead` names it); one before it stays with it.
-    ...(picked !== null && instead !== undefined
-      ? { reviewerInstead: { agentId: picked.agentId, model: picked.model, why: instead } }
-      : before.reviewerInstead !== undefined &&
-          before.reviewerInstead.agentId === picked?.agentId &&
-          before.reviewerInstead.model === picked.model
-        ? { reviewerInstead: before.reviewerInstead }
+    // A line for its card while the reviewer it is about stays (`reviewerNote` names it); one from before stays with it.
+    ...(picked !== null && note !== undefined
+      ? { reviewerNote: { agentId: picked.agentId, model: picked.model, why: note } }
+      : before.reviewerNote !== undefined && before.reviewerNote.agentId === picked?.agentId && before.reviewerNote.model === picked.model
+        ? { reviewerNote: before.reviewerNote }
         : {}),
     ...(parts.workspace === 'copy'
       ? { here: true }
