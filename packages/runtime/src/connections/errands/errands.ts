@@ -639,7 +639,9 @@ export class Errands extends Context.Service<
                     yield* sql`UPDATE errand_steps SET state = 'done' WHERE errand_id = ${errand.id} AND step_key = ${step.stepKey}`
                     const next = (yield* stepsOf(errand.id)).find((s) => s.state !== 'done')
                     if (kept.saidAt === null) yield* say(errand, afterStep(note, next === undefined ? undefined : said(next)), true)
-                    if (errand.state !== 'done' && next === undefined) {
+                    // As it stands now: the sweep may have found it done meanwhile, and said so (`settle`).
+                    const [now] = yield* sql<{ state: ErrandRow['state'] }>`SELECT state FROM errands WHERE id = ${errand.id}`
+                    if (now?.state === 'open' && next === undefined) {
                       yield* set(errand, 'done', null)
                       // Its last step's note said so; where that was said before, the errand ending still gets its line.
                       if (kept.saidAt !== null) yield* say(errand, 'Errand done', true)
