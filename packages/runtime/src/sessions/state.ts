@@ -290,6 +290,13 @@ export const alongside = (taskId: string) =>
   siblingsOf(taskId).pipe(Effect.map((others) => (others.length === 0 ? [] : [alsoPlanned(others)])))
 
 /**
+ * A later step is kept as an errand, or not promised (ADR-081): "once it merges I'll tag host-v0.3.4" was said, nothing kept
+ * it, and the tag never came. What an agent says it will do later is only what an errand holds.
+ */
+export const KEPT_OR_NOT_PROMISED =
+  "Never tell the person you will do a later step (tag once it merges, publish once the draft is there, approve the run, merge once green) unless an errand keeps it: keep it in the same turn, on their message, with keep_errand (or merge_pull_request, which keeps its own). It needs their word, so where you would offer a later step they haven't asked for, ask (\"Tag host-v0.3.4 once #1395 merges?\") and keep it on their yes; if you can't keep it, say plainly that it's theirs to ask for when the time comes. An errand closes itself, with a line, once its goal is met another way or can't be reached: read_errands shows what is still kept."
+
+/**
  * A lead merges and tags on the person's word in its own thread, as the coordinator does (ADR-081): the same tool, errand and
  * line, its news coming back to the lead.
  */
