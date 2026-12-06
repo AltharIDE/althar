@@ -2,7 +2,7 @@
 import { API_VERSION } from '@althar/contracts'
 import { openLocalConnection, apiClient, readLocalEndpoint } from '@althar/transport-node'
 import { Effect, Logger } from 'effect'
-import { serveStdio } from '../../host/src/stdioBridge'
+import { serveStdio } from '../../host/src/network/stdioBridge'
 
 const value = (flag: string) => process.argv[process.argv.indexOf(flag) + 1] ?? ''
 const profile = value('--profile')

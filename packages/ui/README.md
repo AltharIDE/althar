@@ -64,8 +64,9 @@ A new component gets a folder under its layer with the component (`Name.tsx`), i
 | `src/coordinator`, `src/board`, `src/dock` | The coordinator's cards, the board of work, and what opens beside it |
 | `src/outputs`, `src/chrome`, `src/setup` | What a task made, the window's furniture, and what comes before a project |
 | `src/screens` | Whole screens made from the rest |
-| `src/fixtures`, `src/storybook` | The demo world and helpers that stories and tests use; not exported |
-| `tests` | Vitest: every story, plus unit tests for what a story can't reach |
+| `src/lib` | Helpers that know nothing of Althar: `motion/`, `code/` and `dom/` |
+| `src/fixtures`, `src/storybook` | The demo world, a folder for what each part shows, and Storybook's pages and helpers that stories and tests use; not exported |
+| `tests` | Vitest: every story, plus unit tests for what a story can't reach, in the folders of what they test |
 
 ## More
 

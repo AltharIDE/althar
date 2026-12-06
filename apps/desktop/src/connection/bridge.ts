@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { openSshConnection, openHttpsConnection, signDeviceMessage, type DeviceKey, type SshRuntime } from '@althar/transport-node'
 import { Deferred, Effect } from 'effect'
 
-import type { RemoteHome } from '../homes'
+import type { RemoteHome } from '../homes/homes'
 
 /** The system's ssh, or, in a build from source given one (ALTHAR_SSH_TOOLS, set only by main there), that folder's. */
 export const sshRuntime = (): SshRuntime => {

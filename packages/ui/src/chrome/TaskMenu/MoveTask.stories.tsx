@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { fn } from 'storybook/test'
 
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
-import { SONNET, model } from '../../fixtures/models'
+import { SONNET, model } from '../../fixtures/world/models'
 import { MoveTaskDialog } from './MoveTask'
 
 /** Moving to a worker that doesn't offer the lead's model: the picker holds only what the worker's agent offers there. */

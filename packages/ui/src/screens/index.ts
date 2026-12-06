@@ -7,6 +7,10 @@
  * stays general.
  */
 
+export * from './AccountDoor/AccountDoor'
+export * from './AccountDoor/CloudAccountPanel'
+export * from './AccountDoor/CloudBenefits'
+export * from './AccountDoor/SignInCode'
 export * from './Welcome/Welcome'
 export * from './Launch/Launch'
 export * from './OpenFailed/OpenFailed'

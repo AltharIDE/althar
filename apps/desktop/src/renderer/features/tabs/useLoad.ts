@@ -5,11 +5,11 @@ import type { Load, LoadShare } from '@althar/contracts'
 import { type LoadAgents, type LoadGlance, type LoadMeterText, type LoadRow, type LoadWorker } from '@althar/ui/chrome'
 import { MemoryPressure, Room } from '@althar/ui/foundations'
 
-import { useServices } from '../../data/services'
-import { brandOf } from '../../shared/agents'
-import { usePlaces } from '../../shared/usePlaces'
-import { loadWorkerOf, useWorkers } from '../../shared/useWorkers'
-import { usePreferences } from '../../shared/usePreferences'
+import { useServices } from '../../data/Services'
+import { brandOf } from '../../shared/models/agents'
+import { usePlaces } from '../../shared/computers/usePlaces'
+import { loadWorkerOf, useWorkers } from '../../shared/computers/useWorkers'
+import { usePreferences } from '../../shared/window/usePreferences'
 import { useWindowHome } from '../homes/windowHome'
 
 /*

@@ -3,7 +3,7 @@ import { memo } from 'react'
 
 import { Room } from '@althar/ui/foundations'
 
-import { useSettingsWays } from '../settings/open'
+import { useSettingsWays } from '../settings/setting/open'
 import { useStart } from '../start/useStart'
 import { HomeView } from './HomeView'
 import { useHome } from './useHome'

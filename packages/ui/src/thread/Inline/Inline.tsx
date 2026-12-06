@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { HoverCard, Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Inline.module.css'

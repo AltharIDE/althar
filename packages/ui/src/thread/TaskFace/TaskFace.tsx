@@ -1,8 +1,8 @@
 import { type CSSProperties, useRef, type ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { useStickToBottom } from '../../lib/stick'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { useStickToBottom } from '../../lib/dom/stick'
 import { JumpToLatest, type JumpToLatestText } from '../Furniture/Furniture'
 import { ThreadNavigator, type ThreadNavigatorText } from '../ThreadNavigator/ThreadNavigator'
 import { ThreadMeasure } from '../Thread/Thread'

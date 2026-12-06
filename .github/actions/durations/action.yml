@@ -1,7 +1,7 @@
 name: Test durations
 description: >-
   The test durations post-merge last measured on main, which spread a run's test files between its parts
-  (packages/testing/src/shards.ts): the runtime's parts by sequencer.ts, the end-to-end run's by playwright.config.ts.
+  (packages/testing/src/shards/shards.ts): the runtime's parts by sequencer.ts, the end-to-end run's by playwright.config.ts.
   post-merge.yml uploads them as the artifact test-durations after each run on main, from what its tests took, so no one
   edits packages/testing/durations.json, which stays as the fallback. Every part of a run must read the same durations,
   or a file could land in two parts or in none: so a plan job picks the run once (`pick: true`, its output `run`), and

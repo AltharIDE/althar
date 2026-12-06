@@ -4,7 +4,7 @@ import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { modKey } from '../../foundations/keys'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Path } from '../../primitives/Path/Path'
 import { Button } from '../../primitives/Button/Button'
 import s from './RepositoryPick.module.css'
@@ -25,7 +25,7 @@ import s from './RepositoryPick.module.css'
 export interface RepositoryChoice {
   readonly id: string
   readonly name: string
-  /** Where it is, as the person knows the place: ~/Projects/meridian. */
+  /** Where it is, as the person knows the place: ~/Projects/kestrel. */
   readonly where: string
   /** What else says which one it is: its branch and when it was last worked on, or that it was just added. */
   readonly facts?: string

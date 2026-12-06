@@ -1,7 +1,7 @@
 import { Icon } from '../../foundations/Icon/Icon'
 import { ModelList, type ModelInfo } from '../Model/Model'
 import { CheckState, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { LiveDot } from '../LiveDot/LiveDot'
 import { VisuallyHidden } from '../VisuallyHidden/VisuallyHidden'
 import s from './Checks.module.css'

@@ -1134,7 +1134,7 @@ it:
   servers, the others by their own per-tool asks. Today Althar's adapter
   keeps a request's title, kind, input and paths, and drops the `_meta`
   where claude-agent-acp names the tool and its server
-  (`AgentConnection.ts`), so a foreign MCP call is read as a command,
+  (`agentConnection.ts`), so a foreign MCP call is read as a command,
   matches no kind and goes ahead. The rules will read a call by server,
   tool and arguments; what is plainly a merge, a publish, a forced or
   deleted ref, or a post to someone else asks on a card, as a command on the

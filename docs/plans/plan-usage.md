@@ -71,7 +71,7 @@ Per agent and provider, today:
 Decided in [ADR-062](../decisions/agents.md#reading-plan-usage)
 (21 October 2026), from ninemate's draft in #218 (`59955fe`), with Anthropic's
 endpoint on the allowlist, as the person decided: Orca reads it the same way.
-The reader is `packages/provider-adapters/src/usageRead.ts`; the one module
+The reader is `packages/provider-adapters/src/usage/usageRead.ts`; the one module
 that opens a credential store is `credentialStore.ts`; the sources and the
 allowlist are in `usageSources.ts`, with their contract test.
 
@@ -164,14 +164,14 @@ something to read.
   already told every five minutes and the bar already listens to it. That is
   why `AccountSignIns` asks `PlanUsage.retell` once a sign-in in Althar
   finishes, and why "ends soon" is worked out in two places (the row's
-  `endsSoon` in `Api.ts`, the bar's `endings` here), both from `endingOf`
+  `endsSoon` in `api/api.ts`, the bar's `endings` here), both from `endingOf`
   in `signInEnding.ts`, so they can't drift. Should a second sign-in fact
   want the bar, move the endings to a `Live` event `SignIns` owns, which the
   row and the bar both read.
 
 ## Steering new work
 
-Built in `Limits.ts`, `usableModels.ts` and `Runs.ts` (architecture 05,
+Built in `accounts/limits.ts`, `usableModels.ts` and `runs.ts` (architecture 05,
 Usage limits). An account's room is its tightest window left, as last read;
 under 5% it is nearly out. Work starts on the account with the most room
 where the project rotates, for the model it runs where that model has a
@@ -209,8 +209,8 @@ cloned copy at the named commit):
 | Fact | Evidence |
 |---|---|
 | Althar's rule against reading agents' credentials | `docs/architecture/03-agent-runtime-and-auth.md`, rule 3 |
-| Althar normalizes only context usage and token counts, not plan windows | `packages/provider-adapters/src/events.ts` (`ContextUsage`, `normalizeUsage`) |
-| Limits are recognized from errors, with reset times | `packages/provider-adapters/src/failures.ts` |
+| Althar normalizes only context usage and token counts, not plan windows | `packages/provider-adapters/src/connection/events.ts` (`ContextUsage`, `normalizeUsage`) |
+| Limits are recognized from errors, with reset times | `packages/provider-adapters/src/failures/failures.ts` |
 | The pinned Claude adapter 0.88.0 already forwards `rate_limit_info` in `usage_update` `_meta["_claude/rateLimit"]`, only when `lastAssistantTotalUsage !== null` | installed `claude-agent-acp@0.88.0` `dist/acp-agent.js`; same code on `main` at `0c8de13` (14 Oct) `src/acp-agent.ts:7923` |
 | So `registry.ts` and architecture 03 are out of date on Claude ("not forwarded") | the same code |
 | Pinned Codex adapter (2.1.1 when first checked, 2.2.2 now) merges `account/rateLimits/updated` into session state and sends it nowhere; same on `main` at `aa02d43` (15 Oct) | installed `codex-acp` `dist/index.js` (`handleRateLimitsUpdated`, same in 2.2.2); `src/CodexEventHandler.ts:1241` |
@@ -304,10 +304,10 @@ before building on it):
   reader (`usage.ts`); Claude Code's window from the usage update's `_meta`
   (`ContextUsage.planWindow`); the per-(agent, provider) registry with its
   classification and allowlist, OpenCode's sign-in listing (`usageSources.ts`);
-  with the contract test (`tests/usageSources.test.ts`) that every
+  with the contract test (`tests/usage/usageSources.test.ts`) that every
   subscription has a source and a way to be told from a key.
 - `packages/persistence-sqlite`: migration 0043, `plan_usage_readings`.
-- `packages/runtime`: `PlanUsage.ts` keeps each account's windows (Codex read
+- `packages/runtime`: `planUsage.ts` keeps each account's windows (Codex read
   through its app-server, Claude heard from its sessions, OpenCode by its own
   listing) and tells the window; the API has `GetPlanUsage`, `GetModelRooms`
   and a `PlanUsage` watch event.

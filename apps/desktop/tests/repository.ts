@@ -11,8 +11,8 @@ export const author = {
   GIT_COMMITTER_EMAIL: 'test@althar.test',
 }
 
-/** A git repository called `meridian`, or as named, with one commit on `main`, in a folder of its own. */
-export const repository = (under = mkdtempSync(join(tmpdir(), 'althar-desktop-')), name = 'meridian') => {
+/** A git repository called `kestrel`, or as named, with one commit on `main`, in a folder of its own. */
+export const repository = (under = mkdtempSync(join(tmpdir(), 'althar-desktop-')), name = 'kestrel') => {
   const path = join(under, name)
   mkdirSync(path)
   const git = (...args: Array<string>) => execFileSync('git', args, { cwd: path, env: { ...process.env, ...author } })

@@ -4,9 +4,9 @@ import { type ModelInfo } from '@althar/ui/primitives'
 import { AsideTabs, Turn } from '@althar/ui/thread'
 import { Fragment, useRef, useState } from 'react'
 
-import { Launch } from '../kit/app'
+import { Launch } from '../kit/Tabs'
 import { type Aim, button } from '../kit/Pointer'
-import { Typed, typed, Typing, typing, useGlide } from '../kit/talk'
+import { Typed, typed, Typing, typing, useGlide } from '../kit/Typing'
 import v from '../kit/views.module.css'
 import { GEMINI_PRO, OPUS, PLAN_432 } from '../kit/world'
 

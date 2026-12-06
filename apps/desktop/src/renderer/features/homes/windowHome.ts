@@ -1,8 +1,8 @@
 import { socketCanCall } from '@althar/contracts'
 
 import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
-import { device } from '../../shared/device'
+import { useServices } from '../../data/Services'
+import { device } from '../../shared/words/device'
 import { useHomeState } from './useHomes'
 
 /*

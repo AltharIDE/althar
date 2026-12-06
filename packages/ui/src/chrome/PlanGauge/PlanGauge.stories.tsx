@@ -17,8 +17,8 @@ import {
   OPENCODE_GO,
   OPENCODE_GO_CONNECTED,
   OPENCODE_GO_SIGN_IN,
-} from '../../fixtures/plan'
-import { LOAD_BUSY, LOAD_SLOTS } from '../../fixtures/load'
+} from '../../fixtures/home/plan'
+import { LOAD_BUSY, LOAD_SLOTS } from '../../fixtures/home/load'
 import { LoadMeter } from '../LoadMeter/LoadMeter'
 import { PlanGauge } from './PlanGauge'
 

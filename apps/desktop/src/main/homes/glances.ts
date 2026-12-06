@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { ProjectInk } from '@althar/contracts'
 import { Schema } from 'effect'
 
-import type { HomeProject, HomeProjects } from '../../homes'
+import type { HomeProject, HomeProjects } from '../../homes/homes'
 
 /*
  * What Manage homes draws each home by, beside its settings: the projects a

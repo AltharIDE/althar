@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 
-import { Rhythm } from '../../lib/rhythm'
-import type { RootProps } from '../../lib/props'
+import { Rhythm } from '../../lib/dom/rhythm'
+import type { RootProps } from '../../lib/dom/props'
 import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'

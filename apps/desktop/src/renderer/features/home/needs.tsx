@@ -5,11 +5,11 @@ import { Fact } from '@althar/ui/board'
 import { type EdgeWork, NeedLine, type ProjectRef } from '@althar/ui/home'
 import { Button, LinkButton, MergeButton } from '@althar/ui/primitives'
 
-import { abandonedBlocker, blockerText } from '../../shared/blockers'
-import { commandOf, titleOf } from '../../shared/callCommand'
-import { askOf, callKindOf, isUnshipped, kindWords, whereOf } from '../../shared/calls'
-import type { Reply } from '../../shared/permissions'
-import { briefOf as questionBrief } from '../../shared/questions'
+import { abandonedBlocker, blockerText } from '../../shared/tasks/blockers'
+import { commandOf, titleOf } from '../../shared/calls/callCommand'
+import { askOf, callKindOf, isUnshipped, kindWords, whereOf } from '../../shared/calls/calls'
+import type { Reply } from '../../shared/calls/permissions'
+import { briefOf as questionBrief } from '../../shared/calls/questions'
 import {
   doingWords,
   doneHere,
@@ -24,8 +24,8 @@ import {
   readyWordOf,
   shipText,
   standingText,
-} from '../../shared/standing'
-import { text as stuckText } from '../task/StuckCall'
+} from '../../shared/tasks/standing'
+import { text as stuckText } from '../task/calls/StuckCall'
 import type { ActionFailure } from '../board/useWorkActions'
 
 /*
@@ -324,7 +324,7 @@ export const needsOf = ({
 ]
 
 /** The words of a change whose pull request, or branch, stands to be looked over and accepted. */
-const TO_ACCEPT: ReadonlySet<string> = new Set([kindWords.ready, readyText.blocked, readyText.readyOnPush, readyText.checksRunning])
+const TO_ACCEPT: ReadonlySet<string> = new Set([kindWords.ready, readyText.blocked, readyText.readyOnPush, readyText.checksStuck])
 
 /**
  * Whether a ready task's line opens it to review: a review drafted, or a change to look over and accept, whatever stands in

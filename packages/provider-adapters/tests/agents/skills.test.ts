@@ -9,10 +9,10 @@ import { projectRun, putObject } from '@althar/skills'
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { skillsAmong, skillsIn } from '../../src/skills'
-import { locate } from '../../src/installs'
-import { adapterNode } from '../../src/process'
-import { agents, bundledClaude, bundledCodex } from '../../src/registry'
+import { skillsAmong, skillsIn } from '../../src/servers/skills'
+import { locate } from '../../src/programs/installs'
+import { adapterNode } from '../../src/processes/process'
+import { agents, bundledClaude, bundledCodex } from '../../src/registry/registry'
 
 /*
  * A skill in the person's folders or the repository reaches the real agent,
@@ -357,7 +357,7 @@ describe('the real agents find the skills Althar gives a lead', () => {
         'althar-alpha',
         'althar-beta',
       ])
-      // Its environment as Althar starts it (runtime's Config.ts): its own config, then the run's folder added to it.
+      // Its environment as Althar starts it (runtime's config.ts): its own config, then the run's folder added to it.
       const own = agents.opencode.withoutOwnTools?.({ env: { HOME: home }, homeDir: home, cwd: repository }) ?? {}
       const env = withEnv({ HOME: home, ...own, ...via.env(directory, own) })
       const command = openCodeToCheck?.command ?? 'opencode'

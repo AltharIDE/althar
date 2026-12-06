@@ -11,7 +11,7 @@ import automations from '../../home/bodies/desktop/styled/d-automations.html?raw
 import { cx } from '../../lib/cx'
 import { AgentMark } from '../../shared/AgentMark'
 import { OsMark } from '../../shared/OsMark'
-import type { Picture } from './LogData'
+import type { Picture } from './logData'
 import p from './LogPictures.module.css'
 
 /*

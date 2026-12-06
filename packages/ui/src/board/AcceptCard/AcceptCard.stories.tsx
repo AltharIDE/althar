@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { READY, READY_TWO_REPOS } from '../../fixtures/board'
+import { READY, READY_TWO_REPOS } from '../../fixtures/work/board'
 import { States, statesOn } from '../../storybook/States'
 import { cardStates, laneDecorator } from '../../storybook/lane'
 import { AcceptCard } from './AcceptCard'

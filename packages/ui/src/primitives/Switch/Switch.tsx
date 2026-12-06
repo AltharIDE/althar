@@ -1,4 +1,4 @@
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import s from './Switch.module.css'
 
 export interface SwitchProps {

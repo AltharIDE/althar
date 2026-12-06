@@ -1,7 +1,7 @@
 name: desktop
 
 # On a pull request: the desktop app's checks and the unit tests its change reaches, the app's whole end-to-end run
-# (e2e.yml) when it reaches the app (packages/testing/src/select.ts), and Windows' smoke test when what reaches the app is
+# (e2e.yml) when it reaches the app (packages/testing/src/ci/select.ts), and Windows' smoke test when what reaches the app is
 # code that behaves differently there. In the merge queue, only the checks and unit tests that both an entry and what
 # landed beneath it reach (queue.yml): the end-to-end runs and the coverage gate are the pull request's, and run again
 # after merge. Windows' affected unit tests run separately in windows.yml; full suites, coverage and packages run after
@@ -94,7 +94,7 @@ jobs:
         env:
           DRAFT: ${{ github.event.pull_request.draft }}
           QUEUE_ENTRIES: ${{ github.event_name == 'merge_group' && format('{0}/queue/entries.json', runner.temp) || '' }}
-        run: bun packages/testing/src/select.ts plan desktop "$RUNNER_TEMP/changed"
+        run: bun packages/testing/src/ci/select.ts plan desktop "$RUNNER_TEMP/changed"
       - id: durations
         if: steps.plan.outputs.e2e == 'true'
         uses: ./.github/actions/durations
@@ -108,11 +108,11 @@ jobs:
           bun -e '
             const paths = (await Bun.file(`${process.env.RUNNER_TEMP}/changed`).text()).split("\n").filter(Boolean)
             const globs = [
-              "apps/desktop/src/main/homes/**", "apps/desktop/src/main/{main,homeBridge}.ts",
-              "apps/desktop/src/connection/**", "apps/desktop/src/homes.ts", "apps/desktop/src/preload/**",
+              "apps/desktop/src/main/homes/**", "apps/desktop/src/main/{main,homeBridge,ipc/policy}.ts",
+              "apps/desktop/src/connection/**", "apps/desktop/src/homes/homes.ts", "apps/desktop/src/preload/**",
               "apps/desktop/src/renderer/features/homes/**", "apps/desktop/e2e/{pairing.spec,support,networkHost,networkHost.config}.ts",
               "apps/desktop/{package.json,vite.node.config.ts}", "packages/transport-node/**", "packages/contracts/**",
-              "packages/runtime/src/{networkApi,DevicePairings,ClientIdentities}.ts",
+              "packages/runtime/src/api/clients/{networkApi,devicePairings,identities}.ts",
               ".github/{actions/electron/**,workflows/desktop.yml}", "{bun.lock,.bun-version,.node-version}"
             ].map((path) => new Bun.Glob(path))
             console.log(`homes=${process.env.DRAFT !== "true" && paths.some((path) => path === "*" || globs.some((glob) => glob.match(path)))}`)
@@ -123,10 +123,10 @@ jobs:
             const paths = (await Bun.file(`${process.env.RUNNER_TEMP}/changed`).text()).split("\n").filter(Boolean)
             const globs = [
               "apps/desktop/src/{computer,main/computer}/**", "apps/desktop/src/main/main.ts",
-              "apps/desktop/src/{preload,runtime}/**", "apps/desktop/src/renderer/features/task/ComputerUse*",
-              "apps/desktop/e2e/{computerUse.spec,support}.ts", "apps/desktop/e2e/fixtures/computer-app/**",
+              "apps/desktop/src/{preload,runtime}/**", "apps/desktop/src/renderer/features/task/thread/ComputerUse*",
+              "apps/desktop/e2e/{computerUse.spec,support}.ts", "apps/desktop/e2e/fixtures/computerApp/**",
               "apps/desktop/{package.json,vite.node.config.ts}", "packages/runtime/**",
-              "packages/provider-adapters/src/testing/FakeAgent.ts",
+              "packages/provider-adapters/src/testing/fakeAgent.ts",
               ".github/{actions/electron/**,workflows/desktop.yml}", "{bun.lock,.bun-version,.node-version}"
             ].map((path) => new Bun.Glob(path))
             console.log(`run=${paths.some((path) => path === "*" || globs.some((glob) => glob.match(path)))}`)
@@ -154,7 +154,7 @@ jobs:
       - uses: ./.github/actions/flaky/quarantine
       - env:
           PLAN: ${{ needs.plan.outputs.jobs }}
-        run: bun packages/testing/src/select.ts run
+        run: bun packages/testing/src/ci/select.ts run
       # Tests that failed, then passed on their retry, filed as issues (packages/testing).
       - if: always()
         uses: ./.github/actions/flaky

@@ -4,8 +4,8 @@ import { join, posix } from 'node:path'
 
 import { Parser, x, type ReadEntry } from 'tar'
 
-import { HostError } from '../errors'
-import { privateDirectory } from '../privateFiles'
+import { HostError } from '../config/errors'
+import { privateDirectory } from '../config/privateFiles'
 import type { ReleaseManifest } from './release'
 
 const unsafe = () =>

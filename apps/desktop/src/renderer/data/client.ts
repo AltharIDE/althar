@@ -14,6 +14,7 @@ import {
   type ConnectionInfo,
   type FeedPosition,
   type FinderQuery,
+  type GoalSetBy,
   type SearchDocuments,
 } from '@althar/contracts'
 import { checkedPosition, checkedWatch } from './checkedWatch'
@@ -539,6 +540,13 @@ export const canCall = (client: Pick<Client, 'connection'>, tag: string) =>
 export const setsGoals = (client: Pick<Client, 'connection'>) =>
   client.connection === undefined ||
   (canCall(client, 'SetThreadGoal') && (client.connection.identity.role !== 'socket' || client.connection.has !== undefined))
+
+/**
+ * Who a goal is set by once this window sets or changes it, as its home keeps it: the person, on this computer's own
+ * runtime; another connection, on another computer's home, which this window reaches through the home's socket.
+ */
+export const goalsSetBy = (client: Pick<Client, 'connection'>): GoalSetBy =>
+  client.connection === undefined ? 'person' : 'anotherConnection'
 
 /**
  * Whether this window's home doesn't have a call it could make there, being of an older release: updating it there

@@ -4,8 +4,8 @@ import { useEffect } from 'react'
 import { PlanGauge } from '@althar/ui/chrome'
 
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { useSettingsWays } from '../settings/open'
+import { useServices } from '../../data/Services'
+import { useSettingsWays } from '../settings/setting/open'
 import { usePlan } from './usePlan'
 
 /**

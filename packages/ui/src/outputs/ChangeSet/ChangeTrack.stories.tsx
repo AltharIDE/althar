@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { SONNET } from '../../fixtures/models'
+import { SONNET } from '../../fixtures/world/models'
 import {
   TRACK_CONFLICT,
   TRACK_DRAFTS,
@@ -13,7 +13,7 @@ import {
   TRACK_QUEUED,
   TRACK_READY,
   TRACK_REFUSED,
-} from '../../fixtures/outputs'
+} from '../../fixtures/work/outputs'
 import { States, statesParameters } from '../../storybook/States'
 import { CheckState } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
@@ -128,7 +128,7 @@ export const FourRepositories: Story = {
     actions: split(
       'Mark 2 drafts ready for review',
       false,
-      ['Mark meridian-web ready for review', 'Mark meridian-docs ready for review'],
+      ['Mark kestrel-web ready for review', 'Mark kestrel-docs ready for review'],
       ready,
     ),
   },

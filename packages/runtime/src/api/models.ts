@@ -4,18 +4,20 @@ import type { ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { agentCatalogHandlers } from '../AgentCatalog'
-import { Accounts } from '../Accounts'
-import { Agents } from '../Config'
-import { modelRooms } from '../modelRooms'
-import { Issues } from '../Issues'
-import { Limits } from '../Limits'
-import { Models } from '../Models'
-import { Installs } from '../Installs'
-import { FastLane } from '../fastLane'
-import { Tasks } from '../Tasks'
-import { Sessions } from '../Sessions'
-import { SignIns } from '../SignIns'
+import { agentCatalogHandlers } from '../agents/installs/agentCatalog'
+import { Accounts } from '../agents/accounts/accounts'
+import { Agents } from '../store/instance/config'
+import { modelRooms } from '../agents/models/modelRooms'
+import { Issues } from '../connections/issues/issues'
+import { Limits } from '../agents/accounts/limits'
+import { Models } from '../agents/models/models'
+import { Installs } from '../agents/installs/installs'
+import { FastLane } from '../workflow/reviews/fastLane'
+import { Tasks } from '../workflow/tasks/tasks'
+import { Sessions } from '../sessions/sessions'
+import { turnAgentOff } from '../sessions/turningOff'
+import { PlanUsage } from '../agents/accounts/planUsage'
+import { SignIns } from '../agents/accounts/signIns'
 import type { ApiKit } from './kit'
 
 /**
@@ -36,6 +38,7 @@ export const modelsHandlers = ({
 }: ApiKit) =>
   Effect.gen(function* () {
     const sessions = yield* Sessions
+    const planUsage = yield* PlanUsage
     const signIns = yield* SignIns
     const accounts = yield* Accounts
     const limits = yield* Limits
@@ -110,6 +113,14 @@ export const modelsHandlers = ({
       GetModels: () => api(models.catalog),
       SetDefaultEffort: ({ agentId, model, effort }) => api(models.setDefaultEffort({ agentId, model, effort })),
       SetModelBlocked: ({ agentId, model, blocked }) => api(models.setModelBlocked({ agentId, model, blocked })),
+      SetAgentOff: ({ agentId, off }) =>
+        api(
+          turnAgentOff(agentId, off).pipe(
+            Effect.provideService(Models, models),
+            Effect.provideService(Sessions, sessions),
+            Effect.provideService(PlanUsage, planUsage),
+          ),
+        ),
       KeepTheModel: ({ itemId }) => api(fastLane.keepTheModel(itemId)),
       UndoTheModelMove: ({ itemId }) => api(fastLane.undoTheModelMove(itemId)),
       GetModelRooms: ({ projectId }) =>

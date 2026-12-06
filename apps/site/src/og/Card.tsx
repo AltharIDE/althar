@@ -33,7 +33,7 @@ export const frameOf = (w: number, h: number, foot: number): Frame => ({
   foot: foot / ZOOM,
   phone: false,
 })
-/** The moment the cards hold: one when every agent is on the card, none behind the sun, and each has room for its name (tests/og.test.tsx). */
+/** The moment the cards hold: one when every agent is on the card, none behind the sun, and each has room for its name (tests/og/og.test.tsx). */
 export const MOMENT = 10.5
 const CLOCK = heldAt(MOMENT)
 

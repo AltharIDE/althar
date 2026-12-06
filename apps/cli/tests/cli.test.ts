@@ -1,9 +1,9 @@
 import type { ThreadSnapshot, WatchEvent } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 
-import { parseLine } from '../src/input'
-import { defaultProfile, defaultWorktrees, parseOptions } from '../src/options'
-import { printer } from '../src/printer'
+import { parseLine } from '../src/terminal/input'
+import { defaultProfile, defaultWorktrees, parseOptions } from '../src/local/options'
+import { printer } from '../src/terminal/printer'
 
 describe('the command line', () => {
   const defaults = { profile: '/profile', worktrees: '/worktrees' }

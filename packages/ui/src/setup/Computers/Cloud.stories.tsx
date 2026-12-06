@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CLOUD_AT_LIMIT, CLOUD_USE } from '../../fixtures/computers'
+import { CLOUD_AT_LIMIT, CLOUD_USE } from '../../fixtures/setup/computers'
 import { CloudPage } from './Cloud'
 
 /*

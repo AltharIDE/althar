@@ -27,7 +27,7 @@ const meta = {
   title: 'Setup/FirstConnections',
   component: FirstConnections,
   decorators: [(Story) => <div style={{ width: 520 }}>{Story()}</div>],
-  args: { host: { service: GITHUB, where: 'northwind/meridian' }, trackers: TRACKERS, onConnect, onHide: fn() },
+  args: { host: { service: GITHUB, where: 'northwind/kestrel' }, trackers: TRACKERS, onConnect, onHide: fn() },
 } satisfies Meta<typeof FirstConnections>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -86,7 +86,7 @@ const walkIn = (onBack: () => void) => (
     <ConnectCard
       brand={Brand.GitHub}
       title="Connect GitHub"
-      line="For meridian: northwind/meridian"
+      line="For kestrel: northwind/kestrel"
       foot="Kept encrypted on this Mac"
       align="start"
       style={{ justifySelf: 'stretch' }}

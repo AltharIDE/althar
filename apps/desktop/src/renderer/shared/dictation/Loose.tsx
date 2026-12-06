@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { DictationTray } from '@althar/ui/composer'
 import { DictationSetup } from '@althar/ui/foundations'
 
-import { draftKey, draftOf, setDraftDictated, setDraftText } from '../drafts'
+import { draftKey, draftOf, setDraftDictated, setDraftText } from '../composer/drafts'
 import s from './Carried.module.css'
 import { changeSession, type Destination } from './sessions'
 import { useDictation } from './useDictation'

@@ -1,0 +1,24 @@
+{
+  "moves": {
+    "apps/cli/src/attachment.ts": "apps/cli/src/attachment/attachment.ts",
+    "apps/cli/src/attachmentInput.ts": "apps/cli/src/attachment/attachmentInput.ts",
+    "apps/cli/src/attachmentOptions.ts": "apps/cli/src/attachment/attachmentOptions.ts",
+    "apps/cli/src/attachmentPrinter.ts": "apps/cli/src/attachment/attachmentPrinter.ts",
+    "apps/cli/src/following.ts": "apps/cli/src/local/following.ts",
+    "apps/cli/src/input.ts": "apps/cli/src/terminal/input.ts",
+    "apps/cli/src/local.ts": "apps/cli/src/local/local.ts",
+    "apps/cli/src/logs.ts": "apps/cli/src/terminal/logs.ts",
+    "apps/cli/src/options.ts": "apps/cli/src/local/options.ts",
+    "apps/cli/src/printer.ts": "apps/cli/src/terminal/printer.ts",
+    "apps/cli/src/terminalWrite.ts": "apps/cli/src/terminal/terminalWrite.ts",
+    "apps/cli/src/workerCopy.ts": "apps/cli/src/workers/workerCopy.ts",
+    "apps/cli/src/workers.ts": "apps/cli/src/workers/workers.ts",
+    "apps/cli/tests/attachment.test.ts": "apps/cli/tests/attachment/attachment.test.ts",
+    "apps/cli/tests/attachmentProcess.test.ts": "apps/cli/tests/attachment/attachmentProcess.test.ts",
+    "apps/cli/tests/following.test.ts": "apps/cli/tests/local/following.test.ts",
+    "apps/cli/tests/local.test.ts": "apps/cli/tests/local/local.test.ts",
+    "apps/cli/tests/logs.test.ts": "apps/cli/tests/terminal/logs.test.ts",
+    "apps/cli/tests/workerCopy.test.ts": "apps/cli/tests/workers/workerCopy.test.ts",
+    "apps/cli/tests/workers.test.ts": "apps/cli/tests/workers/workers.test.ts"
+  }
+}

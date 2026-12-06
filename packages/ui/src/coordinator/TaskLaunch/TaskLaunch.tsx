@@ -6,12 +6,12 @@ import { Brand } from '../../foundations/brands/brands'
 import type { ModelInfo } from '../../primitives/Model/Model'
 import { BlockerStands, TaskEnd, TaskStatus, WorksIn } from '../../foundations/vocabulary'
 import { blockerStandsText, taskEndText, type ChoiceWords } from '../../foundations/vocabularyText'
-import { useControlled } from '../../lib/controlled'
-import { useOnScreen } from '../../lib/onScreen'
-import { OverlayBoundary } from '../../lib/overlay'
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
-import { useReducedMotion } from '../../lib/motion'
+import { useControlled } from '../../lib/dom/controlled'
+import { useOnScreen } from '../../lib/dom/onScreen'
+import { OverlayBoundary } from '../../lib/dom/overlay'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
+import { useReducedMotion } from '../../lib/motion/motion'
 import { Button } from '../../primitives/Button/Button'
 import { CountdownRing } from '../../primitives/CountdownRing/CountdownRing'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -25,7 +25,7 @@ import { Segmented } from '../../primitives/Segmented/Segmented'
 import { BranchSelect } from '../../primitives/BranchSelect/BranchSelect'
 import { IssueRef, type IssueRefProps } from '../Issue/Issue'
 import s from './TaskLaunch.module.css'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 
 /*
  * The plan, before it runs. You hand the coordinator work in plain words; it
@@ -78,6 +78,8 @@ export interface LaunchStep {
   optional?: boolean
   /** Why it cannot be changed, in place of Skip: required by your rule. */
   fixed?: string
+  /** A line under it the person should know, as why its model isn't the one planned. */
+  note?: string
   skipped?: boolean
   /** Its runtime is out, so it waits for the reset. */
   waits?: boolean
@@ -952,6 +954,8 @@ export function TaskLaunch({
                 </span>
               ) : st.fixed !== undefined ? (
                 st.fixed
+              ) : st.note !== undefined ? (
+                st.note
               ) : i === 0 && phase === 'writing' ? (
                 <Going key="writing">{`${t.phase.writing}…`}</Going>
               ) : i === 0 && phase === 'sizing' ? (
