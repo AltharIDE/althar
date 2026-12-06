@@ -1,9 +1,9 @@
 import { QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ProjectList, ThreadSnapshot } from '@althar/contracts'
+import type { ProjectList, ThreadSnapshot, WatchEvent } from '@althar/contracts'
 
-import { follow, GATHER } from '../../../src/renderer/data/feed'
+import { follow, GATHER, SAID_KEPT } from '../../../src/renderer/data/feed'
 import { continued, held, homeSince, keys, makeQueryClient, readFirst, reads, recheckStatus } from '../../../src/renderer/data/reads'
 import {
   automationView,
@@ -490,6 +490,69 @@ describe('the window’s watch', () => {
     first.resolve(snapshot())
     await reading
     expect(cache.getQueryState(keys.thread('th1'))?.isInvalidated).toBe(true)
+  })
+
+  it('says what a screen that stopped listening missed: anything on its thread, and what its threads hold of its project', () => {
+    const { feed, emit } = opened()
+    const of = { threadId: 'th1', projectId: 'p1' }
+    const hid = feed.now()
+    // Another task's thread at work, in the same project and in another, and its project's terminals: nothing of it.
+    emit(changed('thread_item', 'i1', 'th2'))
+    emit(changed('card', 't2', 'th2'))
+    emit(changed('task', 't3', 'th3', 'p2'))
+    emit(streamed('i1', 'Hi', 'th2'))
+    emit({ _tag: 'Terminals', projectId: 'p1', terminals: [] })
+    emit({ _tag: 'PlanUsage', usage: planUsage() })
+    expect(feed.missed(hid, of)).toBe(false)
+    const said: ReadonlyArray<WatchEvent> = [
+      changed('thread_item', 'i2'),
+      changed('card', 't1'),
+      { _tag: 'Context', threadId: 'th1', used: 10, size: 100 },
+      { _tag: 'Background', threadId: 'th1', background: [] },
+      streamed('i2', 'Hi'),
+      { _tag: 'Launches', projectId: 'p1', launches: [] },
+      changed('policy', 'p1', null),
+      changed('project', 'p1', null),
+    ]
+    for (const event of said) {
+      const before = feed.now()
+      emit(event)
+      expect(feed.missed(before, of)).toBe(true)
+      // Only what came after it asks from.
+      expect(feed.missed(feed.now(), of)).toBe(false)
+    }
+    // Another project's rules are not its own.
+    const before = feed.now()
+    emit(changed('policy', 'p2', null, 'p2'))
+    expect(feed.missed(before, of)).toBe(false)
+  })
+
+  it('says a screen missed anything once the watch broke or the history was restored, as what came between is unknown', () => {
+    const { feed, rewatch } = opened()
+    const of = { threadId: 'th1', projectId: 'p1' }
+    const hid = feed.now()
+    rewatch()
+    expect(feed.missed(hid, of)).toBe(true)
+    expect(feed.missed(feed.now(), of)).toBe(false)
+    let reset = () => {}
+    const { client } = fakeClient({
+      watch: (_listener, _since, _watching, onReset) => {
+        reset = onReset ?? reset
+        return () => {}
+      },
+    })
+    const restored = follow(client, makeQueryClient(), 7)
+    const before = restored.now()
+    reset()
+    expect(restored.missed(before, of)).toBe(true)
+  })
+
+  it('starts again past the threads it remembers the last word of, saying each screen missed something', () => {
+    const { feed, emit } = opened()
+    const of = { threadId: 'th1', projectId: 'p1' }
+    const hid = feed.now()
+    for (let i = 0; i <= SAID_KEPT; i++) emit(changed('thread_item', `i${i}`, `other${i}`))
+    expect(feed.missed(hid, of)).toBe(true)
   })
 
   it('tells whoever asks each time the watch listens again', () => {

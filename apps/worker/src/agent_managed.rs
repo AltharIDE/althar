@@ -26,6 +26,7 @@ use crate::{
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_terminal::{FRONT, PRINTED, UNIT_FLOW, UNIT_SIZE, login_shell, side, terminal_args},
     agent_workspace::WorkspaceTransfer,
+    althar_relay::PreviewPace,
     valid_id,
     wire::{
         AgentHelperResume, AgentHelperResumed, AgentHelperStart, AgentManagedExit,
@@ -203,7 +204,13 @@ impl ManagedCommands {
         }
     }
 
-    pub(crate) fn preview(&mut self, request: AgentPreviewOpen, channel: Channel) {
+    /// Opens a preview of a command's server over `channel`, at `pace` where it is given (agent_preview.rs).
+    pub(crate) fn preview(
+        &mut self,
+        request: AgentPreviewOpen,
+        channel: Channel,
+        pace: Option<Arc<PreviewPace>>,
+    ) {
         let Some(managed) = request
             .managed
             .filter(|managed| managed.run_id == self.run_id)
@@ -234,7 +241,7 @@ impl ManagedCommands {
             tokio::select! {
                 _ = stopped.changed() => {},
                 _ = process.changed() => {},
-                _ = forward_preview(channel, request.tunnel_id, group, port) => {},
+                _ = forward_preview(channel, request.tunnel_id, group, port, pace) => {},
             }
         });
     }

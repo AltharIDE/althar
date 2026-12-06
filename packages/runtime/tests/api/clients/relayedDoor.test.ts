@@ -342,7 +342,7 @@ describe('the relayed door', () => {
     /** What each stream the door let go was brought as. */
     const cut: Array<string> = []
     const bring = (address: string, label = address) => {
-      const answer = door.answer({ address, node: 'eu-1' })
+      const answer = door.answer({ address, node: 'eu-1', door: 'api' })
       if (answer.status !== 200) return { status: answer.status } as const
       const [ours, theirs] = duplexPair()
       // The door letting its side go ends the phone's, as the relay resets the phone's stream.
@@ -393,6 +393,90 @@ describe('the relayed door', () => {
         )
         assert.isNull(answered)
         assert.deepStrictEqual(cut, ['stranger'])
+      }).pipe(Effect.scoped, Effect.provide(environment())),
+    ),
+  )
+
+  it.effect('hands a worker’s stream to the home’s worker listener as it came, and has no door for workers where it takes none', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const instance = yield* Instance
+        const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
+        const injected: Array<Duplex> = []
+        let takes = true
+        const door = yield* openRelayedDoor({
+          certificate,
+          key,
+          names: [name],
+          workers: () =>
+            takes
+              ? (connection, verified) => {
+                  injected.push(connection)
+                  verified()
+                }
+              : null,
+        })
+        const worker = door.answer({ address: '198.51.100.9', node: 'eu-1', door: 'workers' })
+        if (worker.status !== 200) throw new Error('Turned away')
+        const [ours, theirs] = duplexPair()
+        const cancelled: Array<string> = []
+        worker.take(ours, () => cancelled.push('worker'))
+        assert.deepStrictEqual(injected, [ours])
+        // Its stream counts against its address with the API's: seven more there, then none.
+        for (let i = 0; i < 7; i += 1) assert.strictEqual(door.answer({ address: '198.51.100.9', node: 'eu-1', door: 'api' }).status, 200)
+        assert.strictEqual(door.answer({ address: '198.51.100.9', node: 'eu-1', door: 'api' }).status, 429)
+        // The listener let it go: the door lets it go too.
+        theirs.destroy()
+        ours.destroy()
+        yield* Effect.yieldNow
+        assert.deepStrictEqual(cancelled, ['worker'])
+        // A home that takes no workers now has no door for them.
+        takes = false
+        assert.strictEqual(door.answer({ address: '198.51.100.10', node: 'eu-1', door: 'workers' }).status, 404)
+      }).pipe(Effect.scoped, Effect.provide(environment())),
+    ),
+  )
+
+  it.effect('holds a worker’s stream to a phone’s limits until the worker listener’s mutual TLS is through', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const instance = yield* Instance
+        const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
+        const verify = new Map<string, () => void>()
+        const cut: Array<string> = []
+        let next = ''
+        const door = yield* openRelayedDoor({
+          certificate,
+          key,
+          names: [name],
+          // The listener, as if each worker's certificate were still being checked: told through only as the test says.
+          workers: () => (_connection, verified) => void verify.set(next, verified),
+        })
+        const bring = (address: string, label: string) => {
+          const answer = door.answer({ address, node: 'eu-1', door: 'workers' })
+          if (answer.status !== 200) throw new Error('Turned away')
+          const [ours] = duplexPair()
+          next = label
+          answer.take(ours, () => {
+            cut.push(label)
+            ours.destroy()
+          })
+        }
+        bring('198.51.100.20', 'silent')
+        bring('198.51.100.21', 'enrolled')
+        verify.get('enrolled')?.()
+        // One that says nothing, its certificate never checked, is let go as a silent phone is; the one through stays.
+        yield* TestClock.adjust('11 seconds')
+        yield* until(
+          () => cut,
+          (gone) => gone.length === 1,
+        )
+        assert.deepStrictEqual(cut, ['silent'])
+        yield* TestClock.adjust('30 seconds')
+        assert.deepStrictEqual(cut, ['silent'])
+        // Told through after it was let go, nothing changes.
+        verify.get('silent')?.()
+        assert.deepStrictEqual(cut, ['silent'])
       }).pipe(Effect.scoped, Effect.provide(environment())),
     ),
   )

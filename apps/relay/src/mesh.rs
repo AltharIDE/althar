@@ -6,8 +6,9 @@
 //!   displaced. A node re-announces its links whenever a connection to a peer comes up, so a peer that restarted,
 //!   or missed one while the connection was down, catches up.
 //! - `GET /v1/homes/<hex>`: who holds a home, from the answering node's own links only, so no answer is hearsay.
-//! - `CONNECT h-<home>.<region>.<domain>:443` with `althar-client`: a client's connection carried to the node
-//!   holding the home. That node never forwards it again, so a connection crosses the mesh at most once.
+//! - `CONNECT h-<home>.<region>.<domain>:443` (or `w-<home>…`, the door the client asked for) with `althar-client`:
+//!   a client's connection carried to the node holding the home. That node never forwards it again, so a connection
+//!   crosses the mesh at most once.
 //!
 //! A peer is known by its certificate's name, which must be a configured peer's, and an announcement must come
 //! from the node it names. Peers are trusted to be the operator's own nodes; even so, what they send is bounded.
@@ -35,7 +36,7 @@ use crate::{
     limits::{Admitted, client_key},
     link::{CONNECTION_WINDOW, MAX_HEADERS, OpenError, STREAM_WINDOW, Tunnel, liveness},
     metrics::Held,
-    names::{HomeId, Name},
+    names::{Door, HomeId, Name},
     node::Node,
     router::Holder,
     splice::{Meters, splice},
@@ -184,12 +185,13 @@ impl Mesh {
         Some(newest)
     }
 
-    /// Carries a client's connection to `peer`, which holds `home`'s link.
+    /// Carries a client's connection for `home`'s `door` to `peer`, which holds `home`'s link.
     pub async fn forward(
         &self,
         node: &Node,
         peer: &str,
         home: &HomeId,
+        door: Door,
         client: IpAddr,
     ) -> Result<Tunnel, OpenError> {
         let sender = self
@@ -198,7 +200,7 @@ impl Mesh {
             .find(|known| known.name == peer)
             .and_then(|known| known.sender.borrow().clone())
             .ok_or(OpenError::Closed)?;
-        let authority = format!("{}:443", node.names.home(home, &node.config.region));
+        let authority = format!("{}:443", node.names.home(home, door, &node.config.region));
         let request = Request::builder()
             .method(Method::CONNECT)
             .uri(authority)
@@ -646,16 +648,13 @@ async fn carry(
     request: Request<RecvStream>,
     respond: SendResponse<Bytes>,
 ) {
-    let authority = request
+    let asked = request
         .uri()
         .authority()
-        .map(|authority| authority.as_str().to_owned())
-        .unwrap_or_default();
-    let home = authority
-        .strip_suffix(":443")
+        .and_then(|authority| authority.as_str().strip_suffix(":443"))
         .and_then(|host| node.names.parse(host.as_bytes()))
         .and_then(|name| match name {
-            Name::Home { home, region } if region == node.config.region => Some(home),
+            Name::Home { home, door, region } if region == node.config.region => Some((home, door)),
             _ => None,
         });
     let client = request
@@ -663,7 +662,7 @@ async fn carry(
         .get("althar-client")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<IpAddr>().ok());
-    let (Some(home), Some(client)) = (home, client) else {
+    let (Some((home, door)), Some(client)) = (asked, client) else {
         return reply(respond, StatusCode::BAD_REQUEST, None);
     };
     if node.lifecycle.phase() >= Phase::Draining {
@@ -672,6 +671,8 @@ async fn carry(
     let Some(link) = node.router.local(&home) else {
         return reply(respond, StatusCode::NOT_FOUND, None);
     };
+    // The home is told the door the client asked for, by its name as this node writes it (§3.5).
+    let authority = format!("{}:443", node.names.home(&home, door, &node.config.region));
     let opened = link
         .open(client, &peer, &authority, node.config.timings.stream_open)
         .await;
@@ -711,6 +712,7 @@ async fn carry(
     debug!(
         peer,
         %home,
+        ?door,
         to_home = spliced.to_home,
         to_client = spliced.to_client,
         ending = ?spliced.ending,

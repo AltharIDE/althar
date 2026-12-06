@@ -5,6 +5,7 @@ import { Fact } from '@althar/ui/board'
 import { type EdgeWork, NeedLine, type ProjectRef } from '@althar/ui/home'
 import { Button, LinkButton, MergeButton } from '@althar/ui/primitives'
 
+import { opens } from '../../data/intent'
 import { abandonedBlocker, blockerText } from '../../shared/tasks/blockers'
 import { commandOf, titleOf } from '../../shared/calls/callCommand'
 import { askOf, callKindOf, isUnshipped, kindWords, whereOf } from '../../shared/calls/calls'
@@ -381,6 +382,7 @@ export function needLineOf(
       <NeedLine
         key={need.id}
         data-move={need.id}
+        {...opens(need.threadId)}
         kind={answer.kind}
         project={need.project}
         title={need.title}
@@ -394,6 +396,7 @@ export function needLineOf(
     <NeedLine
       key={need.id}
       data-move={need.id}
+      {...opens(need.threadId)}
       kind={need.kind}
       project={need.project}
       title={need.title}

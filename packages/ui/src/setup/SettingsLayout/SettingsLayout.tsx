@@ -18,6 +18,8 @@ import s from './SettingsLayout.module.css'
 export interface SettingsLayoutProps {
   /** Down the side: the sections, and what goes above or under them. */
   side: ReactNode
+  /** Across the top of the page, above both columns: what holds for all of Settings, as an account that waits to be deleted. */
+  banner?: ReactNode
   /** The section open, by its id: another is a sheet of its own, so nothing half done in one carries over to the next. */
   section: string
   /** The section's name, the page's heading. */
@@ -31,9 +33,10 @@ export interface SettingsLayoutProps {
   className?: string
 }
 
-export function SettingsLayout({ side, section, title, lede, children, headingLevel = 1, className }: SettingsLayoutProps) {
+export function SettingsLayout({ side, banner, section, title, lede, children, headingLevel = 1, className }: SettingsLayoutProps) {
   return (
     <div className={cx(s.page, className)}>
+      {banner}
       <div className={s.columns}>
         <aside className={s.side}>{side}</aside>
         <main className={s.main}>

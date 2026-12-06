@@ -263,6 +263,11 @@ export const WatchEvent = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal('Terminals'), projectId: Schema.String, terminals: Schema.Array(ShownTerminal) }),
   /** Every account's plan usage, whole each time it changes. */
   Schema.Struct({ _tag: Schema.Literal('PlanUsage'), usage: PlanUsage }),
+  /**
+   * This computer's Althar account changed: who is signed in, or why they aren't. Nothing of it, as every client hears
+   * the feed: the person's own window reads it again (`GetCloudAccount`).
+   */
+  Schema.Struct({ _tag: Schema.Literal('CloudAccount') }),
   /** The tasks a coordinator thread is drafting now, as far as written, whole each time they change. */
   Schema.Struct({ _tag: Schema.Literal('Drafting'), threadId: Schema.String, drafts: Schema.Array(Draft) }),
   /** A command's output as far as it has come, while it runs: its last lines, whole each time, and how many came before them. */
