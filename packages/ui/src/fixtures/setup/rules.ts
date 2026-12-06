@@ -3,13 +3,13 @@ import type { AgentAccounts, RuleCommand } from '../../screens/ProjectRules/Proj
 import type { RepositoryNaming, RepositoryTemplate } from '../../setup/Conventions/Conventions'
 
 /*
- * Meridian's rules, as the rules screen draws them: where each kind of
+ * Kestrel's rules, as the rules screen draws them: where each kind of
  * request sits, the commands it names (some kept from a permission's
  * "always allow"), how its three repositories name branches and describe
  * pull requests, and Claude Code with two accounts.
  */
 
-export const MERIDIAN_KINDS: Readonly<Record<RuleKind, RulePlace>> = {
+export const KESTREL_KINDS: Readonly<Record<RuleKind, RulePlace>> = {
   [RuleKind.DefaultBranch]: RulePlace.Ask,
   [RuleKind.ForcePush]: RulePlace.Never,
   [RuleKind.ManyBranches]: RulePlace.Rest,
@@ -26,7 +26,7 @@ const command = (place: RuleCommand['place'], pattern: string, match = CommandMa
   place,
 })
 
-export const MERIDIAN_COMMANDS: readonly RuleCommand[] = [
+export const KESTREL_COMMANDS: readonly RuleCommand[] = [
   command(RulePlace.Never, 'aws s3 rm'),
   command(RulePlace.Never, 'doppler secrets'),
   command(RulePlace.Ask, 'stripe'),
@@ -42,35 +42,35 @@ export const MERIDIAN_COMMANDS: readonly RuleCommand[] = [
 
 /** What a pattern makes for the example task, as the desktop app works it out. */
 export const exampleName = (pattern: string) =>
-  pattern.replace('{key}', 'MER-128').replace('{slug}', 'refund-banner').replace('{title}', 'Show the refund banner')
+  pattern.replace('{key}', 'KES-128').replace('{slug}', 'refund-banner').replace('{title}', 'Show the refund banner')
 
 /** Each repository's CONTRIBUTING.md names branches alike. */
-export const MERIDIAN_BRANCHES: readonly RepositoryNaming[] = [
-  { id: 'app', name: 'meridian-app', found: { pattern: 'feat/{key}-{slug}', from: 'CONTRIBUTING.md' } },
-  { id: 'api', name: 'meridian-api', found: { pattern: 'feat/{key}-{slug}', from: 'CONTRIBUTING.md' } },
-  { id: 'infra', name: 'meridian-infra', found: { pattern: 'feat/{key}-{slug}', from: 'AGENTS.md' } },
+export const KESTREL_BRANCHES: readonly RepositoryNaming[] = [
+  { id: 'app', name: 'kestrel-app', found: { pattern: 'feat/{key}-{slug}', from: 'CONTRIBUTING.md' } },
+  { id: 'api', name: 'kestrel-api', found: { pattern: 'feat/{key}-{slug}', from: 'CONTRIBUTING.md' } },
+  { id: 'infra', name: 'kestrel-infra', found: { pattern: 'feat/{key}-{slug}', from: 'AGENTS.md' } },
 ]
 
 /** Where the infrastructure's docs say nothing, so Althar names its branches its own way. */
-export const MERIDIAN_BRANCHES_APART: readonly RepositoryNaming[] = [
-  { id: 'app', name: 'meridian-app', found: { pattern: 'feat/{key}-{slug}', from: 'CONTRIBUTING.md' } },
-  { id: 'api', name: 'meridian-api', found: null },
-  { id: 'infra', name: 'meridian-infra', found: null },
+export const KESTREL_BRANCHES_APART: readonly RepositoryNaming[] = [
+  { id: 'app', name: 'kestrel-app', found: { pattern: 'feat/{key}-{slug}', from: 'CONTRIBUTING.md' } },
+  { id: 'api', name: 'kestrel-api', found: null },
+  { id: 'infra', name: 'kestrel-infra', found: null },
 ]
 
-export const MERIDIAN_TITLES: readonly RepositoryNaming[] = [
-  { id: 'app', name: 'meridian-app', found: null },
-  { id: 'api', name: 'meridian-api', found: null },
-  { id: 'infra', name: 'meridian-infra', found: null },
+export const KESTREL_TITLES: readonly RepositoryNaming[] = [
+  { id: 'app', name: 'kestrel-app', found: null },
+  { id: 'api', name: 'kestrel-api', found: null },
+  { id: 'infra', name: 'kestrel-infra', found: null },
 ]
 
-export const MERIDIAN_TEMPLATES: readonly RepositoryTemplate[] = [
-  { id: 'app', name: 'meridian-app', path: '.github/pull_request_template.md' },
-  { id: 'api', name: 'meridian-api', path: '.github/PULL_REQUEST_TEMPLATE.md' },
-  { id: 'infra', name: 'meridian-infra', path: null },
+export const KESTREL_TEMPLATES: readonly RepositoryTemplate[] = [
+  { id: 'app', name: 'kestrel-app', path: '.github/pull_request_template.md' },
+  { id: 'api', name: 'kestrel-api', path: '.github/PULL_REQUEST_TEMPLATE.md' },
+  { id: 'infra', name: 'kestrel-infra', path: null },
 ]
 
-export const MERIDIAN_ACCOUNTS: readonly AgentAccounts[] = [
+export const KESTREL_ACCOUNTS: readonly AgentAccounts[] = [
   {
     id: 'claude-code',
     name: 'Claude Code',

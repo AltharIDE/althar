@@ -14,7 +14,7 @@ const ref = (id: string): ProjectRef => {
   return { seed: p.id, ink: p.ink, name: p.name }
 }
 
-export const MERIDIAN = ref('meridian')
+export const KESTREL = ref('kestrel')
 export const HALYARD = ref('halyard')
 export const TESSERA = ref('tessera')
 export const FERROUS = ref('ferrous')
@@ -29,10 +29,10 @@ export const PUBLISH = {
   command: 'npm publish --tag next --access public',
 }
 
-/** A permission meridian's lead asked for, as allowed always on the home. */
+/** A permission kestrel's lead asked for, as allowed always on the home. */
 export const STATUS = {
   kind: 'Permission',
-  project: MERIDIAN,
+  project: KESTREL,
   task: '416',
   title: 'Run git status -s',
   command: 'git status -s',
@@ -40,11 +40,11 @@ export const STATUS = {
 
 export const READY = {
   kind: 'Ready to accept',
-  project: MERIDIAN,
+  project: KESTREL,
   task: '416',
   title: 'Return 409 when a refund idempotency key is reused',
   change: {
-    repo: 'meridian-api',
+    repo: 'kestrel-api',
     number: 1191,
     add: 212,
     del: 41,
@@ -53,7 +53,7 @@ export const READY = {
 
 export const DECISION = {
   kind: 'Decision',
-  project: MERIDIAN,
+  project: KESTREL,
   task: '423',
   title: 'Queue or fail when a refund retry hits the rate limit?',
   options: [
@@ -65,7 +65,7 @@ export const DECISION = {
 /** An agent's question, as the home shows it: the question, its options, each with what it means. */
 export const QUESTION = {
   kind: 'Question',
-  project: MERIDIAN,
+  project: KESTREL,
   task: '431',
   title: 'Which database should the refund queue live in?',
   /** What the lead said just before it asked. */
@@ -87,7 +87,7 @@ export const QUESTION = {
  */
 export const QUESTION_LONG = {
   kind: 'Question',
-  project: MERIDIAN,
+  project: KESTREL,
   task: '173',
   title: 'Open a follow-up PR on its own after a merge?',
   /** The rest of what the lead sent, which a card clamps. */
@@ -105,7 +105,7 @@ export const SIGNED_OUT = {
 
 export const STUCK = {
   kind: 'Stuck',
-  project: MERIDIAN,
+  project: KESTREL,
   task: '424',
   title: 'Spike C stalled twice',
   because: 'It went quiet at 12:10 and was started afresh on Opus 5. At 12:41 it went quiet again: no output and no CPU for 20 minutes.',
@@ -116,7 +116,7 @@ export const STUCK = {
 export const RUNNING: HomeRun[] = [
   {
     id: 'm418',
-    project: MERIDIAN,
+    project: KESTREL,
     title: 'Repair token refresh on privilege change',
   },
   {
@@ -133,7 +133,7 @@ export const RUNNING: HomeRun[] = [
   },
   {
     id: 'm424',
-    project: MERIDIAN,
+    project: KESTREL,
     title: 'Find a shape for webhook queue sharding',
   },
 ]
@@ -144,7 +144,7 @@ export const SINCE: HomeEvent[] = [
   {
     id: 's1',
     icon: 'pr',
-    project: MERIDIAN,
+    project: KESTREL,
     what: 'Pull request #1191 opened',
     detail: 'after Sonnet 5’s review passed on the second round',
     at: '12:58',
@@ -168,7 +168,7 @@ export const SINCE: HomeEvent[] = [
   {
     id: 's4',
     icon: 'clock',
-    project: MERIDIAN,
+    project: KESTREL,
     what: 'Implement went quiet; started afresh on Opus 5',
     detail: 'it carried on and finished the step',
     at: '12:05',
@@ -179,7 +179,7 @@ export const SINCE: HomeEvent[] = [
 /* ---- the projects ---- */
 
 export const PROJECT_LIST: HomeProject[] = [
-  { id: 'meridian', project: MERIDIAN, yours: 2 },
+  { id: 'kestrel', project: KESTREL, yours: 2 },
   { id: 'halyard', project: HALYARD, yours: 1 },
   { id: 'tessera', project: TESSERA, yours: 0 },
   { id: 'ferrous', project: FERROUS, yours: 0, note: 'Last task 11 days ago' },
@@ -202,7 +202,7 @@ export const SINCE_QUIET: HomeEvent[] = [
   {
     id: 'q2',
     icon: 'file',
-    project: MERIDIAN,
+    project: KESTREL,
     task: '424',
     what: 'Spike finished; the comparison is in the task',
     detail: 'three shapes, side by side',
@@ -213,7 +213,7 @@ export const SINCE_QUIET: HomeEvent[] = [
 
 export const PROJECTS_QUIET: HomeProject[] = [
   { id: 'tessera', project: TESSERA, yours: 0 },
-  { id: 'meridian', project: MERIDIAN, yours: 0, note: 'Last task an hour ago' },
+  { id: 'kestrel', project: KESTREL, yours: 0, note: 'Last task an hour ago' },
   { id: 'halyard', project: HALYARD, yours: 0, note: 'Last task at 02:00' },
   { id: 'ferrous', project: FERROUS, yours: 0, note: 'Last task 11 days ago' },
 ]

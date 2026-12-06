@@ -30,7 +30,7 @@ export type PullChipProps = RootProps<
   {
     /** Where it lives: its mark shows first. */
     host?: CodeHost
-    /** The repository, without its owner: meridian-api. Someone else's pull request names whose it is instead. */
+    /** The repository, without its owner: kestrel-api. Someone else's pull request names whose it is instead. */
     repo?: string
     number: number
     /** Its lines added and deleted, where the host counts them. */

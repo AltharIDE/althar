@@ -43,7 +43,7 @@ describe('an agent’s change to a setting', () => {
             changeId: null,
             section: 'project/rules',
             title: 'Rules',
-            project: 'Meridian',
+            project: 'Kestrel',
             moves: [
               { key: 'allowEverything', label: 'Allow everything', before: 'off', after: 'on', changes: ['Allow everything: off → on'] },
             ],
@@ -58,7 +58,7 @@ describe('an agent’s change to a setting', () => {
     withServices(<Project />, client)
     expect(await screen.findByText('Settings › Plans and reviews')).toBeTruthy()
     expect(document.body.textContent).toContain('Review rounds: 3 → 5')
-    expect(document.body.textContent).toContain('Make this change in Meridian › Rules?')
+    expect(document.body.textContent).toContain('Make this change in Kestrel › Rules?')
     expect(document.body.textContent).toContain('Allow everything: off → on')
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(client.undoSettingChange).toHaveBeenCalledWith({ itemId: 'set1' })

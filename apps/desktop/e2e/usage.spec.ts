@@ -68,13 +68,13 @@ test('sends usage data while its switch is on, named events only, and nothing on
     await toFirstProject(page)
     await page
       .getByRole('list', { name: 'Repositories for the project' })
-      .getByRole('checkbox', { name: /meridian/ })
+      .getByRole('checkbox', { name: /kestrel/ })
       .click()
     await page.getByRole('button', { name: /Make the project/ }).click()
     await expect.poll(names).toContain('onboarding_project_attempt')
     expect(names()).not.toContain('onboarding_completed')
     await openMadeProject(page)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await expect.poll(names).toEqual(expect.arrayContaining(['project_made', 'first_screen_done', 'onboarding_completed']))
     expect(fake.events.find((event) => event.event === 'onboarding_project_attempt')?.properties).toMatchObject({
       source: 'folder',
@@ -93,7 +93,7 @@ test('sends usage data while its switch is on, named events only, and nothing on
     expect(first?.properties).toMatchObject({ $process_person_profile: false, $geoip_disable: true })
     expect(first?.properties.$app_version).toEqual(expect.any(String))
     const sent = JSON.stringify(fake.events)
-    for (const named of ['meridian', 'retry', 'checkout', home, repo]) expect(sent.toLowerCase()).not.toContain(named.toLowerCase())
+    for (const named of ['kestrel', 'retry', 'checkout', home, repo]) expect(sent.toLowerCase()).not.toContain(named.toLowerCase())
     expect(fake.events.find((event) => event.event === 'project_made')?.properties).toMatchObject({ repositories: 1 })
     // What went, to read.
     mkdirSync('test-results', { recursive: true })
@@ -113,7 +113,7 @@ test('sends usage data while its switch is on, named events only, and nothing on
     const before = fake.requests.length
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
     const off = fake.events.length
     await startTask(page, 'Name the limits better')
@@ -130,7 +130,7 @@ test('sends usage data while its switch is on, named events only, and nothing on
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Close Settings' }).click()
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
     await startTask(page, 'Log the refunds')
     const started = () => fake.events.slice(off).filter((event) => event.event === 'task_started')

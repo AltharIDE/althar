@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { DATABASE, FIRST_PARTNER, OVER_LIMIT, WAITING, WHO_HEARS } from '../../../src/fixtures/world/meridian'
+import { DATABASE, FIRST_PARTNER, OVER_LIMIT, WAITING, WHO_HEARS } from '../../../src/fixtures/world/kestrel'
 import { Question, questionText } from '../../../src/thread/Question/Question'
 
 const form = () => screen.getByRole('form', { name: /^Needs your answer/ })

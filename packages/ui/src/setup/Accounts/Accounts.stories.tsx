@@ -104,7 +104,7 @@ export const SignInEnds: Story = {
         name: 'Personal',
         place: { kind: 'usual' },
         state: { kind: 'ready', paid: 'plan' },
-        who: 'you@meridian.dev',
+        who: 'you@kestrel.dev',
         plan: 'Claude Max',
       },
       {

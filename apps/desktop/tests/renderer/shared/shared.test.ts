@@ -481,14 +481,14 @@ describe('a task’s rounds of work after its plan (ADR-034)', () => {
   })
 
   it('shows its latest pull request in each repository, and the earlier ones newest first', () => {
-    const first = change({ number: 1, state: 'merged', url: 'https://github.test/meridian/api/pull/1' })
-    const second = change({ number: 2, state: 'closed', url: 'https://github.test/meridian/api/pull/2' })
-    const third = change({ number: 3, state: 'open', url: 'https://github.test/meridian/api/pull/3' })
+    const first = change({ number: 1, state: 'merged', url: 'https://github.test/kestrel/api/pull/1' })
+    const second = change({ number: 2, state: 'closed', url: 'https://github.test/kestrel/api/pull/2' })
+    const third = change({ number: 3, state: 'open', url: 'https://github.test/kestrel/api/pull/3' })
     expect(latestOf([first, second, third])).toEqual({ latest: [third], earlier: [second, first] })
     // With none open, the newest is the latest.
     expect(latestOf([first, second])).toEqual({ latest: [second], earlier: [first] })
     // In a task of several repositories, each has its own.
-    const web = change({ number: 7, slug: 'web', url: 'https://github.test/meridian/web/pull/7' })
+    const web = change({ number: 7, slug: 'web', url: 'https://github.test/kestrel/web/pull/7' })
     expect(latestOf([first, web]).latest).toEqual([first, web])
   })
 })
@@ -498,10 +498,10 @@ describe('links the person pasted', () => {
   const issue: Unfurl = {
     kind: 'issue',
     product: 'linear',
-    key: 'MER-231',
+    key: 'KES-231',
     title: 'Rate-limit refunds',
-    url: 'https://linear.app/m/issue/MER-231/rate-limit-refunds',
-    pasted: 'https://linear.app/m/issue/MER-231',
+    url: 'https://linear.app/m/issue/KES-231/rate-limit-refunds',
+    pasted: 'https://linear.app/m/issue/KES-231',
     status: { name: 'Todo', category: 'todo' },
     priority: null,
     container: null,
@@ -518,7 +518,7 @@ describe('links the person pasted', () => {
   }
 
   it('are found where they were pasted, without the punctuation after them', () => {
-    expect(pastedIn('Do https://linear.app/m/issue/MER-231, like https://github.com/m/a/pull/1206.', [issue, pull])).toEqual([
+    expect(pastedIn('Do https://linear.app/m/issue/KES-231, like https://github.com/m/a/pull/1206.', [issue, pull])).toEqual([
       'Do ',
       issue,
       ', like ',
@@ -529,7 +529,7 @@ describe('links the person pasted', () => {
   })
 
   it('are found each time they were pasted', () => {
-    expect(pastedIn('https://linear.app/m/issue/MER-231 again https://linear.app/m/issue/MER-231', [issue])).toEqual([
+    expect(pastedIn('https://linear.app/m/issue/KES-231 again https://linear.app/m/issue/KES-231', [issue])).toEqual([
       issue,
       ' again ',
       issue,
@@ -537,13 +537,13 @@ describe('links the person pasted', () => {
   })
 
   it('leave an address that didn’t unfurl as it was written, even one that starts like one that did', () => {
-    const said = 'Not https://linear.app/m/issue/MER-2310 or https://example.com/x, nor this.'
+    const said = 'Not https://linear.app/m/issue/KES-2310 or https://example.com/x, nor this.'
     expect(pastedIn(said, [issue])).toEqual([said])
     expect(pastedIn('Nothing linked', [])).toEqual(['Nothing linked'])
   })
 
   it('read as their key, a pull request’s as its number', () => {
-    expect(keyOf(issue)).toBe('MER-231')
+    expect(keyOf(issue)).toBe('KES-231')
     expect(keyOf(pull)).toBe('#1206')
   })
 })

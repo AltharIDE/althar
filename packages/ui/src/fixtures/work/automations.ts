@@ -2,7 +2,7 @@ import { AutomationRunState } from '../../foundations/vocabulary'
 import type { AutomationRunRow } from '../../screens/Automations/AutomationPage'
 import type { AutomationStarter, AutomationTile } from '../../screens/Automations/Automations'
 
-/* Meridian's automations, as the Automations tab and their pages show them: a good morning, and one that paused itself. */
+/* Kestrel's automations, as the Automations tab and their pages show them: a good morning, and one that paused itself. */
 
 const run = (id: string, state: AutomationRunState, at: string, words: string) => ({ id, state, at, words })
 

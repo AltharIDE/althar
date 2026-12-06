@@ -14,7 +14,7 @@ import { items } from '../../../fixtures'
 const at = (minutes: number) => new Date(Date.UTC(2026, 9, 15, 12, minutes)).toISOString()
 const when = (item: ThreadItem, minutes: number): ThreadItem => ({ ...item, createdAt: at(minutes) })
 const read = (blocks: ReadonlyArray<ThreadItem>, running = false, now = at(60)) =>
-  roundsOf({ items: blocks, turnRunning: running, worktree: '/w/meridian' }, new Map(), () => 'just now', now)
+  roundsOf({ items: blocks, turnRunning: running, worktree: '/w/kestrel' }, new Map(), () => 'just now', now)
 const rounds = (blocks: ReadonlyArray<RoundBlock>) => blocks.filter((block): block is Round => block.kind === 'round')
 
 const shot: Picture = {
@@ -32,8 +32,8 @@ describe('a task’s rounds', () => {
     const [round] = rounds(
       read([
         items.you('Check the page'),
-        when(items.tool({ title: 'Read home.png', locations: [{ path: '/w/meridian/home.png' }], pictures: [shot] }), 1),
-        when(items.tool({ title: 'Read app.ts', locations: [{ path: '/w/meridian/src/app.ts' }] }), 2),
+        when(items.tool({ title: 'Read home.png', locations: [{ path: '/w/kestrel/home.png' }], pictures: [shot] }), 1),
+        when(items.tool({ title: 'Read app.ts', locations: [{ path: '/w/kestrel/src/app.ts' }] }), 2),
         when(items.says('It looks right.'), 3),
       ]),
     )
@@ -66,7 +66,7 @@ describe('a task’s rounds', () => {
       read([items.you('Go'), when(items.tool({}), 1), when(items.setup({ ended: done }), 2), when(items.says('Done.'), 3)]),
     )
     expect(round?.work?.steps.map((step) => step.kind)).toEqual(['tool', 'aside'])
-    expect(round?.work?.steps.at(-1)).toMatchObject({ text: 'Installed dependencies in meridian' })
+    expect(round?.work?.steps.at(-1)).toMatchObject({ text: 'Installed dependencies in kestrel' })
   })
 
   it('stands a setup that exited 0 but couldn’t copy a file it names apart from the round, as failed', () => {
@@ -81,7 +81,7 @@ describe('a task’s rounds', () => {
     const streaming = new Map([[said.id, { kind: 'agent_message' as const, agentId: 'claude-code', text: 'Do', sequence: 1, at: at(1) }]])
     const [round] = rounds(
       roundsOf(
-        { items: [items.you('Go'), when(items.tool({}), 0), said], turnRunning: false, worktree: '/w/meridian' },
+        { items: [items.you('Go'), when(items.tool({}), 0), said], turnRunning: false, worktree: '/w/kestrel' },
         streaming,
         () => 'just now',
         at(60),

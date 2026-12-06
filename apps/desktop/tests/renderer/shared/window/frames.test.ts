@@ -107,7 +107,7 @@ describe('what made the page slow', () => {
   })
 
   it('names what a press was on by its test id, else its role and its kind, never its words', () => {
-    expect(targetOf(button('<section data-testid="coordinator-column"><span data-pressed>meridian</span></section>'))).toBe(
+    expect(targetOf(button('<section data-testid="coordinator-column"><span data-pressed>kestrel</span></section>'))).toBe(
       'testid:coordinator-column',
     )
     expect(targetOf(button('<div role="option" data-pressed class="row_Ab1-2">Dana’s refunds</div>'))).toBe('option.row')

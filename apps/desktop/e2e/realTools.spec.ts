@@ -27,7 +27,7 @@ test.skip(agent === undefined, 'Set ALTHAR_REAL_AGENT to run it against a real a
 /** A server on a free port, with a page whose heading the agents read back, that says where it answers as Vite does. */
 const SERVER = `require('node:http').createServer((_, res) => {
   res.setHeader('content-type', 'text/html')
-  res.end('<!doctype html><title>Meridian</title><h1>Checkout retries</h1><p id="note">Three tries, a second apart.</p>')
+  res.end('<!doctype html><title>Kestrel</title><h1>Checkout retries</h1><p id="note">Three tries, a second apart.</p>')
 }).listen(0, function () {
   console.log('  Local:   http://localhost:' + this.address().port + '/')
 })
@@ -41,7 +41,7 @@ const project = (home: string) => {
   writeFileSync(join(repo, 'vendor', 'greet', 'index.js'), "module.exports = 'hello'\n")
   writeFileSync(
     join(repo, 'package.json'),
-    JSON.stringify({ name: 'meridian', private: true, scripts: { dev: 'node serve.js' }, dependencies: { greet: 'file:./vendor/greet' } }),
+    JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.js' }, dependencies: { greet: 'file:./vendor/greet' } }),
   )
   writeFileSync(
     join(repo, 'bun.lock'),
@@ -49,7 +49,7 @@ const project = (home: string) => {
       {
         lockfileVersion: 1,
         configVersion: 1,
-        workspaces: { '': { name: 'meridian', dependencies: { greet: 'file:./vendor/greet' } } },
+        workspaces: { '': { name: 'kestrel', dependencies: { greet: 'file:./vendor/greet' } } },
         packages: { greet: ['greet@file:vendor/greet', {}] },
       },
       null,
@@ -61,7 +61,7 @@ const project = (home: string) => {
   const git = (...args: Array<string>) => execFileSync('git', args, { cwd: repo, env: { ...process.env, ...author } })
   git('add', '.')
   git('commit', '-q', '-m', 'Serve')
-  git('remote', 'add', 'origin', 'https://github.test/meridian/api.git')
+  git('remote', 'add', 'origin', 'https://github.test/kestrel/api.git')
   return repo
 }
 
@@ -101,7 +101,7 @@ test('a real coordinator and lead install, run, screenshot, stop, and run checks
       // A flaky test GitHub runs again, and a build another service reported, which it can't.
       ALTHAR_FAKE_CHECKS: JSON.stringify([
         { name: 'test', state: 'failed', log: 'FAIL retry.test.ts: timed out after 5000 ms' },
-        { name: 'Workers Builds: meridian', state: 'failed', url: 'https://dash.cloudflare.com/builds/7', rerun: false },
+        { name: 'Workers Builds: kestrel', state: 'failed', url: 'https://dash.cloudflare.com/builds/7', rerun: false },
       ]),
     },
   })
@@ -109,7 +109,7 @@ test('a real coordinator and lead install, run, screenshot, stop, and run checks
     const page = await mainWindow(app)
     await (await app.browserWindow(page)).evaluate((window) => window.setSize(1440, 960))
     await openFirstProject(app, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
     // The coordinator runs the project, and sees it.

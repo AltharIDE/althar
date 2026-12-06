@@ -56,7 +56,7 @@ export interface ChangeSetText {
   state: Record<ChangeState, string>
   /** A pull request by its number, alone: PR #258. */
   pr: (n: number) => string
-  /** One of several, by its repository: meridian-api #1187. */
+  /** One of several, by its repository: kestrel-api #1187. */
   named: (repo: string, n: number) => string
   onHostLabel: (repo: string, n: number, host: string) => string
   /** Work on its branch: its commits the remote doesn't have, and its files with changes no commit has, which no push takes. */
@@ -251,7 +251,7 @@ const feelOf: Partial<Record<ChangeState, MergeFeelStage>> = {
   [ChangeState.Merged]: 'merged',
 }
 
-/** A repository by its name alone: `meridian-api` for `stripe-internal/meridian-api`. */
+/** A repository by its name alone: `kestrel-api` for `stripe-internal/kestrel-api`. */
 const nameOf = (repo: string) => repo.slice(repo.lastIndexOf('/') + 1)
 
 /**

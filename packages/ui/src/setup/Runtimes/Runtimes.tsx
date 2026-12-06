@@ -43,7 +43,7 @@ export type RuntimeEntry = RuntimeBase &
   (
     | {
         state: RuntimeState.Ready
-        /** Who it is signed in as, and on what, as the runtime reports it: you@meridian.dev · Max. */
+        /** Who it is signed in as, and on what, as the runtime reports it: you@kestrel.dev · Max. */
         account?: string
       }
     | { state: RuntimeState.Checking }

@@ -57,7 +57,7 @@ describe('the order they merge in', () => {
 
   it('counts checks on their way, and says where none have run yet', () => {
     render(<ChangeTrack stops={TRACK_FOUR} />)
-    expect(screen.getByRole('button', { name: 'meridian-web’s checks: 2 of 4 checks passed' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'kestrel-web’s checks: 2 of 4 checks passed' })).toBeInTheDocument()
     expect(screen.getByText('No checks have run yet')).toBeInTheDocument()
   })
 

@@ -8,8 +8,8 @@ const seeds = Array.from({ length: 400 }, (_, i) => `project-${i}`)
 
 describe('composition', () => {
   it('draws the same four cells for the same seed', () => {
-    expect(composition('meridian')).toEqual(composition('meridian'))
-    expect(composition('meridian')).toHaveLength(4)
+    expect(composition('kestrel')).toEqual(composition('kestrel'))
+    expect(composition('kestrel')).toHaveLength(4)
   })
 
   it('draws different marks for different seeds', () => {
@@ -32,7 +32,7 @@ describe('composition', () => {
 
 describe('projectInk', () => {
   it('gives the same seed the same ink', () => {
-    expect(projectInk('meridian')).toBe(projectInk('meridian'))
+    expect(projectInk('kestrel')).toBe(projectInk('kestrel'))
   })
 
   it('spreads seeds evenly over the inks', () => {
@@ -45,17 +45,17 @@ describe('projectInk', () => {
   })
 
   it('passes over inks already taken while one is free, so projects side by side differ', () => {
-    const own = projectInk('meridian')
-    expect(projectInk('meridian', [own])).not.toBe(own)
+    const own = projectInk('kestrel')
+    expect(projectInk('kestrel', [own])).not.toBe(own)
     const allBut = Object.values(ProjectInk).filter((ink) => ink !== ProjectInk.Rose)
-    expect(projectInk('meridian', allBut)).toBe(ProjectInk.Rose)
-    expect(projectInk('meridian', Object.values(ProjectInk))).toBe(own)
+    expect(projectInk('kestrel', allBut)).toBe(ProjectInk.Rose)
+    expect(projectInk('kestrel', Object.values(ProjectInk))).toBe(own)
   })
 })
 
 describe('ProjectMark', () => {
   it('is decoration, at the size it is given, with its four cells', () => {
-    const { container } = render(<ProjectMark seed="meridian" ink={ProjectInk.Teal} size={18} data-testid="mark" />)
+    const { container } = render(<ProjectMark seed="kestrel" ink={ProjectInk.Teal} size={18} data-testid="mark" />)
     const mark = container.firstElementChild
     expect(mark).toHaveAttribute('aria-hidden', 'true')
     expect(mark).toHaveAttribute('data-testid', 'mark')
@@ -76,11 +76,11 @@ describe('ProjectMark', () => {
   })
 
   it('draws the arc only while work runs, and the dot only while something waits on you', () => {
-    const rest = render(<ProjectMark seed="meridian" ink={ProjectInk.Teal} />)
+    const rest = render(<ProjectMark seed="kestrel" ink={ProjectInk.Teal} />)
     expect(rest.container.querySelectorAll('svg')).toHaveLength(1)
     expect(rest.container.querySelectorAll('span span')).toHaveLength(0)
 
-    const both = render(<ProjectMark seed="meridian" ink={ProjectInk.Teal} running yours />)
+    const both = render(<ProjectMark seed="kestrel" ink={ProjectInk.Teal} running yours />)
     expect(both.container.querySelectorAll('svg')).toHaveLength(2)
     expect(both.container.querySelector('rect[pathLength="100"]')).not.toBeNull()
     expect(both.container.querySelectorAll('span span')).toHaveLength(1)

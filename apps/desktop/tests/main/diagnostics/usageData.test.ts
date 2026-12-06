@@ -62,7 +62,7 @@ describe('what usage data may carry', () => {
     expect(
       usageEventOf({
         name: 'project_made',
-        properties: { repositories: 2, name: 'meridian', path: '/Users/ana/Projects/meridian' },
+        properties: { repositories: 2, name: 'kestrel', path: '/Users/ana/Projects/kestrel' },
       }),
     ).toEqual({ name: 'project_made', properties: { repositories: 2 } })
     expect(

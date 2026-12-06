@@ -74,7 +74,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
   it('proposed: the whole card, changed there, its limits folded out, tried once, and turned on, by the card’s item', async () => {
     const { client } = fakeClient({ getCoordinator: talking(items.automation({}, 'ia1')) })
     withServices(<Project />, client)
-    expect(await screen.findByText('Automation · meridian')).toBeTruthy()
+    expect(await screen.findByText('Automation · kestrel')).toBeTruthy()
     expect(screen.getByText('Morning review')).toBeTruthy()
     expect(screen.getByText('Off', { exact: true })).toBeTruthy()
     // When it would first run, from its schedule, as nothing has said yet.
@@ -172,7 +172,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
       ),
     })
     withServices(<Project />, client)
-    expect(await screen.findByText('Automation, changed · meridian')).toBeTruthy()
+    expect(await screen.findByText('Automation, changed · kestrel')).toBeTruthy()
     expect(screen.getByText('Every night at 2:00').closest('s')).not.toBeNull()
     expect(screen.getByText('Holds from its next run, tomorrow at 9:00.')).toBeTruthy()
     // Nothing on it changes but by Undo.
@@ -188,7 +188,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     const now = definition({ work: { kind: 'task', review: { agentId: 'codex', model: null, effort: null }, end: null } })
     const { client } = fakeClient({ getCoordinator: talking(items.automation({ state: 'on', was, definition: now }, 'ia9')) })
     withServices(<Project />, client)
-    await screen.findByText('Automation, changed · meridian')
+    await screen.findByText('Automation, changed · kestrel')
     const struck = Array.from(document.querySelectorAll('s'), (old) => old.textContent)
     expect(struck).toEqual(expect.arrayContaining([expect.stringMatching(/Codex|gpt/), 'was None']))
     // Without a next run known, it holds from its next run, whenever that is.
@@ -292,7 +292,7 @@ describe('the project’s Automations view', () => {
     })
     withServices(<Project room={Room.Automations} />, client)
     expect(await screen.findByRole('heading', { name: 'Automations' })).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 1, name: 'meridian' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: 'kestrel' })).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: /Tell the coordinator/ })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Morning review' }))
     expect(await screen.findByText('What it does')).toBeTruthy()

@@ -26,9 +26,7 @@ function Card() {
       onOpenChange={onOpenChange}
     />
   )
-  return (
-    <TaskLaunch task="432" title="Backfill" project="Meridian" defaultSteps={PLAN_432} picker={picker} onStart={() => {}} defaultHeld />
-  )
+  return <TaskLaunch task="432" title="Backfill" project="Kestrel" defaultSteps={PLAN_432} picker={picker} onStart={() => {}} defaultHeld />
 }
 
 /** What the row's picker is anchored to: the box its button lies in, which moves under the pointer. */

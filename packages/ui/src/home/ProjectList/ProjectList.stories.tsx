@@ -18,8 +18,8 @@ const task = (id: string, status?: TaskStatus) => ({ id, ...(status ? { status }
 /* A few projects: one with calls, two with work in progress, one held, one quiet. */
 const FEW: ProjectListItem[] = [
   {
-    id: 'meridian',
-    project: ref('meridian', 4),
+    id: 'kestrel',
+    project: ref('kestrel', 4),
     yours: 2,
     tasks: [task('m1'), task('m2')],
   },

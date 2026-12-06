@@ -83,7 +83,7 @@ function Trigger() {
         </span>
         <span className={p.nodeWords}>
           <b>Check failed on main</b>
-          <code>meridian-api · test</code>
+          <code>kestrel-api · test</code>
         </span>
       </div>
       <span className={`${p.wire} ${p.wireA}`}>
@@ -262,7 +262,7 @@ function Team() {
     <div className={p.team}>
       <div className={p.teamHead}>
         <span className={p.projMark}>m</span>
-        <b>meridian</b>
+        <b>kestrel</b>
         <span className={p.people}>
           {PEOPLE.map((who, i) => (
             <span key={who} className={p.face} style={nth(i)}>

@@ -2,7 +2,7 @@ import { DiffLineKind } from '../../foundations/vocabulary'
 import type { CodeRead, FoundCode, FoundFile } from '../../thread/Code/code'
 import type { DiffLine } from '../../thread/Diff/Diff'
 
-/* The code Meridian's agents name: the refunds limiter a lead changed, and a decision about it. */
+/* The code Kestrel's agents name: the refunds limiter a lead changed, and a decision about it. */
 
 const LIMITS = `import { Effect } from 'effect'
 

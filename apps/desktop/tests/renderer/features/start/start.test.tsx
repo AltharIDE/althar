@@ -515,7 +515,7 @@ describe('the start', () => {
     const { client, emit, watching } = fakeClient()
     withServices(<Start onProject={onProject} />, client)
     const projects = await screen.findByRole('complementary', { name: 'Projects' })
-    await userEvent.click(await within(projects).findByRole('button', { name: /^meridian/ }))
+    await userEvent.click(await within(projects).findByRole('button', { name: /^kestrel/ }))
     expect(onProject).toHaveBeenCalledWith('p1')
 
     // A change to a project reads the list again; a change to anything else doesn't.
@@ -536,8 +536,8 @@ describe('the start', () => {
       listProjects: vi.fn(async () => ({ cursor: 0, projects })),
       readFolder: vi.fn(async () => ({
         kind: 'repository' as const,
-        name: 'meridian',
-        repositories: [{ path: '/Users/me/Projects/meridian', folder: null, name: 'meridian', branch: 'main', remote: null }],
+        name: 'kestrel',
+        repositories: [{ path: '/Users/me/Projects/kestrel', folder: null, name: 'kestrel', branch: 'main', remote: null }],
         project: null,
       })),
       openProject: vi.fn(async () => {
@@ -554,7 +554,7 @@ describe('the start', () => {
     const hosts = await screen.findByRole('list', { name: 'Code hosts' })
     await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(2))
     expect(within(hosts).getByText('GitHub')).toBeTruthy()
-    expect(within(hosts).getByText(/meridian’s code is here/)).toBeTruthy()
+    expect(within(hosts).getByText(/kestrel’s code is here/)).toBeTruthy()
     expect(within(hosts).queryByText('Linear')).toBeNull()
     expect(screen.queryByRole('complementary', { name: 'Projects' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
@@ -565,7 +565,7 @@ describe('the start', () => {
     await userEvent.click(within(trackers).getByRole('button', { name: 'Connect' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Back to trackers' }))
     expect(await screen.findByRole('list', { name: 'Trackers' })).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Open meridian' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Open kestrel' }))
     expect(onProject).toHaveBeenCalledWith('p1')
     // Over, the window shows the home it now has.
     expect(await screen.findByRole('complementary', { name: 'Projects' })).toBeTruthy()
@@ -620,11 +620,11 @@ describe('the start', () => {
     const findRepositories = vi.fn(async () => ({
       lookedIn: ['~/Projects', '~/code'],
       repositories: [
-        { id: 'r1', name: 'meridian', where: '~/Projects/meridian', branch: 'main', worked: Date.now() - 2 * 3600_000 },
+        { id: 'r1', name: 'kestrel', where: '~/Projects/kestrel', branch: 'main', worked: Date.now() - 2 * 3600_000 },
         { id: 'r2', name: 'halyard', where: '~/code/halyard', branch: null, worked: 0 },
       ],
     }))
-    const root = (grant: string) => (grant === 'grant_r1' ? '/Users/me/Projects/meridian' : '/Users/me/code/halyard')
+    const root = (grant: string) => (grant === 'grant_r1' ? '/Users/me/Projects/kestrel' : '/Users/me/code/halyard')
     const readFolder = vi.fn(async ({ grant }: { grant: string }) => ({
       kind: 'repository' as const,
       name: grant,
@@ -639,9 +639,9 @@ describe('the start', () => {
     const found = await screen.findByRole('list', { name: 'Repositories for the project' })
     expect(
       within(found)
-        .getByRole('checkbox', { name: /meridian/ })
+        .getByRole('checkbox', { name: /kestrel/ })
         .closest('label')?.textContent,
-    ).toBe('meridian~/Projects/meridianmain · 2h ago')
+    ).toBe('kestrel~/Projects/kestrelmain · 2h ago')
     expect(
       within(found)
         .getByRole('checkbox', { name: /halyard/ })
@@ -649,7 +649,7 @@ describe('the start', () => {
     ).toBe('halyard~/code/halyard')
     // Nothing is granted until the project is made.
     await userEvent.click(within(found).getByRole('checkbox', { name: /halyard/ }))
-    await userEvent.click(within(found).getByRole('checkbox', { name: /meridian/ }))
+    await userEvent.click(within(found).getByRole('checkbox', { name: /kestrel/ }))
     const name = screen.getByRole('textbox', { name: 'Project name' })
     expect((name as HTMLInputElement).value).toBe('halyard')
     expect(host.grantFound).not.toHaveBeenCalled()
@@ -668,7 +668,7 @@ describe('the start', () => {
       name: 'Halyard',
       repositories: [
         { grant: 'grant_r2', path: '/Users/me/code/halyard' },
-        { grant: 'grant_r1', path: '/Users/me/Projects/meridian' },
+        { grant: 'grant_r1', path: '/Users/me/Projects/kestrel' },
       ],
     })
   })
@@ -754,8 +754,8 @@ describe('the start', () => {
       listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
       readFolder: vi.fn(async () => ({
         kind: 'repository' as const,
-        name: 'meridian',
-        repositories: [{ path: '/Users/me/Projects/meridian', folder: null, name: 'meridian', branch: 'main', remote: null }],
+        name: 'kestrel',
+        repositories: [{ path: '/Users/me/Projects/kestrel', folder: null, name: 'kestrel', branch: 'main', remote: null }],
         project: null,
       })),
     })
@@ -764,7 +764,7 @@ describe('the start', () => {
     const host = fakeHost({
       findRepositories: vi.fn(async () => ({
         lookedIn: ['~/Projects'],
-        repositories: [{ id: 'r1', name: 'meridian', where: '~/Projects/meridian', branch: 'main', worked: 0 }],
+        repositories: [{ id: 'r1', name: 'kestrel', where: '~/Projects/kestrel', branch: 'main', worked: 0 }],
       })),
     })
     seenTheTour()
@@ -783,7 +783,7 @@ describe('the start', () => {
     expect(host.pickFolder).not.toHaveBeenCalled()
     form.remove()
 
-    await userEvent.click(screen.getByRole('checkbox', { name: /meridian/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /kestrel/ }))
     fireEvent.keyDown(window, { key: 'Enter', metaKey: true })
     fireEvent.keyDown(window, { key: 'Enter', metaKey: true })
     await waitFor(() => expect(opened).toHaveBeenCalledTimes(1))
@@ -798,23 +798,23 @@ describe('the start', () => {
   })
 
   it('makes no project of a repository found that is now a folder of others', async () => {
-    const inner = { path: '/Users/me/Projects/meridian/inner', folder: null, name: 'inner', branch: 'main', remote: null }
+    const inner = { path: '/Users/me/Projects/kestrel/inner', folder: null, name: 'inner', branch: 'main', remote: null }
     const { client } = fakeClient({
       listProjects: vi.fn(async () => ({ cursor: 0, projects: [] })),
-      readFolder: vi.fn(async () => ({ kind: 'folder' as const, name: 'meridian', repositories: [inner], project: null })),
+      readFolder: vi.fn(async () => ({ kind: 'folder' as const, name: 'kestrel', repositories: [inner], project: null })),
     })
     const host = fakeHost({
       findRepositories: vi.fn(async () => ({
         lookedIn: ['~/Projects'],
-        repositories: [{ id: 'r1', name: 'meridian', where: '~/Projects/meridian', branch: 'main', worked: 0 }],
+        repositories: [{ id: 'r1', name: 'kestrel', where: '~/Projects/kestrel', branch: 'main', worked: 0 }],
       })),
     })
     seenTheTour()
     withServices(<Start onProject={vi.fn()} />, client, host)
     await toTheProject()
-    await userEvent.click(await screen.findByRole('checkbox', { name: /meridian/ }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /kestrel/ }))
     await userEvent.click(screen.getByRole('button', { name: /Make the project/ }))
-    expect(await screen.findByText('meridian isn’t a git repository any more.')).toBeTruthy()
+    expect(await screen.findByText('kestrel isn’t a git repository any more.')).toBeTruthy()
     expect(client.openProject).not.toHaveBeenCalled()
   })
 

@@ -72,7 +72,7 @@ describe('the settings’ tab', () => {
     expect(settings?.textContent).toBe('Settings')
     expect(settings?.getAttribute('aria-current')).toBe('page')
     // The project the window was in before keeps its tab, without the window.
-    expect(tabs.getByRole('button', { name: /^Meridian/ }).getAttribute('aria-current')).toBeNull()
+    expect(tabs.getByRole('button', { name: /^Kestrel/ }).getAttribute('aria-current')).toBeNull()
     expect(tabs.getByRole('button', { name: /^Home/ }).getAttribute('aria-current')).toBeNull()
   })
 

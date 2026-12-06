@@ -55,7 +55,7 @@ test('allows everything on a task or a project, clearing what waits, and says so
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // Asking about more than what can't be undone, as the person may: allowing everything is the default (ADR-097).
     await askAboutMore(page)
     await startTask(page, 'Ship the fix')
@@ -65,7 +65,7 @@ test('allows everything on a task or a project, clearing what waits, and says so
     await say(page, 'run each make deploy; npm run deploy; ./deploy.sh')
     await expect(page.getByRole('button', { name: 'Allow all 3' })).toBeVisible()
     await expect(page.getByRole('radio', { name: /Yes, and always allow/ })).toHaveCount(0)
-    await expect(page.getByText('meridian always asks about this.')).toBeVisible()
+    await expect(page.getByText('kestrel always asks about this.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Change it in Rules' })).toBeVisible()
     await shoot(page, 'app-burst-waiting.png')
 
@@ -86,7 +86,7 @@ test('allows everything on a task or a project, clearing what waits, and says so
     await page.keyboard.press('Escape')
 
     // Its card on the board.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
     const cardOf = (title: string) => work.getByRole('article').filter({ hasText: title })
@@ -99,7 +99,7 @@ test('allows everything on a task or a project, clearing what waits, and says so
     await openReady(page, 'Tag the release')
     await say(page, 'run each make deploy; npm run deploy')
     await expect(page.getByRole('button', { name: 'Allow all 2' })).toBeVisible()
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
     // The card shows its oldest call: the agent asked for both at once, so either may be it.
     await expect(

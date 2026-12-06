@@ -21,7 +21,7 @@ const card = (overrides: Parameters<typeof fakeClient>[0] = {}) => {
       <PutOnHost
         projectId="p1"
         repository="app"
-        name="meridian"
+        name="kestrel"
         branch="trunk"
         connection={{ id: 'conn1', name: 'GitHub', product: 'github', thing: 'repository' }}
         onDone={done}
@@ -72,12 +72,12 @@ it('publishes privately once, keeps the form busy until confirmed, then refreshe
     at: { projectId: 'p1', repositoryId: 'app' },
     connectionId: 'conn1',
     owner,
-    name: 'meridian',
+    name: 'kestrel',
     private: true,
   })
   expect(screen.getByRole('button', { name: 'Back' })).toHaveProperty('disabled', true)
   expect(at.done).not.toHaveBeenCalled()
-  await act(async () => finish({ remote: 'ada/meridian', webUrl: 'https://github.com/ada/meridian', branch: 'trunk' }))
+  await act(async () => finish({ remote: 'ada/kestrel', webUrl: 'https://github.com/ada/kestrel', branch: 'trunk' }))
   await waitFor(() => expect(at.done).toHaveBeenCalledOnce())
   expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.repositories('p1') })
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['thread'] })

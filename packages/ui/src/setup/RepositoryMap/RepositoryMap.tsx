@@ -34,7 +34,7 @@ import s from './RepositoryMap.module.css'
 export interface MapRepository {
   id: string
   name: string
-  /** Where it is on this device, as the person reads it: ~/code/meridian-app. Without it, it isn't on this device. */
+  /** Where it is on this device, as the person reads it: ~/code/kestrel-app. Without it, it isn't on this device. */
   where?: string
   /** The branch checked out there, said where `toward` isn't given. */
   branch?: string

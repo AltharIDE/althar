@@ -53,7 +53,7 @@ test('draws the chip once a home is saved, and Manage homes by each home’s pro
     await menu.getByRole('menuitem', { name: 'Manage homes…' }).click()
 
     const manage = page.getByRole('dialog', { name: 'Homes' })
-    await expect(manage.getByRole('button', { name: /^meridian/ })).toBeVisible()
+    await expect(manage.getByRole('button', { name: /^kestrel/ })).toBeVisible()
     await expect(manage.getByRole('button', { name: 'ledger', exact: true })).toBeVisible()
     await expect(manage.getByText('40 minutes ago', { exact: true })).toBeVisible()
     for (const scheme of ['light', 'dark'] as const) {

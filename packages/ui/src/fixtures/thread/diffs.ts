@@ -93,7 +93,7 @@ export const CSS_DIFF = diffOf(`
 /** A package's manifest: a version moved, a script added. */
 export const JSON_DIFF = diffOf(`
  {
-   "name": "@meridian/refunds",
+   "name": "@kestrel/refunds",
 -  "version": "⟦2.3.1⟧",
 +  "version": "⟦2.4.0⟧",
    "private": true,

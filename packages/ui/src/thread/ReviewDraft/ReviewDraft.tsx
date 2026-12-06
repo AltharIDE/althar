@@ -33,7 +33,7 @@ import s from './ReviewDraft.module.css'
  */
 
 export interface ReviewDraftText {
-  /** What it is and what it reviews: Review draft · GitHub · meridian/api #1212. */
+  /** What it is and what it reviews: Review draft · GitHub · kestrel/api #1212. */
   kicker: (source: string, repository: string, number: string) => string
   /** Who opened it, why it counts as from outside, and who drafted the review. */
   meta: (author: string, outside: string | null, drafter: string | null) => string
@@ -156,7 +156,7 @@ export type ReviewDraftProps = RootProps<
     /** The code host's mark and name: Brand.GitHub, 'GitHub'. */
     mark: Brand
     source: string
-    /** The pull request's repository, and its number as the host writes it: meridian/api, #1212. */
+    /** The pull request's repository, and its number as the host writes it: kestrel/api, #1212. */
     repository: string
     number: string
     title: string

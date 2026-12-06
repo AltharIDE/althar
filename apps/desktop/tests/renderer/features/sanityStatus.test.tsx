@@ -97,8 +97,8 @@ describe('a task with a pull request in each of two repositories, the first in i
       draft: false,
       checks: passed,
       number: 7,
-      url: 'https://github.com/meridian/web/pull/7',
-      repository: 'meridian/web',
+      url: 'https://github.com/kestrel/web/pull/7',
+      repository: 'kestrel/web',
     })
     const lanes = lanesOf({ cursor: 1, tasks: [task({ change: queued, earlier: [waits] })], calls: [], settledTotal: 0 })
     expect(lanes.running.map((one) => one.taskId)).toEqual(['t1'])

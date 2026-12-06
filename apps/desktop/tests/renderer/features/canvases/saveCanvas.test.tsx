@@ -55,7 +55,7 @@ const version: CanvasVersionFacts = {
 
 const saved: CanvasSaved = {
   repositoryId: 'repo_api',
-  repository: 'meridian-api',
+  repository: 'kestrel-api',
   path: 'design/gift-a-class/',
   how: 'pr',
   follow: true,
@@ -79,7 +79,7 @@ const summaryOf = (over: Partial<CanvasSummary> = {}): CanvasSummary => ({
 })
 
 const HOME: ArtifactsPlace = {
-  home: { repositoryId: 'repo_api', repository: 'meridian-api', folder: 'design/', how: 'pr', follow: true },
+  home: { repositoryId: 'repo_api', repository: 'kestrel-api', folder: 'design/', how: 'pr', follow: true },
   guess: null,
 }
 
@@ -122,7 +122,7 @@ describe('Save to repo, in an artifact’s head', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Save to repo' })
     expect(await within(dialog).findByText('The project’s place for artifacts')).toBeTruthy()
     expect(within(dialog).getByText('A pull request of its own, a commit each version')).toBeTruthy()
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save to meridian-api' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save to kestrel-api' }))
     expect(client.saveCanvas).toHaveBeenCalledWith({
       canvasId: CANVAS,
       repositoryId: 'repo_api',
@@ -156,7 +156,7 @@ describe('Save to repo, in an artifact’s head', () => {
     hold({ summary: summaryOf({ saved: { ...saved, state: 'failed', problem: 'Couldn’t push.' } }), versions: [version], comments: [] })
     await userEvent.click(await screen.findByRole('button', { name: 'Save to repo' }))
     const dialog = await screen.findByRole('dialog', { name: 'Save to repo' })
-    await userEvent.click(await within(dialog).findByRole('button', { name: 'Save to meridian-api' }))
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Save to kestrel-api' }))
     await waitFor(() => expect(vi.mocked(client.getCanvas).mock.calls.length).toBeGreaterThan(1))
     expect(await screen.findByRole('button', { name: 'Saving failed' })).toBeTruthy()
   })
@@ -199,7 +199,7 @@ describe('the project’s place for artifacts, in its settings', () => {
   })
 
   it('makes Althar’s pick the place where the project has none yet, with how they go changed', async () => {
-    const guess = { ...HOME.home!, folder: 'docs/', why: 'Where meridian-api keeps its designs' }
+    const guess = { ...HOME.home!, folder: 'docs/', why: 'Where kestrel-api keeps its designs' }
     const { client } = fakeClient({ getArtifactsPlace: vi.fn(async () => ({ home: null, guess })) })
     withServices(<ArtifactsGroup projectId={PROJECT} />, client)
     await userEvent.click(await screen.findByRole('combobox', { name: 'How they go in' }))
@@ -215,7 +215,7 @@ describe('the project’s place for artifacts, in its settings', () => {
     const { client } = fakeClient({ listRepositoryFolders: vi.fn(async () => ({ folders: ['design/'], truncated: false })) })
     withServices(<ArtifactsGroup projectId={PROJECT} />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Saved in' }))
-    await userEvent.click(await screen.findByRole('option', { name: 'meridian-api/design/' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'kestrel-api/design/' }))
     expect(client.setArtifactsHome).toHaveBeenCalledWith({
       projectId: PROJECT,
       home: { repositoryId: 'repo_api', folder: 'design/', how: 'pr', follow: true },

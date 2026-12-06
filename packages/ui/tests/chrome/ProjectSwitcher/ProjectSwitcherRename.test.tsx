@@ -10,16 +10,16 @@ const project = (id: string, name: string, more: Partial<ProjectSummary> = {}): 
   running: 0,
   ...more,
 })
-const MERIDIAN = project('meridian', 'Meridian', { where: '~/work/meridian' })
+const KESTREL = project('kestrel', 'Kestrel', { where: '~/work/kestrel' })
 const PROJECTS = [
-  MERIDIAN,
+  KESTREL,
   project('halyard', 'Halyard', { yours: 1 }),
   project('tessera', 'Tessera', { yours: 3, running: 2 }),
   project('ferrous', 'Ferrous'),
 ]
 
 const switcher = (props: Partial<Parameters<typeof ProjectSwitcher>[0]> = {}) =>
-  render(<ProjectSwitcher current={MERIDIAN} projects={PROJECTS} onPick={vi.fn()} onRename={vi.fn()} defaultOpen {...props} />)
+  render(<ProjectSwitcher current={KESTREL} projects={PROJECTS} onPick={vi.fn()} onRename={vi.fn()} defaultOpen {...props} />)
 const panel = () => screen.getByRole('dialog', { name: 'Projects' })
 const field = () => screen.getByRole('textbox', { name: 'The project’s name' })
 
@@ -51,17 +51,17 @@ describe('renaming the project from its switcher', () => {
     expect(field()).toHaveAttribute('aria-invalid', 'true')
     expect(field()).toHaveAccessibleDescription('Give it a name')
     expect(field()).toHaveFocus()
-    fireEvent.change(field(), { target: { value: 'Meridian two' } })
+    fireEvent.change(field(), { target: { value: 'Kestrel two' } })
     expect(field()).not.toHaveAttribute('aria-invalid', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onRename).toHaveBeenCalledExactlyOnceWith('Meridian two')
+    expect(onRename).toHaveBeenCalledExactlyOnceWith('Kestrel two')
   })
 
   it('keeps nothing where the name is the same, and goes back to Rename', async () => {
     const onRename = vi.fn()
     switcher({ onRename })
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
-    fireEvent.change(field(), { target: { value: ' Meridian ' } })
+    fireEvent.change(field(), { target: { value: ' Kestrel ' } })
     fireEvent.submit(field())
     expect(onRename).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Rename' })).toHaveFocus())
@@ -77,7 +77,7 @@ describe('renaming the project from its switcher', () => {
     expect(panel()).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Rename' })).toHaveFocus())
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
-    expect(field()).toHaveValue('Meridian')
+    expect(field()).toHaveValue('Kestrel')
     expect(onRename).not.toHaveBeenCalled()
   })
 })

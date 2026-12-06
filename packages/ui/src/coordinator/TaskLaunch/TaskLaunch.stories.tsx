@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { FROM_231, PLAN_432, PLAN_433 } from '../../fixtures/work/coordinator'
-import { PROJECT } from '../../fixtures/world/meridian'
+import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/world/models'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
 import { States } from '../../storybook/States'

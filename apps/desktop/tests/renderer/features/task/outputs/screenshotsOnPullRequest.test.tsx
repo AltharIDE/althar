@@ -14,7 +14,7 @@ import { withServices } from '../../../../render'
  * which opens what Outputs shows, each to keep or leave out, and posts it.
  */
 
-const URL = 'https://github.com/meridian/api/pull/1'
+const URL = 'https://github.com/kestrel/api/pull/1'
 const PICTURE = { mediaType: 'image/png', bytes: 2048, width: 1440, height: 900, name: null, unkept: null }
 const shot = (caption: string, digest: string): Evidence => ({
   kind: 'screenshot',
@@ -45,7 +45,7 @@ const task = (pr: Partial<ChangeSummary>): ThreadSnapshot =>
       phase: 'ready',
       kind: 'change',
       madeChangeAt: null,
-      changes: [change({ url: URL, number: 1, repository: 'meridian/api', draft: false, ...pr })],
+      changes: [change({ url: URL, number: 1, repository: 'kestrel/api', draft: false, ...pr })],
     },
   })
 

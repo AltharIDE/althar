@@ -159,7 +159,7 @@ const fewOf = (files: ReadonlyArray<string>) => {
   return names.length <= 2 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
 }
 
-/** A repository by its name alone: `web` for `meridian/web`. */
+/** A repository by its name alone: `web` for `kestrel/web`. */
 const nameOf = (repository: string) => repository.slice(repository.lastIndexOf('/') + 1)
 
 /** Names in a sentence: api, web and docs. */

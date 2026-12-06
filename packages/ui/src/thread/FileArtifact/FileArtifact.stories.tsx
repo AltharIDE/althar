@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { refDoc } from '../../fixtures/world/meridian'
+import { refDoc } from '../../fixtures/world/kestrel'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { ThreadShellProvider } from '../Shell/Shell'
 import { FileArtifact } from './FileArtifact'

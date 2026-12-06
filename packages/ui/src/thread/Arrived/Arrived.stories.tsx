@@ -63,7 +63,7 @@ export const EmptyChildren: Story = {
   },
 }
 export const IssueChanged: Story = {
-  args: { mark: Brand.Linear, from: 'priya', verb: 'moved to In review', where: 'MER-431', children: undefined },
+  args: { mark: Brand.Linear, from: 'priya', verb: 'moved to In review', where: 'KES-431', children: undefined },
 }
 
 /** The args without a body: an arrival that is only its line. */
@@ -81,7 +81,7 @@ export const AllStates: Story = {
         },
         {
           state: 'no body',
-          node: <Arrived {...bare(args)} mark={Brand.Linear} verb="moved to In review" where="MER-431" />,
+          node: <Arrived {...bare(args)} mark={Brand.Linear} verb="moved to In review" where="KES-431" />,
         },
         { state: 'no mark', node: <Arrived {...args} mark={undefined} from="ops-bot" verb="posted in" where="#payments" /> },
         { state: 'jira', node: <Arrived {...args} mark={Brand.Jira} from="dana" verb="commented on" where="PAY-212" /> },

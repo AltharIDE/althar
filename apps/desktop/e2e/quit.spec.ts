@@ -59,7 +59,7 @@ test('Quit with a lead at work asks first; Cancel keeps it working, Quit anyway 
   try {
     const { electronApp, page, child } = first
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await workingLead(page, home)
 
     // Quit asks, and names what it would stop.
@@ -110,7 +110,7 @@ test('Quit twice in a row quits without asking again', async () => {
   const { electronApp, page, child } = await launch(home, ASKS)
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await workingLead(page, home)
 
     await electronApp.evaluate(({ app }) => app.quit())
@@ -129,7 +129,7 @@ test('Quit asks even when the runtime has not said what is at work, and says it 
   const { electronApp, page, child } = await launch(home, { ...ASKS, ALTHAR_QUIT_UNANSWERED: '1' })
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await workingLead(page, home)
 
     await electronApp.evaluate(({ app }) => app.quit())
@@ -152,7 +152,7 @@ test('Keep working in the background closes the windows and leaves the lead work
   const { electronApp, page, child } = await launch(home, ASKS)
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await workingLead(page, home)
 
     await electronApp.evaluate(({ app }) => app.quit())
@@ -189,7 +189,7 @@ test('Closing the last window with work running asks once, and quits only when t
   const { electronApp, page, child } = await launch(home, ASKS)
   try {
     await openFirstProject(electronApp, page, repository(home))
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await workingLead(page, home)
 
     await page.close()

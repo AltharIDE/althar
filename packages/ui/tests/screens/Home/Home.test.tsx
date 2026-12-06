@@ -1,17 +1,17 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { FERROUS, HALYARD, MERIDIAN, PROJECT_LIST, RUNNING, SINCE, TESSERA } from '../../../src/fixtures/home/home'
+import { FERROUS, HALYARD, KESTREL, PROJECT_LIST, RUNNING, SINCE, TESSERA } from '../../../src/fixtures/home/home'
 import { QUIET_FOLD } from '../../../src/home/ProjectList/ProjectList'
 import { type HomeNeed, type HomeProject, Home } from '../../../src/screens/Home/Home'
 
-const need = (key: string, project: typeof MERIDIAN, words: string): HomeNeed => ({ key, project, line: <p>{words}</p> })
+const need = (key: string, project: typeof KESTREL, words: string): HomeNeed => ({ key, project, line: <p>{words}</p> })
 
 const home = (props: Partial<Parameters<typeof Home>[0]> = {}) =>
   render(
     <Home
       waiting={1}
-      needs={[need('a', MERIDIAN, 'A call')]}
+      needs={[need('a', KESTREL, 'A call')]}
       running={RUNNING}
       since={SINCE}
       looked="3 h ago"
@@ -22,19 +22,19 @@ const home = (props: Partial<Parameters<typeof Home>[0]> = {}) =>
 
 describe('Home', () => {
   it('says how many need you and where, beside their marks, and rings nothing', () => {
-    const { container } = home({ waiting: 2, needs: [need('a', MERIDIAN, 'A call'), need('b', HALYARD, 'Another')] })
+    const { container } = home({ waiting: 2, needs: [need('a', KESTREL, 'A call'), need('b', HALYARD, 'Another')] })
     expect(screen.getByRole('heading', { name: '2 things need you', level: 2 })).toBeInTheDocument()
-    expect(screen.getByText('in Meridian and Halyard')).toBeInTheDocument()
+    expect(screen.getByText('in Kestrel and Halyard')).toBeInTheDocument()
     expect(container.querySelectorAll('[class*="ping"]')).toHaveLength(0)
   })
 
   it('names and marks only the projects whose calls still wait, keeping a line just answered where it was', () => {
     const { container } = home({
       waiting: 1,
-      needs: [need('a', MERIDIAN, 'A call'), { ...need('b', HALYARD, 'Answered'), answered: true }],
+      needs: [need('a', KESTREL, 'A call'), { ...need('b', HALYARD, 'Answered'), answered: true }],
     })
-    expect(screen.getByText('in Meridian')).toBeInTheDocument()
-    expect(screen.queryByText('in Meridian and Halyard')).toBeNull()
+    expect(screen.getByText('in Kestrel')).toBeInTheDocument()
+    expect(screen.queryByText('in Kestrel and Halyard')).toBeNull()
     expect(container.querySelectorAll('header [class*="stack"] > *')).toHaveLength(1)
     expect((container.querySelector('main') as HTMLElement).style.getPropertyValue('--wash-2')).toBe('')
     // The answered line stays, under its project.
@@ -42,22 +42,22 @@ describe('Home', () => {
   })
 
   it('gathers the calls under the project each is from, in the order the first came', () => {
-    home({ waiting: 3, needs: [need('a', MERIDIAN, 'First'), need('b', HALYARD, 'Second'), need('c', MERIDIAN, 'Third')] })
+    home({ waiting: 3, needs: [need('a', KESTREL, 'First'), need('b', HALYARD, 'Second'), need('c', KESTREL, 'Third')] })
     const groups = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)
-    expect(groups).toEqual(['Meridian', 'Halyard'])
-    const meridian = screen.getByRole('region', { name: 'Meridian' })
+    expect(groups).toEqual(['Kestrel', 'Halyard'])
+    const kestrel = screen.getByRole('region', { name: 'Kestrel' })
     expect(
-      within(meridian)
+      within(kestrel)
         .getAllByText(/First|Third/)
         .map((line) => line.textContent),
     ).toEqual(['First', 'Third'])
-    expect(within(meridian).queryByText('Second')).toBeNull()
+    expect(within(kestrel).queryByText('Second')).toBeNull()
   })
 
   it('washes the middle in the inks of the projects that need you, and only then', () => {
-    const { container, unmount } = home({ waiting: 2, needs: [need('a', MERIDIAN, 'A call'), need('b', HALYARD, 'Another')] })
+    const { container, unmount } = home({ waiting: 2, needs: [need('a', KESTREL, 'A call'), need('b', HALYARD, 'Another')] })
     const middle = container.querySelector('main') as HTMLElement
-    expect(middle.style.getPropertyValue('--wash-1')).toBe(`var(--project-${MERIDIAN.ink})`)
+    expect(middle.style.getPropertyValue('--wash-1')).toBe(`var(--project-${KESTREL.ink})`)
     expect(middle.style.getPropertyValue('--wash-2')).toBe(`var(--project-${HALYARD.ink})`)
     unmount()
     const rest = render(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={PROJECT_LIST} />)
@@ -67,8 +67,8 @@ describe('Home', () => {
   it('keeps the work in progress in the projects’ list, not in the middle', () => {
     home({ onOpenProject: vi.fn() })
     const projects = screen.getByRole('complementary', { name: 'Projects' })
-    // Meridian has two tasks in progress: its row says so, under its name.
-    expect(within(projects).getByRole('button', { name: /^Meridian.*2 tasks in progress/ })).toBeInTheDocument()
+    // Kestrel has two tasks in progress: its row says so, under its name.
+    expect(within(projects).getByRole('button', { name: /^Kestrel.*2 tasks in progress/ })).toBeInTheDocument()
     expect(screen.queryByText('Repair token refresh on privilege change')).toBeNull()
   })
 
@@ -83,7 +83,7 @@ describe('Home', () => {
   it('says only what is off under a project’s name', () => {
     home()
     const projects = screen.getByRole('complementary', { name: 'Projects' })
-    // Halyard has one held for a reset; Meridian has nothing off.
+    // Halyard has one held for a reset; Kestrel has nothing off.
     expect(within(projects).getByText('1 held for a reset')).toBeInTheDocument()
     expect(within(projects).getAllByText(/held|stopped/)).toHaveLength(1)
   })
@@ -124,32 +124,30 @@ describe('Home', () => {
   })
 })
 
-const fresh = (project: typeof MERIDIAN, id: string): HomeProject => ({
+const fresh = (project: typeof KESTREL, id: string): HomeProject => ({
   id,
   project,
   yours: 0,
   note: 'No tasks yet',
   fresh: true,
 })
-const worked = (project: typeof MERIDIAN, id: string): HomeProject => ({ id, project, yours: 0, note: 'Last task Monday' })
+const worked = (project: typeof KESTREL, id: string): HomeProject => ({ id, project, yours: 0, note: 'Last task Monday' })
 
 describe('Home at rest', () => {
   const rest = (props: Partial<Parameters<typeof Home>[0]> = {}) =>
-    render(
-      <Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={[fresh(MERIDIAN, 'meridian')]} onTalk={vi.fn()} {...props} />,
-    )
+    render(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={[fresh(KESTREL, 'kestrel')]} onTalk={vi.fn()} {...props} />)
 
   it('offers one new project’s coordinator in place of the calls', () => {
     const onTalk = vi.fn()
     rest({ onTalk })
-    expect(screen.getByRole('heading', { name: 'Nothing in Meridian yet' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Talk to Meridian’s coordinator' }))
-    expect(onTalk).toHaveBeenCalledWith('meridian')
+    expect(screen.getByRole('heading', { name: 'Nothing in Kestrel yet' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Talk to Kestrel’s coordinator' }))
+    expect(onTalk).toHaveBeenCalledWith('kestrel')
     expect(screen.getByRole('complementary', { name: 'Projects' })).toBeInTheDocument()
   })
 
   it('offers each new project’s coordinator, up to three, and says how many more', () => {
-    rest({ projects: [fresh(MERIDIAN, 'm'), fresh(HALYARD, 'h'), fresh(TESSERA, 't'), fresh(FERROUS, 'f'), fresh(MERIDIAN, 'm2')] })
+    rest({ projects: [fresh(KESTREL, 'm'), fresh(HALYARD, 'h'), fresh(TESSERA, 't'), fresh(FERROUS, 'f'), fresh(KESTREL, 'm2')] })
     expect(screen.getByRole('heading', { name: 'Nothing in your projects yet' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /^Talk to/ })).toHaveLength(3)
     expect(screen.getByText('2 more under Projects')).toBeInTheDocument()
@@ -157,7 +155,7 @@ describe('Home at rest', () => {
 
   it('offers no way to a coordinator it can’t open', () => {
     rest({ onTalk: undefined })
-    expect(screen.getByRole('heading', { name: 'Nothing in Meridian yet' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Nothing in Kestrel yet' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Talk to/ })).toBeNull()
   })
 
@@ -172,9 +170,9 @@ describe('Home at rest', () => {
   })
 
   it('still offers a new project’s coordinator beside projects that have had work', () => {
-    rest({ projects: [worked(HALYARD, 'h'), fresh(MERIDIAN, 'm')] })
+    rest({ projects: [worked(HALYARD, 'h'), fresh(KESTREL, 'm')] })
     expect(screen.getByRole('heading', { name: 'Nothing needs you' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Talk to Meridian’s coordinator' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Talk to Kestrel’s coordinator' })).toBeInTheDocument()
   })
 
   it('leaves for the calls when one comes, and comes back when it is answered', () => {
@@ -182,16 +180,16 @@ describe('Home at rest', () => {
     rerender(
       <Home
         waiting={1}
-        needs={[need('a', MERIDIAN, 'A call')]}
+        needs={[need('a', KESTREL, 'A call')]}
         running={[]}
         since={[]}
         looked="3 h ago"
-        projects={[fresh(MERIDIAN, 'meridian')]}
+        projects={[fresh(KESTREL, 'kestrel')]}
       />,
     )
-    expect(screen.queryByRole('heading', { name: 'Nothing in Meridian yet' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Nothing in Kestrel yet' })).toBeNull()
     expect(screen.getByRole('heading', { name: '1 thing needs you' })).toBeInTheDocument()
-    rerender(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={[fresh(MERIDIAN, 'meridian')]} />)
-    expect(screen.getByRole('heading', { name: 'Nothing in Meridian yet' })).toBeInTheDocument()
+    rerender(<Home waiting={0} running={[]} since={[]} looked="3 h ago" projects={[fresh(KESTREL, 'kestrel')]} />)
+    expect(screen.getByRole('heading', { name: 'Nothing in Kestrel yet' })).toBeInTheDocument()
   })
 })
