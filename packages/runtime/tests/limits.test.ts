@@ -1216,17 +1216,25 @@ describe('limits', () => {
         Effect.gen(function* () {
           yield* sessions.send({ envelope: yield* Runtime.envelope('thread.send', {}), threadId: task.threadId, body })
         })
+      // The card says the task waits by moving the revision of its item in the coordinator's thread.
+      const card = sql<{ revision: number }>`SELECT i.revision FROM thread_items i
+        WHERE i.kind = 'task' AND json_extract(i.content, '$.taskId') = ${task.taskId}`
+      const before = (yield* card)[0]?.revision ?? 0
       yield* say('hello')
       yield* until(limits.out('codex'), Option.isSome)
       yield* say('again')
       const held = Effect.map(sessions.running(task.threadId), (live) => Option.getOrUndefined(live)?.usageOut)
       const first = yield* until(held, (out) => out !== undefined)
-      const revision = sql<{ revision: number }>`SELECT revision FROM tasks WHERE id = ${task.taskId}`
-      const said = (yield* revision)[0]?.revision
+      // The hold is set before the card is touched: wait for that first update to finish.
+      const said = yield* until(
+        Effect.map(card, (rows) => rows[0]?.revision ?? 0),
+        (revision) => revision > before,
+      )
       // The held turn looks again every second until the reset: the same reset isn't said again.
       yield* TestClock.adjust('3 seconds')
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
       assert.deepStrictEqual(yield* held, first)
-      assert.strictEqual((yield* revision)[0]?.revision, said)
+      assert.strictEqual((yield* card)[0]?.revision, said)
       yield* atReset(back)
       yield* until(held, (out) => out === undefined)
       yield* until(replies(task.threadId), (rows) => rows.some((row) => row.text.includes('again')))
