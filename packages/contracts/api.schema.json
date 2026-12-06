@@ -6278,6 +6278,151 @@
       "required": ["grant", "path"],
       "type": "object"
     },
+    "CloudAccount": {
+      "additionalProperties": true,
+      "properties": {
+        "person": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudPerson"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["person"],
+      "type": "object"
+    },
+    "CloudPerson": {
+      "additionalProperties": true,
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "handle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "email"],
+      "type": "object"
+    },
+    "CloudSignInState": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "enum": ["starting"],
+              "type": "string"
+            }
+          },
+          "required": ["state"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string"
+            },
+            "link": {
+              "type": "string"
+            },
+            "page": {
+              "type": "string"
+            },
+            "state": {
+              "enum": ["code"],
+              "type": "string"
+            }
+          },
+          "required": ["state", "code", "page", "link", "expiresAt"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "person": {
+              "$ref": "#/$defs/CloudPerson"
+            },
+            "state": {
+              "enum": ["done"],
+              "type": "string"
+            }
+          },
+          "required": ["state", "person"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "enum": ["expired"],
+              "type": "string"
+            }
+          },
+          "required": ["state"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "enum": ["stopped"],
+              "type": "string"
+            }
+          },
+          "required": ["state"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "state": {
+              "enum": ["failed"],
+              "type": "string"
+            }
+          },
+          "required": ["state", "message"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["starting", "code", "done", "expired", "stopped", "failed"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["state"],
+          "type": "object"
+        }
+      ]
+    },
     "CodeFile": {
       "additionalProperties": true,
       "properties": {
@@ -29537,6 +29682,31 @@
         "type": "null"
       }
     },
+    "CancelCloudSignIn": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "flowId": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "flowId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "CancelSignIn": {
       "admin": false,
       "error": {
@@ -31422,6 +31592,45 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/CanvasDetail"
+      }
+    },
+    "GetCloudAccount": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudAccount"
+      }
+    },
+    "GetCloudSignIn": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "flowId": {
+            "type": "string"
+          }
+        },
+        "required": ["flowId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "$ref": "#/$defs/CloudSignInState"
       }
     },
     "GetConnectGuide": {
@@ -38642,6 +38851,28 @@
         "type": "null"
       }
     },
+    "SignOutOfCloud": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "SkipReview": {
       "admin": false,
       "error": {
@@ -38767,6 +38998,38 @@
       "socket": true,
       "success": {
         "type": "boolean"
+      }
+    },
+    "StartCloudSignIn": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "flowId": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/$defs/CloudSignInState"
+          }
+        },
+        "required": ["flowId", "state"],
+        "type": "object"
       }
     },
     "StartPlan": {
