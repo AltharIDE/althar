@@ -17,6 +17,7 @@ import { LooseDictation, type Place, placeLoose } from '../../shared/dictation/L
 import { PlanBar } from '../usage/PlanBar'
 import { SignInEnding } from '../usage/SignInEnding'
 import { SignedOutLine } from '../../shared/account/SignedOutLine'
+import { useFeature } from '../../shared/window/features'
 import { useWindowChrome } from '../../shared/window/useWindowChrome'
 import { useOnline } from '../../shared/window/useOnline'
 import type { Destination } from '../../shared/dictation/sessions'
@@ -118,6 +119,8 @@ function TabsBar({
   const { host, client } = useServices()
   const chrome = useWindowChrome()
   const online = useOnline()
+  // A sign-in to the person's Althar account that ended is said only while accounts are on (their feature flag).
+  const accountsOn = useFeature('accounts')
   const load = useLoad(tabs.tabs.length > 0 || tabs.others.length > 0)
   // Its popover opens from the meter, or from what else says how this computer's agents stand (Up next, held back). The bar
   // gone, it is closed: a bar that comes back opens without it.
@@ -197,7 +200,7 @@ function TabsBar({
           <PlanBar open={usage.open} onOpenChange={usage.set} />
           {!online && <Offline />}
           <SignInEnding />
-          <SignedOutLine />
+          {accountsOn && <SignedOutLine />}
           <QuickSettings open={quick} onOpenChange={onQuick} onSettings={tabs.openSettings} />
         </>
       }

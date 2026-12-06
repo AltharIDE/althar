@@ -14,6 +14,7 @@ import { FIRST_CHROME_WAIT } from './windows/desktopChrome'
 import { startDictation } from './system/dictation'
 import { holdEdge } from './edge/edgeWindows'
 import { answerFolders } from './places/folders'
+import { holdFeatureFlags } from './preferences/heldFeatureFlags'
 import { holdPreferences } from './preferences/heldPreferences'
 import { startHomeConnections } from './homes/main'
 import { tell } from './ipc/ipc'
@@ -194,6 +195,16 @@ const preferences = holdPreferences({
   },
 })
 
+/* Feature flags: all off in a packaged app, always; in a build from source, as the Feature flags menu left them (preferences/heldFeatureFlags.ts). */
+const features = holdFeatureFlags({
+  dev: !app.isPackaged,
+  profile: () => locations().profile,
+  changed: (flags) => {
+    runtime.accounts()
+    for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:feature-flags', flags)
+  },
+})
+
 /* What the runtime says needs the person, outside the window, and the Mac kept awake while work runs (attention/attention.ts). */
 const attention = startAttention({
   preferences,
@@ -243,6 +254,7 @@ const windows = startWindows({
   lastClosed: () => quit.lastClosed(),
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
+  featuresArg: features.arg,
 })
 
 const homes = startHomeConnections({
@@ -276,6 +288,7 @@ const runtime = runtimeProcess({
   mark: launch.mark,
   firstScreenDrawn: launch.drawn,
   preferences,
+  accounts: () => features.on('accounts'),
   nudged: attention.heard,
   usage: usage.record,
   crashed: crashes.report,

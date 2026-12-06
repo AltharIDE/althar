@@ -1,8 +1,10 @@
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 
 import { budget } from '@althar/testing/budget'
 import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+
+import { ALL_OFF, type FeatureFlags } from '../src/main/preferences/featureFlags'
 
 /* What the end-to-end tests share: the app launched on a profile of its own, with the fake agents, and the person's ways in. */
 
@@ -206,6 +208,18 @@ export const launch = async (
   // Keep the process while the transport is live: process() itself is unavailable after the app quits.
   const child = electronApp.process()
   return { electronApp, child, page: await mainWindow(electronApp) }
+}
+
+/**
+ * Turns feature flags on in the profile's desktop.json before the app launches, as the Feature flags menu of a build
+ * from source keeps them (main/preferences/featureFlags.ts): every spec's app is one, and has them all off otherwise.
+ */
+export const withFeatures = (home: string, flags: Partial<FeatureFlags>) => {
+  const profile = join(home, 'profile')
+  mkdirSync(profile, { recursive: true })
+  const file = join(profile, 'desktop.json')
+  const kept = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {}
+  writeFileSync(file, JSON.stringify({ ...kept, featureFlags: { ...ALL_OFF, ...flags } }))
 }
 
 /** Answers the folder picker with `path`, or several, as if the person chose them. */

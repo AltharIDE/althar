@@ -21,6 +21,7 @@ import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBr
 import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
+import { type FeatureFlag, type FeatureFlags, featuresFromArgs, flagsIn } from '../main/preferences/featureFlags'
 import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
 import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
@@ -89,6 +90,15 @@ hear('althar:chrome', (_event, next: unknown) => {
   if (!isDesktopChrome(next)) return
   chrome = next
   for (const listener of chromes) listener(next)
+})
+
+/* The feature flags, as main handed them to this window and then as one changes (main/preferences/featureFlags.ts). */
+const handedFeatures = featuresFromArgs(process.argv)
+let featureFlags = handedFeatures.flags
+const featureListeners = new Set<(flags: FeatureFlags) => void>()
+hear('althar:feature-flags', (_event, next: unknown) => {
+  featureFlags = flagsIn(next)
+  for (const listener of featureListeners) listener(featureFlags)
 })
 
 /* A thread to open, because the person clicked its notification or because it raised a prompt itself (`asked`): held until the page listens, as a window that just opened doesn't yet. */
@@ -319,6 +329,15 @@ contextBridge.exposeInMainWorld('althar', {
   },
   // Usage data stays off while it is set, whatever its switch says; the switch shows so.
   doNotTrack: doNotTrack(process.env),
+  // Work on main that isn't released yet, each off until it is; only a build from source can turn one on.
+  features: {
+    now: (): FeatureFlags => featureFlags,
+    onChange: (listener: (flags: FeatureFlags) => void): (() => void) => {
+      featureListeners.add(listener)
+      return () => void featureListeners.delete(listener)
+    },
+    ...(handedFeatures.dev ? { set: (flag: FeatureFlag, on: boolean) => ask('althar:set-feature-flag', flag, on) } : {}),
+  },
   window: (action: WindowAction): void => say('althar:window', action),
   // Which desktop, and where its window buttons go, in its own manner (ADR-098); absent on an edge page, which draws none.
   chrome: (): DesktopChrome | undefined => chrome,

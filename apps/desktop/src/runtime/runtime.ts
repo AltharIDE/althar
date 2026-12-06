@@ -174,6 +174,8 @@ const options = {
     ? {}
     : { storage: { profile, logs: process.env.ALTHAR_LOGS } }),
   accountsRoot: join(profile, 'accounts'),
+  // The person's Althar account, only where its feature flag is on, as the main process says (main/preferences/featureFlags.ts).
+  accounts: process.env.ALTHAR_ACCOUNTS === '1',
   // Pictures agents hand back and what commands print, by digest; the main process serves the pictures from here.
   artifactsRoot: join(profile, 'artifacts'),
   // Agents the person asked Althar to download, kept in the profile, never on their PATH.
@@ -484,6 +486,9 @@ const tellOnline = (online: boolean) => void ready.then((host) => Effect.runProm
 /** Whether the meter is on, as the main process keeps it (`showLoad`): only then does the runtime read the computer on its own, for the trace. */
 const tellLoad = (on: boolean) => void ready.then((host) => Effect.runPromise(host.meter(on)))
 
+/** Whether the person's Althar account is on, as its feature flag was just switched (main/preferences/featureFlags.ts). */
+const tellAccounts = (on: boolean) => void ready.then((host) => Effect.runPromise(host.accounts(on)))
+
 parent.on('message', (message) => {
   const data = message.data as {
     readonly type?: string
@@ -522,6 +527,7 @@ parent.on('message', (message) => {
     )
   if (data?.type === 'online' && typeof data.online === 'boolean') tellOnline(data.online)
   if (data?.type === 'load' && typeof data.on === 'boolean') tellLoad(data.on)
+  if (data?.type === 'accounts' && typeof data.on === 'boolean') tellAccounts(data.on)
   // Where new tasks' folders go from now on; only an absolute path, as the main process checked it.
   // The person chose another place for new tasks' folders, or the default again (null).
   if (data?.type === 'task-root' && (data.chosen === null || (typeof data.chosen === 'string' && isAbsolute(data.chosen))))

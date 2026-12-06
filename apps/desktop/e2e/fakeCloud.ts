@@ -33,6 +33,8 @@ export const fakeCloud = async () => {
   const codes = new Map<string, string | null>()
   let made = 0
   let signOuts = 0
+  // Every call made of it, as `METHOD /path`: none, while accounts are off.
+  const heard: Array<string> = []
   const next = (prefix: string) => `${prefix}_${(made += 1)}`
 
   const tokensOf = (session: Session) => ({
@@ -141,6 +143,7 @@ export const fakeCloud = async () => {
   }
 
   const server = createServer((request, response) => {
+    heard.push(`${request.method} ${new URL(request.url ?? '/', 'http://cloud.test').pathname}`)
     let text = ''
     request.on('data', (chunk: Buffer) => {
       text += chunk.toString()
@@ -171,6 +174,8 @@ export const fakeCloud = async () => {
     },
     deletionOf: (person: string) => people.get(person)?.deletion ?? null,
     signOuts: () => signOuts,
+    /** Every call made of it so far, as `METHOD /path`. */
+    heard: (): ReadonlyArray<string> => [...heard],
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
 }
