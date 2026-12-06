@@ -19,6 +19,22 @@ export const words = {
   newKey: 'Make a new key',
   tried: `${PHONE.name} couldn’t reach it away from its Wi-Fi, ${TRIED_AT}.`,
 
+  /* The card on your account, and the band at the head of Computers. */
+  cardFree: 'Comes with your Althar account, free.',
+  cardOn: 'Your phone and other computers reach it from anywhere, through Althar’s relay. Encrypted end to end.',
+  bandTitle: `Phones reach ${device.This} only on its Wi-Fi`,
+  bandOff: 'Reach it from anywhere, free with your account.',
+  bandOut: 'Sign in, and they reach it from anywhere, through Althar’s relay. Free.',
+  bandOnTitle: `${device.This} is reachable from anywhere`,
+  bandOnLine: 'Through Althar’s relay, encrypted end to end.',
+  inYourAccount: 'In your account',
+  turnOnInAccount: 'Turn on in your account',
+  bandCopiedTitle: `Phones can’t reach ${device.This} from away`,
+  bandCopiedLine: 'Another computer is using its relay key. Nobody got in with it.',
+  bandStoppedTitle: `${device.This} is no longer reachable from anywhere`,
+  bandLapsed: 'Your sign-in here ran out. Phones on its Wi-Fi still reach it.',
+  bandRemoved: `It was unlinked from your account, from ${ELSEWHERE.from} ${ELSEWHERE.at}. Phones on its Wi-Fi still reach it.`,
+
   /* The sign-in, as the account's: the app shows a code, the browser confirms it. */
   finish: 'Finish in your browser',
   finishLine: 'Sign in there, and check that the page shows this code.',
@@ -32,7 +48,7 @@ export const words = {
   /* The account's page and card, as the account lab has them. */
   yourAccount: 'Your account',
   offerTitle: 'Sign in to Althar',
-  offerLine: `Reach ${device.this} from anywhere, free. Your projects stay on ${device.this} either way.`,
+  offerLine: `Or make an account, in your browser. Your projects stay on ${device.this} either way.`,
   offerShort: 'Or make an account',
   signedOutCard: 'Signed out',
   why: {
@@ -40,8 +56,8 @@ export const words = {
     removed: `${device.This} was unlinked from your account`,
   },
   outLine: {
-    lapsed: `Phones on its Wi-Fi still reach ${device.this}; from anywhere again once you sign in.`,
-    removed: `From ${ELSEWHERE.from}, ${ELSEWHERE.at}. Phones on its Wi-Fi still reach ${device.this}; from anywhere again once you sign in.`,
+    lapsed: 'Your projects here still work.',
+    removed: `From ${ELSEWHERE.from}, ${ELSEWHERE.at}. Your projects here still work.`,
   },
   barWhy: {
     lapsed: 'Your Althar sign-in ran out',
@@ -54,15 +70,6 @@ export const words = {
   reachable: 'Reachable from anywhere',
   ownNetwork: 'Only on its own network',
   signOut: 'Sign out',
-
-  /* The quick card. */
-  card: 'From anywhere',
-  cardOn: 'On',
-  cardOff: 'Off',
-  cardConnecting: 'Connecting…',
-  cardOut: 'Sign in',
-  cardCopied: 'Key copied',
-  cardAgain: 'Sign in again',
 
   /* Pairing a phone: where phones reach it, and the one line that offers more. */
   pairTitle: `Pair a phone with ${device.This}`,
@@ -78,6 +85,28 @@ export const words = {
   pairPhone: 'Pair a phone…',
   phonePaired: (tried: boolean, reached: boolean) =>
     `${PHONE.paired}${tried ? ` · couldn’t reach it from away ${TRIED_AT}` : reached ? ' · reached it from away just now' : ''}`,
+}
+
+/* The offer at the foot of each dialog that joins something to this Mac, or a home to it. */
+export const offerWords = {
+  phone: {
+    out: words.pairOut,
+    again: words.pairAgain,
+    off: words.pairOff,
+    on: `Your phone reaches ${device.this} from anywhere now.`,
+  },
+  worker: {
+    out: `Sign in, and a worker on another network reaches ${device.this} through Althar’s relay. Free.`,
+    again: `A worker on another network reaches ${device.this} again once you sign in.`,
+    off: `Only a worker on ${device.this}’s network reaches it.`,
+    on: `A worker on another network reaches ${device.this} now.`,
+  },
+  home: {
+    out: 'Sign in, and this home can be reached from anywhere, not only on its own network. Free.',
+    again: 'Sign in again, and this home can be reached from anywhere.',
+    off: 'Reach this home from anywhere, through Althar’s relay',
+    on: 'Reach this home from anywhere, through Althar’s relay',
+  },
 }
 
 /* On the phone, in its own words (althar-mobile's HomeRow, its header's strip and its Why sheet). */

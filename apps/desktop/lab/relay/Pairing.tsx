@@ -1,19 +1,17 @@
-import { type ReactNode, useState } from 'react'
-
-import { Icon } from '@althar/ui/foundations'
-import { Button, Dialog, Spinner } from '@althar/ui/primitives'
+import { Dialog } from '@althar/ui/primitives'
 import { PairPhone, PhoneList } from '@althar/ui/setup'
 
-import { CodePanel } from './RelayRow'
+import type { Style } from './Art'
+import { DialogOffer } from './RelayCard'
 import { PHONE, type RelayModel } from './relay'
 import s from './parts.module.css'
 import { words } from './words'
 
 /*
- * Pair a phone…, as the app's dialog has it (the kit's PairPhone and PhoneList), with one line at its foot that offers
- * the relay where it isn't on: signed out, sign in (the code then waits in that line); signed in, turn it on there and
- * then. It never stands in the way of pairing, and once the relay is on it says nothing more: the line of where phones
- * reach it says so.
+ * Pair a phone…, as the app's dialog has it (the kit's PairPhone and PhoneList), with the relay offered at its foot,
+ * drawn in the direction's art, where it isn't on: signed out, sign in (the code then waits there); signed in, turn it
+ * on there and then. It never stands in the way of pairing, and once the relay is on it says nothing more: the line of
+ * where phones reach it says so.
  */
 
 /** A code as a home makes one, carrying the home's id and key pin its print is drawn from. */
@@ -30,7 +28,7 @@ const BODY = {
 const PAIRING = `althar-pairing1.${btoa(JSON.stringify(BODY)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`
 const LINK = `https://althar.ai/pair#${PAIRING.slice('althar-pairing'.length)}`
 
-export function PairDialog({ model, onClose }: { model: RelayModel; onClose: () => void }) {
+export function PairDialog({ style, model, onClose }: { style: Style; model: RelayModel; onClose: () => void }) {
   const { account, relay, tried, reachedAway } = model.state
   const anywhere = account === 'in' && relay === 'on'
   return (
@@ -43,7 +41,7 @@ export function PairDialog({ model, onClose }: { model: RelayModel; onClose: () 
         onDone={onClose}
         onPairAnother={() => {}}
       />
-      <Offer model={model} />
+      <DialogOffer style={style} model={model} at="phone" />
       <section className={s.paired}>
         <span className={s.pairedHead}>Paired with a code</span>
         <PhoneList
@@ -53,66 +51,4 @@ export function PairDialog({ model, onClose }: { model: RelayModel; onClose: () 
       </section>
     </Dialog>
   )
-}
-
-/** The one line: what more an account or the switch gives, and the press that gives it, in place. */
-function Offer({ model }: { model: RelayModel }) {
-  const { account, why, relay } = model.state
-  // Turned on from this line: it says so once, rather than vanishing under the press.
-  const [pressed, setPressed] = useState(false)
-  const line = (icon: ReactNode, text: ReactNode, action?: ReactNode, tone?: 'done' | 'problem') => (
-    <div className={[s.offer, tone === 'done' && s.offerDone, tone === 'problem' && s.offerProblem].filter(Boolean).join(' ')}>
-      <span className={s.offerIcon}>{icon}</span>
-      <span className={s.offerWords}>{text}</span>
-      {action}
-    </div>
-  )
-  const globe = <Icon name="globe" size={14} />
-  if (account === 'code' || account === 'ranOut')
-    return (
-      <div className={s.offer}>
-        <CodePanel model={model} title />
-      </div>
-    )
-  if (account === 'out')
-    return line(
-      globe,
-      why === 'chose' ? words.pairOut : words.pairAgain,
-      <Button
-        size="small"
-        icon="external"
-        onClick={() => {
-          setPressed(true)
-          model.signIn()
-        }}
-      >
-        {why === 'chose' ? words.signIn : words.signInAgain}
-      </Button>,
-    )
-  if (relay === 'off')
-    return line(
-      globe,
-      words.pairOff,
-      <Button
-        size="small"
-        onClick={() => {
-          setPressed(true)
-          model.setRelay(true)
-        }}
-      >
-        {words.pairTurnOn}
-      </Button>,
-    )
-  if (relay === 'copied')
-    return line(
-      <Icon name="problem" size={14} />,
-      words.pairCopied,
-      <Button size="small" onClick={model.newKey}>
-        {words.newKey}
-      </Button>,
-      'problem',
-    )
-  if (!pressed) return null
-  if (relay === 'connecting') return line(<Spinner size="small" />, words.connecting)
-  return line(<Icon name="check" size={14} />, words.pairOn, undefined, 'done')
 }

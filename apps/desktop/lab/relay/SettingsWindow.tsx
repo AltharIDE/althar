@@ -1,57 +1,53 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import { PlanGauge, ProjectTabs } from '@althar/ui/chrome'
-import { Icon, ProjectInk } from '@althar/ui/foundations'
+import { ProjectInk } from '@althar/ui/foundations'
 import { Button, IconButton } from '@althar/ui/primitives'
 import {
   AboutHeader,
+  AddWorkerDialog,
   Computers,
-  ControlGrid,
-  ControlLine,
-  ControlToggle,
   EmptyState,
-  KeepAwake,
   PhoneList,
   SettingGroup,
-  SettingList,
   SettingsLayout,
   SettingsNav,
   type SettingsSection,
-  SettingSwitch,
 } from '@althar/ui/setup'
 
+import type { HomesHost } from '../../src/homes/homes'
 import { DEFAULT_PREFERENCES, type AppPreferences } from '../../src/main/preferences/appPreferences'
-import { cardsOf, QuickCards } from '../../src/renderer/features/settings/QuickCards'
+import { ConnectHome } from '../../src/renderer/features/homes/ConnectHome'
+import { QuickCards } from '../../src/renderer/features/settings/QuickCards'
 import { GROUPS, type Section, sectionText } from '../../src/renderer/features/settings/setting/sections'
 import { text } from '../../src/renderer/features/settings/setting/text'
 import { CLAUDE_PLENTY, CODEX_PLENTY } from '../../../../packages/ui/src/fixtures/home/plan'
 import { AGENTS_IDLE, LOAD_ONE_TASK, LOAD_SLOTS } from '../../../../packages/ui/src/fixtures/home/load'
 import { AccountCard, AccountPage, SignedOutLine } from './Account'
+import type { Style } from './Art'
 import { PairDialog } from './Pairing'
-import { RelayRow } from './RelayRow'
+import { ComputersBand, DialogOffer } from './RelayCard'
 import { PHONE, type RelayModel } from './relay'
 import s from './lab.module.css'
-import p from './parts.module.css'
 import { words } from './words'
 
 /*
  * Althar's Settings tab as the app draws it (the window's bar, your account's card on top as the account lab picked,
- * the quick cards, the sections down the side), with the relay's one setting placed three ways:
+ * the quick cards, the sections down the side). The relay's setting is a card on your account's page, drawn in the
+ * direction's art; Computers opens on a band while this Mac is reached only on its Wi-Fi; and the dialogs that join
+ * something to it (Pair a phone, Add a worker, Connect a home) offer it at their foot.
  *
- * A · On your account: the first thing the account brings, under who you are, above your computers.
- * B · Beside the phones: in Computers, at the head of Phones, above the phones it's for.
- * C · A quick card: one press on the side and in the bar's quick settings; its setting in Work on this Mac, over
- *     keeping this Mac awake.
+ * A · Light: Althar's light rises in the card as it's turned on. Computers' band takes you to your account, the card lit.
+ * B · Wire: this Mac, the relay and your phone drawn as Connect a home draws a connection. Computers' band acts in place.
+ * C · Reach: rings of reach around this Mac's print. Computers' band acts in place, and stays, slim, once it's on.
  */
 
 export type Direction = 'a' | 'b' | 'c'
 export type Open = Section | 'account'
+export type LabDialog = null | 'phone' | 'worker' | 'home'
 
-/** Where each direction keeps the relay's setting. */
-export const relayHome = (d: Direction): Open => (d === 'a' ? 'account' : d === 'b' ? 'computers' : 'this-mac')
-
-/** The relay's setting where it sits below the fold, to bring into view. */
-const RELAY_PLACE = 'relay-place'
+export const styleOf = (d: Direction): Style => (d === 'a' ? 'light' : d === 'b' ? 'wire' : 'reach')
 
 const navItem = (id: Section): SettingsSection<Open> => ({ id, title: sectionText[id].title, icon: sectionText[id].icon })
 
@@ -66,17 +62,29 @@ export function SettingsWindow({
   model,
   open,
   onOpen,
-  pairing,
-  onPairing,
+  dialog,
+  onDialog,
 }: {
   d: Direction
   model: RelayModel
   open: Open
   onOpen: (open: Open) => void
-  pairing: boolean
-  onPairing: (open: boolean) => void
+  dialog: LabDialog
+  onDialog: (dialog: LabDialog) => void
 }) {
   const [aside, setAside] = useState(false)
+  // Sent to the account from Computers: its card lit for a moment.
+  const [lit, setLit] = useState(0)
+  useEffect(() => {
+    if (lit === 0) return
+    const timer = window.setTimeout(() => setLit(0), 2600)
+    return () => window.clearTimeout(timer)
+  }, [lit])
+  const toAccount = () => {
+    onOpen('account')
+    setLit(Date.now())
+  }
+  const style = styleOf(d)
   return (
     <div className={s.window}>
       <ProjectTabs
@@ -95,7 +103,7 @@ export function SettingsWindow({
               aside={aside}
               onAside={() => setAside(true)}
               onSignIn={() => {
-                onOpen(relayHome(d))
+                onOpen('account')
                 model.signIn()
               }}
             />
@@ -104,9 +112,11 @@ export function SettingsWindow({
         }
       />
       <div className={s.screen}>
-        <Settings d={d} model={model} open={open} onOpen={onOpen} onPair={() => onPairing(true)} />
+        <Settings d={d} model={model} open={open} onOpen={onOpen} onDialog={onDialog} lit={lit !== 0} onAccount={toAccount} />
       </div>
-      {pairing && <PairDialog model={model} onClose={() => onPairing(false)} />}
+      {dialog === 'phone' && <PairDialog style={style} model={model} onClose={() => onDialog(null)} />}
+      {dialog === 'worker' && <WorkerDialog style={style} model={model} onClose={() => onDialog(null)} />}
+      {dialog === 'home' && <HomeDialog style={style} model={model} onClose={() => onDialog(null)} />}
     </div>
   )
 }
@@ -116,21 +126,25 @@ function Settings({
   model,
   open,
   onOpen,
-  onPair,
+  onDialog,
+  lit,
+  onAccount,
 }: {
   d: Direction
   model: RelayModel
   open: Open
   onOpen: (open: Open) => void
-  onPair: () => void
+  onDialog: (dialog: LabDialog) => void
+  lit: boolean
+  onAccount: () => void
 }) {
   const preferences = usePreferencesHere()
   const groups = GROUPS.map((group) => group.map(navItem))
-  // Opened where the relay is kept, its setting is brought into view, as a setting another place sends you to is.
-  useEffect(() => {
-    if (open === relayHome(d)) document.getElementById(RELAY_PLACE)?.scrollIntoView({ block: 'center' })
-  }, [d, open])
   const title = open === 'account' ? words.yourAccount : sectionText[open].title
+  // Sent to the card: brought into view, as a setting another place sends you to is.
+  useEffect(() => {
+    if (lit) document.getElementById('relay-card')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [lit])
   return (
     <SettingsLayout
       section={open}
@@ -138,16 +152,12 @@ function Settings({
       side={
         <>
           <AccountCard model={model} current={open === 'account'} onOpen={() => onOpen('account')} />
-          {d === 'c' ? (
-            <CardsWithRelay model={model} preferences={preferences} onOpen={onOpen} />
-          ) : (
-            <QuickCards side preferences={preferences} sounds={['Glass', 'Ping']} onSection={(section) => onOpen(section)} />
-          )}
+          <QuickCards side preferences={preferences} sounds={['Glass', 'Ping']} onSection={(section) => onOpen(section)} />
           <SettingsNav<Open> label={text.settings} groups={groups} value={open} onChange={onOpen} />
         </>
       }
     >
-      <SectionBody d={d} model={model} open={open} onPair={onPair} preferences={preferences} />
+      <SectionBody d={d} model={model} open={open} onDialog={onDialog} lit={lit} onAccount={onAccount} />
     </SettingsLayout>
   )
 }
@@ -156,46 +166,46 @@ function SectionBody({
   d,
   model,
   open,
-  onPair,
-  preferences,
+  onDialog,
+  lit,
+  onAccount,
 }: {
   d: Direction
   model: RelayModel
   open: Open
-  onPair: () => void
-  preferences: Preferences
+  onDialog: (dialog: LabDialog) => void
+  lit: boolean
+  onAccount: () => void
 }) {
   const { tried, relay, account, reachedAway } = model.state
+  const style = styleOf(d)
   switch (open) {
     case 'account':
-      return <AccountPage model={model} relayHere={d === 'a'} />
-    case 'computers':
+      return <AccountPage model={model} style={style} lit={lit} />
+    case 'computers': {
+      // On, A says nothing more here: your account says it. B and C keep a slim band.
+      const quiet = d === 'a' && account === 'in' && relay === 'on'
       return (
         <>
+          {!quiet && <ComputersBand style={style} model={model} inPlace={d !== 'a'} onAccount={onAccount} />}
           <Computers
             home={{ name: 'This Mac', load: LOAD_ONE_TASK, agents: AGENTS_IDLE }}
             workers={{ enabled: false, list: [] }}
             opened={null}
             onOpen={() => {}}
-            onAdd={() => {}}
+            onAdd={() => onDialog('worker')}
             onRemove={() => {}}
             slots={LOAD_SLOTS}
           />
           <SettingGroup
-            {...(d === 'b' ? { id: RELAY_PLACE } : {})}
             title={words.phones}
             headingLevel={2}
             action={
-              <Button size="small" variant="quiet" onClick={onPair}>
+              <Button size="small" variant="quiet" onClick={() => onDialog('phone')}>
                 {words.pairPhone}
               </Button>
             }
           >
-            {d === 'b' && (
-              <SettingList className={p.phonesRelay}>
-                <RelayRow model={model} tried={false} />
-              </SettingList>
-            )}
             <PhoneList
               home="This Mac"
               phones={[
@@ -206,32 +216,7 @@ function SectionBody({
           </SettingGroup>
         </>
       )
-    case 'this-mac':
-      return (
-        <SettingList>
-          {d === 'c' && <RelayRow model={model} />}
-          <KeepAwake
-            on={preferences.preferences.keepAwake}
-            onChange={(on) => preferences.set('keepAwake', on)}
-            onBattery={preferences.preferences.awakeOnBattery}
-            onBatteryChange={(on) => preferences.set('awakeOnBattery', on)}
-            text={{ title: text.awakeTitle, note: text.awakeNote }}
-          />
-          <SettingSwitch
-            title={text.loadTitle('This Mac')}
-            glyph={<Icon name="load" size={15} />}
-            checked={preferences.preferences.showLoad}
-            onChange={(on) => preferences.set('showLoad', on)}
-          />
-          <SettingSwitch
-            title={text.atLoginTitle}
-            note={text.atLoginNote}
-            glyph={<Icon name="automation" size={15} />}
-            checked={preferences.preferences.openAtLogin}
-            onChange={(on) => preferences.set('openAtLogin', on)}
-          />
-        </SettingList>
-      )
+    }
     case 'about':
       return <AboutHeader version="0.11.2" website="https://althar.ai" onReport={() => {}} onCheck={() => {}} />
     default:
@@ -239,75 +224,89 @@ function SectionBody({
         <EmptyState
           icon={sectionText[open].icon}
           title="Not drawn in this lab"
-          line="The relay is on your account, in Computers, or in Work on this Mac, as the direction puts it."
+          line="The relay is on your account, and at the head of Computers while it’s off."
           variant="flush"
         />
       )
   }
 }
 
-/* ---- C: the relay as a quick card, beside keeping this Mac awake ------------------------- */
+/* ---- the dialogs that join something to this Mac, or a home to it ---------------------- */
 
-function CardsWithRelay({ model, preferences, onOpen }: { model: RelayModel; preferences: Preferences; onOpen: (open: Open) => void }) {
-  const { account, why, relay } = model.state
-  const line =
-    account === 'code' || account === 'ranOut' ? (
-      words.waiting
-    ) : account === 'out' ? (
-      why === 'chose' ? (
-        words.cardOut
-      ) : (
-        <ControlLine tone="yours">{words.cardAgain}</ControlLine>
-      )
-    ) : relay === 'copied' ? (
-      <ControlLine tone="yours">{words.cardCopied}</ControlLine>
-    ) : relay === 'connecting' ? (
-      words.cardConnecting
-    ) : relay === 'on' ? (
-      words.cardOn
-    ) : (
-      words.cardOff
-    )
-  const cards = cardsOf(preferences, ['Glass', 'Ping'])
-  const all = [
-    cards[0]!,
-    {
-      key: 'relay',
-      title: words.card,
-      line,
-      on: account === 'in' && relay !== 'off',
-      // Signed out, the circle starts the sign-in where its setting is, as the bar's Sign in again does.
-      set: (on: boolean) => {
-        if (account === 'in') return model.setRelay(on)
-        onOpen('this-mac')
-        if (account === 'out') model.signIn()
-      },
-      glyph: 'globe' as const,
-      section: 'this-mac' as const,
-    },
-    ...cards.slice(1),
-  ]
+/**
+ * The offer, at the foot of a dialog the lab doesn't own (the kit's Add a worker, the app's Connect a home): put at the
+ * end of its body once it's open, so the dialog itself is the real one, untouched.
+ */
+function InDialog({ children }: { children: ReactNode }) {
+  const [place, setPlace] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    const find = () => {
+      const body = document.querySelector<HTMLElement>('.ch-root[role="dialog"] [class*="Dialog-module__body"]')
+      if (body === null) return false
+      let holder = body.querySelector<HTMLElement>(':scope > [data-relay-offer]')
+      if (holder === null) {
+        holder = document.createElement('div')
+        holder.dataset.relayOffer = ''
+        body.append(holder)
+      }
+      setPlace(holder)
+      return true
+    }
+    if (find()) return
+    const timer = window.setInterval(() => find() && window.clearInterval(timer), 40)
+    return () => window.clearInterval(timer)
+  }, [])
+  return place === null ? null : createPortal(children, place)
+}
+
+function WorkerDialog({ style, model, onClose }: { style: Style; model: RelayModel; onClose: () => void }) {
+  const [way, setWay] = useState<'ssh' | 'code'>('ssh')
+  const [address, setAddress] = useState('')
   return (
-    <ControlGrid row={28} columns={2}>
-      {all.map((card, i) => (
-        <ControlToggle
-          key={card.key}
-          title={card.title}
-          line={card.line}
-          on={card.on}
-          onChange={card.set}
-          glyph={<Icon name={card.glyph} size={16} />}
-          onOpen={() => onOpen(card.section)}
-          place={{ column: [1, 3], row: [1 + i * 2, 3 + i * 2] }}
-        />
-      ))}
-    </ControlGrid>
+    <>
+      <AddWorkerDialog
+        home="This Mac"
+        way={way}
+        onWay={setWay}
+        address={address}
+        onAddress={setAddress}
+        onAdd={() => {}}
+        setup={null}
+        code={null}
+        onTrust={() => {}}
+        onAgain={() => {}}
+        onStop={() => {}}
+        onClose={onClose}
+      />
+      <InDialog>
+        <DialogOffer style={style} model={model} at="worker" />
+      </InDialog>
+    </>
+  )
+}
+
+/** Connect a home, the app's own, on a host that answers nothing: the lab needs only its form. */
+const NOWHERE = new Proxy({} as HomesHost, {
+  get: (_, key) =>
+    typeof key === 'string' && key.startsWith('on')
+      ? () => () => {}
+      : key === 'setUp' || key === 'setupAct' || key === 'pairingInfo' || key === 'pair'
+        ? undefined
+        : () => new Promise(() => {}),
+})
+
+function HomeDialog({ style, model, onClose }: { style: Style; model: RelayModel; onClose: () => void }) {
+  return (
+    <>
+      <ConnectHome homes={NOWHERE} onClose={onClose} />
+      <InDialog>
+        <DialogOffer style={style} model={model} at="home" />
+      </InDialog>
+    </>
   )
 }
 
 /* ---- what the other sections need --------------------------------------------------- */
-
-type Preferences = ReturnType<typeof usePreferencesHere>
 
 /** The quick cards' preferences, kept in the page. */
 function usePreferencesHere() {
