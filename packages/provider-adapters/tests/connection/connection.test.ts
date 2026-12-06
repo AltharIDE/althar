@@ -465,6 +465,17 @@ describe('AgentConnection', () => {
       }),
     )
 
+    it.live("names the Althar tool Codex's bridge asks for by the call its input says, though it asks as a command", () =>
+      Effect.gen(function* () {
+        const { events, permissions } = yield* turn(scenarios.codexMcpAsk, allow)
+        assert.strictEqual(text(events), 'chosen=allow-once')
+        assert.deepStrictEqual(
+          { title: permissions[0]?.title, kind: permissions[0]?.kind, althar: permissions[0]?.althar, mcp: permissions[0]?.mcp },
+          { title: 'althar: report_review', kind: 'execute', althar: 'report_review', mcp: undefined },
+        )
+      }),
+    )
+
     it.live('runs the command it is given, asking first, as a tool call of its own each time', () =>
       withConnection(
         fake,

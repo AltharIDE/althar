@@ -41,12 +41,27 @@ const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 
 /**
- * The tool of Althar's own server a tool call is, by its name there
- * (draft_task, propose_plan), from its title and what its `_meta` says;
- * undefined for any other call. Althar follows some of its own tools as they
- * are written (`drafts.ts` in the runtime).
+ * The MCP call a tool call's input says it is, as Codex's bridge says one: it asks for a call to an MCP tool as kind
+ * `execute`, titled `althar: report_review`, with nothing in `_meta`, and its input is the call itself, `{ server, tool,
+ * arguments }` (codex-acp 2.13.0). The bridge shapes that input, never the agent's command, which it gives as `command`.
  */
-export const altharToolOf = (title: string, meta?: unknown): string | undefined => {
+export const mcpCallInInput = (input: unknown): McpCall | undefined => {
+  const fields = record(input)
+  const server = fields?.['server']
+  const tool = fields?.['tool']
+  if (fields === undefined || 'command' in fields || typeof server !== 'string' || typeof tool !== 'string') return undefined
+  return NAME.test(server) && TOOL.test(tool) ? { server, tool } : undefined
+}
+
+/**
+ * The tool of Althar's own server a tool call is, by its name there
+ * (draft_task, propose_plan), from its input, its title and what its `_meta`
+ * says; undefined for any other call. Althar follows some of its own tools as
+ * they are written (`drafts.ts` in the runtime).
+ */
+export const altharToolOf = (title: string, meta?: unknown, input?: unknown): string | undefined => {
+  const called = mcpCallInInput(input)
+  if (called !== undefined) return ALTHAR.test(called.server) ? called.tool : undefined
   const claude = record(record(meta)?.['claudeCode'])
   const toolName = typeof claude?.['toolName'] === 'string' ? claude['toolName'] : undefined
   const named = fromName(toolName ?? title) ?? (toolName === undefined ? undefined : fromName(title))
@@ -61,13 +76,15 @@ const BARE = /^althar(?:[./]|: ?)([A-Za-z0-9_-]+)$/i
  * The MCP call a tool call is, from its title and what its `_meta` says;
  * undefined for anything else, and for Althar's own server.
  */
-export const mcpCallOf = (title: string, meta?: unknown): McpCall | undefined => {
-  const call = anyMcpCallOf(title, meta)
+export const mcpCallOf = (title: string, meta?: unknown, input?: unknown): McpCall | undefined => {
+  const call = anyMcpCallOf(title, meta, input)
   return call === undefined || ALTHAR.test(call.server) ? undefined : call
 }
 
 /** The MCP call a tool call is, to any server, Althar's own too (its page tools): a call that is never anything else. */
-export const anyMcpCallOf = (title: string, meta?: unknown): McpCall | undefined => {
+export const anyMcpCallOf = (title: string, meta?: unknown, input?: unknown): McpCall | undefined => {
+  const called = mcpCallInInput(input)
+  if (called !== undefined) return called
   const claude = record(record(meta)?.['claudeCode'])
   const toolName = typeof claude?.['toolName'] === 'string' ? claude['toolName'] : undefined
   const server = record(claude?.['mcpServer'])?.['name']

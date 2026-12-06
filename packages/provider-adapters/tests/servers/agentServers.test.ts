@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { altharToolOf, mcpCallOf } from '../../src/servers/mcpCalls'
+import { altharToolOf, mcpCallInInput, mcpCallOf } from '../../src/servers/mcpCalls'
 import {
   agentServers,
   asWritten,
@@ -45,6 +45,21 @@ describe('the person’s agents’ settings, read', () => {
     expect(altharToolOf('althar: rm -rf src')).toBeUndefined()
     expect(altharToolOf('mcp__linear__update_issue')).toBeUndefined()
     expect(altharToolOf('Read file.ts')).toBeUndefined()
+  })
+
+  it('reads the call Codex’s bridge asks for from the input it shapes, whatever its title says', () => {
+    // codex-acp 2.13.0: kind `execute`, titled `althar: report_review`, nothing in `_meta`.
+    const asked = { server: 'althar', tool: 'report_review', arguments: { verdict: 'pass' } }
+    expect(altharToolOf('althar: report_review', undefined, asked)).toBe('report_review')
+    expect(mcpCallOf('althar: report_review', undefined, asked)).toBeUndefined()
+    const theirs = { server: 'linear', tool: 'update_issue', arguments: {} }
+    expect(mcpCallOf('linear: update_issue', undefined, theirs)).toEqual({ server: 'linear', tool: 'update_issue' })
+    // A title that names Althar's tool doesn't make another server's call one.
+    expect(altharToolOf('althar: report_review', undefined, theirs)).toBeUndefined()
+    // A command's input is never a call, whatever else it holds.
+    expect(mcpCallInInput({ command: 'rm -rf src', server: 'althar', tool: 'report_review' })).toBeUndefined()
+    expect(mcpCallInInput({ server: 'a b', tool: 'x' })).toBeUndefined()
+    expect(mcpCallInInput(['althar', 'report_review'])).toBeUndefined()
   })
 
   it('takes a token named each agent’s way as the same set-up', () => {
