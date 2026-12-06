@@ -52,8 +52,11 @@ import s from './Welcome.module.css'
  * or `still`, every scene arrives finished.
  */
 
-/** Where the welcome is: the tour's four pages, then the setup's steps, bringing in other tools' work only where it found some. */
-export type WelcomeStep = 'projects' | 'coordinator' | 'makers' | 'review' | 'agents' | 'project' | 'bring' | 'code' | 'issues'
+/**
+ * Where the welcome is: the tour's four pages, then the setup's steps, bringing in other tools' work only where it found
+ * some, and Althar's own account where the consumer places it.
+ */
+export type WelcomeStep = 'projects' | 'coordinator' | 'makers' | 'review' | 'account' | 'agents' | 'project' | 'bring' | 'code' | 'issues'
 
 type TourStep = 'projects' | 'coordinator' | 'makers' | 'review'
 const TOUR: readonly TourStep[] = ['projects', 'coordinator', 'makers', 'review']
@@ -116,6 +119,8 @@ export interface WelcomeText {
   bring: { label: string; title: string; line: string; notNow: string }
   code: { label: string; title: string; line: string; go: string; notNow: string }
   issues: { label: string; title: string; line: string; open: (project: string) => string; theProject: string }
+  /** Althar's own account, where the consumer places it: its words follow where its sign-in stands. */
+  account: { label: string; title: string; line: string }
   /** The live region, as each step arrives. */
   arrived: (n: number, of: number, title: string) => string
 }
@@ -193,6 +198,11 @@ export const welcomeText: WelcomeText = {
     open: (project) => `Open ${project}`,
     theProject: 'the project',
   },
+  account: {
+    label: 'Account',
+    title: 'Your Althar account',
+    line: 'Work in your team’s projects and reach this computer from your phone. Your projects stay here either way.',
+  },
   arrived: (n, of, title) => `Step ${n} of ${of}: ${title}`,
 }
 
@@ -253,6 +263,16 @@ export interface WelcomeProps extends Pick<RuntimesProps, 'onSignIn' | 'onCancel
   hostConnected?: boolean
   /** The trackers, to connect one, the same way. Without them, where none can be connected, there is no step for issues. */
   trackers?: ReactNode
+  /**
+   * Althar's own account, as a step of its own: first in the setup, before the agents, or last, once the project is
+   * made. Its content and main button are the consumer's, as its sign-in moves on; last, without its own button, it
+   * opens the project. Without it, there is no step.
+   */
+  account?: {
+    readonly at: 'setup' | 'last'
+    readonly content: ReactNode
+    readonly main?: { readonly label: string; readonly act: () => void; readonly quiet?: boolean; readonly busy?: boolean }
+  }
   /** Opens the project, on the last step. */
   onOpen: () => void
   /** One quiet line in the card's foot on the agents' step, such as crash reports with their switch. */
@@ -292,6 +312,7 @@ export function Welcome({
   hosts,
   hostConnected = false,
   trackers,
+  account,
   onOpen,
   foot,
   still = false,
@@ -300,10 +321,14 @@ export function Welcome({
   ...rows
 }: WelcomeProps) {
   const t = { ...welcomeText, ...text }
-  const setup = SETUP.filter(
-    (one) =>
-      (one !== 'issues' || trackers !== undefined) && (one !== 'code' || hosts !== undefined) && (one !== 'bring' || bring !== undefined),
-  )
+  const setup: readonly WelcomeStep[] = [
+    ...(account?.at === 'setup' ? (['account'] as const) : []),
+    ...SETUP.filter(
+      (one) =>
+        (one !== 'issues' || trackers !== undefined) && (one !== 'code' || hosts !== undefined) && (one !== 'bring' || bring !== undefined),
+    ),
+    ...(account?.at === 'last' ? (['account'] as const) : []),
+  ]
   const steps: readonly WelcomeStep[] = toured ? setup : [...TOUR, ...setup]
   const [chosen, setStep] = useControlled<WelcomeStep>(stepProp, defaultStep ?? steps[0] ?? 'agents', onStepChange)
   const step: WelcomeStep = steps.includes(chosen) ? chosen : (steps[0] ?? 'agents')
@@ -404,6 +429,7 @@ export function Welcome({
     last: at === steps.length - 1,
     made,
     ...(bring === undefined ? {} : { bring }),
+    ...(account?.main === undefined ? {} : { account: account.main }),
   })
   const title = isTour(step) ? t.tour[step].title : step === 'project' && over ? t.project.over : t[step].title
 
@@ -426,7 +452,7 @@ export function Welcome({
             text={{ label: t.steps }}
           />
           {touring ? (
-            <LinkButton className={s.skip} onClick={() => go('agents')}>
+            <LinkButton className={s.skip} onClick={() => go(setup[0] ?? 'agents')}>
               {t.skip}
             </LinkButton>
           ) : (
@@ -505,6 +531,7 @@ export function Welcome({
           {step === 'bring' && bring?.content}
           {step === 'code' && hosts}
           {step === 'issues' && trackers}
+          {step === 'account' && account?.content}
           {said !== null && !unread && problem(false)}
         </div>
 
@@ -557,6 +584,7 @@ function mainOf(
     readonly last: boolean
     readonly made: boolean
     readonly bring?: WelcomeProps['bring']
+    readonly account?: Main
   },
 ): Main {
   const open = { label: w.t.issues.open(w.name.trim() === '' ? w.t.issues.theProject : w.name.trim()), act: w.onOpen }
@@ -587,7 +615,10 @@ function mainOf(
       if (w.last) return open
       return w.hostConnected ? { label: w.t.code.go, act: w.next } : { label: w.t.code.notNow, act: w.next, quiet: true }
     case 'issues':
-      return open
+      // With the account after it, it goes on, as the code's step does.
+      return w.last ? open : { label: w.t.code.go, act: w.next }
+    case 'account':
+      return w.account ?? (w.last ? open : { label: w.t.agents.go, act: w.next })
   }
 }
 
