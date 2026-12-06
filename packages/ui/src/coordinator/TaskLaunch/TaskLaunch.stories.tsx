@@ -137,6 +137,28 @@ export const APrototype: Story = {
   },
 }
 
+/** Althar put another reviewer on than the plan had: the line under its row names the one planned, and why. */
+export const ReviewerSwapped: Story = {
+  render: () => (
+    <Launch
+      preset="Change"
+      plan={[
+        { id: 'implement', label: 'Implement', agents: [OPUS], defaultEffort: 'High' },
+        {
+          id: 'review',
+          label: 'Review',
+          agents: [CODEX],
+          optional: true,
+          note: 'Instead of Opus 5, which leads it too',
+        },
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Instead of Opus 5, which leads it too')).toBeVisible()
+  },
+}
+
 /** A review proposed with two agents can go down to one: the second's picker has Remove from this step. */
 export const OneReviewerInsteadOfTwo: Story = {
   render: () => <Launch />,
