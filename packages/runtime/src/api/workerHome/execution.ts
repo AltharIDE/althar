@@ -113,7 +113,8 @@ const recordOf = (text: string | undefined): FolderRecord | undefined => {
 }
 
 const unavailable = (error: unknown): string => {
-  if (error instanceof Error) return error.message
+  // One with no words of its own is still named, never an empty reason.
+  if (error instanceof Error) return error.message || error.name
   return typeof error === 'string' ? error : 'The worker connection was lost.'
 }
 

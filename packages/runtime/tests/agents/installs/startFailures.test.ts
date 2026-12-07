@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { AgentExited, AgentRequestFailed, AgentStartFailed, type InProcessAgent } from '@althar/provider-adapters'
+import { AgentExited, AgentRequestFailed, AgentStartFailed, type InProcessAgent, OptionUnavailable } from '@althar/provider-adapters'
 import { fakeAgent } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Cause, Deferred, Duration, Effect, Exit, Layer } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Layer, Logger } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
@@ -15,6 +15,7 @@ import { type AgentEntry, Agents } from '../../../src/store/instance/config'
 import { Models } from '../../../src/agents/models/models'
 import { SignIns } from '../../../src/agents/accounts/signIns'
 import { SessionFailed } from '../../../src/kit/errors/errors'
+import { logLine } from '../../../src/kit/files/logFile'
 import { Sessions } from '../../../src/sessions/sessions'
 import { startsAgain } from '../../../src/agents/installs/startAgain'
 import { noReasonWords, signedOutWords } from '../../../src/store/words/words'
@@ -130,6 +131,41 @@ describe('an agent whose start fails', () => {
       assert.strictEqual(summaryOf(exit), signedOutWords)
     }),
   )
+})
+
+describe('the log of a start that failed', () => {
+  const logging = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+    const lines: Array<string> = []
+    return effect.pipe(
+      Effect.provide(Logger.layer([Logger.make((options) => void lines.push(logLine(options)))])),
+      Effect.map((value) => ({ value, lines })),
+    )
+  }
+
+  it.live('says why on the home, with what the agent answered', () =>
+    Effect.gen(function* () {
+      const { lines } = yield* logging(starting('claude-code', ['Not logged in · Please run /login']))
+      const line = lines.find((one) => one.includes('message="Agent could not start"')) ?? ''
+      assert.include(line, 'AgentRequestFailed: Not logged in')
+      assert.include(line, 'answer="{')
+    }),
+  )
+
+  it('says why for each error a start fails with', () => {
+    const said = (error: Error) => Cause.pretty(Cause.fail(error))
+    assert.include(said(new AgentStartFailed({ command: 'codex', reason: 'spawn EAGAIN' })), 'AgentStartFailed: spawn EAGAIN')
+    assert.include(
+      said(new AgentExited({ code: null, signal: null, stderr: '', reason: 'The box came back without it.' })),
+      'AgentExited: The agent exited. The box came back without it.',
+    )
+    assert.include(said(new AgentExited({ code: 1, signal: null, stderr: '' })), 'The agent exited with code 1.')
+    assert.include(said(new AgentExited({ code: null, signal: 'SIGKILL', stderr: '' })), 'The agent exited on SIGKILL.')
+    assert.include(
+      said(new OptionUnavailable({ configId: 'model', value: 'x', available: ['y'] })),
+      'OptionUnavailable: model has no value x; it offers y.',
+    )
+    assert.include(said(new SessionFailed({ agentId: 'codex', reason: 'x', summary: 'It stopped.' })), 'SessionFailed: It stopped.')
+  })
 })
 
 /** The fake agents, each changed by `change`. */

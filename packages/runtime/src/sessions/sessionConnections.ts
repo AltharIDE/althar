@@ -6,6 +6,7 @@ import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import {
   AgentRequestFailed,
+  AgentExited,
   AgentStartFailed,
   OptionUnavailable,
   type Question,
@@ -174,12 +175,18 @@ const modelRefused = (cause: Cause.Cause<unknown>, definition: AgentEntry['defin
  */
 const PROGRAM_WAIT = { every: Duration.seconds(3), within: Duration.minutes(1) }
 
+/** How much of what an exited agent wrote goes with why it didn't start. */
+const STDERR_KEPT = 2_000
+
 /** The agent's whole answer to the request that failed its start, with any credential in it taken out, for the log and the record. */
 const answerOf = (cause: Cause.Cause<unknown>): string | undefined => {
   const found = Cause.findErrorOption(cause)
-  return Option.isSome(found) && found.value instanceof AgentRequestFailed && found.value.raw !== undefined
-    ? redact(found.value.raw)
-    : undefined
+  if (Option.isNone(found)) return undefined
+  const error = found.value
+  if (error instanceof AgentRequestFailed) return error.raw === undefined ? undefined : redact(error.raw)
+  // One that exited as it started answered only on its stderr: its end, which says why.
+  if (error instanceof AgentExited) return error.stderr.trim() === '' ? undefined : redact(error.stderr).trim().slice(-STDERR_KEPT)
+  return undefined
 }
 
 /** The variables a launch inherits from Althar's own environment, as `process.ts` hands them on. */
@@ -952,6 +959,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             agent: definition.id,
             session: sessionId,
             thread: thread.threadId,
+            ...(selectedWorker === null ? {} : { worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn) }),
             ...(answer === undefined ? {} : { answer }),
           }),
         )
