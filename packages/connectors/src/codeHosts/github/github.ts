@@ -11,6 +11,7 @@ import {
 } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { mergeInCopy } from '../branchCopy'
+import { authorAsCommitted, botName, mentioned } from '../mentions'
 import { ConnectorFailed } from '../../http/errors'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitHubReleases } from './githubReleases'
@@ -527,6 +528,13 @@ const BranchQueueAnswer = Schema.Struct({
 
 const BranchAnswer = Schema.Struct({ commit: Schema.Struct({ sha: Schema.String }) })
 const CompareAnswer = Schema.Struct({ behind_by: Schema.Number })
+/** A commit as GitHub reads one: the account it links its author to, by the address, and its author as git names them. */
+const CommitAnswer = Schema.Struct({
+  author: Schema.optional(Schema.NullOr(User)),
+  commit: Schema.Struct({ author: Schema.optional(Schema.NullOr(Schema.Struct({ name: Schema.String, email: Schema.String }))) }),
+})
+/** The address GitHub gives an app's commits: `41898282+github-actions[bot]@users.noreply.github.com`. */
+const APP_ADDRESS = /\[bot\]@users\.noreply\./i
 
 /** Why GitHub's merge queue took a pull request out, in Althar's words: its checks there failed, it conflicted, someone took it out, or it merged. */
 export const leftQueueOf = (reason: string | null | undefined): NonNullable<ChangeRequest['leftQueue']> | null => {
@@ -645,6 +653,8 @@ export const GITHUB_HOSTING: Hosting = {
   mergesAtHead: true,
   autoMergesAtHead: true,
   rerunsWhole: false,
+  // An app is mentioned by its name, its login without `[bot]`: `@claude` asks `claude[bot]`.
+  mentions: (body, login) => mentioned(body, login.replace(/\[bot\]$/i, '')),
   says: {
     queueButton: 'Merge when ready',
     notRerun: 'only a GitHub Actions job runs again from Althar, and it comes from another service',
@@ -1944,6 +1954,15 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
             ),
             (answer) => answer.behind_by === 0,
           ),
+    // By the account GitHub links its author's address to; an address it links none to is an app's where it is one's.
+    madeBy: (repository, sha) =>
+      Effect.map(http.json(CommitAnswer, 'GET', `${repo(repository)}/commits/${encodeURIComponent(sha)}`), (made) =>
+        made.author != null
+          ? personOf(made.author)
+          : made.commit.author == null
+            ? null
+            : authorAsCommitted(made.commit.author, botName(made.commit.author.name) || APP_ADDRESS.test(made.commit.author.email)),
+      ),
     madeFrom: (repository, change, from, base) =>
       change.headSha === null ? Effect.succeed(false) : madeFrom(repository, { ...change, headSha: change.headSha }, from, base),
     closeChange: (repository, change) =>

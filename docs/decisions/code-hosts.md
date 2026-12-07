@@ -406,6 +406,25 @@ Then **the lead decides what the failure is,** and is told to:
 since those checks came (what the lead commits may be for that), or the
 branch had commits the pull request didn't when the lead was told.
 
+**Another agent at work on it goes first** (DEV-206). Where, since the
+run's checks first failed, a bot pushed a commit to the pull request, or
+the person or one of the repository's people asked a bot on it by
+mentioning it (`@claude`: an agent Althar knows, or a bot that spoke
+there), the lead doesn't start on the failure. It waits up to 20 minutes
+(`OTHERS_WAIT`) from the first time it held back in the run, and the
+thread says "Claude is at work on PR #1, so the lead waits up to 20
+minutes before fixing the checks." The card stays Running. Checks that
+pass meanwhile end the wait with nothing for the lead to do; failing still
+at its end, the lead is told them, and the thread says "The checks on PR #1
+still fail after 20 minutes waiting for Claude, so the lead is fixing them
+now." Words that ask a bot are that bot's: the lead reads them with its
+next turn, and isn't started for them. A bot's words, an outsider's, and a
+mention before the failure ask nothing. Each host's adapter says how it
+writes a mention (`Hosting.mentions`: `@claude` is `claude[bot]` on
+GitHub, a name may be quoted on Data Center) and who made a commit
+(`madeBy`: the account it links the author to, else its own bots'
+addresses).
+
 **Limits, each of which hands the work to the person rather than refusing
 it:**
 
@@ -829,6 +848,10 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 7 Dec 2026: a lead holds back from failed checks while another agent is
+  at work on its pull request, a bot having pushed to it or been asked on it
+  since they failed, for up to 20 minutes, the thread saying so as it waits
+  and as it goes ahead (DEV-206).
 - 7 Dec 2026: a task whose pull request on its fork closed follows the one
   pull request open from the same branch into the repository the fork came
   from, as if attached; none or several, and the person attaches one

@@ -660,6 +660,12 @@ export interface Hosting {
   readonly autoMergesAtHead: boolean
   /** A check run again runs its whole pipeline again, on the same commit: Bitbucket Cloud's. */
   readonly rerunsWhole: boolean
+  /**
+   * Whether a comment's words mention an account, by its login as the host gives it (`Person.login`), as the host reads a
+   * mention: `@` and its handle, in any case, which on GitHub is an app's login without `[bot]` (`@claude` for
+   * `claude[bot]`), and on Data Center may be quoted (`@"name"`). Never in code, nor in a line quoted from someone else.
+   */
+  readonly mentions: (body: string, login: string) => boolean
   /** Its words for its own things, and for what it can't do. */
   readonly says: HostWords
   /** The calls Althar makes of its API past the model. */
@@ -768,6 +774,12 @@ export interface CodeHost extends HostReleases {
   branchHead(repository: Repository, branch: string): Effect.Effect<string, ConnectorFailed>
   /** Whether a change's branch has a commit in it already: up to date with its target where that is the target's head. */
   contains(repository: Repository, change: ChangeRequest, sha: string): Effect.Effect<boolean, ConnectorFailed>
+  /**
+   * Who made a commit, as the host knows them: the account it links the commit's author to, a bot or a person; where it
+   * links none, the author as git names them, a bot where the host's own bots sign so (GitLab's access tokens'
+   * addresses, a name in `[bot]`). Null where the host names no author. Read-only, one call.
+   */
+  madeBy(repository: Repository, sha: string): Effect.Effect<Person | null, ConnectorFailed>
   /**
    * Whether a change's head now is the merge `updateBranch` made from the
    * head `from`, a merge whose first parent is it, and whose second is

@@ -72,9 +72,10 @@ import {
 } from '../../connections/codeHosts/pullRequestWords'
 import { change, fact, timestamp } from '../../store/records/records'
 import { reviewerBot, trusts } from '../../connections/codeHosts/reviewerBots'
+import { type Agent, OTHERS_WAIT, agentOf, askedIn, askedSince, waitedFor, waitingLine, wentAheadLine } from './othersAtWork'
 import type { Sessions } from '../../sessions/sessions'
 import { spanOf } from '../../sessions/stalls/stallWatch'
-import { nowFor, nowUntil } from '../../kit/git/standsOn'
+import { nowUntil } from '../../kit/git/standsOn'
 import { addItem } from '../../store/threads/threads'
 import { summarize } from '../../store/words/words'
 
@@ -576,7 +577,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
                   json_extract(payload, '$.failed') AS failed,
                   json_extract(payload, '$.how') AS how, json_extract(payload, '$.why') AS why, json_extract(payload, '$.id') AS ref
                 FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
-                  AND kind IN ('checks', 'checks_running', 'taken', 'checks_handed', 'pushed', 'checks_stuck', 'checks_unreadable', 'checks_rerun')
+                  AND kind IN ('checks', 'checks_running', 'taken', 'checks_handed', 'pushed', 'checks_stuck', 'checks_unreadable', 'checks_rerun',
+                    'checks_waiting')
                 ORDER BY observed_at, rowid`
             const head = snapshot.headSha
             const outcome = snapshot.checks !== null && snapshot.checks.sha === head ? snapshot.checks.outcome : null
@@ -629,10 +631,33 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             const failedAt = failing
               ? said.findLast((one) => one.kind === 'checks' && one.outcome === 'failed' && one.sha === head)?.at
               : undefined
-            const unreached = open && failedAt !== undefined && !(yield* toldSince(link.id, failedAt))
-            // On the card, once the look that heard them has had its moment to tell the lead: never the person's between.
-            const untold =
-              unreached && failedAt !== undefined && (yield* nowFor(failedAt, TELLS_WITHIN)) - Date.parse(failedAt) >= TELLS_WITHIN
+            // When the run's checks first failed, and the heads first seen since that Althar didn't push: someone else's, as
+            // another agent's commits may be (`othersFirst`).
+            const failedSince =
+              latest === null
+                ? null
+                : (said.find((one) => one.kind === 'checks' && one.outcome === 'failed' && (one.failed ?? 1) > 0 && one.at >= start)?.at ??
+                  null)
+            const ours = new Set(said.flatMap((one) => (one.kind === 'pushed' && one.sha !== null ? [one.sha] : [])))
+            const seenFirst = new Map<string, string>()
+            for (const one of said)
+              if ((one.kind === 'checks' || one.kind === 'checks_running') && one.sha !== null && !seenFirst.has(one.sha))
+                seenFirst.set(one.sha, one.at)
+            const others =
+              failedSince === null ? [] : [...seenFirst].flatMap(([sha, at]) => (at > failedSince && !ours.has(sha) ? [sha] : []))
+            // Its lead holding back from the run's failures for another agent at work on it, from the first time it did, for
+            // OTHERS_WAIT: while it does, on its head's, they aren't its lead's yet, nor nobody's (`othersFirst`).
+            const waitedFrom = said.find((one) => one.kind === 'checks_waiting' && one.at >= start)?.at ?? null
+            const waitEnds = waitedFrom === null ? Number.NaN : Date.parse(waitedFrom) + OTHERS_WAIT_MS
+            const waiting =
+              failing &&
+              said.some((one) => one.kind === 'checks_waiting' && one.sha === head && one.at >= start) &&
+              (yield* nowUntil(waitEnds)) < waitEnds
+            const unreached = open && failedAt !== undefined && !waiting && !(yield* toldSince(link.id, failedAt))
+            // On the card, once the look that heard them, or the end of a wait for another agent, has had its moment to tell the
+            // lead: never the person's between.
+            const reachFrom = failedAt === undefined ? Number.NaN : Math.max(Date.parse(failedAt), waitedFrom === null ? 0 : waitEnds)
+            const untold = unreached && (yield* nowUntil(reachFrom + TELLS_WITHIN)) - reachFrom >= TELLS_WITHIN
             // Whether the person said anything on the task since its head's checks were first seen: what the lead commits may be for
             // that, and waits for their push.
             const seenAt = head === null ? undefined : said.find((one) => one.kind !== 'pushed' && one.sha === head)?.at
@@ -671,6 +696,10 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               spoken,
               untold,
               unreached,
+              failedSince,
+              others,
+              waitedFrom,
+              waiting,
               running: open && (outcome === 'running' || appearing),
               goes,
               why: !failing
@@ -695,6 +724,9 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
      * (`untold`): it reads their logs and asks the host first.
      */
     const TELLS_WITHIN = Duration.toMillis((yield* RuntimeConfig).checksTold ?? Duration.minutes(1))
+
+    /** How long its lead holds back from failed checks, in a run of failures, while another agent is at work on its pull request (`othersFirst`). */
+    const OTHERS_WAIT_MS = Duration.toMillis((yield* RuntimeConfig).othersWait ?? OTHERS_WAIT)
 
     /**
      * Whether its lead has the message that the checks on this pull request failed, sent since `since`: taken up by a turn, or
@@ -769,6 +801,36 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             ...(more.links === undefined || more.links.length === 0 ? {} : { links: more.links }),
             ...(more.logs === undefined || more.logs.length === 0 ? {} : { logs: more.logs }),
           })
+      })
+
+    /**
+     * Whether its lead holds back from the checks that failed on `sha`, the pull request's head, for another agent at work on
+     * it (`othersAtWork.ts`): since the run's checks first failed, someone asked a bot on it (`asked`, as just heard, or kept
+     * before), or a bot made a head someone else pushed. It holds back from the first time it did in the run for OTHERS_WAIT,
+     * the thread saying so as it starts; past that, the lead goes ahead, the thread saying so once.
+     */
+    const othersFirst = (link: LinkRow, host: CodeHost, repository: Repository, name: string, sha: string, asked: Agent | null = null) =>
+      Effect.gen(function* () {
+        const fixing = yield* fixingOn(link)
+        if (fixing?.failedSince == null) return false
+        if (fixing.waitedFrom !== null && (yield* Clock.currentTimeMillis) - Date.parse(fixing.waitedFrom) >= OTHERS_WAIT_MS) {
+          if (yield* heard(link, 'checks_waited', `waited:${fixing.waitedFrom}`, { sha })) {
+            const who = yield* waitedFor(link.id, fixing.waitedFrom)
+            yield* sayOn(link, wentAheadLine(who?.name ?? 'the other agent', name, OTHERS_WAIT_MS))
+          }
+          return false
+        }
+        let who = asked ?? (yield* askedSince(link.id, fixing.failedSince))
+        // Asked of the host only where none was asked: a commit whose author it can't say is no agent's.
+        for (const other of fixing.others) {
+          if (who !== null) break
+          const made = yield* host.madeBy(repository, other).pipe(Effect.orElseSucceed(() => null))
+          if (made?.bot === true) who = agentOf(made)
+        }
+        if (who === null) return false
+        if (yield* heard(link, 'checks_waiting', `waiting:${sha}`, { sha, login: who.login, name: who.name }))
+          if (fixing.waitedFrom === null) yield* sayOn(link, waitingLine(who.name, name, OTHERS_WAIT_MS))
+        return true
       })
 
     /**
@@ -1056,6 +1118,19 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // and a failure goes where it should (ADR-040). A Ship waiting to merge on them hears them as they go.
         const held = now.headSha !== null && (yield* checksWait(link.taskId))
         if (held) happened = true
+        // What was said since the cursor, read before the checks: someone asking a bot on it now is another agent at work on them.
+        const activity = yield* host.activity(repository, before.number, link.cursor)
+        const replies = activity.comments.length === 0 ? new Set<string>() : yield* repliesOf(link.id)
+        // The person's or a member's words that ask a bot, mentioning it (`othersAtWork.ts`): for that bot, not Althar's lead.
+        const spoke = [...activity.reviews, ...activity.comments]
+        const bots = spoke.flatMap((said) => (said.author.bot ? [said.author] : []))
+        const asks = new Map<Comment | Review, Agent>()
+        for (const said of spoke) {
+          const voice = voiceOf(said, account, replies)
+          const asking = voice === 'person' || voice === 'member' ? askedIn(host.hosting, said.body, bots) : null
+          if (asking !== null) asks.set(said, asking)
+        }
+        const askedNow = [...asks.values()].at(-1) ?? null
         // Checks the host won't show Althar don't stop it hearing the rest: the thread says so, once a commit, and a change in
         // Althar's hands is the person's, since Althar can't see its checks through (ADR-041).
         const ran =
@@ -1205,7 +1280,9 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               // Its lead sees them through alone, whether or not the person has looked, started again if it must be, and its fix
               // goes up as it pushes (ADR-040, ADR-070). After FIX_ROUNDS fixes the change is the person's: its lead says once what
               // it tried. Stopped by the person since the failure came, it isn't told it again; else it is told, if it runs.
-              if (fixing?.open === true) {
+              // Another agent at work on them since they failed, it holds back a while, and is told once that is over.
+              if (fixing?.open === true && (yield* othersFirst(link, host, repository, name, sum.sha, askedNow))) happened = true
+              else if (fixing?.open === true) {
                 alone = true
                 // Where its branch was then: commits on it not pushed yet are the person's to push, a fix or not.
                 const workspace = yield* worktreeOf(link.taskId, now.url).pipe(Effect.orElseSucceed(() => undefined))
@@ -1247,8 +1324,6 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           // Run again, they are running as far as Althar knows: how they end next is heard, however soon.
           checks = rerunning || !settled ? { ...sum, outcome: 'running' } : sum
         }
-        const activity = yield* host.activity(repository, before.number, link.cursor)
-        const replies = activity.comments.length === 0 ? new Set<string>() : yield* repliesOf(link.id)
         const trusted = trustedBotsOf((yield* (yield* Policies).current(link.projectId)).rules)
         // What each bot the project trusts said that its lead hears, by its account, as findings framed as data (code-hosts § Review and triage bots).
         const fromBots = new Map<string, { readonly name: string; readonly said: Array<Comment | Review> }>()
@@ -1271,6 +1346,17 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           heard.said.push(said)
           fromBots.set(bot.login, heard)
         }
+        // Told the lead with its next turn, rather than starting one: what needs nothing of it now.
+        const forNote: Array<string> = []
+        // Kept as heard, in order after the checks: a failure since sees someone asked another agent (`othersFirst`). What
+        // asks a bot is read by the lead with its next turn, and starts none.
+        const asked = (said: Comment | Review, kind: 'review' | 'comment') =>
+          Effect.gen(function* () {
+            const asking = asks.get(said)
+            if (asking === undefined) return false
+            yield* heard(link, 'bot_asked', `asked:${kind}:${said.id}`, { login: asking.login, name: asking.name })
+            return true
+          })
         // Only new words from the person, members or a trusted bot, or a queue return, wake a stopped lead.
         // Approvals, other bots, outsiders and state/check updates alone leave a merged task asleep.
         let addressed = false
@@ -1301,7 +1387,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               ? {}
               : { bot: { login: bot.login, name: bot.name, trusted: bot.trusted } }),
           })
-          if ((voice === 'person' || voice === 'member') && review.verdict !== 'approved') {
+          if ((yield* asked(review, 'review')) && review.verdict !== 'approved') forNote.push(reviewForLead(review, name))
+          else if ((voice === 'person' || voice === 'member') && review.verdict !== 'approved') {
             addressed = true
             forLead.push(reviewForLead(review, name))
           }
@@ -1326,7 +1413,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             outsider: voice === 'outsider',
             ...(bot === null ? {} : { bot: { login: bot.login, name: bot.name, trusted: bot.trusted } }),
           })
-          if (voice === 'person' || voice === 'member') {
+          if (yield* asked(comment, 'comment')) forNote.push(commentForLead(comment, name))
+          else if (voice === 'person' || voice === 'member') {
             addressed = true
             forLead.push(commentForLead(comment, name))
           }
@@ -1374,8 +1462,6 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
         // While it is in the queue, it is worth asking about often: it lands, or comes back, as soon as the queue's checks end.
         if (after.queued === true) happened = true
         if (entered) yield* sayOn(link, queuedNote(name, now.target))
-        // Told the lead with its next turn, rather than starting one: what needs nothing of it now.
-        const forNote: Array<string> = []
         if (leftQueue) {
           // Sent back for failing checks, or with no reason the host gives: what the merge-group build failed, read again as its
           // host has it, with the default branch on the same jobs.
@@ -1494,6 +1580,9 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           yield* bringTogether(link, now.headSha, now.url).pipe(
             Effect.catchCause((cause) => Effect.logWarning('Could not have the lead bring in what was pushed to its pull request', cause)),
           )
+        // Its lead holding back for another agent, it is asked about as one busy is, so the wait's end is heard as it comes.
+        if (!happened && after.state === 'open' && checks?.outcome === 'failed' && (yield* fixingOn(link))?.waiting === true)
+          happened = true
         return happened
       })
 
@@ -1505,6 +1594,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       handsOf,
       heard,
       leadRanAgain,
+      othersFirst,
       poll,
       publishing,
       ranAgain,

@@ -211,6 +211,34 @@ describe('what a code host does its own way', () => {
       url: 'https://host.test/users/ada/repos/notes',
     })
   })
+
+  it('reads a mention of an account as each host writes one, never in code, a quote, an address or a longer handle', () => {
+    for (const product of HOSTS) {
+      const { mentions } = hostingOf(product)
+      assert.isTrue(mentions('@claude fix the failing test', 'claude'), product)
+      assert.isTrue(mentions('Could you take this, @Claude?', 'claude'), product)
+      assert.isTrue(mentions('Over to you (@claude).', 'claude'), product)
+      assert.isTrue(mentions('Asked @claude.\n\n```\n@nobody\n```', 'claude'), product)
+      for (const not of [
+        'Mail claude@althar.test',
+        'See `@claude` in the docs',
+        '```\n@claude fix it\n```',
+        '> @claude fix the failing test\n\nThat was yesterday.',
+        '@claude-review is the other one',
+        '@claude.smith asked',
+        'Thanks, Claude',
+        'https://host.test/@claude',
+      ])
+        assert.isFalse(mentions(not, 'claude'), `${product}: ${not}`)
+    }
+    // A GitHub app is mentioned by its name, without `[bot]`; elsewhere a login is its handle as it is.
+    assert.isTrue(hostingOf('github').mentions('@claude fix it', 'claude[bot]'))
+    assert.isFalse(hostingOf('gitlab').mentions('@claude fix it', 'claude[bot]'))
+    assert.isTrue(hostingOf('gitlab').mentions('@project_7_bot_3f9a fix it', 'project_7_bot_3f9a'))
+    // Data Center quotes a name with more than a handle's letters.
+    assert.isTrue(hostingOf('bitbucket_dc').mentions('@"ci.fixer" take this', 'ci.fixer'))
+    assert.isFalse(hostingOf('github').mentions('@"ci.fixer" take this', 'ci.fixer'))
+  })
 })
 
 describe('the calls a host takes past the model', () => {
