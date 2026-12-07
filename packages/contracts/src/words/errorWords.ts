@@ -38,6 +38,7 @@ import {
   publishRefused,
   repositoriesNeeded,
   repositoryRefused,
+  tableRefused,
 } from './projectWords'
 import {
   attachRefused,
@@ -295,6 +296,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return `Althar has no agent called ${code.agentId}.`
     case 'DocumentRefused':
       return documentRefused[code.why]
+    case 'TableRefused':
+      return tableRefused(code)
     case 'ImageRefused':
       return imageRefused(code)
     case 'FileRefused':

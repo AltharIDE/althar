@@ -366,6 +366,8 @@ export const callAccess = {
   ReadOutput: thread('project.view'),
   ReadBackgroundOutput: thread('project.view'),
   ReadDocument: thread('project.view'),
+  ReadTable: thread('project.view'),
+  CountTableRows: thread('project.view'),
   FindCode: thread('project.view'),
   ReadCode: thread('project.view'),
   OpenCode: thread('project.view'),

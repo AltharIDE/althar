@@ -87,9 +87,9 @@ was decided. These are what they leave open.
 
 **Foundations and agents**
 
-- [ ] **The local socket and Open at login.** Should the socket listen, and
-  Open at login be on, by default? ADR-048 leaned off; the listener isn't
-  built ([foundations](decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)).
+- [ ] **Open at login.** Should it be on by default? ADR-048 leaned off. The
+  local socket listens by default since 7 Dec 2026, unless the person turns it
+  off ([foundations](decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)).
 - [ ] **A headless host's sign-ins** (DEV-119): share the desktop's sealed
   sign-ins or keep its own. [ADR-103](decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)
   holds it now.

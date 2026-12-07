@@ -30,6 +30,15 @@
   padding-bottom: 9px;
   line-height: 1.45;
 }
+/* columns of data keep the widths they were given as rows come; a value too long for its column is cut short */
+.fixed {
+  table-layout: fixed;
+  min-width: 100%;
+}
+.fixed :is(th, td) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .caption {
   position: absolute;
   width: 1px;
@@ -80,4 +89,21 @@
   line-height: 1.45;
   vertical-align: top;
   white-space: normal;
+}
+
+/* fill: the box it is in, scrolled both ways, its head kept in sight over the rows; the line under the head is drawn
+   by the head itself, since a collapsed border stays behind as it sticks */
+.fill {
+  height: 100%;
+  overflow: auto;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.fill .table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 0;
+  box-shadow: inset 0 -1px 0 var(--line);
 }

@@ -1688,6 +1688,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   keepAwake: 'window: kept in the window on this computer',
   awakeOnBattery: 'window: kept in the window on this computer',
   openAtLogin: 'window: kept in the window on this computer',
+  commandLine: 'window: kept in the window on this computer, and what reaches it over its socket is the person’s',
   showLoad: 'window: kept in the window on this computer',
   // althar/tasks, althar/pull-requests
   setPlansAndReviews: 'althar/tasks.countdown',

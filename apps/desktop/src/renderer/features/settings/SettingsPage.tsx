@@ -533,7 +533,7 @@ const opensAtLogin = platform === 'darwin' || platform === 'win32'
 /**
  * How Althar works on this computer. In a window on another computer's home, only what is this computer's own: keeping
  * it awake, the bar's load, opening at login and dictation; the home's agents at once and task folders are under
- * Computers, and its automations under Tasks.
+ * Computers, and its automations under Tasks. Whether the command line reaches it shows only in its own window.
  */
 function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolean; onTask?: (threadId: string) => void }) {
   const { preferences, set, failed } = usePreferences()
@@ -579,6 +579,16 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
             glyph={<Icon name="automation" size={15} />}
             checked={preferences.openAtLogin}
             onChange={(on) => set('openAtLogin', on)}
+          />
+        )}
+        {/* The command line reaches this computer's own runtime, so the switch is in its own window. */}
+        {own && (
+          <SettingSwitch
+            title={text.commandLineTitle}
+            note={text.commandLineNote}
+            glyph={<Icon name="terminal" size={15} />}
+            checked={preferences.commandLine}
+            onChange={(on) => set('commandLine', on)}
           />
         )}
         {own && paused !== null && (
