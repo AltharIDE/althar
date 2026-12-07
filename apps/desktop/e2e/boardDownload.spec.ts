@@ -23,7 +23,18 @@ import { launch, openFirstProject, say, shown, startTask, toConversation } from 
  * (test-results/board-download-*.png).
  */
 
-const frames = (electronApp: ElectronApplication) => inCanvas<number>(electronApp, 'document.querySelectorAll("iframe").length')
+/**
+ * How many boards the view shows with their own pages loaded. Using the boards, the pointer over one is heard by its page
+ * from then on: moved over it before, it is lost on the blank page a frame starts with.
+ */
+const loadedBoards = (electronApp: ElectronApplication) =>
+  inCanvas<number>(
+    electronApp,
+    `[...document.querySelectorAll('iframe')].filter((one) => {
+      const page = one.contentDocument
+      return page !== null && page.URL !== 'about:blank' && page.readyState === 'complete'
+    }).length`,
+  )
 
 /** The middle of a board's frame, in the view's pixels. */
 const boardAt = (electronApp: ElectronApplication, index: number) =>
@@ -150,7 +161,7 @@ const open = async (home: string, scheme?: 'system') => {
   const panel = page.getByRole('complementary', { name: 'Store screens' })
   await expect(panel).toBeVisible()
   await expect.poll(async () => (await canvasView(electronApp))?.address).toMatch(/\/v1\/\.althar\/boards\.html$/)
-  await expect.poll(() => frames(electronApp)).toBe(3)
+  await expect.poll(() => loadedBoards(electronApp)).toBe(3)
   return { ...launched, panel }
 }
 
@@ -258,7 +269,7 @@ test('one board downloads on its own, in each format and size, at exactly the pi
     // An SVG board downloads as its own file too, or as a drawing.
     await pressControl(electronApp, '^Pages: ')
     await pressControl(electronApp, '^Marks')
-    await expect.poll(() => frames(electronApp)).toBe(1)
+    await expect.poll(() => loadedBoards(electronApp)).toBe(1)
     await menuOf(electronApp, 0, 'Mark')
     await pressControl(electronApp, '^SVG$')
     await pressControl(electronApp, '^Its SVG, as drawn')
@@ -276,7 +287,7 @@ test('one board downloads on its own, in each format and size, at exactly the pi
     // board's page straight into the next.
     await pressControl(electronApp, '^Pages: ')
     await pressControl(electronApp, '^Screenshots')
-    await expect.poll(() => frames(electronApp)).toBe(3)
+    await expect.poll(() => loadedBoards(electronApp)).toBe(3)
     await pressControl(electronApp, '^Use the boards')
     await hoverIn(electronApp, await boardAt(electronApp, 2))
     await expect.poll(() => controlAt(electronApp, '^Download Sent$')).not.toBeNull()

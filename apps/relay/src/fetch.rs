@@ -210,9 +210,25 @@ mod tests {
         }
     }
 
+    async fn listening() -> (tokio::net::TcpListener, String) {
+        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
+            panic!("a port");
+        };
+        let Ok(address) = listener.local_addr() else {
+            panic!("an address");
+        };
+        (
+            listener,
+            format!("https://127.0.0.1:{}/trust", address.port()),
+        )
+    }
+
     #[test]
     fn takes_only_https_urls_with_a_host() {
-        assert!(Fetcher::new("https://cloud.althar.ai/v1/relay/trust", client()).is_ok());
+        let fetcher = Fetcher::new("https://cloud.althar.ai/v1/relay/trust", client());
+        // Logged by its URL alone.
+        assert!(fetcher.is_ok_and(|fetcher| format!("{fetcher:?}")
+            == r#"Fetcher { uri: https://cloud.althar.ai/v1/relay/trust }"#));
         let with_port = Fetcher::new("https://127.0.0.1:8443/trust?region=eu", client());
         assert!(with_port.is_ok_and(|fetcher| fetcher.port == 8443 && fetcher.host == "127.0.0.1"));
         for url in [
@@ -245,5 +261,30 @@ mod tests {
             matches!(result, Err(FetchError::Connection(_))),
             "{result:?}"
         );
+        // Something that answers, but not with TLS.
+        let (listener, url) = listening().await;
+        tokio::spawn(async move { drop(listener.accept().await) });
+        let Ok(fetcher) = Fetcher::new(&url, client()) else {
+            panic!("a fetcher");
+        };
+        let result = fetcher.fetch(Duration::from_secs(5)).await;
+        assert!(
+            matches!(result, Err(FetchError::Connection(_))),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_on_a_server_that_never_answers() {
+        let (listener, url) = listening().await;
+        tokio::spawn(async move {
+            let _connection = listener.accept().await;
+            std::future::pending::<()>().await
+        });
+        let Ok(fetcher) = Fetcher::new(&url, client()) else {
+            panic!("a fetcher");
+        };
+        let result = fetcher.fetch(Duration::from_secs(5)).await;
+        assert!(matches!(result, Err(FetchError::Timeout)), "{result:?}");
     }
 }

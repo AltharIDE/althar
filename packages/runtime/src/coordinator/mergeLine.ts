@@ -517,6 +517,12 @@ export class MergeLine extends Context.Service<
             : merging
         })
 
+      /** A pull request the line merged, or saw merged, noted once: its project's coordinator reads it in its copies from its next turn. */
+      const landed = (projectId: string, entry: Entry, number: number) =>
+        Effect.gen(function* () {
+          if (yield* note(projectId, lineOf(entry), 'landed', `landed:${number}`, { number })) yield* sessions.hostMoved(projectId)
+        })
+
       /** Whether a step stepped out of line, its checks failed or its merge conflicting at the head it last had: it holds no slot until that changes. */
       const isOut = (entry: Entry) => Effect.map(latest(stepOf(entry), 'standing'), (last) => last?.state === 'out')
 
@@ -551,7 +557,7 @@ export class MergeLine extends Context.Service<
               : yield* pushedBy(projectId, entry, { host, repository, change }, change.headSha)
           const moved = by === undefined ? {} : { pushedBy: by }
           if (change.state === 'merged') {
-            yield* note(projectId, lineOf(entry), 'landed', `landed:${place.number}`, { number: place.number })
+            yield* landed(projectId, entry, place.number)
             yield* settleTask(entry)
             if (by === 'other') {
               const reason = `${name} was merged on ${hostName(host)} at ${short(change.headSha)}, a head someone else pushed, not the one the person saw.`
@@ -904,7 +910,7 @@ export class MergeLine extends Context.Service<
               yield* note(projectId, stepOf(entry), 'merging', id, { head: change.headSha })
               const merged = yield* host.merge(repository, change, how).pipe(Effect.catch(failed))
               if (merged.state === 'merged') {
-                yield* note(projectId, lineOf(entry), 'landed', `landed:${change.number}`, { number: change.number })
+                yield* landed(projectId, entry, change.number)
                 // Its step is done with this turn, so no sweep sees it waiting: the card says it landed now.
                 const line = (yield* entriesOf(projectId)).filter((one) => lineOf(one) === lineOf(entry))
                 yield* showCard(

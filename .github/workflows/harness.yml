@@ -31,6 +31,7 @@ on:
         '.node-version',
         'lint/**',
         'patches/**',
+        'scripts/**/*.ts',
         'packages/testing/**',
         '.github/actions/flaky/**',
         '.github/actions/electron/**',

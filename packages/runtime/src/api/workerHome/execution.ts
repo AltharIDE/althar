@@ -1319,14 +1319,27 @@ export const workerExecution = (
           ...(seen === undefined ? {} : { seen }),
           ...(codes.length === 0 ? {} : { joinedWith: codes }),
         }
-        if (worker === undefined)
-          return { workerId, ...known, connected: false, busy: workspaceId !== undefined, providers: [], projectIds, ...holding }
+        if (worker === undefined) {
+          // Refused for the protocol it speaks: which of it and its home to update, so it connects.
+          const refused = active()?.refusedFor(workerId)
+          return {
+            workerId,
+            ...known,
+            ...(refused === undefined ? {} : { behind: refused }),
+            connected: false,
+            busy: workspaceId !== undefined,
+            providers: [],
+            projectIds,
+            ...holding,
+          }
+        }
         return {
           workerId,
           ...known,
           ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
           ...(worker.release === undefined ? {} : { release: worker.release }),
           ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+          ...(worker.behind === true ? { behind: 'worker' as const } : {}),
           ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
           ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
           connected: true,
