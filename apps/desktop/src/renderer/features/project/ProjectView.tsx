@@ -64,6 +64,7 @@ import { ArtifactsView } from '../canvases/ArtifactsView'
 import { isNew } from '../canvases/seen'
 import { composerComment, takeOff, useComments } from '../../shared/composer/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
+import { QuoteSelected } from '../../shared/conversation/QuoteSelected'
 import { useLead } from '../../shared/conversation/useLead'
 import { AutomationInThread } from '../automations/AutomationInThread'
 import { AutomationsView } from '../automations/AutomationsView'
@@ -96,7 +97,6 @@ import {
   AsideQuote,
   AsidesBar,
   passagesOf,
-  AskInAside,
   asidesText,
   COORDINATOR,
   opensInPlace,
@@ -1127,6 +1127,7 @@ export function ProjectView({
                         onBack={asides.back}
                         onOpenTask={onTask}
                         onMakeTask={asides.makeTask}
+                        movable={asides.movable}
                         failed={asideMoves.failed === null ? null : <AsideMoveFailed moves={asideMoves} className={s.failure} />}
                       />
                     ) : aside.kind === 'new' ? (
@@ -1234,7 +1235,7 @@ export function ProjectView({
                             </ThreadShellProvider>
                           </Thread>
                         </ConversationFace>
-                        <AskInAside within={coordinatorFace} onAsk={asides.begin} />
+                        <QuoteSelected within={coordinatorFace} composer={composing} dictation={voice.dictation} onAsk={asides.begin} />
                       </div>
                     )}
                   </>

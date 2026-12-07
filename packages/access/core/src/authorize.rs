@@ -599,6 +599,172 @@ mod tests {
         );
     }
 
+    fn request(actor: Actor, permission: &str) -> Request {
+        Request {
+            actor,
+            permission: Permission::from_name(permission).unwrap(),
+            project: None,
+            team: None,
+            task_owner: None,
+            repositories: Some(Vec::new()),
+            now: NOW,
+        }
+    }
+
+    #[test]
+    fn a_grant_limited_to_some_repositories_changes_those_alone() {
+        let index = index();
+        // Sofia reaches FX Manager's project by a grant that writes the third repository only.
+        let run = |repositories: Option<Vec<String>>| {
+            authorize(
+                &index,
+                &Request {
+                    project: Some(id("proj", 1)),
+                    repositories,
+                    ..request(person(4), "tasks.run")
+                },
+            )
+        };
+        assert_eq!(run(Some(vec![id("repo", 3)])), Allowed);
+        assert_eq!(
+            run(Some(vec![id("repo", 3), id("repo", 1)])),
+            Refused(Refusal::RepositoryNotWritable)
+        );
+        // An action that doesn't say what it changes may change anything.
+        assert_eq!(run(None), Refused(Refusal::RepositoryNotWritable));
+        // Ana's team's default access reaches every repository, said or not.
+        for repositories in [None, Some(vec![id("repo", 1)])] {
+            let ana = Request {
+                project: Some(id("proj", 1)),
+                repositories,
+                ..request(person(2), "changes.ship")
+            };
+            assert_eq!(authorize(&index, &ana), Allowed);
+        }
+    }
+
+    #[test]
+    fn limited_grants_add_their_repositories_once_each_in_the_order_first_named() {
+        let mut value = northbank();
+        let grant = |n: u32, access: &str, writes: Vec<String>| {
+            serde_json::json!({ "id": id("grant", n), "principal": { "kind": "person", "id": id("act", 4) },
+                                "project": id("proj", 1), "access": access, "writes": writes, "readsOthers": false,
+                                "expiresAt": null })
+        };
+        let grants = value["grants"].as_array_mut().unwrap();
+        grants.push(grant(5, "contribute", vec![id("repo", 1), id("repo", 3)]));
+        // A grant to view writes nothing, whatever it names.
+        grants.push(grant(6, "view", vec![id("repo", 2)]));
+        let index = Index::new(decode_list(&value, "").unwrap());
+        let fx = index.project(&id("proj", 1)).unwrap();
+        assert_eq!(
+            reach_of(&index, &person(4), fx, NOW).writes,
+            Repositories::Only(vec![id("repo", 3), id("repo", 1)])
+        );
+    }
+
+    #[test]
+    fn a_team_admin_is_admin_on_the_projects_of_their_team_and_the_teams_inside_it() {
+        let index = index();
+        let project = |n| index.project(&id("proj", n)).unwrap();
+        // Ben administers FX Manager; Ada administers Markets, which Payments sits in.
+        assert_eq!(
+            reach_of(&index, &person(3), project(1), NOW).access,
+            Some(ProjectAccess::Admin)
+        );
+        assert_eq!(
+            reach_of(&index, &person(8), project(2), NOW).access,
+            Some(ProjectAccess::Admin)
+        );
+        // Administration reaches down, never across, and a private project is reached by its grants alone.
+        assert_eq!(reach_of(&index, &person(3), project(2), NOW), NONE);
+        assert_eq!(reach_of(&index, &person(3), project(3), NOW), NONE);
+    }
+
+    #[test]
+    fn a_team_is_seen_by_the_people_in_it_and_run_by_its_admins_and_those_above() {
+        let index = index();
+        let on = |actor: Actor, permission: &str, team: u32| {
+            authorize(
+                &index,
+                &Request {
+                    team: Some(id("team", team)),
+                    ..request(actor, permission)
+                },
+            )
+        };
+        // Ana, in FX Manager, counts as in Markets too, but not in Payments beside it.
+        assert_eq!(on(person(2), "team.view", 2), Allowed);
+        assert_eq!(on(person(2), "team.view", 1), Allowed);
+        assert_eq!(
+            on(person(2), "team.view", 3),
+            Refused(Refusal::NotPermitted)
+        );
+        assert_eq!(
+            on(person(2), "team.manage", 2),
+            Refused(Refusal::NotPermitted)
+        );
+        // Northbank lets its members make projects for their teams.
+        assert_eq!(on(person(2), "projects.create", 2), Allowed);
+        assert_eq!(
+            on(person(7), "projects.create", 2),
+            Refused(Refusal::NotPermitted)
+        );
+        // Ada administers Markets and so FX Manager; Ben, FX Manager alone.
+        assert_eq!(on(person(8), "team.manage", 2), Allowed);
+        assert_eq!(on(person(3), "team.members.manage", 2), Allowed);
+        assert_eq!(
+            on(person(3), "team.manage", 1),
+            Refused(Refusal::NotPermitted)
+        );
+        // The owner runs every team, and none that isn't on the list.
+        assert_eq!(on(person(1), "team.spend.manage", 4), Allowed);
+        assert_eq!(
+            on(person(1), "team.view", 99),
+            Refused(Refusal::UnknownTeam)
+        );
+    }
+
+    #[test]
+    fn members_invite_and_make_projects_only_where_the_organization_lets_them() {
+        let mut value = northbank();
+        value["membersMayCreateProjects"] = serde_json::json!(false);
+        let index = Index::new(decode_list(&value, "").unwrap());
+        let on_team = Request {
+            team: Some(id("team", 2)),
+            ..request(person(2), "projects.create")
+        };
+        assert_eq!(authorize(&index, &on_team), Refused(Refusal::NotPermitted));
+        assert_eq!(
+            authorize(&index, &request(person(2), "members.invite")),
+            Refused(Refusal::NotPermitted)
+        );
+        value["membersMayInvite"] = serde_json::json!(true);
+        let index = Index::new(decode_list(&value, "").unwrap());
+        assert_eq!(
+            authorize(&index, &request(person(2), "members.invite")),
+            Allowed
+        );
+        // A guest has no role to invite with, and a billing manager isn't a member.
+        assert_eq!(
+            authorize(&index, &request(person(5), "members.invite")),
+            Refused(Refusal::NotPermitted)
+        );
+        assert_eq!(
+            authorize(&index, &request(person(6), "members.invite")),
+            Refused(Refusal::NotPermitted)
+        );
+        // A project the organization owns, with no team, is the owner's and admins' to make.
+        assert_eq!(
+            authorize(&index, &request(person(1), "projects.create")),
+            Allowed
+        );
+        assert_eq!(
+            authorize(&index, &request(person(2), "projects.create")),
+            Refused(Refusal::NotPermitted)
+        );
+    }
+
     #[test]
     fn stops_at_a_team_that_names_itself_as_an_ancestor() {
         let mut value = northbank();

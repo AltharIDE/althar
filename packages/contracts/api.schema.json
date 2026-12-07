@@ -1584,6 +1584,19 @@
           },
           "type": "array"
         },
+        "setup": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SetupPart"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "skillSync": {
           "$ref": "#/$defs/SyncView"
         },
@@ -1668,6 +1681,37 @@
     "AlwaysScope": {
       "enum": ["exact", "prefix", "kind"],
       "type": "string"
+    },
+    "AnsweredFrom": {
+      "additionalProperties": true,
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["window", "paired_device", "socket", "command_line"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["window", "paired_device", "socket", "command_line"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": ["kind", "deviceId", "device"],
+      "type": "object"
     },
     "ApiErrorEncoded": {
       "additionalProperties": true,
@@ -2612,75 +2656,6 @@
       "required": ["id", "kind", "title", "reason", "command", "stuck", "createdAt"],
       "type": "object"
     },
-    "AutomationCard": {
-      "additionalProperties": true,
-      "properties": {
-        "ask": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "properties": {
-                "done": {
-                  "type": "boolean"
-                },
-                "what": {
-                  "enum": ["resume", "run"],
-                  "type": "string"
-                }
-              },
-              "required": ["what", "done"],
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "automationId": {
-          "type": "string"
-        },
-        "definition": {
-          "$ref": "#/$defs/AutomationDefinition"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "revision": {
-          "anyOf": [
-            {
-              "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "was": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AutomationDefinition"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": ["automationId", "definition", "was", "ask", "state", "nextAt"],
-      "type": "object"
-    },
     "AutomationDefinition": {
       "additionalProperties": true,
       "properties": {
@@ -2742,7 +2717,7 @@
           ]
         },
         "content": {
-          "$ref": "#/$defs/AutomationCard"
+          "$ref": "#/$defs/HeardAutomationCard"
         },
         "createdAt": {
           "type": "string"
@@ -2882,7 +2857,7 @@
       "additionalProperties": true,
       "properties": {
         "automation": {
-          "$ref": "#/$defs/AutomationView"
+          "$ref": "#/$defs/HeardAutomationView"
         },
         "cursor": {
           "maximum": 9007199254740991,
@@ -2938,215 +2913,6 @@
         }
       },
       "required": ["agentId", "model"],
-      "type": "object"
-    },
-    "AutomationSummary": {
-      "additionalProperties": true,
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "latest": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "name": {
-          "type": "string"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pauseReason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pausedBy": {
-          "anyOf": [
-            {
-              "enum": ["person", "itself"],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "projectId": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "reviewRequested": {
-          "anyOf": [
-            {
-              "enum": [true],
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "revision": {
-          "anyOf": [
-            {
-              "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "schedule": {
-          "$ref": "#/$defs/Schedule"
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "work": {
-          "enum": ["task", "review"],
-          "type": "string"
-        }
-      },
-      "required": ["id", "projectId", "name", "prompt", "schedule", "work", "state", "pausedBy", "pauseReason", "nextAt", "latest"],
-      "type": "object"
-    },
-    "AutomationView": {
-      "additionalProperties": true,
-      "properties": {
-        "allPaused": {
-          "type": "boolean"
-        },
-        "definition": {
-          "$ref": "#/$defs/AutomationDefinition"
-        },
-        "id": {
-          "type": "string"
-        },
-        "latest": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "name": {
-          "type": "string"
-        },
-        "nextAt": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pauseReason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pausedBy": {
-          "anyOf": [
-            {
-              "enum": ["person", "itself"],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "postsReviews": {
-          "type": "boolean"
-        },
-        "projectId": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "reviewRequested": {
-          "anyOf": [
-            {
-              "enum": [true],
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "revision": {
-          "anyOf": [
-            {
-              "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "runs": {
-          "items": {
-            "$ref": "#/$defs/AutomationRun"
-          },
-          "type": "array"
-        },
-        "schedule": {
-          "$ref": "#/$defs/Schedule"
-        },
-        "state": {
-          "$ref": "#/$defs/AutomationState"
-        },
-        "work": {
-          "enum": ["task", "review"],
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "projectId",
-        "name",
-        "prompt",
-        "schedule",
-        "work",
-        "state",
-        "pausedBy",
-        "pauseReason",
-        "nextAt",
-        "latest",
-        "definition",
-        "postsReviews",
-        "runs",
-        "allPaused"
-      ],
       "type": "object"
     },
     "AutomationWork": {
@@ -3207,7 +2973,7 @@
         },
         "automations": {
           "items": {
-            "$ref": "#/$defs/AutomationSummary"
+            "$ref": "#/$defs/HeardAutomationSummary"
           },
           "type": "array"
         },
@@ -5619,6 +5385,42 @@
             }
           ]
         },
+        "checksWent": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "fixes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                },
+                "pushes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "enum": ["Infinity", "-Infinity", "NaN"],
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": ["pushes", "fixes"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "conflicts": {
           "anyOf": [
             {
@@ -6058,12 +5860,65 @@
           "enum": ["changes", "branch"],
           "type": "string"
         },
+        "midway": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckoutMidway"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "repository": {
           "type": "string"
+        },
+        "untracked": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "count": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "folders": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": ["count", "folders"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["repository", "holdup", "files", "branch", "base"],
       "type": "object"
+    },
+    "CheckoutMidway": {
+      "anyOf": [
+        {
+          "enum": ["merge", "rebase", "cherry-pick", "revert", "am"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["merge", "rebase", "cherry-pick", "revert", "am"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
     },
     "CheckoutWait": {
       "anyOf": [
@@ -6084,6 +5939,29 @@
         {
           "additionalProperties": true,
           "properties": {
+            "midway": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckoutMidway"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overwrites": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "repository": {
               "type": "string"
             },
@@ -13087,6 +12965,320 @@
         }
       ]
     },
+    "HeardAutomationCard": {
+      "additionalProperties": true,
+      "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "done": {
+                  "type": "boolean"
+                },
+                "what": {
+                  "enum": ["resume", "run"],
+                  "type": "string"
+                }
+              },
+              "required": ["what", "done"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "automationId": {
+          "type": "string"
+        },
+        "definition": {
+          "$ref": "#/$defs/HeardAutomationDefinition"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "was": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeardAutomationDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["automationId", "definition", "was", "ask", "state", "nextAt"],
+      "type": "object"
+    },
+    "HeardAutomationDefinition": {
+      "additionalProperties": true,
+      "properties": {
+        "allowEverything": {
+          "type": "boolean"
+        },
+        "late": {
+          "$ref": "#/$defs/AutomationLate"
+        },
+        "lead": {
+          "$ref": "#/$defs/AutomationStep"
+        },
+        "minutes": {
+          "$ref": "#/$defs/AutomationMinutes"
+        },
+        "name": {
+          "maxLength": 60,
+          "minLength": 1,
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "work": {
+          "$ref": "#/$defs/AutomationWork"
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "prompt", "schedule", "zone", "lead", "work", "allowEverything", "minutes", "late"],
+      "type": "object"
+    },
+    "HeardAutomationSummary": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "latest": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "anyOf": [
+            {
+              "enum": ["person", "itself"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reviewRequested": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "work": {
+          "enum": ["task", "review"],
+          "type": "string"
+        }
+      },
+      "required": ["id", "projectId", "name", "prompt", "schedule", "work", "state", "pausedBy", "pauseReason", "nextAt", "latest"],
+      "type": "object"
+    },
+    "HeardAutomationView": {
+      "additionalProperties": true,
+      "properties": {
+        "allPaused": {
+          "type": "boolean"
+        },
+        "definition": {
+          "$ref": "#/$defs/HeardAutomationDefinition"
+        },
+        "id": {
+          "type": "string"
+        },
+        "latest": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nextAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pauseReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pausedBy": {
+          "anyOf": [
+            {
+              "enum": ["person", "itself"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "postsReviews": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reviewRequested": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/AutomationRun"
+          },
+          "type": "array"
+        },
+        "schedule": {
+          "$ref": "#/$defs/HeardSchedule"
+        },
+        "state": {
+          "$ref": "#/$defs/AutomationState"
+        },
+        "work": {
+          "enum": ["task", "review"],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "prompt",
+        "schedule",
+        "work",
+        "state",
+        "pausedBy",
+        "pauseReason",
+        "nextAt",
+        "latest",
+        "definition",
+        "postsReviews",
+        "runs",
+        "allPaused"
+      ],
+      "type": "object"
+    },
     "HeardEvent": {
       "anyOf": [
         {
@@ -13415,6 +13607,64 @@
             }
           },
           "required": ["_tag"],
+          "type": "object"
+        }
+      ]
+    },
+    "HeardSchedule": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/TimeOfDay"
+            },
+            "days": {
+              "items": {
+                "$ref": "#/$defs/Weekday"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "every": {
+              "enum": ["week"],
+              "type": "string"
+            }
+          },
+          "required": ["every", "days", "at"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["hour"],
+              "type": "string"
+            },
+            "minute": {
+              "maximum": 59,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": ["every", "minute"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["week", "hour"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
           "type": "object"
         }
       ]
@@ -14144,6 +14394,19 @@
                         "anyOf": [
                           {
                             "$ref": "#/$defs/GalleryUpdate"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "instructions": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/ReviewInstructions"
+                            },
+                            "type": "array"
                           },
                           {
                             "type": "null"
@@ -20475,6 +20738,16 @@
         "content": {
           "additionalProperties": true,
           "properties": {
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "answers": {
               "anyOf": [
                 {
@@ -21256,6 +21529,19 @@
         "fork": {
           "type": "boolean"
         },
+        "instructions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ReviewInstructions"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "number": {
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
@@ -21417,6 +21703,25 @@
     "ReviewDraftState": {
       "enum": ["pending", "posting", "posted", "failed", "uncertain", "discarded"],
       "type": "string"
+    },
+    "ReviewInstructions": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": ["repository", "path", "branch", "cut"],
+      "type": "object"
     },
     "ReviewSeverity": {
       "enum": ["blocking", "major", "minor", "nit"],
@@ -22774,6 +23079,56 @@
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
     },
+    "SetupPart": {
+      "additionalProperties": true,
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/SyncedAgent"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SyncedAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"],
+              "type": "string"
+            },
+            {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": ["settings", "hook", "agent", "command", "output-style", "skill", "plugin", "config"]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          ]
+        },
+        "loads": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": ["agent", "kind", "name", "where", "why", "loads", "by"],
+      "type": "object"
+    },
     "ShipFar": {
       "enum": ["push", "ready", "merge"],
       "type": "string"
@@ -23897,6 +24252,19 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/GalleryUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "instructions": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/ReviewInstructions"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
@@ -27872,6 +28240,16 @@
                 }
               ]
             },
+            "answeredFrom": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AnsweredFrom"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "asks": {
               "anyOf": [
                 {
@@ -28236,6 +28614,16 @@
         },
         "at": {
           "type": "string"
+        },
+        "loads": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "why": {
           "type": "string"
@@ -30699,6 +31087,28 @@
         "type": "null"
       }
     },
+    "CheckSetup": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
     "CheckSkillUpdates": {
       "admin": false,
       "error": {
@@ -31898,6 +32308,32 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/HomeFolders"
+      }
+    },
+    "FindProjects": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "named": {
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "required": ["named"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       }
     },
     "FindServer": {

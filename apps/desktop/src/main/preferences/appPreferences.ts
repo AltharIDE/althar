@@ -5,8 +5,9 @@
  * key holds reads as where it starts. Settings reads and changes them
  * through the main process, which is where they take effect: keeping the
  * Mac awake while work runs, which notifications show, the Dock's count and
- * a sound, whether anonymous usage data is sent, and whether Althar opens at
- * login, and how long pages beside a conversation keep their cookies. Which
+ * a sound, whether anonymous usage data is sent, whether Althar opens at
+ * login, whether the command line reaches it, and how long pages beside a
+ * conversation keep their cookies. Which
  * editor files open in, where a thread's links open, and whether the bar
  * shows how hard the computer works, are the window's to use. Nothing here touches Node, so the window may read the
  * defaults and keys too.
@@ -105,6 +106,12 @@ export const PREFERENCES = {
   accent,
   /** Althar opens at login, in the background, with no window, so automations run after a restart (loginItem.ts). */
   openAtLogin: onOff(false),
+  /**
+   * The command line, and anything else running as the person, reaches this computer's home while Althar is open, over
+   * its private local socket (runtime/localSocket.ts), with a socket's authority, which never speaks for them (ADR-048). On
+   * unless they turned it off: a profile kept before the switch was there has no value for it, and so starts on too.
+   */
+  commandLine: onOff(true),
   /** The last choice to keep work running after the last window closes; an explicit Quit clears it. */
   keepWorkingOnClose: onOff(false),
   /** Off a Mac, closing the last window leaves Althar in the system tray: said once, the first time it does (quit/quit.ts). */

@@ -114,6 +114,21 @@ export const Merging: Story = {
 export const QueuedFirst: Story = { args: { stops: TRACK_QUEUED, actions: undefined } }
 /** engine merged, frontend still open: what's left to merge. */
 export const OneMerged: Story = { args: { stops: TRACK_ONE_MERGED, actions: split('Accept and merge frontend', true, []) } }
+/** How each went (DEV-200): engine merged, having passed on its first push; frontend's checks passed after two fixes. */
+export const HowEachWent: Story = {
+  args: {
+    stops: TRACK_ONE_MERGED.map((stop) => ({
+      ...stop,
+      went: stop.standing === 'merged' ? { pushes: 1, fixes: 0 } : { pushes: 3, fixes: 2 },
+    })),
+    actions: split('Accept and merge frontend', true, []),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('on the first push')).toBeVisible()
+    await expect(c.getByRole('button', { name: 'frontend’s checks: 10 checks passed, after 2 fixes' })).toBeVisible()
+  },
+}
 /** engine merged and GitLab refused frontend: why, on its stop; engine stays merged. */
 export const Refused: Story = {
   args: { stops: TRACK_REFUSED, actions: undefined },

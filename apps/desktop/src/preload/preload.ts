@@ -15,7 +15,7 @@ import {
 import { contextBridge, webUtils } from 'electron'
 import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../homes/workers'
 
-import type { CanvasDownload, CanvasDownloaded, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
@@ -118,6 +118,20 @@ hear('althar:open', (_event, threadId: unknown, asked: unknown) => {
   if (typeof threadId !== 'string') return
   if (opening.size === 0) pending = { threadId, asked: asked === true }
   for (const listener of opening) listener(threadId, asked === true)
+})
+
+/* A link that drafts a task in a project (althar://new), as main read it: held until the page listens, as a window just opened on one doesn't yet. */
+const linksHeld: Array<DraftLink> = []
+const linking = new Set<(link: DraftLink) => void>()
+const isDraftLink = (value: unknown): value is DraftLink => {
+  if (typeof value !== 'object' || value === null) return false
+  const link = value as Record<string, unknown>
+  return link.kind === 'draft' ? typeof link.project === 'string' && typeof link.text === 'string' : link.kind === 'refused'
+}
+hear('althar:draft-link', (_event, link: unknown) => {
+  if (!isDraftLink(link)) return
+  if (linking.size === 0) linksHeld.push(link)
+  for (const listener of linking) listener(link)
 })
 
 /* A store the runtime can't serve (an update that couldn't move it, a profile in use), as the main process says: held for a page that listens later. */
@@ -561,5 +575,10 @@ contextBridge.exposeInMainWorld('althar', {
       pending = undefined
     }
     return () => void opening.delete(listener)
+  },
+  onDraftLink: (listener: (link: DraftLink) => void): (() => void) => {
+    linking.add(listener)
+    for (const link of linksHeld.splice(0)) listener(link)
+    return () => void linking.delete(listener)
   },
 } satisfies Host)

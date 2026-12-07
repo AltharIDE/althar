@@ -8,7 +8,7 @@ import { RelayReaches } from './clients/relayReach'
 import { RuntimeConfig } from '../store/instance/config'
 import { Instance } from '../store/instance/instance'
 import { ClientIdentities } from './clients/identities'
-import { isAdmin } from '../store/instance/clientContext'
+import { AdminListener, isAdmin } from '../store/instance/clientContext'
 import type { ApiKit } from './kit'
 
 /**
@@ -28,6 +28,7 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
      */
     const sql = yield* SqlClient.SqlClient
     const config = yield* RuntimeConfig
+    const listener = yield* AdminListener
     return {
       GetConnectionInfo: () =>
         api(
@@ -44,7 +45,7 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
               apiVersion: API_VERSION,
               appVersion: config.appVersion,
               position: { homeId: instance.homeId, cursor: last?.cursor ?? 0, checkpoint: last?.checkpoint ?? null },
-              ...(identity.role === 'socket' ? { calls: [...socketCallsOf(isAdmin(identity, instance))] } : {}),
+              ...(identity.role === 'socket' ? { calls: [...socketCallsOf(listener && isAdmin(identity, instance))] } : {}),
               // What this home has, so a client of a newer release makes none of what it doesn't.
               has: [...API_CALLS],
               ...(relays.length === 0 ? {} : { relays: [...relays] }),

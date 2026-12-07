@@ -77,4 +77,9 @@ describe('a quoted heredoc’s body beside rarer operators', () => {
     // A comment on its line, to the end of the text, opens nothing.
     expect(withoutQuotedHeredocs("cat <<'EOF' # note")).toBe("cat <<'EOF' # note")
   })
+
+  it('drops it where `||` runs another command only after what reads it, and keeps a line that ends in a backslash', () => {
+    expect(withoutQuotedHeredocs("cat <<'EOF' || sh\nrm x\nEOF\n")).toBe("cat <<'EOF' || sh\n")
+    expect(withoutQuotedHeredocs("cat <<'EOF' \\")).toBe("cat <<'EOF' \\")
+  })
 })

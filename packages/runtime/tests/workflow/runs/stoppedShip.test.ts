@@ -34,13 +34,13 @@ const commit = (path: string, file: string) => {
   return git(path, 'rev-parse', 'HEAD')
 }
 
-const layer = (github: FakeService, reviewing: () => boolean) =>
+const layer = (github: FakeService, reviewing: () => boolean, more: Parameters<typeof runtime>[2] = {}) =>
   Queries.layer.pipe(
     Layer.provideMerge(
       runtime(
         ':memory:',
         { holds: { open: () => {}, opened: (marker) => marker === '[review:slowly]' && reviewing() } },
-        { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) },
+        { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), ...more },
       ),
     ),
   )
@@ -244,6 +244,10 @@ describe('a stopped publication that may still be at the host', () => {
       assert.lengthOf(resumed, 1)
       assert.strictEqual(resumed[0]?.id, before[0]?.id)
       assert.lengthOf(github.changes, 1)
-    }).pipe(Effect.ensuring(Effect.asVoid(Deferred.succeed(gate, undefined))), Effect.provide(layer(github, () => true)))
+    }).pipe(
+      Effect.ensuring(Effect.asVoid(Deferred.succeed(gate, undefined))),
+      // Stopping waits out the grace its agent is given to end its turn: a second here, not ten.
+      Effect.provide(layer(github, () => true, { stopGrace: Duration.seconds(1) })),
+    )
   })
 })

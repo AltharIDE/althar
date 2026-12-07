@@ -1,4 +1,4 @@
-import type { CanvasDownload, CanvasDownloaded, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from '../homes/homes'
@@ -239,6 +239,8 @@ export interface Tells {
   'althar:store-failed': (failure: StoreFailure) => void
   /** A thread to open: a notification clicked, or a prompt it raised itself (`asked`). */
   'althar:open': (threadId: string, asked: boolean) => void
+  /** A link that opens Althar on a project with a task drafted (althar://new), as main read it, or why it can't be opened. */
+  'althar:draft-link': (link: DraftLink) => void
   'althar:maximized': (maximized: boolean) => void
   /** The desktop the window sits on, as it changes; nothing where main doesn't know it yet. */
   'althar:chrome': (chrome: DesktopChrome | undefined) => void
