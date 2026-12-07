@@ -21,7 +21,8 @@ fn invalid() -> io::Error {
     )
 }
 
-fn valid_folder(folder: &str) -> bool {
+/// A repository's folder in a set's: a plain name, never a path.
+pub(crate) fn valid_folder(folder: &str) -> bool {
     (1..=64).contains(&folder.len())
         && folder.as_bytes()[0].is_ascii_alphanumeric()
         && folder.bytes().all(|c| {

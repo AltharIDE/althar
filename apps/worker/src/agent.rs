@@ -45,7 +45,7 @@ use crate::{
     agent_slots::AgentSlots,
     agent_tools::forward_tools,
     agent_workspace::{WorkspaceTransfer, workspace_patch},
-    agent_workspace_set::{AgentWorkspace, WorkspaceSet},
+    agent_workspace_set::{AgentWorkspace, WorkspaceSet, valid_folder},
     althar_relay::{PreviewPace, RelayNames, relayed_channel},
     cleanup::forget_run,
     diagnostic::{DiagnosticJournal, read_credentials},
@@ -55,12 +55,13 @@ use crate::{
     update, valid_id,
     wire::{
         AgentHelperResume, AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes,
-        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunStart, AgentSkillFiles,
-        AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult, AgentWorkerCapability,
-        AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand,
-        AgentWorkerReadiness, AgentWorkerUpdateOutcome, AgentWorkerUpdateState,
-        AgentWorkspaceSetup, AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
-        agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
+        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunReconcile, AgentRunStart,
+        AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult,
+        AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello,
+        AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdateOutcome,
+        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
+        AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
+        agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
@@ -68,6 +69,10 @@ pub(crate) const CHUNK_BYTES: usize = 2048;
 const MAX_CAPABILITIES: usize = 32;
 const MAX_MCP_COMMANDS: usize = 16;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the home has to land what a reconcile sent it before it records the run's end: its heartbeats go on meanwhile.
+const LANDING_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// As many checkouts as a run has repositories, at most.
+const MAX_RECONCILED_CHECKOUTS: usize = 8;
 /// Through Althar's relay a stream's connection is a TCP and a TLS handshake to the home by way of its region's nodes,
 /// and its hello the home's answer from there: twice the time.
 const RELAYED_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1471,6 +1476,8 @@ async fn watch_slot(
         return Ok(SlotEnd::Removed);
     };
 
+    // What a reconcile sent home of its run's folder, which lands there before its end is recorded.
+    let mut brought = false;
     let reply = loop {
         let message = tokio::select! {
             message = slot.message() => message?,
@@ -1547,6 +1554,12 @@ async fn watch_slot(
                     }
                 }
                 let stopped = stopped_by_journal(journal, &run.run_id).await?;
+                // Stopped, what its lead did there since the home's last checkpoint goes home before its folder goes, as
+                // after this worker restarted without it.
+                if stopped && !run.checkouts.is_empty() {
+                    send_home(&mut slot, config, &run).await?;
+                    brought = true;
+                }
                 AgentRunExit {
                     run_id: run.run_id,
                     outcome: if stopped {
@@ -1577,6 +1590,25 @@ async fn watch_slot(
         send(&slot.outgoing, WorkerMessage::Exit(reply)),
     )
     .await??;
+    if brought {
+        // What it sent lands at home first, its heartbeats going meanwhile; then the home records the end, and closes.
+        timeout(LANDING_TIMEOUT, async {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = tokio::time::sleep_until(slot.until) => return Err(invalid("The home stopped renewing the agent lease").into()),
+                    _ = slot.send_heartbeat.tick() => slot.heartbeat().await?,
+                    frame = slot.incoming.message() => match frame?.map(|frame| frame.payload) {
+                        None => return Ok::<(), Failure>(()),
+                        Some(Some(HomeMessage::Heartbeat(heartbeat))) => slot.acknowledge(heartbeat)?,
+                        Some(Some(HomeMessage::Stop(stop))) if stop.run_id == run_id => {}
+                        _ => return Err(invalid("The home sent an unexpected frame after the agent outcome").into()),
+                    },
+                }
+            }
+        })
+        .await??;
+    }
     // A successful end follows the home recording the outcome.
     timeout(REPLY_TIMEOUT, async {
         while let Some(frame) = slot.incoming.message().await? {
@@ -1608,6 +1640,50 @@ async fn watch_slot(
         }
     }
     Ok(SlotEnd::Served)
+}
+
+/// Sends home, as it reconciles a run, what its home asks of the run's folder: each checkout's changes since what the home
+/// last took of it, in order, as a snapshot answers, its heartbeats going meanwhile. One it can't find there goes as
+/// unavailable, and the home keeps its own copy as it was.
+async fn send_home(
+    slot: &mut Slot,
+    config: &AgentConfig,
+    run: &AgentRunReconcile,
+) -> Result<(), Failure> {
+    if run.checkouts.len() > MAX_RECONCILED_CHECKOUTS {
+        return Err(invalid("The home asked for more checkouts than a run has").into());
+    }
+    // Where it opened the run's folder (AgentConfig::resolve): a checkout sent to it, or a repository set's.
+    let folder = valid_id(&run.project_id, "proj_").then(|| {
+        config
+            .root
+            .join(&run.project_id)
+            .join(format!("{}-{}", run.workspace_id, run.run_id))
+    });
+    for asked in &run.checkouts {
+        let path = folder
+            .as_ref()
+            .and_then(|folder| {
+                if asked.directory.is_empty() && asked.workspace_id.is_empty() {
+                    Some(folder.clone())
+                } else if valid_folder(&asked.directory) && valid_id(&asked.workspace_id, "ws_") {
+                    Some(folder.join(&asked.directory))
+                } else {
+                    None
+                }
+            })
+            .filter(|path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir()));
+        let request = AgentSnapshotRequest {
+            run_id: run.run_id.clone(),
+            base_tree: asked.base_tree.clone(),
+            base_head: asked.base_head.clone(),
+            workspace_id: asked.workspace_id.clone(),
+            capture_index: false,
+        };
+        let sent = send_snapshot(slot.outgoing.clone(), path, request, slot.checkpoint_limits);
+        slot.alongside(sent).await??;
+    }
+    Ok(())
 }
 
 /// Whether a run the journal recorded has stopped, stopping it where it hasn't.

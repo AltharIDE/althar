@@ -1859,6 +1859,121 @@ void test(
   },
 )
 
+void test(
+  'the native worker restarted under a lead mid-turn sends its edits home before its folder goes',
+  { timeout: 40_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path } = await fixture(t)
+    const workspaces = join(root, 'workspaces')
+    mkdirSync(workspaces, { mode: 0o700 })
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: repo })
+        .toString()
+        .trim()
+    git('init', '--quiet', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'Home source\n')
+    git('add', 'README.md')
+    git('commit', '--quiet', '-m', 'Base')
+    const head = git('rev-parse', 'HEAD')
+    const tree = git('rev-parse', 'HEAD^{tree}')
+    git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', tree, '-p', head, '-m', 'Snapshot'))
+    const archive = join(root, 'checkout.bundle')
+    git('bundle', 'create', archive, 'refs/althar/worker-snapshot')
+    const bundle = readFileSync(archive)
+    const checkout = {
+      size: bundle.length,
+      head,
+      sha256: createHash('sha256').update(bundle).digest(),
+      contents: async function* () {
+        yield bundle
+      },
+    }
+    // What the home kept of the folder: its checkout as sent. What came of it, and whether the folder was still there.
+    const brought: Array<{ patch: string; head: string; folderThere: boolean }> = []
+    let workspacePath = ''
+    pool.keepRuns({
+      wants: () => undefined,
+      taken: () => undefined,
+      lost: () => undefined,
+      bringHome: () => ({
+        asked: [{ workspaceId: '', directory: '', baseTree: tree, baseHead: head }],
+        take: async (came) => {
+          for (const one of came) {
+            brought.push({ patch: readBytes(one.patch).toString(), head: one.head, folderThere: existsSync(workspacePath) })
+            one.release()
+          }
+        },
+      }),
+    })
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const started = () => {
+      const child = spawn(
+        native,
+        [
+          'https://localhost:' + home.port,
+          homeId,
+          workerId,
+          path('home-ca.pem'),
+          path('enrolled.pem'),
+          path('enrolled.key'),
+          join(root, 'journal'),
+          '--agent-config',
+          config,
+          '--watch',
+        ],
+        { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+      )
+      let stderr = ''
+      child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)))
+      t.after(async () => {
+        if (child.exitCode !== null || child.signalCode !== null) return
+        const done = once(child, 'exit')
+        child.kill('SIGTERM')
+        await done
+      })
+      const until = async (done: () => boolean, why: string, ms = 8000) => {
+        for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(ms) })) {
+          if (done()) return
+        }
+        throw new Error(`${why}\n${stderr}`)
+      }
+      return { child, until }
+    }
+    const first = started()
+    await first.until(() => pool.list(projectId).some((slot) => !slot.busy), 'The worker never connected')
+    const folder = await pool.start(workerId, { ...placement, providerId: '' }, { keep: true, checkout })
+    folder.output.resume()
+    workspacePath = folder.workspacePath
+    let heard = ''
+    const lead = await folder.startHelper!({
+      id: 'proc_' + 'd'.repeat(32),
+      directory: '',
+      providerId,
+      output: (bytes) => void (heard += Buffer.from(bytes).toString()),
+    })
+    await lead.write!(Buffer.from('a prompt\n'))
+    await first.until(() => heard === 'a prompt\n', 'The lead never answered')
+    // Mid-turn, the lead edits its checkout; then the worker goes at once, as its computer restarts.
+    writeFileSync(join(workspacePath, 'README.md'), 'Home source\nedited mid-turn on the worker\n')
+    const gone = once(first.child, 'exit')
+    first.child.kill('SIGKILL')
+    await gone
+    await first.until(() => folder.away?.() === true || !folder.ownsRun(), 'The home never saw the worker go')
+    // Back without the run: the edits come home, the folder still there, and only then does it go.
+    const second = started()
+    await second.until(() => brought.length > 0, 'Nothing came home', 20_000)
+    equal(brought.length, 1)
+    ok(brought[0]!.patch.includes('+edited mid-turn on the worker'), brought[0]!.patch)
+    equal(brought[0]!.head, head)
+    equal(brought[0]!.folderThere, true)
+    await second.until(() => !existsSync(workspacePath), 'The worker kept the folder after its end was recorded')
+    await second.until(() => pool.list(projectId).some((slot) => !slot.busy), 'The worker never came free again')
+  },
+)
+
 const readyFrame = (runId: string, workspacePath = '/private/worker/workspace', toolsPort = 0): AgentWorkerFrame['payload'] => ({
   case: 'ready',
   value: { $typeName: 'althar.worker.v1.AgentRunReady', runId, workspacePath, toolsPort, skillsPath: '', mcpCommands: [], helpers: [] },
@@ -2081,6 +2196,130 @@ void test('a kept run the home doesn’t want is reconciled: stopped, and its en
   await delay(50)
   ok(!runs.has(runId))
 })
+
+void test(
+  'a kept run its worker came back without sends its folder’s last changes home before its end is recorded',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+    const base = 'a'.repeat(40)
+    const head = 'b'.repeat(40)
+    const patch = Buffer.from('diff --git a/notes.md b/notes.md\n+edited on the worker before it restarted\n')
+    const commits = Buffer.from('a bundle of the lead’s commit')
+    const landed: Array<{ workspaceId: string; head: string; patch: string; commits: string; recorded: boolean }> = []
+    const lost: string[] = []
+    let landing: (() => void) | undefined
+    pool.keepRuns({
+      wants: () => undefined,
+      taken: () => undefined,
+      lost: (_worker, runId) => lost.push(runId),
+      bringHome: (_worker, runId) => ({
+        asked: [{ workspaceId: '', directory: '', baseTree: base, baseHead: base }],
+        take: async (brought) => {
+          for (const one of brought)
+            landed.push({
+              workspaceId: one.workspaceId,
+              head: one.head,
+              patch: readBytes(one.patch).toString(),
+              commits: readBytes(one.commits).toString(),
+              // Not recorded yet: the worker keeps the folder until it is.
+              recorded: !runs.has(runId),
+            })
+          await new Promise<void>((resolve) => {
+            landing = resolve
+          })
+        },
+      }),
+    })
+    const worker = connect()
+    worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await worker.read())?.case, 'hello')
+    const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const { runId } = start.value
+    worker.send(readyFrame(runId))
+    await opening
+    worker.call.end()
+    await delay(50)
+    // Back without it, as after the worker restarted: the home asks for what its folder holds as it reconciles it.
+    const again = connect()
+    again.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await again.read())?.case, 'hello')
+    const reconcile = await again.read()
+    ok(reconcile?.case === 'reconcile')
+    equal(reconcile.value.runId, runId)
+    equal(reconcile.value.projectId, projectId)
+    deepEqual(
+      reconcile.value.checkouts.map(({ workspaceId, directory, baseTree, baseHead }) => ({ workspaceId, directory, baseTree, baseHead })),
+      [{ workspaceId: '', directory: '', baseTree: base, baseHead: base }],
+    )
+    const digestOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest()
+    again.send({
+      case: 'snapshot',
+      value: create(AgentSnapshotResultSchema, {
+        runId,
+        workspaceId: '',
+        tree: 'c'.repeat(40),
+        head,
+        size: patch.byteLength,
+        sha256: digestOf(patch),
+        commitsSize: commits.byteLength,
+        commitsSha256: digestOf(commits),
+      }),
+    })
+    again.send({ case: 'patch', value: create(AgentRunBytesSchema, { runId, data: patch }) })
+    again.send({ case: 'commits', value: create(AgentRunBytesSchema, { runId, data: commits }) })
+    again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
+    for await (const _ of setInterval(10, undefined, { signal: AbortSignal.timeout(5_000) })) if (landing !== undefined) break
+    deepEqual(landed, [{ workspaceId: '', head, patch: patch.toString(), commits: commits.toString(), recorded: false }])
+    // Its heartbeats go on while the changes land, and its end waits for them.
+    again.send({ case: 'heartbeat', value: create(AgentWorkerHeartbeatSchema, { sequence: 1 }) })
+    equal((await again.read())?.case, 'heartbeat')
+    ok(runs.has(runId))
+    landing?.()
+    equal(await again.read(), undefined)
+    ok(!runs.has(runId))
+    deepEqual(lost, [runId])
+  },
+)
+
+void test(
+  'a worker of an older release reconciled so sends nothing home: its end is recorded as it says it',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+    const taken: number[] = []
+    pool.keepRuns({
+      wants: () => undefined,
+      taken: () => undefined,
+      lost: () => undefined,
+      bringHome: () => ({
+        asked: [{ workspaceId: '', directory: '', baseTree: 'a'.repeat(40), baseHead: 'a'.repeat(40) }],
+        take: async (brought) => void taken.push(brought.length),
+      }),
+    })
+    const worker = connect()
+    worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await worker.read())?.case, 'hello')
+    const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const { runId } = start.value
+    worker.send(readyFrame(runId))
+    await opening
+    worker.call.end()
+    await delay(50)
+    const again = connect()
+    again.send(hello(workerId, journalId, true, false, false, false, false, newer))
+    equal((await again.read())?.case, 'hello')
+    ok((await again.read())?.case === 'reconcile')
+    again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
+    equal(await again.read(), undefined)
+    deepEqual(taken, [0])
+    ok(!runs.has(runId))
+  },
+)
 
 void test('a kept run waits, neither taken up nor stopped, until the home has what takes kept runs up', { timeout: 15_000 }, async (t) => {
   const { pool, connect, runs } = await fixture(t, homeId, { many: true, takesKeptRuns: true })

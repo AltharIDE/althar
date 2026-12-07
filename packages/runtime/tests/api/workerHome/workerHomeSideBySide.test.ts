@@ -339,6 +339,116 @@ it.live('takes up a folder its worker kept while the home restarted: its work co
   }),
 )
 
+/** A change to a worktree's README as a worker sends it: its patch against the tree the home last took, and the tree after. */
+const changeOf = (worktree: string, text: string) => {
+  const git = (args: Array<string>, env: Record<string, string> = {}) =>
+    execFileSync('git', args, { cwd: worktree, env: { ...process.env, ...env } })
+      .toString()
+      .trim()
+  const base = { head: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) }
+  const index = join(mkdtempSync(join(tmpdir(), 'althar-index-')), 'index')
+  const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: worktree, input: text }).toString().trim()
+  git(['read-tree', base.tree], { GIT_INDEX_FILE: index })
+  git(['update-index', '--cacheinfo', `100644,${blob},README.md`], { GIT_INDEX_FILE: index })
+  const tree = git(['write-tree'], { GIT_INDEX_FILE: index })
+  const patch = execFileSync('git', ['diff', '--binary', base.tree, tree], { cwd: worktree })
+  return { base, tree, patch }
+}
+
+it.live(
+  'brings a task’s last changes home as its worker reconciles the folder it came back without, before the task opens there again',
+  () =>
+    Effect.gen(function* () {
+      const worker = newerWorker()
+      const { ledger, folders, lost } = ledgerOf()
+      const worktree = repository()
+      const workspaceId = 'ws_' + 'b'.repeat(32)
+      const service = workerExecution(
+        () => worker.pool,
+        () => ledger,
+        undefined,
+        Duration.hours(1),
+      )
+      const scope = yield* Scope.make()
+      yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '6'.repeat(32))).pipe(Scope.provide(scope))
+      const [runId] = [...folders.keys()]
+      // Mid-turn, the worker restarts: its folder's run there ends without the home asking.
+      worker.ends.get(runId!)?.()
+      // Gone: the home says its copy is behind the folder its worker keeps.
+      yield* waitFor(() => service.behind!(worktree) !== undefined)
+      const change = changeOf(worktree, '# Meridian\nEdited on the worker before it restarted.\n')
+      // Back without it: as the worker reconciles the run, the home asks for its checkout from what it last took of it.
+      const bringing = service.kept!.bringHome!(workerId, runId!)
+      assert.deepStrictEqual(bringing?.asked, [{ workspaceId: '', directory: '', baseTree: change.base.tree, baseHead: change.base.head }])
+      // As the worker pool says it lost the run: not while its changes are on their way.
+      service.kept!.lost(workerId, runId!)
+      assert.strictEqual(lost.size, 0)
+      // The task opening there again meanwhile waits for them: its lead starts from all its work.
+      const runs = worker.asked.runs.length
+      const reopening = Effect.runFork(Effect.scoped(service.startCommand!(run(worktree, workspaceId, 'proc_' + '7'.repeat(32)))))
+      for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow
+      assert.strictEqual(worker.asked.runs.length, runs)
+      let released = false
+      yield* Effect.promise(() =>
+        bringing!.take(
+          [
+            {
+              workspaceId: '',
+              tree: change.tree,
+              head: change.base.head,
+              patch: change.patch,
+              commits: Buffer.alloc(0),
+              release: () => {
+                released = true
+              },
+            },
+          ],
+          true,
+        ),
+      )
+      assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), '# Meridian\nEdited on the worker before it restarted.\n')
+      assert.isTrue(released)
+      assert.isUndefined(service.behind!(worktree))
+      assert.strictEqual(lost.size, 0)
+      yield* Fiber.join(reopening)
+      assert.strictEqual(worker.asked.runs.length, runs + 1)
+      yield* Scope.close(scope, Exit.void)
+    }),
+)
+
+it.live('says the home’s copy is from its last checkpoint where a worker reconciled so sends nothing home', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders, lost } = ledgerOf()
+    const worktree = repository()
+    const workspaceId = 'ws_' + '9'.repeat(32)
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+    )
+    const scope = yield* Scope.make()
+    yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '8'.repeat(32))).pipe(Scope.provide(scope))
+    const [runId] = [...folders.keys()]
+    worker.ends.get(runId!)?.()
+    // Gone: the home says its copy is behind the folder its worker keeps.
+    yield* waitFor(() => service.behind!(worktree) !== undefined)
+    // Its stream ends before the worker says how the run ended: nothing is said lost, and it is asked for again.
+    const first = service.kept!.bringHome!(workerId, runId!)
+    service.kept!.lost(workerId, runId!)
+    yield* Effect.promise(() => first!.take([], false))
+    assert.strictEqual(lost.size, 0)
+    assert.include(service.behind!(worktree), 'keeps the task’s folder there')
+    const bringing = service.kept!.bringHome!(workerId, runId!)
+    // A worker of an older release: nothing comes.
+    yield* Effect.promise(() => bringing!.take([], true))
+    assert.isTrue(lost.has(runId!))
+    assert.include(service.behind!(worktree), 'stopped keeping the task’s folder')
+    yield* Scope.close(scope, Exit.void)
+  }),
+)
+
 it.live('brings refs the home brought a kept folder meanwhile before it is taken up, so a lead joining it finds them', () =>
   Effect.gen(function* () {
     const worker = newerWorker()

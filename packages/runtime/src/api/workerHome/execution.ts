@@ -225,6 +225,8 @@ export const workerExecution = (
   const closing = new Map<string, Promise<void>>()
   /** Where a folder closed without its last changes coming home, by worktree: what to say of the home's copy. */
   const behindAt = new Map<string, string>()
+  /** Runs whose folder's last changes come home as their worker reconciles them (`kept.bringHome`): not lost unless they don't. */
+  const bringing = new Set<string>()
   /**
    * Each worktree whose task's folder is opening on its worker now, or being taken up again, by when that is over: a ref
    * asked for meanwhile waits for it, then goes into the open folder, so nothing joins it before what it was asked to have.
@@ -345,6 +347,19 @@ export const workerExecution = (
       if (recordOf(lost.record)?.entries.some((entry) => entry.worktree === worktree) === true)
         return { workerId: lost.workerId, lost: true }
     return undefined
+  }
+  /**
+   * A task's folder its worker stopped keeping before the home took it up, as after it restarted, without its last changes
+   * (`home`, the worktrees they came home to, aside): kept past its run's end to say so, through a restart too, until it
+   * opens again.
+   */
+  const lostFolder = (workerId: string, runId: string, home: ReadonlySet<string> = new Set()) => {
+    const folders = ledger?.()?.folders
+    const record = recordOf(folders?.of(workerId, runId))
+    if (record === undefined || !record.entries.some((entry) => existsSync(entry.worktree) && !home.has(entry.worktree))) return
+    folders?.lose?.(runId)
+    for (const entry of record.entries)
+      if (!workspaces.has(entry.worktree) && !home.has(entry.worktree)) behindAt.set(entry.worktree, behindWords(workerId, 'lost'))
   }
   /** What to say of a worktree's home copy: behind its open folder, or one its worker keeps or stopped keeping. */
   const behindOf = (worktree: string) => {
@@ -972,6 +987,13 @@ export const workerExecution = (
             for (let waited = 0; waited < Duration.toMillis(TAKING_UP_FOR); waited += 100) {
               const found = holdAt(input)
               if (found?.hold.shared === true) return found
+              // Reconciled instead, as its worker came back without it: nothing will be taken up.
+              if (
+                ledger?.()
+                  ?.outstanding?.(input.workerId)
+                  .some((run) => run.workspaceId === input.workspaceId) !== true
+              )
+                return undefined
               yield* Effect.sleep(Duration.millis(100))
             }
             return undefined
@@ -1536,12 +1558,64 @@ export const workerExecution = (
       },
       taken: takeUp,
       lost: (workerId, runId) => {
-        const folders = ledger?.()?.folders
-        const record = recordOf(folders?.of(workerId, runId))
-        // Its worktree still here: what it says of the home's copy is kept, through a restart too, until it opens again.
-        if (record === undefined || !record.entries.some((entry) => existsSync(entry.worktree))) return
-        folders?.lose?.(runId)
-        for (const entry of record.entries) if (!workspaces.has(entry.worktree)) behindAt.set(entry.worktree, behindWords(workerId, 'lost'))
+        if (!bringing.has(runId)) lostFolder(workerId, runId)
+      },
+      bringHome: (workerId, runId) => {
+        const record = recordOf(ledger?.()?.folders?.of(workerId, runId))
+        const [first] = record?.entries ?? []
+        // A sync under way as the home went leaves its base to what its checkout says (`takeUp`): its last checkpoint stands.
+        if (
+          record === undefined ||
+          first === undefined ||
+          record.entries.some((entry) => entry.pending !== undefined || !existsSync(entry.worktree) || workspaces.has(entry.worktree))
+        )
+          return undefined
+        // The task opening again there waits for it, as for a folder closing: its lead then starts from all its work.
+        let landed = () => {}
+        const done = new Promise<void>((resolve) => {
+          landed = resolve
+        })
+        closing.set(first.worktree, done)
+        bringing.add(runId)
+        return {
+          asked: record.entries.map((entry) => ({
+            workspaceId: entry.workspaceId ?? '',
+            directory: entry.directory,
+            baseTree: entry.base.tree,
+            baseHead: entry.base.head,
+          })),
+          take: (brought, said) =>
+            Effect.runPromise(
+              Effect.gen(function* () {
+                const home = new Set<string>()
+                for (const one of brought) {
+                  const entry = record.entries.find((each) => (each.workspaceId ?? '') === one.workspaceId)
+                  if (entry === undefined) continue
+                  const took = yield* Effect.exit(acceptWorkerPatch(entry.worktree, entry.base, one))
+                  if (took._tag === 'Success') home.add(entry.worktree)
+                  else
+                    yield* Effect.logWarning('A task’s last changes on its worker couldn’t come home').pipe(
+                      Effect.annotateLogs({ worker: workerId, run: runId, cause: Cause.pretty(took.cause) }),
+                    )
+                }
+                for (const worktree of home) behindAt.delete(worktree)
+                // All of it home, nothing is said of its folder any more, as an earlier try may have.
+                if (home.size === record.entries.length) ledger?.()?.folders?.forget?.(runId)
+                // What didn't come, though the worker said how the run ended, is said as before: the home's copy is from its
+                // last checkpoint. Where its stream ended first, it is asked for again as the worker comes back.
+                else if (said) lostFolder(workerId, runId, home)
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    for (const one of brought) one.release()
+                    bringing.delete(runId)
+                    if (closing.get(first.worktree) === done) closing.delete(first.worktree)
+                    landed()
+                  }),
+                ),
+              ),
+            ),
+        }
       },
     },
     readFile: (input) =>
