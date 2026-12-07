@@ -121,7 +121,9 @@ checkout or a task's folder.
   the host, as the conflict sweep fetches it. The coordinator's turn says
   what it couldn't fetch: that the copy may be out of date, and when Althar
   last fetched it, as a stamp beside the mirror says (git's own FETCH_HEAD
-  is written by a fetch that fails too). So the coordinator's own `git
+  is written by a fetch that fails too). It is said once, as it happens,
+  and again with a brief or after a compaction, not every turn it stays
+  so. So the coordinator's own `git
   fetch` brings the remote as of its last turn, or of the last merge or
   push Althar saw, and its `git fetch`, `git tag` and anything else it
   writes stay in the copy, which is thrown away. Althar's own git never

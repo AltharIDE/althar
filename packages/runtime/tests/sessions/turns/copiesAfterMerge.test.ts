@@ -238,6 +238,8 @@ describe("the coordinator's copies", () => {
       assert.include(now.prompt, 'may be out of date')
       // Nothing fetched since, so it says when it last did.
       assert.strictEqual(readFileSync(stamp, 'utf8'), last)
+      // Told once: the next turn, the host still silent, isn't told again.
+      assert.notInclude((yield* asked('And now?')).prompt, 'may be out of date')
     }).pipe(Effect.provide(layer))
   })
 

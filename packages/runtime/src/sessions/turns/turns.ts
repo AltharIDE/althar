@@ -234,8 +234,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
    * made fresh with no turn of the coordinator's since, which may have written in them, nor a merge or a push Althar made
    * or heard of on the project's code host (null where either may have); the refresh under way, which a turn waits for
    * rather than making its own; how many times the host moved, so a refresh it moved during isn't taken for fresh; whether
-   * a turn reads them now, when nothing makes them again under it; and how they were last made, which the turn is told
-   * where the host didn't answer. So a turn goes out at once where the person took longer to answer than the copies took to
+   * a turn reads them now, when nothing makes them again under it; how they were last made, and what the coordinator was
+   * last told of a host that didn't answer. So a turn goes out at once where the person took longer to answer than the copies took to
    * make, as they nearly always do; they are never older than COPIES_FRESH, nor from before a merge or a push Althar
    * recorded (DEV-324).
    */
@@ -248,13 +248,14 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       moved: number
       reading: boolean
       made: CoordinatorFolder | undefined
+      told: string | null
     }
   >()
 
   const copiesState = (projectId: string) => {
     const known = copiesOf.get(projectId)
     if (known !== undefined) return known
-    const made = { at: null, under: undefined, refreshing: false, moved: 0, reading: false, made: undefined }
+    const made = { at: null, under: undefined, refreshing: false, moved: 0, reading: false, made: undefined, told: null }
     copiesOf.set(projectId, made)
     return made
   }
@@ -565,8 +566,13 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         knowsTime && brief === undefined && !compacting && timeAgain(timeBefore, running.turnEndedAt, timeNow, zone)
           ? timeAgainLine(timeNow, zone)
           : null
-      // Where a host didn't answer as its copies were made, the coordinator is told they may be out of date, every turn they are.
-      const copiesNews = readsCopies ? copiesSaid(thread.projectId, zone) : null
+      // Where a host didn't answer as its copies were made, the coordinator is told they may be out of date: as they become so,
+      // or as of another time, and again with its brief or after a compaction, rather than every turn they stay so.
+      const copiesNote = readsCopies ? copiesSaid(thread.projectId, zone) : null
+      const copiesNews =
+        copiesNote !== null && (copiesNote !== copiesState(thread.projectId).told || brief !== undefined || records !== null)
+          ? copiesNote
+          : null
       const withRecords = (...news: Array<string | null>) =>
         [timeNews, records, copiesNews, ...news].filter((part) => part !== null).join('\n\n') || null
       const added = [setUp, asked === null ? null : sentWithWords(asked), knowsTime ? timeLine(timeNow, zone) : null].filter(
@@ -654,6 +660,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         if (readsCopies) yield* copiesLeft(thread.projectId)
         return true
       }
+      if (readsCopies) copiesState(thread.projectId).told = copiesNote
       running.goalRoundTurn = goalRound ? turnId : undefined
       // System-only plan turns before the person speaks have no chat message to undo.
       // Once chat undo is available, keep later system turns in the same restorable suffix.
