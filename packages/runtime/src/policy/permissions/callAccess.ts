@@ -227,6 +227,7 @@ export const callAccess = {
   SetAgentOff: personal,
   GetServerDetail: personal,
   CheckServers: personal,
+  CheckSetup: personal,
   AddServer: personal,
   RemoveServer: personal,
   SetToolSync: personal,
