@@ -1,5 +1,5 @@
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{self, Read},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -398,6 +398,23 @@ pub(crate) async fn send_file(
 /// Where a run's canvases are kept, beneath its folder: a repository set's, above its repositories.
 const CANVASES: &str = ".althar/canvases";
 
+/// Why a run's canvases couldn't be listed, as its home is told: nothing where there is no canvases' folder at all, so
+/// the home keeps its own; else why, so it keeps the run. A file or folder gone beneath one that is there, as the listing
+/// walked it, is a listing that failed, not a folder that isn't there.
+fn canvases_problem(error: &io::Error, root: Option<&Path>) -> String {
+    let absent = error.kind() == io::ErrorKind::NotFound
+        && root.is_some_and(|root| {
+            matches!(fs::symlink_metadata(root.join(CANVASES)), Err(gone) if gone.kind() == io::ErrorKind::NotFound)
+        });
+    match error.kind() {
+        _ if absent => String::new(),
+        io::ErrorKind::FileTooLarge => {
+            "The task’s canvases there hold too many files to send at once.".to_owned()
+        }
+        _ => "The worker couldn’t list the task’s canvases there.".to_owned(),
+    }
+}
+
 /// Sends a run's canvases home as its home reconciles it (`AgentRunReconcile.canvases`): their listing, then each file it
 /// listed, in order, all with the one reference the home gave. Unavailable where there is no such folder; where there is
 /// and it can't be listed whole (too many files, too deep, unreadable), unavailable with why, so its home keeps the run.
@@ -415,13 +432,7 @@ pub(crate) async fn send_canvases(
     let files = match listed {
         Ok(files) => files,
         Err(error) => {
-            let problem = match error.kind() {
-                io::ErrorKind::NotFound => String::new(),
-                io::ErrorKind::FileTooLarge => {
-                    "The task’s canvases there hold too many files to send at once.".to_owned()
-                }
-                _ => "The worker couldn’t list the task’s canvases there.".to_owned(),
-            };
+            let problem = canvases_problem(&error, root.as_deref());
             return send(
                 &outgoing,
                 WorkerMessage::FileListing(AgentFileListing {
@@ -655,10 +666,14 @@ mod tests {
             )?;
         }
         let (outgoing, frames) = mpsc::channel(16);
-        send_canvases(outgoing, Some(root), file()).await?;
+        send_canvases(outgoing, Some(root.clone()), file()).await?;
         let refused = listing(said(frames));
         assert!(refused.unavailable);
         assert!(refused.problem.contains("too many files"));
+        // Something gone beneath a canvases' folder that is there, as the listing walked it: it failed, and says so.
+        let gone = io::Error::from(io::ErrorKind::NotFound);
+        assert!(canvases_problem(&gone, Some(&root)).contains("couldn’t list"));
+        assert!(canvases_problem(&gone, Some(&root.join("elsewhere"))).is_empty());
         Ok(())
     }
 
