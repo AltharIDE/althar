@@ -120,6 +120,8 @@ function TableCard({
       source={file.whole}
       kind={file.kind}
       loading={first.isPending}
+      // Rows that couldn't be counted (gone since, or grown too large) never will be: their line keeps no place for them.
+      counting={total === undefined && !counted.isError}
       {...(page === undefined ? (file.size === null ? {} : { size: file.size }) : { size: bytesText(page.bytes) })}
       {...(refused !== null
         ? // One that doesn't read as a table opens all the same, to its source under what is wrong.

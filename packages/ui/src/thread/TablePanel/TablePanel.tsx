@@ -113,6 +113,7 @@ export function TablePanel({
       onClose={onClose}
       onKeyDown={keys}
       text={t}
+      headClassName={s.head}
       head={
         <>
           <SidePanelTitle>{name}</SidePanelTitle>

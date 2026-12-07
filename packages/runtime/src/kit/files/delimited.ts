@@ -45,10 +45,23 @@ export interface Rows {
 
 const decoder = new TextDecoder()
 
-/** A cell's text: a quoted one without its quotes, its doubled quotes made one. */
+/** The most of a cell kept, in characters: a table shows no more of one, and its source has it whole. */
+export const CELL_KEPT = 4096
+
+/** As many bytes as a cell kept can take: a character takes at most four, and a doubled quote two. */
+const CELL_BYTES = CELL_KEPT * 4
+
+/**
+ * A cell's text: a quoted one without its quotes, its doubled quotes made one; one longer than CELL_KEPT cut short
+ * with …, decoded no further than that, so a cell of megabytes is never read whole into a row.
+ */
 const cellOf = (bytes: Uint8Array, from: number, to: number, quoted: boolean, doubled: boolean) => {
-  const text = decoder.decode(bytes.subarray(from, to))
-  return quoted && doubled ? text.replaceAll('""', '"') : text
+  const read = decoder.decode(bytes.subarray(from, Math.min(to, from + CELL_BYTES)))
+  const text = quoted && doubled ? read.replaceAll('""', '"') : read
+  if (text.length <= CELL_KEPT) return text
+  // Never half of a character two units long.
+  const unit = text.charCodeAt(CELL_KEPT - 1)
+  return `${text.slice(0, unit >= 0xd800 && unit <= 0xdbff ? CELL_KEPT - 1 : CELL_KEPT)}…`
 }
 
 /** Where one row from `at` ends: past its line's end, with its cells and the line ends it took; or why it couldn't. */

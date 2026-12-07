@@ -1,9 +1,9 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 
-import { type DocRef, TablePanel, type TableWay } from '@althar/ui/thread'
+import { type DocRef, TablePanel, type TableRef, type TableWay } from '@althar/ui/thread'
 
-import { refusedAs, type TablePage, type TablePlace } from '@althar/contracts'
+import { refusedAs, TABLE_PAGE, type TablePage, type TablePlace } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
@@ -17,11 +17,15 @@ import { wholePath } from '../items/handed'
  * those read, never the whole file at once; how many rows it has, counted
  * apart; and its source, read only once it is asked for, or where it doesn't
  * read as a table, under what is wrong. Each is read again at a new version,
- * as the agent changes it.
+ * as the agent changes it, what it showed standing until the new one is read.
  */
 
-/** How many rows the panel holds: past them it says how many there are, and the editor has the rest. */
-export const HELD = 5_000
+/** How many cells the panel holds, in so many rows at most: past them it says how many rows there are, and the editor has the rest. */
+const HELD_CELLS = 150_000
+const HELD_ROWS = 5_000
+
+/** How many rows of a table so many columns wide the panel holds: as many as HELD_CELLS make, up to HELD_ROWS, and a page at least. */
+const heldOf = (columns: number) => Math.min(HELD_ROWS, Math.max(TABLE_PAGE, Math.floor(HELD_CELLS / Math.max(1, columns))))
 
 export function TableDocument({
   threadId,
@@ -63,14 +67,29 @@ export function TableDocument({
   const first = read[0]
   const next = read.length === pages.length ? (read.at(-1)?.next ?? null) : null
   const rows = read.flatMap((page) => page.rows)
+  const held = heldOf(first?.head.length ?? 0)
   const counted = useQuery({ ...reads(client).tableRows(threadId, source, version), enabled: first?.next != null })
   // Read to its end, it has the rows read; otherwise as many as were counted.
   const total = first === undefined ? undefined : read.length === pages.length && next === null ? rows.length : counted.data?.rows
+  // What it showed last stands while a new version's first page and count are read, so nothing it showed goes blank or
+  // loses its place: at first, what its card read; then each table it draws, kept as it draws it.
+  const [shown, setShown] = useState<TableRef | undefined>(doc.table)
+  const fresh: TableRef | undefined =
+    first === undefined
+      ? undefined
+      : {
+          head: first.head,
+          rows: rows.length > held ? rows.slice(0, held) : rows,
+          ...(total !== undefined ? { total } : counted.isPending && shown?.total !== undefined ? { total: shown.total } : {}),
+        }
+  if (fresh !== undefined && !drawn(shown, fresh)) setShown(fresh)
+  const table = fresh ?? shown
   // Its first rows may read while a later one doesn't, which a later page or counting them finds.
   const failed =
     pages.find((page) => page.isError)?.error ??
     (counted.isError && refusedAs(counted.error, 'TableRefused', 'broken') ? counted.error : null)
-  const more = next !== null && rows.length < HELD
+  // A page still being read is more to come: nothing says the rows stop there while it is.
+  const more = (next !== null || pages.some((page) => page.isPending)) && rows.length < held
   const nextByte = next?.byte
   const nextLine = next?.line
   const onMore = useCallback(() => {
@@ -99,11 +118,7 @@ export function TableDocument({
   return (
     <TablePanel
       path={doc.path ?? source}
-      {...(first === undefined
-        ? {}
-        : {
-            table: { head: first.head, rows: rows.length > HELD ? rows.slice(0, HELD) : rows, ...(total === undefined ? {} : { total }) },
-          })}
+      {...(table === undefined ? {} : { table })}
       more={more}
       onMore={onMore}
       {...(failed === null ? {} : { error: messageOf(failed) })}
@@ -115,3 +130,11 @@ export function TableDocument({
     />
   )
 }
+
+/** Whether a table kept is one drawn now: the same head, as many rows, the same last one, and the same count. */
+const drawn = (kept: TableRef | undefined, now: TableRef) =>
+  kept !== undefined &&
+  kept.head === now.head &&
+  kept.rows.length === now.rows.length &&
+  kept.rows.at(-1) === now.rows.at(-1) &&
+  kept.total === now.total

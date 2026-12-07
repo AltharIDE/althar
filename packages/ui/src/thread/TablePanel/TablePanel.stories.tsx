@@ -25,13 +25,16 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/* Where the panel lives: a column beside the thread. */
-const beside: Decorator = (Story) => (
-  <div style={{ display: 'grid', gridTemplateColumns: '1fr 520px', height: '100vh' }}>
-    <div />
-    <Story />
-  </div>
-)
+/* Where the panel lives: a column beside the thread, 520 pixels wide, or as narrow as it goes. */
+const besideAt =
+  (width: number): Decorator =>
+  (Story) => (
+    <div style={{ display: 'grid', gridTemplateColumns: `1fr ${width}px`, height: '100vh' }}>
+      <div />
+      <Story />
+    </div>
+  )
+const beside = besideAt(520)
 
 /** A small file, whole: its head, its rows, numbers to the right, and how many rows it has. */
 export const Small: Story = {
@@ -95,9 +98,33 @@ export const Source: Story = {
     const c = within(canvasElement)
     await expect(c.getByText(/2026-11-02,14/)).toBeInTheDocument()
     await expect(c.getByRole('button', { name: /Copy/ })).toBeInTheDocument()
+  },
+}
+
+/** Back from its source to the table, by the switch: Copy goes with the source. */
+export const BackToTable: Story = {
+  args: { defaultWay: 'source' },
+  decorators: [beside],
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
     await userEvent.click(c.getByRole('radio', { name: 'Table' }))
     await expect(c.getByRole('columnheader', { name: 'day' })).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: /Copy/ })).not.toBeInTheDocument()
+  },
+}
+
+/** As narrow as the panel goes, a long name: its path gives way first, then its count, whole, and its name is cut last. */
+export const Narrow: Story = {
+  args: {
+    path: 'exports/partners/refunds-2026-11-by-partner-and-day.csv',
+    table: refundsInMonth(),
+    more: true,
+    source: csvOf(refundsInMonth(60)),
+  },
+  decorators: [besideAt(360)],
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('12,480 rows')).toBeInTheDocument()
   },
 }
 

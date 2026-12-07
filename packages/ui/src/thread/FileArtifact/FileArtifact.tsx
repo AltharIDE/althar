@@ -60,6 +60,11 @@ export type FileArtifactProps = RootProps<
      * that doesn't read as a table: what is wrong opens it in the panel, to its source.
      */
     table?: TableRef
+    /**
+     * A table's rows are still being counted: the line under its preview keeps its place until they are, so nothing
+     * moves as the count comes. On while its `total` is undefined, unless they can't be counted.
+     */
+    counting?: boolean
     /** Its contents are still being read: the preview's place shows, without words. */
     loading?: boolean
     /** Its contents couldn't be read, in words: shown where the preview would be. */
@@ -86,6 +91,7 @@ export function FileArtifact({
   lines,
   body,
   table,
+  counting = table?.total === undefined,
   loading = false,
   error,
   preview = 4,
@@ -178,7 +184,7 @@ export function FileArtifact({
       ) : table !== undefined ? (
         tabled ? (
           <div className={cx(s.preview, s.tabled, openDoc && s.opens)}>
-            <TablePreview table={table} text={t} />
+            <TablePreview table={table} counting={counting} text={t} />
             {more}
           </div>
         ) : (
@@ -199,7 +205,7 @@ export function FileArtifact({
 }
 
 /** A table's first rows and columns, and a quiet line under them saying how many more there are, once they are counted. */
-function TablePreview({ table, text: t }: { table: TableRef; text: FileArtifactText }) {
+function TablePreview({ table, counting, text: t }: { table: TableRef; counting: boolean; text: FileArtifactText }) {
   const head = table.head.slice(0, PREVIEW_COLUMNS)
   const rows = table.rows.slice(0, PREVIEW_ROWS).map((row) => row.slice(0, PREVIEW_COLUMNS))
   const columns = columnsOf(head, rows, { least: 3, most: 24 })
@@ -209,7 +215,6 @@ function TablePreview({ table, text: t }: { table: TableRef; text: FileArtifactT
     wide <= head.length ? undefined : t.moreColumns(wide - head.length),
   ].filter((fact) => fact !== undefined)
   // Rows not yet counted keep the line's place, so nothing moves as the count comes.
-  const counting = table.total === undefined
   return (
     <>
       <Table

@@ -25,10 +25,11 @@ describe('Table', () => {
     expect([...document.querySelectorAll('col')].map((col) => col.style.width)).toEqual(['calc(4ch + 24px)', 'calc(12ch + 24px)'])
   })
 
-  it('shares the width there is by the widths it is given, where it fits', () => {
+  it('shares the width there is by the widths it is given, and each cell’s room, where it fits', () => {
     render(<Table head={['a', 'b']} rows={[['1', '2']]} widths={[10, 30]} fit />)
     expect(screen.getByRole('table').style.width).toBe('')
-    expect([...document.querySelectorAll('col')].map((col) => col.style.width)).toEqual(['25%', '75%'])
+    // 10 and 30 characters, each with three of room: 13 and 33 of 46.
+    expect([...document.querySelectorAll('col')].map((col) => col.style.width)).toEqual(['28.26%', '71.74%'])
   })
 
   it('draws no column widths where it is given none', () => {

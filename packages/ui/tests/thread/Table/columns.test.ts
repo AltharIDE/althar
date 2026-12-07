@@ -38,6 +38,11 @@ describe('columnsOf', () => {
     expect(align).toEqual([null, 'right', null, null])
   })
 
+  it('gives a column of numbers a character more than its longest, for figures set each as wide as the widest', () => {
+    const { widths } = columnsOf(['n', 'name'], [['1234567', 'Ada Lovelace']], { least: 4, most: 40 })
+    expect(widths).toEqual([8, 12])
+  })
+
   it('has as many columns as its widest row, past its head', () => {
     const { widths, align } = columnsOf(['a'], [['1', 'two', '3']])
     expect(widths).toHaveLength(3)

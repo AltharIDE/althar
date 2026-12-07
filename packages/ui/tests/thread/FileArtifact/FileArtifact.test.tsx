@@ -83,4 +83,17 @@ describe('FileArtifact', () => {
     )
     expect(screen.getByText('1,201 more rows')).toBeInTheDocument()
   })
+
+  it('keeps no place for a count that can’t come: rows that couldn’t be counted leave only the columns past those shown', () => {
+    const head = ['a', 'b']
+    const rows = [['a0', 'b0']]
+    const { container, rerender } = render(<FileArtifact path="small.csv" kind="CSV" table={{ head, rows }} />)
+    // Counting: the line is there, and says nothing.
+    expect(container.querySelector('[role="region"]')?.nextElementSibling?.textContent).toBe('\u00a0')
+    rerender(<FileArtifact path="small.csv" kind="CSV" table={{ head, rows }} counting={false} />)
+    expect(container.querySelector('[role="region"]')?.nextElementSibling).toBeNull()
+    const wide = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    rerender(<FileArtifact path="wide.csv" kind="CSV" table={{ head: wide, rows: [wide] }} counting={false} />)
+    expect(screen.getByText('1 more column')).toBeInTheDocument()
+  })
 })

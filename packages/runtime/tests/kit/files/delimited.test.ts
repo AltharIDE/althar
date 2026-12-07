@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { markOf, rowsIn, separatorOf } from '../../../src/kit/files/delimited'
+import { CELL_KEPT, markOf, rowsIn, separatorOf } from '../../../src/kit/files/delimited'
 
 const COMMA = 0x2c
 const TAB = 0x09
@@ -88,6 +88,17 @@ describe('a CSV or TSV read as a table', () => {
       assert.deepStrictEqual([...first.rows, ...rest.rows], rows(text).rows, `cut at ${cut}`)
       assert.strictEqual(rest.line, 5, `cut at ${cut}`)
     }
+  })
+
+  it('keeps no more of a long cell than a table shows, cut short, and never half a character', () => {
+    const long = 'x'.repeat(100 * 1024)
+    const [row] = rows(`a,"${long}",b\n`).rows
+    assert.deepStrictEqual([row?.[0], row?.[1]?.length, row?.[1]?.endsWith('x…'), row?.[2]], ['a', CELL_KEPT + 1, true, 'b'])
+    // Doubled quotes are made one before it is cut; a character of two units is kept whole or left out.
+    assert.strictEqual(rows(`"${'""'.repeat(CELL_KEPT + 10)}"\n`).rows[0]?.[0], `${'"'.repeat(CELL_KEPT)}…`)
+    assert.strictEqual(rows(`${'x'.repeat(CELL_KEPT - 1)}${'☕'.repeat(10)}\n`).rows[0]?.[0], `${'x'.repeat(CELL_KEPT - 1)}☕…`)
+    assert.strictEqual(rows(`${'x'.repeat(CELL_KEPT - 1)}${'😀'.repeat(10)}\n`).rows[0]?.[0], `${'x'.repeat(CELL_KEPT - 1)}…`)
+    assert.strictEqual(rows(`${'x'.repeat(CELL_KEPT)}\n`).rows[0]?.[0], 'x'.repeat(CELL_KEPT))
   })
 
   it('reads at most as many rows as asked, and counts them without their cells', () => {

@@ -95,10 +95,10 @@ export function Table({
 
 const NONE: readonly (ColumnAlign | null)[] = []
 
-/** How a column's values sit, where it says. */
+/** How a column's values sit, where it says: to the right, their figures each as wide, so numbers line up by digit. */
 const sits = (align: readonly (ColumnAlign | null)[], j: number) => {
   const a = align[j]
-  return a === undefined || a === null ? undefined : { textAlign: a }
+  return a === undefined || a === null ? undefined : a === 'right' ? { textAlign: a, fontVariantNumeric: 'tabular-nums' } : { textAlign: a }
 }
 
 /** A value cut short to its column's width, whole, for its hover; where it is words. */
@@ -143,5 +143,9 @@ const sum = (widths: readonly number[]) => widths.reduce((all, w) => all + w, 0)
 /** How wide columns of these widths are, in characters, each with its cell's room either side. */
 const widthOf = (widths: readonly number[]) => `calc(${sum(widths)}ch + ${widths.length * 24}px)`
 
-/** A column's share of the width there is, by its width among all of them. */
-const shareOf = (widths: readonly number[], w: number) => `${((w / Math.max(1, sum(widths))) * 100).toFixed(2)}%`
+/** A cell's room either side, 24 pixels, in characters, near enough. */
+const ROOM = 3
+
+/** A column's share of the width there is, by its width and its cell's room among all of them. */
+const shareOf = (widths: readonly number[], w: number) =>
+  `${(((w + ROOM) / Math.max(1, sum(widths) + ROOM * widths.length)) * 100).toFixed(2)}%`

@@ -281,17 +281,26 @@ peeks at the lines; pressing it opens the whole file beside the conversation;
   conversation as a table that fills the panel and scrolls both ways, its head
   in sight: each column as wide as its longest value in the first hundred rows,
   4 to 40 characters, a longer value cut short and whole on hover, and kept as
-  the rest come; a column's values to the right where every one is a number.
+  the rest come; a column's values to the right where every one is a number,
+  lined up by digit. A cell is read no further than its first 4,096
+  characters, which is more than a table shows; Source has it whole.
   Its head says how many rows it has. Its switch, M going through it, is Table
   or Source, the file as written (`ReadCode`, read only once asked for). The
   runtime reads it, never the window (`ReadTable`): a page of 200 rows, or
   fewer where they pass 256 KB, from the byte and line the last one ended at,
-  64 KB at a time with a wait between, so nothing holds the thread that answers
-  the person. A quoted cell may hold the separator, a doubled quote and line
+  64 KB at a time with a wait between, or as much again as is held where a row
+  runs on past it, so a long row is scanned a few times, never once a piece,
+  and nothing holds the thread that answers the person. A task whose folder was
+  removed has its table read from the commit kept as it went, whole from git
+  for each page and each count, then a piece at a time as a file's is: a
+  folder removed is rare, and a blob kept between reads would hold up to 16 MB
+  in the runtime. A quoted cell may hold the separator, a doubled quote and line
   ends; a BOM is skipped, and a line ends at LF, CRLF or CR. The panel reads the
   next page as the person scrolls within a screen of the end of the rows read,
-  and holds 5,000: past them a quiet line says "The first 5,000 of 12,480 rows
-  show here.", and the editor has the rest. How many rows it has is counted
+  and holds 5,000, fewer where it is wide, so no more than 150,000 cells and
+  never fewer than a page: past them a quiet line says "The first 5,000 of
+  12,480 rows show here.", and the editor has the rest. As the agent changes
+  it, what the panel showed stands while it is read again. How many rows it has is counted
   apart, to the file's end (`CountTableRows`), so the first rows never wait on
   it. A file over 16 MB, or one that stops reading as a table (a quote never
   closed, anything but a separator after a closing quote, a NUL), says so

@@ -8,7 +8,7 @@ import { Effect } from 'effect'
 import { TABLE_PAGE } from '@althar/contracts'
 
 import { DocumentRefused, NotFound, TableRefused } from '../../src/kit/errors/errors'
-import { DOCUMENT_READ, documentText, TABLE_READ, tablePage, tableRows } from '../../src/sessions/reading'
+import { countIn, DOCUMENT_READ, documentText, pageIn, TABLE_READ, type TableBytes, tablePage, tableRows } from '../../src/sessions/reading'
 
 /** Two worktrees, as a task of two repositories has, and a folder outside them. */
 const folders = () => {
@@ -134,6 +134,36 @@ describe('reading a table an agent handed back', () => {
         second.rows.map((row) => row[0]),
         ['3', '4', '5'],
       )
+    }),
+  )
+
+  it.effect('reads a row longer than a piece in a few reads, as many again as it holds each time, never a piece at a time', () =>
+    Effect.gen(function* () {
+      const COMMA = 0x2c
+      // A file of one row of four megabytes, and one whose quote at its second line never closes, its reads counted.
+      const held = (text: string) => {
+        const whole = new TextEncoder().encode(text)
+        const reads: Array<number> = []
+        const bytes: TableBytes = {
+          size: whole.length,
+          read: async (at, length) => {
+            reads.push(length)
+            return whole.subarray(at, at + length)
+          },
+        }
+        return { bytes, reads }
+      }
+      const long = 'x'.repeat(4 * 1024 * 1024)
+      const one = held(`a,${long}\n`)
+      const page = yield* Effect.promise(() => pageIn(one.bytes, COMMA, undefined))
+      assert.deepStrictEqual('head' in page ? [page.head[0], page.head[1]?.length, page.rows] : page, ['a', 4097, []])
+      assert.isAtMost(one.reads.length, 10)
+      const counted = held(`a,${long}\n`)
+      assert.deepStrictEqual(yield* Effect.promise(() => countIn(counted.bytes, COMMA)), { rows: 0 })
+      assert.isAtMost(counted.reads.length, 10)
+      const unclosed = held(`a,b\n1,"12 in${long}\n`)
+      assert.deepStrictEqual(yield* Effect.promise(() => countIn(unclosed.bytes, COMMA)), { broken: 2 })
+      assert.isAtMost(unclosed.reads.length, 10)
     }),
   )
 

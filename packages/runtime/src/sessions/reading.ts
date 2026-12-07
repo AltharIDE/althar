@@ -114,7 +114,7 @@ const PAGE_BYTES = 256 * 1024
 const CHUNK = 64 * 1024
 
 /** A table's bytes, as they are read: a file's a piece at a time, or a blob's, kept whole. */
-interface TableBytes {
+export interface TableBytes {
   readonly size: number
   readonly read: (at: number, length: number) => Promise<Uint8Array>
 }
@@ -151,7 +151,8 @@ const rowsFrom = async (
   let read = from.byte
   let held: Uint8Array = new Uint8Array(0)
   for (;;) {
-    const asked = Math.max(0, Math.min(CHUNK, bytes.size - read))
+    // A piece, or as much again as is held where a row runs on past it, so a long row is scanned a few times, never once a piece.
+    const asked = Math.max(0, Math.min(Math.max(CHUNK, held.length), bytes.size - read))
     const chunk = asked === 0 ? new Uint8Array(0) : await bytes.read(read, asked)
     read += chunk.length
     // Its end, or the file cut shorter since it was measured.
@@ -176,7 +177,7 @@ const startOf = async (bytes: TableBytes): Promise<TablePlace> => ({ byte: markO
  * A page of a table: its head, its first row, and up to TABLE_PAGE rows after `after`, or after its head; where a row
  * it reads doesn't read as one, the line it starts on.
  */
-const pageIn = async (bytes: TableBytes, separator: number, after: TablePlace | undefined) => {
+export const pageIn = async (bytes: TableBytes, separator: number, after: TablePlace | undefined) => {
   const start = await startOf(bytes)
   if (after === undefined) {
     const read = await rowsFrom(bytes, start, separator, TABLE_PAGE + 1, PAGE_BYTES, true)
@@ -189,34 +190,50 @@ const pageIn = async (bytes: TableBytes, separator: number, after: TablePlace | 
 }
 
 /** How many rows a table has past its head, read to its end a piece at a time; or the line it stops reading as one. */
-const countIn = async (bytes: TableBytes, separator: number) => {
+export const countIn = async (bytes: TableBytes, separator: number) => {
   const read = await rowsFrom(bytes, await startOf(bytes), separator, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, false)
   return 'broken' in read ? read : { rows: Math.max(0, read.count - 1) }
 }
 
-/** A file's bytes, read a piece at a time while `use` reads them, then let go. */
-const fileBytes = <A>(path: string, size: number, use: (bytes: TableBytes) => Promise<A>) =>
-  Effect.promise(async () => {
-    const handle = await open(path, 'r')
-    try {
-      return await use({
-        size,
-        read: async (at, length) => {
-          const buffer = new Uint8Array(length)
-          const { bytesRead } = await handle.read(buffer, 0, length, at)
-          return buffer.subarray(0, bytesRead)
-        },
-      })
-    } finally {
-      await handle.close()
-    }
+/**
+ * A file's bytes, read a piece at a time while `reading` reads them, then let go: read no further once the read is given
+ * up, as a panel closed while it counts; not found where it went, or can't be read, since it was found.
+ */
+const fileBytes = <A>(path: string, size: number, reading: (bytes: TableBytes) => Promise<A>) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const handle = await open(path, 'r')
+      try {
+        return await reading({
+          size,
+          read: async (at, length) => {
+            signal.throwIfAborted()
+            const buffer = new Uint8Array(length)
+            const { bytesRead } = await handle.read(buffer, 0, length, at)
+            return buffer.subarray(0, bytesRead)
+          },
+        })
+      } finally {
+        await handle.close()
+      }
+    },
+    catch: () => new NotFound({ kind: 'file', id: path }),
   })
 
-/** A blob's bytes, held whole. */
-const heldBytes = (held: Uint8Array): TableBytes => ({
-  size: held.length,
-  read: (at, length) => Promise.resolve(held.subarray(at, at + length)),
-})
+/**
+ * A blob's bytes, held whole, while `reading` reads them: each piece after a wait, as a file's come, so reading them never
+ * holds the thread; read no further once the read is given up.
+ */
+const keptBytes = <A>(held: Uint8Array, reading: (bytes: TableBytes) => Promise<A>) =>
+  Effect.promise((signal) =>
+    reading({
+      size: held.length,
+      read: (at, length) =>
+        new Promise((done, fail) => {
+          setImmediate(() => (signal.aborted ? fail(signal.reason) : done(held.subarray(at, at + length))))
+        }),
+    }),
+  )
 
 /** What a read of a table found, as the window is told it: a row that doesn't read as one refuses it, at its line. */
 const unbroken = <A extends object>(path: string, read: A | { readonly broken: number }) =>
@@ -253,7 +270,7 @@ const tableKeptIn = (path: string, kept: Kept) =>
     const text = yield* gitExactly(kept.root, 'cat-file', 'blob', found.object).pipe(
       Effect.mapError(() => new NotFound({ kind: 'file', id: path })),
     )
-    return { bytes: heldBytes(new TextEncoder().encode(text)), size: found.bytes, separator }
+    return { held: new TextEncoder().encode(text), size: found.bytes, separator }
   })
 
 /**
@@ -278,7 +295,7 @@ export const tableRows = (path: string, worktrees: ReadonlyArray<string>) =>
 export const tablePageKept = (path: string, kept: Kept, after?: TablePlace) =>
   Effect.gen(function* () {
     const found = yield* tableKeptIn(path, kept)
-    const page = yield* unbroken(path, yield* Effect.promise(() => pageIn(found.bytes, found.separator, after)))
+    const page = yield* unbroken(path, yield* keptBytes(found.held, (bytes) => pageIn(bytes, found.separator, after)))
     return { path, bytes: found.size, ...page } satisfies TablePage
   })
 
@@ -286,5 +303,5 @@ export const tablePageKept = (path: string, kept: Kept, after?: TablePlace) =>
 export const tableRowsKept = (path: string, kept: Kept) =>
   Effect.gen(function* () {
     const found = yield* tableKeptIn(path, kept)
-    return yield* unbroken(path, yield* Effect.promise(() => countIn(found.bytes, found.separator)))
+    return yield* unbroken(path, yield* keptBytes(found.held, (bytes) => countIn(bytes, found.separator)))
   })
