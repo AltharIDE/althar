@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
-import { Api, clientProtocol, emitterPort } from '@althar/contracts'
+import { Api, clientProtocol, emitterPort, type WorkerReadiness } from '@althar/contracts'
+import { AgentStartFailed } from '@althar/provider-adapters'
 import type { ProjectId } from '@althar/domain'
 import { Database } from '@althar/persistence-sqlite'
 import { removeTreeSync } from '@althar/testing'
@@ -13,6 +14,7 @@ import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
 import { connection, services } from '../../../src/api/api'
+import type { WorkerExecutionPlatform } from '../../../src/store/plans/workerExecution'
 import { galleryRead } from '../../../src/workflow/runs/evidenceGallery'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
@@ -370,41 +372,55 @@ describe('a screen’s reads', () => {
   )
 })
 
+/**
+ * The runtime over a store on disk in `folder`, which has readers, keeping cards as Althar does, and a window's client of
+ * its API: `store` runs what needs the runtime's services. With `workers`, where the home has them.
+ */
+const windowOn = (folder: string, workers?: WorkerExecutionPlatform) =>
+  Effect.gen(function* () {
+    const channel = new MessageChannel()
+    yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+    const context = yield* Layer.build(
+      services({
+        database: join(folder, 'profile.sqlite'),
+        worktreeRoot: mkdtempSync(join(folder, 'worktrees-')),
+        appVersion: '0.0.0-test',
+        deviceName: 'Test Mac',
+        agents: fakeAgents(),
+        secrets: Secrets.memory(),
+        connectors: fakeConnectors({}),
+        accountsRoot: mkdtempSync(join(folder, 'accounts-')),
+        agentsRoot: mkdtempSync(join(folder, 'agents-')),
+        busy: { machine: ROOMY },
+        checksAppear: Duration.zero,
+        keptFor: Duration.hours(1),
+        ...(workers === undefined ? {} : { workers }),
+      }),
+    )
+    yield* Effect.forkScoped(
+      Layer.launch(
+        connection(
+          emitterPort(channel.port1, (data) => data),
+          { kind: 'window' },
+        ),
+      ).pipe(Effect.provideContext(context)),
+    )
+    const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))
+    const client = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+    const store = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideContext(context as never))
+    return { client, store }
+  })
+
+/** What a worker's own check found: nothing installed, so a project's needs are each one it lacks. */
+const CHECKED: WorkerReadiness = { sandbox: { starts: true }, tools: [], models: [] }
+
 describe('a screen’s reads, through the API', () => {
   it.live('answer while the writer is held, where they stand in the feed checked on the readers too', () => {
     const cards = workedOut()
     return inFolder((folder) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const channel = new MessageChannel()
-          yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
-          const context = yield* Layer.build(
-            services({
-              database: join(folder, 'profile.sqlite'),
-              worktreeRoot: mkdtempSync(join(folder, 'worktrees-')),
-              appVersion: '0.0.0-test',
-              deviceName: 'Test Mac',
-              agents: fakeAgents(),
-              secrets: Secrets.memory(),
-              connectors: fakeConnectors({}),
-              accountsRoot: mkdtempSync(join(folder, 'accounts-')),
-              agentsRoot: mkdtempSync(join(folder, 'agents-')),
-              busy: { machine: ROOMY },
-              checksAppear: Duration.zero,
-              keptFor: Duration.hours(1),
-            }),
-          )
-          yield* Effect.forkScoped(
-            Layer.launch(
-              connection(
-                emitterPort(channel.port1, (data) => data),
-                { kind: 'window' },
-              ),
-            ).pipe(Effect.provideContext(context)),
-          )
-          const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))
-          const client = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
-          const store = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideContext(context as never))
+          const { client, store } = yield* windowOn(folder)
           const { projectId, made } = yield* store(tasks('Before'))
           const { taskId } = made[0]!
           yield* store(kept(projectId, [taskId], cards))
@@ -434,4 +450,60 @@ describe('a screen’s reads, through the API', () => {
       ),
     ).pipe(Effect.provide(cards.layer))
   })
+
+  /*
+   * What everything that shows workers reads again every few seconds, Settings › Computers and Runs on: each read every
+   * statement of its own and of how busy each worker is (Busy's `workers`) on the writer, on the thread that answers the
+   * person, and waited for every write under way, so the window waited on them most of all its calls.
+   */
+  it.live('list the home’s workers and a project’s while the writer is held, with what was committed', () =>
+    inFolder((folder) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let projectId = ''
+          let workspaceId = ''
+          const { client, store } = yield* windowOn(folder, {
+            // One that runs tasks side by side and has checked itself, so what the project's files need is read for it.
+            list: () => [{ workerId: 'worker-side', providers: ['codex'], busy: false, sideBySide: true, readiness: CHECKED }],
+            enrolled: () => [
+              { workerId: 'worker-side', connected: true, busy: false, sideBySide: true, providers: ['codex'], projectIds: [projectId] },
+              // An older release running the task whose workspace it holds, and one still being readied for a task.
+              { workerId: 'worker-old', connected: true, busy: true, providers: ['codex'], projectIds: [projectId], workspaceId },
+              { workerId: 'worker-readying', connected: true, busy: true, providers: ['codex'], projectIds: [] },
+              { workerId: 'worker-away', connected: false, busy: false, providers: [], projectIds: [projectId] },
+            ],
+            open: () => Effect.fail(new AgentStartFailed({ command: 'codex', reason: 'Not in this test.' })),
+          })
+          const { projectId: made, made: tasksMade } = yield* store(tasks('Before'))
+          const { taskId } = tasksMade[0]!
+          projectId = made
+          workspaceId = yield* store(
+            Effect.flatMap(SqlClient.SqlClient, (sql) =>
+              Effect.map(sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${taskId} LIMIT 1`, ([row]) => row?.id ?? ''),
+            ),
+          )
+          const [home, project] = yield* store(
+            whileHeld(taskId, Effect.all([client.GetWorkers({}), client.ListProjectWorkers({ projectId })], { concurrency: 'unbounded' })),
+          )
+          // The task its workspace holds is named as it was committed, not as the write under way renamed it.
+          assert.deepEqual(
+            home.workers.map((one) => [one.workerId, one.connected, one.task?.title ?? null, one.projects.length]),
+            [
+              ['worker-side', true, null, 1],
+              ['worker-old', true, 'Before', 1],
+              ['worker-readying', true, null, 0],
+              ['worker-away', false, null, 1],
+            ],
+          )
+          assert.deepEqual(
+            project.map((one) => [one.workerId, one.offline === true]),
+            [
+              ['worker-side', false],
+              ['worker-away', true],
+            ],
+          )
+        }),
+      ),
+    ),
+  )
 })
