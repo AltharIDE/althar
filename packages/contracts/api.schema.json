@@ -31882,6 +31882,32 @@
         "$ref": "#/$defs/HomeFolders"
       }
     },
+    "FindProjects": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "named": {
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "required": ["named"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
     "FindServer": {
       "admin": false,
       "error": {

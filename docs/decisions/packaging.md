@@ -50,6 +50,13 @@ and the update feed without a server of Althar's own.
   `latest.yml` for the updater.
 - ARM Linux and ARM Windows have no build of their own. ARM Windows runs the
   x64 build emulated.
+- **Each says it opens `althar://` links**
+  ([A link drafts a task](desktop-app.md#a-link-drafts-a-task)): the Mac
+  app's Info.plist and the deb's and rpm's desktop file name the scheme
+  (`protocols`), and so does the Flatpak's (`MimeType`). The NSIS installer
+  names none, so the packaged app says it as it starts on Windows. An
+  AppImage reaches the system's menu, and the scheme, only where something
+  integrates it.
 
 ### Signing on a Mac
 
@@ -370,3 +377,4 @@ its minified stacks read by name.
 - 8 Nov 2026: written from the ADRs under Replaces.
 - 8 Nov 2026: the limits sweep (#696) made the device bridge an ordinary command.
 - 28 Nov 2026: every update under one glyph in the window's bar, Althar's own with its home's and its workers', in place of Althar's own line; a home asks its workers to update now ([Every update under one glyph](#every-update-under-one-glyph)).
+- 7 Dec 2026: every package says it opens `althar://` links: `protocols` in the Mac app's and the Linux packages' build, `MimeType` in the Flatpak's desktop file, and the app itself on Windows (DEV-287).

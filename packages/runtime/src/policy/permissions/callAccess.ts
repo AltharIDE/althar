@@ -111,6 +111,7 @@ export const callAccess = {
   GetConnectGuide: open,
   LeftHome: open,
   ListProjects: visible,
+  FindProjects: visible,
   GetHome: visible,
   Watch: visible,
   WatchFrom: visible,

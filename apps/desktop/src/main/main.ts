@@ -29,6 +29,7 @@ import { startReports } from './report/reports'
 import { runtimeProcess } from './runtimeProcess/runtimeProcess'
 import { answerSeals } from './system/sealing'
 import { answerSystem } from './system/system'
+import { answerLinks, APP_SCHEME, claimsScheme, linkAmong } from './windows/appLinks'
 import { holdUpdates } from './updates/updater'
 import type { UpdateGlance } from './updates/updates'
 import { startUsage } from './diagnostics/usage'
@@ -145,6 +146,21 @@ const primary = app.requestSingleInstanceLock()
 if (!primary) app.quit()
 /** When the app is ready, in the instance that holds the lock; in a second, never: it quits without opening anything. */
 const ready = primary ? app.whenReady() : new Promise<void>(() => {})
+
+/*
+ * Links that open Althar on a project with a task drafted (windows/appLinks.ts),
+ * held until the first window is open: macOS hands one over as it happens,
+ * as Althar starts too, so it is heard before the app is ready; Windows and
+ * Linux start Althar on one, and hand a second launch's over (below).
+ */
+const links = answerLinks((link) => windows.openDraft(link))
+app.on('open-url', (event, url) => {
+  event.preventDefault()
+  links.opened(url)
+})
+const startedOn = linkAmong(process.argv)
+if (primary && startedOn !== undefined) links.opened(startedOn)
+if (claimsScheme(app.isPackaged, process.platform) && !app.isDefaultProtocolClient(APP_SCHEME)) app.setAsDefaultProtocolClient(APP_SCHEME)
 
 /*
  * The app's logs (diagnostics/logs.ts, DEV-61): where the system keeps an app's logs, or
@@ -383,6 +399,8 @@ void ready.then(() => {
     .then(() => Promise.all([appearance.first(), look.first(FIRST_CHROME_WAIT)]))
     .then(() => {
       if (!background && windows.count() === 0) windows.open()
+      // A link Althar was started on, and any that came as it started, go to the window now it is open.
+      links.windowsOpen()
     })
   startReports({
     profile: () => locations().profile,
@@ -411,8 +429,11 @@ void ready.then(() => {
   })
 })
 
-// A second launch of Althar on this profile: the first one comes forward.
-app.on('second-instance', () => void ready.then(windows.bringForward))
+// A second launch of Althar on this profile: the first one comes forward, on the link it was started on where it drafts a task.
+app.on('second-instance', (_event, argv) => {
+  const link = linkAmong(argv)
+  if (link === undefined || !links.opened(link)) void ready.then(windows.bringForward)
+})
 
 // Closing the last window isn't quitting on macOS: the runtime and its work carry on.
 app.on('window-all-closed', () => {

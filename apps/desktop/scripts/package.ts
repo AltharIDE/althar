@@ -311,6 +311,10 @@ for (const arch of arches) {
       extraResources: [{ from: node, to: NODE_IN_APP, filter: [`bin/${nodeProgram(process.platform)}`, 'LICENSE'] }],
       // The provider written into app-update.yml and the platform's latest*.yml feed; publication itself stays in the release workflow.
       publish: [RELEASES],
+      // Links that open Althar (althar://, the phone app's scheme too), named in the Mac app's Info.plist and the Linux packages'
+      // desktop file, so the system hands Althar its links. Windows' installer names none: the app does as it starts
+      // (src/main/windows/appLinks.ts).
+      protocols: [{ name: own.productName, schemes: ['althar'] }],
       ...(mac
         ? {
             mac: {

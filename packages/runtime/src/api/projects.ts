@@ -313,6 +313,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
     }
     return {
       ListProjects: () => api(queries.projects),
+      FindProjects: ({ named }) => api(queries.projectsNamed(named)),
       LookElsewhere: ({ projectId, grant }) =>
         api(
           Effect.map(
