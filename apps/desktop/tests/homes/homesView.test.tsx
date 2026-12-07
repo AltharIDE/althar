@@ -570,8 +570,9 @@ it('shows the connecting route before a remote API is ready, then offers retry a
   expect(screen.getByRole('alert').textContent).toContain('The host is offline.')
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(at.homes.reconnect).toHaveBeenCalledOnce()
-  await userEvent.click(screen.getByRole('button', { name: 'Close window' }))
-  expect(host.window).toHaveBeenCalledExactlyOnceWith('close')
+  // Back to the window it took the place of: main closes it where it opened apart.
+  await userEvent.click(screen.getByRole('button', { name: 'Go back' }))
+  expect(host.window).toHaveBeenCalledExactlyOnceWith('back')
   expect(host.pickFolder).not.toHaveBeenCalled()
 })
 
@@ -1301,8 +1302,8 @@ it('shows connection progress, then the failure with explicit retry and close ac
   at.homes.reconnect.mockRejectedValueOnce(new Error('Still down'))
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(at.homes.reconnect).toHaveBeenCalledOnce()
-  await userEvent.click(screen.getByRole('button', { name: 'Close window' }))
-  expect(host.window).toHaveBeenCalledWith('close')
+  await userEvent.click(screen.getByRole('button', { name: 'Go back' }))
+  expect(host.window).toHaveBeenCalledWith('back')
 })
 
 it('reports known project activity to the other home windows, after its project read answers', async () => {

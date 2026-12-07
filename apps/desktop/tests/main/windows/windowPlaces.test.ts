@@ -150,6 +150,21 @@ describe('which windows share a place', () => {
     expect(places.gone('studio')).toEqual([])
   })
 
+  it('goes back to the window shown there most lately, and to none where nothing is parked behind', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('studio', 'local')
+    places.shown('studio', 'local')
+    places.add('cloud', 'studio')
+    places.shown('cloud', 'studio')
+    expect(places.behind('cloud')).toBe('studio')
+    // Back to This Mac from the cloud: then studio is behind it, shown after it.
+    places.shown('local', 'cloud')
+    expect(places.behind('local')).toBe('cloud')
+    places.add('apart')
+    expect(places.behind('apart')).toBeUndefined()
+  })
+
   it('has a window shown in itself where it takes the place it already has', () => {
     const places = windowPlaces<string>()
     places.add('local')

@@ -321,7 +321,12 @@ export const startWindows = (options: WindowsOptions) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (window === null) return
     if (action === 'close') window.close()
-    else if (action === 'minimize') window.minimize()
+    // A home's window going back: the window parked behind it, the one it came from, takes its place back; none, it closes.
+    else if (action === 'back') {
+      const behind = places.behind(window)
+      if (behind !== undefined && standing(behind)) swap(window, behind)
+      else window.close()
+    } else if (action === 'minimize') window.minimize()
     else if (action === 'toggle-maximize') {
       if (window.isMaximized()) window.unmaximize()
       else window.maximize()

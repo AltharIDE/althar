@@ -809,7 +809,8 @@ Home.
   were, so going back is as quick. Each home keeps its storage partition,
   connection and cache apart, as before; one page holding every home would
   have had to give that up. Closing the window closes every home parked
-  behind it. On macOS, a window taking a full-screen window's place goes full
+  behind it; a home's window that can't connect offers Go back instead, which
+  gives the place back to the window it came from. On macOS, a window taking a full-screen window's place goes full
   screen, and the one it replaced leaves full screen before it hides, as a
   hidden window can't leave its own space.
 - **Two side by side is still a press away.** Picked with ⌘, Ctrl or Shift

@@ -57,6 +57,7 @@ export const takePlace = (from: Placed, to: Placed, quiet: boolean) => {
 
 /** Which windows share a place, and which of them is parked there: all but the one shown. */
 export const windowPlaces = <W>() => {
+  /** Each window's place: the windows in it, in the order each was last shown there. */
   const placeOf = new Map<W, Set<W>>()
   const parked = new Set<W>()
   const leave = (window: W) => {
@@ -87,6 +88,10 @@ export const windowPlaces = <W>() => {
         parked.add(from)
       }
       parked.delete(window)
+      // Last shown, last in its place's order.
+      const place = placeOf.get(window)
+      place?.delete(window)
+      place?.add(window)
     },
     /** It goes to a place of its own, as a home opened in a window apart does: shown there. */
     apart: (window: W) => {
@@ -94,6 +99,8 @@ export const windowPlaces = <W>() => {
       parked.delete(window)
     },
     isParked: (window: W) => parked.has(window),
+    /** The window parked behind one, shown there most lately: what going back from it shows. */
+    behind: (window: W) => [...(placeOf.get(window) ?? [])].findLast((one) => one !== window && parked.has(one)),
     /** The window shown in the place `window` is parked in, where there is one. */
     shownBy: (window: W) => [...(placeOf.get(window) ?? [])].find((one) => one !== window && !parked.has(one)),
     /** Whether two windows share a place. */

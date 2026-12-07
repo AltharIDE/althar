@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { budget } from '@althar/testing/budget'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, still } from './support'
+import { launch, openFirstProject, shownWindows, still, windowIdOf } from './support'
 
 /*
  * The homes in this computer's window, with a home saved and no SSH host to
@@ -13,7 +14,10 @@ import { launch, openFirstProject, still } from './support'
  * its menu, and Manage homes, which draws each home by its projects (this
  * computer's live, as its window reads them; the saved home's quiet, as a
  * window on it last read them), and changes a home's connection in place.
- * Its screenshots are the chip's evidence (test-results/homes-manage-*.png).
+ * Then going to the saved home in place: its window takes this one's place,
+ * this computer's parked behind it, and Go back, its own menu, or Open in a
+ * new window from Manage homes. Its screenshots are the chip's evidence
+ * (test-results/homes-manage-*.png, homes-in-place-*.png).
  */
 
 const homeId = `home_${'a1'.repeat(16)}`
@@ -102,6 +106,60 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
     await expect(connect.getByRole('alert')).toBeVisible()
     await still(page)
     await connect.screenshot({ path: 'test-results/homes-manage-04-refused.png', scale: 'css' })
+    await connect.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+    // This computer, leading the bar, with every home in its menu: light and dark, the whole window.
+    const local = await windowIdOf(electronApp, page)
+    await chip.click()
+    await expect(page.getByRole('menu', { name: 'Computers' })).toBeVisible()
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await still(page)
+      await page.screenshot({ path: `test-results/homes-in-place-01-menu-${scheme}.png`, scale: 'css' })
+    }
+    await page.emulateMedia({ colorScheme: 'light' })
+
+    // Going to the saved home: its own window takes this one's place, this computer's parked behind it.
+    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
+    await page
+      .getByRole('menu', { name: 'Computers' })
+      .getByRole('menuitem', { name: /hetzner-01/ })
+      .click()
+    const remote = await opened
+    const away = await windowIdOf(electronApp, remote)
+    await expect.poll(() => shownWindows(electronApp)).toEqual([away])
+    // Its host can't be reached: it says so, and Go back gives the place back to the window it came from.
+    const back = remote.getByRole('button', { name: 'Go back', exact: true })
+    await expect(back).toBeVisible({ timeout: budget.medium })
+    await expect(remote.getByRole('button', { name: /^hetzner-01, (disconnected|reconnecting)\. Computers$/ })).toBeVisible()
+    for (const scheme of ['light', 'dark'] as const) {
+      await remote.emulateMedia({ colorScheme: scheme })
+      await still(remote)
+      await remote.screenshot({ path: `test-results/homes-in-place-02-home-${scheme}.png`, scale: 'css' })
+    }
+    await remote.emulateMedia({ colorScheme: 'light' })
+    await back.click()
+    await expect.poll(() => shownWindows(electronApp)).toEqual([local])
+    await expect(page.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
+
+    // Parked, not closed: going there again opens no window, and its own menu brings this computer back.
+    await chip.click()
+    await page
+      .getByRole('menu', { name: 'Computers' })
+      .getByRole('menuitem', { name: /hetzner-01/ })
+      .click()
+    await expect.poll(() => shownWindows(electronApp)).toEqual([away])
+    await remote.getByRole('button', { name: /^hetzner-01, .*Computers$/ }).click()
+    await remote.getByRole('menuitem', { name: /^This (Mac|PC|computer)/ }).click()
+    await expect.poll(() => shownWindows(electronApp)).toEqual([local])
+    expect(electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))).toHaveLength(2)
+
+    // Apart, from Manage homes: the home in a window of its own beside this one, both shown.
+    await chip.click()
+    await page.getByRole('menuitem', { name: 'Manage homes…' }).click()
+    await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
+    await page.getByRole('menuitem', { name: 'Open in a new window' }).click()
+    await expect.poll(() => shownWindows(electronApp)).toEqual([local, away].toSorted((a, b) => a - b))
   } finally {
     await electronApp.close()
   }
