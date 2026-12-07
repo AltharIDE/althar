@@ -12,14 +12,15 @@ import { RpcClient } from 'effect/rpc'
 import { connection, services } from '../../../src/api/api'
 import type { RuntimeOptions } from '../../../src/store/instance/config'
 import { readHealth } from '../../../src/agents/tools/mcpHealth'
+import { type Converse, readSetup } from '../../../src/agents/tools/setupHealth'
 import { Secrets } from '../../../src/connections/secrets'
 import { homeWith } from '../../support/agentHome'
 import { fakeAgents, fakeConnectors, ROOMY } from '../../support/support'
 
 /*
- * Settings' check of how the person's servers stand, through the API: each agent's own list command asked, in a home
- * of the test's own with a fake of each, and what they said kept for the tiles; a runtime that doesn't read the
- * person's agents asks none.
+ * Settings' checks of how the person's servers and the rest of their setup stand, through the API: each agent's own
+ * command asked, in a home of the test's own with a fake of each, and what they said kept for Settings; a runtime that
+ * doesn't read the person's agents asks none.
  */
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
@@ -87,6 +88,39 @@ describe('checking the person’s servers, through the API', () => {
         const client = yield* connected(undefined)
         // Nothing to ask with, and nothing refused: the tiles read what was kept, which is nothing.
         assert.isUndefined(yield* client.CheckServers({ commandId: commandId() }))
+      }),
+    ),
+  )
+})
+
+describe('checking the person’s own setup, through the API', () => {
+  it.live('asks Claude Code and Codex what they load, the way this runtime talks to them, and keeps what it found', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = homeWith({})
+        const folder = join(home, 'althar-profile')
+        const asked: Array<string> = []
+        const converse: Converse = async (command, args) => {
+          asked.push([command, ...args.slice(0, 1)].join(' '))
+          return undefined
+        }
+        const client = yield* connected({ homeDir: home, folder, env: {}, converse })
+        yield* client.CheckSetup({ commandId: commandId() })
+        assert.deepStrictEqual(asked.sort(), ['claude -p', 'codex app-server'])
+        const kept = readSetup({ folder })
+        assert.isNotNull(kept.checkedAt)
+        assert.deepStrictEqual(kept.parts, [])
+        // What Settings reads of it: nothing that doesn't load.
+        assert.deepStrictEqual((yield* client.GetAgentTools({ projectId: null })).setup, [])
+      }),
+    ),
+  )
+
+  it.live('asks none where this runtime doesn’t read the person’s agents', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* connected(undefined)
+        assert.isUndefined(yield* client.CheckSetup({ commandId: commandId() }))
       }),
     ),
   )

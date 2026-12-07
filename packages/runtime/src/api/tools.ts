@@ -3,9 +3,10 @@ import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from '../store/instance/config'
-import { agentTools, setSkillRoles, setToolInProject, setToolRoles, syncIo } from '../agents/tools/agentTools'
+import { agentTools, setSkillRoles, setToolInProject, setToolRoles, setupConverse, syncIo } from '../agents/tools/agentTools'
 import { addServer, removeServer, serverDetail } from '../coordinator/tools/mcpAdd'
 import { checkHealth } from '../agents/tools/mcpHealth'
+import { checkSetup } from '../agents/tools/setupHealth'
 import * as mcpSync from '../agents/tools/mcpSync'
 import * as skillSync from '../agents/tools/skillSync'
 import type { ApiKit } from './kit'
@@ -66,6 +67,16 @@ export const toolsHandlers = ({ api, skillAct }: ApiKit) =>
           Effect.gen(function* () {
             const io = yield* syncIo
             if (io !== undefined) yield* Effect.promise(() => checkHealth(io))
+          }),
+        ).pipe(Effect.provideService(RuntimeConfig, config)),
+      // What of the person's own setup Claude Code and Codex load, in their words, kept for Settings; a runtime that doesn't read their agents asks none.
+      CheckSetup: () =>
+        api(
+          Effect.gen(function* () {
+            const io = yield* syncIo
+            const converse = yield* setupConverse
+            // Kept as at when it was asked: a file changed while it answered is read again by Althar.
+            if (io !== undefined && converse !== undefined) yield* Effect.promise(() => checkSetup(io, converse))
           }),
         ).pipe(Effect.provideService(RuntimeConfig, config)),
       SetToolKeptOut: ({ kind, agent, name, out }) =>

@@ -1,14 +1,30 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { mkdir, mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 
-import type { AgentTools, SyncSettle, SyncView, ToolFailure, ToolHere, ToolRole, ToolRow, ToolSignIn, ToolSource } from '@althar/contracts'
+import type {
+  AgentTools,
+  SetupPart,
+  SyncSettle,
+  SyncView,
+  ToolFailure,
+  ToolHere,
+  ToolRole,
+  ToolRow,
+  ToolSignIn,
+  ToolSource,
+} from '@althar/contracts'
 import {
   agents as registry,
   agentServers,
+  cleanUp,
   eachSynced,
   type HeldSkill,
   keeperOf,
+  type Located,
   type McpServer,
   referenceOf,
   repositoryServers,
@@ -25,6 +41,7 @@ import { RuntimeConfig, type RuntimeOptions } from '../../store/instance/config'
 import { Installs } from '../installs/installs'
 import { type HealthRecord, readHealth } from './mcpHealth'
 import { mask } from './mcpLines'
+import { type Converse, type Part, readSetup } from './setupHealth'
 import * as mcp from './mcpSync'
 import * as skills from './skillSync'
 import { describe as describeInstall } from './skills'
@@ -189,6 +206,47 @@ const failedOf = (health: HealthRecord, name: string, agents: ReadonlyArray<Sync
     })
     .reduce<ToolFailure | null>((latest, each) => (latest === null || each.at > latest.at ? each : latest), null)
 
+/** A skill's failure as its tile shows it: one that leaves it out first, then one that loads it without what its frontmatter sets. */
+const skillFailureOf = (parts: ReadonlyArray<Part>): Part | undefined => parts.find((part) => !part.loads) ?? parts[0]
+
+/** The same file whichever way it is named. */
+const realOf = (path: string) => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * Each of the person's own skill tiles with why an agent doesn't load it, and the skills' failures no tile shows. A
+ * tile is of the one file it shows (its `home`, in an agent's own folder): a failure of another file of the same name,
+ * a copy in Codex's home or one under a tile of Althar's store, keeps its own row in the rest of the setup, as does a
+ * second failure of the file beside the one its tile shows.
+ */
+const withSkillFailures = (
+  io: mcp.SyncIo & skills.SkillIo,
+  rows: ReadonlyArray<ToolRow>,
+  parts: ReadonlyArray<Part>,
+): { readonly rows: Array<ToolRow>; readonly unmatched: ReadonlyArray<Part> } => {
+  const failing = parts.filter((part) => part.kind === 'skill')
+  if (failing.length === 0) return { rows: [...rows], unmatched: [] }
+  const folders = skills.skillFolders(io)
+  const realFile = new Map(failing.map((part) => [part, realOf(part.file)]))
+  const placed = new Set<Part>()
+  const marked = rows.map((row) => {
+    if (row.repository !== null) return row
+    const agent = SYNCED_AGENTS.find((one) => row.home === `${keeperOf(one).skills.named}/${row.name}`)
+    if (agent === undefined) return row
+    const file = realOf(join(folders[agent], row.name, 'SKILL.md'))
+    const shown = skillFailureOf(failing.filter((part) => realFile.get(part) === file))
+    if (shown === undefined) return row
+    placed.add(shown)
+    return { ...row, failed: { agent: shown.by, why: shown.why, at: shown.at, ...(shown.loads ? { loads: true } : {}) } }
+  })
+  return { rows: marked, unmatched: failing.filter((part) => !placed.has(part)) }
+}
+
 const NO_SIGN_IN: ToolRow['signIn'] = eachSynced(() => 'unknown')
 
 /** Where the person's agents' commands are, beside the PATH Althar was started with, which an app opened from the Dock lacks. */
@@ -259,17 +317,90 @@ export const runIn =
       })
     })
 
-/**
- * Where each agent's own command is, as its sessions find it (`Installs`): the person's install, else the copy Althar
- * downloaded or ships. One found on the PATH is run by its name, as before; one out on a Flatpak's device, or nowhere,
- * by its name too, which says it isn't here.
- */
-export const commandsAt =
-  (installs: Pick<Installs['Service'], 'locate'>): CommandAt =>
+/** Where one of the agents' own commands is, as its sessions find it, out on the device too; null where it is nowhere. */
+export type LocatedAt = (command: string) => Located | null
+
+/** Where each agent's own command is, as its sessions find it (`Installs`): the person's install, else the copy Althar downloaded or ships. */
+export const locatedAt =
+  (installs: Pick<Installs['Service'], 'locate'>): LocatedAt =>
   (command) => {
     const keeper = SYNCED_AGENTS.map(keeperOf).find((one) => one.program === command)
-    const found = keeper === undefined ? null : installs.locate(registry[keeper.agent])
+    return keeper === undefined ? null : installs.locate(registry[keeper.agent])
+  }
+
+/**
+ * Where each agent's own command is, as sync runs it (`locatedAt`). One found on the PATH is run by its name, as
+ * before; one out on a Flatpak's device, or nowhere, by its name too, which says it isn't here.
+ */
+export const commandsAt = (installs: Pick<Installs['Service'], 'locate'>): CommandAt => {
+  const located = locatedAt(installs)
+  return (command) => {
+    const found = located(command)
     return found === null || found.out !== undefined ? null : found.command
+  }
+}
+
+/** The most a command a setup check talks to may print, and how long it is given to answer. */
+const PRINTED_AT_MOST = 4 * 1024 * 1024
+const CONVERSE_FOR = 30_000
+
+/**
+ * Talks to one of the person's agents' own commands, as a setup check asks it what it loads (`setupHealth.ts`): where
+ * its sessions find it (`located`), out on the device too, in an empty folder of its own under `under` (Althar's own
+ * folder, which the device sees at its own path), in the same environment sync runs them in, stopped once it has said
+ * enough or its time is up. What it prints is read as text across its pieces, a character split between two never
+ * broken. One that isn't on this computer gives undefined.
+ */
+export const converseIn =
+  (
+    homeDir: string,
+    env: Readonly<Record<string, string | undefined>> = process.env,
+    under: string = tmpdir(),
+    located: LocatedAt = () => null,
+  ): Converse =>
+  async (command, args, lines, done, extra = {}) => {
+    let cwd: string
+    try {
+      await mkdir(under, { recursive: true })
+      cwd = await mkdtemp(join(under, 'setup-check-'))
+    } catch {
+      return undefined
+    }
+    const runs = { ...commandEnv(homeDir, env), ...extra }
+    const found = located(command)
+    const named = { command: found?.command ?? command, args: [...args] }
+    // A copy out on the device (a Flatpak's host) is run there, in the same folder, with what this assembled.
+    const launched = found?.out === undefined ? named : found.out(named)({ cwd, env: runs })
+    const printed = await new Promise<string | undefined>((resolve) => {
+      const decoder = new StringDecoder('utf8')
+      let said = ''
+      let settled = false
+      const child = spawn(launched.command, [...launched.args], { cwd, env: runs, stdio: ['pipe', 'pipe', 'ignore'] })
+      const finish = (value: string | undefined) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        child.kill()
+        resolve(value === undefined ? undefined : value + decoder.end())
+      }
+      // oxlint-disable-next-line althar/one-clock -- a child's time to answer is kept by Node, outside any effect.
+      const timer = setTimeout(() => finish(said), CONVERSE_FOR)
+      child.on('error', (error: NodeJS.ErrnoException) => finish(error.code === 'ENOENT' ? undefined : said))
+      child.on('close', () => finish(said))
+      child.stdin.on('error', () => undefined)
+      child.stdout.on('data', (chunk: Buffer) => {
+        said += decoder.write(chunk)
+        if (said.length > PRINTED_AT_MOST || done(said)) finish(said)
+      })
+      // Its input stays open: Claude Code in print mode stops reading at its end, before it has answered.
+      child.stdin.write(
+        lines(cwd)
+          .map((line) => `${line}\n`)
+          .join(''),
+      )
+    })
+    await Effect.runPromise(cleanUp(cwd, 'the empty folder a setup check ran in'))
+    return printed
   }
 
 const ioOf = (configs: NonNullable<RuntimeOptions['agentConfigs']>, now: string, at: CommandAt): mcp.SyncIo & skills.SkillIo => ({
@@ -285,6 +416,23 @@ const ioOf = (configs: NonNullable<RuntimeOptions['agentConfigs']>, now: string,
 const commandsHere = Effect.map(Effect.serviceOption(Installs), (installs): CommandAt =>
   Option.isSome(installs) ? commandsAt(installs.value) : () => null,
 )
+
+/**
+ * How a setup check talks to the person's agents here (`converseIn`): their commands where their sessions find them,
+ * else by their names; the runtime's own where it was given one.
+ */
+export const setupConverse = Effect.gen(function* () {
+  const configs = (yield* RuntimeConfig).agentConfigs
+  if (configs === undefined) return undefined
+  if (configs.converse !== undefined) return configs.converse
+  const installs = yield* Effect.serviceOption(Installs)
+  return converseIn(
+    configs.homeDir,
+    configs.env ?? process.env,
+    configs.folder,
+    Option.isSome(installs) ? locatedAt(installs.value) : () => null,
+  )
+})
 
 /** The runtime's sync io, where it has one; the time it keeps is the runtime's clock's. */
 export const syncIo = Effect.gen(function* () {
@@ -608,6 +756,7 @@ export const agentTools = (projectId: string | null) =>
         skillSync: empty,
         places: [],
         checkedAt: null,
+        setup: [],
       } satisfies AgentTools
     // While a switch is on, what the person changed in their agents since is brought in step as Settings reads them.
     yield* refresh(io)
@@ -688,7 +837,13 @@ export const agentTools = (projectId: string | null) =>
     }
     const skillRecord = skills.readSkillRecord(io)
     const skillPlan = skills.planSkills(io, skillRecord)
-    const skillRows: Array<ToolRow> = (yield* skillsFound(io, roles, projectId, (yield* RuntimeConfig).skills?.root)).map((one) => one.row)
+    // What the last setup check found, as it kept it: nothing is walked or parsed here (`setupHealth.ts`).
+    const parts = readSetup(io).parts ?? []
+    const { rows: skillRows, unmatched } = withSkillFailures(
+      io,
+      (yield* skillsFound(io, roles, projectId, (yield* RuntimeConfig).skills?.root)).map((one) => one.row),
+      parts,
+    )
     const skillSync: SyncView = {
       on: skillRecord.on,
       settle: skillPlan.settle.map((each) => ({
@@ -721,6 +876,10 @@ export const agentTools = (projectId: string | null) =>
       skillSync,
       places,
       checkedAt: health.checkedAt,
+      // A skill's is on its own tile, where the person looks for it; one of a file no tile is of is listed with the rest.
+      setup: parts
+        .filter((part) => part.kind !== 'skill' || unmatched.includes(part))
+        .map(({ at: _at, file: _file, ...part }): SetupPart => part),
     } satisfies AgentTools
   })
 

@@ -96,7 +96,7 @@ import { PLACES, useStorage } from './computer/useStorage'
 import { type RunOutside, useRunOutside } from './tasks/useRunOutside'
 import { useTaskFolderPlace } from './computer/useTaskFolderPlace'
 import { useTaskFolders } from './computer/useTaskFolders'
-import { ServersSection, SkillsSection } from './agents/ToolSections'
+import { OwnSetupSection, ServersSection, SkillsSection } from './agents/ToolSections'
 import { AgentCatalogSection } from './agents/AgentCatalogSection'
 
 /*
@@ -465,6 +465,7 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
           ) : chosen.id === 'copilot-direct' || (chosen.installed && chosen.download?.installing !== true) ? (
             <>
               <AgentAccounts agent={chosen} start={start} signIn={accounts} readOnly={!signsIn} />
+              <OwnSetupSection agentId={chosen.id} />
             </>
           ) : (
             <AgentInstall
