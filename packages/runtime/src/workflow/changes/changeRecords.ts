@@ -188,6 +188,12 @@ export interface AttachInput {
   readonly pullRequest: string
   readonly start?: boolean | undefined
   readonly actorId: ActorId
+  /**
+   * Found by Althar, not asked for: the one open from the branch of the
+   * task's pull request on its fork, which closed, into the repository the
+   * fork came from (`followUpstream`). Its line in the thread says so.
+   */
+  readonly upstream?: boolean | undefined
 }
 
 /**

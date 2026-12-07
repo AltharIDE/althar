@@ -794,6 +794,7 @@ export class Changes extends Context.Service<
       const {
         attach,
         dropChange,
+        followUpstream,
         heldBelow,
         issuesChanged,
         joinChanges,
@@ -997,6 +998,8 @@ export class Changes extends Context.Service<
         get forgetUnsent(): ChangeListeningDependencies['forgetUnsent'] {
           return forgetUnsent
         },
+        // Under the task's lock already, as its pull request is looked at: one at a time with every other attaching.
+        followUpstream: (link, closed, host, on) => attaching.withPermits(1)(followUpstream(link, closed, host, on)),
         instance,
         linksOf,
         get lookAt(): ChangeListeningDependencies['lookAt'] {

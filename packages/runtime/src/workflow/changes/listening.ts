@@ -153,6 +153,8 @@ export interface ChangeListeningDependencies {
   readonly forgetUnsent: (
     taskId: string,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
+  /** Closed on its fork, the task follows the one pull request its branch went to upstream, where there is one (ADR-052). */
+  readonly followUpstream: (link: LinkRow, closed: Snapshot, host: CodeHost, on: Repository) => Effect.Effect<void, never, Store>
   readonly instance: InstanceInfo
   readonly linksOf: (taskId: string) => Effect.Effect<readonly LinkRow[], SqlError.SqlError, SqlClient.SqlClient>
   readonly lookAt: (
@@ -1486,6 +1488,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           yield* bringTogether(link, now.headSha, now.url).pipe(
             Effect.catchCause((cause) => Effect.logWarning('Could not have the lead bring in what was pushed to its pull request', cause)),
           )
+        // Closed on the task's fork, and heard so: it follows the one pull request its branch went to upstream, where there is one.
+        if (before.state === 'open' && after.state === 'closed') yield* dependencies.followUpstream(link, before, host, repository)
         return happened
       })
 

@@ -1431,10 +1431,12 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         }),
       )
       const where = places.length > 1 ? ` in ${row.name}` : ''
+      // Found where its pull request on the fork closed: the line says where this one is, and why it is this one.
+      const wentTo = input.upstream === true ? ` on ${path.join('/')}, from the same branch` : ''
       yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
         source: 'runtime',
         severity: 'info',
-        title: `Following ${name}${where}: ${pull.title}`,
+        title: `Following ${name}${where}${wentTo}: ${pull.title}`,
       })
       const [link] = (yield* linksOf(input.taskId)).filter((one) => one.id === linkId)
       // News for its lead, read with its next turn: it needs nothing done now.
@@ -1459,6 +1461,39 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         kept,
       } satisfies Attached
     })
+
+  /**
+   * Where a task's pull request on its fork closed, and its work went on
+   * from the same branch into the repository the fork came from, by hand or
+   * after the project said to send it there: the one pull request open
+   * there from that branch is followed as if attached, which says so in the
+   * thread. None, or several, and nothing changes: the person attaches one.
+   * Nor where the task's branch has moved off its head: attaching it starts
+   * from that head only on the person's word. Never fails the look that
+   * heard it close.
+   */
+  const followUpstream = (link: LinkRow, closed: Snapshot, host: CodeHost, on: Repository) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [worktree] = yield* sql<{ path: string; branch: string }>`
+            SELECT w.path, w.branch FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+            WHERE c.pull_request_url = ${closed.url} AND w.task_id = ${link.taskId} AND w.device_id = ${instance.deviceId}
+            ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1`
+      if (worktree === undefined || !existsSync(worktree.path)) return
+      const fork = forkOf(yield* namedRemotes(worktree.path).pipe(Effect.orElseSucceed(() => [])))
+      // On the fork, from a branch of the fork's own: one into the repository it came from already went where it goes.
+      if (fork === null || !samePath(closed.repository, fork.fork.path)) return
+      if (closed.head != null && !samePath(closed.head, fork.fork.path)) return
+      const upstream = yield* host.repository(fork.upstream.path)
+      const open = yield* host.findChanges(upstream, sourceOf(closed, worktree.branch), on)
+      const [only] = open
+      if (only === undefined || open.length > 1) return
+      yield* attach({ taskId: link.taskId, pullRequest: only.url, actorId: instance.systemId, upstream: true })
+    }).pipe(
+      // Refused, as one another task follows is, it is left as it is, as with none.
+      Effect.catch((error) => (error instanceof AttachRefused ? Effect.void : Effect.fail(error))),
+      Effect.catchCause((cause) => Effect.logWarning('Could not follow the pull request a fork’s branch went to', cause)),
+    )
 
   const stopListening = (taskId: string, url: string) =>
     Effect.gen(function* () {
@@ -1974,6 +2009,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
   return {
     attach,
     dropChange,
+    followUpstream,
     heldBelow,
     issuesChanged,
     joinChanges,
