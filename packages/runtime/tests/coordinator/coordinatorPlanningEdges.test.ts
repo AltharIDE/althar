@@ -15,6 +15,7 @@ import { Plans } from '../../src/workflow/plans/plans'
 import { place } from '../../src/workspace/worktrees/local'
 import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
+import { Runs } from '../../src/workflow/runs/runs'
 import { Sessions } from '../../src/sessions/sessions'
 import { PlanParameters } from '../../src/store/plans/parameters'
 import * as Runtime from '../../src/runtime'
@@ -254,6 +255,49 @@ describe('coordinator tools that route a task or tracker request', () => {
       assert.deepInclude(said.at(-1), { title: 'Held, Up next on the board', description: 'It starts when you start it.' })
       // The person's checkout is as they left it, and nothing of the task began.
       assert.strictEqual(readFileSync(readme, 'utf8'), '# The person’s unsaved checkout\n')
+      assert.isEmpty(yield* turns(task?.threadId ?? ''))
+    }).pipe(Effect.provide(withQueries()))
+  })
+
+  it.live('holds a quick Local task cleared while git won’t switch over the person’s untracked file, rather than settling it', () => {
+    const path = repository()
+    // The person's branch has no README.md, and they keep one of their own there, untracked: main's would overwrite it.
+    execFileSync('git', ['switch', '-q', '-c', 'mine'], { cwd: path })
+    execFileSync('git', ['rm', '-q', 'README.md'], { cwd: path })
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'No README'], { cwd: path })
+    writeFileSync(join(path, 'README.md'), '# My own notes\n')
+    return Effect.gen(function* () {
+      const { projectId, coordinator } = yield* opened(path)
+      const sql = yield* SqlClient.SqlClient
+      yield* callTool(coordinator, 'start_task', { title: 'Fast-forward dev', works_in: 'local', lead: { agent: 'codex' } })
+      const [task] = yield* sql<{ id: string; threadId: string }>`
+        SELECT k.id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+        WHERE k.title = 'Fast-forward dev' AND k.shelf = 'scratch'`
+      const taskId = task?.id ?? ''
+      const [call] = yield* sql<{
+        id: string
+      }>`SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind = 'checkout' AND state = 'open'`
+      yield* (yield* Runs).answerCheckout({
+        envelope: yield* Runtime.envelope('attention.answer_checkout', {}),
+        attentionId: call?.id ?? '',
+        answer: 'switch',
+      })
+      // Switching would overwrite their README.md: it waits for it to be moved, never failing to start.
+      const card = () =>
+        Effect.map(Effect.orDie(Effect.flatMap(Queries, (queries) => queries.board(projectId))), (board) =>
+          board.tasks.find((one) => one.taskId === taskId),
+        )
+      const waiting = yield* until(card(), (one) => one?.waitsForCheckout != null, 'it waits for the file')
+      assert.deepInclude(waiting?.waitsForCheckout, { why: 'changes', overwrites: ['README.md'] })
+
+      // Its pill's ×: held, Up next on the board, as one waiting on its card is.
+      const envelope = yield* Runtime.envelope('task.mark_done', { taskId })
+      assert.isFalse(yield* (yield* Tasks).markDone({ envelope, taskId, clear: true }))
+      const [after] = yield* sql<{ state: string; shelf: string | null }>`SELECT state, shelf FROM tasks WHERE id = ${taskId}`
+      assert.notInclude(['done', 'abandoned'], after?.state)
+      assert.isNull(after?.shelf)
+      assert.deepInclude(yield* card(), { phase: 'held' })
+      assert.strictEqual(readFileSync(join(path, 'README.md'), 'utf8'), '# My own notes\n')
       assert.isEmpty(yield* turns(task?.threadId ?? ''))
     }).pipe(Effect.provide(withQueries()))
   })

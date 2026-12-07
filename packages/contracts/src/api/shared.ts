@@ -54,13 +54,30 @@ export const OtherTask = Schema.Struct({ taskId: Schema.String, title: Schema.St
 export type OtherTask = typeof OtherTask.Type
 
 /**
+ * A step of git's a checkout is in the middle of (ADR-091): a merge, a rebase, a cherry-pick, a revert, or patches being applied
+ * (`am`). Open: a newer home may name another.
+ */
+export const CheckoutMidway = OpenLiterals(['merge', 'rebase', 'cherry-pick', 'revert', 'am'], 'unknown')
+export type CheckoutMidway = typeof CheckoutMidway.Type
+
+/**
  * What a Local task waits for before it starts (ADR-091): a checkout another
- * task works in (`taken`, by that task), or the person committing what isn't
- * committed in it, as they chose (`changes`).
+ * task works in (`taken`, by that task), or the person's checkout itself
+ * (`changes`): what isn't committed in it, as they chose to wait for it; the
+ * step of git's it is in the middle of, finished (`midway`); or files git
+ * doesn't track there, which the task's branch has and git won't switch
+ * over, moved or removed (`overwrites`, DEV-322). A home before DEV-322 sends
+ * neither, and a client before it reads both as changes to commit.
  */
 export const CheckoutWait = Schema.Union([
   Schema.Struct({ why: Schema.Literal('taken'), by: OtherTask }),
-  Schema.Struct({ why: Schema.Literal('changes'), repository: Schema.String }),
+  Schema.Struct({
+    why: Schema.Literal('changes'),
+    repository: Schema.String,
+    midway: Schema.optional(CheckoutMidway),
+    /** The files, a folder of them with its slash, as git named them: the first it would refuse over, or all of them. */
+    overwrites: Schema.optional(Schema.Array(Schema.String)),
+  }),
 ])
 export type CheckoutWait = typeof CheckoutWait.Type
 
@@ -84,7 +101,7 @@ export const CheckoutAsk = Schema.Struct({
    */
   untracked: Schema.optional(Schema.Struct({ count: Schema.Int, folders: Schema.Array(Schema.String) })),
   /** For changes: a step of git's the checkout is in the middle of, which counts as them; absent where there is none. */
-  midway: Schema.optional(OpenLiterals(['merge', 'rebase', 'cherry-pick', 'revert'], 'unknown')),
+  midway: Schema.optional(CheckoutMidway),
 })
 export type CheckoutAsk = typeof CheckoutAsk.Type
 

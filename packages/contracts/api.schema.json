@@ -6061,18 +6061,7 @@
         "midway": {
           "anyOf": [
             {
-              "enum": ["merge", "rebase", "cherry-pick", "revert"],
-              "type": "string"
-            },
-            {
-              "allOf": [
-                {
-                  "not": {
-                    "enum": ["merge", "rebase", "cherry-pick", "revert"]
-                  }
-                }
-              ],
-              "type": "string"
+              "$ref": "#/$defs/CheckoutMidway"
             },
             {
               "type": "null"
@@ -6111,6 +6100,24 @@
       "required": ["repository", "holdup", "files", "branch", "base"],
       "type": "object"
     },
+    "CheckoutMidway": {
+      "anyOf": [
+        {
+          "enum": ["merge", "rebase", "cherry-pick", "revert", "am"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["merge", "rebase", "cherry-pick", "revert", "am"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "CheckoutWait": {
       "anyOf": [
         {
@@ -6130,6 +6137,29 @@
         {
           "additionalProperties": true,
           "properties": {
+            "midway": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckoutMidway"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overwrites": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "repository": {
               "type": "string"
             },

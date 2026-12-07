@@ -663,10 +663,12 @@ export class Tasks extends Context.Service<
             yield* touchCard(input.taskId)
             return true
           }
+          // An aside that hasn't begun, waiting for its checkout, its card asking or not, is held rather than cleared or settled.
+          if (input.clear === true && (yield* holdingAside(input))) return false
           const ready = yield* doneable(input.taskId)
           // Only a press of Done clears an aside as it stands, from the person's window or any client of theirs (MarkTaskDone): an
-          // agent's Done waits for what waits on the person. One that hasn't begun, waiting for its checkout, is held instead.
-          if (ready === undefined) return input.clear === true && !(yield* holdingAside(input)) ? yield* clearing(input) : false
+          // agent's Done waits for what waits on the person.
+          if (ready === undefined) return input.clear === true ? yield* clearing(input) : false
           const at = yield* timestamp
           const settled = yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -703,9 +705,9 @@ export class Tasks extends Context.Service<
 
       /**
        * An aside cleared before it began, its first step held for its checkout (ADR-091): its card asking the person about
-       * their changes or their branch there, or waiting, as they chose, or for the task in it. Clearing it would throw away work
-       * the person never saw start (DEV-322), so it is held instead, what it asked withdrawn, and goes to the board, Up next,
-       * where it starts when they start it. Whether it was held so.
+       * their changes or their branch there, or waiting, as they chose, for the task in it, or for a file git won't switch over.
+       * Clearing it, or settling it as Done, would throw away work the person never saw start (DEV-322), so it is held instead,
+       * what it asked withdrawn, and goes to the board, Up next, where it starts when they start it. Whether it was held so.
        */
       const holdingAside = (input: { readonly envelope: CommandEnvelope; readonly taskId: string }) =>
         Effect.gen(function* () {

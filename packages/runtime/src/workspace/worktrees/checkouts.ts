@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { Effect } from 'effect'
@@ -28,18 +28,41 @@ export interface Checkout {
   readonly uncommitted: ReadonlyArray<string>
   /** Files git doesn't track, ignored files aside: left as they are, and holding nothing back. */
   readonly untracked: ReadonlyArray<string>
-  /** A merge, rebase, cherry-pick or revert the person is in the middle of, which counts as changes not committed. */
-  readonly midway: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null
+  /** A step of git's the person is in the middle of, which counts as changes not committed. */
+  readonly midway: Midway | null
 }
 
-/** git's own files for a step under way, by what it is. */
-const MIDWAY = [
+/** A step of git's under way in a checkout: a merge, a rebase, a cherry-pick, a revert, or patches being applied (`git am`). */
+export type Midway = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'am'
+
+/** git's own files for a step under way, by what it is, as `git status` reads them. */
+const MIDWAY: ReadonlyArray<readonly [string, Midway]> = [
   ['rebase-merge', 'rebase'],
+  ['rebase-apply/applying', 'am'],
   ['rebase-apply', 'rebase'],
   ['MERGE_HEAD', 'merge'],
   ['CHERRY_PICK_HEAD', 'cherry-pick'],
   ['REVERT_HEAD', 'revert'],
-] as const
+]
+
+/**
+ * The step under way in a git directory. A cherry-pick or revert of several commits keeps its sequencer between them, with the
+ * current one committed by hand: still under way, by what its next is.
+ */
+const midwayIn = (gitDir: string): Midway | null => {
+  const found = MIDWAY.find(([file]) => existsSync(join(gitDir, file)))
+  if (found !== undefined) return found[1]
+  if (!existsSync(join(gitDir, 'sequencer'))) return null
+  try {
+    return readFileSync(join(gitDir, 'sequencer', 'todo'), 'utf8')
+      .trimStart()
+      .startsWith('revert')
+      ? 'revert'
+      : 'cherry-pick'
+  } catch {
+    return 'cherry-pick'
+  }
+}
 
 /** Reads a checkout without changing anything. */
 export const readCheckout = (path: string): Effect.Effect<Checkout, GitFailed> =>
@@ -49,7 +72,7 @@ export const readCheckout = (path: string): Effect.Effect<Checkout, GitFailed> =
     const uncommitted = yield* changedFiles(path)
     const untracked = yield* untrackedFiles(path)
     const gitDir = yield* git(path, 'rev-parse', '--absolute-git-dir')
-    const midway = MIDWAY.find(([file]) => existsSync(join(gitDir, file)))?.[1] ?? null
+    const midway = midwayIn(gitDir)
     return { branch, head, uncommitted, untracked, midway }
   })
 
@@ -113,27 +136,41 @@ export const listed = (files: ReadonlyArray<string>) => {
   return shown.length <= 1 ? (shown[0] ?? 'Files') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
 }
 
-/** What git says as it refuses a switch that would overwrite files it doesn't track; it lists them after, a tab before each. */
+/**
+ * What git says as it refuses a switch over files it doesn't track: one the other branch has, or a folder of them where it has
+ * a file. It lists them after, a tab before each.
+ */
 const OVERWRITES = /untracked working tree files would be (?:overwritten|removed)/i
+const LOSES = /would lose untracked files in them/i
 
-/** The untracked files git refused a switch for, as it listed them; none for any other failure. */
-const overwrittenBy = (failure: GitFailed): ReadonlyArray<string> =>
-  OVERWRITES.test(failure.stderr)
-    ? failure.stderr
-        .split('\n')
-        .filter((line) => line.startsWith('\t'))
-        .map((line) => line.trim())
-    : []
+/** The untracked files git refused a switch for, as it listed them, a folder of them with its slash; none for any other failure. */
+export const overwrittenBy = (failure: GitFailed): ReadonlyArray<string> => {
+  const files: Array<string> = []
+  // Each list under what git said of it: files, or folders.
+  let under: 'files' | 'folders' | null = null
+  for (const line of failure.stderr.split('\n'))
+    if (OVERWRITES.test(line)) under = 'files'
+    else if (LOSES.test(line)) under = 'folders'
+    else if (!line.startsWith('\t')) under = null
+    else if (under !== null) files.push(under === 'folders' && !line.endsWith('/') ? `${line.slice(1)}/` : line.slice(1))
+  return files
+}
+
+/** How `read-tree`'s dry run says the same, one at a time. */
+const WOULD_OVERWRITE = /Untracked working tree file '(.+)' would be (?:overwritten|removed)/
+const WOULD_LOSE = /Updating '(.+)' would lose untracked files in it/
 
 /**
- * The files a checkout has untracked that `ref` has, which git would refuse to switch to it over: read first where a switch
- * can't wait to be refused, as a move to Local that lets go of its worktree before it switches.
+ * Whether git would refuse to switch a clean checkout to `commit` over files it doesn't track, asked of git without changing
+ * anything: the first it names, a folder with its slash; none where it wouldn't, or where the dry run itself couldn't say.
  */
-export const wouldOverwrite = (path: string, checkout: Checkout, ref: string) =>
+export const switchRefused = (path: string, commit: string) =>
   Effect.gen(function* () {
-    if (checkout.untracked.length === 0) return []
-    const there = new Set((yield* git(path, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', ref)).split('\n'))
-    return checkout.untracked.filter((file) => there.has(file))
+    const tried = yield* Effect.result(git(path, 'read-tree', '-n', '-m', '-u', 'HEAD', commit))
+    if (tried._tag === 'Success') return []
+    const file = WOULD_OVERWRITE.exec(tried.failure.stderr)?.[1]
+    const folder = WOULD_LOSE.exec(tried.failure.stderr)?.[1]
+    return file !== undefined ? [file] : folder !== undefined ? [`${folder}/`] : []
   })
 
 /** A switch git refused over files it doesn't track, said plainly: which, and what the person does. Any other failure as it was. */

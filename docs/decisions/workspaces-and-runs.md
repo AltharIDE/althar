@@ -77,12 +77,13 @@ person's checkout. So a task may work Local, in each repository's own clone
   meanwhile, saying why, unless the task can wait.
 - **Althar never switches a checkout with uncommitted changes, and never
   stashes, resets or cleans it.** Uncommitted changes are files git tracks:
-  changed, staged or deleted, or a merge, rebase, cherry-pick or revert
-  under way. Clean and on its default branch, Althar makes the task's
-  branch, checks it out and remembers where it was (`returns_to`). With
+  changed, staged or deleted, or a merge, rebase, cherry-pick, revert or
+  `git am` under way. Clean and on its default branch, Althar makes the
+  task's branch, checks it out and remembers where it was (`returns_to`). With
   uncommitted changes it asks the person (wait until they're committed, or
   start in a worktree); its card lists them by name, and in the middle of a
-  merge or a rebase it waits for that to finish instead. On a branch of the
+  merge or a rebase it asks to wait for that to finish instead, and waiting
+  says so ("Waits until app's rebase is finished"). On a branch of the
   person's own it asks: the task's branch from where tasks start, start
   from the person's branch, or a worktree. An answer holds only while the
   checkout stays as it was when asked.
@@ -93,11 +94,20 @@ person's checkout. So a task may work Local, in each repository's own clone
   about tracked changes, it counts the untracked files under them, by the
   top-level folders most are in ("412 untracked files, mostly in dist/ and
   build/, stay as they are"), and never asks for them to be committed. Git
-  itself still refuses a switch that would overwrite an untracked file, and
-  Althar says so plainly, with the files and what to do: the task's start
-  stops with "it would overwrite notes.txt, which git doesn't track. Move or
-  remove it, then try again"; a move to Local waits, read before its
-  worktree goes; the checkout's way back waits, said once in the thread.
+  itself still refuses a switch that would overwrite an untracked file, or a
+  folder of them, and Althar says so plainly, with the files and what to do,
+  and waits rather than fail: the task's start takes no checkout until git
+  would switch every one, and waits Up next ("Waits until app's untracked
+  README.md is moved or removed"), its × holding it as any wait's does; a
+  move to Local waits, its worktree kept; the checkout's way back waits,
+  said once in the thread. Each starts or moves by itself once git would.
+- **What a Local task made there is its own.** The untracked files of a
+  checkout are noted as the task takes it, so those that appear while it
+  works, and aren't committed, are the task's: a move to a worktree commits
+  them on its branch, which takes them along, and tells the lead; the
+  checkout's way back names them, left in the person's checkout; and
+  publishing, attaching or moving the task toward another branch counts
+  them with the tracked changes, never the person's own untracked files.
 - **The checkout goes back when the task is settled,** once nothing of the
   task still runs: switched back to the branch it was on, if it is clean and
   still on the task's branch. With uncommitted changes it stays, says so,
@@ -135,14 +145,17 @@ a time.
 
 - **To Local:** what the worktree hadn't committed is committed on the
   task's branch first. Then, once the person's checkout is free (no other
-  task holds it) and clean, it switches to the task's branch, remembering
-  where it was (`returns_to`), and the worktree folder goes; the branch
-  stays. On a branch of the person's own, it asks first ("switch it, or stay
-  in the worktree"), and their answer holds while the checkout is as they
-  saw it.
+  task holds it) and clean, the worktree lets go of the branch (detached at
+  its head), the checkout switches to it, remembering where it was
+  (`returns_to`), and only then does the worktree folder go; the branch
+  stays. Where git won't switch, the worktree takes its branch back and the
+  move waits, naming the files. On a branch of the person's own, it asks
+  first ("switch it, or stay in the worktree"), and their answer holds while
+  the checkout is as they saw it.
 - **To a worktree:** clean and still on the task's branch, the checkout goes
-  back where it was; already on another branch, the branch is free. Then a
-  worktree takes the branch, set up as any is. With changes not committed,
+  back where it was, the files the task made there committed on its branch
+  first; already on another branch, the branch is free. Then a worktree
+  takes the branch, set up as any is. With changes not committed,
   which are the person's, the move waits and the task carries on in Local.
 - **What holds a move** is kept on the workspace (`moving_to`), said once in
   the thread and on the folder's row ("Moves to a worktree once Board.tsx is

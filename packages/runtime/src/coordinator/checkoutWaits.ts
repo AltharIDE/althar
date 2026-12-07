@@ -1,20 +1,25 @@
-import { CheckoutAsk } from '@althar/contracts'
+import { CheckoutAsk, type CheckoutMidway } from '@althar/contracts'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { checkoutWaitOf } from '../workflow/runs/runRecords'
+import { listed } from '../workspace/worktrees/checkouts'
 
 /*
  * What a Local task waits for before it starts (ADR-091), as read_task says
  * it: the person's answer about their checkout, as its card asks it, or the
- * checkout itself, taken by another task or waiting for the person's
- * commit. A task that waits says nothing on its own, so the coordinator,
- * seeing none of it, started another for the same work, which waited on the
- * same card (DEV-322).
+ * checkout itself: taken by another task, waiting for the person's commit or
+ * for the step of git's they are in the middle of, or for files git doesn't
+ * track there that it won't switch over. A task that waits says nothing on
+ * its own, so the coordinator, seeing none of it, started another for the
+ * same work, which waited on the same card (DEV-322).
  */
 
 /** How many of a checkout's changed files are named, before the rest are counted. */
 const NAMED = 5
+
+/** A step of git's, as it is said: `git am` by its name, and one a newer home names that this one doesn't know, plainly. */
+const stepOf = (midway: CheckoutMidway) => (midway === 'unknown' ? "step of git's" : midway === 'am' ? 'git am' : midway)
 
 /** What the task waits for before it starts, in a few sentences; empty where it waits for nothing of its checkout. */
 export const checkoutWaitWords = (taskId: string) =>
@@ -32,9 +37,14 @@ export const checkoutWaitWords = (taskId: string) =>
     const waits = held === undefined ? null : checkoutWaitOf(held.output)
     if (waits?.why === 'taken')
       return `It hasn't started: it works Local, and waits for ${waits.by.title}, which works in the person's checkout now. It starts by itself once that is settled.`
-    if (waits?.why === 'changes')
-      return `It hasn't started: it waits, as the person chose, until the changes in ${waits.repository}'s checkout are committed. It starts by itself then.`
-    return ''
+    if (waits?.why !== 'changes') return ''
+    if (waits.overwrites !== undefined && waits.overwrites.length > 0) {
+      const one = waits.overwrites.length === 1
+      return `It hasn't started: git won't switch ${waits.repository}'s checkout to the task's branch over ${listed(waits.overwrites)}, which git doesn't track there and the branch has. It starts by itself once ${one ? 'it is' : 'they are'} moved or removed.`
+    }
+    if (waits.midway !== undefined)
+      return `It hasn't started: it waits, as the person chose, until the ${stepOf(waits.midway)} in ${waits.repository}'s checkout is finished. It starts by itself then.`
+    return `It hasn't started: it waits, as the person chose, until the changes in ${waits.repository}'s checkout are committed. It starts by itself then.`
   })
 
 /** What its card asks the person, and that it waits for their answer. */
@@ -44,10 +54,13 @@ const askedWords = (ask: CheckoutAsk) => {
     return `It hasn't started: ${ask.repository}'s checkout is on ${ask.branch ?? 'a commit'}, a branch of the person's, and its card asks them whether to switch it to the task's branch, start from theirs, or start in a worktree. ${answer}`
   const on = ask.branch === null ? '' : ` on ${ask.branch}`
   const named = `${ask.files.slice(0, NAMED).join(', ')}${ask.files.length > NAMED ? ', …' : ''}`
+  const files = `${ask.files.length === 1 ? '1 file' : `${ask.files.length} files`} git tracks`
+  // In the middle of a step of git's, the card asks whether to wait until it's finished, whatever else changed.
+  const midway = ask.midway ?? (ask.files.length === 0 ? 'unknown' : undefined)
   const what =
-    ask.files.length === 0
-      ? `is in the middle of a ${ask.midway ?? 'git step'}${on}`
-      : `has uncommitted changes${on} (${ask.files.length === 1 ? '1 file' : `${ask.files.length} files`} git tracks: ${named})`
-  const until = ask.files.length === 0 ? 'that is finished' : 'they are committed'
+    midway !== undefined
+      ? `is in the middle of a ${stepOf(midway)}${on}${ask.files.length === 0 ? '' : `, with ${files} changed (${named})`}`
+      : `has uncommitted changes${on} (${files}: ${named})`
+  const until = midway !== undefined ? 'it is finished' : 'they are committed'
   return `It hasn't started: ${ask.repository}'s checkout ${what}, and its card asks the person whether to wait until ${until}, or start in a worktree. ${answer}`
 }

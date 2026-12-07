@@ -23,8 +23,8 @@ import s from './CheckoutAsk.module.css'
 
 export type CheckoutAnswer = 'wait' | 'worktree' | 'switch' | 'from_branch'
 
-/** A step of git's the checkout is in the middle of. */
-export type CheckoutMidway = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+/** A step of git's the checkout is in the middle of: `am`, patches being applied. */
+export type CheckoutMidway = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'am'
 
 /** The files git doesn't track in the checkout: how many, and the top-level folders most of them are in, the most first. */
 export interface CheckoutUntracked {
@@ -63,7 +63,7 @@ export const checkoutAskText: CheckoutAskText = {
   kicker: 'Local',
   who: 'Before it starts',
   changes: (repository, branch) => `${repository} has uncommitted changes${on(branch)}.`,
-  midway: (repository, step, branch) => `${repository} is in the middle of a ${step}${on(branch)}.`,
+  midway: (repository, step, branch) => `${repository} is in the middle of a ${step === 'am' ? 'git am' : step}${on(branch)}.`,
   branch: (repository, branch) => `${repository} is on ${branch}, and goes back to it when you settle this task.`,
   untracked: ({ count, folders: most }) =>
     count === 1

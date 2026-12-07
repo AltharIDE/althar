@@ -7,6 +7,7 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { findBasesAgain } from '../../workspace/worktrees/baseAgain'
 import { withFolder } from '../../workspace/worktrees/bringBack'
+import { leftIn } from '../../workspace/worktrees/local'
 import { offScratch, touchCard } from '../../store/threads/cards'
 import { withContributorGit } from './changeHost'
 import {
@@ -264,10 +265,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             yield* sql`UPDATE runs SET parameters = json_set(parameters, ${`$.ships.rebranching."${id}".recoveryBranch`}, ${recoveryBranch}), revision = revision + 1 WHERE id = ${input.runId}`
           }
           // Nothing uncommitted, conflicted or deliberately moved elsewhere is discarded to return to the source branch.
-          if (
-            (on !== intent.branch && on !== intent.fromBranch && on !== recoveryBranch) ||
-            (yield* uncommittedFiles(workspace.path)).length > 0
-          )
+          if ((on !== intent.branch && on !== intent.fromBranch && on !== recoveryBranch) || (yield* leftIn(id, workspace.path)).length > 0)
             return yield* new NoChangeToOpen({ taskId: input.taskId, why: 'working' })
           for (const under of ['CHERRY_PICK_HEAD', 'MERGE_HEAD', 'REVERT_HEAD'])
             if ((yield* gitOutcome(workspace.path, 'rev-parse', '--verify', '-q', under)).code === 0)
@@ -787,8 +785,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           input.runId,
         )
       // Althar pushes what the lead committed, never what it left lying in the worktree; a screenshot it handed as evidence isn't left.
+      // Local, the files the person has in their checkout that git doesn't track were never the lead's to commit (DEV-322).
       const pictures = yield* evidencePaths(input.taskId)
-      const left = (yield* uncommittedFiles(task.path)).filter((file) => !pictures(task.path, file))
+      const left = (yield* leftIn(task.workspaceId, task.path)).filter((file) => !pictures(task.path, file))
       const base = task.baseCommit ?? task.baseRef ?? own.defaultBranch
       // Nothing of its own to propose: not ahead of where it started, or wholly in the branch it goes into already (a branch
       // that took main in without a commit of its own is behind it, not ahead of it).
@@ -1099,7 +1098,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     Effect.gen(function* () {
       const { link, snapshot } = attached
       const pictures = yield* evidencePaths(input.taskId)
-      const left = (yield* uncommittedFiles(task.path)).filter((file) => !pictures(task.path, file))
+      const left = (yield* leftIn(task.workspaceId, task.path)).filter((file) => !pictures(task.path, file))
       const onto = sourceOf(snapshot, task.branch)
       const tip = yield* dependencies.tipBeforePush(input.taskId, snapshot, task.path, pushTarget, onto, destination)
       const { head, settle } = yield* credited(task.path, task.branch, task.acceptedHead ?? (yield* commitOf(task.path, 'HEAD')), [
@@ -1298,7 +1297,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         if (input.start !== true) return { kind: 'start', name, source: pull.source, head: tip, own: mine.length } satisfies Attached
         if (leftover) return yield* refuseLeftover()
         if (Option.isSome(yield* sessions.running(task.threadId))) return yield* refuse({ why: 'lead_working', name })
-        const left = yield* uncommittedFiles(row.path)
+        const left = yield* leftIn(row.workspaceId, row.path)
         if (left.length > 0) return yield* refuse({ why: 'uncommitted', name, files: left })
         const before = yield* commitOf(row.path, 'HEAD')
         // Kept, so what it was on is never lost.
@@ -1679,7 +1678,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             message: `${changeWords(one)} has a pull request already: changes go together only before either ships.`,
           })
       for (const one of [from, into]) {
-        const left = yield* uncommittedFiles(one.path)
+        const left = yield* leftIn(one.id, one.path)
         if (left.length > 0)
           return yield* new ToolRefused({ message: `Commit what's changed in ${changeWords(one)} first (${filesWord(left)}).` })
       }
@@ -1871,7 +1870,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         if (toward === row.toward) continue
         const { remote, base } = yield* startOf({ ...row, toward })
         if (!(yield* hasBranch(row.repository, base, remote))) return yield* new BranchNotFound({ branch: base, repository: row.name })
-        const left = yield* uncommittedFiles(row.path)
+        const left = yield* leftIn(row.id, row.path)
         if (left.length > 0)
           return yield* new ToolRefused({ message: `Commit what's changed in ${row.name} first (${filesWord(left)}): then it moves.` })
         const { baseRef, baseCommit } = yield* startCommitOf(row.repository, base, remote)
