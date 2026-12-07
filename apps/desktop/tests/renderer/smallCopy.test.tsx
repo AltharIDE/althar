@@ -28,6 +28,14 @@ describe('words and marks the window keeps for itself', () => {
     expect(localText.waits(taken)).toBe('Waits for Local: Pairing is there')
     expect(localText.after(committed)).toContain('althar’s changes are committed')
     expect(localText.waits(committed)).toContain('althar’s changes are committed')
+    // Waiting, as answered, for a step of git's under way there, or for files git doesn't track that the branch would overwrite.
+    expect(localText.waits({ ...committed, midway: 'rebase' })).toBe('Waits until althar’s rebase is finished')
+    expect(localText.after({ ...committed, midway: 'am' })).toBe('Once althar’s git am is finished')
+    expect(localText.waits({ ...committed, midway: 'unknown' })).toBe('Waits until althar’s step of git’s is finished')
+    expect(localText.waits({ ...committed, overwrites: ['README.md'] })).toBe(
+      'Waits until althar’s untracked README.md is moved or removed',
+    )
+    expect(localText.after({ ...committed, overwrites: ['a.md', 'docs/'] })).toBe('Once 2 of althar’s untracked files are moved or removed')
     expect(localText.inCheckoutAt('/src')).toBe('Works in your checkout, /src')
     expect(kitInk('slate')).toBe(KitInk.Slate)
     expect(contractInk(KitInk.Slate)).toBe('slate')

@@ -215,7 +215,11 @@ leaves its conversation as it was.
 - **Cleared,** by its pill's × (Delete on the pill too), it settles as Done,
   leaves the pills, and ⌘K finds it, whatever it stands at: its lead at
   work, stuck, or waiting on the person, whose question is withdrawn. Those
-  left a week fold into one "N older" pill, which clears them together.
+  left a week fold into one "N older" pill, which clears them together. One
+  the coordinator started Local that hasn't begun, waiting before it starts
+  for the person's checkout, is held instead: it leaves the pills for the
+  board, Up next, and starts when the person starts it
+  ([Local](workspaces-and-runs.md#local), DEV-322).
 - **Both moves show at once:** the pill goes, and a card made a task is on
   the board, in the frame the press is painted in. The window keeps the
   move over the board's reads until they say so, and one the runtime
