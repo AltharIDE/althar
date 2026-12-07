@@ -19,6 +19,7 @@ describe('each agent’s strategy', () => {
         {
           compacts: strategy.compacts,
           usage: strategy.usage,
+          ...(strategy.usageWhileWorking === undefined ? {} : { usageWhileWorking: true }),
           ...(strategy.sharesWeek === undefined ? {} : { sharesWeek: strategy.sharesWeek }),
           ...(strategy.maker === undefined ? {} : { maker: strategy.maker }),
           ...(strategy.plan === undefined ? {} : { plan: strategy.plan }),
@@ -55,8 +56,14 @@ describe('each agent’s strategy', () => {
       // Compacts; its listing of sign-ins by provider; its data folder is every program's.
       opencode: { compacts: true, usage: 'listing', plan: 'OpenCode', sharesOthers: true },
       'copilot-direct': plain,
-      // Its SDK's server first, for its premium requests; a GHE.com tenant, named as `copilot login --host` takes it.
-      copilot: { ...plain, usage: 'channel', signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' } },
+      // Its SDK's server first, for its premium requests, which starts a large server, so only while it works on a timer;
+      // a GHE.com tenant, named as `copilot login --host` takes it.
+      copilot: {
+        ...plain,
+        usage: 'channel',
+        usageWhileWorking: true,
+        signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' },
+      },
       junie: plain,
       grok: plain,
       kimi: plain,

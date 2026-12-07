@@ -454,6 +454,12 @@ export interface AgentStrategy {
    */
   readonly usage: 'channel' | 'sessions' | 'listing' | 'plan'
   /**
+   * Its own channel starts a server of its own each time it is asked (Copilot's, a large binary that signs in to GitHub
+   * each time), so on a timer it is read only while the account works or is out, as a listing is; the window still
+   * reads it as it opens, and when asked again.
+   */
+  readonly usageWhileWorking?: true
+  /**
    * The provider whose plan it runs on, where another agent's sign-in to that provider draws on the same week (Codex's
    * ChatGPT, which OpenCode's ChatGPT sign-in shares): what a task took of the week is shared among both (`Spending`).
    */
@@ -1782,9 +1788,14 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'No status command, so its sign-in shows only when a session starts; and one account, until its keychain item is seen to be each folder’s own.',
       'Its premium requests are read from the server its SDK drives, which is not yet seen against a real account; where that can’t answer, its limits come only as errors.',
     ],
-    // Its usage from its SDK's server, as Codex's from its app-server; a GHE.com tenant (`yourorg.ghe.com`), as
-    // `copilot login --host` takes it and its launch inherits.
-    strategy: { compacts: false, usage: 'channel', signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' } },
+    // Its usage from its SDK's server, as Codex's from its app-server, though on a timer only while it works; a GHE.com
+    // tenant (`yourorg.ghe.com`), as `copilot login --host` takes it and its launch inherits.
+    strategy: {
+      compacts: false,
+      usage: 'channel',
+      usageWhileWorking: true,
+      signInHost: { variables: ['COPILOT_GH_HOST', 'GH_HOST'], flag: '--host' },
+    },
   },
   /*
    * JetBrains' own ACP server. With its brave mode off, commands, edits to

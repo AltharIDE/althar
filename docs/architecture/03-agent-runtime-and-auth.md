@@ -504,10 +504,12 @@ in two layers:
      home; ChatGPT's `wham/usage` where it can't answer.
    - Copilot CLI: the server its SDK drives (`copilot --headless --stdio`),
      started in the account's home, asked `account.getQuota` for its premium
-     requests, a month's (`usage.ts`). Built from the SDK's types and not yet
-     seen against a real account: where it can't answer, whatever it says
-     instead, Copilot says why it has no reading, calmly, as before it was
-     asked, and a month read before no longer steers work.
+     requests, a month's (`usage.ts`); on a timer, only while the account
+     works, as the server is large and signs in each time. Built from the
+     SDK's types and not yet seen against a real account: where it can't
+     answer, whatever it says instead, Copilot says why it has no reading,
+     calmly, as before it was asked. Copilot works on past its month, so the
+     month is shown and never steers work (`soft`).
    - Kimi Code and Grok Build: their providers' usage URLs.
    - OpenCode: plan or key is told per provider from its own
      `opencode auth list --standalone --format json` (2.x; 1.x can't say).

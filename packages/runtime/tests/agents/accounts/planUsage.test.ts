@@ -9,7 +9,7 @@ import type { CredentialsRead, EndpointRead, UsageAccount, UsageRead, UsageWindo
 import { agents as registry } from '@althar/provider-adapters'
 import { isoAfter } from '@althar/testing'
 import { readClock } from '@althar/testing/effect'
-import { Clock, Duration, Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { Clock, Duration, Effect, Fiber, Layer, Logger, Option, References, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { SqlClient } from 'effect/sql'
 
@@ -92,6 +92,15 @@ const withUsage = (
   )
 
 const accountOf = (view: PlanUsageView, agentId: string) => view.accounts.find((account) => account.agentId === agentId)!
+
+/** What was logged: each line's words and what it was annotated with. */
+const logged = () => {
+  const lines: Array<{ readonly message: unknown; readonly annotations: Readonly<Record<string, unknown>> }> = []
+  const logger = Logger.make((options) =>
+    lines.push({ message: options.message, annotations: { ...options.fiber.getRef(References.CurrentLogAnnotations) } }),
+  )
+  return { lines, layer: Logger.layer([logger]) }
+}
 
 describe('Codex’s plan, asked of its app-server', () => {
   it.effect('shows the windows it reports, by length, with where they came from', () =>
@@ -1138,6 +1147,22 @@ describe('OpenCode Go, a plan with limits on an OpenCode account', () => {
     }).pipe(Effect.provide(withUsage({ readCredentials: async () => credentials(['opencode-go', 'plan']) }))),
   )
 
+  it.effect('forgets Go’s reading once it is connected without the Console sign-in it is read through, so it no longer steers', () => {
+    let answer = go(used(20), used(96, { kind: 'weekly', resetsAt: '2026-10-19T00:00:00.000Z' }))
+    return Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const limits = yield* Limits
+      yield* usage.now(true)
+      const [account] = yield* (yield* Accounts).of('opencode')
+      assert.deepInclude(Option.getOrThrow(yield* limits.room(account!.id)), { leftPercent: 4 })
+      answer = { kind: 'none' }
+      const view = openCode(yield* usage.now(true))
+      assert.deepInclude(view, { paidBy: 'plan', plan: 'OpenCode Go', fault: null, windows: [] })
+      assert.include(view.noReading ?? '', 'OpenCode Console')
+      assert.isTrue(Option.isNone(yield* limits.room(account!.id)))
+    }).pipe(Effect.provide(withUsage({ readCredentials: goAndZen, readGoUsage: async () => answer })))
+  })
+
   it.effect('says why where OpenCode couldn’t read Go’s usage', () =>
     Effect.gen(function* () {
       const view = openCode(yield* (yield* PlanUsage).now(true))
@@ -1389,15 +1414,16 @@ describe('the agents run over ACP', () => {
 
 describe('Copilot’s premium requests, asked of the server its SDK drives', () => {
   const MONTH_END = '2026-11-01T00:00:00.000Z'
-  const month: UsageRead = {
+  /** Its month, as its reader gives it: shown, never steering work (`soft`), as Copilot works on past it. */
+  const monthAt = (usedPercent: number): UsageRead => ({
     kind: 'usage',
-    usage: { windows: [{ kind: 'monthly', usedPercent: 40, resetsAt: MONTH_END }], source: 'agent', observedAt: NOW },
-  }
+    usage: { windows: [{ kind: 'monthly', usedPercent, resetsAt: MONTH_END, soft: true }], source: 'agent', observedAt: NOW },
+  })
+  const month = monthAt(40)
   /* Copilot CLI alone, a fake under its id, its SDK's server answering as the test says; it has no endpoint to read. */
-  const copilotOnly = (readAgent: () => Promise<UsageRead>) =>
-    runtime(
-      ':memory:',
-      {},
+  const copilotOnly = (readAgent: () => Promise<UsageRead>, every?: Duration.Duration) =>
+    withUsage(
+      { readAgent, readEndpoint: async () => assert.fail('Copilot has no endpoint to read') },
       {
         agents: Layer.effect(
           Agents,
@@ -1406,12 +1432,7 @@ describe('Copilot’s premium requests, asked of the server its SDK drives', () 
             return Agents.of({ list: [yield* all.get('copilot')], get: (id) => all.get(id) })
           }).pipe(Effect.orDie),
         ).pipe(Layer.provide(fakeAgents())),
-        usage: {
-          every: Duration.zero,
-          kept: Duration.zero,
-          readAgent,
-          readEndpoint: async () => assert.fail('Copilot has no endpoint to read'),
-        },
+        ...(every === undefined ? {} : { every }),
       },
     )
 
@@ -1421,6 +1442,29 @@ describe('Copilot’s premium requests, asked of the server its SDK drives', () 
       assert.deepInclude(view, { paidBy: 'plan', source: 'agent', fault: null, noReading: null })
       assert.deepStrictEqual(view.windows, [{ kind: 'monthly', label: null, usedPercent: 40, resetsAt: MONTH_END }])
     }).pipe(Effect.provide(copilotOnly(async () => month))),
+  )
+
+  it.effect('shows its month used up, and never steers work by it: Copilot works on past its premium requests', () =>
+    Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const limits = yield* Limits
+      const sql = yield* SqlClient.SqlClient
+      const [account] = yield* (yield* Accounts).of('copilot')
+      assert.strictEqual(accountOf(yield* usage.now(true), 'copilot').windows[0]?.usedPercent, 100)
+      // No room is read of it, so no step moves off it, and it is still offered for every model.
+      assert.isTrue(Option.isNone(yield* limits.room(account!.id)))
+      assert.isTrue(Option.isNone(yield* limits.nearlyOut('copilot')))
+      assert.isTrue(Option.isNone(yield* limits.spent({ agentId: 'copilot', accountId: account!.id, model: null })))
+      // A limit its CLI says with no reset holds it for the hour any such limit is held, never until its month ends.
+      const principalId = yield* newId(Ids.principal)
+      const at = new Date(yield* Clock.currentTimeMillis).toISOString()
+      yield* sql`INSERT INTO principals ${sql.insert({ id: principalId, agentId: 'copilot', accountId: account!.id, deviceId: (yield* Instance).deviceId, subjectHint: 'Fake', authMode: 'vendor_cli', observedAt: at })}`
+      yield* sql`INSERT INTO account_statuses ${sql.insert({ id: yield* newId(Ids.accountStatus), principalId, state: 'limited', windows: JSON.stringify([{ kind: 'usage' }]), source: 'error', observedAt: at })}`
+      assert.deepInclude(Option.getOrThrow(yield* limits.outAccount(account!.id)), {
+        resetsAt: null,
+        until: isoAfter(Duration.toMillis(Duration.hours(1)), Date.parse(at)),
+      })
+    }).pipe(Effect.provide(copilotOnly(async () => monthAt(100)))),
   )
 
   it.effect('says calmly why it has no reading, as before it was asked, whatever else its server says: never a fault', () =>
@@ -1447,25 +1491,94 @@ describe('Copilot’s premium requests, asked of the server its SDK drives', () 
     }),
   )
 
-  it.effect('forgets the month it read once its server can’t say, so no stale room steers work', () =>
+  it.effect('logs why its server couldn’t say once, not each round it says the same, and again once that changes', () => {
+    const log = logged()
+    let answer: UsageRead = { kind: 'failed', message: 'Not signed in – run “copilot login”.' }
+    const failures = () =>
+      log.lines.filter((line) => String(line.message).includes('A usage reading failed')).map((line) => line.annotations.error)
+    return Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      yield* usage.now(true)
+      yield* usage.now(true)
+      assert.deepStrictEqual(failures(), ['Not signed in – run “copilot login”.'])
+      answer = { kind: 'failed', message: 'GitHub Copilot CLI didn’t answer in time.' }
+      yield* usage.now(true)
+      yield* usage.now(true)
+      // Read once more, its next failure is a change, though it says what it said before.
+      answer = month
+      yield* usage.now(true)
+      answer = { kind: 'failed', message: 'GitHub Copilot CLI didn’t answer in time.' }
+      yield* usage.now(true)
+      assert.deepStrictEqual(failures(), [
+        'Not signed in – run “copilot login”.',
+        'GitHub Copilot CLI didn’t answer in time.',
+        'GitHub Copilot CLI didn’t answer in time.',
+      ])
+    }).pipe(Effect.provide(copilotOnly(async () => answer)), Effect.provide(log.layer))
+  })
+
+  it.effect('forgets the month it read once its server can’t say', () =>
     Effect.gen(function* () {
       let answer: UsageRead = month
       yield* Effect.gen(function* () {
         const usage = yield* PlanUsage
-        const limits = yield* Limits
         const sql = yield* SqlClient.SqlClient
         const [account] = yield* (yield* Accounts).of('copilot')
         assert.strictEqual(accountOf(yield* usage.now(true), 'copilot').windows.length, 1)
-        assert.strictEqual(Option.getOrUndefined(yield* limits.room(account!.id))?.leftPercent, 60)
+        assert.lengthOf(yield* sql`SELECT 1 FROM plan_usage_readings WHERE account_id = ${account!.id}`, 1)
         answer = { kind: 'failed', message: 'GitHub Copilot CLI stopped before it answered.' }
         const view = accountOf(yield* usage.now(true), 'copilot')
         assert.deepInclude(view, { fault: null, windows: [] })
         assert.include(view.noReading ?? '', 'premium requests')
-        assert.isTrue(Option.isNone(yield* limits.room(account!.id)))
         assert.deepStrictEqual(yield* sql`SELECT 1 FROM plan_usage_readings WHERE account_id = ${account!.id}`, [])
       }).pipe(Effect.provide(copilotOnly(async () => answer)))
     }),
   )
+
+  it.effect('leaves an idle account alone on the timer, as its server is large and signs in each time, but reads it while it works', () => {
+    let reads = 0
+    let answer = month
+    const layer = copilotOnly(async () => (reads++, answer), Duration.minutes(5))
+    return onTestClock(
+      Effect.gen(function* () {
+        const usage = yield* PlanUsage
+        yield* usage.now(true)
+        assert.strictEqual(reads, 1)
+        const tick = Effect.gen(function* () {
+          const events = yield* (yield* Live).subscribe
+          const told = yield* Effect.forkChild(
+            events.pipe(
+              Stream.filter((event) => event._tag === 'PlanUsage'),
+              Stream.take(1),
+              Stream.runCollect,
+            ),
+          )
+          yield* TestClock.adjust(Duration.minutes(5))
+          yield* Fiber.join(told)
+        })
+        yield* tick
+        assert.strictEqual(reads, 1)
+        const sql = yield* SqlClient.SqlClient
+        const [account] = yield* (yield* Accounts).of('copilot')
+        const { project, task: created } = yield* task('Copilot in use')
+        const sessionId = yield* newId(Ids.providerSession)
+        const turnId = yield* newId(Ids.turnDelivery)
+        const started = new Date(yield* Clock.currentTimeMillis).toISOString()
+        yield* sql`INSERT INTO provider_sessions ${sql.insert({ id: sessionId, projectId: project.projectId, threadId: created.threadId, agentId: 'copilot', accountId: account!.id, state: 'active', startedAt: started })}`
+        yield* sql`INSERT INTO turn_deliveries ${sql.insert({ id: turnId, projectId: project.projectId, threadId: created.threadId, providerSessionId: sessionId, controllerGeneration: 1, state: 'pending', requestedAt: started })}`
+        answer = monthAt(100)
+        yield* tick
+        assert.strictEqual(reads, 2)
+        // Its month used up holds no work, so an idle account isn't read for it.
+        yield* sql`UPDATE turn_deliveries SET state = 'completed', ended_at = ${started} WHERE id = ${turnId}`
+        yield* tick
+        assert.strictEqual(reads, 2)
+        // The window still reads it as it opens.
+        yield* usage.now(true)
+        assert.strictEqual(reads, 3)
+      }).pipe(Effect.provide(layer)),
+    )
+  })
 })
 
 describe('telling the window', () => {

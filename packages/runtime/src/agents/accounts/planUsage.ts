@@ -29,6 +29,7 @@ import {
   type UsageSource,
   type UsageWindow,
   leftOf,
+  stopsWork,
 } from '@althar/provider-adapters'
 import { Clock, Context, Duration, Effect, Layer, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -57,9 +58,11 @@ import { type Stage, type Warned, warnedKey, warnedOf, warning } from './signInE
  * - Codex: its app-server, asked in the account's home; ChatGPT's usage
  *   endpoint where that can't answer.
  * - Copilot CLI: the server its SDK drives, asked in the account's home for
- *   its premium requests. Built from the SDK's types and not yet seen against
- *   a real account, so where it can't answer, as for anything else it says,
- *   the account says calmly why it has no reading, as before it was asked.
+ *   its premium requests, on a timer only while the account works. Built from
+ *   the SDK's types and not yet seen against a real account, so where it can't
+ *   answer, as for anything else it says, the account says calmly why it has
+ *   no reading, as before it was asked; and Copilot works on past its month,
+ *   so the month is shown and never steers work (`soft`).
  * - Kimi Code and Grok Build: their providers' usage endpoints, with the
  *   account's own sign-in.
  * - OpenCode: its own listing of the account's sign-ins tells plan from key
@@ -200,7 +203,10 @@ export class PlanUsage extends Context.Service<
         readonly plan: string | null
         readonly providers?: Readonly<Record<string, 'plan' | 'key' | 'unknown'>>
         readonly noReading?: string
-        /** Its plan was read, and has no week among its windows (Copilot's month alone): no share of a week is said of it. */
+        /**
+         * Its plan was read by the month, and has no week among its windows (Copilot's premium requests): no share of a week is
+         * said of it. A plan read with a shorter window alone (five hours, before its week is said) has only not been read yet.
+         */
         readonly noWeek?: true
       } | null,
       Failure
@@ -352,10 +358,13 @@ export class PlanUsage extends Context.Service<
         const keepUsage = (accountId: string, next: Held) =>
           Effect.gen(function* () {
             held.set(accountId, next)
-            if (next.fault === null) failures.delete(accountId)
+            // A reading, or a key, says the read works again. A plan that says calmly why it has no reading may say it over
+            // a failure (Copilot's, where its SDK's server can't answer): the failure is logged once, not each round.
+            if (next.fault === null && next.noReading === undefined) failures.delete(accountId)
             if (next.paidBy !== 'key') yield* keepWeek(accountId, next.windows)
-            // A key has no windows, nor a plan nothing reads now (Copilot's, where its SDK's server can't answer): one read
-            // before no longer steers work, nor says it is on one (SignIns).
+            // A key has no windows, nor a plan nothing reads now (Copilot's, where its SDK's server can't answer; OpenCode Go
+            // connected without the Console sign-in its usage is read through): one read before no longer steers work, nor
+            // says it is on one (SignIns).
             if (next.paidBy === 'key' || (next.noReading !== undefined && next.windows.length === 0))
               return yield* sql`DELETE FROM plan_usage_readings WHERE account_id = ${accountId}`
             if (next.source === null || next.observedAt === null || next.windows.length === 0) return
@@ -571,7 +580,7 @@ export class PlanUsage extends Context.Service<
                 before?.source === 'acp_extension' &&
                 windows.length > 0 &&
                 windows.every((window) => !past(window.resetsAt, now) && Date.parse(window.observedAt) > lately) &&
-                !windows.some((window) => window.spend !== true && leftOf(window) <= 0) &&
+                !windows.some((window) => stopsWork(window) && leftOf(window) <= 0) &&
                 !(yield* limited(account.id))
               )
                 return
@@ -685,8 +694,10 @@ export class PlanUsage extends Context.Service<
                 due,
                 (account) =>
                   Effect.gen(function* () {
-                    // A listing of its sign-ins is costly (OpenCode's starts its own server): not read on a timer while nothing works on it.
-                    if (background && entry.definition.strategy.usage === 'listing') {
+                    // A listing of its sign-ins is costly (OpenCode's starts its own server), as is a channel that starts a server of
+                    // its own (Copilot's): not read on a timer while nothing works on it.
+                    const { usage, usageWhileWorking } = entry.definition.strategy
+                    if (background && (usage === 'listing' || usageWhileWorking === true)) {
                       const windows = held.get(account.id)?.windows ?? []
                       const [working] = yield* sql<{ one: number }>`
                         SELECT 1 AS one FROM provider_sessions s JOIN turn_deliveries d ON d.provider_session_id = s.id
@@ -695,7 +706,7 @@ export class PlanUsage extends Context.Service<
                       // window or a reported limit still needs polling so work waiting for a reset can resume on its own.
                       if (
                         working === undefined &&
-                        !windows.some((window) => window.spend !== true && leftOf(window) <= 0) &&
+                        !windows.some((window) => stopsWork(window) && leftOf(window) <= 0) &&
                         !(yield* limited(account.id))
                       )
                         return
@@ -839,7 +850,10 @@ export class PlanUsage extends Context.Service<
               const one = held.get(accountId)
               const paidBy = one?.paidBy ?? (one?.source != null ? 'plan' : null)
               if (one === undefined || paidBy === null) return null
-              const noWeek = paidBy === 'plan' && one.windows.length > 0 && !one.windows.some((window) => window.kind === 'weekly')
+              const noWeek =
+                paidBy === 'plan' &&
+                one.windows.some((window) => window.kind === 'monthly' && window.spend !== true) &&
+                !one.windows.some((window) => window.kind === 'weekly')
               return {
                 paidBy,
                 plan: paidBy === 'plan' ? one.plan : null,

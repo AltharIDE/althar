@@ -14,6 +14,7 @@ import {
   copilotUsage,
   leftOf,
   readAgentUsage,
+  stopsWork,
   tightestWindow,
   usageFailureOf,
   usageSaid,
@@ -306,7 +307,8 @@ const PREMIUM: CopilotQuotaSnapshot = {
  */
 const QUOTA = { quotaSnapshots: { chat: UNLIMITED, completions: UNLIMITED, premium_interactions: PREMIUM } } satisfies CopilotQuota
 
-const MONTH = { kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z' }
+// Shown, never steering work: Copilot works on past it, and its numbers are not yet seen against a real account.
+const MONTH = { kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z', soft: true }
 
 describe('Copilot’s quota as an account’s usage', () => {
   const with_ = (premium: unknown) => copilotUsage({ quotaSnapshots: { chat: UNLIMITED, premium_interactions: premium } }, NOW)
@@ -325,7 +327,7 @@ describe('Copilot’s quota as an account’s usage', () => {
     expect(windowOf({ ...PREMIUM, usedRequests: 330, remainingPercentage: 0, overage: 30 })).toMatchObject({ usedPercent: 100 })
     // A reset given as a day is its start, in UTC; none given, none said.
     expect(windowOf({ ...PREMIUM, resetDate: '2026-11-01' })).toEqual(MONTH)
-    expect(windowOf({ ...PREMIUM, resetDate: undefined })).toEqual({ kind: 'monthly', usedPercent: 40 })
+    expect(windowOf({ ...PREMIUM, resetDate: undefined })).toEqual({ kind: 'monthly', usedPercent: 40, soft: true })
   })
 
   it('has no window for a plan with no limit on premium requests, or none given', () => {
@@ -351,9 +353,10 @@ describe('Copilot’s quota as an account’s usage', () => {
 
 /**
  * A stand-in for the server Copilot's SDK drives: JSON-RPC, each message after a header with its length in bytes. It
- * answers the SDK's handshake, then the quota (or refuses, or stops, or says nothing, or what it was asked, or the home).
+ * answers the SDK's handshake, then the quota (or refuses, or stops, or says nothing, or what it was asked, or the home,
+ * or more on stderr than a pipe holds first).
  */
-const COPILOT_SERVER = (mode: 'answer' | 'legacy' | 'refuse' | 'exit' | 'silent' | 'asked' | 'home') => `
+const COPILOT_SERVER = (mode: 'answer' | 'legacy' | 'refuse' | 'exit' | 'silent' | 'asked' | 'home' | 'chatty') => `
 const mode = ${JSON.stringify(mode)}
 const asked = []
 let said = Buffer.alloc(0)
@@ -377,6 +380,7 @@ process.stdin.on('data', (chunk) => {
       say(mode === 'legacy' ? { id: message.id, error: { code: -32601, message: 'Unhandled method connect' } } : { id: message.id, result: { ok: true, protocolVersion: 3 } })
     if (message.method !== 'account.getQuota' || mode === 'silent') continue
     if (mode === 'exit') process.exit(1)
+    if (mode === 'chatty') require('fs').writeSync(2, 'Loading…\\n'.repeat(100_000))
     if (mode === 'refuse') say({ id: message.id, error: { code: -32603, message: 'Not signed in – run “copilot login”.' } }, '–')
     else if (mode === 'asked') say({ id: message.id, error: { message: asked.join(' | ') } })
     else if (mode === 'home') say({ id: message.id, error: { message: process.env.COPILOT_HOME } })
@@ -406,6 +410,10 @@ describe('asking the server Copilot’s SDK drives', () => {
       kind: 'failed',
       message: 'connect {} | account.getQuota {}',
     })
+  })
+
+  it('is answered by a server that says more on stderr than a pipe holds, which nothing reads', async () => {
+    expect((await readAgentUsage(copilot('chatty'), { timeout: 5_000, now: () => NOW })).kind).toBe('usage')
   })
 
   it('asks a server from before the handshake all the same', async () => {
@@ -591,6 +599,15 @@ describe('the tightest window', () => {
       kind: 'weekly',
     })
     expect(tightestWindow([], now)).toBeUndefined()
+  })
+
+  it('never is one work goes on past, as Copilot’s premium requests, used up or not', () => {
+    const month = { kind: 'monthly', usedPercent: 100, resetsAt: '2026-11-01T00:00:00Z', soft: true } as const
+    expect(stopsWork(month)).toBe(false)
+    expect(stopsWork(windows[3])).toBe(false)
+    expect(stopsWork(windows[1])).toBe(true)
+    expect(tightestWindow([month], now)).toBeUndefined()
+    expect(tightestWindow([month, windows[1]], now)).toMatchObject({ kind: 'weekly', usedPercent: 70 })
   })
 })
 

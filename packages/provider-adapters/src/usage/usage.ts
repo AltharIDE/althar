@@ -34,6 +34,12 @@ export interface UsageWindow {
   readonly model?: string
   /** Money spent past the plan (Claude's extra usage), not room in it: never a plan's tightest limit. */
   readonly spend?: boolean
+  /**
+   * Shown, but work goes on past it (Copilot's premium requests, whose agent runs its included models and bills
+   * overage once they are used, and whose numbers are not yet seen against a real account): never a plan's tightest
+   * limit either.
+   */
+  readonly soft?: boolean
 }
 
 export interface AccountUsage {
@@ -59,16 +65,19 @@ export const windowKind = (minutes: number | null | undefined): WindowKind => {
 /** How much of the window is left, 0 to 100. */
 export const leftOf = (window: UsageWindow) => Math.max(0, Math.min(100, 100 - window.usedPercent))
 
+/** Whether work stops once the window runs out, so it steers work: not money spent past the plan, nor a window work goes on past. */
+export const stopsWork = (window: UsageWindow) => window.spend !== true && window.soft !== true
+
 /**
  * The window with the least left, of those that limit a model (only those
  * that limit every model, where none is named): one whose reset has passed
- * has started again, and money spent past the plan is no room in it, so
- * neither counts. Undefined where none is left to go by.
+ * has started again, and one work doesn't stop at (`stopsWork`) is no room in
+ * the plan, so neither counts. Undefined where none is left to go by.
  */
 export const tightestWindow = (windows: ReadonlyArray<UsageWindow>, now: number, model?: string): UsageWindow | undefined => {
   const named = model?.toLowerCase()
   return windows
-    .filter((window) => window.spend !== true)
+    .filter(stopsWork)
     .filter((window) => window.resetsAt === undefined || Date.parse(window.resetsAt) > now)
     .filter((window) => window.model === undefined || (named !== undefined && named.includes(window.model)))
     .reduce<UsageWindow | undefined>(
@@ -245,7 +254,8 @@ export interface CopilotQuota {
  * What `account.getQuota` answered, as the account's usage: its premium requests, which a Copilot CLI turn draws on, as
  * the month they reset after. The share used is from the requests made of those the plan gives, or else from the share
  * left. A plan with no limit on them, or none given, has no window: `none`. An answer that isn't the shape its SDK's
- * types give is a fault that says so. Built from those types and not yet seen against a real account.
+ * types give is a fault that says so. Built from those types and not yet seen against a real account, and Copilot works
+ * on past them, so the month is shown and never steers work (`soft`).
  */
 export const copilotUsage = (result: unknown, now: Date): UsageRead => {
   try {
@@ -275,7 +285,9 @@ export const copilotUsage = (result: unknown, now: Date): UsageRead => {
     return {
       kind: 'usage',
       usage: {
-        windows: [{ kind: 'monthly', usedPercent: Math.min(100, Math.max(0, share)), ...(resetsAt === undefined ? {} : { resetsAt }) }],
+        windows: [
+          { kind: 'monthly', usedPercent: Math.min(100, Math.max(0, share)), ...(resetsAt === undefined ? {} : { resetsAt }), soft: true },
+        ],
         source: 'agent',
         observedAt: now.toISOString(),
       },
@@ -338,7 +350,8 @@ export const readAgentUsage = (agent: AgentDefinition, options: ReadUsageOptions
     // may inherit more of Althar's environment, as reaching the device needs (`spawnOwned` does the same).
     const launched = spec.onDevice === undefined ? spec : spec.onDevice({ env: inherited })
     const env = launched === spec ? inherited : { ...childEnvironment(launched), ...options.home }
-    const child = spawn(launched.command, [...launched.args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
+    // What it says on stderr is never read: left in a pipe, enough of it would stop it before it answers.
+    const child = spawn(launched.command, [...launched.args], { env, stdio: ['pipe', 'pipe', 'ignore'] })
     let over = false
     const end = (read: UsageRead) => {
       if (over) return
