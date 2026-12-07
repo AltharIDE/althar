@@ -857,6 +857,12 @@ export function Composer({
               onChange(e.target.value)
             }}
             onCompositionStart={() => history?.composing()}
+            onBlur={(e) => {
+              // Where the caret was as the field is left: words put in from outside it, as a quote, go there (quoteInto).
+              const field = e.currentTarget
+              const here = { text: field.value, start: field.selectionStart, end: field.selectionEnd }
+              history?.wrote(here, here)
+            }}
             onPaste={(e) => {
               // A picture or a file on the clipboard is added, not pasted as its name; one a file manager copied may say it holds files and list none, for the host to read.
               const pasted = [...e.clipboardData.files]

@@ -4,7 +4,7 @@ import { Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
 
 import { connection, services } from './api/api'
-import { listenLocalApi } from './api/clients/apiSocket'
+import { listenLocalApi, type LocalApiOptions } from './api/clients/apiSocket'
 import { Connectivity } from './connections/connectivity'
 import { CloudAccount, type CloudAnswer } from './connections/cloudAccount'
 import { DevicePairings, type PhoneSwitch } from './api/clients/devicePairings'
@@ -52,12 +52,13 @@ export interface Host {
   readonly toolPort: number
   /**
    * The API over one client's port, until the port closes: a window's, or the
-   * command line's own as a window's, with the person's word; or the app's
-   * main process's own (`internal`).
+   * command line's own (`command_line`), with a window's powers and the
+   * person's word, whose answers keep that they were given there; or the
+   * app's main process's own (`internal`).
    */
-  readonly serve: (port: PortLike, role: 'window' | 'internal') => Effect.Effect<never>
+  readonly serve: (port: PortLike, role: 'window' | 'command_line' | 'internal') => Effect.Effect<never>
   /** The private local API, on the profile's socket, for clients on this computer with the socket's restricted role. */
-  readonly listenLocal: (profile: string, networkFingerprint?: string) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
+  readonly listenLocal: (profile: string, options?: LocalApiOptions) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
   /** The HTTPS listener paired devices reach the home on, until its scope closes. */
   readonly listenNetwork: (options: NetworkApiOptions) => Effect.Effect<{ port: number }, ApiError, Scope.Scope>
   /**
@@ -153,7 +154,7 @@ export const startHost = (options: HostOptions) =>
       deviceId: instance.deviceId,
       toolPort: Context.get(context, ToolServer).port,
       serve: (port, role) => Layer.launch(connection(port, { kind: role })).pipe(Effect.provideContext(context)),
-      listenLocal: (profile, networkFingerprint) => listenLocalApi(profile, networkFingerprint).pipe(Effect.provideContext(context)),
+      listenLocal: (profile, given) => listenLocalApi(profile, given).pipe(Effect.provideContext(context)),
       listenNetwork: (given) => listenNetworkApi(given).pipe(Effect.provideContext(context)),
       serveRelay: (given) => serveRelay(given).pipe(Effect.provideContext(context)),
       phones: (change, on) => Context.get(context, DevicePairings).switchable(change, on),
