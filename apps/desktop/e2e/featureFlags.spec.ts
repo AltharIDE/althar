@@ -34,8 +34,14 @@ test('keeps accounts off until the Feature flags menu turns them on, with nothin
   const menu = () => page.getByRole('dialog', { name: 'Feature flags' })
   const accounts = () => menu().getByRole('switch', { name: 'Accounts' })
   const settings = async () => {
-    await page.keyboard.press('ControlOrMeta+Shift+Comma')
-    await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Agents' }).click()
+    // A window just loaded, or loaded again, may not hear the shortcut yet: it's pressed until Settings shows. It only ever
+    // goes to Settings, so pressing it again changes nothing.
+    const nav = page.getByRole('navigation', { name: 'Settings' })
+    await expect(async () => {
+      await page.keyboard.press('ControlOrMeta+Shift+Comma')
+      expect(await nav.isVisible()).toBe(true)
+    }).toPass()
+    await nav.getByRole('button', { name: 'Agents' }).click()
     await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible()
   }
   try {
