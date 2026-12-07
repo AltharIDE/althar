@@ -362,6 +362,16 @@ describe('the composer', () => {
     expect(shown()).toEqual(['one.png', 'two.png'])
   })
 
+  it('keeps where the caret was as the field is left, for words put in from outside it, and makes no step of it', () => {
+    const history = createComposerHistory()
+    render(<Host history={history} words="Look here" />)
+    field().focus()
+    field().setSelectionRange(4, 4)
+    fireEvent.blur(field())
+    expect(history.known()).toEqual({ text: 'Look here', start: 4, end: 4 })
+    expect(history.undo(() => {})).toBe(false)
+  })
+
   it('leaves the words as they are while dictation writes into them, and still puts back an attachment', () => {
     const history = createComposerHistory()
     const listening: Dictation = { elapsed: '0:02', onStart: () => {}, onStop: () => {} }

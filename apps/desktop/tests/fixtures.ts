@@ -1196,6 +1196,18 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       bytes: 42,
       lines: 3,
     })),
+    // A small table, read whole in its first page.
+    readTable: vi.fn(async ({ path }: { path: string }) => ({
+      path,
+      bytes: 2048,
+      head: ['day', 'refunds'],
+      rows: [
+        ['2026-11-02', '14'],
+        ['2026-11-03', '9'],
+      ],
+      next: null,
+    })),
+    countTableRows: vi.fn(async () => ({ rows: 2 })),
     listCanvases: vi.fn(async () => []),
     listArtifactsDrawing: vi.fn(async () => []),
     seeCanvas: vi.fn(async () => {}),

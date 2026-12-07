@@ -3941,7 +3941,8 @@ export class Coordinator extends Context.Service<
           defineTool({
             name: 'stop_helper',
             roles: 'lead',
-            description: 'Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again.',
+            description:
+              'Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again. One that ended, kept to be asked more, is let go: its agent and its copy go, and it can’t be asked any more.',
             input: { type: 'object', properties: { helper: { type: 'string' } }, required: ['helper'] },
             decode: StopAsked,
             call: (asked, access) => stopHelper(access, asked),
