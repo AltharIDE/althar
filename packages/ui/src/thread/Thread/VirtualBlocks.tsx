@@ -368,12 +368,18 @@ export function VirtualBlocks({ count, keyOf, render, holds, stopOf, memory }: V
   /**
    * Counts a scroll of the person's own that the list hasn't heard yet, as it is about to move the view: one made in this
    * frame, whose event comes later. Following the bottom, a move up from it keeps its distance, or leaves it past the
-   * slack; reckoned from the move itself, as what was just drawn may have changed the thread's height.
+   * slack; reckoned from the move itself, as what was just drawn may have changed the thread's height. A move up that
+   * leaves the view at the very bottom isn't one: the thread got shorter, as a task's card does when its task is ready,
+   * and the browser kept the view in it, whatever comes before that scroll's event.
    */
   const hear = (scroller: HTMLElement) => {
     const moved = lastTop.current - scroller.scrollTop
     if (!following.current || Math.abs(moved) < 1) return
     lastTop.current = scroller.scrollTop
+    if (moved > 0 && toBottom(scroller) < 1) {
+      below.current = 0
+      return
+    }
     const was = Math.max(below.current + moved, 0)
     if (moved > 0 && was >= SLACK) following.current = false
     below.current = was

@@ -320,6 +320,38 @@ describe('a thread drawn only near the view', () => {
     }
   })
 
+  it('follows the bottom as a block in view gets shorter, though more comes before the browser says it scrolled', async () => {
+    const { rerender } = render(<Column list={blocks(0, 30)} />)
+    await frame()
+    // A task's card at the bottom, as it is planned, then shorter once its task is ready: the browser keeps the view in the
+    // shorter thread, moving it up by as much, and says so only with the next frame's scroll event.
+    const card = document.querySelector<HTMLElement>('[data-item="item-29"]')!
+    card.dataset.h = '350'
+    resized()
+    await frame()
+    expect(scrolled).toBe(columnOf().height - VIEW)
+    card.dataset.h = '100'
+    scrollTo(scrolled)
+    resized()
+    // The coordinator's answer comes before that event: the view goes down to it.
+    rerender(<Column list={blocks(0, 32)} />)
+    await frame()
+    act(() => {
+      fireEvent.scroll(scroller!)
+    })
+    await frame()
+    expect(scrolled).toBe(columnOf().height - VIEW)
+    // And it goes on following, drawing each block that comes, however many.
+    for (let to = 34; to <= 60; to += 2) {
+      rerender(<Column list={blocks(0, to)} />)
+      await frame()
+      resized()
+      await frame()
+    }
+    expect(shows('item-59')).toBe(true)
+    expect(scrolled).toBe(columnOf().height - VIEW)
+  })
+
   it('keeps the block in view where it was as earlier blocks come before it', async () => {
     const { rerender } = render(<Column list={blocks(100, 300)} />)
     await frame()
