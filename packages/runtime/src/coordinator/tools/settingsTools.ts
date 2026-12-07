@@ -43,6 +43,9 @@ import { FolderCleanup } from '../../workflow/tasks/folderCleanup'
 import { homeWorkers } from '../../workspace/workers/homeWorkers'
 import { Instance } from '../../store/instance/instance'
 import { Models } from '../../agents/models/models'
+import type { PlanUsage } from '../../agents/accounts/planUsage'
+import type { Sessions } from '../../sessions/sessions'
+import { turnAgentOff } from '../../sessions/turningOff'
 import { notesOf } from '../../store/threads/notes'
 import type { Permissions } from '../../policy/permissions/permissions'
 import { newProjectDefaultsOf, plansAndReviewsOf, setNewProjectDefaults, setPlansAndReviews } from '../../policy/plansAndReviews'
@@ -78,7 +81,7 @@ import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { agentTools } from '../../agents/tools/agentTools'
-import { changesOf, defaultEfforts, inWords, modelsTurnedOff, plainNames, said, type Names } from './settingWords'
+import { agentsTurnedOff, changesOf, defaultEfforts, inWords, modelsTurnedOff, plainNames, said, type Names } from './settingWords'
 
 /*
  * Settings, as the person changes them on the Settings screens, for the
@@ -149,6 +152,8 @@ type Needs =
   | Agents
   | RuntimeConfig
   | CanvasSaves
+  | Sessions
+  | PlanUsage
 
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, inner: unknown) =>
@@ -773,11 +778,18 @@ export class SettingsTools extends Context.Service<
               Schema.Record(Schema.String, Schema.Array(Schema.String)),
               { say: modelsTurnedOff },
             ),
+            agentsOff: field(
+              'Agents turned off',
+              'the whole list of agent ids turned off as a whole: none of their models takes work, and their work goes to the next fallback: ["opencode"]',
+              Schema.Array(Schema.String),
+              { say: agentsTurnedOff },
+            ),
           },
           read: () =>
             Effect.gen(function* () {
               const catalog = yield* (yield* Models).catalog
               return {
+                agentsOff: catalog.filter((agent) => agent.off).map((agent) => agent.agentId),
                 efforts: Object.fromEntries(
                   catalog.flatMap((agent) => agent.defaults.map((one) => [`${agent.agentId}/${one.model}`, one.effort])),
                 ),
@@ -793,6 +805,13 @@ export class SettingsTools extends Context.Service<
                 yield* models.setDefaultEffort({ agentId: key.slice(0, at), model: key.slice(at + 1), effort })
               }
               const catalog = yield* models.catalog
+              const agentsOff = change['agentsOff'] as ReadonlyArray<string> | undefined
+              for (const agentId of agentsOff ?? [])
+                if (!catalog.some((agent) => agent.agentId === agentId))
+                  return yield* new ToolRefused({ message: `Althar has no agent ${agentId}.` })
+              if (agentsOff !== undefined)
+                for (const agent of catalog)
+                  if (agent.off !== agentsOff.includes(agent.agentId)) yield* turnAgentOff(agent.agentId, !agent.off)
               for (const [agentId, off] of Object.entries(
                 (change['turnedOff'] as Record<string, ReadonlyArray<string>> | undefined) ?? {},
               )) {
@@ -1056,6 +1075,14 @@ export class SettingsTools extends Context.Service<
           fields: {},
           read: () => Effect.succeed({}),
         })),
+        {
+          id: 'althar/account',
+          title: 'Your account',
+          scope: 'althar',
+          note: 'The person’s Althar account: they sign in and out there, in their browser.',
+          fields: {},
+          read: () => Effect.succeed({}),
+        },
         {
           id: 'althar/about',
           title: 'About Althar',
@@ -1587,6 +1614,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   // althar/agents
   setDefaultEffort: 'althar/agents.efforts',
   setModelBlocked: 'althar/agents.turnedOff',
+  setAgentOff: 'althar/agents.agentsOff',
   installAgent: 'person: installing an agent on this computer',
   saveAcpConnection: 'person: choosing an executable and the agent account it runs on',
   checkAcpConnection: 'person: starting an agent and sending prompts on its own account',
@@ -1600,6 +1628,19 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   orderAccounts: 'person: an agent’s accounts and their sign-ins',
   removeAccount: 'person: an agent’s accounts and their sign-ins',
   signOutAccount: 'person: an agent’s accounts and their sign-ins',
+  // althar/account
+  startCloudSignIn: 'person: signing in to their Althar account is theirs, confirmed in their browser',
+  cancelCloudSignIn: 'person: signing in to their Althar account is theirs, confirmed in their browser',
+  signOutOfCloud: 'person: signing out of their Althar account is theirs',
+  changeCloudProfile: 'person: their Althar account is theirs',
+  setCloudPicture: 'person: their Althar account is theirs',
+  removeCloudPicture: 'person: their Althar account is theirs',
+  removeCloudPasskey: 'person: how they sign in to their Althar account is theirs, confirmed with their passkey',
+  unlinkCloudProvider: 'person: how they sign in to their Althar account is theirs, confirmed with their passkey',
+  endCloudPlace: 'person: where they’re signed in to their Althar account is theirs',
+  confirmCloudIdentity: 'person: proving it is them to their Althar account is theirs, in their browser',
+  scheduleCloudDeletion: 'person: deleting their Althar account is theirs, confirmed with their passkey',
+  cancelCloudDeletion: 'person: their Althar account is theirs',
   // althar/skills
   stageSkill: 'person: installing a skill is the person’s',
   approveSkill: 'person: installing a skill is the person’s',
@@ -1659,4 +1700,5 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   usageData: 'window: kept in the window on this computer',
   crashReports: 'window: kept in the window on this computer',
   openInEditor: 'window: opens a file in the person’s editor; no setting',
+  placeInTask: 'window: where a task’s file is on its home, for an editor here to open it; no setting',
 }

@@ -339,12 +339,12 @@ describe('a task’s card in the Talk room', () => {
       card({
         phase: 'running',
         step: 'implement',
-        issue: { product: 'linear', key: 'MER-231', title: 'Retries', url: 'https://linear.app/acme/issue/MER-231' },
+        issue: { product: 'linear', key: 'KES-231', title: 'Retries', url: 'https://linear.app/acme/issue/KES-231' },
         change: change({ number: 14 }),
         earlier: [change({ number: 7 }), change({ number: 9 })],
       }),
     )
-    expect(await screen.findByText('MER-231')).toBeTruthy()
+    expect(await screen.findByText('KES-231')).toBeTruthy()
     // The latest alone: no list of the earlier rounds' pull requests.
     expect(screen.getByText('PR #14')).toBeTruthy()
     expect(screen.queryByText(/PR #7/)).toBeNull()
@@ -393,12 +393,14 @@ describe('a task’s card in the Talk room', () => {
     const theCard = async () => within(await screen.findByRole('article', { name: 'Add a retry' }))
     expect((await theCard()).getByText('Needs you')).toBeTruthy()
     // The same pull request, as each look at it says it stands now.
-    const moved = async (checks: ReturnType<typeof change>['checks'], gone: string) => {
+    const moved = async (
+      checks: ReturnType<typeof change>['checks'],
+      gone: string,
+      at: { readonly phase: 'ready' | 'running'; readonly step: string } = { phase: 'ready', step: 'review' },
+      more: Partial<ReturnType<typeof change>> = {},
+    ) => {
       vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId: id }) =>
-        items.card(
-          card({ phase: 'ready', step: 'review', plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks }) }),
-          id,
-        ),
+        items.card(card({ ...at, plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks, ...more }) }), id),
       )
       act(() => emit(changed('task', 't1', 'th1', 'p1')))
       await waitFor(async () => expect((await theCard()).queryByText(gone)).toBeNull())
@@ -408,13 +410,25 @@ describe('a task’s card in the Talk room', () => {
       { name: 'test', state: 'running' as const, summary: null },
       { name: 'lint', state: 'passed' as const, summary: null },
     ]
-    // Answered, its checks run: under way, not the person's, and not ready either.
-    const running = await moved({ outcome: 'running', passed: 1, failed: 0, running: 1, total: 2, failing: [], list }, 'Needs you')
+    // Answered, its checks run: under way, as the runtime says it, not the person's, and not ready either.
+    const running = await moved({ outcome: 'running', passed: 1, failed: 0, running: 1, total: 2, failing: [], list }, 'Needs you', {
+      phase: 'running',
+      step: 'checks_running',
+    })
     expect(running.getByText('Checks running')).toBeTruthy()
     expect(running.queryByText('Ready')).toBeNull()
     expect(running.queryByRole('button', { name: /Answer/ })).toBeNull()
+    // Commits only the person pushes while they run: theirs, asked to push, never "Ready" as one ready to accept is.
+    const toPush = await moved(
+      { outcome: 'running', passed: 1, failed: 0, running: 1, total: 2, failing: [], list },
+      'Checks running',
+      { phase: 'ready', step: 'review' },
+      { localHead: 'def456', unpushed: 2 },
+    )
+    expect(toPush.getByText('Push its commits')).toBeTruthy()
+    expect(toPush.queryByText('Ready')).toBeNull()
     // They fail, and its lead handed nothing back: not ready to accept, saying which failed, as the board's card does.
-    const failed = await moved(change().checks, 'Checks running')
+    const failed = await moved(change().checks, 'Push its commits')
     expect(failed.getByText('Not ready to accept')).toBeTruthy()
     expect(failed.getByText('test failed')).toBeTruthy()
     expect(failed.queryByText('Ready')).toBeNull()
@@ -712,7 +726,7 @@ describe('a run, in the list Run opens', () => {
       ended: null,
     }
     const runnables = [
-      { id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'meridian', own: true, from: 'repository' as const },
+      { id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'kestrel', own: true, from: 'repository' as const },
     ]
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot({ runnables, launches: [launch] })) })
     withServices(<Project />, client)
@@ -794,7 +808,7 @@ describe('the conversation beside the board', () => {
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.says('The retry is in `src/retry.ts:2`.')] })),
       findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
-        place: { kind: 'default' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'main' }] },
+        place: { kind: 'default' as const, repositories: [{ slug: 'kestrel', name: 'kestrel', branch: 'main' }] },
         messages: messages.map(() => ({ found: [retry] })),
       })),
       readCode: vi.fn(async ({ path }: { path: string }) => ({
@@ -850,17 +864,17 @@ describe('what the front page makes of trackers', () => {
 
   it('has no host for no address, and a space only where an issue’s link gives one', () => {
     expect(hostNameOf(null)).toBeNull()
-    expect(trackerUrlOf('linear', 'MER', 'https://linear.app/')).toBeNull()
+    expect(trackerUrlOf('linear', 'KES', 'https://linear.app/')).toBeNull()
     expect(trackerUrlOf('jira_dc', 'OPS', 'https://jira.northwind.io/browse/OPS-12')).toBe('https://jira.northwind.io/browse/OPS')
     expect(trackerUrlOf('trello', 'ABC', 'https://trello.com/c/xyz/12-card')).toBe('https://trello.com')
   })
 
   it('counts a tracker whose issue’s link isn’t an address, and lists it with no host and nothing to open', () => {
     const list = { ...connectionList, products: [...connectionList.products] }
-    const trackers = trackersOf([issueTask('MER-1', 'not an address'), issueTask('MER-2', 'not an address')], list)
-    expect(trackers).toEqual([{ product: 'linear', at: null, key: 'MER', url: null, connections: [] }])
+    const trackers = trackersOf([issueTask('KES-1', 'not an address'), issueTask('KES-2', 'not an address')], list)
+    expect(trackers).toEqual([{ product: 'linear', at: null, key: 'KES', url: null, connections: [] }])
     const parts = partsOf({ repositories: [], names: [], host: null, trackers, open: vi.fn() })
-    expect(parts).toEqual([expect.objectContaining({ id: 'tracker:linear:::MER' })])
+    expect(parts).toEqual([expect.objectContaining({ id: 'tracker:linear:::KES' })])
     expect(parts[0]).not.toHaveProperty('onOpen')
   })
 })

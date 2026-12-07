@@ -101,7 +101,7 @@ function TaskWindow({
           />
         }
       >
-        <BackCrumb to="Meridian" kbd="esc" title={title} titleLevel={1} onBack={fn()} />
+        <BackCrumb to="Kestrel" kbd="esc" title={title} titleLevel={1} onBack={fn()} />
       </TitleBar>
       {children}
     </div>
@@ -109,9 +109,9 @@ function TaskWindow({
 }
 
 const PARTS: ProjectPart[] = [
-  { id: 'api', name: 'meridian-api', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
-  { id: 'web', name: 'meridian-web', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
-  { id: 'tracker', name: 'MER issues', brand: Brand.Linear, openLabel: 'Open in Linear', onOpen: fn() },
+  { id: 'api', name: 'kestrel-api', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
+  { id: 'web', name: 'kestrel-web', brand: Brand.GitHub, openLabel: 'Open on GitHub', onOpen: fn() },
+  { id: 'tracker', name: 'KES issues', brand: Brand.Linear, openLabel: 'Open in Linear', onOpen: fn() },
 ]
 
 /** A project's window, as ProjectHome draws it: its tabs, its header on a room, then the room. */
@@ -126,17 +126,17 @@ function ProjectWindow({ room, children }: { room: Room; children: ReactNode }) 
           seed: p.id,
           ink: p.ink,
           running: p.running,
-          yours: p.id === 'meridian' ? 1 : 0,
+          yours: p.id === 'kestrel' ? 1 : 0,
         }))}
-        current="meridian"
+        current="kestrel"
         yours={1}
         onSelect={fn()}
         onClose={fn()}
         end={<IconButton icon="gear" label="Settings" kbd="⌘," size="small" />}
       />
       <ProjectHeader
-        name="Meridian"
-        seed="meridian"
+        name="Kestrel"
+        seed="kestrel"
         ink={ProjectInk.Teal}
         yours={1}
         inProgress={3}
@@ -173,7 +173,7 @@ export const TaskAsAGraph: Story = {
       steps={plan(['Implement', 'Review'], 1, true)}
       face="graph"
       parts={[
-        worktree('meridian/vat-rate-eu-invoices', '5 files changed'),
+        worktree('kestrel/vat-rate-eu-invoices', '5 files changed'),
         { id: 'pr', icon: 'pr', name: '#1214', detail: 'Draft · checks pass', tone: 'you' },
       ]}
     >
@@ -195,7 +195,7 @@ export const TaskWithACanvas: Story = {
       took="15m"
       elapsed="15m"
       face="talk"
-      parts={[worktree('meridian/payouts-launch', '3 files changed')]}
+      parts={[worktree('kestrel/payouts-launch', '3 files changed')]}
     >
       <div className={s.face}>
         <CanvasBeside />
@@ -216,7 +216,7 @@ export const TaskWithTheBrowser: Story = {
       elapsed="11m"
       face="talk"
       parts={[
-        worktree('meridian/refund-retry', '2 files changed'),
+        worktree('kestrel/refund-retry', '2 files changed'),
         { id: 'run', icon: 'globe', name: 'localhost:5173', detail: 'Running', tone: 'live' },
       ]}
     >

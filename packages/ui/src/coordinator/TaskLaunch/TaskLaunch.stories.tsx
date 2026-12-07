@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { FROM_231, PLAN_432, PLAN_433 } from '../../fixtures/work/coordinator'
-import { PROJECT } from '../../fixtures/world/meridian'
+import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/world/models'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
 import { States } from '../../storybook/States'
@@ -134,6 +134,28 @@ export const APrototype: Story = {
     await expect(c.getByText('Implement')).toBeVisible()
     await expect(c.queryByText('Review')).not.toBeInTheDocument()
     await expect(c.queryByText('Add back')).not.toBeInTheDocument()
+  },
+}
+
+/** Althar put another reviewer on than the plan had: the line under its row names the one planned, and why. */
+export const ReviewerSwapped: Story = {
+  render: () => (
+    <Launch
+      preset="Change"
+      plan={[
+        { id: 'implement', label: 'Implement', agents: [OPUS], defaultEffort: 'High' },
+        {
+          id: 'review',
+          label: 'Review',
+          agents: [CODEX],
+          optional: true,
+          note: 'Instead of Opus 5, which leads it too',
+        },
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Instead of Opus 5, which leads it too')).toBeVisible()
   },
 }
 

@@ -2,15 +2,25 @@ import { NEARLY_OUT } from '../accounts/limits'
 import type { Route, UsableModel } from './usableModels'
 
 /*
- * The models a preset's plan takes (`planFromPreset`): the agent's own id for a model the preset names, and a reviewer where it
- * needs one and names none, picked as the coordinator picks one (another maker's than the lead's, the strongest that can be
- * used), never the lead's own model.
+ * The models a preset's plan takes (`planFromPreset`): the agent's own id for a model the preset names, and a reviewer where
+ * it needs one. The plan's own reviewer stays, whoever named it, whatever its maker; Althar picks one only where the plan has
+ * none, or its own can't review: its agent turned off with no other way to its model, or it is the lead's own model. What it
+ * picks is one it can start now (signed in, its provider not refusing the sign-in, its agent on), a plan's before one paid
+ * per use, another maker's before the lead's, then with room, then the strongest. A swap says why, for the plan's card.
  */
 
 /** An agent and a model there, as a step names them; a null model is the agent's own. */
 export interface ModelPick {
   readonly agentId: string
   readonly model: string | null
+}
+
+/**
+ * A reviewer as `reviewerFor` gives it, and a line for under its row on the card where the person should know something: where
+ * it isn't the one the plan had, that one and why; where it is, but can't start now, what it needs.
+ */
+export interface ReviewerPick extends ModelPick {
+  readonly note?: string
 }
 
 /** What a preset's plan needs of the models Althar can use now. */
@@ -20,10 +30,11 @@ export interface PresetModels {
   /** A model as people know it (Claude Opus 5.5), from what the agents offer; null where none of them offers it. */
   readonly nameOf: (pick: ModelPick) => string | null
   /**
-   * A reviewer for a lead: the plan's own where it is another maker's than the lead's, else the strongest model of another maker that
-   * can be used, else any other than the lead's own. Null where no model but the lead's can be used.
+   * A reviewer for a lead: the plan's own, same maker or not, unless it is the lead's own model or on an agent the person
+   * turned off with no other way to its model; else one Althar can start now, as this module says it picks. Null where no
+   * model but the lead's can be used.
    */
-  readonly reviewerFor: (lead: ModelPick, planned: ModelPick | undefined) => ModelPick | null
+  readonly reviewerFor: (lead: ModelPick, planned: ModelPick | undefined) => ReviewerPick | null
 }
 
 /** A model's words without what ids and names write differently: `claude-opus-5-5`, `Claude Opus 5.5` and `anthropic/claude-opus-5.5` are one. */
@@ -52,39 +63,85 @@ const modelOf = (usable: ReadonlyArray<UsableModel>, pick: ModelPick): UsableMod
 
 const nearlyOut = (route: Route | undefined) => route?.room != null && route.room.leftPercent < NEARLY_OUT
 
-export const presetModels = (usable: ReadonlyArray<UsableModel>): PresetModels => {
+/**
+ * A way work can start on now. Usable models are signed in already, on agents that are on; a provider that refused its
+ * sign-in lately (OpenCode Zen) would stop the step until the person signs in again, so it is no way Althar takes by itself.
+ */
+const startable = (route: Route) => route.refusedProvider === undefined
+
+/**
+ * `off`: the agents the person turned off as a whole. None of their models is usable, so a preset that names one takes the
+ * same model another way where one has it, and a plan's reviewer on one is kept only that way.
+ */
+export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyArray<string> = []): PresetModels => {
+  /** The same model another way than the agent turned off, only one that can start now: none where every other way is refused. */
+  const elsewhere = (model: string | null) =>
+    (model === null ? undefined : usable.find((one) => goesBy(one, model)))?.routes.find(startable)
   const named = (pick: ModelPick): ModelPick => {
+    if (off.includes(pick.agentId)) {
+      const route = elsewhere(pick.model)
+      return route === undefined ? pick : { agentId: route.agentId, model: route.model }
+    }
     const route = modelOf(usable, pick)?.routes.find((one) => one.agentId === pick.agentId)
     return route === undefined ? pick : { agentId: route.agentId, model: route.model }
   }
-  const routeOf = (model: UsableModel, agentId?: string): ModelPick => {
-    const route = model.routes.find((one) => one.agentId === agentId) ?? model.routes[0]!
-    return { agentId: route.agentId, model: route.model }
-  }
+  const nameOf = (pick: ModelPick) => modelOf(usable, pick)?.name ?? null
   return {
     named,
-    nameOf: (pick) => modelOf(usable, pick)?.name ?? null,
+    nameOf,
     reviewerFor: (lead, planned) => {
       const own = modelOf(usable, lead)
-      const apart = (model: UsableModel) => model !== own && (own?.maker == null || model.maker !== own.maker)
-      // What the plan already has, where it stands apart from the lead.
+      const isLead = (pick: ModelPick) =>
+        (pick.agentId === lead.agentId && pick.model === lead.model) || (own !== undefined && modelOf(usable, pick) === own)
+      // Why the plan's own doesn't stay, where it doesn't, for the card.
+      let instead: string | undefined
       if (planned !== undefined) {
-        const kept = modelOf(usable, planned)
-        if (kept !== undefined && apart(kept)) return routeOf(kept, planned.agentId)
-        // A model the list doesn't offer can't be told from the lead's by its maker: it stays unless it is the lead's own.
-        if (kept === undefined && (planned.agentId !== lead.agentId || planned.model !== lead.model)) return planned
+        const plannedName =
+          nameOf(planned) ??
+          (planned.model === null ? undefined : usable.find((one) => goesBy(one, planned.model ?? ''))?.name) ??
+          planned.model?.split('/').at(-1) ??
+          `${planned.agentId}’s own model`
+        if (off.includes(planned.agentId)) {
+          // Its agent turned off: the same model another way, else another reviewer, said so.
+          const route = elsewhere(planned.model)
+          if (route !== undefined && !isLead({ agentId: route.agentId, model: route.model }))
+            return { agentId: route.agentId, model: route.model }
+          instead = `Instead of ${plannedName}: its agent is off`
+        } else if (isLead(planned)) {
+          instead = `Instead of ${plannedName}, which leads it too`
+        } else {
+          // Whoever named it, whatever its maker: it stays, as its agent lists it, even where it can't start now (its provider
+          // refused the sign-in, or it isn't listed), as the choice is the person's or a lead's. One whose way was refused
+          // lately says so on the card, so they can sign in or pick another before it starts. One its agent turned off can't
+          // stay, being no way at all.
+          const kept = modelOf(usable, planned)
+          if (kept === undefined) return planned
+          const route = kept.routes.find((one) => one.agentId === planned.agentId) ?? kept.routes[0]!
+          const pick = { agentId: route.agentId, model: route.model }
+          // Its way refused lately: kept as named, and the card says what it needs before it can review.
+          return route.refusedProvider === undefined
+            ? pick
+            : { ...pick, note: `Needs ${route.refusedProvider} signed in again before it can review` }
+        }
       }
-      const strongest = (models: ReadonlyArray<UsableModel>) =>
-        models
-          .filter((model) => model.routes.length > 0 && model !== own)
-          .toSorted(
-            (a, b) =>
-              Number(nearlyOut(a.routes[0])) - Number(nearlyOut(b.routes[0])) ||
-              (b.fact?.intelligence ?? -1) - (a.fact?.intelligence ?? -1) ||
-              a.name.localeCompare(b.name),
-          )[0]
-      const other = strongest(usable.filter(apart)) ?? strongest(usable)
-      return other === undefined ? null : routeOf(other)
+      // Althar picks: only a model with a way it can start now, on that way.
+      const ways = usable.flatMap((model) => {
+        const route = model.routes.find(startable)
+        return route === undefined || model === own ? [] : [{ model, route }]
+      })
+      const apart = (model: UsableModel) => own?.maker == null || model.maker !== own.maker
+      const [best] = ways.toSorted(
+        (a, b) =>
+          // A plan's before one paid per use: never spending the person's money where a plan pays.
+          Number(b.route.plan) - Number(a.route.plan) ||
+          Number(apart(b.model)) - Number(apart(a.model)) ||
+          Number(nearlyOut(a.route)) - Number(nearlyOut(b.route)) ||
+          (b.model.fact?.intelligence ?? -1) - (a.model.fact?.intelligence ?? -1) ||
+          a.model.name.localeCompare(b.model.name),
+      )
+      if (best === undefined) return null
+      const pick = { agentId: best.route.agentId, model: best.route.model }
+      return instead === undefined ? pick : { ...pick, note: instead }
     },
   }
 }

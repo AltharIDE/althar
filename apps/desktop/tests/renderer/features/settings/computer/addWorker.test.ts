@@ -164,7 +164,7 @@ describe('a worker, as the window lists it', () => {
     projects: [],
     task: null,
   }
-  const task = { taskId: 'tsk_1', threadId: 'thr_1', title: 'Fix it', project: 'Meridian' }
+  const task = { taskId: 'tsk_1', threadId: 'thr_1', title: 'Fix it', project: 'Kestrel' }
 
   it('says where each stands, and what it has free', () => {
     expect(workerStateOf({ ...worker, connected: false })).toBe('offline')
@@ -216,13 +216,45 @@ describe('a worker, as the window lists it', () => {
       kind: 'Linux · arm64 · 1 core',
       memoryFree: '2 GB',
       diskFree: '640 MB',
-      tasks: [{ id: 'thr_1', title: 'Fix it', project: 'Meridian' }],
+      tasks: [{ id: 'thr_1', title: 'Fix it', project: 'Kestrel' }],
       managed: true,
       reachable: true,
       stranded: true,
     })
     expect(added.agents[0]?.signedIn).toBe(true)
     expect(computerWorkerOf({ ...worker, signedIn: [] }, (id) => id, true)).toMatchObject({ reachable: false })
+  })
+
+  it('names home agents the worker cannot run and the provider sign-ins it needs', () => {
+    const homeAgents = [
+      { id: 'copilot-direct', installed: true, accounts: [] },
+      {
+        id: 'opencode',
+        installed: true,
+        accounts: [
+          {
+            id: 'a',
+            name: 'Default',
+            home: null,
+            signIn: 'signed_in' as const,
+            paidBy: 'plan' as const,
+            outUntil: null,
+            adoptedFrom: null,
+            providers: [{ id: 'opencode-go', name: 'OpenCode Go', refusedAt: null }],
+          },
+        ],
+      },
+    ]
+    const shown = computerWorkerOf(
+      { ...worker, connected: true, anyProject: true, providers: ['opencode'], signedIn: [] },
+      (id) => id,
+      false,
+      homeAgents,
+    )
+    expect(shown.agents).toEqual([
+      expect.objectContaining({ id: 'opencode', signedIn: false, providerNames: ['OpenCode Go'] }),
+      expect.objectContaining({ id: 'copilot-direct', unsupported: true }),
+    ])
   })
 
   it('says why its agents’ sandbox can’t start, with the one command that lets it where its check found one', () => {

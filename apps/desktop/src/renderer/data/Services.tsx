@@ -117,7 +117,7 @@ export interface FoundRepositories {
   readonly repositories: ReadonlyArray<{
     readonly id: string
     readonly name: string
-    /** Where it is, as the person knows the place: ~/Projects/meridian. */
+    /** Where it is, as the person knows the place: ~/Projects/kestrel. */
     readonly where: string
     readonly branch: string | null
     /** When it was last worked on, in ms since the epoch. */

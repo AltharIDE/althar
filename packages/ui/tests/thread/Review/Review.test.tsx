@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { FINDINGS, FINDINGS_YOURS } from '../../../src/fixtures/world/meridian'
+import { FINDINGS, FINDINGS_YOURS } from '../../../src/fixtures/world/kestrel'
 import { GEMINI_PRO, SONNET } from '../../../src/fixtures/world/models'
 import { FindingState, FindingsReach, Verdict } from '../../../src/foundations/vocabulary'
 import { Review, reviewText as t, type FindingChange, type ReviewFinding, type ReviewProps } from '../../../src/thread/Review/Review'

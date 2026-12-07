@@ -44,11 +44,12 @@ import altharFace from '../../../../resources/faces/althar-ai.svg'
 import type { AccentSource, Appearance } from '../../../main/preferences/appPreferences'
 import { SYSTEM_SOUND } from '../../../main/attention/notify'
 import { canCall } from '../../data/client'
+import { useModels, useSetAgentOff } from '../../data/models'
 import { type StoragePlace, useServices } from '../../data/Services'
 import { agentLineOf, brandOf, canPick, pinnedOf } from '../../shared/models/agents'
 import { systemAccentState } from '../../shared/window/accent'
 import { useAppVersion } from '../../shared/window/appVersion'
-import { LAST_WITHOUT_HOME_SETTINGS } from '../../../homes/homes'
+import { LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
 import { behindText, HomeBehind } from '../homes/HomeBehind'
 import { useHomeName } from '../homes/useHomes'
 import { device, platform } from '../../shared/words/device'
@@ -71,6 +72,10 @@ import { ComputersSection } from './computer/ComputersSection'
 import { ModelsView } from './agents/ModelsView'
 import { QuickCards } from './QuickCards'
 import { ChangedBy } from './setting/ChangedBy'
+import { AccountDeletionBanner } from './account/AccountDeletionBanner'
+import { AccountSection } from './account/AccountSection'
+import { CLOUD_SIGN_IN } from '../../shared/account/useCloudSignIn'
+import { YourAccountCard } from './account/YourAccountCard'
 import { groupsFor, type Section, type SectionGroup, type SettingsFocus, sectionText } from './setting/sections'
 import { type SettingsHome, useSettingsHome } from './setting/home'
 import { HomeSettings } from './computer/HomeSettings'
@@ -131,6 +136,8 @@ export interface SettingsPageProps {
   worker?: string
   /** Opens a computer out in Computers, or none: all of them. */
   onComputer?: (id: string | null) => void
+  /** Your account's sign-in, asked for in the address (`signIn`), started: the address forgets the ask, so nothing starts it again. */
+  onSignInTaken?: () => void
 }
 
 export function SettingsPage({
@@ -145,6 +152,7 @@ export function SettingsPage({
   agent: shown,
   worker,
   onComputer,
+  onSignInTaken,
 }: SettingsPageProps) {
   const preferences = usePreferences()
   const sounds = useSounds()
@@ -196,8 +204,11 @@ export function SettingsPage({
     <SettingsLayout
       section={section}
       title={open.title}
+      {...(home.remote ? {} : { banner: <AccountDeletionBanner /> })}
       side={
         <>
+          {/* Who the person is, on top: their Althar account is this computer's, so a window on another home has none. */}
+          {!home.remote && <YourAccountCard current={section === 'account'} onOpen={() => onSection('account')} />}
           <QuickCards side preferences={preferences} sounds={sounds.list} onSection={onSection} />
           <Failed when={preferences.failed} />
           <SettingsNav label={text.settings} groups={groupsFor(home).map(navGroup)} value={section} onChange={(next) => onSection(next)} />
@@ -213,6 +224,8 @@ export function SettingsPage({
         looks={looks}
         home={home}
         {...(asked === undefined ? {} : { asked })}
+        accountAsked={signIn === CLOUD_SIGN_IN}
+        {...(onSignInTaken === undefined ? {} : { onSignInTaken })}
         {...(onTask === undefined ? {} : { onTask })}
         {...(onWhatsNew === undefined ? {} : { onWhatsNew })}
         lit={focus === 'task-folders'}
@@ -244,6 +257,8 @@ function SectionBody({
   looks,
   home,
   asked,
+  accountAsked,
+  onSignInTaken,
   onTask,
   onWhatsNew,
   lit,
@@ -260,6 +275,9 @@ function SectionBody({
   home: SettingsHome
   /** The agent the person was sent here to sign in again. */
   asked?: string
+  /** Sent here to sign in to Althar again, as the window's bar does: until it is taken. */
+  accountAsked: boolean
+  onSignInTaken?: () => void
   onTask?: (threadId: string) => void
   onWhatsNew?: () => void
   /** The task folders' row comes into view and lights for a moment: the person was sent there to free space. */
@@ -272,6 +290,8 @@ function SectionBody({
 }) {
   const { client } = useServices()
   switch (section) {
+    case 'account':
+      return <AccountSection signInAsked={accountAsked} {...(onSignInTaken === undefined ? {} : { onTaken: onSignInTaken })} />
     case 'agents':
       return <AgentsSection start={start} accounts={accounts} {...(asked === undefined ? {} : { asked })} />
     case 'mcp-servers':
@@ -351,20 +371,19 @@ function Failed({ when, children = text.failed }: { when: boolean; children?: st
 }
 
 /**
- * The code hosts and trackers. On another computer's home, its code hosts alone, connected there from here: its trackers stay
- * the person's own window's. An older home that can't connect one from here offers its update in their place.
+ * The code hosts and trackers, on another computer's home as on this one's, connected there from here. An older home that
+ * can't connect one from here offers its update in their place.
  */
 function CodeHostsSection({ model }: { model: ConnectionsModel }) {
   const { client } = useServices()
-  if (client.connection === undefined) return <ConnectionsView model={model} columns />
   if (!canCall(client, 'ConnectToken')) return <HomeBehind line={behindText.hosts} />
-  return <ConnectionsView model={model} only="hosts" />
+  return <ConnectionsView model={model} columns />
 }
 
 /* ---- the agents ------------------------------------------------------------------- */
 
-/** An agent as a tab: a dot on one with an account signed out. */
-const tabOf = (agent: AgentStatus): AgentTab => {
+/** An agent as a tab: a dot on one with an account signed out, unless the person turned it off, which its tab says. */
+const tabOf = (agent: AgentStatus, off: boolean): AgentTab => {
   const brand = brandOf(agent.id)
   const line = agentLineOf(agent)
   return {
@@ -372,7 +391,8 @@ const tabOf = (agent: AgentStatus): AgentTab => {
     name: agent.name,
     ...(brand === undefined ? {} : { brand }),
     ...(line === undefined ? {} : { line }),
-    ...(agent.accounts.some((account) => account.signIn === 'signed_out') ? { yours: true } : {}),
+    ...(off ? { off: true } : {}),
+    ...(!off && agent.accounts.some((account) => account.signIn === 'signed_out') ? { yours: true } : {}),
     // Not on this computer: its tab quieter, after those that are.
     ...(agent.installed || agent.id === 'copilot-direct' ? {} : { away: true }),
   }
@@ -387,6 +407,16 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
   const { client } = useServices()
   const signsIn = canCall(client, 'StartAccountSignIn')
   const installs = canCall(client, 'InstallAgent')
+  // Which agents the person turned off, as every picker shows them: a switch shows at once, and goes back with a line if it isn't kept.
+  const known = useModels()
+  const setAgentOff = useSetAgentOff()
+  const turns = canCall(client, 'SetAgentOff')
+  const [notTurned, setNotTurned] = useState<{ readonly agentId: string; readonly off: boolean } | null>(null)
+  const isOff = (agentId: string) => known?.find((offered) => offered.agentId === agentId)?.off === true
+  const turn = (agent: AgentStatus, on: boolean) => {
+    setNotTurned(null)
+    setAgentOff({ agentId: agent.id, off: !on }, () => setNotTurned({ agentId: agent.id, off: !on }))
+  }
   // Looking for an agent again, after the person installed it themselves: the agents are read afresh, sign-ins too.
   const [checking, setChecking] = useState(false)
   const checkAgain = () => {
@@ -401,7 +431,7 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
     agents.find((agent) => agent.id === agentId) ??
     agents.find((agent) => agent.id === accounts.signingIn?.agentId) ??
     agents.find((agent) => agent.id === asked) ??
-    agents.find((agent) => agent.accounts.some((account) => account.signIn === 'signed_out')) ??
+    agents.find((agent) => !isOff(agent.id) && agent.accounts.some((account) => account.signIn === 'signed_out')) ??
     agents[0]
   if (chosen === undefined)
     return (
@@ -416,14 +446,20 @@ function AgentsSection({ start, accounts, asked }: { start: StartModel; accounts
       {/* Once, over every agent: an older home's agents show here, and sign in once it's updated. */}
       {!signsIn && <HomeBehind line={behindText.agents} />}
       <AgentTabs value={chosen.id} onValueChange={setAgentId} className={s.agents}>
-        <AgentTabList label={text.agents} agents={agents.map(tabOf)} text={{ away: `not on ${where}` }} />
+        <AgentTabList
+          label={text.agents}
+          agents={agents.map((agent) => tabOf(agent, isOff(agent.id)))}
+          text={{ away: `not on ${where}` }}
+        />
         <StartError model={start} />
-        {/* What its work may use, beside its accounts, once it is on this computer and can say. */}
+        {/* What its work may use, beside its accounts, once it is on this computer and can say; and whether Althar uses it at all. */}
         <AgentTabPanel
-          agent={tabOf(chosen)}
+          agent={tabOf(chosen, isOff(chosen.id))}
           headingLevel={2}
           {...(chosen.installed ? { aside: <ModelsView key={chosen.id} agent={chosen} /> } : {})}
+          {...(turns && (chosen.installed || chosen.id === 'copilot-direct') ? { onUse: (on: boolean) => turn(chosen, on) } : {})}
         >
+          <Failed when={notTurned?.agentId === chosen.id}>{text.notTurned(chosen.name, notTurned?.off ?? true)}</Failed>
           {chosen.problem !== null ? (
             <AgentProblem why={chosen.problem} model={start} />
           ) : chosen.id === 'copilot-direct' || (chosen.installed && chosen.download?.installing !== true) ? (
@@ -841,15 +877,31 @@ function AppearanceSection({ appIcon, edge }: Looks) {
 
 /* ---- the editor ------------------------------------------------------------------- */
 
+export const editorText = {
+  /** On another computer's home, whose files open here over SSH. */
+  onHome: (home: string) => ({
+    none: `No editor here opens ${home}’s files`,
+    noneLine: `${home}’s files open in VS Code, Cursor, Windsurf or Zed on ${device.this}, through the SSH this window reaches it by. Install one, and it shows here.`,
+  }),
+}
+
+/**
+ * The editor files open in. On another computer's home they are this computer's that open a folder over SSH, and its
+ * files open there through the SSH the window reaches it by; an older home that can't say where they are offers its update.
+ */
 function EditorSection() {
+  const { client } = useServices()
+  const home = useHomeName()
   const { preferences, set, failed } = usePreferences()
   const { editors, loading, looking, again } = useEditorsRead()
   const pictures = useEditorPictures()
+  if (home.remote && !canCall(client, 'PlaceInTask')) return <HomeBehind line={behindText.editor} since={LAST_WITHOUT_PROJECT_SETTINGS} />
   // Until they are read, none isn't known: nothing yet, not an empty state that gives way.
   if (loading) return null
   return (
     <>
       <OpenFilesIn
+        {...(home.remote ? { text: editorText.onHome(home.name) } : {})}
         onLookAgain={again}
         looking={looking}
         editors={editors.map((editor) => ({

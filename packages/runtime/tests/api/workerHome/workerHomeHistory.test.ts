@@ -71,6 +71,7 @@ const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' 
       folderFiles: false,
       folderRuns: false,
       refPuts: false,
+      keptHelpers: false,
     },
   ],
 })
@@ -169,6 +170,8 @@ const stopped: AgentRunExit = {
 const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>, freeDiskMib?: number): AgentWorkerPool => ({
   connect: () => assert.fail('No transport fixture needed'),
   connectPreview: () => assert.fail('No transport fixture needed'),
+  wantAgents: () => {},
+  relayNames: () => {},
   connected: () => [],
   openTools: () => undefined,
   history: () => history,
@@ -176,6 +179,7 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   update: () => false,
   cancelUpdate: () => false,
   updateOf: () => undefined,
+  refusedFor: () => undefined,
   retryUpdate: () => undefined,
   stopRun: () => false,
   keepRuns: () => undefined,

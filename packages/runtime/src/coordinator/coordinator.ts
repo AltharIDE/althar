@@ -117,6 +117,7 @@ import { addItem, transcript } from '../store/threads/threads'
 import { controlGoal, goalAskedIn } from '../sessions/threadGoals'
 import { passAnswer, Passed, PASSED_INPUT } from './passedAnswers'
 import { hearsOf, personsWords, quoted, threadsSaying } from './taskActions'
+import { upNextWords } from './upNextWords'
 import { defineTool, POOL } from '../store/tools/toolDefinition'
 import { ToolServer, type ToolAccess } from '../agents/tools/toolServer'
 import { ToolRefused } from '../kit/errors/toolErrors'
@@ -138,6 +139,7 @@ import {
 } from '../store/threads/drafts'
 import { stepOf, StepPick } from '../workflow/plans/stepPick'
 import { describeModels, usableModels } from '../agents/models/usableModels'
+import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
 
 /**
@@ -840,6 +842,7 @@ export class Coordinator extends Context.Service<
               ? [`Where it stands: ${NO_PLAN_YET}. It has no plan, so nothing starts it.`]
               : []),
             ...(access.role === 'coordinator' ? [] : [yield* leadsRead(access, task, found)]),
+            yield* provide(upNextWords({ id: task.id, projectId: access.projectId })),
             task.description === '' ? '' : task.description,
             built === null ? '' : `What it built, as its lead says it now stands:\n${built}`,
             unverified.length === 0 ? '' : `What its lead couldn't show working:\n${unverified.map((line) => `- ${line}`).join('\n')}`,
@@ -2940,7 +2943,7 @@ export class Coordinator extends Context.Service<
         name: 'read_task',
         roles: ['coordinator', 'lead', 'reviewer'],
         description:
-          "A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; and what its review found. It only reads.",
+          "A task, another or a lead's own: what it is and whether it is yours; its brief (its title and description, what it was asked) and plan; what it built as its lead last said it (and what it couldn't show working); its branch and the branch it works toward, and its folder; what each of its steps reported; its pull request: link, checks (passing, failing with names, pending), commits not pushed yet, when it was merged or closed, and what isn't known or may be out of date; what its review found; and, while it waits in Up next, where it stands there, what it waits for and what holds that place. It only reads.",
         input: named,
         decode: Named,
         call: (asked, access) => readTask(access, asked),
@@ -3298,7 +3301,7 @@ export class Coordinator extends Context.Service<
             Effect.gen(function* () {
               const all = yield* presetsIn(access.projectId)
               // Its lead as list_models names it, not by the id a preset was written with.
-              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])))
+              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
               return all
                 .map(
                   (one) =>
@@ -3341,7 +3344,7 @@ export class Coordinator extends Context.Service<
                 return yield* new ToolRefused({
                   message: `“${asked.preset}” isn’t a built-in preset: Chat, Change, Small change, Review a PR or Prototype. The person changes their own in Settings.`,
                 })
-              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])))
+              const models = presetModels(yield* usableModels(access.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
               if (asked.reset === true) {
                 const back = yield* resetPreset(now.id)
                 return `${back.name} is back to the built-in: ${describePreset(back.parts, models)}.`

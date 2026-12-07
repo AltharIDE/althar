@@ -220,7 +220,7 @@ describe('changing one', () => {
     })
     await pick('Edit the list')
     await userEvent.click(
-      within(await screen.findByRole('dialog', { name: 'What meridian runs' })).getByRole('button', { name: 'Edit Storybook' }),
+      within(await screen.findByRole('dialog', { name: 'What kestrel runs' })).getByRole('button', { name: 'Edit Storybook' }),
     )
     const edit = within(await screen.findByRole('dialog', { name: 'Edit Storybook' }))
     await userEvent.click(edit.getByRole('button', { name: 'Save' }))
@@ -233,13 +233,13 @@ describe('changing one', () => {
     const client = await shown({ dropRunnable: vi.fn(() => new Promise<void>((_, reject) => (refuse = reject))) })
     await pick('Edit the list')
     await userEvent.click(
-      within(await screen.findByRole('dialog', { name: 'What meridian runs' })).getByRole('button', { name: 'Edit Storybook' }),
+      within(await screen.findByRole('dialog', { name: 'What kestrel runs' })).getByRole('button', { name: 'Edit Storybook' }),
     )
     const edit = within(await screen.findByRole('dialog', { name: 'Edit Storybook' }))
     await userEvent.click(edit.getByRole('button', { name: 'Remove' }))
     expect(client.dropRunnable).toHaveBeenCalledWith({ projectId: 'p1', id: 'rnbl_storybook' })
     // Gone from the list it goes back to, before the runtime answers.
-    const list = within(screen.getByRole('dialog', { name: 'What meridian runs' }))
+    const list = within(screen.getByRole('dialog', { name: 'What kestrel runs' }))
     expect(list.queryByRole('button', { name: 'Edit Storybook' })).toBeNull()
     await act(async () => refuse(refused('Storybook is running; stop it first.')))
     expect((await list.findByRole('alert')).textContent).toBe('Storybook is running; stop it first.')
@@ -250,7 +250,7 @@ describe('changing one', () => {
     const client = await shown({ getRepositories: vi.fn(async () => []) })
     await pick('Edit the list')
     await userEvent.click(
-      within(await screen.findByRole('dialog', { name: 'What meridian runs' })).getByRole('button', { name: 'Edit Storybook' }),
+      within(await screen.findByRole('dialog', { name: 'What kestrel runs' })).getByRole('button', { name: 'Edit Storybook' }),
     )
     const edit = within(await screen.findByRole('dialog', { name: 'Edit Storybook' }))
     await userEvent.click(edit.getByRole('button', { name: 'Save' }))
@@ -259,8 +259,8 @@ describe('changing one', () => {
         projectId: 'p1',
         id: 'rnbl_storybook',
         name: 'Storybook',
-        command: 'bun --filter @meridian/ui storybook',
-        repository: 'meridian-api',
+        command: 'bun --filter @kestrel/ui storybook',
+        repository: 'kestrel-api',
       }),
     )
   })

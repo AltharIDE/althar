@@ -36,7 +36,7 @@ const windowOf = (options: { tall?: number; element?: unknown; scale?: number; f
       asked.push(rect === undefined ? 'capture' : `capture ${rect.x},${rect.y} ${rect.width}x${rect.height}`)
       return rect === undefined ? picture(size.width * scale, size.height * scale) : picture(rect.width * scale, rect.height * scale)
     }),
-    title: () => 'Meridian',
+    title: () => 'Kestrel',
     strayed: () => options.strays ?? null,
     close: () => void asked.push('close'),
   }
@@ -63,7 +63,7 @@ describe('a screenshot drawn offscreen', () => {
       png: Buffer.from('png 800x600').toString('base64'),
       width: 800,
       height: 600,
-      title: 'Meridian',
+      title: 'Kestrel',
     })
     expect(asked).toEqual(['open 800x600', 'load http://localhost:5173/', 'capture', 'close'])
   })
@@ -169,7 +169,7 @@ describe('a screenshot the runtime asks the main process for', () => {
     const { ask, answer } = screenshotsWith((message) => posted.push(message))
     const taking = Effect.runPromise(ask(shot))
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    const value = { png: 'cG5n', width: 800, height: 600, title: 'Meridian' }
+    const value = { png: 'cG5n', width: 800, height: 600, title: 'Kestrel' }
     answer(posted[0]?.requestId ?? '', { value })
     expect(await taking).toEqual(value)
     expect(posted[0]?.shot).toEqual(shot)

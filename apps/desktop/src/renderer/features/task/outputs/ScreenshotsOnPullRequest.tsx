@@ -18,7 +18,7 @@ import { productName } from '../../../shared/words/products'
 export const text = {
   /** A pull request by name, as the line and the button say it: PR #142. */
   named: (change: ChangeSummary) => `${change.short} ${change.prefix}${change.number}`,
-  /** Where the screenshots go, in the sheet: a comment on meridian/api #142. */
+  /** Where the screenshots go, in the sheet: a comment on kestrel/api #142. */
   destination: (change: ChangeSummary) => `a comment on ${change.repository} ${change.prefix}${change.number}`,
 }
 

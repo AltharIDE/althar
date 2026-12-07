@@ -1,7 +1,7 @@
 import type { ReportItem } from '../../chrome/ReportProblem/ReportProblem'
 
 /*
- * A report about Meridian's task, for the stories of ReportProblem: the
+ * A report about Kestrel's task, for the stories of ReportProblem: the
  * window as it was, drawn as SVG so a story needs no file, and what goes
  * with it, as the app lists it under See what's sent.
  */
@@ -12,7 +12,7 @@ export const WINDOW_SHOT = `data:image/svg+xml;charset=utf-8,${encodeURIComponen
     `<rect width="1280" height="40" fill="#ebe8e0"/>` +
     [0, 1, 2].map((i) => `<circle cx="${22 + i * 20}" cy="20" r="6" fill="#d6d2c8"/>`).join('') +
     `<rect x="96" y="10" width="120" height="20" rx="6" fill="#ffffff"/>` +
-    `<text x="110" y="25" font-family="Helvetica, Arial" font-size="12" fill="#26262b">Meridian</text>` +
+    `<text x="110" y="25" font-family="Helvetica, Arial" font-size="12" fill="#26262b">Kestrel</text>` +
     `<text x="64" y="104" font-family="Helvetica, Arial" font-size="24" font-weight="600" fill="#26262b">Retry the checkout call</text>` +
     [0, 1, 2]
       .map((i) => `<rect x="64" y="${140 + i * 64}" width="${760 - i * 120}" height="44" rx="8" fill="#ffffff" stroke="#e4e2dc"/>`)

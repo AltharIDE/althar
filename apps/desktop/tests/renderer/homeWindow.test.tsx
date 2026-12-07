@@ -1,6 +1,7 @@
 import { createMemoryHistory, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { Api, SOCKET_CALLS, socketCallsOf } from '@althar/contracts'
@@ -10,6 +11,7 @@ import { AutomationsView } from '../../src/renderer/features/automations/Automat
 import { HomeHolds } from '../../src/renderer/features/homes/HomeHolds'
 import { projectRoute } from '../../src/renderer/features/project/route'
 import { SettingsPage } from '../../src/renderer/features/settings/SettingsPage'
+import { OpenIn } from '../../src/renderer/shared/code/OpenIn'
 import { type Section, SECTIONS } from '../../src/renderer/features/settings/setting/sections'
 import { useStart } from '../../src/renderer/features/start/useStart'
 import { rootRoute } from '../../src/renderer/root'
@@ -51,38 +53,27 @@ const projectAt = (section: string) => {
 }
 
 describe('a window on another computer’s home', () => {
-  it.each([['tasks'], ['rules']])(
-    'shows the project’s %s as they stand on the home, read from it, under one line where they can’t be changed from here',
-    async (section) => {
-      const { client } = projectAt(section)
-      expect(await screen.findByText(CANT)).toBeTruthy()
-      expect(screen.getAllByText(CANT)).toHaveLength(1)
-      await settled()
-      // Read from the home, as this computer's window reads them; changing them, which can loosen what agents may do, is
-      // the person's word, which stays with their own window.
-      expect(client.getProjectRules).toHaveBeenCalled()
-      expect(client.setProjectRules).not.toHaveBeenCalled()
-    },
-  )
-
   it.each([
     ['general', 'Name'],
+    ['tasks', 'New tasks start in'],
+    ['rules', 'Rules'],
+    ['code', 'Repositories'],
+    ['running', 'What it runs'],
     ['notes', 'Notes'],
   ])('shows and changes the project’s %s on the home, as this computer’s window does', async (section, shown) => {
     projectAt(section)
     expect((await screen.findAllByText(shown)).length).toBeGreaterThan(0)
     await settled()
     expect(screen.queryByText(CANT)).toBeNull()
+    expect(screen.queryByText(/stays? on runner-1 for now|Update runner-1/)).toBeNull()
   })
 
-  it.each([
-    ['code', 'Repositories'],
-    ['running', 'What it runs'],
-  ])('shows the project’s %s as it stands on the home, under one line where it can’t be changed from here', async (section, shown) => {
-    projectAt(section)
-    expect(await screen.findByText(shown)).toBeTruthy()
-    expect(screen.getAllByText(CANT)).toHaveLength(1)
+  it('changes the project’s rules on the home, loosening them too, as this computer’s window does', async () => {
+    const { client } = projectAt('rules')
     await settled()
+    expect(client.getProjectRules).toHaveBeenCalled()
+    expect(screen.queryByRole('group', { name: /held/i })).toBeNull()
+    expect(document.querySelector('fieldset[disabled]')).toBeNull()
   })
 
   it('names the home, not this Mac, where the project’s repositories are', async () => {
@@ -91,9 +82,9 @@ describe('a window on another computer’s home', () => {
     expect(screen.queryByText(/On this Mac/)).toBeNull()
   })
 
-  it('says to update a home of an older release where it hasn’t a call a part needs, and why not otherwise', async () => {
-    // A part the window reads with GetMachine and changes with GetPlaces: a home that has neither, being older, and one
-    // that has both and doesn't take them from this window.
+  it('offers to update a home of an older release where it hasn’t a call a part needs, and says why not otherwise', async () => {
+    // A part the window reads with GetMachine and changes with GetPlaces: a home that has neither, being older; one that
+    // has a call it doesn't list for this window yet; and one without a call no window on another computer may make.
     const without = (tags: ReadonlyArray<string>, gone: ReadonlyArray<string>) => tags.filter((tag) => !gone.includes(tag))
     const part = (fake: ReturnType<typeof onHomeWindow>, reads: ReadonlyArray<string>, changes: ReadonlyArray<string>) =>
       render(
@@ -110,27 +101,29 @@ describe('a window on another computer’s home', () => {
     const every = [...Api.requests.keys()]
     const older = onHomeWindow({}, without(SOCKET_CALLS, ['GetMachine', 'GetPlaces']), without(every, ['GetMachine', 'GetPlaces']))
     const shown = part(older, ['GetMachine'], [])
-    expect(
-      await screen.findByText('The Althar on runner-1 is older than this one, and can’t show this here yet. Update it there.'),
-    ).toBeTruthy()
+    expect(await screen.findByText(/Update runner-1 to show this here|This shows here with runner-1’s next update/)).toBeTruthy()
+    expect(screen.queryByText('The part')).toBeNull()
     shown.unmount()
     const held = part(older, [], ['GetPlaces'])
-    expect(await screen.findByText('The Althar on runner-1 is older than this one. Update it there to change these here.')).toBeTruthy()
+    expect(
+      await screen.findByText(/Update runner-1 to change these from here|Changing these from here comes with runner-1’s next update/),
+    ).toBeTruthy()
     expect(screen.getByText('The part')).toBeTruthy()
     held.unmount()
-    // A home that has them, and keeps them from this window, says so as before.
-    const far = onHomeWindow({}, without(SOCKET_CALLS, ['GetMachine']), every)
-    const kept = part(far, ['GetMachine'], [])
+    // So does one that has a call yet, of a release before a window on another computer could make it, doesn't list it.
+    const before = onHomeWindow({}, without(SOCKET_CALLS, ['SetProjectRules']), every)
+    const rules = part(before, [], ['SetProjectRules'])
+    expect(
+      await screen.findByText(/Update runner-1 to change these from here|Changing these from here comes with runner-1’s next update/),
+    ).toBeTruthy()
+    expect(screen.queryByText(CANT)).toBeNull()
+    rules.unmount()
+    // A call no window on another computer may make is kept on the home, whatever its age: updating it wouldn't give it.
+    const neither = onHomeWindow({}, SOCKET_CALLS, without(every, ['ListEditors']))
+    part(neither, ['ListEditors'], [])
     expect(await screen.findByText('Its computer stays on runner-1')).toBeTruthy()
     expect(screen.getByText('Far.')).toBeTruthy()
-    expect(screen.queryByText(/is older than this one/)).toBeNull()
-    kept.unmount()
-    // So does an older one without a call no window on another computer may make, as updating it wouldn't give it.
-    const neither = onHomeWindow({}, SOCKET_CALLS, without(every, ['GetStorageSize']))
-    part(neither, ['GetStorageSize'], [])
-    expect(await screen.findByText('Its computer stays on runner-1')).toBeTruthy()
-    expect(screen.getByText('Far.')).toBeTruthy()
-    expect(screen.queryByText(/is older than this one/)).toBeNull()
+    expect(screen.queryByText(/Update runner-1/)).toBeNull()
   })
 
   it('shows a project’s automations as they stand on the home, under one line where they can’t be changed from here', async () => {
@@ -140,7 +133,7 @@ describe('a window on another computer’s home', () => {
       return (
         <AutomationsView
           projectId="p1"
-          project="meridian"
+          project="kestrel"
           agents={agents.slice(0, 2)}
           lead={{ agentId: 'claude-code', model: null, effort: null }}
           open={open}
@@ -184,6 +177,48 @@ describe('a window on another computer’s home', () => {
       }
       view.unmount()
     }
+  })
+
+  it('opens the home’s files in an editor on this Mac, over SSH, where the home says they are', async () => {
+    const fake = onHomeWindow({ placeInTask: async () => ({ folder: '/srv/althar/t1', file: '/srv/althar/t1/src/app.ts' }) })
+    render(
+      <ServicesProvider value={servicesFor(fake.client, fakeHost({ homes: runner.homes }))}>
+        <OpenIn taskId="t1" path="src/app.ts" line={12} />
+      </ServicesProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Open in Cursor' }))
+    await waitFor(() => expect(runner.homes.openInEditor).toHaveBeenCalledWith('cursor', '/srv/althar/t1', '/srv/althar/t1/src/app.ts', 12))
+    expect(fake.client.listEditors).not.toHaveBeenCalled()
+    expect(fake.client.openInEditor).not.toHaveBeenCalled()
+  })
+
+  it('lists under Editor the editors here that open the home’s files, and offers an older home’s update instead', async () => {
+    function Page() {
+      return <SettingsPage start={useStart({ recheck: true })} section="editor-and-browser" onSection={() => {}} />
+    }
+    const page = (fake: ReturnType<typeof onHomeWindow>) =>
+      render(
+        <ServicesProvider value={servicesFor(fake.client, fakeHost({ homes: runner.homes }))}>
+          <Page />
+        </ServicesProvider>,
+      )
+    const view = page(onHomeWindow())
+    const editors = await screen.findByRole('radiogroup', { name: 'Open files in' })
+    expect(within(editors).getByRole('radio', { name: 'Cursor' })).toBeTruthy()
+    expect(screen.queryByText('No editor found')).toBeNull()
+    view.unmount()
+    const every = [...Api.requests.keys()]
+    page(
+      onHomeWindow(
+        {},
+        SOCKET_CALLS.filter((tag) => tag !== 'PlaceInTask'),
+        every.filter((tag) => tag !== 'PlaceInTask'),
+      ),
+    )
+    expect(
+      await screen.findByText(/Update runner-1 to open its files in an editor here|Opening runner-1’s files in an editor here comes/),
+    ).toBeTruthy()
+    expect(screen.queryByText('No editor found')).toBeNull()
   })
 
   it.each(SECTIONS.map((section) => [section]))('loads Settings › %s, with what it can show', async (section) => {

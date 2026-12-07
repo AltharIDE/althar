@@ -114,6 +114,7 @@ export class Shelves extends Context.Service<
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               let owed: Owed | undefined
+              let made: AsideMade | undefined
               yield* sql
                 .withTransaction(
                   Effect.gen(function* () {
@@ -121,11 +122,13 @@ export class Shelves extends Context.Service<
                     yield* shelve(taskId, shelf, said.actorId)
                     if (wait === undefined) return
                     const { projectId, threadId, attentionId } = wait
-                    owed = yield* followUps.owe(projectId, { _tag: 'AsideMade', threadId, commandId: said.commandId, attentionId })
+                    made = { _tag: 'AsideMade', threadId, commandId: said.commandId, attentionId }
+                    owed = yield* followUps.owe(projectId, made)
                   }),
                 )
                 .pipe(Effect.onError(() => (owed === undefined ? Effect.void : followUps.drop(owed))))
-              if (owed !== undefined) yield* Effect.uninterruptible(Effect.andThen(followUps.release(owed), live.publish(owed.end)))
+              if (owed !== undefined && made !== undefined)
+                yield* Effect.uninterruptible(Effect.andThen(followUps.release(owed), live.publish(made)))
             }),
           ),
       })

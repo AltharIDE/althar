@@ -154,6 +154,58 @@ export const OfflineAskedNothing: Story = {
   },
 }
 
+/** Turned away by their home for the Althar they run: which of the two to update, in each one's line. */
+export const TurnedAway: Story = {
+  args: {
+    workers: {
+      enabled: true,
+      list: [
+        { ...WORKER_OFFLINE, away: { line: 'Since Fri 09:41 · Update it to connect' } },
+        { ...WORKER_NEVER, away: { never: true, line: 'Update Althar on This Mac to connect' } },
+      ],
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await expect(page.getByText('Since Fri 09:41 · Update it to connect')).toBeVisible()
+    await expect(page.getByText('Update Althar on This Mac to connect')).toBeVisible()
+  },
+}
+
+/**
+ * One opened out: what to update at the head of its view, said once. The window gives it no update of its own
+ * (workerUpdates.ts): it isn't connected to say its release, and its reach already says to update it.
+ */
+export const TurnedAwayOpened: Story = {
+  args: {
+    opened: WORKER_OFFLINE.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...WORKER_OFFLINE,
+          update: undefined,
+          away: {
+            line: 'Since Fri 09:41 · Update it to connect',
+            reach: {
+              title: 'Linux worker 0fc47e needs updating',
+              line: 'It runs an older Althar than This Mac can talk to.',
+              tone: 'failed',
+              ways: [
+                {
+                  title: 'Update Linux worker 0fc47e',
+                  body: 'It updates itself within the hour, or the way it was set up, and connects once it has.',
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  },
+}
+export const TurnedAwayOpenedDark: Story = { ...TurnedAwayOpened, globals: { theme: 'dark' } }
+
 /** The home opened out: its readings beside its memory and its workers, then its Agents at once. */
 export const HomeOpened: Story = { args: { opened: HOME, home: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER } } }
 
@@ -209,7 +261,7 @@ export const AtWorkOnSeveral: Story = {
     await expect(c.getByText('2 of 6 at work')).toBeInTheDocument()
     await expect(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' })).toBeDisabled()
     await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'Repair token refresh on privilege change · Meridian' }))
+    await userEvent.click(c.getByRole('button', { name: 'Repair token refresh on privilege change · Kestrel' }))
     await expect(onTask).toHaveBeenCalledWith('task_418')
     await expect(c.getByRole('button', { name: 'Sidebar row shows a worker’s load · Halyard' })).toBeInTheDocument()
     await expect(c.getByText('Default for its 64 GB and 16 cores')).toBeInTheDocument()
@@ -302,7 +354,7 @@ export const AddAWorkerByHandToALinuxHome: Story = {
 }
 
 const PROJECTS = [
-  { id: 'proj_meridian', name: 'meridian' },
+  { id: 'proj_kestrel', name: 'kestrel' },
   { id: 'proj_ledger', name: 'ledger-api' },
   { id: 'proj_site', name: 'site' },
 ]
@@ -333,11 +385,32 @@ export const WorkerJustAdded: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
     await expect(c.getByText(/Pick the projects it works on/)).toBeInTheDocument()
-    await userEvent.click(c.getByRole('checkbox', { name: 'meridian' }))
-    await expect(args.onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_meridian'])
+    await userEvent.click(c.getByRole('checkbox', { name: 'kestrel' }))
+    await expect(args.onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_kestrel'])
     await expect(c.getByText('Signed in')).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'Sign in' }))
+    await userEvent.click(c.getByRole('button', { name: 'Sign in on this worker' }))
     await expect(args.onSignIn).toHaveBeenCalledWith(ADDED.id, 'codex')
+  },
+}
+
+/** A worker's failed check, provider sign-in and unavailable home agent. */
+export const WorkerAgentStatus: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          agents: [
+            { ...ADDED.agents[0]!, started: false },
+            { id: 'opencode', name: 'OpenCode', signedIn: false, providerNames: ['OpenCode Go'] },
+            { id: 'copilot-direct', name: 'Copilot', unsupported: true },
+          ],
+        },
+      ],
+    },
+    onSignIn: fn(),
   },
 }
 
@@ -345,7 +418,7 @@ export const WorkerJustAdded: Story = {
 export const WorkerSigningIn: Story = {
   args: {
     opened: ADDED.id,
-    workers: { enabled: true, list: [{ ...ADDED, projects: ['meridian'], projectIds: ['proj_meridian'] }] },
+    workers: { enabled: true, list: [{ ...ADDED, projects: ['kestrel'], projectIds: ['proj_kestrel'] }] },
     allProjects: PROJECTS,
     onProjects: fn(),
     onSignIn: fn(),
@@ -368,7 +441,7 @@ export const WorkerSigningIn: Story = {
 export const WorkerAgentDownloading: Story = {
   args: {
     opened: ADDED.id,
-    workers: { enabled: true, list: [{ ...ADDED, projects: ['meridian'], projectIds: ['proj_meridian'] }] },
+    workers: { enabled: true, list: [{ ...ADDED, projects: ['kestrel'], projectIds: ['proj_kestrel'] }] },
     allProjects: PROJECTS,
     onProjects: fn(),
     onSignIn: fn(),
@@ -392,8 +465,8 @@ export const WorkerAgentSignsInInATerminal: Story = {
       list: [
         {
           ...ADDED,
-          projects: ['meridian'],
-          projectIds: ['proj_meridian'],
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
           agents: [...ADDED.agents, { id: 'opencode', name: 'OpenCode', mark: Brand.OpenCode, signedIn: false }],
         },
       ],
@@ -433,8 +506,8 @@ export const WorkerNotReady: Story = {
         {
           ...ADDED,
           reachable: false,
-          projects: ['meridian'],
-          projectIds: ['proj_meridian'],
+          projects: ['kestrel'],
+          projectIds: ['proj_kestrel'],
           unready: {
             title: 'Its agents’ sandbox can’t start.',
             body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
@@ -457,8 +530,8 @@ const SANDBOX_FIX =
 const BLOCKED: ComputerWorker = {
   ...ADDED,
   name: 'cloud-ubuntu',
-  projects: ['meridian'],
-  projectIds: ['proj_meridian'],
+  projects: ['kestrel'],
+  projectIds: ['proj_kestrel'],
   unready: {
     title: 'Its agents’ sandbox can’t start.',
     body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',

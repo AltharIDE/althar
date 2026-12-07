@@ -11,6 +11,9 @@ import type { ProjectSearch } from '../project/search'
  * The route of the place on show says so; the others stay mounted and
  * hidden (`KeptScreens`), doing nothing, until the person goes back to one or it
  * falls out: past the last `KEEP` of its kind, or once its project has no tab.
+ * And one task's screen drawn ahead, hidden, as the person reaches for it
+ * (`prepare`), so it opens as one kept does: shown, it is kept as any; another
+ * shown, it goes.
  */
 
 /** How many screens of each kind are kept, the one on show among them. */
@@ -34,6 +37,8 @@ export interface KeptState {
   readonly screens: ReadonlyArray<KeptScreen>
   /** The key of the one on show, if any is. */
   readonly shown: string | null
+  /** A task's screen drawn ahead and never shown yet: it comes after the others, where it stays once shown. */
+  readonly ahead: KeptScreen | null
 }
 
 export interface KeptStore {
@@ -45,18 +50,20 @@ export interface KeptStore {
   readonly hide: (key: string) => void
   /** Only what `keeps` says stays; the one on show always does. */
   readonly keepOnly: (keeps: (place: KeptPlace) => boolean) => void
+  /** The person reaches for a place: its screen is drawn ahead, hidden, in place of any drawn ahead before, unless it is kept. */
+  readonly prepare: (place: KeptPlace) => void
 }
 
 export const keyOf = (place: KeptPlace) =>
   place.kind === 'home' ? 'home:' : place.kind === 'project' ? `project:${place.projectId}` : `thread:${place.threadId}`
 
 const make = (): KeptStore => {
-  let state: KeptState = { screens: [], shown: null }
+  let state: KeptState = { screens: [], shown: null, ahead: null }
   // Keys, the most recently shown last.
   let recent: ReadonlyArray<string> = []
   const listeners = new Set<() => void>()
   const set = (next: KeptState) => {
-    if (next.screens === state.screens && next.shown === state.shown) return
+    if (next.screens === state.screens && next.shown === state.shown && next.ahead === state.ahead) return
     state = next
     listeners.forEach((listener) => listener())
   }
@@ -74,19 +81,25 @@ const make = (): KeptStore => {
       const kind = recent.filter((one) => one.startsWith(`${place.kind}:`))
       const gone = new Set(kind.slice(0, Math.max(0, kind.length - KEEP[place.kind])))
       recent = recent.filter((one) => !gone.has(one))
-      // One already kept stays where it is in the page; a new one goes after the others.
+      // One already kept stays where it is in the page; a new one goes after the others, where one drawn ahead already is.
       const screens = was === undefined ? [...state.screens, screen] : state.screens.map((one) => (one.key === key ? screen : one))
-      set({ screens: screens.filter((one) => !gone.has(one.key)), shown: key })
+      set({ screens: screens.filter((one) => !gone.has(one.key)), shown: key, ahead: null })
     },
     hide: (key) => {
       if (state.shown === key) set({ ...state, shown: null })
     },
     keepOnly: (keeps) => {
       const left = state.screens.filter((screen) => screen.key === state.shown || keeps(screen.place))
-      if (left.length === state.screens.length) return
+      const ahead = state.ahead !== null && keeps(state.ahead.place) ? state.ahead : null
+      if (left.length === state.screens.length && ahead === state.ahead) return
       const keys = new Set(left.map((screen) => screen.key))
       recent = recent.filter((key) => keys.has(key))
-      set({ ...state, screens: left })
+      set({ ...state, screens: left.length === state.screens.length ? state.screens : left, ahead })
+    },
+    prepare: (place) => {
+      const key = keyOf(place)
+      if (state.ahead?.key === key || state.screens.some((screen) => screen.key === key)) return
+      set({ ...state, ahead: { key, place, visit: 0 } })
     },
   }
 }

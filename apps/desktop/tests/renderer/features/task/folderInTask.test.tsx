@@ -29,7 +29,7 @@ describe('a task whose folder went', () => {
           when(items.notice({ title: 'Folder back from its branch', source: 'runtime', role: 'folder' }, null), 3),
         ],
         turnRunning: false,
-        worktree: '/w/meridian',
+        worktree: '/w/kestrel',
       },
       new Map(),
       () => 'just now',

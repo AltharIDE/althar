@@ -4,11 +4,11 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import {
   exampleName,
-  MERIDIAN_ACCOUNTS,
-  MERIDIAN_BRANCHES,
-  MERIDIAN_BRANCHES_APART,
-  MERIDIAN_TEMPLATES,
-  MERIDIAN_TITLES,
+  KESTREL_ACCOUNTS,
+  KESTREL_BRANCHES,
+  KESTREL_BRANCHES_APART,
+  KESTREL_TEMPLATES,
+  KESTREL_TITLES,
 } from '../../fixtures/setup/rules'
 import { LimitPolicy, TaskEnd } from '../../foundations/vocabulary'
 import { ProjectTaskRules, type ProjectTaskRulesProps } from './ProjectRules'
@@ -57,12 +57,12 @@ const meta = {
   args: {
     end: TaskEnd.DraftPr,
     onEndChange: fn(),
-    branches: { value: null, exampleOf: exampleName, fallback: 'althar/{key}-{slug}', repositories: MERIDIAN_BRANCHES },
-    titles: { value: '{key}: {title}', onChange: fn(), exampleOf: exampleName, fallback: '{title}', repositories: MERIDIAN_TITLES },
-    templates: MERIDIAN_TEMPLATES,
+    branches: { value: null, exampleOf: exampleName, fallback: 'althar/{key}-{slug}', repositories: KESTREL_BRANCHES },
+    titles: { value: '{key}: {title}', onChange: fn(), exampleOf: exampleName, fallback: '{title}', repositories: KESTREL_TITLES },
+    templates: KESTREL_TEMPLATES,
     limit: LimitPolicy.Move,
     onLimitChange: fn(),
-    agentAccounts: MERIDIAN_ACCOUNTS,
+    agentAccounts: KESTREL_ACCOUNTS,
     rotate: false,
     onRotateChange: fn(),
     allowed: {},
@@ -72,14 +72,14 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Meridian's tasks: a draft pull request when one is finished, and the work moving to another model when an account runs out. */
+/** Kestrel's tasks: a draft pull request when one is finished, and the work moving to another model when an account runs out. */
 export const AtRest: Story = {}
 
 /** The repositories name branches each their own way: the sentence says so, and the name opens where each comes from. */
 export const NamesApart: Story = {
   args: {
-    branches: { value: null, exampleOf: exampleName, fallback: 'althar/{key}-{slug}', repositories: MERIDIAN_BRANCHES_APART },
-    templates: MERIDIAN_TEMPLATES.map((each) => ({ ...each, path: null })),
+    branches: { value: null, exampleOf: exampleName, fallback: 'althar/{key}-{slug}', repositories: KESTREL_BRANCHES_APART },
+    templates: KESTREL_TEMPLATES.map((each) => ({ ...each, path: null })),
   },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
@@ -95,7 +95,7 @@ export const NamingBranches: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     const page = within(document.body)
-    await userEvent.click(c.getByRole('button', { name: 'feat/MER-128-refund-banner' }))
+    await userEvent.click(c.getByRole('button', { name: 'feat/KES-128-refund-banner' }))
     const field = await page.findByRole('textbox', { name: 'Branch names' })
     await userEvent.type(field, 'team/{{slug}{Enter}')
     await expect(c.getByRole('button', { name: 'team/refund-banner' })).toBeInTheDocument()

@@ -1,6 +1,6 @@
 import { afterOpen } from '../../kit/background/startup'
 import { adapterNode, planPairOf, type SignInCheck, signInCheck, type SignInStatus } from '@althar/provider-adapters'
-import { Clock, Context, Duration, Effect, Layer, type Queue, type Scope, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, type Queue, type Scope, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type Account, Accounts } from './accounts'
@@ -215,12 +215,14 @@ export class SignIns extends Context.Service<
           Effect.catch((_: SqlError.SqlError) => Effect.succeed<ReadonlyArray<SignInCheck>>([])),
         )
       return SignIns.of({
+        // An agent left with no account, as when the person removed its last, is signed out: nothing of it can run. One whose
+        // accounts can't be read says nothing more than that it isn't known.
         of: (agentId, recheck = false) =>
-          Effect.map(checks(agentId, recheck), (all) =>
-            all.length === 0 && agents.list.some((entry) => entry.definition.id === agentId && entry.definition.native !== undefined)
-              ? 'signed_out'
-              : anyOf(all.map((check) => check.status)),
-          ),
+          Effect.gen(function* () {
+            const list = yield* Effect.option(accounts.of(agentId))
+            if (Option.isSome(list) && list.value.length === 0) return 'signed_out' as const
+            return anyOf((yield* checks(agentId, recheck)).map((check) => check.status))
+          }),
         account,
         cached: (of) =>
           Effect.sync(() => {

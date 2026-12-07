@@ -15,7 +15,15 @@ import type { UnknownAgent } from '../../kit/errors/errors'
 import { startsAgain } from '../installs/startAgain'
 import { Installs, isInstalled } from '../installs/installs'
 import { Instance } from '../../store/instance/instance'
-import { blockedModelsOf, clearDefaultEffort, defaultEffortsOf, setDefaultEffort, setModelBlocked } from './preferences'
+import {
+  agentsOff,
+  blockedModelsOf,
+  clearDefaultEffort,
+  defaultEffortsOf,
+  setAgentOff,
+  setDefaultEffort,
+  setModelBlocked,
+} from './preferences'
 import { change, timestamp } from '../../store/records/records'
 import { SignIns } from '../accounts/signIns'
 import { type Account, Accounts } from '../accounts/accounts'
@@ -61,6 +69,8 @@ export interface AgentModels {
   readonly defaults: ReadonlyArray<{ readonly model: string; readonly effort: string }>
   /** The models the person switched off, by id (ADR-015). */
   readonly blocked: ReadonlyArray<string>
+  /** The person turned the agent off as a whole: none of its models takes work, whatever `blocked` says (`takesWork`). */
+  readonly off: boolean
   /** Being asked now, for an agent not seen before. */
   readonly probing: boolean
   /** It takes images in a message, as it said when last asked or started; null until it has said. */
@@ -80,7 +90,15 @@ export interface OfferedModel {
 }
 
 /** What an agent's settings say it offers, and what it is on. */
-type Offered = Omit<AgentModels, 'probing' | 'defaults' | 'blocked'>
+type Offered = Omit<AgentModels, 'probing' | 'defaults' | 'blocked' | 'off'>
+
+/**
+ * Whether work may go to an agent's model, as the person left it: the agent isn't turned off, nor the model switched off for
+ * it. A model left out (null) is the agent's own default, which only the agent being off rules out. The one rule every
+ * picker, plan, fallback and hand-on goes by, so each leaves out the same.
+ */
+export const takesWork = (offered: Pick<AgentModels, 'off' | 'blocked'> | undefined, model: string | null): boolean =>
+  offered?.off !== true && (model === null || offered?.blocked.includes(model) !== true)
 
 /** How long starting an agent to ask it its settings may take. */
 const PROBE_TIMEOUT = Duration.seconds(30)
@@ -268,6 +286,11 @@ export class Models extends Context.Service<
       readonly model: string
       readonly blocked: boolean
     }): Effect.Effect<void, SqlError.SqlError | UnknownAgent>
+    /**
+     * Turns an agent off as a whole, or on again: while it is off no plan, fallback, hand-on, review or aside goes to it,
+     * no picker offers its models, and it isn't started to ask them.
+     */
+    setAgentOff(input: { readonly agentId: string; readonly off: boolean }): Effect.Effect<void, SqlError.SqlError | UnknownAgent>
     /** Forgets what asking an agent found, as when it is newly installed: it is asked again, and an asking still under way counts for nothing. */
     forget(agentId: string): Effect.Effect<void>
     /** Forgets what asking one account found, as when it is signed in again or removed: it is asked again at the next read. */
@@ -622,7 +645,7 @@ export class Models extends Context.Service<
           return last ?? null
         })
 
-      const of = (entry: AgentEntry) =>
+      const of = (entry: AgentEntry, off: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const { definition } = entry
           const previous = lastEntries.get(definition.id)
@@ -636,6 +659,11 @@ export class Models extends Context.Service<
             ORDER BY started_at DESC LIMIT 1`
           const settings = latest === undefined ? [] : settingsIn(latest.config)
           const seen = modelsOf(definition, settings, latest === undefined ? null : imagesIn(latest.config))
+          // Turned off, it isn't started to ask what it offers: its latest session says, for its models' switches.
+          if (off.includes(definition.id)) {
+            const now = latest === undefined ? {} : { model: latest.model, effort: latest.effort }
+            return { ...seen, ...now, defaults, blocked, off: true, probing: false }
+          }
           // Each of its accounts, in the person's order; one removed counts no more.
           const list = yield* accounts.of(definition.id)
           const kept = new Set(list.map((account) => account.id))
@@ -651,19 +679,19 @@ export class Models extends Context.Service<
           if (merged === undefined) {
             // None has said yet: its latest session says until one does.
             const now = latest === undefined ? {} : { model: latest.model, effort: latest.effort }
-            return { ...seen, ...now, defaults, blocked, probing: asking }
+            return { ...seen, ...now, defaults, blocked, off: false, probing: asking }
           }
           // What it is on, where an account still offers it; otherwise what the first account starts on.
           const now =
             latest?.model != null && merged.models.some((model) => model.id === latest.model)
               ? { model: latest.model, effort: latest.effort }
               : {}
-          return { ...merged, ...now, defaults, blocked, probing: asking }
+          return { ...merged, ...now, defaults, blocked, off: false, probing: asking }
         })
 
       return Models.of({
         catalog: Effect.provide(
-          Effect.suspend(() => Effect.forEach(agents.list, of)),
+          Effect.suspend(() => Effect.flatMap(agentsOff, (off) => Effect.forEach(agents.list, (entry) => of(entry, off)))),
           context,
         ),
         setDefaultEffort: (input) =>
@@ -676,6 +704,11 @@ export class Models extends Context.Service<
           Effect.gen(function* () {
             const entry = yield* agents.get(input.agentId)
             yield* setModelBlocked(entry.definition.id, input.model, input.blocked)
+          }).pipe(Effect.provide(context)),
+        setAgentOff: (input) =>
+          Effect.gen(function* () {
+            const entry = yield* agents.get(input.agentId)
+            yield* setAgentOff(entry.definition.id, input.off)
           }).pipe(Effect.provide(context)),
         forget: (agentId) => signIns.forget(agentId).pipe(Effect.andThen(Effect.sync(() => forgetAsked(agentId)))),
         refresh: (agentId) =>

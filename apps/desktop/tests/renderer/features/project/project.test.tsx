@@ -131,7 +131,7 @@ describe('running the project, with no agent', () => {
       listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
       getCoordinator: vi.fn(async () =>
         coordinatorSnapshot({
-          runnables: [{ id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'meridian', own: true, from: 'repository' }],
+          runnables: [{ id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'kestrel', own: true, from: 'repository' }],
         }),
       ),
       getBoard: vi.fn(async () => ({
@@ -157,7 +157,7 @@ describe('running the project, with no agent', () => {
       listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
       getCoordinator: vi.fn(async () =>
         coordinatorSnapshot({
-          runnables: [{ id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'meridian', own: true, from: 'repository' }],
+          runnables: [{ id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'kestrel', own: true, from: 'repository' }],
         }),
       ),
     })
@@ -548,8 +548,8 @@ describe('the Talk room', () => {
     const offering = {
       ...forked!,
       fork: {
-        fork: 'you/meridian-web',
-        upstream: 'meridian/web',
+        fork: 'you/kestrel-web',
+        upstream: 'kestrel/web',
         remote: 'upstream',
         by: 'names' as const,
         target: 'upstream' as const,
@@ -559,7 +559,7 @@ describe('the Talk room', () => {
     }
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => talk()), getRepositories: vi.fn(async () => [api!, offering]) })
     withServices(<Project room={Room.Talk} onTask={vi.fn()} />, client)
-    expect(await screen.findByText('You can push to meridian/web now. Push new tasks’ branches there instead of your fork?')).toBeTruthy()
+    expect(await screen.findByText('You can push to kestrel/web now. Push new tasks’ branches there instead of your fork?')).toBeTruthy()
     vi.mocked(client.getRepositories).mockResolvedValue([api!, { ...offering, fork: { ...offering.fork, offer: false } }])
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
     expect(client.setRepository).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: forked!.id, notNow: true })
@@ -570,7 +570,7 @@ describe('the Talk room', () => {
     const onTask = vi.fn()
     const { client, watching } = fakeClient({ getCoordinator: vi.fn(async () => talk()) })
     withServices(<Project room={Room.Talk} onTask={onTask} />, client)
-    await screen.findByRole('heading', { name: 'meridian', level: 1 })
+    await screen.findByRole('heading', { name: 'kestrel', level: 1 })
     // Its header's ⋯ says what it is made of, never where it is on this computer.
     await userEvent.click(await screen.findByRole('button', { name: 'More' }))
     const made = await screen.findByRole('menu', { name: 'More' })
@@ -578,8 +578,8 @@ describe('the Talk room', () => {
       within(made)
         .getAllByRole('menuitem')
         .map((part) => part.textContent),
-    ).toEqual([expect.stringMatching(/^meridian-api/), expect.stringMatching(/^meridian-web/), expect.stringMatching(/^meridian-infra/)])
-    expect(screen.queryByText(/\/code\/meridian/)).toBeNull()
+    ).toEqual([expect.stringMatching(/^kestrel-api/), expect.stringMatching(/^kestrel-web/), expect.stringMatching(/^kestrel-infra/)])
+    expect(screen.queryByText(/\/code\/kestrel/)).toBeNull()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('menu', { name: 'More' })).toBeNull())
     expect(screen.getByText('The call has no retry. I planned a task.')).toBeTruthy()
@@ -645,7 +645,7 @@ describe('the Talk room', () => {
               draftId: 'idr_3',
               title: 'Retry webhooks',
               state: 'filed',
-              issue: { key: 'MER-240', url: 'https://linear.app/m/issue/MER-240' },
+              issue: { key: 'KES-240', url: 'https://linear.app/m/issue/KES-240' },
             }),
             items.draft({ draftId: 'idr_4', title: 'Rename the env var', state: 'discarded' }),
           ],
@@ -656,7 +656,7 @@ describe('the Talk room', () => {
     const pending = (await screen.findByRole('heading', { name: 'Refunds skip the rate limiter' })).closest('article')
     expect(pending).toBeTruthy()
     const card = within(pending as HTMLElement)
-    expect(card.getByText('Issue draft · Linear · Meridian')).toBeTruthy()
+    expect(card.getByText('Issue draft · Linear · Kestrel')).toBeTruthy()
     // Its description is drawn as Markdown.
     expect(card.getByText('refunds').tagName).toBe('STRONG')
     expect(card.getByText('Labels: payments')).toBeTruthy()
@@ -684,7 +684,7 @@ describe('the Talk room', () => {
     await userEvent.click(screen.getByRole('button', { name: 'File again' }))
     expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_2' })
     // Filed: its key, as a link to it; discarded: said so.
-    expect(screen.getByRole('link', { name: /MER-240/ }).getAttribute('href')).toBe('https://linear.app/m/issue/MER-240')
+    expect(screen.getByRole('link', { name: /KES-240/ }).getAttribute('href')).toBe('https://linear.app/m/issue/KES-240')
     expect(screen.getByText('Issue draft discarded')).toBeTruthy()
   })
 
@@ -1213,9 +1213,9 @@ describe('the Talk room', () => {
       kind: 'review',
       reviewing: {
         product: 'github',
-        repository: 'meridian/api',
+        repository: 'kestrel/api',
         number: 1199,
-        url: 'https://github.com/meridian/api/pull/1199',
+        url: 'https://github.com/kestrel/api/pull/1199',
         title: 'Send back won’t restart a dead lead session',
         author: 'ninemate',
         outside: true,
@@ -1303,7 +1303,7 @@ describe('the Talk room', () => {
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(planned)] })),
       createBranch: vi.fn(async () => {
-        throw new ApiError({ reason: 'BranchRefused', message: 'meridian/api didn’t take the new branch: protected' })
+        throw new ApiError({ reason: 'BranchRefused', message: 'kestrel/api didn’t take the new branch: protected' })
       }),
     })
     withServices(<Project room={Room.Talk} />, client)
@@ -1973,7 +1973,7 @@ describe('what can go wrong', () => {
     withServices(<Project room={Room.Talk} />, client)
     expect(await screen.findByText(/That project isn't there any more\.|runtime didn't answer/)).toBeTruthy()
     // The projects were read, so it is still named.
-    expect(screen.getByRole('heading', { name: 'meridian', level: 1 })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'kestrel', level: 1 })).toBeTruthy()
   })
 
   it('says when a plan could not be held, or earlier items could not be read', async () => {

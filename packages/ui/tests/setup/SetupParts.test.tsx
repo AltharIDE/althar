@@ -60,12 +60,12 @@ describe('a naming pattern', () => {
 describe('a project’s name', () => {
   it('renames nothing when the name typed is the one it has', () => {
     const onRename = vi.fn()
-    render(<ProjectIdentity name="Meridian" seed="proj_1" ink={ProjectInk.Teal} onRename={onRename} onInk={() => {}} />)
+    render(<ProjectIdentity name="Kestrel" seed="proj_1" ink={ProjectInk.Teal} onRename={onRename} onInk={() => {}} />)
     const field = screen.getByRole('textbox', { name: 'Name' })
-    fireEvent.change(field, { target: { value: ' Meridian ' } })
+    fireEvent.change(field, { target: { value: ' Kestrel ' } })
     fireEvent.keyDown(field, { key: 'Enter' })
     expect(onRename).not.toHaveBeenCalled()
-    expect(field).toHaveValue('Meridian')
+    expect(field).toHaveValue('Kestrel')
   })
 })
 

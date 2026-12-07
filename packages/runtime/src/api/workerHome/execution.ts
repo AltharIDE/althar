@@ -22,7 +22,9 @@ import type {
 } from '../../store/plans/workerExecution'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import {
+  HELPER_GONE,
   isWorkerBusy,
+  KEPT_RUN_GONE,
   MAX_WORKER_BUNDLE_BYTES,
   MAX_WORKER_SET_BYTES,
   type AgentRunAssignment,
@@ -36,7 +38,7 @@ import {
   type WorkerSkillFile,
   WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
-import { CANVASES_FOLDER } from '@althar/contracts'
+import { CANVASES_FOLDER, relayWorkerNamesOf } from '@althar/contracts'
 import { Cause, Duration, Effect, Exit, Option, Schedule, Scope, Semaphore } from 'effect'
 
 import type { GitFailed } from '../../kit/errors/errors'
@@ -291,7 +293,8 @@ export const workerExecution = (
     const found = workspaces.get(input.worktree)
     if (found === undefined || found.hold.closed || found.hold.workerId !== input.workerId || found.hold.projectId !== input.projectId)
       return undefined
-    return found.hold.agent.ownsRun() ? found : undefined
+    // Away, as when the connection to its worker dropped, it is still the task's: the worker keeps it, and its lead in it.
+    return found.hold.agent.ownsRun() || found.hold.agent.away?.() === true ? found : undefined
   }
   /** Whether a worker starts agents beside its run's own for a project: what a shared folder needs. */
   const shares = (workerId: string, projectId: string, providerId: string, skills: boolean) =>
@@ -1146,7 +1149,15 @@ export const workerExecution = (
             exited: Effect.promise(() =>
               child.exit.then(
                 (result) => ({ code: result.exitCode ?? null, signal: result.outcome === AgentRunOutcome.STOPPED ? 'SIGTERM' : null }),
-                () => ({ code: null, signal: null }),
+                // Lost with the folder its worker kept through a dropped connection: said so, rather than gone on its own.
+                (error: unknown) =>
+                  error instanceof Error && (error.message === KEPT_RUN_GONE || error.message === HELPER_GONE)
+                    ? {
+                        code: null,
+                        signal: null,
+                        reason: `${nameOf(hold.workerId, true)} came back without it after the connection dropped, as after a restart.`,
+                      }
+                    : { code: null, signal: null },
               ),
             ),
             stop: stop(child),
@@ -1204,9 +1215,15 @@ export const workerExecution = (
     live.has(workerId) ||
     (active()?.connected() ?? []).some((one) => one.workerId === workerId && (one.busy || (one.running ?? 0) > 0))
   const named = () => new Map((ledger?.()?.workers() ?? []).flatMap(({ workerId, name }) => (name === undefined ? [] : [[workerId, name]])))
+  /** The home's names for its workers at Althar's relay, as the runtime gave them last: its worker pool's, as it opens. */
+  let atRelay: ReadonlyArray<string> = []
   /** The home's managed enrollment, its worker port opened first where it isn't yet. */
   const managed = Effect.gen(function* () {
-    const listening = ledger?.() ?? (open === undefined ? undefined : yield* open())
+    let listening = ledger?.()
+    if (listening === undefined && open !== undefined) {
+      listening = yield* open()
+      active()?.relayNames(atRelay)
+    }
     if (listening?.managed === undefined) return yield* Effect.fail('This home takes workers by its operator’s certificates.')
     return listening.managed
   })
@@ -1216,7 +1233,17 @@ export const workerExecution = (
     open === undefined
       ? undefined
       : {
-          add: (input) => Effect.flatMap(managed, (enrollment) => Effect.try({ try: () => enrollment.enroll(input), catch: said })),
+          // With the home's names at the relay as they are now, so a worker set up away from its network reaches it first time.
+          add: (input) =>
+            Effect.flatMap(managed, (enrollment) =>
+              Effect.try({
+                try: () => {
+                  const grant = enrollment.enroll(input)
+                  return atRelay.length === 0 ? grant : { ...grant, relays: [...atRelay] }
+                },
+                catch: said,
+              }),
+            ),
           code: (name) => Effect.flatMap(managed, (enrollment) => Effect.tryPromise({ try: () => enrollment.code(name), catch: said })),
           assign: (workerId, projectIds) =>
             Effect.flatMap(managed, (enrollment) => Effect.try({ try: () => enrollment.assign(workerId, projectIds), catch: said })),
@@ -1267,6 +1294,12 @@ export const workerExecution = (
         }
       })
     },
+    wantAgents: (ids) => active()?.wantAgents(ids),
+    // Its workers' door is its `w-` name in each region, where its API's is its `h-` name (apps/relay/PROTOCOL.md, section 1).
+    relayNames: (names) => {
+      atRelay = relayWorkerNamesOf(names)
+      active()?.relayNames(atRelay)
+    },
     enrolled: () => {
       const listing = ledger?.()
       if (listing === undefined) return null
@@ -1286,14 +1319,27 @@ export const workerExecution = (
           ...(seen === undefined ? {} : { seen }),
           ...(codes.length === 0 ? {} : { joinedWith: codes }),
         }
-        if (worker === undefined)
-          return { workerId, ...known, connected: false, busy: workspaceId !== undefined, providers: [], projectIds, ...holding }
+        if (worker === undefined) {
+          // Refused for the protocol it speaks: which of it and its home to update, so it connects.
+          const refused = active()?.refusedFor(workerId)
+          return {
+            workerId,
+            ...known,
+            ...(refused === undefined ? {} : { behind: refused }),
+            connected: false,
+            busy: workspaceId !== undefined,
+            providers: [],
+            projectIds,
+            ...holding,
+          }
+        }
         return {
           workerId,
           ...known,
           ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
           ...(worker.release === undefined ? {} : { release: worker.release }),
           ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+          ...(worker.behind === true ? { behind: 'worker' as const } : {}),
           ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
           ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
           connected: true,

@@ -10,7 +10,7 @@ import { GITHUB } from './outputs'
 /* What a card is given, without what the board wires to it. */
 type Data<P> = Omit<P, 'onOpen' | 'current' | 'text'>
 
-/* Meridian's board on a Tuesday afternoon: what is up next, running, waiting on you, and settled. */
+/* Kestrel's board on a Tuesday afternoon: what is up next, running, waiting on you, and settled. */
 
 export const NEXT: Omit<Data<NextRowProps>, 'place'>[] = [
   {
@@ -122,7 +122,7 @@ export const QUESTION_CALL: Data<CallCardProps> = {
 export const STUCK_CALL: Data<CallCardProps> = {
   kind: 'Stuck',
   title: 'Verify can’t pass on refunds made before PR 1184',
-  because: 'Tried three ways round it. It needs the backfill in MER-231, or a word from you.',
+  because: 'Tried three ways round it. It needs the backfill in KES-231, or a word from you.',
   options: [],
   holds: [],
   from: 'Verify · task 419',
@@ -132,7 +132,7 @@ export const STUCK_CALL: Data<CallCardProps> = {
 export const READY: Data<AcceptCardProps> = {
   task: '416',
   title: 'Return 409 when a refund idempotency key is reused',
-  prs: [{ repo: 'meridian-api', number: 1191, add: 48, del: 9 }],
+  prs: [{ repo: 'kestrel-api', number: 1191, add: 48, del: 9 }],
   host: GITHUB,
   checks: 3,
   at: '9m ago',
@@ -142,8 +142,8 @@ export const READY_TWO_REPOS: Data<AcceptCardProps> = {
   task: '418',
   title: 'Repair token refresh on privilege change',
   prs: [
-    { repo: 'meridian-api', number: 1187, add: 126, del: 31 },
-    { repo: 'meridian-web', number: 412, add: 14, del: 3 },
+    { repo: 'kestrel-api', number: 1187, add: 126, del: 31 },
+    { repo: 'kestrel-web', number: 412, add: 14, del: 3 },
   ],
   host: GITHUB,
   checks: 4,

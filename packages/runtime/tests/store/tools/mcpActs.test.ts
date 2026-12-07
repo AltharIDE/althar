@@ -88,6 +88,22 @@ describe('MCP calls', () => {
     assert.strictEqual(decide(call('mcp__github__add_issue_comment', { issue_number: 1, body: 'hi' }), never).verdict, 'deny')
   })
 
+  it('reads a call Codex’s bridge asks for by the arguments inside it, as kind execute with nothing in its _meta', () => {
+    // codex-acp 2.13.0 titles it `<server>: <tool>` and gives the call itself as its input: `{ server, tool, arguments }`.
+    const codex = (server: string, tool: string, args: Record<string, unknown>): PermissionRequest => {
+      const rawInput = { server, tool, arguments: args }
+      const mcp = mcpCallOf(`${server}: ${tool}`, undefined, rawInput)
+      return { ...call(`${server}: ${tool}`, rawInput), kind: 'execute', ...(mcp === undefined ? {} : { mcp }) }
+    }
+    const merge = codex('gitlab', 'api', { method: 'PUT', path: '/projects/1/merge_requests/2/merge' })
+    assert.deepStrictEqual(merge.mcp, { server: 'gitlab', tool: 'api' })
+    assert.strictEqual(decide(merge, everything).verdict, 'ask')
+    assert.strictEqual(decide(codex('gitlab', 'api', { method: 'GET', path: '/projects/1/merge_requests' }), everything).verdict, 'allow')
+    const named = irreversibleOf(codex('github', 'merge_pull_request', { pull_number: 635, base: 'main' }), everything)
+    assert.strictEqual(named?.verb, 'Merge #635')
+    assert.include(named?.stays ?? '', 'main’s history')
+  })
+
   it('asks before publishing, a release, a merge or tearing down with everything allowed, and lets a deploy through', () => {
     const run = (command: string) => decide({ ...call(command, { command }), kind: 'execute' }, everything).verdict
     assert.strictEqual(run('npm publish'), 'ask')

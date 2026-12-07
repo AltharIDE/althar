@@ -28,6 +28,8 @@ on:
 
 permissions:
   contents: read
+  # Which tests are quarantined, from their flaky issues (.github/actions/flaky/quarantine).
+  issues: read
 
 concurrency:
   group: stress-${{ inputs.nightly && 'nightly' || github.ref }}
@@ -125,13 +127,18 @@ jobs:
       # As in e2e.yml: Chromium's sandbox, and a keyring on a virtual display.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: sudo apt-get update && sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
+      # On a pull request, a spec whose quarantine lapsed is left out, as e2e.yml leaves it out: it is known to fail
+      # and gates only at night, so a pull request that merely touches it (a rename) isn't held on it. The night's run
+      # reads no quarantine, so QUARANTINE_SKIPPED is empty there and every changed spec runs.
+      - uses: ./.github/actions/flaky/quarantine
+        if: ${{ !inputs.nightly }}
       # The display is xvfb-run's, so the run keeps it (apps/desktop/scripts/display.ts).
       - env:
           ALTHAR_E2E_DISPLAY: inherit
           SHARD: ${{ matrix.shard }}
           RUNS: ${{ fromJSON(needs.plan.outputs.specs).runs }}
           SPECS: ${{ join(fromJSON(needs.plan.outputs.specs).files, ' ') }}
-        run: dbus-run-session -- bash -c 'printf "althar\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; xvfb-run --auto-servernum bun run test:e2e --repeat-each="$RUNS" --retries=0 --shard="$SHARD" $SPECS'
+        run: dbus-run-session -- bash -c 'printf "althar\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; xvfb-run --auto-servernum bun run test:e2e --repeat-each="$RUNS" --retries=0 --pass-with-no-tests --shard="$SHARD" ${QUARANTINE_SKIPPED:+"--grep-invert=$QUARANTINE_SKIPPED"} $SPECS'
       - uses: actions/upload-artifact@v6
         if: failure()
         with:

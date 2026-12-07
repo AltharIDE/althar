@@ -14,7 +14,7 @@ const launch = (more: Partial<TaskLaunchProps> = {}) => {
     <TaskLaunch
       task="432"
       title="Backfill idempotency keys"
-      project="Meridian"
+      project="Kestrel"
       defaultSteps={PLAN_432}
       picker={() => null}
       onStart={onStart}

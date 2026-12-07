@@ -50,6 +50,9 @@ export const unwatchedStep = (step: {
   if (release !== undefined) {
     if (!release.shape.test(step.target.trim()) || typeof step.request.tag !== 'string')
       return `A ${step.tool} step targets ${release.says} with request {tag, …}: that is how Althar finds what to watch.`
+    // A tag has several runs (tests, the release, a tap): only the one named tells whether the approval went through or can't.
+    if (step.tool === 'approve_release_run' && (typeof step.request.workflow !== 'string' || step.request.workflow.trim() === ''))
+      return 'An approve_release_run step names the workflow whose run waits for the approval (request {tag, workflow, gate?}), as read_release or the repository’s CI files name it: the tag’s other runs say nothing of it.'
     return null
   }
   // A kind Althar doesn't know is refused with the kinds it watches, by keep itself.

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { PROJECT } from '../../fixtures/world/meridian'
+import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX } from '../../fixtures/world/models'
 import { AllowedBy, GraphAnswer, GraphNodeState } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'

@@ -22,7 +22,7 @@ async function oneAtATime(page: Page) {
   await expect(settings).toHaveCount(0)
   await page
     .getByRole('navigation', { name: 'Projects' })
-    .getByRole('button', { name: /^meridian/ })
+    .getByRole('button', { name: /^kestrel/ })
     .click()
 }
 
@@ -51,7 +51,7 @@ test('frees a finished preview’s place, names the live holder, and starts wait
     await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: 'Add a retry to checkout', exact: true }).click()
     await page.getByRole('button', { name: 'More for this task' }).click()
     await page.getByRole('menuitem', { name: /Stop the task/ }).click()
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: true, board: false })
     await expect(page.getByText(/^Waiting · /)).toHaveCount(0)
     await expect(page.getByText('Ready', { exact: true })).toHaveCount(2)

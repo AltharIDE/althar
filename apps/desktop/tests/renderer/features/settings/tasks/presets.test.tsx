@@ -23,8 +23,8 @@ const own: Preset = {
   builtin: false,
   projectId: 'prj_1',
   about: 'a worktree, no review, a draft pull request, led by gpt-5',
-  keptTo: 'Meridian',
-  from: 'Meridian',
+  keptTo: 'Kestrel',
+  from: 'Kestrel',
   parts: { workspace: 'worktree', checked: 'none', end: 'draft', shelf: 'board', lead: 'codex/gpt-5', reviewer: null, brief: '' },
 }
 const builtIn: Preset = {
@@ -40,7 +40,7 @@ describe('presets in Settings', () => {
   it('edits one of the person’s own: its name, parts and brief, and keeps it to every project', async () => {
     const { client } = fakeClient({ listPresets: vi.fn(async () => [builtIn, own]) })
     withServices(<PresetsSection />, client)
-    expect(await screen.findByText(/Only in Meridian\. a worktree, no review/)).toBeTruthy()
+    expect(await screen.findByText(/Only in Kestrel\. a worktree, no review/)).toBeTruthy()
     // A built-in one is tuned, not edited.
     expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: 'Tune' })).toHaveLength(1)
@@ -50,7 +50,7 @@ describe('presets in Settings', () => {
     await userEvent.type(name, 'Reviewed change')
     await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Checked by' })).getByRole('radio', { name: 'After it merges' }))
     await userEvent.type(screen.getByLabelText(/Brief/), 'Keep it small.')
-    await userEvent.click(screen.getByRole('switch', { name: 'Only in Meridian' }))
+    await userEvent.click(screen.getByRole('switch', { name: 'Only in Kestrel' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(client.editPreset).toHaveBeenCalledWith({
@@ -178,13 +178,13 @@ describe('presets in Settings', () => {
     expect(screen.getByText('Quick change')).toBeTruthy()
   })
 
-  it('on another computer’s home, resets a tuned preset there and leaves removing one of the person’s own to them', async () => {
+  it('on another computer’s home, resets a tuned preset there and removes one of the person’s own, as on this one', async () => {
     const tuned = { ...builtIn, tuned: true }
     const { client } = fakeClient({ connection: remoteConnection(), listPresets: vi.fn(async () => [tuned, own]) })
     withServices(<PresetsSection />, client)
     expect(await screen.findByRole('button', { name: 'Reset' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy()
   })
 
   it('opens a tuned one with its own lead, and sets a reviewer where one was picked for each task', async () => {

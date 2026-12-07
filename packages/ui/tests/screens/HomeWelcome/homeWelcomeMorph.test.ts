@@ -22,7 +22,7 @@ const place = (el: HTMLElement, box: DOMRect) => vi.spyOn(el, 'getBoundingClient
 describe('the welcome’s page transition', () => {
   it('keeps a copy of each title out of the accessibility tree and joins its center to its destination', () => {
     const old = page('<header id="old"><h1 id="old-title" data-morph="title" style="font-size: 20px">Welcome</h1></header>')
-    const next = page('<h1 data-morph="title" data-morph-at="center" style="font-size: 30px">Welcome to Meridian</h1>')
+    const next = page('<h1 data-morph="title" data-morph-at="center" style="font-size: 30px">Welcome to Kestrel</h1>')
     const holder = document.createElement('div')
     const oldTitle = old.querySelector('h1')!
     const newTitle = next.querySelector('h1')!

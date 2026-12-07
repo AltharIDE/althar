@@ -12,6 +12,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
 import { Agents } from '../../../src/store/instance/config'
+import { turnAgentOff } from '../../../src/sessions/turningOff'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import { NotFound } from '../../../src/kit/errors/errors'
 import { type Failure, failureOf, Failures } from '../../../src/store/instance/failures'
@@ -31,7 +32,19 @@ import * as Runtime from '../../../src/runtime'
 import { RULES } from '../../../src/policy/rules/ruleContext'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { atReset, callTool, fakeAgents, items, later, onTestClock, repository, runtime, until, withWork } from '../../support/support'
+import {
+  atReset,
+  callTool,
+  fakeAgents,
+  items,
+  later,
+  onTestClock,
+  repository,
+  runtime,
+  until,
+  weeksAway,
+  withWork,
+} from '../../support/support'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 
 /*
@@ -202,7 +215,7 @@ const lead = (agentId: string, model: string | null = null): PlanStep => ({ key:
 
 describe('an agent out of usage', () => {
   it.live('hands a lead’s step to the next free agent, on the model it last ran in the project, and says so', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     return Effect.gen(function* () {
       const sessions = yield* Sessions
       const projects = yield* Projects
@@ -534,7 +547,7 @@ describe('an agent out of usage', () => {
   }
 
   it.live('starts a planned reviewer that is out on the next free agent instead, other than the lead’s', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     return Effect.gen(function* () {
       const lines = yield* reviewerOut
       assert.include(
@@ -546,7 +559,7 @@ describe('an agent out of usage', () => {
   })
 
   it.live('gives a review to the lead’s own agent only when nothing else is free, and says so', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     return Effect.gen(function* () {
       const lines = yield* reviewerOut
       // Large, not Small, which is the lead itself: a review by the lead checks nothing.
@@ -640,7 +653,7 @@ describe('an agent out of usage', () => {
   })
 
   it.live('moves the coordinator on, with what the person said waiting for the agent that takes over', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     return Effect.gen(function* () {
       // Make the replacement model known before a takeover can be selected.
       yield* until((yield* Models).catalog, (catalog) => catalog.every((agent) => !agent.probing))
@@ -686,6 +699,30 @@ describe('an agent out of usage', () => {
       const [answer] = yield* until(replies(threadId), (all) => all.length > 0)
       assert.strictEqual(answer?.agentId, 'claude-code')
     }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })), onTestClock)
+  })
+})
+
+describe('a message waiting for the reset of an agent turned off', () => {
+  it.live('goes on at once to the next agent, without waiting for that reset', () => {
+    const back = Date.now() + HOUR
+    return Effect.gen(function* () {
+      const projects = yield* Projects
+      const coordinator = yield* Coordinator
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      yield* waits(project.projectId)
+      const threadId = yield* coordinator.thread(project.projectId)
+      yield* coordinator.say({
+        envelope: yield* Runtime.envelope('thread.send', {}),
+        threadId,
+        body: 'Is the checkout slow?',
+        disposition: 'after_current',
+      })
+      yield* until(said(threadId), (lines) => lines.some((line) => line.includes('Your message waits until')))
+      // Turned off as Settings' switch does: the live session held for its reset hands the thread on, and what waited goes.
+      yield* turnAgentOff('claude-code', true)
+      const answered = yield* until(replies(threadId), (all) => all.length > 0)
+      assert.notStrictEqual(answered[0]?.agentId, 'claude-code')
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })))
   })
 })
 
@@ -1197,6 +1234,51 @@ describe('limits', () => {
       assert.instanceOf(yield* Effect.flip(limits.pick({ agentId: 'opencode', accountId: yield* usual('codex') })), NotFound)
     }).pipe(Effect.provide(withAgents({ codex: { outOfUsage: {} } }))),
   )
+
+  it.effect('keep a turn held for a reset, say so on its card once, and deliver it once the account is back', () => {
+    const back = later()
+    return Effect.gen(function* () {
+      const limits = yield* Limits
+      const sessions = yield* Sessions
+      const projects = yield* Projects
+      const sql = yield* SqlClient.SqlClient
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Retry',
+      })
+      // Waiting for the reset rather than moving to another agent.
+      yield* waits(project.projectId)
+      yield* sessions.start({ threadId: task.threadId, agentId: 'codex' })
+      const say = (body: string) =>
+        Effect.gen(function* () {
+          yield* sessions.send({ envelope: yield* Runtime.envelope('thread.send', {}), threadId: task.threadId, body })
+        })
+      // The card says the task waits by moving the revision of its item in the coordinator's thread.
+      const card = sql<{ revision: number }>`SELECT i.revision FROM thread_items i
+        WHERE i.kind = 'task' AND json_extract(i.content, '$.taskId') = ${task.taskId}`
+      const before = (yield* card)[0]?.revision ?? 0
+      yield* say('hello')
+      yield* until(limits.out('codex'), Option.isSome)
+      yield* say('again')
+      const held = Effect.map(sessions.running(task.threadId), (live) => Option.getOrUndefined(live)?.usageOut)
+      const first = yield* until(held, (out) => out !== undefined)
+      // The hold is set before the card is touched: wait for that first update to finish.
+      const said = yield* until(
+        Effect.map(card, (rows) => rows[0]?.revision ?? 0),
+        (revision) => revision > before,
+      )
+      // The held turn looks again every second until the reset: the same reset isn't said again.
+      yield* TestClock.adjust('3 seconds')
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      assert.deepStrictEqual(yield* held, first)
+      assert.strictEqual((yield* card)[0]?.revision, said)
+      yield* atReset(back)
+      yield* until(held, (out) => out === undefined)
+      yield* until(replies(task.threadId), (rows) => rows.some((row) => row.text.includes('again')))
+    }).pipe(Effect.provide(withAgents({ codex: { outOfUsage: { until: back } } })), onTestClock)
+  })
 
   it('say when an agent is back, and what its work does meanwhile', () => {
     const now = Date.parse('2026-10-03T12:00:00')

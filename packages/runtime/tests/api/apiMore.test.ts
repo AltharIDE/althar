@@ -887,6 +887,8 @@ describe('a normal task assigned to a worker', () => {
           serverName: 'home.althar.invalid',
           port: 6770,
           addresses: ['10.0.0.2:6770'],
+          // Its workers' names at the relay, as the window hands them to the worker it sets up.
+          relays: [`w-${'1'.repeat(32)}.eu.althar-relay.net`],
         }
         const {
           client,

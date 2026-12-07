@@ -65,7 +65,8 @@ export const homeHandlers = ({ identity, api, personHome, cursorNow, accountStat
             install.downloadable && install.size !== null
               ? { size: install.size, installing: install.installing, pinned: install.pinned }
               : null,
-          signIn: anyOf(statuses.map((account) => account.signIn)),
+          // Left with no account, as when the person removed its last, it is signed out, as Limits and the pickers read it.
+          signIn: statuses.length === 0 ? 'signed_out' : anyOf(statuses.map((account) => account.signIn)),
           login: entry.definition.signIn.login,
           version: yield* installs.version(entry.definition).pipe(contained('Status.version', () => null, entry.definition.id)),
           ways: entry.definition.signIn.inApp?.ways ?? [],

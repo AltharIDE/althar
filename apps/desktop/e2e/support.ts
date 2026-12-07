@@ -217,10 +217,16 @@ export const chooseFolder = (electronApp: ElectronApplication, path: string | Re
     typeof path === 'string' ? [path] : [...path],
   )
 
-/** Past the welcome's tour, where it shows: on a profile that hasn't seen it. Then the welcome is on its agents. */
+/**
+ * Past the door before the welcome and its tour, where they show: on a profile that hasn't passed them, Althar used here
+ * with no account. Then the welcome is on its agents.
+ */
 export const pastTheTour = async (page: Page) => {
+  const local = page.getByRole('button', { name: /^Use Althar on this / })
   const skip = page.getByRole('button', { name: 'Skip', exact: true })
   const agents = page.getByRole('heading', { name: 'Your agents', level: 1 })
+  await expect(local.or(skip).or(agents).first()).toBeVisible()
+  if (await local.isVisible()) await local.click()
   await expect(skip.or(agents).first()).toBeVisible()
   if (await skip.isVisible()) await skip.click()
   await expect(agents).toBeVisible()

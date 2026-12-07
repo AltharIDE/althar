@@ -8,15 +8,15 @@ import { Installs, isInstalled } from '../installs/installs'
 import { Limits, NEARLY_OUT, type Room, roomWords } from '../accounts/limits'
 import { type ModelFact, ModelFacts } from './modelFacts'
 import { missedBy, missedReports, missedWords } from './missedReports'
-import { Models } from './models'
+import { Models, takesWork } from './models'
 import { makerOf, modelKey } from './modelMaker'
 import { PlanUsage } from '../accounts/planUsage'
 import { SignIns } from '../accounts/signIns'
 
 /*
  * The models the coordinator can give work to (ADR-015): every model of
- * every agent that is signed in and not out of usage, but the ones the
- * person switched off, each once, however many agents offer it. An agent is
+ * every agent that is signed in and not out of usage, but the agents the
+ * person turned off and the models they switched off, each once, however many agents offer it. An agent is
  * only a route to a model: a step names the model, and Althar takes it the
  * best way, on a plan with room before one nearly out, and a plan before a
  * key. Each way says how much room its plan has, as last read, so the
@@ -75,6 +75,8 @@ export const usableModels = (projectId?: string) =>
     const refusing = new Map<string, ReadonlyMap<string, string>>()
     for (const entry of agents.list) {
       const agent = { id: entry.definition.id, name: entry.definition.name }
+      // Turned off as a whole, it is no way to any model: not asked whether it is signed in or has room either.
+      if (catalog.find((one) => one.agentId === agent.id)?.off === true) continue
       if (!isInstalled(installs, entry.definition) || (yield* signIns.of(agent.id)) === 'signed_out') continue
       const isOut = limits.out(agent.id, projectId).pipe(
         Effect.map(Option.isSome),
@@ -89,9 +91,9 @@ export const usableModels = (projectId?: string) =>
       if (marked.length > 0) yield* planUsage.refresh(marked).pipe(Effect.ignore)
       if (yield* isOut) continue
       const offered = catalog.find((one) => one.agentId === agent.id)
-      if (offered === undefined) continue
+      if (offered === undefined || offered.off) continue
       for (const model of offered.models) {
-        if (isAgentDefault(model) || offered.blocked.includes(model.id)) continue
+        if (isAgentDefault(model) || !takesWork(offered, model.id)) continue
         const name = knownModelName(agent, model)
         // A model's own window (Opus's weekly) counts beside the plan's, by its id or its name.
         const named = `${model.id} ${name}`
@@ -188,7 +190,7 @@ export const describeModels = (
   use = "propose_plan's lead and review and start_task's lead",
 ): string => {
   if (usable.length === 0)
-    return 'No model can be used now: no agent is signed in, every one is out of usage, or the person switched them all off.'
+    return 'No model can be used now: no agent is signed in, every one is out of usage, or the person turned them all off.'
   const lines: string[] = [
     `The models you can give work to now, by who makes them. Name one as it is written here, for ${use}, and, where you set one, an effort it lists. Without an effort, a step starts at the person's default for its model, or else at the model's own. The scores are Artificial Analysis's indices, higher is better: intelligence, coding, agentic.`,
     `Where a plan's usage is read, each says how much of its tightest limit is left and until when. A step on a plan with under ${NEARLY_OUT}% left goes elsewhere or waits, as the project's rule for usage limits says, so give work to one with room where you can.`,

@@ -31,6 +31,7 @@ import {
   Snapshot,
   type Store,
   UNKNOWN_TURNS,
+  UPSTREAM_LOOKS,
   type Unshipped,
   couldntRead,
   listenDue,
@@ -45,7 +46,7 @@ import { ChangedSinceSeen, NotFound, ShipRefused } from '../../kit/errors/errors
 import { taskShown } from '../../store/artifacts/evidence'
 import { contained } from '../../store/instance/failures'
 import { FastLane } from '../reviews/fastLane'
-import { FollowUps } from '../../store/records/followUps'
+import { type ChangeClosed, FollowUps } from '../../store/records/followUps'
 import { makeFollowing } from '../pullRequests/follow'
 import { commitOf, onHead } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
@@ -794,6 +795,7 @@ export class Changes extends Context.Service<
       const {
         attach,
         dropChange,
+        followUpstream,
         heldBelow,
         issuesChanged,
         joinChanges,
@@ -802,6 +804,7 @@ export class Changes extends Context.Service<
         lineIn,
         publish,
         retarget,
+        saveClosed,
         saveSnapshot,
         stopListening,
       } = makeChangePublishing({
@@ -1005,6 +1008,7 @@ export class Changes extends Context.Service<
         mergeNote,
         pushTargetOf,
         retargetAbove,
+        saveClosed,
         saveSnapshot,
         scope,
         sentTo,
@@ -1330,6 +1334,30 @@ export class Changes extends Context.Service<
       yield* followUps.after('Changes.afterEnd', ['TurnEnded', 'SessionEnded'], (ended, { afterRestart }) =>
         provide(lookAfter(ended, afterRestart)),
       )
+
+      /**
+       * A task's pull request heard closed: where it was on the task's fork, the one its branch went to upstream is followed
+       * (followUpstream), under the task's lock and one at a time with every other attaching. Where the host couldn't say,
+       * it is looked for again, a few times, first as long after as listening waits after a failure and twice that each time
+       * after, or once the host says it may be asked. Handed on meanwhile (`later`), it stays owed: a restart looks again.
+       */
+      const lookUpstream = (closed: ChangeClosed, looks = 1): Effect.Effect<void, unknown, Store> =>
+        Effect.gen(function* () {
+          const again = yield* locked(closed.taskId)(attaching.withPermits(1)(followUpstream(closed)))
+          if (again === undefined) return
+          if (looks >= UPSTREAM_LOOKS)
+            return yield* Effect.logWarning(`Gave up following the pull request a fork’s branch went to, after ${looks} looks`).pipe(
+              Effect.annotateLogs({ task: closed.taskId }),
+            )
+          const doubled = Duration.toMillis(every) * 4 * 2 ** (looks - 1)
+          const told = again.retryAt === undefined ? 0 : Date.parse(again.retryAt) - (yield* Clock.currentTimeMillis)
+          yield* followUps.later(
+            'Changes.followUpstreamAgain',
+            Effect.andThen(Effect.sleep(Duration.millis(Math.max(doubled, told))), lookUpstream(closed, looks + 1)).pipe(provide),
+            scope,
+          )
+        })
+      yield* followUps.after('Changes.followUpstream', ['ChangeClosed'], (closed) => provide(lookUpstream(closed)))
       // As a lead's turn begins, before it reads anything, what the person committed by hand since its last is held first.
       yield* sessions.onLeadTurn((lead) => provide(holdHands(lead.taskId)).pipe(Effect.ignore))
 

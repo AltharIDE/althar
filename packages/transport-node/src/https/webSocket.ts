@@ -190,3 +190,33 @@ export const webSocketHeartbeat = (socket: HomeWebSocket) =>
       ),
     )
   })
+
+/** How long a home's own address has to answer before its relay names are tried, where it has some. */
+const OWN_ADDRESS_FIRST = '4 seconds'
+
+/**
+ * A connection to a home paired by its code: at its own address first, then, where that doesn't answer in a few seconds,
+ * through Althar's relay by each of its relay names in turn (apps/relay/PROTOCOL.md, sections 1 and 9): TCP to the
+ * region's nodes, the home's own name only in TLS and Host. Every route ends at the key this device pinned pairing, so
+ * none is a downgrade: the relay is only another road.
+ */
+export const openHomeConnection = (
+  target: HttpsHomeTarget,
+  sign: Parameters<typeof deviceProof>[1],
+  /** Where a relay name's nodes are: its region's, by DNS, on 443; a test's relay elsewhere. */
+  nodes: (name: string) => HomeDial = (name) => ({ host: name.slice(name.indexOf('.') + 1), port: 443 }),
+) => {
+  const relays = target.relays ?? []
+  const direct = openHttpsConnection(target, sign)
+  if (relays.length === 0) return direct
+  const through = (name: string) => openHttpsConnection({ ...target, origin: `https://${name}` }, sign, nodes(name))
+  return relays.reduce(
+    (tried, name) => Effect.catch(tried, () => through(name)),
+    direct.pipe(
+      Effect.timeoutOrElse({
+        duration: OWN_ADDRESS_FIRST,
+        orElse: () => Effect.fail(transportError('HostUnavailable', 'The home didn’t answer at its own address.')),
+      }),
+    ),
+  )
+}

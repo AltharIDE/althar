@@ -31,6 +31,8 @@ sequenceDiagram
 
 The listener is opt-in and uses gRPC with mutual TLS. The home stores enrollment in its private SQLite ledger. The worker opens the stream, and both sides check the home and worker IDs and the negotiated version. Handshake messages are capped at 4 KiB. Older handshake-only clients can still negotiate.
 
+A home serves a worker one protocol version behind its own, in that worker's version, so a home updated before its workers keeps them until their own updates come. A change to the protocol keeps the version before it working for that reason. A worker further behind, or ahead of its home, is refused in words that say which of the two to update, and the home's list of its workers says it too.
+
 A diagnostic runs `/usr/bin/uname -s`. For a project run, the home sends a project ID and command name. The worker reads the checkout path, executable and arguments from its private local configuration. [Run a diagnostic](../../apps/host/README.md#native-worker-diagnostic) · [Run a project command](../../apps/host/README.md#run-a-project-command-on-a-linux-worker)
 
 ## Execution leases

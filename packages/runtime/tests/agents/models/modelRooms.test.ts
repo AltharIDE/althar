@@ -185,6 +185,44 @@ describe('each model’s room', () => {
       assert.strictEqual((yield* limits.pick({ agentId: 'opencode', model: 'large', threadId: created.threadId })).id, fresh.id)
       const moved = yield* goRoute
       assert.isUndefined(moved?.refusedProvider)
+      // Go refusing the fresh key too, its models have no way to start: a usage fallback, a handover or a review Althar
+      // picks (`free`) never goes to them, though the list still shows them, needing Go signed in again.
+      const { project: elsewhere, task: again } = yield* task('Ask Go again')
+      const freshSession = yield* newId(Ids.providerSession)
+      yield* sql`INSERT INTO provider_sessions ${sql.insert({
+        id: freshSession,
+        projectId: elsewhere.projectId,
+        threadId: again.threadId,
+        agentId: 'opencode',
+        accountId: fresh.id,
+        state: 'active',
+        startedAt: new Date().toISOString(),
+      })}`
+      const refusedAt = new Date().toISOString()
+      yield* sql`INSERT INTO turn_deliveries ${sql.insert({
+        id: yield* newId(Ids.turnDelivery),
+        projectId: elsewhere.projectId,
+        threadId: again.threadId,
+        providerSessionId: freshSession,
+        controllerGeneration: 1,
+        state: 'failed',
+        origin: 'person',
+        model: 'large',
+        errorClass: 'auth_required',
+        endedAt: refusedAt,
+        requestedAt: refusedAt,
+      })}`
+      assert.strictEqual((yield* goRoute)?.refusedProvider, 'OpenCode Go')
+      assert.notStrictEqual((yield* limits.free({ besides: [], projectId }))?.agentId, 'opencode')
+      assert.isUndefined(
+        yield* limits.free({
+          besides: ['claude-code', 'codex', 'cursor', 'kimi', 'grok'],
+          projectId,
+          accepts: (one) => one.agentId === 'opencode',
+        }),
+      )
+      yield* sql`DELETE FROM turn_deliveries WHERE provider_session_id = ${freshSession}`
+      assert.isUndefined((yield* goRoute)?.refusedProvider)
       assert.deepInclude(moved, { plan: true, room: null })
       // A model with no provider of its own still starts on the first.
       assert.strictEqual((yield* limits.pick({ agentId: 'opencode', projectId })).id, personal!.id)

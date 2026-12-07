@@ -69,7 +69,8 @@ describe('a ready change, as the board card and header say it, and as the home, 
   // Finding (sanity pass): a ready change whose checks still run (as where the person pushes the lead's commits, so nothing goes
   // on by itself) is "Checks running" on its card and header, but "Ready to accept" on the home, the edge and the bar: the
   // sibling of "Ready to accept · No checks ran" while checks ran. Fixed: every place says it in its card's word.
-  it('does not say Ready to accept on the home where its card says Checks running', () => {
+  // Since: a card in Needs you says what the person is asked, never a state alone: here, to push its commits.
+  it('does not say Ready to accept on the home where its card asks the person to push', () => {
     const running = task({
       change: change({
         draft: false,
@@ -78,7 +79,7 @@ describe('a ready change, as the board card and header say it, and as the home, 
         checks: { ...passed, outcome: 'running', passed: 3, running: 9, total: 12 },
       }),
     })
-    expect(readyWordOf(running)).toBe('Checks running')
+    expect(readyWordOf(running)).toBe('Push its commits')
     expect(homeKindOf(running)).toBe(readyWordOf(running))
     expect(barKindOf(running)).toBe(readyWordOf(running))
   })
@@ -96,8 +97,8 @@ describe('a task with a pull request in each of two repositories, the first in i
       draft: false,
       checks: passed,
       number: 7,
-      url: 'https://github.com/meridian/web/pull/7',
-      repository: 'meridian/web',
+      url: 'https://github.com/kestrel/web/pull/7',
+      repository: 'kestrel/web',
     })
     const lanes = lanesOf({ cursor: 1, tasks: [task({ change: queued, earlier: [waits] })], calls: [], settledTotal: 0 })
     expect(lanes.running.map((one) => one.taskId)).toEqual(['t1'])

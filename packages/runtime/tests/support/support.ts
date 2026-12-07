@@ -317,6 +317,10 @@ export const fakeConnectors = (
     /** Linear's fake, or one for each workspace, by the token that signs in to it. */
     readonly linear?: FakeService | Readonly<Record<string, FakeService>>
     readonly trello?: FakeService
+    /** The other code hosts, each there only where a test gives its fake. */
+    readonly gitlab?: FakeService
+    readonly bitbucket_cloud?: FakeService
+    readonly bitbucket_dc?: FakeService
   },
   more: {
     readonly fetch?: Fetch
@@ -340,6 +344,10 @@ export const fakeConnectors = (
           make: () => (services.trello === undefined ? {} : { tracker: services.trello }),
           access: services.trello?.access ?? null,
         },
+        ...(['gitlab', 'bitbucket_cloud', 'bitbucket_dc'] as const).flatMap((product) => {
+          const service = services[product]
+          return service === undefined ? [] : [{ ...products[product], make: () => ({ host: service }), access: service.access }]
+        }),
       ],
       fetch: more.fetch ?? (() => Promise.reject(new Error('No network in tests'))),
       clientIds: more.clientIds ?? {},
@@ -430,6 +438,7 @@ export const runtime = (
     readonly zone?: RuntimeOptions['zone']
     /** The disk finished tasks' folders are on; a roomy one unless a test says, so no test removes them for the Mac it runs on being full. */
     readonly disk?: RuntimeOptions['disk']
+    readonly room?: RuntimeOptions['room']
     /** Which device a path is on; the system's own unless a test says. */
     readonly device?: RuntimeOptions['device']
     /** Whether agents' services answer, and how long a step waits to try one again; no service answers any test unless it says. */
@@ -501,6 +510,8 @@ export const runtime = (
     ...(more.automations === undefined ? {} : { automations: more.automations }),
     ...(more.zone === undefined ? {} : { zone: more.zone }),
     disk: more.disk ?? (() => Effect.succeed(ROOMY_DISK)),
+    // Room for every new folder unless a test says, whatever the Mac it runs on has free.
+    room: more.room ?? (() => Effect.succeed(ROOMY_DISK.free)),
     ...(more.device === undefined ? {} : { device: more.device }),
     // No test reaches a real service: one asked about answers, as it would online, unless the test says.
     connectivity: { answers: () => Effect.succeed(true), ...more.connectivity },
@@ -555,6 +566,13 @@ export const task = (title = 'Retry checkout') =>
  * brings on too: a quiet turn's stall at ten minutes, a plan's countdown at five.
  */
 export const later = () => Date.now() + 2 * 60_000
+
+/**
+ * A reset two weeks off, for a test on the real clock that reads when the reset is in what the thread says
+ * (`whenWords`): that far off it is said as its date whatever the time is now, so a notice said before midnight
+ * reads the same to an assertion made after it (#1246). One nearer gains a weekday as the day turns.
+ */
+export const weeksAway = () => Date.now() + 14 * 24 * 60 * 60_000
 
 /** The test's clock moved on to a reset as an agent's error gives it, to the second, and no further: nothing due after it comes yet. */
 export const atReset = (at: number) => TestClock.setTime(Math.ceil(at / 1000) * 1000)

@@ -65,7 +65,7 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Close Settings' }).click()
     await page
       .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^meridian/ })
+      .getByRole('button', { name: /^kestrel/ })
       .click()
     await say(page, `${TITLE} [coordinator:start] [lead:commit] [lead:finish]`)
     const work = page.getByRole('region', { name: 'The project’s work' })

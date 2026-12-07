@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { REQUESTS, STAGING } from '../../../src/fixtures/world/meridian'
+import { REQUESTS, STAGING } from '../../../src/fixtures/world/kestrel'
 import { Decision, PermissionScope } from '../../../src/foundations/vocabulary'
 import { Permission, Permissions } from '../../../src/thread/Permission/Permission'
 
-const project = 'Meridian'
+const project = 'Kestrel'
 /* Past the yes beat and the fold. */
 const settle = () => void act(() => vi.advanceTimersByTime(1000))
 const form = () => screen.getByRole('form', { name: /^Needs your permission/ })
@@ -228,7 +228,7 @@ describe('Permission, kept as a rule', () => {
     expect(screen.queryByRole('combobox')).toBeNull()
     unmount()
     render(<Permission {...STAGING} scopes={{ [Decision.AllowAlways]: [PermissionScope.Exact] }} project={project} />)
-    expect(screen.queryByText('in Meridian')).toBeNull()
+    expect(screen.queryByText('in Kestrel')).toBeNull()
   })
 })
 

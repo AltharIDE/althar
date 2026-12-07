@@ -368,7 +368,9 @@ describe('making a project on a home from a window on another computer', () => {
         const info = yield* client.GetConnectionInfo({})
         assert.include(info.calls ?? [], 'FindHomeFolders')
         assert.include(info.calls ?? [], 'CloneRepository')
-        assert.notInclude(info.calls ?? [], 'PublishRepository')
+        assert.include(info.calls ?? [], 'PublishRepository')
+        // The person's word stays with the person's own window.
+        assert.notInclude(info.calls ?? [], 'Answer')
       }),
     ),
   )

@@ -26,7 +26,7 @@ function Task({ onSignIn }: { onSignIn?: (agentId: string) => void }) {
 const at = (minutes: number) => new Date(Date.UTC(2026, 9, 15, 12, minutes)).toISOString()
 const when = (item: ThreadItem, minutes: number): ThreadItem => ({ ...item, createdAt: at(minutes) })
 const read = (blocks: ReadonlyArray<ThreadItem>, running = false, now = at(60)) =>
-  roundsOf({ items: blocks, turnRunning: running, worktree: '/w/meridian' }, new Map(), () => 'just now', now)
+  roundsOf({ items: blocks, turnRunning: running, worktree: '/w/kestrel' }, new Map(), () => 'just now', now)
 const roundOf = (blocks: ReadonlyArray<RoundBlock>, index = 0) => blocks.filter((block): block is Round => block.kind === 'round')[index]
 
 const picture = (digest: string, name: string): Picture => ({
@@ -53,9 +53,9 @@ describe('a task’s thread in rounds', () => {
     const blocks = read([
       when(items.you('Add a retry'), 0),
       when(items.says('On it: the retry goes in the payment call.'), 1),
-      when(items.tool({ title: 'Read checkout.ts', locations: [{ path: '/w/meridian/src/checkout.ts' }] }), 2),
+      when(items.tool({ title: 'Read checkout.ts', locations: [{ path: '/w/kestrel/src/checkout.ts' }] }), 2),
       when(items.says('Found the call.'), 3),
-      when(items.tool({ title: 'Edit checkout.ts', toolKind: 'edit', locations: [{ path: '/w/meridian/src/checkout.ts' }] }), 4),
+      when(items.tool({ title: 'Edit checkout.ts', toolKind: 'edit', locations: [{ path: '/w/kestrel/src/checkout.ts' }] }), 4),
       when(items.tool({ title: 'npm test', toolKind: 'execute', command: 'npm test' }), 5),
       when(items.says('Done: it retries once.'), 9),
     ])
@@ -227,7 +227,7 @@ describe('a task’s thread in rounds', () => {
   it('holds the lead’s reply while it has said nothing since it was asked, and leaves the round before it over', () => {
     const asked = (thread: ReadonlyArray<ThreadItem>, extra: { openedAt?: string } = {}) =>
       roundsOf(
-        { items: thread, turnRunning: true, turnStarted: at(50), worktree: '/w/meridian', ...extra },
+        { items: thread, turnRunning: true, turnStarted: at(50), worktree: '/w/kestrel', ...extra },
         new Map(),
         () => 'just now',
         new Date(Date.parse(at(50)) + 12_000).toISOString(),
@@ -708,12 +708,12 @@ describe('a task’s thread in rounds, on its screen', () => {
           product: 'github',
           number: 142,
           title: 'Add a retry',
-          url: 'https://github.com/acme/meridian/pull/142',
+          url: 'https://github.com/acme/kestrel/pull/142',
           state: 'open',
           draft: false,
           short: 'PR',
           prefix: '#',
-          repository: 'acme/meridian',
+          repository: 'acme/kestrel',
         } as never,
       }),
     ])
@@ -722,7 +722,7 @@ describe('a task’s thread in rounds, on its screen', () => {
     expect(screen.getAllByText('Althar').length).toBeGreaterThan(1)
     // A pull request opened, said by Althar where its report says nothing, with the pull request under it.
     expect(screen.getByText('Opened PR #142.')).toBeTruthy()
-    expect(screen.getByText('acme/meridian · Open')).toBeTruthy()
+    expect(screen.getByText('acme/kestrel · Open')).toBeTruthy()
   })
 
   it('says a branch it only pushed, and a pull request merged', async () => {

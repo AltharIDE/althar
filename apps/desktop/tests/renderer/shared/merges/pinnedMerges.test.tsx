@@ -13,7 +13,7 @@ import { items } from '../../../fixtures'
  * before it goes.
  */
 
-const PULL = 'https://github.com/meridian/api/pull/'
+const PULL = 'https://github.com/kestrel/api/pull/'
 const card = (state: 'checks' | 'merged', reason?: string) =>
   items.mergeLine({
     rows: [
@@ -119,10 +119,10 @@ describe('what the pill and its card say', () => {
     expect(screen.queryByRole('link', { name: /#783/ })).toBeNull()
     fireEvent.click(pill()!)
     expect(opened()?.querySelectorAll('li')).toHaveLength(4)
-    expect(screen.getByRole('link', { name: /#783/ }).getAttribute('href')).toBe('https://github.com/meridian/api/pull/783')
+    expect(screen.getByRole('link', { name: /#783/ }).getAttribute('href')).toBe('https://github.com/kestrel/api/pull/783')
     for (const word of ['Merged', 'In the queue', 'Checks running', 'Waiting']) expect(screen.getAllByText(word).length).toBeGreaterThan(0)
     // Nothing of the internal name, the repository or a number said twice.
-    expect(screen.queryByText(/merge line,|AltharIDE|of meridian/i)).toBeNull()
+    expect(screen.queryByText(/merge line,|AltharIDE|of kestrel/i)).toBeNull()
   })
 
   it('stands by its task’s name, then by its number in place, and says why it came back', () => {

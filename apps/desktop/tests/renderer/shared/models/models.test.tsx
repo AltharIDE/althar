@@ -153,6 +153,24 @@ describe('the models every agent offers', () => {
     expect(off.models.some((info) => info.runtime === 'codex')).toBe(false)
   })
 
+  it('leave out an agent the person turned off, its models and itself, but where models are only named', () => {
+    const off = models.map((offered) => (offered.agentId === 'codex' ? { ...offered, off: true } : offered))
+    const shown = catalogOf(off, signedIn)
+    expect(shown.models.some((info) => info.runtime === 'codex')).toBe(false)
+    expect(shown.runtimes.map((runtime) => runtime.id)).not.toContain('codex')
+    // Its switched-off models kept too, it is still out: no picker offers it.
+    expect(catalogOf(off, signedIn, { withBlocked: true }).runtimes.map((runtime) => runtime.id)).not.toContain('codex')
+    // Named, a model of it keeps its name.
+    expect(catalogOf(off, signedIn, { withBlocked: true, withOff: true }).models.some((info) => info.runtime === 'codex')).toBe(true)
+    // On again, it is offered as before.
+    expect(
+      catalogOf(
+        off.map((offered) => ({ ...offered, off: false })),
+        signedIn,
+      ).runtimes.map((runtime) => runtime.id),
+    ).toContain('codex')
+  })
+
   it('leave out an agent that isn’t installed, its own default, its pin and its count', () => {
     // Junie has no status command: not installed, its sign-in is only unknown.
     const junie: AgentStatus = { ...agents[1]!, id: 'junie', name: 'Junie', signIn: 'unknown', installed: false }
@@ -635,6 +653,7 @@ describe('a worker’s models (ADR-103)', () => {
       readiness: {
         sandbox: { starts: true },
         tools: [],
+        agents: [{ providerId: 'claude-code', starts: true }],
         models: [
           {
             providerId: 'claude-code',
@@ -652,7 +671,47 @@ describe('a worker’s models (ADR-103)', () => {
     expect(there.known[0]?.models[0]?.efforts).toEqual([{ id: 'high', name: 'High' }])
   })
 
-  it('offers what the worker said of an agent the home hasn’t read yet, and only an agent’s default where the worker hasn’t said', async () => {
+  it('leaves out an agent turned off on the home, as every picker on this computer does', async () => {
+    const { onWorker } = await import('../../../../src/renderer/shared/models/models')
+    const agents = [
+      { id: 'claude-code', name: 'Claude Code' },
+      { id: 'opencode', name: 'OpenCode' },
+    ] as never
+    const home: ReadonlyArray<AgentModels> = [
+      {
+        agentId: 'opencode',
+        models: [{ id: 'opencode/gemini-4-carbon', name: 'Gemini 4 Carbon', description: null, efforts: [], effort: null }],
+        model: 'opencode/gemini-4-carbon',
+        effort: null,
+        defaults: [],
+        blocked: [],
+        off: true,
+        probing: false,
+        images: true,
+      },
+    ]
+    const there = onWorker(home, agents, {
+      providers: ['claude-code', 'opencode'],
+      readiness: {
+        sandbox: { starts: true },
+        tools: [],
+        agents: [
+          { providerId: 'claude-code', starts: true },
+          { providerId: 'opencode', starts: true },
+        ],
+        models: [
+          { providerId: 'opencode', models: [{ id: 'opencode/gemini-4-carbon', name: 'Gemini 4 Carbon' }] },
+          { providerId: 'claude-code', models: [{ id: 'opus', name: 'Opus' }] },
+        ],
+      },
+    })
+    expect(there.known.find((one) => one.agentId === 'opencode')?.off).toBe(true)
+    const shown = catalogOf(there.known, there.agents)
+    expect(shown.models.some((info) => info.runtime === 'opencode')).toBe(false)
+    expect(shown.runtimes.map((runtime) => runtime.id)).toEqual(['claude-code'])
+  })
+
+  it('offers models the home hasn’t seen and leaves out agents the worker hasn’t checked', async () => {
     const { onWorker } = await import('../../../../src/renderer/shared/models/models')
     const agents = [
       { id: 'claude-code', name: 'Claude Code' },
@@ -675,6 +734,7 @@ describe('a worker’s models (ADR-103)', () => {
       readiness: {
         sandbox: { starts: true },
         tools: [],
+        agents: [{ providerId: 'codex', starts: true }],
         models: [{ providerId: 'codex', models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }] }],
       },
     })
@@ -683,14 +743,15 @@ describe('a worker’s models (ADR-103)', () => {
       models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }],
       model: 'gpt-6.2-sol',
     })
-    // Claude Code, which the worker said nothing of: its own default only, never the home's Opus.
-    expect(there.known.find((one) => one.agentId === 'claude-code')).toMatchObject({ models: [], model: null })
+    // Claude Code has no startup check, so it isn't offered even as a default.
+    expect(there.known.find((one) => one.agentId === 'claude-code')).toBeUndefined()
     // Where the worker offers the model the home is on, it stays on it, at its effort.
     const same = onWorker([{ ...home[0]!, effort: 'high' }], agents, {
       providers: ['claude-code'],
       readiness: {
         sandbox: { starts: true },
         tools: [],
+        agents: [{ providerId: 'claude-code', starts: true }],
         models: [
           {
             providerId: 'claude-code',

@@ -203,7 +203,7 @@ describe('evidence, as the window draws it', () => {
       at('2026-10-31T10:45:02.094Z', ['A · Rows: a row per repository', 'B · Script: the script Althar runs', 'C · Its own section']),
       at('2026-11-01T16:08:55.484Z', ["The plain-text setup in project settings' Running"]),
       at('2026-11-01T16:13:07.335Z', [
-        "A · Cards on meridian's three repositories",
+        "A · Cards on kestrel's three repositories",
         'B · Tabs',
         'C · Terminal: dark cards',
         'D · One script',
@@ -223,7 +223,7 @@ describe('evidence, as the window draws it', () => {
 
   it('says what it is as its pull request does: the lead’s description, else what it built, else its last summary', () => {
     const built = items.step({ built: 'A retry.' })
-    const described = items.step({ step: 'settle', descriptions: { meridian: 'Checkout retries once.\n\nThe rest of it.' } })
+    const described = items.step({ step: 'settle', descriptions: { kestrel: 'Checkout retries once.\n\nThe rest of it.' } })
     expect(outcomeOf(snapshot({ items: [built, described] })).story).toEqual({ lede: 'Checkout retries once.', rest: 'The rest of it.' })
     expect(outcomeOf(snapshot({ items: [built] })).story?.lede).toBe('A retry.')
     // In several repositories, what it built says what it is, and each one's description as last given follows under its name.

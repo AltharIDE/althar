@@ -9,6 +9,7 @@ import {
   ranChecks,
   standingOf,
 } from '@althar/contracts'
+import { mergesWhenGreen } from '@althar/contracts'
 import type { IconName } from '@althar/ui/foundations'
 
 // Where a change stands, and a ready task's word, are the one rule every place, the runtime's too, reads them by.
@@ -27,6 +28,17 @@ export {
   type ChangeStanding as Standing,
   type NextThing as Next,
 } from '@althar/contracts'
+
+/**
+ * Whether a change's card and its row in the parts menu offer Merge when checks pass: the one rule both go by, the pull
+ * request's own standing and nothing of the task's phase, since the press pins the head the person saw. Held back where
+ * a press is under way (`merging`, its host's queue's word, or `awaits` an answer), commits or a hold wait on Ship
+ * (`unpushed`, `held`, `waitsOnShip`).
+ */
+export const offersMergeWhenGreen = (
+  change: ChangeSummary,
+  now: { merging: string | null; awaits: boolean; held: boolean; waitsOnShip: boolean },
+): boolean => now.merging === null && !now.awaits && !now.held && !now.waitsOnShip && change.unpushed === 0 && mergesWhenGreen(change)
 
 /*
  * Where a ready change's open pull request stands (`standingOf`, in

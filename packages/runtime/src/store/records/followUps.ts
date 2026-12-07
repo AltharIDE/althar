@@ -20,8 +20,8 @@ import { change, refusedOr, timestamp } from './records'
  * from it loses nothing, and a test waits for what follows by settling the registry, not by looking until it shows.
  * Everything here is known to the registry from the moment it is owed until it is done, and kept a week after, to read how
  * it went, then swept. Live stays what happens now, for the window and for what looks while work runs. So far: a turn's end,
- * a session's end, the person's answer to a call its agent set aside, the person's words, and the start of a turn that
- * carries them.
+ * a session's end, the person's answer to a call its agent set aside, the person's words, the start of a turn that carries
+ * them, and a task's pull request heard closed on its host.
  */
 
 /** A turn's end, as Live says it and what follows from it is given it. */
@@ -48,8 +48,23 @@ export type TurnStart = Extract<LiveEvent, { readonly _tag: 'TurnStarted' }>
 /** An aside its lead waited only to have made a task, made one, as Live says it. */
 export type AsideMade = Extract<LiveEvent, { readonly _tag: 'AsideMade' }>
 
-/** What something follows from: a turn's end, a session's, a call's, the person's words, the turn that carries them, or an aside made a task. */
-export type End = TurnEnd | SessionEnd | CallClosed | PersonSaid | TurnStart | AsideMade
+/**
+ * A task's pull request heard closed on its host, by its link (workflow/changes/listening.ts): where it was on the task's
+ * fork, the task follows the one its branch went to in the repository the fork came from (workflow/changes/changes.ts).
+ * Live doesn't say it: the task's card says it closed.
+ */
+export interface ChangeClosed {
+  readonly _tag: 'ChangeClosed'
+  readonly threadId: string
+  readonly taskId: string
+  readonly linkId: string
+}
+
+/**
+ * What something follows from: a turn's end, a session's, a call's, the person's words, the turn that carries them, a pull
+ * request closed, or an aside made a task.
+ */
+export type End = TurnEnd | SessionEnd | CallClosed | PersonSaid | TurnStart | ChangeClosed | AsideMade
 
 /** How a reaction is given an end. */
 export interface Given {
@@ -58,9 +73,9 @@ export interface Given {
 }
 
 /** What follows from an end, owed: for its maker to give once the end is all done, or let go. */
-export interface Owed {
+export interface Owed<Of extends End = End> {
   readonly id: string
-  readonly end: End
+  readonly end: Of
   /** Done as it is given or let go: until then, `settle` waits for it. */
   readonly given: Deferred.Deferred<void>
 }
@@ -72,7 +87,8 @@ const CALL_CLOSED = 'call_closed'
 const PERSON_SAID = 'person_said'
 const TURN_STARTED = 'turn_started'
 const ASIDE_MADE = 'aside_made'
-const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED, PERSON_SAID, TURN_STARTED, ASIDE_MADE]
+const CHANGE_CLOSED = 'change_closed'
+const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED, PERSON_SAID, TURN_STARTED, CHANGE_CLOSED, ASIDE_MADE]
 
 /** The kind of work item an end owes, by its tag: what reads the store for an end still owed names it so. */
 export const kindOf = (tag: End['_tag']) =>
@@ -83,6 +99,7 @@ export const kindOf = (tag: End['_tag']) =>
     PersonSaid: PERSON_SAID,
     TurnStarted: TURN_STARTED,
     AsideMade: ASIDE_MADE,
+    ChangeClosed: CHANGE_CLOSED,
   })[tag]
 
 /**
@@ -122,12 +139,14 @@ const StartKept = Schema.Struct({
   personsWord: Schema.optionalKey(Schema.Boolean),
 })
 const AsideKept = Schema.Struct({ threadId: Schema.String, commandId: Schema.String, attentionId: Schema.NullOr(Schema.String) })
+const ClosedKept = Schema.Struct({ threadId: Schema.String, taskId: Schema.String, linkId: Schema.String })
 const decodeTurn = Schema.decodeUnknownEffect(Schema.fromJsonString(TurnKept))
 const decodeSession = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionKept))
 const decodeCall = Schema.decodeUnknownEffect(Schema.fromJsonString(CallKept))
 const decodePerson = Schema.decodeUnknownEffect(Schema.fromJsonString(PersonKept))
 const decodeStart = Schema.decodeUnknownEffect(Schema.fromJsonString(StartKept))
 const decodeAside = Schema.decodeUnknownEffect(Schema.fromJsonString(AsideKept))
+const decodeClosed = Schema.decodeUnknownEffect(Schema.fromJsonString(ClosedKept))
 
 /** The work item an end owes: its kind, and what it is of. */
 const itemOf = (end: End) => {
@@ -144,6 +163,8 @@ const itemOf = (end: End) => {
       return { kind: TURN_STARTED, subjectType: 'turn_delivery', subjectId: end.turnId }
     case 'AsideMade':
       return { kind: ASIDE_MADE, subjectType: 'thread', subjectId: end.threadId }
+    case 'ChangeClosed':
+      return { kind: CHANGE_CLOSED, subjectType: 'external_link', subjectId: end.linkId }
   }
 }
 
@@ -160,6 +181,8 @@ const keptOf = (kind: string, payload: string): Effect.Effect<End, Schema.Schema
       return Effect.map(decodeStart(payload), (kept): End => ({ _tag: 'TurnStarted', ...kept }))
     case ASIDE_MADE:
       return Effect.map(decodeAside(payload), (kept): End => ({ _tag: 'AsideMade', ...kept }))
+    case CHANGE_CLOSED:
+      return Effect.map(decodeClosed(payload), (kept): End => ({ _tag: 'ChangeClosed', ...kept }))
     default:
       return Effect.map(decodeCall(payload), (kept): End => ({ _tag: 'AttentionClosed', ...kept }))
   }
@@ -214,11 +237,11 @@ export class FollowUps extends Context.Service<
      * In the transaction that makes the end: what follows from it is owed, as a work item this launch holds. Until it is
      * given (`release`) or let go (`drop`), `settle` waits for it, so one owed in a transaction that didn't commit is let go.
      */
-    readonly owe: (
+    readonly owe: <Of extends End>(
       projectId: ProjectId,
-      end: End,
-    ) => Effect.Effect<Owed, SqlError.SqlError, SqlClient.SqlClient | SecureRandom.SecureRandom>
-    /** Once the end is all done: each reaction that takes it is given it, in one step with Live's saying it. */
+      end: Of,
+    ) => Effect.Effect<Owed<Of>, SqlError.SqlError, SqlClient.SqlClient | SecureRandom.SecureRandom>
+    /** Once the end is all done: each reaction that takes it is given it, in one step with Live's saying it, where Live says it. */
     readonly release: (owed: Owed) => Effect.Effect<void>
     /** What an end owed, let go where it failed before it was said, or wasn't made: the next launch gives what was. */
     readonly drop: (owed: Owed) => Effect.Effect<void>
@@ -540,6 +563,8 @@ const saidOf = (end: End) => {
       return 'a turn’s start'
     case 'AsideMade':
       return 'an aside made a task'
+    case 'ChangeClosed':
+      return 'a pull request closed'
   }
 }
 
@@ -555,6 +580,7 @@ const countedOf = (ends: ReadonlyArray<End>) => {
     ...of('AttentionClosed', 'a call closed', 'calls closed'),
     ...of('PersonSaid', 'the person’s words', 'times the person’s words'),
     ...of('TurnStarted', 'a turn’s start', 'turns’ starts'),
+    ...of('ChangeClosed', 'a pull request closed', 'pull requests closed'),
   ]
   return said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`
 }

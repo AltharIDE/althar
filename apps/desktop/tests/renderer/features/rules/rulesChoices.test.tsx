@@ -66,7 +66,7 @@ describe('a project’s rules, changed from where they stand', () => {
   it('follows the repository again in place of the person’s branch pattern, and keeps a title pattern', async () => {
     const { client } = fakeClient({ getProjectRules: rulesOf({ branchPattern: 'team/{key}-{slug}' }) })
     withServices(<Tasks />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'team/MER-128-fix-login' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'team/KES-128-fix-login' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Follow the repository' }))
     await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', branchPattern: null }))
     await userEvent.keyboard('{Escape}')

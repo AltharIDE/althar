@@ -15,7 +15,7 @@ import s from './AcceptCard.module.css'
  */
 
 export interface PullRequestBrief {
-  /** The repository, without its owner: meridian-api. */
+  /** The repository, without its owner: kestrel-api. */
   repo: string
   number: number
   /** Its lines added and deleted, where the host counts them. */

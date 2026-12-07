@@ -66,7 +66,7 @@ describe('where a task stands', () => {
   it('says what a review after the merge found, and what waits for Ship, in the task’s header', () => {
     const found = both({
       phase: 'ready',
-      afterMerge: { state: 'found', findings: 2, words: 'PR #12', url: 'https://github.com/meridian/api/pull/12' },
+      afterMerge: { state: 'found', findings: 2, words: 'PR #12', url: 'https://github.com/kestrel/api/pull/12' },
     })
     expect(statusOf(found.view).state).toBe('Review found 2 after PR #12 merged')
     const held = both({ phase: 'ready', kind: 'plain', held: { since: NOW, commits: 3 }, branch: null })

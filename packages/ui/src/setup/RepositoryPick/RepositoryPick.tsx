@@ -25,7 +25,7 @@ import s from './RepositoryPick.module.css'
 export interface RepositoryChoice {
   readonly id: string
   readonly name: string
-  /** Where it is, as the person knows the place: ~/Projects/meridian. */
+  /** Where it is, as the person knows the place: ~/Projects/kestrel. */
   readonly where: string
   /** What else says which one it is: its branch and when it was last worked on, or that it was just added. */
   readonly facts?: string

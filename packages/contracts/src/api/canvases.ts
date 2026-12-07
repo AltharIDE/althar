@@ -38,6 +38,7 @@ export const CanvasesApi = RpcGroup.make(
       home: Schema.NullOr(Schema.Struct({ repositoryId: Schema.String, folder: Schema.String, how: ArtifactsHow, follow: Schema.Boolean })),
     },
     Schema.Void,
+    { socket: true },
   ),
   /**
    * Saves a canvas's latest version to a folder of its own in one of the project's repositories (`path`, with a trailing

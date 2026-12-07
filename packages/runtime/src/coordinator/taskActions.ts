@@ -17,6 +17,7 @@ import { StepPick, stepOf } from '../workflow/plans/stepPick'
 import { modelNamer, withEffort } from '../sessions/briefs/coordinatorNews'
 import { type Preset, presetsIn } from '../agents/models/presets'
 import { TITLES_FOLLOW_WORK } from '../agents/models/presetBrief'
+import { isAgentOff } from '../agents/models/preferences'
 import { type Agents, RuntimeConfig } from '../store/instance/config'
 import { envelope } from '../store/records/envelope'
 import { Errands } from '../connections/errands/errands'
@@ -1231,7 +1232,9 @@ export class TaskActions extends Context.Service<
        */
       const reviewerFor = (task: Task, lead: PlanStep, had: PlanStep | undefined) =>
         Effect.gen(function* () {
-          if (had !== undefined && (had.agentId !== lead.agentId || had.model !== lead.model)) return pickedStep(had)
+          // Not one the person has turned off since: the next free reviewer instead.
+          if (had !== undefined && (had.agentId !== lead.agentId || had.model !== lead.model) && !(yield* isAgentOff(had.agentId)))
+            return pickedStep(had)
           const free = yield* (yield* Limits)
             .free({ besides: [], projectId: task.projectId, other: { agentId: lead.agentId, model: lead.model } })
             .pipe(Effect.orElseSucceed(() => undefined))

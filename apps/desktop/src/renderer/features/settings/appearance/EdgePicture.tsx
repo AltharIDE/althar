@@ -23,14 +23,14 @@ export interface EdgeGlance {
   readonly work: EdgeWork
 }
 
-const MERIDIAN: ProjectRef = { seed: 'meridian', ink: ProjectInk.Ochre, name: 'Meridian' }
+const KESTREL: ProjectRef = { seed: 'kestrel', ink: ProjectInk.Ochre, name: 'Kestrel' }
 const HALYARD: ProjectRef = { seed: 'halyard', ink: ProjectInk.Teal, name: 'Halyard' }
 
 /** A moment with work in it, for a picture when nothing is under way. */
 export const EXAMPLE: EdgeGlance = {
   waiting: 2,
   needs: [
-    { id: 'e1', kind: kindWords.permission, project: MERIDIAN, title: 'Publish the SDK to npm', command: 'npm publish --access public' },
+    { id: 'e1', kind: kindWords.permission, project: KESTREL, title: 'Publish the SDK to npm', command: 'npm publish --access public' },
     { id: 'e2', kind: kindWords.ready, project: HALYARD, title: 'Retry the checkout call', brief: 'halyard #212 · checks passed · +48 −6' },
   ],
   work: { inProgress: 3, held: 1 },

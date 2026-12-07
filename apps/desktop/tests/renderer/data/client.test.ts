@@ -168,11 +168,11 @@ describe('the client', () => {
     const chosen = await grant(folder)
     const reading = await client.readFolder({ grant: chosen })
     expect([reading.kind, reading.repositories.map((found) => found.path)]).toEqual(['folder', [root]])
-    const project = await client.openProject({ grant: chosen, name: 'Meridian', repositories: [{ grant: chosen, path: root }] })
-    expect([project.name, project.repositories]).toEqual(['Meridian', ['meridian']])
+    const project = await client.openProject({ grant: chosen, name: 'Kestrel', repositories: [{ grant: chosen, path: root }] })
+    expect([project.name, project.repositories]).toEqual(['Kestrel', ['kestrel']])
     // Each action on a pull request can name which; a task without one hears there's none.
     const task = await client.createTask({ projectId: project.id, title: 'Nothing' })
-    const elsewhere = 'https://github.com/meridian/web/pull/4'
+    const elsewhere = 'https://github.com/kestrel/web/pull/4'
     await expect(client.markReady({ taskId: task.id, url: elsewhere })).rejects.toThrow()
     await expect(client.push({ taskId: task.id, head: 'abc', url: elsewhere })).rejects.toThrow()
     await expect(client.merge({ taskId: task.id, head: 'abc', url: elsewhere })).rejects.toThrow()
@@ -380,9 +380,9 @@ describe('the client', () => {
     await expect(home.listEditors()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'ListEditors' })
     expect((await home.getMachine()).cores).toBe(8)
     await home.close()
-    // What the home says, where it does.
+    // What the home says, where it does: one this app's contract lets a socket make that it doesn't list, it is too old for.
     const saying = await answering({ ...info, calls: ['ListEditors'] })
-    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'GetMachine' })
+    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'HomeLacks', detail: 'GetMachine' })
     expect(await saying.listEditors()).toEqual([])
     await saying.close()
     expect(heard).toEqual(['GetMachine', 'ListEditors'])
@@ -521,9 +521,9 @@ describe('the client’s calls', () => {
     await client.ship({ taskId: 't1' })
     await client.ship({ taskId: 't1', change: 'API' })
     await client.fixAfterMerge({ taskId: 't1' })
-    await client.fixAfterMerge({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    await client.fixAfterMerge({ taskId: 't1', url: 'https://github.com/kestrel/api/pull/12' })
     await client.leaveAfterMerge({ taskId: 't1' })
-    await client.leaveAfterMerge({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    await client.leaveAfterMerge({ taskId: 't1', url: 'https://github.com/kestrel/api/pull/12' })
     await client.joinChanges({ taskId: 't1', change: 'API' })
     await client.joinChanges({ taskId: 't1', change: 'API', into: 'Web' })
     await client.setToolRoles({ kind: 'skill', name: 'release-notes', roles: ['lead'], projectId: null })
@@ -535,9 +535,9 @@ describe('the client’s calls', () => {
       ['Ship', { taskId: 't1' }],
       ['Ship', { taskId: 't1', change: 'API' }],
       ['FixAfterMerge', { taskId: 't1' }],
-      ['FixAfterMerge', { taskId: 't1', url: 'https://github.com/meridian/api/pull/12' }],
+      ['FixAfterMerge', { taskId: 't1', url: 'https://github.com/kestrel/api/pull/12' }],
       ['LeaveAfterMerge', { taskId: 't1' }],
-      ['LeaveAfterMerge', { taskId: 't1', url: 'https://github.com/meridian/api/pull/12' }],
+      ['LeaveAfterMerge', { taskId: 't1', url: 'https://github.com/kestrel/api/pull/12' }],
       ['JoinChanges', { taskId: 't1', change: 'API' }],
       ['JoinChanges', { taskId: 't1', change: 'API', into: 'Web' }],
       ['SetToolRoles', { kind: 'skill', name: 'release-notes', roles: ['lead'], projectId: null }],

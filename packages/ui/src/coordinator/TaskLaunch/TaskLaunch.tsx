@@ -78,6 +78,8 @@ export interface LaunchStep {
   optional?: boolean
   /** Why it cannot be changed, in place of Skip: required by your rule. */
   fixed?: string
+  /** A line under it the person should know, as why its model isn't the one planned. */
+  note?: string
   skipped?: boolean
   /** Its runtime is out, so it waits for the reset. */
   waits?: boolean
@@ -952,6 +954,8 @@ export function TaskLaunch({
                 </span>
               ) : st.fixed !== undefined ? (
                 st.fixed
+              ) : st.note !== undefined ? (
+                st.note
               ) : i === 0 && phase === 'writing' ? (
                 <Going key="writing">{`${t.phase.writing}…`}</Going>
               ) : i === 0 && phase === 'sizing' ? (

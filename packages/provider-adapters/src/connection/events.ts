@@ -435,18 +435,18 @@ export const normalize = (update: acp.SessionUpdate): SessionEvent => {
         ...defined('content', toolContentOf(update.content)),
         ...defined('terminal', terminalOf(update._meta)),
         ...defined('skill', skillLoadedBy(update)),
-        ...defined('mcp', mcpCallOf(update.title, update._meta)),
+        ...defined('mcp', mcpCallOf(update.title, update._meta, update.rawInput)),
         ...defined('server', serverOfCall(update.title, update._meta)),
         // A call to one of the person's servers, Althar's page tools too, stays theirs: never a web call, whatever it reads.
         ...defined(
           'web',
-          anyMcpCallOf(update.title, update._meta) === undefined
+          anyMcpCallOf(update.title, update._meta, update.rawInput) === undefined
             ? webCallOf(asToolKind(update.kind), update.rawInput, update._meta, update.title)
             : undefined,
         ),
         ...defined('subAgent', subAgentOf(update.title, update.rawInput, update._meta)),
         ...defined('parent', parentOf(update._meta)),
-        ...defined('althar', altharToolOf(update.title, update._meta)),
+        ...defined('althar', altharToolOf(update.title, update._meta, update.rawInput)),
       }
     case 'tool_call_update':
       return {

@@ -1,4 +1,5 @@
 import { DevicePairings } from './api/clients/devicePairings'
+import { RelayReaches } from './api/clients/relayReach'
 import { Commands, Database, Ledger, type Migration, migrations } from '@althar/persistence-sqlite'
 import { usingLocated } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
@@ -64,6 +65,7 @@ import { fillFeedHistory } from './read/queries/feedHistory'
 import { finderIndex } from './read/finder/finderIndex'
 import { FolderCleanup } from './workflow/tasks/folderCleanup'
 import { Tasks } from './workflow/tasks/tasks'
+import { CloudAccount } from './connections/cloudAccount'
 import { Secrets } from './connections/secrets'
 import { Sessions } from './sessions/sessions'
 import { LeftBehind } from './workflow/tasks/leftBehind'
@@ -163,7 +165,7 @@ export const layer = (options: RuntimeLayerOptions) => {
       Layer.provideMerge(
         Errands.layer.pipe(
           Layer.provideMerge(
-            DevicePairings.layer.pipe(
+            Layer.mergeAll(DevicePairings.layer, RelayReaches.layer).pipe(
               Layer.provideMerge(Layer.mergeAll(ApiCommands.layer, ClientIdentities.layer)),
               Layer.provideMerge(startupLayer('instance', Instance.layer)),
             ),
@@ -259,7 +261,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     Layer.provideMerge(Plans.layer.pipe(Layer.provideMerge(startupLayer('runs', Runs.layer).pipe(Layer.provideMerge(shown))))),
   )
   // Signing accounts in inside Althar, with each agent's own login (ADR-012).
-  const signing = startupLayer('account-signins', AccountSignIns.layer).pipe(Layer.provideMerge(work))
+  // Signing in to this computer's Althar account, by a code the browser confirms (connections/cloudAccount.ts).
+  const signing = Layer.mergeAll(startupLayer('account-signins', AccountSignIns.layer), CloudAccount.layer).pipe(Layer.provideMerge(work))
   // Work that starts by itself on a schedule, as tasks and reviews like any other (docs/plans/automations.md).
   const automating = startupLayer('automations', Automations.layer).pipe(Layer.provideMerge(signing))
   // How hard this computer works, and each piece of work's part, while a window shows it. Tasks made before search, indexed.

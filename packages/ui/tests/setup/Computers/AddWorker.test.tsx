@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
@@ -79,6 +79,14 @@ describe('adding a worker', () => {
     expect(onAdd).toHaveBeenCalledOnce()
     await userEvent.click(within(box).getByRole('radio', { name: 'With a code' }))
     expect(onWay).toHaveBeenCalledWith('code')
+  })
+
+  it('offers Althar’s relay at its foot over SSH, not with a code, which a worker uses at the home’s own address', () => {
+    dialog({ relay: <p>The relay’s line</p> })
+    expect(screen.getByText('The relay’s line')).toBeVisible()
+    cleanup()
+    dialog({ way: 'code', relay: <p>The relay’s line</p> })
+    expect(screen.queryByText('The relay’s line')).toBeNull()
   })
 
   it('says what is wrong with the address at its field', () => {
@@ -296,7 +304,7 @@ const sheet = (props: Partial<ComputersProps> = {}) =>
       onAdd={vi.fn()}
       onRemove={vi.fn()}
       allProjects={[
-        { id: 'proj_m', name: 'meridian' },
+        { id: 'proj_m', name: 'kestrel' },
         { id: 'proj_s', name: 'site' },
       ]}
       {...props}
@@ -341,14 +349,14 @@ describe('a worker’s sheet', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'site' }))
     expect(onProjects).toHaveBeenCalledWith(ADDED.id, ['proj_s'])
     expect(screen.getByText('Signed in')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in on this worker' }))
     expect(onSignIn).toHaveBeenCalledWith(ADDED.id, 'codex')
   })
 
   it('names its projects where this connection can’t pick them', () => {
-    sheet({ workers: { enabled: true, list: [{ ...ADDED, projects: ['meridian'], projectIds: ['proj_m'] }] } })
+    sheet({ workers: { enabled: true, list: [{ ...ADDED, projects: ['kestrel'], projectIds: ['proj_m'] }] } })
     expect(screen.queryByRole('checkbox')).toBeNull()
-    expect(screen.getByText('meridian')).toBeTruthy()
+    expect(screen.getByText('kestrel')).toBeTruthy()
   })
 
   it('says each step of a sign-in, a code to enter, a page and a code to paste back, and why it stopped', async () => {
@@ -391,7 +399,7 @@ describe('a worker’s sheet', () => {
 
   it('says to sign in on the worker itself where this window can’t reach it', () => {
     sheet({ onSignIn: vi.fn(), workers: { enabled: true, list: [{ ...ADDED, reachable: false }] } })
-    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sign in on this worker' })).toBeNull()
     expect(screen.getByText('Sign in on the worker itself: this window can’t reach it over SSH.')).toBeTruthy()
   })
 

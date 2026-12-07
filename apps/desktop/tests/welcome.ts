@@ -8,6 +8,9 @@ import userEvent from '@testing-library/user-event'
  * tracker, opening the project.
  */
 
+/** A first run on a computer that hasn't passed the door before the welcome: the first screen is the door. */
+export const meetTheDoor = () => window.localStorage.removeItem('althar.door')
+
 /** The tour was seen on this computer before: the first screen starts at the agents. */
 export const seenTheTour = () => window.localStorage.setItem('althar.toured', '1')
 

@@ -11,7 +11,7 @@ const READY: RuntimeEntry = { id: 'claude-code', name: 'Claude Code', brand: Bra
 const SIGNED_OUT: RuntimeEntry = { id: 'codex', name: 'Codex', brand: Brand.Codex, state: RuntimeState.SignedOut }
 const AWAY: RuntimeEntry = { id: 'kimi', name: 'Kimi Code', state: RuntimeState.Missing }
 const FOUND = [
-  { id: 'meridian', name: 'meridian', where: '~/Projects/meridian' },
+  { id: 'kestrel', name: 'kestrel', where: '~/Projects/kestrel' },
   { id: 'halyard', name: 'halyard', where: '~/Projects/halyard' },
 ]
 
@@ -192,13 +192,13 @@ describe('the welcome’s project', () => {
 
   it('names the project as it is typed', () => {
     const onNameChange = vi.fn()
-    render(<FirstRun toured start="project" picked={['meridian']} onNameChange={onNameChange} />)
-    fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: 'Meridian' } })
-    expect(onNameChange).toHaveBeenCalledWith('Meridian')
+    render(<FirstRun toured start="project" picked={['kestrel']} onNameChange={onNameChange} />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: 'Kestrel' } })
+    expect(onNameChange).toHaveBeenCalledWith('Kestrel')
   })
 
   it('makes nothing while it is being made, and shows why it couldn’t be', () => {
-    render(<FirstRun toured start="project" picked={['meridian']} creating error={{ step: 'project', said: 'It is gone.' }} />)
+    render(<FirstRun toured start="project" picked={['kestrel']} creating error={{ step: 'project', said: 'It is gone.' }} />)
     expect(screen.getByRole('button', { name: /Make the project/ })).toHaveAttribute('aria-busy', 'true')
     expect(screen.getByRole('alert')).toHaveTextContent('It is gone.')
   })
@@ -233,8 +233,8 @@ describe('the welcome’s code host and tracker', () => {
 
   it('opens the project by its name on the last step, or as the project without one', () => {
     const onOpen = vi.fn()
-    const { unmount } = render(<FirstRun toured start="issues" made picked={['meridian']} onOpen={onOpen} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open meridian' }))
+    const { unmount } = render(<FirstRun toured start="issues" made picked={['kestrel']} onOpen={onOpen} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open kestrel' }))
     expect(onOpen).toHaveBeenCalledTimes(1)
     unmount()
     render(<FirstRun toured start="issues" made />)
@@ -245,9 +245,9 @@ describe('the welcome’s code host and tracker', () => {
 describe('the welcome where no tracker can be connected', () => {
   it('leaves out the step for issues, and opens the project from the code’s', () => {
     const onOpen = vi.fn()
-    render(<FirstRun toured start="code" made picked={['meridian']} trackers={undefined} onOpen={onOpen} />)
+    render(<FirstRun toured start="code" made picked={['kestrel']} trackers={undefined} onOpen={onOpen} />)
     expect(within(screen.getByRole('list', { name: 'Steps' })).queryByText('Issues')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Open meridian' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open kestrel' }))
     expect(onOpen).toHaveBeenCalledTimes(1)
   })
 })

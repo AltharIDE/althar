@@ -75,6 +75,8 @@ export const environmentDigest = (env: Readonly<Record<string, string>>): string
 export interface ProcessExit {
   readonly code: number | null
   readonly signal: string | null
+  /** Why it went, in words to show, where Althar knows better than its exit says: its worker came back without it, say. */
+  readonly reason?: string
 }
 
 /** One chunk of the raw protocol, numbered in the order it crossed, in either direction. */

@@ -7,6 +7,20 @@
  * stays general.
  */
 
+export * from './AccountDoor/AccountDoor'
+export * from './AccountDoor/CloudAccountPanel'
+export * from './AccountDoor/CloudBenefits'
+export * from './AccountDoor/SignInCode'
+export * from './YourAccount/yourAccountText'
+export * from './YourAccount/PersonPicture'
+export * from './YourAccount/PictureEdit'
+export * from './YourAccount/KeptField'
+export * from './YourAccount/ProfileHead'
+export * from './YourAccount/SignInWays'
+export * from './YourAccount/SignedInPlaces'
+export * from './YourAccount/DeleteAccount'
+export * from './YourAccount/AccountCard'
+export * from './YourAccount/SignInHero'
 export * from './Welcome/Welcome'
 export * from './Launch/Launch'
 export * from './OpenFailed/OpenFailed'

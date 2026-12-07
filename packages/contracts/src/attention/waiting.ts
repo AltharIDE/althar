@@ -61,8 +61,14 @@ export const readyText = {
   blocked: 'Not ready to accept',
   /** A conflict the commits waiting to be pushed resolve: ready once the person pushes them. */
   readyOnPush: 'Ready once pushed',
-  /** Its checks still run: not ready to accept until they pass, whichever pull request they are on. */
-  checksRunning: 'Checks running',
+  /**
+   * Its checks still run after Althar gave up waiting on them (they ran too long, or it can't read them), with no merge of
+   * the person's carrying it: what they are asked is to look at them. Checks merely running are never the person's: the
+   * task is under way, and with a merge asked for, Althar merges it once they pass.
+   */
+  checksStuck: 'Look at its checks',
+  /** Its checks run on what is up, and commits only the person pushes wait here: pushing them is what is asked. */
+  toPush: 'Push its commits',
 }
 
 /** What a review after a merge found, in a word: how many. */
@@ -114,7 +120,9 @@ export interface ReadyTask {
  * request says more; a conflict that is the person's (its lead couldn't
  * resolve it, or wasn't asked); nothing built; commits for a new pull
  * request; its open pull request with something in its way, or what a push
- * puts right, or checks still running; else ready to accept.
+ * puts right, or checks still running that Althar gave up waiting on; else
+ * ready to accept. Each says what the person is asked, never a state alone:
+ * its lead's answer, unread, comes before checks that only run.
  */
 export const readyWordOf = (task: ReadyTask): string => {
   if (task.afterMerge?.state === 'found') return foundWords(task.afterMerge.findings)
@@ -124,6 +132,10 @@ export const readyWordOf = (task: ReadyTask): string => {
   const latest = task.change ?? null
   const change = task.unshipped == null || latest?.state === 'open' ? latest : null
   if (task.replied !== undefined && latest?.state !== 'open' && task.unshipped == null) return kindWords.replied
+  // Its lead's answer, unread, beside an open pull request whose checks only run: reading it is what is asked, not the checks.
+  const blockers = latest?.state === 'open' ? standingOf(latest).blockers : []
+  const quiet = blockers.some((one) => one.kind === 'running') && blockers.every((one) => one.kind === 'running' || one.kind === 'going')
+  if (task.replied !== undefined && quiet && task.handedBack == null && task.conflictUnsent == null) return kindWords.replied
   if (task.handedBack != null || task.conflictUnsent != null) return readyText.mergeConflict
   if (task.nothingBuilt === true) return kindWords.nothingBuilt
   if (change === null && task.unshipped != null) return kindWords.unshipped
@@ -131,8 +143,10 @@ export const readyWordOf = (task: ReadyTask): string => {
   const standing = standingOf(change)
   if (isBlocked(standing)) return readyText.blocked
   if (pushResolves(standing)) return readyText.readyOnPush
-  // The open pull request's checks run, as a next one's do after the first merged: they say it, not "Ready to accept".
-  if (standing.blockers.some((one) => one.kind === 'running')) return readyText.checksRunning
+  // Its checks still run: commits the person pushes come first, as pushing runs them again; else Althar gave up waiting on
+  // them, the person's to look at. Never "Ready to accept", nor a state alone.
+  if (standing.blockers.some((one) => one.kind === 'running'))
+    return standing.next?.kind === 'push' ? readyText.toPush : readyText.checksStuck
   return kindWords.ready
 }
 

@@ -31,6 +31,7 @@ import {
   PublishRefused,
   PushRefused,
   DraftChanged,
+  NoRoom,
   NoChangeToOpen,
   NoSession,
   NotFound,
@@ -125,6 +126,10 @@ const MADE = new Set([
   'PresetRefused',
   'SkillRefused',
   'PlacementRefused',
+  // Made by the account's handlers, of what Althar Cloud refused or couldn't be asked.
+  'CloudRefused',
+  // Made by the host that runs the relay, of what it couldn't keep in its profile.
+  'RelayRefused',
 ])
 
 /** What a home's workers and its windows elsewhere ask of it that isn't there, which only a handler refuses. */
@@ -203,6 +208,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
       return [new RulesChanged({ projectId: 'p', revision: 2, expected: 1 })]
     case 'DraftChanged':
       return [new DraftChanged({ draftId: 'd', what: code.what })]
+    case 'NoRoom':
+      return [new NoRoom({ path: '/tasks/a', free: code.free, needed: code.needed })]
     case 'NotARepository':
       return [{ _tag: code._tag, path: code.path }]
     case 'FolderRefused':
@@ -419,7 +426,7 @@ describe('an error over the API', () => {
             ['NotFound', "That task isn't there any more.", { _tag: 'NotFound', what: 'task' }],
           )
         const socket = yield* client({ kind: 'socket' })
-        const kept = yield* Effect.flip(socket.GetAgentCatalog({}))
+        const kept = yield* Effect.flip(socket.ListEditors({}))
         assert.instanceOf(kept, ApiError)
         if (kept instanceof ApiError)
           assert.deepStrictEqual(

@@ -34,7 +34,7 @@ test('opens a change on its outputs and a quick task on its conversation', async
     await expect(page.getByRole('heading', { name: 'Sketch a status page prototype', level: 1 })).toBeVisible()
     await expect(page.getByRole('radio', { name: /Conversation/ })).toHaveAttribute('aria-checked', 'true')
     await page.screenshot({ path: 'test-results/opens-prototype.png', animations: 'disabled' })
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
 
     await work.getByRole('button', { name: 'Retry webhook deliveries with backoff' }).click()
     await expect(page.getByRole('heading', { name: 'Retry webhook deliveries with backoff', level: 1 })).toBeVisible()

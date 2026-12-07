@@ -165,6 +165,8 @@ const made = (error: unknown): unknown => {
     }
     case 'DraftChanged':
       return { _tag: tag, what: fieldOf(error, 'what') }
+    case 'NoRoom':
+      return { _tag: tag, free: fieldOf(error, 'free'), needed: fieldOf(error, 'needed') }
     case 'NotARepository':
       return { _tag: tag, path: text(error, 'path') }
     case 'FolderRefused': {

@@ -173,7 +173,7 @@ describe('an agent’s question', () => {
   })
 
   it('is listed on the home and the board by what it asks, and opens where it was asked', async () => {
-    const project: ProjectRef = { seed: 'p1', name: 'Meridian', ink: ProjectInk.Rose }
+    const project: ProjectRef = { seed: 'p1', name: 'Kestrel', ink: ProjectInk.Rose }
     const home: HomeCall = { ...call, projectId: 'p1', taskId: 't1', threadId: 'th1', taskTitle: 'Add a cache', taskSlug: 'add-a-cache' }
     const [need] = needsOf({ calls: [home], ready: [], refs: new Map([['p1', project]]), agentName: (id) => id ?? '' })
     // Calm: what it asks, and Answer; its options are where it is answered. Said nothing first, nor who asks: nothing under it.

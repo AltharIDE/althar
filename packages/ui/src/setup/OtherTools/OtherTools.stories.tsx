@@ -28,7 +28,7 @@ const TILES: OtherToolTile[] = [
             key: 'w-lima',
             title: 'Lima',
             at: '2h ago',
-            where: where('feature/lima', '~/conductor/workspaces/meridian/lima'),
+            where: where('feature/lima', '~/conductor/workspaces/kestrel/lima'),
             facts: [
               <>
                 <Icon name="pr" size={12} />
@@ -40,7 +40,7 @@ const TILES: OtherToolTile[] = [
               </>,
             ],
           },
-          { key: 'w-oslo', title: 'Oslo', at: 'Tue', where: where('fix/flaky-login', '~/conductor/workspaces/meridian/oslo') },
+          { key: 'w-oslo', title: 'Oslo', at: 'Tue', where: where('fix/flaky-login', '~/conductor/workspaces/kestrel/oslo') },
         ],
       },
       { title: 'Setup', items: [{ key: 's-conductor', title: 'Its setup script', where: <code>conductor.json</code> }] },
@@ -56,7 +56,7 @@ const TILES: OtherToolTile[] = [
       {
         title: 'Worktrees',
         items: [
-          { key: 'w-orca', title: 'Flaky login test', at: '5h ago', where: where('fix/login', '~/orca/workspaces/meridian/fix-login') },
+          { key: 'w-orca', title: 'Flaky login test', at: '5h ago', where: where('fix/login', '~/orca/workspaces/kestrel/fix-login') },
         ],
       },
     ],
@@ -71,7 +71,7 @@ const TILES: OtherToolTile[] = [
       {
         title: 'Worktrees',
         items: [
-          { key: 'w-t3', title: 'Dark mode toggle', at: 'yesterday', where: where('t3/1a2b3c4d', '~/.t3/worktrees/meridian/t3-1a2b') },
+          { key: 'w-t3', title: 'Dark mode toggle', at: 'yesterday', where: where('t3/1a2b3c4d', '~/.t3/worktrees/kestrel/t3-1a2b') },
         ],
       },
     ],
@@ -85,7 +85,7 @@ const TILES: OtherToolTile[] = [
     groups: [
       {
         title: 'Worktrees',
-        items: [{ key: 'w-paradev', title: 'Search box', at: '3d ago', where: where('search', '~/.paradev/worktrees/meridian/search') }],
+        items: [{ key: 'w-paradev', title: 'Search box', at: '3d ago', where: where('search', '~/.paradev/worktrees/kestrel/search') }],
       },
     ],
   },
@@ -98,7 +98,7 @@ const TILES: OtherToolTile[] = [
     groups: [
       {
         title: 'Worktrees',
-        items: [{ key: 'w-hand', title: 'Review pr 812', at: 'Mon', where: where('review/pr-812', '~/Projects/meridian-review') }],
+        items: [{ key: 'w-hand', title: 'Review pr 812', at: 'Mon', where: where('review/pr-812', '~/Projects/kestrel-review') }],
       },
     ],
   },

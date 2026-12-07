@@ -347,7 +347,7 @@ export const PROJECTS: DocPage = {
         },
         {
           shot: 'project-home',
-          alt: 'Meridian’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
+          alt: 'Kestrel’s Tasks view: the coordinator’s conversation on the left, with a plan to fix the VAT rate on EU invoice PDFs starting in 23 seconds, and the board on the right, with two tasks up next, three running and one question that needs you',
           caption: 'A project’s Tasks view: the coordinator’s conversation beside the board.',
         },
         {
@@ -847,12 +847,22 @@ export const HOMES: DocPage = {
           ],
         },
         {
-          p: 'By hand, from a release or a checkout built from source, initialise a profile, install the service and wait for it:',
+          p: `By hand, download \`althar-host-<version>-linux-<arch>.tar.gz\`, x64 or arm64, from the newest \`host-v\` [release](${LINKS.releases}), or [build it from source](${LINKS.repo}/blob/main/apps/host/README.md#build-and-initialize). Unpack it where it can stay, since its service runs it from there, and give it a launcher:`,
         },
         {
-          code: `althar-host init --project /absolute/path/to/repository --json
-althar-host install-service --start
-althar-host status --wait --json   # "state":"ready", and the home's ID`,
+          code: `mkdir -p ~/althar-host && cd ~/althar-host
+tar -xzf ~/althar-host-<version>-linux-<arch>.tar.gz
+printf '#!/bin/sh\\nexec "%s/node/bin/node" "%s/dist/althar-host.js" "$@"\\n' "$PWD" "$PWD" > althar-host
+chmod 700 althar-host`,
+        },
+        { p: 'Then initialise a profile, install the service and wait for it:' },
+        {
+          code: `./althar-host init --project /absolute/path/to/repository --json
+./althar-host install-service --start
+./althar-host status --wait --json   # "state":"ready", and the home's ID`,
+        },
+        {
+          p: 'Then connect to it over SSH, with the launcher’s whole path as **althar-host on the host** under **Connection options**, or [pair it](#pairing).',
         },
         { note: 'Homes are still experimental. Expect some rough edges, and use Report a problem to tell us what you run into.' },
       ],

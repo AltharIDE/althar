@@ -21,8 +21,8 @@ const followUp = (overrides: Partial<ChangeSummary> = {}): ChangeSummary =>
   change({
     number: 767,
     title: 'After #763: Stop summing task timing into every snapshot',
-    url: 'https://github.com/meridian/api/pull/767',
-    repository: 'meridian/althar',
+    url: 'https://github.com/kestrel/api/pull/767',
+    repository: 'kestrel/althar',
     draft: false,
     additions: 1,
     deletions: 42,
@@ -65,9 +65,11 @@ const checks = (passed: number, running: number): ChangeSummary['checks'] => ({
 })
 
 describe('the card of a follow-up pull request whose checks are running', () => {
-  it('says the checks run, offers nothing to accept, and says the lines once', () => {
+  // Ready while they run only where Althar gave up waiting on them (they ran too long): checks merely running are under way.
+  it('asks the person to look at the checks, offers nothing to accept, and says the lines once', () => {
     const card = show(task({ change: followUp({ checks: checks(7, 5) }) }))
-    expect(card.getByText('Checks running')).toBeTruthy()
+    expect(card.getByText('Look at its checks')).toBeTruthy()
+    expect(card.queryByText('Checks running')).toBeNull()
     expect(card.getByText('Checks running, 7 of 12 passed')).toBeTruthy()
     expect(card.queryByText('Ready to accept')).toBeNull()
     expect(card.queryByText('No checks ran')).toBeNull()

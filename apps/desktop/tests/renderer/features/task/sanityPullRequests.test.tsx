@@ -56,7 +56,7 @@ const show = (snap: ThreadSnapshot) =>
 const heldForShip = (phase: 'ready' | 'running', step: string | null): ThreadSnapshot => {
   const pr: ChangeSummary = change({
     number: 820,
-    url: 'https://github.com/meridian/api/pull/820',
+    url: 'https://github.com/kestrel/api/pull/820',
     draft: true,
     checks: {
       outcome: 'passed',

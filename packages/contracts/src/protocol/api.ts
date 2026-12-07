@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { AccountsApi } from '../api/accounts'
+import { CloudApi } from '../api/cloud'
 import { AttentionApi } from '../api/attention'
 import { AutomationsApi } from '../api/automations'
 import { CanvasesApi } from '../api/canvases'
@@ -19,7 +20,7 @@ import { AdminOnly, SocketAllowed } from '../api/rpc'
 import { SearchApi } from '../api/search'
 import { SessionsApi } from '../api/sessions'
 import { SettingsApi } from '../api/settings'
-import { AccountStrategy, AlwaysScope, ApiError, CommandId, Holder, Product, Queued, RuleKind } from '../api/shared'
+import { AccountStrategy, AlwaysScope, ApiError, CommandId, Holder, Queued, RuleKind } from '../api/shared'
 import { SkillsApi } from '../api/skills'
 import { TasksApi } from '../api/tasks'
 import { PictureApi, ThreadsApi } from '../api/threads'
@@ -158,12 +159,6 @@ export type WorkPlaces = typeof WorkPlaces.Type
 /** Items to a page, when a client doesn't say. */
 export const PAGE = 100
 
-/**
- * The code hosts a socket sets its home up with, by product and by service: connected, checked or removed there. A
- * tracker's connection, like a project's tracker, stays with the person's own window.
- */
-export const SOCKET_CODE_HOSTS: ReadonlySet<string> = new Set<Product>(['github', 'gitlab', 'bitbucket_cloud', 'bitbucket_dc'])
-
 export const Api = HomeApi.merge(
   DevicesApi,
   AttentionApi,
@@ -185,6 +180,7 @@ export const Api = HomeApi.merge(
   FoldersApi,
   ConnectionsApi,
   AccountsApi,
+  CloudApi,
   WorkersApi,
   WorkerPreviewApi,
   WorkerSnapshotApi,
@@ -214,11 +210,15 @@ const adminCalls: ReadonlySet<string> = new Set(
 export const ownClientsOnly = (tag: string): boolean => adminCalls.has(tag)
 /**
  * Whether a client's home lacks a call this connection could make there, being of an older release: what updating it
- * would give. One a socket can't make by this client's contract, a socket's connection couldn't make on a newer home
- * either, so the home's age isn't why.
+ * would give. That is one it doesn't have, or, for a socket, one this client's contract lets a socket make that the home
+ * doesn't list for it (`calls`), as a home from before a call came to a socket doesn't, whether or not it says what it
+ * has. One a socket can't make by this client's contract, a socket's connection couldn't make on a newer home either, so
+ * the home's age isn't why; nor is it why one only the person's own clients may make isn't listed.
  */
-export const homeTooOldFor = (info: Pick<ConnectionInfo, 'has' | 'identity'>, tag: string): boolean =>
-  !homeHas(info, tag) && (info.identity.role !== 'socket' || socketCanCall(tag))
+export const homeTooOldFor = (info: Pick<ConnectionInfo, 'has' | 'identity' | 'calls'>, tag: string): boolean =>
+  info.identity.role !== 'socket'
+    ? !homeHas(info, tag)
+    : socketCanCall(tag) && (!homeHas(info, tag) || (!ownClientsOnly(tag) && info.calls !== undefined && !info.calls.includes(tag)))
 /** The calls one socket may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
 export const socketCallsOf = (admin: boolean): ReadonlyArray<string> =>
   admin ? SOCKET_CALLS : SOCKET_CALLS.filter((tag) => !adminCalls.has(tag))
@@ -251,6 +251,7 @@ export const apiLayer = <E = never, R = never>(build: ApiHandlers | Effect.Effec
         FoldersApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof FoldersApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         ConnectionsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof ConnectionsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         AccountsApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof AccountsApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
+        CloudApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof CloudApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         WorkersApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof WorkersApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(handlers),
         WorkerPreviewApi.toLayer<{ readonly [P in RpcGroup.Rpcs<typeof WorkerPreviewApi> as P['_tag']]: Rpc.ToHandlerFn<P, never> }>(
           handlers,

@@ -23,6 +23,8 @@ mod agent_readiness;
 mod agent_refs;
 #[cfg(target_os = "linux")]
 mod agent_reservation;
+#[cfg(any(target_os = "linux", test))]
+mod agent_said;
 #[cfg(target_os = "linux")]
 mod agent_setup;
 #[cfg(target_os = "linux")]
@@ -37,6 +39,10 @@ mod agent_tools;
 mod agent_workspace;
 #[cfg(target_os = "linux")]
 mod agent_workspace_set;
+// Its channel is Linux's alone, as the worker is; the rest is tested anywhere.
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod althar_relay;
 #[cfg(target_os = "linux")]
 pub mod cleanup;
 #[cfg(target_os = "linux")]

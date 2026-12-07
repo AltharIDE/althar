@@ -412,6 +412,7 @@ describe('the Settings tab', () => {
 
   it('names its sections as the address does, and takes nothing else for one', () => {
     expect(SECTIONS).toEqual([
+      'account',
       'agents',
       'mcp-servers',
       'skills',
@@ -496,6 +497,65 @@ describe('the Settings tab', () => {
     vi.mocked(client.setModelBlocked).mockRejectedValueOnce(new Error('No'))
     await userEvent.click(within(claude).getByRole('checkbox', { name: 'Claude Opus' }))
     await waitFor(() => expect(within(claude).getByRole('checkbox', { name: 'Claude Opus' }).getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('turns an agent off and on again with one press, its tab saying so at once, and back where the runtime refuses', async () => {
+    // The runtime keeps who is off, and says so when read again.
+    const off = new Set<string>()
+    const { client } = fakeClient({
+      getModels: vi.fn(async () => models.map((offered) => ({ ...offered, off: off.has(offered.agentId) }))),
+      setAgentOff: vi.fn(async ({ agentId, off: turned }: { agentId: string; off: boolean }) => {
+        if (turned) off.add(agentId)
+        else off.delete(agentId)
+      }),
+    })
+    withServices(<Settings />, client)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Codex' }))
+    const use = await screen.findByRole('switch', { name: 'Use Codex' })
+    expect(use.getAttribute('aria-checked')).toBe('true')
+    await userEvent.click(use)
+    expect(client.setAgentOff).toHaveBeenCalledWith({ agentId: 'codex', off: true })
+    // At once: its tab says it is off, its switch is off, and a line says what that means.
+    expect(screen.getByRole('tab', { name: 'Codex, off' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText(/^No work goes to Codex/)).toBeTruthy()
+    // Read again, the runtime says the same.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('false')
+    await userEvent.click(screen.getByRole('switch', { name: 'Use Codex' }))
+    expect(client.setAgentOff).toHaveBeenLastCalledWith({ agentId: 'codex', off: false })
+    expect(screen.getByRole('tab', { name: 'Codex' })).toBeTruthy()
+    // One the runtime didn't take goes back, with a line.
+    vi.mocked(client.setAgentOff).mockRejectedValueOnce(new Error('No'))
+    await userEvent.click(screen.getByRole('switch', { name: 'Use Codex' }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Use Codex' }).getAttribute('aria-checked')).toBe('true'))
+    expect(screen.getByText('Codex couldn’t be turned off. Try again.')).toBeTruthy()
+  })
+
+  it('removes an account from its menu, its usual one too, with a moment to take it back', async () => {
+    const { client } = fakeClient()
+    withServices(<Settings />, client)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Codex' }))
+    const list = await screen.findByRole('list', { name: 'Codex accounts' })
+    await userEvent.click(within(list).getByRole('button', { name: 'More for main' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }))
+    // Gone from the list at once, Undo in its place; nothing is removed in the runtime yet.
+    expect(screen.getByText('Removed main')).toBeTruthy()
+    expect(client.removeAccount).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.queryByText('Removed main')).toBeNull()
+    expect(within(screen.getByRole('list', { name: 'Codex accounts' })).getByText('main')).toBeTruthy()
+    expect(client.removeAccount).not.toHaveBeenCalled()
+  })
+
+  it('signs an agent that keeps one account in again once that account was removed, rather than leave no way back', async () => {
+    const one = agents.map((agent) => (agent.id === 'codex' ? { ...agent, addsAccounts: false, accounts: [] } : agent))
+    const { client } = fakeClient({ status: vi.fn(async () => ({ apiVersion: 1, appVersion: '0.0.0', agents: one })) })
+    withServices(<Settings />, client)
+    await userEvent.click(await screen.findByRole('tab', { name: /^Codex/ }))
+    expect(await screen.findByRole('heading', { name: 'No accounts yet' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(vi.mocked(client.findAccounts).mock.calls.flat()).toContain('codex')
   })
 
   it('offers to download an agent that isn’t on this Mac, in its tab', async () => {
@@ -637,7 +697,7 @@ describe('the Settings tab', () => {
     expect(within(hosts).getByText('Pull requests, their checks and review comments')).toBeTruthy()
     expect(within(screen.getByRole('region', { name: 'Trackers' })).getByRole('list', { name: 'Trackers' })).toBeTruthy()
     // Where the projects' code is, said once each kind is said.
-    expect(within(hosts).getByText('Not connected · meridian’s code is here')).toBeTruthy()
+    expect(within(hosts).getByText('Not connected · kestrel’s code is here')).toBeTruthy()
     // Connect walks in here, in place of the list, with its way back to it.
     await userEvent.click(within(hosts).getByRole('button', { name: 'Connect' }))
     expect(await screen.findByRole('group', { name: 'Ways to connect GitHub' })).toBeTruthy()
@@ -748,16 +808,16 @@ describe('the Settings tab', () => {
       busy: false,
       capacity,
       providers: ['codex'],
-      projects: [{ id: 'p1', name: 'Meridian' }],
+      projects: [{ id: 'p1', name: 'Kestrel' }],
       task: null,
     }
     // At work on two tasks side by side, of the three it takes.
-    const login = { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Meridian' }
+    const login = { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Kestrel' }
     const working = {
       ...free,
       workerId: `wrk_${'2'.repeat(32)}`,
       busy: false,
-      tasks: [login, { taskId: 't2', threadId: 'thr_2', title: 'Sidebar row shows its load', project: 'Meridian' }],
+      tasks: [login, { taskId: 't2', threadId: 'thr_2', title: 'Sidebar row shows its load', project: 'Kestrel' }],
       atOnce: { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } },
       task: login,
     }
@@ -789,7 +849,7 @@ describe('the Settings tab', () => {
     // Opened out: what it is, the agents it can run and its projects; taken out once the person says so, off the list at once.
     await userEvent.click(tile)
     expect(await within(page).findByRole('heading', { name: 'Linux worker 111111' })).toBeTruthy()
-    expect(within(page).getByText('Meridian')).toBeTruthy()
+    expect(within(page).getByText('Kestrel')).toBeTruthy()
     await userEvent.click(within(page).getByRole('button', { name: 'Remove Linux worker 111111' }))
     await userEvent.click(
       within(screen.getByRole('dialog', { name: 'Remove Linux worker 111111?' })).getByRole('button', { name: 'Remove' }),
@@ -801,8 +861,8 @@ describe('the Settings tab', () => {
     // One at work keeps its tasks: its Remove waits for them. Each opens from it, and its own Agents at once changes at once.
     await userEvent.click(within(page).getByRole('button', { name: /Linux worker 222222/ }))
     expect((within(page).getByRole('button', { name: 'Remove Linux worker 222222' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(within(page).getByText('Fix the login redirect · Meridian')).toBeTruthy()
-    expect(within(page).getByText('Sidebar row shows its load · Meridian')).toBeTruthy()
+    expect(within(page).getByText('Fix the login redirect · Kestrel')).toBeTruthy()
+    expect(within(page).getByText('Sidebar row shows its load · Kestrel')).toBeTruthy()
     const count = within(page).getByRole('slider', { name: 'Agents at once' })
     count.focus()
     await userEvent.keyboard('{ArrowRight}')
@@ -970,7 +1030,7 @@ describe('the Settings tab', () => {
     // read of the home's, so the slider stays at four.
     await act(async () => {
       services.cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
-        was === undefined ? was : { ...was, workers: was.workers.map((one) => ({ ...one, projects: [{ id: 'p1', name: 'Meridian' }] })) },
+        was === undefined ? was : { ...was, workers: was.workers.map((one) => ({ ...one, projects: [{ id: 'p1', name: 'Kestrel' }] })) },
       )
       // The cache tells what reads it on a timer of its own: let that go.
       await new Promise((resolve) => setTimeout(resolve, 50))
@@ -1032,13 +1092,13 @@ describe('the Settings tab', () => {
     expect(within(page).getByText('studio runs an older Althar: update it to remove its workers from here.')).toBeTruthy()
   })
 
-  it('on another computer’s home, offers its code hosts alone, and on an older one its update in place of signing in or connecting', async () => {
+  it('on another computer’s home, offers its code hosts and trackers, and on an older one its update in place of signing in or connecting', async () => {
     const studio = onLinuxHome('studio')
     const current = fakeClient({ connection: studio.connection, listConnections: vi.fn(async () => connectionList) })
     withServices(<Settings at="code-hosts" />, current.client, fakeHost({ homes: studio.homes }))
     const page = screen.getByRole('main')
-    expect(await within(page).findByRole('button', { name: /Connect GitHub|^Connect$/ })).toBeTruthy()
-    expect(within(page).queryByText('Linear')).toBeNull()
+    expect((await within(page).findAllByRole('button', { name: /Connect GitHub|^Connect$/ })).length).toBeGreaterThan(0)
+    expect(within(page).getAllByText('Linear').length).toBeGreaterThan(0)
     cleanup()
     const older = studio.connection.calls.filter((call) => call !== 'ConnectToken' && call !== 'StartAccountSignIn')
     const old = fakeClient({ connection: { ...studio.connection, calls: older }, listConnections: vi.fn(async () => connectionList) })
@@ -1074,7 +1134,7 @@ describe('the Settings tab', () => {
     expect(linked.client.startAccountSignIn).not.toHaveBeenCalled()
   })
 
-  it('on another computer’s home, puts its sections under its name and what it runs, and this computer’s under This Mac', async () => {
+  it('on another computer’s home, puts its sections under its name alone, and this computer’s under This Mac', async () => {
     const studio = onLinuxHome('studio')
     const { client } = fakeClient({
       connection: studio.connection,
@@ -1082,8 +1142,9 @@ describe('the Settings tab', () => {
     })
     withServices(<Settings at="mcp-servers" />, client, fakeHost({ homes: studio.homes }))
     const nav = screen.getByRole('navigation', { name: 'Settings' })
-    const home = await within(nav).findByRole('list', { name: /^studio/ })
-    expect(await within(nav).findByText('Ubuntu 24.04.1 LTS')).toBeTruthy()
+    const home = await within(nav).findByRole('list', { name: 'studio' })
+    // What it runs isn't said under its name: the person knows the computer by its name.
+    expect(within(nav).queryByText('Ubuntu 24.04.1 LTS')).toBeNull()
     for (const name of ['Agents', 'MCP servers', 'Skills', 'Code hosts and trackers', 'Tasks', 'Pull requests', 'Computers'])
       expect(within(home).getByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy()
     const here = within(nav).getByRole('list', { name: 'This Mac' })
@@ -1154,13 +1215,13 @@ describe('the Settings tab', () => {
     expect(screen.queryByRole('button', { name: 'Clean up' })).toBeNull()
   })
 
-  it('on another computer’s home, leaves trusting outside code, reviews posting themselves and removing folders to the person', async () => {
+  it('on another computer’s home, sets what Run it does with outside code, and leaves reviews posting themselves to the person', async () => {
     const studio = onLinuxHome('studio')
     const { client } = fakeClient({ connection: studio.connection })
     withServices(<Settings at="pull-requests" />, client, fakeHost({ homes: studio.homes }))
     expect(await screen.findByRole('switch', { name: /Althar as co-author/ })).toBeTruthy()
     expect(screen.queryByRole('switch', { name: /Post reviews of my team/ })).toBeNull()
-    expect(screen.queryByText('When I say Run it on code from outside the team')).toBeNull()
+    expect(await screen.findByText('When I say Run it on code from outside the team')).toBeTruthy()
     // About is this Mac's, under its heading; its storage is measured by this Mac's own runtime, which this window doesn't reach.
     const here = within(screen.getByRole('navigation', { name: 'Settings' })).getByRole('list', { name: 'This Mac' })
     await userEvent.click(within(here).getByRole('button', { name: 'About Althar' }))
@@ -1216,7 +1277,7 @@ describe('the Settings tab', () => {
     )
     const page = screen.getByRole('main')
     await userEvent.click(await within(page).findByRole('button', { name: /^box/ }))
-    expect(within(page).getByText('Not signed in')).toBeTruthy()
+    expect(within(page).getByText('Not signed in on this worker')).toBeTruthy()
     expect(within(page).queryByRole('button', { name: 'Sign in' })).toBeNull()
   })
 
@@ -1275,7 +1336,7 @@ describe('the Settings tab', () => {
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers })),
       addWorker: vi.fn(async () => grant),
-      listProjects: vi.fn(async () => ({ cursor: 0, projects: [{ ...project, id: 'proj_m', name: 'Meridian' }] })),
+      listProjects: vi.fn(async () => ({ cursor: 0, projects: [{ ...project, id: 'proj_m', name: 'Kestrel' }] })),
     })
     withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge }))
     const page = screen.getByRole('main')
@@ -1326,7 +1387,7 @@ describe('the Settings tab', () => {
     expect(await within(page).findByRole('heading', { name: 'box' })).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: 'Add a worker to This Mac' })).toBeNull()
     expect(bridge.act).toHaveBeenCalledWith({ kind: 'dismiss' })
-    await userEvent.click(await within(page).findByRole('checkbox', { name: 'Meridian' }))
+    await userEvent.click(await within(page).findByRole('checkbox', { name: 'Kestrel' }))
     expect(client.setWorkerProjects).toHaveBeenCalledWith({ workerId, projectIds: ['proj_m'] })
     expect(within(page).getByText('Signed in')).toBeTruthy()
   })

@@ -161,8 +161,8 @@ describe('a worker’s own check, in Runs on (ADR-103)', () => {
     ]
     expect(hints(placementOf({ ...base, workers })).slice(2)).toEqual([
       ['Linux worker aaaaaa', 'Not checked yet', true],
-      ['Linux worker bbbbbb', 'Claude Code won’t start', true],
-      ['Linux worker cccccc', 'Claude Code not tried yet', true],
+      ['Linux worker bbbbbb', 'Claude Code couldn’t start', true],
+      ['Linux worker cccccc', 'Claude Code isn’t ready', true],
     ])
   })
 

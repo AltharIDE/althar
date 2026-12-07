@@ -1,6 +1,6 @@
 //! The names a client or a home puts in TLS's server name (PROTOCOL.md §1): `link.<region>.<domain>` for a home's
-//! link, `h-<home>.<region>.<domain>` for one home. Names are read case-insensitively, with or without the trailing
-//! dot; anything else is not a name this relay serves.
+//! link, `h-<home>.<region>.<domain>` for one home's API and `w-<home>.<region>.<domain>` for its workers. Names are
+//! read case-insensitively, with or without the trailing dot; anything else is not a name this relay serves.
 
 use std::fmt;
 
@@ -57,7 +57,7 @@ pub fn valid_region(region: &str) -> bool {
 /// Whether `domain` can be the relay's zone: lower-case DNS labels, at least two, short enough that every home's
 /// name under it fits in a DNS name's 253 characters.
 pub fn valid_domain(domain: &str) -> bool {
-    // `h-` + 32 hex + `.` + an 8-letter region + `.` leaves 253 - 44 for the domain.
+    // `h-` or `w-` + 32 hex + `.` + an 8-letter region + `.` leaves 253 - 44 for the domain.
     domain.len() <= 209 && domain.split('.').count() >= 2 && domain.split('.').all(valid_label)
 }
 
@@ -72,6 +72,26 @@ pub fn valid_label(label: &str) -> bool {
         && bytes.last() != Some(&b'-')
 }
 
+/// Which of a home's two doors a name is for. The relay carries both alike, to the same link, and passes on only the
+/// name; the home decides what each door serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Door {
+    /// `h-`: the home's API, for phones and windows.
+    Api,
+    /// `w-`: the home's workers.
+    Workers,
+}
+
+impl Door {
+    /// The prefix of the home's name for this door.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Api => "h-",
+            Self::Workers => "w-",
+        }
+    }
+}
+
 /// What a server name asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Name {
@@ -80,10 +100,12 @@ pub enum Name {
         /// The region named.
         region: String,
     },
-    /// `h-<home>.<region>.<domain>`: a client for one home, passed through.
+    /// `h-<home>.<region>.<domain>` or `w-<home>.<region>.<domain>`: a client for one home, passed through.
     Home {
         /// The home named.
         home: HomeId,
+        /// The door the client asked for.
+        door: Door,
         /// The region named.
         region: String,
     },
@@ -128,13 +150,18 @@ impl Names {
         if first == "link" {
             return Some(Name::Link { region });
         }
-        let home = HomeId::from_hex(first.strip_prefix("h-")?)?;
-        Some(Name::Home { home, region })
+        let (door, hex) = match first.split_at_checked(2)? {
+            ("h-", hex) => (Door::Api, hex),
+            ("w-", hex) => (Door::Workers, hex),
+            _ => return None,
+        };
+        let home = HomeId::from_hex(hex)?;
+        Some(Name::Home { home, door, region })
     }
 
-    /// The name of `home` in `region`.
-    pub fn home(&self, home: &HomeId, region: &str) -> String {
-        format!("h-{}.{region}{}", home.hex(), self.suffix)
+    /// The name of `home`'s `door` in `region`.
+    pub fn home(&self, home: &HomeId, door: Door, region: &str) -> String {
+        format!("{}{}.{region}{}", door.prefix(), home.hex(), self.suffix)
     }
 
     /// The name a home's link uses in `region`.
@@ -168,8 +195,15 @@ mod tests {
             let text = case["name"].as_str().unwrap_or_default();
             let region = case["region"].as_str().unwrap_or_default().to_owned();
             let expected = match case["kind"].as_str() {
-                Some("home") => HomeId::from_id(case["home"].as_str().unwrap_or_default())
-                    .map(|home| Name::Home { home, region }),
+                Some("home") => {
+                    HomeId::from_id(case["home"].as_str().unwrap_or_default()).map(|home| {
+                        Name::Home {
+                            home,
+                            door: Door::Api,
+                            region,
+                        }
+                    })
+                }
                 Some("link") => Some(Name::Link { region }),
                 _ => None,
             };
@@ -192,7 +226,7 @@ mod tests {
         let Some(home) = HomeId::from_id("home_0f3a9c2e5b7d4e8a9c217d4e5f6a8b90") else {
             panic!("a valid id");
         };
-        let name = names.home(&home, "na");
+        let name = names.home(&home, Door::Api, "na");
         assert_eq!(
             name,
             "h-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.na.relay.example.org"
@@ -201,7 +235,21 @@ mod tests {
             names.parse(name.as_bytes()),
             Some(Name::Home {
                 home,
+                door: Door::Api,
                 region: "na".into()
+            })
+        );
+        let name = names.home(&home, Door::Workers, "eu");
+        assert_eq!(
+            name,
+            "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.relay.example.org"
+        );
+        assert_eq!(
+            names.parse(name.as_bytes()),
+            Some(Name::Home {
+                home,
+                door: Door::Workers,
+                region: "eu".into()
             })
         );
         assert_eq!(names.link("eu"), "link.eu.relay.example.org");
@@ -229,6 +277,60 @@ mod tests {
         }
         assert_eq!(names.parse(b"link.eu.alth\xe4r-relay.net"), None);
         assert_eq!(names.parse(&[b'a'; 300]), None);
+    }
+
+    #[test]
+    fn reads_a_homes_name_for_its_workers() {
+        let Some(names) = Names::new("althar-relay.net") else {
+            panic!("a valid zone");
+        };
+        let Some(home) = HomeId::from_id("home_0f3a9c2e5b7d4e8a9c217d4e5f6a8b90") else {
+            panic!("a valid id");
+        };
+        for (text, region) in [
+            (
+                "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net",
+                "eu",
+            ),
+            (
+                "W-0F3A9C2E5B7D4E8A9C217D4E5F6A8B90.NA.ALTHAR-RELAY.NET",
+                "na",
+            ),
+            (
+                "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net.",
+                "eu",
+            ),
+        ] {
+            assert_eq!(
+                names.parse(text.as_bytes()),
+                Some(Name::Home {
+                    home,
+                    door: Door::Workers,
+                    region: region.into()
+                }),
+                "{text}"
+            );
+        }
+        for text in [
+            "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b9.eu.althar-relay.net",
+            "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b900.eu.althar-relay.net",
+            "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8bzz.eu.althar-relay.net",
+            "w--0f3a9c2e5b7d4e8a9c217d4e5f6a8b9.eu.althar-relay.net",
+            "w-.eu.althar-relay.net",
+            "w.eu.althar-relay.net",
+            "w0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net",
+            "w_0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net",
+            "wh-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net",
+            "hw-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net",
+            "x-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net",
+            "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.althar-relay.net",
+            "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu1.althar-relay.net",
+            "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar.ai",
+            "x.w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net",
+            "w-0f3a9c2e5b7d4e8a9c217d4e5f6a8b90.eu.althar-relay.net..",
+        ] {
+            assert_eq!(names.parse(text.as_bytes()), None, "{text}");
+        }
     }
 
     #[test]

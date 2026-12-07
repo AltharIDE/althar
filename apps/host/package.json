@@ -1,6 +1,6 @@
 {
   "name": "@althar/host",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "private": true,
   "description": "A persistent Althar home on a personal Linux host.",
   "license": "Apache-2.0",
@@ -19,7 +19,7 @@
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.114.0",
+    "@agentclientprotocol/claude-agent-acp": "0.115.0",
     "@agentclientprotocol/codex-acp": "2.13.0",
     "@althar/contracts": "workspace:*",
     "@althar/persistence-sqlite": "workspace:*",

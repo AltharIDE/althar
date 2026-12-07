@@ -29,6 +29,8 @@ export const text = {
   agents: 'Agents',
   connecting: (where: string) => `Looking at the agents on ${where}…`,
   agentHere: (name: string, where: string) => `${name} isn’t on ${where}`,
+  /** A switch of a whole agent the runtime didn't take: it is back as it was. */
+  notTurned: (name: string, off: boolean) => `${name} couldn’t be turned ${off ? 'off' : 'on'}. Try again.`,
   version: (version: string) => `Althar ${version}`,
   /** Report a problem (DEV-61), in the quick settings' foot and About Althar. */
   report: 'Report a problem',

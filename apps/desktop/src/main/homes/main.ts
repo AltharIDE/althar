@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
-import { ClientIdentity, NewServer, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import { ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
 import { Effect, Option, Schema } from 'effect'
 import { app, BrowserWindow, dialog, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
@@ -12,6 +12,7 @@ import { sshEnvironment, sshProgram } from '@althar/transport-node'
 import type { HomeState, WindowHome } from '../../homes/homes'
 import { answer, handPort, hear, tell } from '../ipc/ipc'
 import { homeController, type HomeUsageEvent } from './controller'
+import { editorsOverSsh, isHomePlace, linksOverSsh } from './editors'
 import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
 import { ADD, addTo, askDialog, ownSkillsIn, PRESSED_AGAIN, shownOf } from './servers'
@@ -199,7 +200,7 @@ export const startHomeConnections = ({
     if (typeof value !== 'string') throw new Error('Paste a pairing code from the host.')
     const code = decodePairingCode(value.trim())
     if (code.expiresAt <= Date.now()) throw new Error('This pairing code expired. Create a new one on the host.')
-    return { origin: code.origin, homeId: code.homeId, expiresAt: code.expiresAt }
+    return { origin: code.origin, homeId: code.homeId, expiresAt: code.expiresAt, relayed: (code.relays?.length ?? 0) > 0 }
   })
   answer('althar:homes-pair', (event, code: unknown, name: unknown) => controller.pair(owner(event), code, name))
   const currentHttpsHome = (caller: number) => {
@@ -259,6 +260,13 @@ export const startHomeConnections = ({
     controller.open(owner(event), id, projectId, fresh),
   )
   answer('althar:homes-rename', (event, id: unknown, name: unknown) => controller.rename(owner(event), id, name))
+  // The window's home's relay names, as it said them: only its own, and only names a relay would read.
+  answer('althar:homes-relays', async (event, names: unknown) => {
+    const home = homeOf(event)
+    const read = Schema.decodeUnknownOption(RelayNames)(names)
+    if (home?.https === undefined || Option.isNone(read)) return
+    await store.relayed(home.id, read.value)
+  })
   answer('althar:homes-change', (event, id: unknown, check: unknown) => controller.change(owner(event), id, check))
   answer('althar:homes-forget', (event, id: unknown) => {
     const caller = owner(event)
@@ -515,6 +523,28 @@ export const startHomeConnections = ({
     const skills = ownSkillsIn(await thisComputer.skills())
     if (skills === null) log('This computer’s skills came in a shape they never have: none are offered.')
     return skills ?? []
+  })
+  /*
+   * This computer's editors, opening a folder on the window's home over the SSH the window reaches it by (editors.ts):
+   * none where it reaches the home another way. A place the window names is one the home said (`PlaceInTask`), checked
+   * again here as a path on the home, and each link is the editor's own.
+   */
+  const sshOf = (event: IpcMainInvokeEvent) => homeOf(event)?.ssh ?? null
+  answer('althar:homes-editors', (event) => (sshOf(event) === null ? [] : editorsOverSsh()))
+  answer('althar:homes-open-in-editor', async (event, editor: unknown, folder: unknown, file: unknown, line: unknown) => {
+    const ssh = sshOf(event)
+    if (ssh === null || typeof editor !== 'string' || !isHomePlace(folder, file)) return false
+    if (!editorsOverSsh().some((one) => one.id === editor)) return false
+    const at = typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : null
+    const links = linksOverSsh(editor, ssh, folder, file as string | null, at)
+    for (const link of links) {
+      const went = await shell.openExternal(link).then(
+        () => true,
+        () => false,
+      )
+      if (!went) return false
+    }
+    return links.length > 0
   })
   answer('althar:homes-add-this-computer-servers', async (event, names: unknown, agents: unknown) => {
     const home = homeOf(event)

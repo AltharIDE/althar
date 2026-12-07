@@ -9,6 +9,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -37,7 +38,7 @@ use crate::{
     agent_refs::RefsTransfer,
     agent_reservation::{Reservation, agent_service, reserve},
     agent_setup::{
-        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup,
+        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_agents,
         install_given_tools, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
@@ -45,6 +46,7 @@ use crate::{
     agent_tools::forward_tools,
     agent_workspace::{WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet},
+    althar_relay::{PreviewPace, RelayNames, relayed_channel},
     cleanup::forget_run,
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
@@ -52,12 +54,12 @@ use crate::{
     relay::{WorkerRelay, relay_channel},
     update, valid_id,
     wire::{
-        AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes, AgentRunExit,
-        AgentRunOutcome, AgentRunReady, AgentRunStart, AgentSkillFiles, AgentSnapshotIndex,
-        AgentSnapshotRequest, AgentSnapshotResult, AgentWorkerCapability, AgentWorkerFrame,
-        AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness,
-        AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
-        AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
+        AgentHelperResume, AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes,
+        AgentRunExit, AgentRunOutcome, AgentRunReady, AgentRunStart, AgentSkillFiles,
+        AgentSnapshotIndex, AgentSnapshotRequest, AgentSnapshotResult, AgentWorkerCapability,
+        AgentWorkerFrame, AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand,
+        AgentWorkerReadiness, AgentWorkerUpdateOutcome, AgentWorkerUpdateState,
+        AgentWorkspaceSetup, AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
         agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
 };
@@ -66,6 +68,9 @@ pub(crate) const CHUNK_BYTES: usize = 2048;
 const MAX_CAPABILITIES: usize = 32;
 const MAX_MCP_COMMANDS: usize = 16;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Through Althar's relay a stream's connection is a TCP and a TLS handshake to the home by way of its region's nodes,
+/// and its hello the home's answer from there: twice the time.
+const RELAYED_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(4);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(1);
 pub(crate) const MAX_LEASE: Duration = Duration::from_secs(8);
@@ -206,6 +211,7 @@ impl AgentConfig {
                     folder_files: true,
                     folder_runs: true,
                     ref_puts: true,
+                    kept_helpers: true,
                 },
                 executable,
                 args: fields.map(str::to_owned).collect(),
@@ -531,6 +537,58 @@ pub(crate) async fn send(sender: &Sender, payload: WorkerMessage) -> io::Result<
         .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
 }
 
+/// All the worker's streams share one check, even when a task opens another stream.
+#[derive(Clone, Default)]
+pub(crate) struct Provisioning(Arc<Mutex<ProvisioningState>>);
+
+#[derive(Default)]
+struct ProvisioningState {
+    checking: bool,
+    last: Option<(Vec<String>, Instant, bool)>,
+}
+
+impl Provisioning {
+    fn request(&self, mut agents: Vec<String>) {
+        if agents.is_empty()
+            || agents.len() > MAX_CAPABILITIES
+            || !agents.iter().all(|id| provider_id(id))
+        {
+            return;
+        }
+        agents.sort_unstable();
+        agents.dedup();
+        {
+            let mut state = self.0.lock().expect("provisioning state");
+            if state.checking
+                || state.last.as_ref().is_some_and(|(previous, at, success)| {
+                    let every = if *success {
+                        Duration::from_secs(3600)
+                    } else {
+                        Duration::from_secs(60)
+                    };
+                    previous == &agents && at.elapsed() < every
+                })
+            {
+                return;
+            }
+            state.checking = true;
+        }
+        let state = Arc::clone(&self.0);
+        tokio::spawn(async move {
+            let success = match check_agents(&agents).await {
+                Ok(ok) => ok,
+                Err(error) => {
+                    eprintln!("Could not check the home's agents: {error}");
+                    false
+                }
+            };
+            let mut state = state.lock().expect("provisioning state");
+            state.checking = false;
+            state.last = Some((agents, Instant::now(), success));
+        });
+    }
+}
+
 struct Slot {
     channel: Channel,
     incoming: Streaming<AgentHomeFrame>,
@@ -546,8 +604,15 @@ struct Slot {
     checkpoint_limits: CheckpointLimits,
     /// Why its last start failed, in words for the home, where it knows them.
     problem: Option<String>,
+    /// Its home takes up a kept run's helpers again (agent_said.rs): they go on through its stream ending.
+    keeps_helpers: bool,
     /// Where it keeps which agents are signed in, and the agents it has: said again with its capacity.
     sign_ins: Option<(PathBuf, Vec<String>)>,
+    provisioning: Option<Provisioning>,
+    /// Where the worker keeps the home's names at Althar's relay, which each heartbeat's reply says again.
+    relays: Option<RelayNames>,
+    /// Through Althar's relay: what its previews take of the stream, shared by all the worker's previews there.
+    previews: Option<Arc<PreviewPace>>,
 }
 
 impl Slot {
@@ -576,6 +641,8 @@ impl Slot {
                         }
                         _ => Vec::new(),
                     },
+                    wanted_agents: Vec::new(),
+                    relay_names: Vec::new(),
                     readiness: match &self.sign_ins {
                         Some((path, providers)) if self.sequence.is_multiple_of(4) => {
                             readiness_from(&path.with_file_name("readiness"), providers)
@@ -597,6 +664,12 @@ impl Slot {
             return Err(invalid("The home sent an invalid agent heartbeat"));
         }
         self.until = sent + self.lease;
+        if let Some(relays) = &self.relays {
+            relays.hear(&heartbeat.relay_names);
+        }
+        if let Some(provisioning) = &self.provisioning {
+            provisioning.request(heartbeat.wanted_agents);
+        }
         Ok(())
     }
 
@@ -836,11 +909,12 @@ async fn wait_for_setup(
     }
 }
 
-/// How a run is being served: started on this stream, its setup to run first, or a kept run taken up on it again.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// How a run is being served: started on this stream, its setup to run first, or a kept run taken up on it again, with
+/// the helpers its home takes up with it.
+#[derive(PartialEq, Eq)]
 enum Serving {
     Started,
-    Resumed,
+    Resumed(Vec<AgentHelperResume>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -852,8 +926,8 @@ async fn serve_agent(
     workspace: &AgentWorkspace,
     tools_port: u16,
     skills_path: &str,
-    tools: &[String],
-    serving: Serving,
+    managed: &mut ManagedCommands,
+    serving: &Serving,
 ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
     let workspace_path = workspace
         .root
@@ -862,7 +936,7 @@ async fn serve_agent(
     // A kept run's lease is the worker's own, renewed each second whatever its home does: once its home is gone, it is
     // kept going (agent_slots.rs). Any other run's is its home's.
     let own_lease = || Instant::now() + MAX_LEASE;
-    let setup = if serving == Serving::Started {
+    let setup = if *serving == Serving::Started {
         let first = if run.keep { own_lease() } else { slot.until };
         timeout_at(slot.until, unit.input.write_u64_le(local_deadline(first))).await??;
         if run.setup.is_some() {
@@ -876,6 +950,11 @@ async fn serve_agent(
     } else {
         None
     };
+    // Taken up again: the helpers its home names go on here, from what it has of each; any other stops.
+    let helpers = match serving {
+        Serving::Resumed(wanted) => managed.resume(slot.outgoing.clone(), wanted),
+        Serving::Started => Vec::new(),
+    };
     let ready = AgentRunReady {
         run_id: run.run_id.clone(),
         workspace_path: workspace_path.into(),
@@ -883,6 +962,7 @@ async fn serve_agent(
         setup,
         skills_path: skills_path.into(),
         mcp_commands: config.mcp_for(&run.project_id),
+        helpers: helpers.clone(),
     };
     timeout_at(
         slot.until,
@@ -890,11 +970,13 @@ async fn serve_agent(
             &slot.outgoing,
             match serving {
                 Serving::Started => WorkerMessage::Ready(ready),
-                Serving::Resumed => WorkerMessage::Resumed(ready),
+                Serving::Resumed(_) => WorkerMessage::Resumed(ready),
             },
         ),
     )
     .await??;
+    // What each said meanwhile follows its taking up.
+    managed.attach(&helpers);
     let mut buffer = [0; CHUNK_BYTES];
     let mut checkpoints = JoinSet::new();
     let mut files = JoinSet::new();
@@ -902,14 +984,6 @@ async fn serve_agent(
     let mut putting: Option<FilePut> = None;
     // Refs the home is bringing into the checkout, as their bundle arrives: one bring at a time.
     let mut bringing: Option<RefsTransfer> = None;
-    let mut managed = ManagedCommands::new(
-        &run.run_id,
-        &workspace.root,
-        &unit.name,
-        tools,
-        slot.outgoing.clone(),
-        slot.until,
-    );
     loop {
         tokio::select! {
             biased;
@@ -917,6 +991,7 @@ async fn serve_agent(
             _ = slot.send_heartbeat.tick() => {
                 if run.keep {
                     update_unit_lease(&mut unit.input, own_lease()).await?;
+                    managed.renew(own_lease());
                 }
                 slot.heartbeat().await?;
             }
@@ -937,8 +1012,8 @@ async fn serve_agent(
                         slot.acknowledge(heartbeat)?;
                     } else {
                         renew_unit(slot, &mut unit.input, heartbeat).await?;
+                        managed.renew(slot.until);
                     }
-                    managed.renew(slot.until);
                 }
                 Some(HomeMessage::Input(input)) if input.run_id == run.run_id && !input.data.is_empty() && input.data.len() <= CHUNK_BYTES => {
                     timeout_at(slot.until, unit_write(&mut unit.input, &input.data)).await??;
@@ -1017,7 +1092,7 @@ async fn serve_agent(
                 Some(HomeMessage::HelperSkillsChunk(frame)) => managed.receive_upload(frame, true).await?,
                 Some(HomeMessage::HelperCheckoutChunk(frame)) => managed.receive_upload(frame, false).await?,
                 Some(HomeMessage::ManagedStop(request)) => managed.stop(request).await?,
-                Some(HomeMessage::PreviewOpen(request)) => managed.preview(request, slot.channel.clone()),
+                Some(HomeMessage::PreviewOpen(request)) => managed.preview(request, slot.channel.clone(), slot.previews.clone()),
                 _ => return Err(invalid("The home sent an invalid agent run message").into()),
             },
             count = unit.output.read(&mut buffer) => {
@@ -1225,25 +1300,86 @@ pub enum SlotEnd {
     Removed,
 }
 
+/// How a stream reaches its home.
+#[derive(Clone, Copy)]
+pub enum Route<'a> {
+    /// At one of its addresses (`https://host:port`): straight there, or through its operator's own worker relay
+    /// (relay.rs).
+    Address(&'a str, Option<&'a WorkerRelay<'a>>),
+    /// Through Althar's relay, by one of the home's names for its workers there (`w-…`, althar_relay.rs).
+    Relayed(&'a str),
+}
+
+/// Whether the home answers at `address` now, in the time a stream has to: a TLS handshake, both sides' certificates, and
+/// HTTP/2's, with no call made, so the home sees no stream come and go.
+pub async fn answers_at(address: &str, enrollment: &WorkerEnrollment<'_>) -> bool {
+    matches!(
+        timeout(REPLY_TIMEOUT, async {
+            Ok::<_, Failure>(endpoint(address, enrollment)?.connect().await?)
+        })
+        .await,
+        Ok(Ok(_))
+    )
+}
+
 /// One stream to the home: it waits for work, says so once it takes some (`took`, for another to open beside it), and
 /// serves it.
 pub async fn watch_agent_slot(
-    address: &str,
+    route: Route<'_>,
     enrollment: &WorkerEnrollment<'_>,
-    relay: Option<&WorkerRelay<'_>>,
     config: &AgentConfig,
     journal: &DiagnosticJournal,
     slots: &AgentSlots,
     took: &Cell<bool>,
 ) -> Result<SlotEnd, Failure> {
+    let dialled = Cell::new(None);
+    let result = watch_slot(route, enrollment, config, journal, slots, took, &dialled).await;
+    // Through the relay, an error may be the connection its streams share gone, closed or stalled (its heartbeats
+    // unanswered, its lease run out): the next stream there dials a new one. The others on it end with it, or go on
+    // where it still carries them.
+    if result.is_err()
+        && let Some(dialled) = dialled.get()
+    {
+        slots.forget_relayed(dialled);
+    }
+    result
+}
+
+/// A stream as `watch_agent_slot` says, through the relay on the connection `dialled` names.
+async fn watch_slot(
+    route: Route<'_>,
+    enrollment: &WorkerEnrollment<'_>,
+    config: &AgentConfig,
+    journal: &DiagnosticJournal,
+    slots: &AgentSlots,
+    took: &Cell<bool>,
+    dialled: &Cell<Option<u64>>,
+) -> Result<SlotEnd, Failure> {
     let journal_id = journal.agent_identity()?;
     // What its hello names of the runs kept: one kept after it, it says again.
     let named = slots.kept_so_far();
-    let Some(mut slot) = timeout(REPLY_TIMEOUT, async {
-        let endpoint = endpoint(address, enrollment)?;
-        let channel = match relay {
-            Some(relay) => relay_channel(endpoint, relay).await?,
-            None => endpoint.connect().await?,
+    let relayed = matches!(route, Route::Relayed(_));
+    // Through the relay, until its home answers at one of its addresses again.
+    let direct = slots.direct_so_far();
+    let within = if relayed {
+        RELAYED_REPLY_TIMEOUT
+    } else {
+        REPLY_TIMEOUT
+    };
+    let Some(mut slot) = timeout(within, async {
+        let channel = match route {
+            Route::Address(address, None) => endpoint(address, enrollment)?.connect().await?,
+            Route::Address(address, Some(relay)) => {
+                relay_channel(endpoint(address, enrollment)?, relay).await?
+            }
+            // One connection for all its streams there, each its calls on it.
+            Route::Relayed(name) => {
+                let (channel, shared) = slots
+                    .relayed(name, || relayed_channel(name, enrollment))
+                    .await?;
+                dialled.set(Some(shared));
+                channel
+            }
         };
         let (outgoing, receiver) = mpsc::channel(4);
         let mut hello = AgentWorkerHello {
@@ -1318,9 +1454,16 @@ pub async fn watch_agent_slot(
                         .collect(),
                 )
             }),
+            provisioning: config
+                .signed_in
+                .as_ref()
+                .map(|_| slots.provisioning.clone()),
+            relays: slots.relays.clone(),
+            previews: relayed.then(|| slots.relayed_previews.clone()),
             reserve_before_transfer: hello.reserve_before_transfer,
             checkpoint_limits: CheckpointLimits::of(hello.takes_large_checkpoints),
             problem: None,
+            keeps_helpers: hello.keeps_helpers,
         }))
     })
     .await??
@@ -1333,6 +1476,8 @@ pub async fn watch_agent_slot(
             message = slot.message() => message?,
             // A run kept since its hello, as when another stream of it ended: it says its hello again, naming that one.
             () = slots.kept_since(named) => return Ok(SlotEnd::Served),
+            // Waiting through the relay, its home answers at one of its addresses again: the next stream opens there.
+            () = slots.direct_since(direct), if relayed => return Ok(SlotEnd::Served),
         };
         break match message {
             // Only ever sent between runs, to a worker whose hello says it can: then the next instruction, on this stream.
@@ -1360,11 +1505,24 @@ pub async fn watch_agent_slot(
             }
             HomeMessage::Resume(resume) => {
                 slots.took(took);
-                if !valid_id(&resume.run_id, "war_") {
+                if !valid_id(&resume.run_id, "war_")
+                    || resume.helpers.len() > 64
+                    || resume
+                        .helpers
+                        .iter()
+                        .any(|helper| !valid_id(&helper.command_id, "proc_"))
+                {
                     return Err(invalid("The home sent an invalid run to take up").into());
                 }
-                let (outcome, exit_code) =
-                    resume_run(&mut slot, config, journal, slots, &resume.run_id).await?;
+                let (outcome, exit_code) = resume_run(
+                    &mut slot,
+                    config,
+                    journal,
+                    slots,
+                    &resume.run_id,
+                    resume.helpers,
+                )
+                .await?;
                 AgentRunExit {
                     run_id: resume.run_id,
                     outcome: outcome.into(),
@@ -1623,6 +1781,8 @@ async fn execute(
             skills: skill_directory,
             tools,
             reservation,
+            managed: None,
+            listener: None,
         },
         Serving::Started,
     )
@@ -1637,6 +1797,10 @@ struct Running {
     skills: Option<SkillDirectory>,
     tools: Vec<String>,
     reservation: Reservation,
+    /// Its commands and helpers, where a kept run brings them back with it.
+    managed: Option<ManagedCommands>,
+    /// Where its agents reach the home's tools: the same port through its stream ending, as they were told it.
+    listener: Option<TcpListener>,
 }
 
 /// Serves a run on this stream until it ends: stopped, its agent gone, or its home's stream lost. A kept run whose home's
@@ -1659,23 +1823,42 @@ async fn serve_run(
         .transpose()?
         .unwrap_or_default()
         .to_owned();
+    // The listener stays on worker loopback. The home checks both the current run and the MCP session token.
+    if running.run.tools && running.listener.is_none() {
+        running.listener = Some(TcpListener::bind(("127.0.0.1", 0)).await?);
+    }
+    // A kept run's lease is its own (serve_agent): so are its commands'.
+    let first = if running.run.keep {
+        Instant::now() + MAX_LEASE
+    } else {
+        slot.until
+    };
+    let mut managed = match running.managed.take() {
+        Some(managed) => managed,
+        None => ManagedCommands::new(
+            &running.run.run_id,
+            &running.workspace.root,
+            &running.unit.name,
+            &running.tools,
+            slot.outgoing.clone(),
+            first,
+            running.run.keep && slot.keeps_helpers,
+        ),
+    };
     let run = &running.run;
-    let result = match run.tools {
-        true => {
-            // The listener stays on worker loopback. The home checks both
-            // the current run and the MCP session token.
-            let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let result = match &running.listener {
+        Some(listener) => {
             let tools_port = listener.local_addr()?.port();
             let channel = slot.channel.clone();
             tokio::select! {
-                result = serve_agent(slot, &mut running.unit, run, config, &running.workspace, tools_port, &skills_path, &running.tools, serving) => result,
+                result = serve_agent(slot, &mut running.unit, run, config, &running.workspace, tools_port, &skills_path, &mut managed, &serving) => result,
                 bridge = forward_tools(listener, channel, &run.run_id) => {
                     bridge?;
                     Err(invalid("The worker tool bridge stopped").into())
                 }
             }
         }
-        false => {
+        None => {
             serve_agent(
                 slot,
                 &mut running.unit,
@@ -1684,14 +1867,16 @@ async fn serve_run(
                 &running.workspace,
                 0,
                 &skills_path,
-                &running.tools,
-                serving,
+                &mut managed,
+                &serving,
             )
             .await
         }
     };
     let lost = matches!(result, Err(_) | Ok((AgentRunOutcome::Unconfirmed, _)));
     if running.run.keep && lost && !cgroup_empty(&running.unit.group) {
+        // Its helpers go on, where its home takes them up again; anything else of it stops.
+        managed.detach();
         let Running {
             run,
             unit,
@@ -1699,10 +1884,22 @@ async fn serve_run(
             skills,
             tools,
             reservation,
+            listener,
+            ..
         } = running;
-        slots.detach(run, unit, workspace, skills, tools, reservation);
+        slots.detach(
+            run,
+            unit,
+            workspace,
+            skills,
+            tools,
+            reservation,
+            managed,
+            listener,
+        );
         return result;
     }
+    drop(managed);
     if !stop_group(&running.unit.name, &running.unit.group).await {
         return Ok((AgentRunOutcome::Unconfirmed, None));
     }
@@ -1717,6 +1914,7 @@ async fn resume_run(
     journal: &DiagnosticJournal,
     slots: &AgentSlots,
     run_id: &str,
+    helpers: Vec<AgentHelperResume>,
 ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
     let Some(kept) = slots.take(run_id) else {
         if slots.serve(run_id).is_none() {
@@ -1755,8 +1953,10 @@ async fn resume_run(
             skills: kept.skills,
             tools: kept.tools,
             reservation: kept.reservation,
+            managed: kept.managed,
+            listener: kept.listener,
         },
-        Serving::Resumed,
+        Serving::Resumed(helpers),
     )
     .await
 }

@@ -41,7 +41,7 @@ function Bar({
   return (
     <ProjectTabs
       tabs={tabs}
-      current="meridian"
+      current="kestrel"
       lights="none"
       onSelect={onSelect ?? vi.fn()}
       onClose={vi.fn()}
@@ -112,16 +112,16 @@ describe('dragging a project’s tab along the bar', () => {
     const onReorder = vi.fn()
     render(<Bar initial={FOUR} onReorder={onReorder} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 270)
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 270)
     // Its leading edge has passed the middles of Halyard and Tessera: they give way by a tab, Ferrous stays.
-    expect(shift('Meridian')).toBe('translateX(250px)')
+    expect(shift('Kestrel')).toBe('translateX(250px)')
     expect(shift('Halyard')).toBe(`translateX(-${STEP}px)`)
     expect(shift('Tessera')).toBe(`translateX(-${STEP}px)`)
     expect(shift('Ferrous')).toBe('')
-    pointer('pointerUp', 'Meridian', 270)
-    expect(onReorder).toHaveBeenCalledExactlyOnceWith('meridian', 'ferrous')
-    expect(order()).toEqual(['Halyard', 'Tessera', 'Meridian', 'Ferrous'])
+    pointer('pointerUp', 'Kestrel', 270)
+    expect(onReorder).toHaveBeenCalledExactlyOnceWith('kestrel', 'ferrous')
+    expect(order()).toEqual(['Halyard', 'Tessera', 'Kestrel', 'Ferrous'])
     expect(list().querySelectorAll('li[style*="transform"]')).toHaveLength(0)
   })
 
@@ -134,10 +134,10 @@ describe('dragging a project’s tab along the bar', () => {
     expect(shift('Ferrous')).toBe('translateX(-170px)')
     expect(shift('Halyard')).toBe(`translateX(${STEP}px)`)
     expect(shift('Tessera')).toBe(`translateX(${STEP}px)`)
-    expect(shift('Meridian')).toBe('')
+    expect(shift('Kestrel')).toBe('')
     pointer('pointerUp', 'Ferrous', 150)
     expect(onReorder).toHaveBeenCalledExactlyOnceWith('ferrous', 'halyard')
-    expect(order()).toEqual(['Meridian', 'Ferrous', 'Halyard', 'Tessera'])
+    expect(order()).toEqual(['Kestrel', 'Ferrous', 'Halyard', 'Tessera'])
   })
 
   it('goes no further than the first place and the last, however far the pointer goes', () => {
@@ -152,7 +152,7 @@ describe('dragging a project’s tab along the bar', () => {
     pointer('pointerUp', 'Tessera', 2000)
     // To the end: before nothing.
     expect(onReorder).toHaveBeenCalledExactlyOnceWith('tessera', null)
-    expect(order()).toEqual(['Meridian', 'Halyard', 'Ferrous', 'Tessera'])
+    expect(order()).toEqual(['Kestrel', 'Halyard', 'Ferrous', 'Tessera'])
   })
 
   it('lets go where it was taken from without moving anything', () => {
@@ -164,7 +164,7 @@ describe('dragging a project’s tab along the bar', () => {
     expect(shift('Halyard')).toBe('translateX(20px)')
     pointer('pointerUp', 'Halyard', 140)
     expect(onReorder).not.toHaveBeenCalled()
-    expect(order()).toEqual(['Meridian', 'Halyard', 'Tessera', 'Ferrous'])
+    expect(order()).toEqual(['Kestrel', 'Halyard', 'Tessera', 'Ferrous'])
   })
 
   it('takes a press that doesn’t move as a click, which switches to the tab', () => {
@@ -186,30 +186,30 @@ describe('dragging a project’s tab along the bar', () => {
     const onSelect = vi.fn()
     render(<Bar initial={FOUR} onSelect={onSelect} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 270)
-    pointer('pointerUp', 'Meridian', 270)
-    fireEvent.click(button('Meridian'))
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 270)
+    pointer('pointerUp', 'Kestrel', 270)
+    fireEvent.click(button('Kestrel'))
     expect(onSelect).not.toHaveBeenCalled()
     act(() => void vi.advanceTimersByTime(0))
-    fireEvent.click(button('Meridian'))
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith('meridian')
+    fireEvent.click(button('Kestrel'))
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('kestrel')
   })
 
   it('puts the tab back on Escape, and the release after it moves nothing', () => {
     const onReorder = vi.fn()
     render(<Bar initial={FOUR} onReorder={onReorder} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 270)
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 270)
     // Another key does nothing to the drag.
-    fireEvent.keyDown(button('Meridian'), { key: 'Enter' })
-    expect(shift('Meridian')).toBe('translateX(250px)')
-    fireEvent.keyDown(button('Meridian'), { key: 'Escape' })
+    fireEvent.keyDown(button('Kestrel'), { key: 'Enter' })
+    expect(shift('Kestrel')).toBe('translateX(250px)')
+    fireEvent.keyDown(button('Kestrel'), { key: 'Escape' })
     expect(list().querySelectorAll('li[style*="transform"]')).toHaveLength(0)
-    pointer('pointerUp', 'Meridian', 270)
+    pointer('pointerUp', 'Kestrel', 270)
     expect(onReorder).not.toHaveBeenCalled()
-    expect(order()).toEqual(['Meridian', 'Halyard', 'Tessera', 'Ferrous'])
+    expect(order()).toEqual(['Kestrel', 'Halyard', 'Tessera', 'Ferrous'])
   })
 
   it.each([
@@ -219,37 +219,37 @@ describe('dragging a project’s tab along the bar', () => {
     const onReorder = vi.fn()
     render(<Bar initial={FOUR} onReorder={onReorder} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 270)
-    pointer(type, 'Meridian', 270)
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 270)
+    pointer(type, 'Kestrel', 270)
     expect(list().querySelectorAll('li[style*="transform"]')).toHaveLength(0)
     expect(onReorder).not.toHaveBeenCalled()
-    expect(order()).toEqual(['Meridian', 'Halyard', 'Tessera', 'Ferrous'])
+    expect(order()).toEqual(['Kestrel', 'Halyard', 'Tessera', 'Ferrous'])
   })
 
   it('takes a move with no button down as hover after a missed release, moving nothing', () => {
     const onReorder = vi.fn()
     render(<Bar initial={FOUR} onReorder={onReorder} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 270, { buttons: 0 })
-    pointer('pointerMove', 'Meridian', 300, { buttons: 0 })
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 270, { buttons: 0 })
+    pointer('pointerMove', 'Kestrel', 300, { buttons: 0 })
     expect(list().querySelectorAll('li[style*="transform"]')).toHaveLength(0)
-    pointer('pointerUp', 'Meridian', 300)
+    pointer('pointerUp', 'Kestrel', 300)
     expect(onReorder).not.toHaveBeenCalled()
   })
 
   it('follows only the pointer that pressed', () => {
     render(<Bar initial={FOUR} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 270, { pointerId: 2 })
-    expect(shift('Meridian')).toBe('')
-    pointer('pointerUp', 'Meridian', 270, { pointerId: 2 })
-    pointer('pointerCancel', 'Meridian', 270, { pointerId: 2 })
-    pointer('lostPointerCapture', 'Meridian', 270, { pointerId: 2 })
-    pointer('pointerMove', 'Meridian', 270)
-    expect(shift('Meridian')).toBe('translateX(250px)')
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 270, { pointerId: 2 })
+    expect(shift('Kestrel')).toBe('')
+    pointer('pointerUp', 'Kestrel', 270, { pointerId: 2 })
+    pointer('pointerCancel', 'Kestrel', 270, { pointerId: 2 })
+    pointer('lostPointerCapture', 'Kestrel', 270, { pointerId: 2 })
+    pointer('pointerMove', 'Kestrel', 270)
+    expect(shift('Kestrel')).toBe('translateX(250px)')
   })
 
   it.each([
@@ -259,22 +259,22 @@ describe('dragging a project’s tab along the bar', () => {
     const onReorder = vi.fn()
     render(<Bar initial={FOUR} onReorder={onReorder} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20, more)
-    pointer('pointerMove', 'Meridian', 270)
-    pointer('pointerUp', 'Meridian', 270)
+    pointer('pointerDown', 'Kestrel', 20, more)
+    pointer('pointerMove', 'Kestrel', 270)
+    pointer('pointerUp', 'Kestrel', 270)
     expect(list().querySelectorAll('li[style*="transform"]')).toHaveLength(0)
     expect(onReorder).not.toHaveBeenCalled()
   })
 
   it('keeps every tab where it is without a way to reorder them', () => {
-    render(<ProjectTabs tabs={FOUR} current="meridian" lights="none" onSelect={vi.fn()} onClose={vi.fn()} />)
+    render(<ProjectTabs tabs={FOUR} current="kestrel" lights="none" onSelect={vi.fn()} onClose={vi.fn()} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 270)
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 270)
     expect(list().querySelectorAll('li[style*="transform"]')).toHaveLength(0)
-    button('Meridian').focus()
-    fireEvent.keyDown(button('Meridian'), { key: 'ArrowRight', altKey: true, shiftKey: true })
-    expect(order()).toEqual(['Meridian', 'Halyard', 'Tessera', 'Ferrous'])
+    button('Kestrel').focus()
+    fireEvent.keyDown(button('Kestrel'), { key: 'ArrowRight', altKey: true, shiftKey: true })
+    expect(order()).toEqual(['Kestrel', 'Halyard', 'Tessera', 'Ferrous'])
   })
 
   it('keeps a project still being made at the end: it doesn’t move, and nothing lands after it', () => {
@@ -296,35 +296,35 @@ describe('dragging a project’s tab along the bar', () => {
     expect(shift('Tessera')).toBe(`translateX(${STEP}px)`)
     pointer('pointerUp', 'Tessera', 900)
     expect(onReorder).toHaveBeenCalledExactlyOnceWith('tessera', 'draft')
-    expect(order()).toEqual(['Meridian', 'Halyard', 'Ferrous', 'Tessera', 'Draft'])
+    expect(order()).toEqual(['Kestrel', 'Halyard', 'Ferrous', 'Tessera', 'Draft'])
   })
 
   it('scrolls the tabs while the pointer is held at an edge, the tab going with it', () => {
     const six = [...FOUR, extra('ledger', 'Ledger'), extra('infra', 'Infra')]
     render(<Bar initial={six} />)
     layOut(300)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 290)
-    expect(shift('Meridian')).toBe('translateX(270px)')
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 290)
+    expect(shift('Kestrel')).toBe('translateX(270px)')
     act(() => void vi.advanceTimersToNextFrame())
     expect(list().scrollLeft).toBe(10)
-    expect(shift('Meridian')).toBe('translateX(280px)')
+    expect(shift('Kestrel')).toBe('translateX(280px)')
     act(() => void vi.advanceTimersToNextFrame())
-    expect(shift('Meridian')).toBe('translateX(290px)')
+    expect(shift('Kestrel')).toBe('translateX(290px)')
     // Away from the edge, it stops.
-    pointer('pointerMove', 'Meridian', 150)
+    pointer('pointerMove', 'Kestrel', 150)
     act(() => void vi.advanceTimersToNextFrame())
     expect(list().scrollLeft).toBe(20)
     // At the start's edge, back the other way, as far as the start.
-    pointer('pointerMove', 'Meridian', 10)
+    pointer('pointerMove', 'Kestrel', 10)
     act(() => void vi.advanceTimersToNextFrame())
     act(() => void vi.advanceTimersToNextFrame())
     act(() => void vi.advanceTimersToNextFrame())
     expect(list().scrollLeft).toBe(0)
-    expect(shift('Meridian')).toBe('')
-    pointer('pointerUp', 'Meridian', 10)
+    expect(shift('Kestrel')).toBe('')
+    pointer('pointerUp', 'Kestrel', 10)
     // Let go, it scrolls no more.
-    pointer('pointerMove', 'Meridian', 290, { buttons: 0 })
+    pointer('pointerMove', 'Kestrel', 290, { buttons: 0 })
     act(() => void vi.advanceTimersToNextFrame())
     expect(list().scrollLeft).toBe(0)
   })
@@ -345,13 +345,13 @@ describe('dragging a tab where the browser animates', () => {
   it('lets the tab follow the pointer, and lands it, with nothing of the list’s motion pulling it back', () => {
     render(<Bar initial={FOUR} />)
     layOut(600)
-    pointer('pointerDown', 'Meridian', 20)
-    pointer('pointerMove', 'Meridian', 100)
-    pointer('pointerMove', 'Meridian', 180)
-    pointer('pointerMove', 'Meridian', 270)
-    expect(shift('Meridian')).toBe('translateX(250px)')
-    pointer('pointerUp', 'Meridian', 270)
-    expect(order()).toEqual(['Halyard', 'Tessera', 'Meridian', 'Ferrous'])
+    pointer('pointerDown', 'Kestrel', 20)
+    pointer('pointerMove', 'Kestrel', 100)
+    pointer('pointerMove', 'Kestrel', 180)
+    pointer('pointerMove', 'Kestrel', 270)
+    expect(shift('Kestrel')).toBe('translateX(250px)')
+    pointer('pointerUp', 'Kestrel', 270)
+    expect(order()).toEqual(['Halyard', 'Tessera', 'Kestrel', 'Ferrous'])
     expect(animated).toEqual([])
   })
 })
@@ -365,23 +365,23 @@ describe('moving a project’s tab by key', () => {
     render(<Bar initial={FOUR} onReorder={onReorder} />)
     expect(key('Halyard', 'ArrowRight')).toBe(false)
     expect(onReorder).toHaveBeenLastCalledWith('halyard', 'ferrous')
-    expect(order()).toEqual(['Meridian', 'Tessera', 'Halyard', 'Ferrous'])
+    expect(order()).toEqual(['Kestrel', 'Tessera', 'Halyard', 'Ferrous'])
     key('Halyard', 'ArrowRight')
     expect(onReorder).toHaveBeenLastCalledWith('halyard', null)
-    expect(order()).toEqual(['Meridian', 'Tessera', 'Ferrous', 'Halyard'])
+    expect(order()).toEqual(['Kestrel', 'Tessera', 'Ferrous', 'Halyard'])
     key('Halyard', 'ArrowLeft')
     expect(onReorder).toHaveBeenLastCalledWith('halyard', 'ferrous')
-    expect(order()).toEqual(['Meridian', 'Tessera', 'Halyard', 'Ferrous'])
+    expect(order()).toEqual(['Kestrel', 'Tessera', 'Halyard', 'Ferrous'])
   })
 
   it('goes no further than the first place and the last, nor past a project still being made', () => {
     const onReorder = vi.fn()
     render(<Bar initial={[...FOUR, extra('draft', 'Draft', true)]} onReorder={onReorder} />)
-    key('Meridian', 'ArrowLeft')
+    key('Kestrel', 'ArrowLeft')
     key('Ferrous', 'ArrowRight')
     key('Draft', 'ArrowLeft')
     expect(onReorder).not.toHaveBeenCalled()
-    expect(order()).toEqual(['Meridian', 'Halyard', 'Tessera', 'Ferrous', 'Draft'])
+    expect(order()).toEqual(['Kestrel', 'Halyard', 'Tessera', 'Ferrous', 'Draft'])
   })
 
   it.each([
@@ -409,18 +409,18 @@ describe('more tabs open than fit', () => {
 
   it('keeps the tab with the window in sight by where it is laid out, not where it shows while it slides', () => {
     const tabs = (current: string) => <ProjectTabs tabs={MANY} current={current} lights="none" onSelect={vi.fn()} onClose={vi.fn()} />
-    const { rerender } = render(tabs('meridian'))
+    const { rerender } = render(tabs('kestrel'))
     layOut(250)
     const element = list()
     rerender(tabs('infra'))
     expect(element.scrollLeft).toBe(5 * STEP + WIDTH - 250)
-    rerender(tabs('meridian'))
+    rerender(tabs('kestrel'))
     expect(element.scrollLeft).toBe(0)
   })
 
   it('leaves tabs that all fit unscrolled, though one sliding into its place shows past the end', () => {
     const tabs = (current: string) => <ProjectTabs tabs={MANY} current={current} lights="none" onSelect={vi.fn()} onClose={vi.fn()} />
-    const { rerender } = render(tabs('meridian'))
+    const { rerender } = render(tabs('kestrel'))
     layOut(600)
     const element = list()
     // The last tab slides in from 100 px further on; the bar stops clear of its fading edge where it can.
@@ -437,7 +437,7 @@ describe('more tabs open than fit', () => {
   it('offers every open project in a menu once they scroll, with what waits on you in each', async () => {
     const onSelect = vi.fn()
     vi.useRealTimers()
-    render(<ProjectTabs tabs={MANY} current="meridian" lights="none" onSelect={onSelect} onClose={vi.fn()} />)
+    render(<ProjectTabs tabs={MANY} current="kestrel" lights="none" onSelect={onSelect} onClose={vi.fn()} />)
     expect(nav().queryByRole('button', { name: 'All open projects' })).toBeNull()
     layOut(300)
     fireEvent.scroll(list())
@@ -451,7 +451,7 @@ describe('more tabs open than fit', () => {
     await userEvent.click(nav().getByRole('button', { name: 'All open projects' }))
     const menu = within(await screen.findByRole('menu', { name: 'All open projects' }))
     expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Meridian',
+      'Kestrel',
       'Halyard, 2 calls wait on you',
       'Tessera',
       'Ferrous',
@@ -463,7 +463,7 @@ describe('more tabs open than fit', () => {
   })
 
   it('moves them across with a wheel that turns up and down', () => {
-    render(<ProjectTabs tabs={MANY} current="meridian" lights="none" onSelect={vi.fn()} onClose={vi.fn()} />)
+    render(<ProjectTabs tabs={MANY} current="kestrel" lights="none" onSelect={vi.fn()} onClose={vi.fn()} />)
     layOut(300)
     expect(fireEvent.wheel(list(), { deltaY: 40, deltaX: 0 })).toBe(false)
     expect(list().scrollLeft).toBe(40)
@@ -473,7 +473,7 @@ describe('more tabs open than fit', () => {
   })
 
   it('leaves the wheel alone while every tab fits', () => {
-    render(<ProjectTabs tabs={FOUR} current="meridian" lights="none" onSelect={vi.fn()} onClose={vi.fn()} />)
+    render(<ProjectTabs tabs={FOUR} current="kestrel" lights="none" onSelect={vi.fn()} onClose={vi.fn()} />)
     layOut(600)
     expect(fireEvent.wheel(list(), { deltaY: 40, deltaX: 0 })).toBe(true)
     expect(list().scrollLeft).toBe(0)

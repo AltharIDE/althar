@@ -5,7 +5,9 @@ import { device } from '../../../shared/words/device'
 
 /*
  * Althar's settings, by what each is about, as the Settings tab lists them
- * down its side and its address names them: the agents and the code hosts
+ * down its side and its address names them: the person's Althar account, as
+ * the card on top of the side opens it (in this computer's own window only,
+ * since another home's would be that home's); the agents and the code hosts
  * Althar works with, and the MCP servers and skills the agents are given;
  * then how its work goes (tasks, pull requests), where it runs (the home's
  * computers), its own ways (work on this computer, notifications, how it
@@ -57,23 +59,20 @@ export type SectionGroup =
   | { readonly title: string; readonly note?: string; readonly sections: ReadonlyArray<Section> }
 
 /**
- * The groups down the side. In a window on another computer's home, that home's sections under its name and what it
- * runs, then this computer's under This Mac, About among them; in this computer's own window, as GROUPS has them.
+ * The groups down the side. In a window on another computer's home, that home's sections under its name, then this
+ * computer's under This Mac, About among them; in this computer's own window, as GROUPS has them.
  */
-export const groupsFor = (home: {
-  readonly remote: boolean
-  readonly name: string
-  readonly system: string | null
-}): ReadonlyArray<SectionGroup> =>
+export const groupsFor = (home: { readonly remote: boolean; readonly name: string }): ReadonlyArray<SectionGroup> =>
   home.remote
     ? [
-        { title: home.name, ...(home.system === null ? {} : { note: home.system }), sections: HOME_SECTIONS },
+        { title: home.name, sections: HOME_SECTIONS },
         // Which Althar this is, its updates and what it reports are this computer's own too.
         { title: device.This, sections: [...CLIENT_SECTIONS, 'about'] },
       ]
     : GROUPS
 
 export const sectionText: Readonly<Record<Section, { readonly title: string; readonly icon: IconName }>> = {
+  account: { title: 'Your account', icon: 'session' },
   agents: { title: 'Agents', icon: 'agents' },
   'mcp-servers': { title: 'MCP servers', icon: 'plug' },
   skills: { title: 'Skills', icon: 'knowledge' },

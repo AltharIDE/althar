@@ -64,7 +64,7 @@ const thread = (overrides: Partial<ThreadSnapshot> = {}) =>
     items: [
       items.you('Add a retry'),
       items.thinks('Where is the call?'),
-      items.tool({ locations: [{ path: '/w/meridian/src/checkout.ts' }] }),
+      items.tool({ locations: [{ path: '/w/kestrel/src/checkout.ts' }] }),
       items.says('Found **it**.', 'claude-code', 'reply'),
       items.plan([{ content: 'Write the test', status: 'completed' }]),
       items.notice({ severity: 'warning', title: 'Context is filling up' }),
@@ -151,9 +151,9 @@ describe('a task', () => {
   it('offers a review posted and answered since Done and Keep for later, as Finished, with the suggestion', async () => {
     const reviewing = {
       product: 'github' as const,
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 1200,
-      url: 'https://github.com/meridian/api/pull/1200',
+      url: 'https://github.com/kestrel/api/pull/1200',
       title: 'Retry webhooks',
       author: 'ninemate',
       outside: false,
@@ -162,7 +162,7 @@ describe('a task', () => {
       findings: 0,
       blocking: 0,
       verdict: 'comment' as const,
-      posted: { url: 'https://github.com/meridian/api/pull/1200#pullrequestreview-1', at: '2026-10-14T09:00:00.000Z' },
+      posted: { url: 'https://github.com/kestrel/api/pull/1200#pullrequestreview-1', at: '2026-10-14T09:00:00.000Z' },
       waiting: false,
     }
     const { client } = fakeClient({
@@ -378,9 +378,9 @@ describe('a task', () => {
     const base = snapshot()
     const review = {
       product: 'github' as const,
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 1212,
-      url: 'https://github.com/meridian/api/pull/1212',
+      url: 'https://github.com/kestrel/api/pull/1212',
       title: 'Honour Retry-After on refund webhooks',
       author: 'ninemate',
       outside: true,
@@ -423,7 +423,7 @@ describe('a task', () => {
     await userEvent.keyboard('{Escape}')
 
     // Its draft: from outside, the lead would approve, and no verdict is chosen for the person.
-    const card = screen.getByRole('article', { name: /Review draft · GitHub · meridian\/api #1212/ })
+    const card = screen.getByRole('article', { name: /Review draft · GitHub · kestrel\/api #1212/ })
     expect(within(card).getByText('ninemate, from a fork · drafted by Claude Code')).toBeTruthy()
     for (const radio of within(card).getAllByRole('radio')) expect(radio.getAttribute('aria-checked')).toBe('false')
     await userEvent.click(within(card).getByRole('button', { name: 'Post review' }))
@@ -450,9 +450,9 @@ describe('a task', () => {
   it('says a team’s review reads with the network, and posts once drafted where the person’s setting says so', () => {
     const team = {
       product: 'github' as const,
-      repository: 'meridian/api',
+      repository: 'kestrel/api',
       number: 7,
-      url: 'https://github.com/meridian/api/pull/7',
+      url: 'https://github.com/kestrel/api/pull/7',
       title: 'Tidy',
       author: 'ana',
       outside: false,
@@ -471,7 +471,7 @@ describe('a task', () => {
     // From outside, the setting changes nothing: it waits for the person.
     expect(reachOf({ ...team, outside: true }, true).map((one) => one.words)).toContain('posts nothing until you do')
     expect(numberOf('gitlab', 4)).toBe('!4')
-    expect(reviewedUnfurl(team)).toMatchObject({ kind: 'change', key: 'PR #7', state: 'open', repository: 'meridian/api' })
+    expect(reviewedUnfurl(team)).toMatchObject({ kind: 'change', key: 'PR #7', state: 'open', repository: 'kestrel/api' })
   })
 
   it('files an issue at once from its card and has later ones filed at once, or asks first again, said to the coordinator', async () => {
@@ -486,7 +486,7 @@ describe('a task', () => {
               title: 'Filed at once',
               state: 'filed',
               direct: true,
-              issue: { key: 'MER-4', url: 'https://linear.app/m/issue/MER-4' },
+              issue: { key: 'KES-4', url: 'https://linear.app/m/issue/KES-4' },
               leftOff: ['Label “nonesuch”: Linear left it off.'],
             }),
           ],
@@ -514,24 +514,24 @@ describe('a task', () => {
             ...base.task,
             issue: {
               product: 'linear',
-              ref: 'MER-231',
-              key: 'MER-231',
+              ref: 'KES-231',
+              key: 'KES-231',
               title: 'Rate-limit refunds',
-              url: 'https://linear.app/m/issue/MER-231',
+              url: 'https://linear.app/m/issue/KES-231',
               status: { name: 'Todo', category: 'todo' },
               priority: null,
-              container: 'Meridian',
+              container: 'Kestrel',
             },
           },
         }),
       ),
     })
     withServices(<Task />, client)
-    await screen.findByRole('radiogroup', { name: 'What merging does to MER-231' })
+    await screen.findByRole('radiogroup', { name: 'What merging does to KES-231' })
     expect(screen.getByRole('radio', { name: 'Closes it' }).getAttribute('aria-checked')).toBe('true')
     const part = screen.getByRole('radio', { name: 'Part of it' })
     await userEvent.click(part)
-    await waitFor(() => expect(client.setTaskIssuePart).toHaveBeenCalledWith({ taskId: base.task.id, partOf: true, issue: 'MER-231' }))
+    await waitFor(() => expect(client.setTaskIssuePart).toHaveBeenCalledWith({ taskId: base.task.id, partOf: true, issue: 'KES-231' }))
   })
 
   it('heads its thread with each issue it came from, on any tracker, each with its own switch, shown at once', async () => {
@@ -553,7 +553,7 @@ describe('a task', () => {
           task: {
             ...base.task,
             issue: issue('linear', 'DEV-211'),
-            fromIssues: [issue('linear', 'DEV-211'), { ...issue('github', '#37', 'meridian/api#37'), partOf: true }],
+            fromIssues: [issue('linear', 'DEV-211'), { ...issue('github', '#37', 'kestrel/api#37'), partOf: true }],
           },
         }),
       ),
@@ -620,13 +620,13 @@ describe('a task', () => {
             changes: [],
             issue: {
               product: 'linear',
-              ref: 'MER-231',
-              key: 'MER-231',
+              ref: 'KES-231',
+              key: 'KES-231',
               title: 'Rate-limit refunds',
-              url: 'https://linear.app/m/issue/MER-231',
+              url: 'https://linear.app/m/issue/KES-231',
               status: { name: 'Todo', category: 'todo' },
               priority: null,
-              container: 'Meridian',
+              container: 'Kestrel',
             },
           },
         }),
@@ -634,7 +634,7 @@ describe('a task', () => {
     })
     withServices(<Task />, client)
     await screen.findByText('Rate-limit refunds')
-    expect(screen.queryByRole('radiogroup', { name: 'What merging does to MER-231' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'What merging does to KES-231' })).toBeNull()
   })
 
   it('shows the issues its lead drafted as cards in the thread, files them one by one or all at once, and waits on the person', async () => {
@@ -650,7 +650,7 @@ describe('a task', () => {
               draftId: 'idr_3',
               title: 'Old',
               state: 'filed',
-              issue: { key: 'MER-3', url: 'https://linear.app/m/issue/MER-3' },
+              issue: { key: 'KES-3', url: 'https://linear.app/m/issue/KES-3' },
             }),
           ],
           task: { ...base.task, phase: 'waiting' },
@@ -667,7 +667,7 @@ describe('a task', () => {
     await userEvent.click(screen.getByRole('button', { name: 'File all 2' }))
     await waitFor(() => expect(client.fileIssueDraft).toHaveBeenLastCalledWith({ draftId: 'idr_2', revision: 2 }))
     expect(client.fileIssueDraft).toHaveBeenCalledTimes(3)
-    expect(screen.getByRole('link', { name: /MER-3/ }).getAttribute('href')).toBe('https://linear.app/m/issue/MER-3')
+    expect(screen.getByRole('link', { name: /KES-3/ }).getAttribute('href')).toBe('https://linear.app/m/issue/KES-3')
     // The header says what it waits for, though no call does.
     expect(statusOf(thread({ items: [items.draft()], task: { ...base.task, phase: 'waiting' } }))).toEqual({
       status: TaskStatus.Yours,
@@ -692,13 +692,13 @@ describe('a task', () => {
         items.changes({
           changesId: 'ich_1',
           note: 'PR #1 opened.',
-          issues: [one('MER-231', [{ field: 'status', to: 'In Review' }])],
+          issues: [one('KES-231', [{ field: 'status', to: 'In Review' }])],
         }),
         items.changes({
           changesId: 'ich_2',
           state: 'applied',
           direct: true,
-          issues: [one('MER-231', [{ field: 'comment', to: 'Refunds share the charge limiter now.' }])],
+          issues: [one('KES-231', [{ field: 'comment', to: 'Refunds share the charge limiter now.' }])],
         }),
       ],
       task: { ...base.task, phase: 'waiting' },
@@ -731,7 +731,7 @@ describe('a task', () => {
               draftId: 'rdr_2',
               state: 'posted',
               verdict: 'changes',
-              review: { url: 'https://github.com/meridian/api/pull/1212#pullrequestreview-9', at: '2026-09-29T11:00:00.000Z' },
+              review: { url: 'https://github.com/kestrel/api/pull/1212#pullrequestreview-9', at: '2026-09-29T11:00:00.000Z' },
             }),
           ],
           task: { ...base.task, request: null },
@@ -743,7 +743,7 @@ describe('a task', () => {
     expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' })
     expect(screen.getByText('The lead suggests Comment')).toBeTruthy()
     expect(screen.getByRole('link', { name: /Open on GitHub/ }).getAttribute('href')).toBe(
-      'https://github.com/meridian/api/pull/1212#pullrequestreview-9',
+      'https://github.com/kestrel/api/pull/1212#pullrequestreview-9',
     )
     // Not a review task: no reach under its header.
     expect(screen.queryByLabelText('What this review’s lead can reach')).toBeNull()
@@ -920,7 +920,7 @@ describe('a task', () => {
 
   it('names its branch and what of it isn’t pushed, pushes it quietly, and offers connecting its host, which opens its pull request', async () => {
     const file: ChangedFile = { path: 'src/checkout.ts', from: null, status: 'modified', add: 4, del: 1, binary: false, uncommitted: false }
-    const page = 'https://github.com/meridian/api/compare/main...althar/add-a-retry?expand=1'
+    const page = 'https://github.com/kestrel/api/compare/main...althar/add-a-retry?expand=1'
     const at = (remote: { pushed: boolean; ahead: number | null }, phase: ThreadSnapshot['task']['phase'] = 'ready') => {
       const base = thread({ session: null })
       return {
@@ -933,8 +933,8 @@ describe('a task', () => {
           commits: 2,
           here: [
             {
-              repository: 'meridian',
-              name: 'meridian',
+              repository: 'kestrel',
+              name: 'kestrel',
               branch: 'main',
               head: 'abc111',
               remote: { name: 'origin', branch: 'althar/add-a-retry', newPullRequest: page, ...remote },
@@ -974,7 +974,7 @@ describe('a task', () => {
     expect(outputs.queryByText(/Not on origin/)).toBeNull()
     await userEvent.click(outputs.getByRole('button', { name: 'Push to origin' }))
     await waitFor(() =>
-      expect(client.pushBranch).toHaveBeenCalledWith({ taskId: 't1', heads: [{ repository: 'meridian', head: 'abc111' }] }),
+      expect(client.pushBranch).toHaveBeenCalledWith({ taskId: 't1', heads: [{ repository: 'kestrel', head: 'abc111' }] }),
     )
     view.unmount()
 
@@ -1007,8 +1007,8 @@ describe('a task', () => {
           commits: 2,
           here: [
             {
-              repository: 'meridian',
-              name: 'meridian',
+              repository: 'kestrel',
+              name: 'kestrel',
               branch: 'main',
               head: 'abc111',
               remote: remote === null ? null : { ...remote, branch: 'althar/add-a-retry' },
@@ -1050,8 +1050,8 @@ describe('a task', () => {
           commits: 1,
           here: [
             {
-              repository: 'meridian',
-              name: 'meridian',
+              repository: 'kestrel',
+              name: 'kestrel',
               branch: 'main',
               head: 'abc111',
               remote: { name: 'origin', branch: 'althar/add-a-retry', newPullRequest: null, pushed: false, ahead: 1 },
@@ -1301,7 +1301,7 @@ describe('a task', () => {
   it('opens on its outputs once ready, switches faces by c and o, and goes back on Escape', async () => {
     const onBack = vi.fn()
     const file: ChangedFile = { path: 'src/checkout.ts', from: null, status: 'modified', add: 4, del: 1, binary: false, uncommitted: false }
-    const here = [{ repository: 'meridian', name: 'meridian', branch: 'main', head: 'abc111' }]
+    const here = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', head: 'abc111' }]
     const base = thread({ session: null })
     const { client } = fakeClient({
       getThread: vi.fn(async () => ({ ...base, task: { ...base.task, phase: 'ready' as const, files: [file], commits: 1, here } })),
@@ -1313,9 +1313,7 @@ describe('a task', () => {
     expect(outputs.getByText('checkout.ts')).toBeTruthy()
     expect(screen.getByText('Ready to accept')).toBeTruthy()
     await userEvent.click(outputs.getByRole('button', { name: 'Merge into main on this Mac' }))
-    await waitFor(() =>
-      expect(client.mergeHere).toHaveBeenCalledWith({ taskId: 't1', heads: [{ repository: 'meridian', head: 'abc111' }] }),
-    )
+    await waitFor(() => expect(client.mergeHere).toHaveBeenCalledWith({ taskId: 't1', heads: [{ repository: 'kestrel', head: 'abc111' }] }))
     // c for the conversation, o for the outputs; not while typing.
     await userEvent.keyboard('c')
     expect(await screen.findByRole('region', { name: 'Thread' })).toBeTruthy()
@@ -1330,7 +1328,7 @@ describe('a task', () => {
   })
 
   it('says what merged here and whether its remote has it, and pushes it when the person says', async () => {
-    const merged = [{ repository: 'meridian', name: 'meridian', branch: 'main', remote: 'origin/main', ahead: 1 }]
+    const merged = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', remote: 'origin/main', ahead: 1 }]
     const base = thread({ session: null })
     const { client } = fakeClient({
       getThread: vi.fn(async () => ({ ...base, task: { ...base.task, phase: 'settled' as const, merged } })),
@@ -1364,7 +1362,7 @@ describe('a task', () => {
           task: {
             ...base.task,
             phase: 'settled' as const,
-            merged: merged.map((one) => ({ repository: 'meridian', name: 'meridian', branch: 'main', ...one })),
+            merged: merged.map((one) => ({ repository: 'kestrel', name: 'kestrel', branch: 'main', ...one })),
           },
         })),
       }).client
@@ -1381,7 +1379,7 @@ describe('a task', () => {
 
   it('offers to have the lead settle a merge that conflicts, in words it acts on', async () => {
     const file: ChangedFile = { path: 'README.md', from: null, status: 'modified', add: 1, del: 1, binary: false, uncommitted: false }
-    const here = [{ repository: 'meridian', name: 'meridian', branch: 'main', head: 'abc111' }]
+    const here = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', head: 'abc111' }]
     const base = thread({ session: null })
     const { client } = fakeClient({
       getThread: vi.fn(async () => ({ ...base, task: { ...base.task, phase: 'ready' as const, files: [file], commits: 1, here } })),
@@ -1466,7 +1464,7 @@ describe('a task', () => {
       ['api', 'main', 'a.ts'],
       ['web', 'develop', 'b.ts, c.ts'],
     ])
-    expect(conflictsOf('README.md', [{ name: 'meridian', branch: 'trunk' }])).toEqual([{ name: null, branch: 'trunk', files: 'README.md' }])
+    expect(conflictsOf('README.md', [{ name: 'kestrel', branch: 'trunk' }])).toEqual([{ name: null, branch: 'trunk', files: 'README.md' }])
   })
 
   it('stays on the conversation the person is reading when the task becomes ready', async () => {
@@ -1494,7 +1492,7 @@ describe('a task', () => {
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Accept and merge' }))
     await waitFor(() =>
-      expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' }),
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/kestrel/api/pull/12' }),
     )
     expect(screen.queryByRole('button', { name: 'Ask for changes' })).toBeNull()
   })
@@ -1515,7 +1513,7 @@ describe('a task', () => {
 
   it('counts what is left to push as soon as a push ends, its button busy until the card read since is shown', async () => {
     const base = thread()
-    const url = 'https://github.com/meridian/api/pull/12'
+    const url = 'https://github.com/kestrel/api/pull/12'
     const ready = (unpushed: number): ThreadSnapshot => ({
       ...base,
       task: { ...base.task, phase: 'ready' as const, changes: [change({ draft: false, localHead: 'def456', unpushed })], commits: 10 },
@@ -2751,7 +2749,7 @@ describe('a task', () => {
   })
 
   it('marks each of its draft pull requests ready from its menu, in turn', async () => {
-    const drafts = [change({ draft: true }), change({ draft: true, number: 1207, url: 'https://github.com/meridian/web/pull/1207' })]
+    const drafts = [change({ draft: true }), change({ draft: true, number: 1207, url: 'https://github.com/kestrel/web/pull/1207' })]
     const { client, offered } = await taskMenu(
       { phase: 'ready', actions: ['abandon'], changes: [...drafts, change({ state: 'merged' })] },
       null,
@@ -3090,7 +3088,7 @@ describe('a task', () => {
     const interrupted = fakeClient({
       getThread: vi.fn(async () => {
         const base = thread({ session: null, task: { ...snapshot().task, phase: 'stopped', commits: 2, actions: ['stop', 'abandon'] } })
-        const here = [{ repository: 'meridian', name: 'meridian', branch: 'main', head: 'abc111', remote: pushed }]
+        const here = [{ repository: 'kestrel', name: 'kestrel', branch: 'main', head: 'abc111', remote: pushed }]
         return { ...base, task: { ...base.task, here } }
       }),
     })
@@ -3443,7 +3441,7 @@ describe('a task', () => {
     })
     withServices(<Task />, client)
     const line = await screen.findByRole('button', { name: /Allowed 1 request/ })
-    expect(line.textContent).toContain('by meridian’s rules')
+    expect(line.textContent).toContain('by kestrel’s rules')
     await userEvent.click(line)
     expect(await screen.findByText('commands starting “git status”')).toBeTruthy()
   })
@@ -4333,7 +4331,7 @@ describe('a task', () => {
 describe('a task’s outputs before it has made anything', () => {
   const at = (task: Partial<ThreadSnapshot['task']>, more: Partial<ThreadSnapshot> = {}) => {
     const base = snapshot()
-    return snapshot({ ...more, task: { ...base.task, worktree: '/w/meridian', ...task } })
+    return snapshot({ ...more, task: { ...base.task, worktree: '/w/kestrel', ...task } })
   }
 
   it('says what is true by how the task stands', () => {
@@ -4363,13 +4361,13 @@ describe('a task’s outputs before it has made anything', () => {
         {},
         {
           items: [
-            items.tool({ locations: [{ path: '/w/meridian/README.md' }] }),
-            items.tool({ locations: [{ path: '/w/meridian/src/checkout.ts' }, { path: '/Users/me/.codex/memories/MEMORY.md' }] }),
+            items.tool({ locations: [{ path: '/w/kestrel/README.md' }] }),
+            items.tool({ locations: [{ path: '/w/kestrel/src/checkout.ts' }, { path: '/Users/me/.codex/memories/MEMORY.md' }] }),
             items.says('Looking.'),
             items.tool({ toolKind: 'execute', command: "nl -ba src/retry.ts | sed -n '1,40p'; cat ../elsewhere.md" }),
-            items.tool({ locations: [{ path: '/w/meridian/README.md' }] }),
+            items.tool({ locations: [{ path: '/w/kestrel/README.md' }] }),
             // Out of the folder by way of it: not the task's.
-            items.tool({ locations: [{ path: '/w/meridian/../private.txt' }] }),
+            items.tool({ locations: [{ path: '/w/kestrel/../private.txt' }] }),
             items.tool({ toolKind: 'execute', command: 'cat src/../../outside.md ./src/./a.ts' }),
           ],
         },
@@ -4377,7 +4375,7 @@ describe('a task’s outputs before it has made anything', () => {
     )
     expect(looked).toEqual(['src/a.ts', 'README.md', 'src/retry.ts', 'src/checkout.ts'])
     // Before its folder is made, a path can't be said to be the task's.
-    const homeless = at({ worktree: null }, { items: [items.tool({ locations: [{ path: '/w/meridian/README.md' }] })] })
+    const homeless = at({ worktree: null }, { items: [items.tool({ locations: [{ path: '/w/kestrel/README.md' }] })] })
     expect(lookedOf(homeless)).toEqual([])
   })
 
@@ -4406,7 +4404,7 @@ describe('a task’s outputs before it has made anything', () => {
     expect(readsOf("sed --in-place 's/a/b/' src/c.ts")).toEqual([])
     // A redirect's file isn't read; after a cd, a relative path is from somewhere else.
     expect(readsOf('cat a.ts > copied.ts; head -n 3 b.ts 2> err.log')).toEqual(['a.ts', 'b.ts'])
-    expect(readsOf('cat x.ts; cd /outside && cat private.txt /w/meridian/c.ts')).toEqual(['x.ts', '/w/meridian/c.ts'])
+    expect(readsOf('cat x.ts; cd /outside && cat private.txt /w/kestrel/c.ts')).toEqual(['x.ts', '/w/kestrel/c.ts'])
     // A name with a space, quoted; a line ended with a separator.
     expect(readsOf('cat "docs/read me.md";')).toEqual(['docs/read me.md'])
     // Edited in place, it is written, not read.
@@ -4498,6 +4496,7 @@ describe('the face a task opens on', () => {
     // The person goes elsewhere while it says the rest; a page more is said, then their new message.
     view.rerender(kept('hidden'))
     getThread.mockResolvedValue(snapshot({ items: [{ ...items.you('Now fix the other one'), sequence: 2 + PAGE }], earlier: true }))
+    act(() => emit(changed('thread_item', 'new')))
     view.rerender(kept('visible'))
     await screen.findByText('Now fix the other one')
     expect(screen.queryByText(/It was in the merge/)).toBeNull()

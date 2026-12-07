@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
-import { PROJECT } from '../../fixtures/world/meridian'
+import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/world/models'
 import type { ModelInfo } from '../../primitives/Model/Model'
 import { States } from '../../storybook/States'
@@ -141,7 +141,7 @@ export const Proposed: Story = {
   render: () => <Card />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('Automation · Meridian')).toBeInTheDocument()
+    await expect(c.getByText('Automation · Kestrel')).toBeInTheDocument()
     await expect(c.getByText('Nightly bump')).toBeInTheDocument()
     await expect(c.getByText('next tonight')).toBeInTheDocument()
     await expect(c.getByText('Off', { exact: true })).toBeInTheDocument()
@@ -234,7 +234,7 @@ export const Changed: Story = {
   ),
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('Automation, changed · Meridian')).toBeInTheDocument()
+    await expect(c.getByText('Automation, changed · Kestrel')).toBeInTheDocument()
     await expect(c.getByText('Every Sunday at 3:00')).toBeInTheDocument()
     await expect(c.getByText('Every night at 2:00').closest('s')).not.toBeNull()
     await expect(c.getByText('Holds from its next run, Sunday at 3:00.')).toBeInTheDocument()
@@ -274,7 +274,7 @@ export const Kept: Story = {
   render: () => <Card stage="kept" onPromptChange={() => {}} />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.queryByText('Automation · Meridian')).toBeNull()
+    await expect(c.queryByText('Automation · Kestrel')).toBeNull()
     await expect(c.queryByRole('button', { name: 'Turn on' })).toBeNull()
     await userEvent.click(c.getByRole('button', { name: 'Edit' }))
     const field = c.getByRole('textbox', { name: 'What each run is asked' })

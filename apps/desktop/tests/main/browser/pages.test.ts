@@ -254,7 +254,8 @@ describe('a run on a worker', () => {
     await vi.waitFor(() => expect(viewAt(`${TUNNEL}/settings`)).toBeDefined())
     expect(pages.states().find((state) => state.owner === id)).toMatchObject({ address: `${TUNNEL}/settings`, run: RUN_KEPT })
     // The page's session adds the secret to a request for the tunnel, and to nothing else.
-    const session = [...electron.sessions.values()].find((one) => one.headers.length > 0)
+    // Its own session: sessions last the process, and another test's page through a tunnel may have one too.
+    const session = electron.sessions.get(`persist:${id.replace('task_', 'task-')}`)
     const answers: Array<unknown> = []
     for (const url of [`${TUNNEL}/app.js`, 'https://example.com/'])
       session?.headers[0]?.({ url, resourceType: 'script', referrer: '', requestHeaders: { accept: '*/*' } }, (said) => answers.push(said))

@@ -159,16 +159,16 @@ describe('what the client sends', () => {
 
   it('acts on the task’s own pull request, or on the one it names', async () => {
     const { client, heard } = await standIn()
-    const url = 'https://github.com/meridian/web/pull/4'
+    const url = 'https://github.com/kestrel/web/pull/4'
     expect((await sent(heard, client.markReady({ taskId: 't1' }))).payload).toEqual({ taskId: 't1' })
     expect((await sent(heard, client.merge({ taskId: 't1', head: 'abc' }))).payload).toEqual({ taskId: 't1', head: 'abc' })
     expect(
-      (await sent(heard, client.merge({ taskId: 't1', head: 'abc', url: 'https://github.com/meridian/api/pull/12', bypassQueue: true })))
+      (await sent(heard, client.merge({ taskId: 't1', head: 'abc', url: 'https://github.com/kestrel/api/pull/12', bypassQueue: true })))
         .payload,
     ).toEqual({
       taskId: 't1',
       head: 'abc',
-      url: 'https://github.com/meridian/api/pull/12',
+      url: 'https://github.com/kestrel/api/pull/12',
       bypassQueue: true,
     })
     expect((await sent(heard, client.push({ taskId: 't1', head: 'abc' }))).payload).toEqual({ taskId: 't1', head: 'abc' })
@@ -213,7 +213,7 @@ describe('what the client sends', () => {
       grant: 'grant_1',
       path: '/code/api',
     })
-    const from = { url: 'https://github.com/meridian/api.git' }
+    const from = { url: 'https://github.com/kestrel/api.git' }
     expect(await sent(heard, client.cloneRepository({ grant: 'grant_1', from }))).toEqual({
       tag: 'CloneRepository',
       payload: { grant: 'grant_1', from },
@@ -224,9 +224,9 @@ describe('what the client sends', () => {
       folder: 'backend',
     })
     const repositories = [{ grant: 'grant_2', path: '/code/api' }]
-    expect((await sent(heard, client.openProject({ grant: 'grant_1', name: 'Meridian', repositories }))).payload).toEqual({
+    expect((await sent(heard, client.openProject({ grant: 'grant_1', name: 'Kestrel', repositories }))).payload).toEqual({
       grant: 'grant_1',
-      name: 'Meridian',
+      name: 'Kestrel',
       repositories,
     })
   })

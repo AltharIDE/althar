@@ -29,6 +29,7 @@ import { homesUi, useHomesUi } from '../../homes/useHomes'
 import { useWindowHome } from '../../homes/windowHome'
 import { PhonesDialog } from '../../phones/PhonesDialog'
 import { phoneOf, usePairedPhones } from '../../phones/usePairing'
+import { ComputersRelay, RelayOfferHere } from '../../../shared/relay/RelayPlaces'
 import type { StartModel } from '../../start/useStart'
 import { EVERY, glanceOf, SLOTS } from '../../tabs/useLoad'
 import s from '../setting/Settings.module.css'
@@ -120,7 +121,8 @@ export function ComputersSection({
     [onOpen],
   )
   const adder = useAddWorker({ open: adding, here: !here.standalone, home: here.name, workers, onClose: () => setAdding(false), added })
-  const names = new Map((start.status?.agents ?? []).map((agent) => [agent.id, agent.name]))
+  const homeAgents = start.status?.agents ?? []
+  const names = new Map(homeAgents.map((agent) => [agent.id, agent.name]))
   // Its agents sign in over the SSH address the home gives, with the person's own SSH: only from a window that may manage
   // the home's workers, as this computer's own home or one reached over SSH is, never one paired over the network.
   const signsIn = host.workers !== undefined && here.canManageWorkers
@@ -146,6 +148,8 @@ export function ComputersSection({
   const reachWords = { home: here.name, addresses: workers?.addresses }
   return (
     <>
+      {/* Reach this computer from anywhere, in this computer's own window: at the head of Computers, slim once it's on. */}
+      {!here.standalone && <ComputersRelay />}
       <Computers
         home={{ name: here.name, load: reading.data === undefined ? null : glanceOf(reading.data), agents: places }}
         workers={
@@ -160,6 +164,7 @@ export function ComputersSection({
                     checkedWorker(signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one, check),
                     (id) => names.get(id) ?? id,
                     signsIn,
+                    homeAgents,
                   )
                   const unready = checkedUnready(shown.unready, check, shown.name)
                   // Not connected: never, or since when, and why where it was asked.
@@ -330,6 +335,7 @@ export function ComputersSection({
           onCheck={adder.check}
           checking={adder.checking}
           onClose={adder.close}
+          {...(here.standalone ? {} : { relay: <RelayOfferHere at="worker" /> })}
         />
       )}
       {adding && workers !== null && (workers.adds !== true || !here.canManageWorkers) && (
