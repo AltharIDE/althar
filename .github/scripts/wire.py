@@ -622,10 +622,7 @@ def within(sent, taken, side):
 
 
 def could_be(value, node):
-    """Whether a string sent by `node` could be `value`; what this check doesn't read is taken to allow it."""
-    values = enumerated(node)
-    if values is not None:
-        return value in values
+    """Whether a string sent by `node`, not one of a few, could be `value`; what this check doesn't read is taken to allow it."""
     if value in excluded(node) or len(value) < node.get('minLength', 0) or len(value) > node.get('maxLength', float('inf')):
         return False
     return 'pattern' not in node or matches(node['pattern'], value)

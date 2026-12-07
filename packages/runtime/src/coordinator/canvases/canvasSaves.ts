@@ -27,6 +27,7 @@ import {
 } from './canvasGit'
 import { RuntimeConfig } from '../../store/instance/config'
 import { Connections } from '../../connections/connections'
+import { Sessions } from '../../sessions/sessions'
 import { coAuthorOn, creditedMessage } from '../../connections/codeHosts/credit'
 import { NotFound } from '../../kit/errors/errors'
 import { askedRemoteTip, commitOf, fetchedInto, gitExactly, gitOutcome, pushTo } from '../../kit/git/git'
@@ -75,6 +76,7 @@ const make = Effect.gen(function* () {
   const ledger = yield* Ledger
   const artifacts = yield* Artifacts
   const connections = yield* Connections
+  const sessions = yield* Sessions
   const { worktreeRoot } = yield* RuntimeConfig
   const context = yield* Effect.context<SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom>()
   const scope = yield* Scope.Scope
@@ -368,6 +370,8 @@ const make = Effect.gen(function* () {
             : yield* commitCanvas(worktree, creditedMessage(message, { coAuthor: yield* coAuthorOn, agents: [] }), start === null)
           yield* stillWanted(canvas, row)
           yield* pushTo(worktree, remote.target, branch, commit, lease).pipe(fault('push'))
+          // On the host now, to main or its own branch: the coordinator reads it in its copies from its next turn (DEV-324).
+          yield* sessions.hostMoved(canvas.projectId)
           yield* keepPushed(canvas, row, commit, sameOpen)
           if (row.how === 'main' && remote.fetch.url === remote.target.url)
             yield* Effect.ignore(gitOutcome(checkout, 'update-ref', baseRef, commit, base ?? ''))

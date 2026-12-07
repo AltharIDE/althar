@@ -100,10 +100,19 @@ const left = (percent: number, resetsAt: string): ReadonlyArray<UsageWindow> => 
 
 const second = (at: number) => new Date(Math.ceil(at / 1000) * 1000).toISOString()
 
+/**
+ * Each line the thread may have said of a reset whose words were made since `since`: a reset is said by its time alone
+ * on its own day and with its day before, so a run over midnight may have said either, as two out of usage did (#1246).
+ */
+const resetSaid = (resetsAt: string, since: number, line: (words: string) => string): Array<string> => [
+  ...new Set([whenWords(resetsAt, since), whenWords(resetsAt, Date.now())].map(line)),
+]
+
 const lead = (agentId: string, model: string | null = null): PlanStep => ({ key: 'implement', agentId, model, skipped: false })
 
 describe('a new step on an agent nearly out', () => {
   it.live('goes to an agent with room where the project moves on, and the thread says why', () => {
+    const since = Date.now()
     const resetsAt = second(Date.now() + HOUR)
     return Effect.gen(function* () {
       const { projectId, task, start } = yield* planned([lead('claude-code')])
@@ -111,9 +120,13 @@ describe('a new step on an agent nearly out', () => {
       yield* start
       const [ready] = yield* until(cardOf(projectId), (cards) => cards[0]?.phase === 'ready')
       assert.strictEqual(ready?.lead, 'codex')
-      assert.deepStrictEqual(
+      assert.oneOf(
         (yield* said(task.threadId))[0],
-        `Fake claude-code has 3% of its five-hour limit left, until ${whenWords(resetsAt, Date.now())}. Fake codex takes the work instead.`,
+        resetSaid(
+          resetsAt,
+          since,
+          (words) => `Fake claude-code has 3% of its five-hour limit left, until ${words}. Fake codex takes the work instead.`,
+        ),
       )
     }).pipe(Effect.provide(withAgents()))
   })
@@ -182,6 +195,7 @@ describe('a new step on an agent nearly out', () => {
   })
 
   it.live('runs a review planned on an agent nearly out on one with room, other than the lead’s', () => {
+    const since = Date.now()
     const resetsAt = second(Date.now() + HOUR)
     return Effect.gen(function* () {
       // The notice names the selected model only once its catalog has been read.
@@ -193,9 +207,14 @@ describe('a new step on an agent nearly out', () => {
       yield* reading(yield* first('codex'), 'codex', left(1, resetsAt))
       yield* start
       yield* until(said(task.threadId), (titles) => titles.some((title) => title.includes('takes the review instead')))
-      assert.include(
-        yield* said(task.threadId),
-        `Fake codex has 1% of its five-hour limit left, until ${whenWords(resetsAt, Date.now())}. Small on Fake opencode takes the review instead.`,
+      const titles = yield* said(task.threadId)
+      assert.isTrue(
+        resetSaid(
+          resetsAt,
+          since,
+          (words) => `Fake codex has 1% of its five-hour limit left, until ${words}. Small on Fake opencode takes the review instead.`,
+        ).some((line) => titles.includes(line)),
+        titles.join('\n'),
       )
     }).pipe(Effect.provide(withAgents()))
   })
@@ -237,6 +256,7 @@ const sessionsOn = (threadId: string) =>
 describe('a settle step on a lead that fell nearly out since it worked', () => {
   it.live('goes to an agent with room where the project moves on, and the thread says why', () => {
     const reviewer = holds()
+    const since = Date.now()
     const resetsAt = second(Date.now() + HOUR)
     return Effect.gen(function* () {
       // The notice names the selected model only once its catalog has been read.
@@ -246,9 +266,15 @@ describe('a settle step on a lead that fell nearly out since it worked', () => {
       )
       const [ready] = yield* until(cardOf(projectId), (cards) => cards[0]?.phase === 'ready')
       assert.strictEqual(ready?.lead, 'opencode')
-      assert.include(
-        yield* said(task.threadId),
-        `Small on Fake claude-code has 3% of its five-hour limit left, until ${whenWords(resetsAt, Date.now())}. Small on Fake opencode takes the fixes instead.`,
+      const titles = yield* said(task.threadId)
+      assert.isTrue(
+        resetSaid(
+          resetsAt,
+          since,
+          (words) =>
+            `Small on Fake claude-code has 3% of its five-hour limit left, until ${words}. Small on Fake opencode takes the fixes instead.`,
+        ).some((line) => titles.includes(line)),
+        titles.join('\n'),
       )
       assert.deepStrictEqual(
         (yield* sessionsOn(task.threadId)).map((session) => session.agentId),
@@ -388,6 +414,7 @@ describe('a settle step on a lead that fell nearly out since it worked', () => {
 
   it.live('goes by the project’s rule where it rotates but every account is nearly out: to an agent with room, where it moves on', () => {
     const reviewer = holds()
+    const since = Date.now()
     const resetsAt = second(Date.now() + HOUR)
     return Effect.gen(function* () {
       // The notice names the selected model only once its catalog has been read.
@@ -402,13 +429,12 @@ describe('a settle step on a lead that fell nearly out since it worked', () => {
           ['opencode', ''],
         ],
       )
-      assert.isTrue(
-        (yield* said(task.threadId)).some((title) =>
-          title.endsWith(
-            `has 3% of its five-hour limit left, until ${whenWords(resetsAt, Date.now())}. Small on Fake opencode takes the fixes instead.`,
-          ),
-        ),
+      const endings = resetSaid(
+        resetsAt,
+        since,
+        (words) => `has 3% of its five-hour limit left, until ${words}. Small on Fake opencode takes the fixes instead.`,
       )
+      assert.isTrue((yield* said(task.threadId)).some((title) => endings.some((ending) => title.endsWith(ending))))
     }).pipe(Effect.provide(withAgents({ codex: { holds: reviewer } })))
   })
 

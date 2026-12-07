@@ -1,11 +1,16 @@
+import contextlib
 import importlib.util
+import io
 import os
+import runpy
 import shutil
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-spec = importlib.util.spec_from_file_location('numbers', '.github/scripts/numbers.py')
+SCRIPT = os.path.abspath('.github/scripts/numbers.py')
+spec = importlib.util.spec_from_file_location('numbers', SCRIPT)
 numbers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(numbers)
 
@@ -199,6 +204,12 @@ class Migrations(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn('96_labels.ts is not named as a migration', problems[0].message)
 
+    def test_what_sits_beside_main_s_migrations_may_stay(self):
+        tree = Tree()
+        tree.files['checksums.ts'] = "export const checksums = { '0001_initial': 'abc' }\n"
+        tree.main['checksums.ts'] = numbers.blob_id(tree.files['checksums.ts'].encode())
+        self.assertEqual(tree.check(), [])
+
     def test_checksums_come_back_is_refused(self):
         # The hand-kept list of checksums is gone: this check compares the migrations with main's instead.
         tree = Tree()
@@ -235,6 +246,11 @@ class Proposals(unittest.TestCase):
         messages = [problem.message for problem in tree.check()]
         self.assertEqual(messages, ['ADR-004 has 2 rows in the table. One is the ADR main has; renumber the other to ADR-005.'])
 
+    def test_no_adr_yet_is_nothing_to_check(self):
+        tree = Tree()
+        tree.rows, tree.proposals = '', []
+        self.assertEqual(tree.check(), [])
+
     def test_a_proposal_needs_its_row(self):
         tree = Tree()
         tree.proposals.append('004-canvases.md')
@@ -261,6 +277,84 @@ class OpenPullRequests(unittest.TestCase):
     def test_a_change_that_adds_no_number_asks_nothing(self):
         with patch.object(numbers, 'gh', side_effect=AssertionError('no call')):
             self.assertEqual(numbers.shared_with_open_pulls('owner/repo', 1, ['README.md'], None), [])
+
+    def test_reads_what_each_adds_from_gh(self):
+        answered = subprocess.CompletedProcess([], 0, 'packages/a.ts\npackages/b.ts\n', '')
+        with patch.object(numbers.subprocess, 'run', return_value=answered) as run:
+            self.assertEqual(numbers.files_added_by('owner/repo', 8), ['packages/a.ts', 'packages/b.ts'])
+        self.assertEqual(run.call_args.args[0], [
+            'gh', 'api', '--paginate', 'repos/owner/repo/pulls/8/files?per_page=100',
+            '--jq', '.[] | select(.status == "added" or .status == "renamed") | .filename',
+        ])
+
+
+class Run(unittest.TestCase):
+    """The script as CI runs it, in a repository whose main is the tree as Tree makes it."""
+
+    def setUp(self):
+        self.root = Tree().write().root
+        for args in (['init', '--quiet'], ['add', '.'], ['commit', '--quiet', '-m', 'main']):
+            subprocess.run(['git', '-c', 'user.name=CI', '-c', 'user.email=ci@example.com', *args], cwd=self.root, check=True,
+                           capture_output=True)
+
+    def add(self, key):
+        with open(os.path.join(self.root, numbers.MIGRATIONS, f'{key}.ts'), 'w') as file:
+            file.write(migration(key))
+
+    def main(self, *args, actions='true', gh=None):
+        """What it prints and says on stderr, and the code it returns; `gh` answers what it asks of GitHub."""
+        with contextlib.chdir(self.root), patch.dict('os.environ', GITHUB_ACTIONS=actions, GH_REPO='owner/repo'), \
+                patch.object(numbers, 'gh', gh or Mock(side_effect=AssertionError('no call'))), \
+                contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()) as said:
+            code = numbers.main(list(args))
+        return printed.getvalue(), said.getvalue(), code
+
+    def test_passes_main_as_it_is(self):
+        with contextlib.chdir(self.root), patch('sys.argv', ['numbers.py', '--base', 'HEAD']), \
+                contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as exited:
+            runpy.run_path(SCRIPT, run_name='__main__')
+        self.assertEqual(exited.exception.code, 0)
+        self.assertEqual(printed.getvalue(), "Migration and ADR numbers: each taken once, and main's migrations as main has them.\n")
+
+    def test_refuses_a_number_main_has_as_an_annotation_in_ci(self):
+        self.add('0003_labels')
+        printed, said, code = self.main('--base', 'HEAD')
+        self.assertEqual(code, 1)
+        self.assertEqual(printed, f'::error file={numbers.MIGRATIONS}/0003_labels.ts::Migration 0003 is taken: main already has '
+                                  '0003_tags. Renumber 0003_labels to 0004: rename the file, and its folder if it has one.\n')
+        self.assertEqual(said, '1 number problem(s): see above.\n')
+        # And plainly elsewhere.
+        printed, _, _ = self.main('--base', 'HEAD', actions='')
+        self.assertTrue(printed.startswith(f'error: {numbers.MIGRATIONS}/0003_labels.ts: Migration 0003 is taken'), printed)
+
+    def test_without_main_the_tree_alone_is_checked(self):
+        self.add('0003_labels')
+        printed, _, code = self.main()
+        self.assertEqual(code, 1)
+        self.assertIn('Migration 0003 is claimed by 0003_labels and 0003_tags', printed)
+
+    def test_warns_of_an_open_pull_request_that_adds_the_same_number(self):
+        self.add('0004_labels')
+        answers = {
+            ('--paginate', 'repos/owner/repo/pulls?state=open&per_page=100', '--jq', '.[].number'): ['7', '8'],
+            ('--paginate', 'repos/owner/repo/pulls/8/files?per_page=100', '--jq',
+             '.[] | select(.status == "added" or .status == "renamed") | .filename'): [f'{numbers.MIGRATIONS}/0004_colours.ts'],
+        }
+        printed, _, code = self.main('--base', 'HEAD', '--pr', '7', gh=lambda *args: answers[args])
+        self.assertEqual(code, 0)
+        self.assertTrue(printed.startswith(f'::warning file={numbers.MIGRATIONS}/0004_labels.ts::#8 adds migration 0004 too '
+                                           '(0004_colours.ts).'), printed)
+
+    def test_open_pull_requests_it_cannot_read_are_a_notice(self):
+        self.add('0004_labels')
+        failed = Mock(side_effect=subprocess.CalledProcessError(1, ['gh', 'api']))
+        printed, _, code = self.main('--base', 'HEAD', '--pr', '7', gh=failed)
+        self.assertEqual(code, 0)
+        self.assertTrue(printed.startswith('::notice::Could not read the other open pull requests'), printed)
+
+    def test_a_main_without_the_folders_has_none_of_their_files(self):
+        with contextlib.chdir(self.root):
+            self.assertEqual((numbers.names_at('HEAD', 'nowhere'), numbers.files_at('HEAD', 'nowhere')), ([], {}))
 
 
 if __name__ == '__main__':
