@@ -156,6 +156,14 @@ export const windowPlaces = <W>() => {
       place.windows.delete(window)
       place.windows.add(window)
     },
+    /**
+     * The person's latest pick from a window kept it where it is, or brought forward a window shown elsewhere: the window
+     * coming in its place is overtaken, and waits parked once drawn.
+     */
+    overtake: (window: W) => {
+      const place = placeOf.get(window)
+      if (place !== undefined) place.next = undefined
+    },
     /** It goes to a place of its own, as a home opened in a window apart does: shown there, or once it has drawn. */
     apart: (window: W) => {
       join(window)

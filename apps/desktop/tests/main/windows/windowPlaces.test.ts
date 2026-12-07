@@ -191,6 +191,21 @@ describe('which windows share a place', () => {
     expect(places.shownBy('studio')).toBe('cloud')
   })
 
+  it('parks a window still drawing once drawn where a later pick brought forward a window shown elsewhere', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('cloud')
+    places.add('studio', 'local')
+    // The person picks the cloud, shown beside: This Mac's window stays as it is, and studio waits behind it.
+    places.overtake('local')
+    expect(places.ready('studio')).toBeUndefined()
+    expect(places.isParked('studio')).toBe(true)
+    expect(places.isShown('local')).toBe(true)
+    expect(places.shownBy('studio')).toBe('local')
+    // Picked again later, from its menu, it comes out from behind as any parked window does.
+    expect(places.behind('local')).toBe('studio')
+  })
+
   it('has a window still drawing that was asked for apart show on its own once drawn', () => {
     const places = windowPlaces<string>()
     places.add('local')

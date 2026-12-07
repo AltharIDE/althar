@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { budget } from '@althar/testing/budget'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, shownWindows, still, windowIdOf } from './support'
@@ -24,6 +24,13 @@ import { launch, openFirstProject, shownWindows, still, windowIdOf } from './sup
 
 const homeId = `home_${'a1'.repeat(16)}`
 const saved = { id: `remote_${'b2'.repeat(16)}`, name: 'hetzner-01', homeId, ssh: { target: 'me@hetzner-01.invalid' } }
+const studio = { id: `remote_${'c3'.repeat(16)}`, name: 'studio', homeId: `home_${'d4'.repeat(16)}`, ssh: { target: 'me@studio.invalid' } }
+
+/** Picks made from a window one after another, each before the window the first opens has drawn. */
+const pick = (page: Page, ...ids: string[]) =>
+  page.evaluate((all) => {
+    for (const id of all) void window.althar.homes!.open(id)
+  }, ids)
 
 test('leads the bar with this computer once a home is saved, and Manage homes by each home’s projects', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -173,27 +180,16 @@ test('takes the place for the person’s latest pick, however quickly they pick 
   mkdirSync(projects)
   const profile = join(home, 'profile')
   mkdirSync(profile, { mode: 0o700 })
-  const studio = {
-    id: `remote_${'c3'.repeat(16)}`,
-    name: 'studio',
-    homeId: `home_${'d4'.repeat(16)}`,
-    ssh: { target: 'me@studio.invalid' },
-  }
   writeFileSync(join(profile, 'homes.json'), JSON.stringify({ version: 1, homes: [saved, studio] }), { mode: 0o600 })
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repository(projects))
     const local = await windowIdOf(electronApp, page)
-    // Picks made from this computer's window one after another, each before the window the first opens has drawn.
-    const pick = (...ids: string[]) =>
-      page.evaluate((all) => {
-        for (const id of all) void window.althar.homes!.open(id)
-      }, ids)
     const renderers = () => electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))
 
     // The same home twice: one window, which takes the place once drawn, and Go back gives it back.
     const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await pick(saved.id, saved.id)
+    await pick(page, saved.id, saved.id)
     const hetzner = await opened
     const away = await windowIdOf(electronApp, hetzner)
     await expect(hetzner.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
@@ -205,13 +201,48 @@ test('takes the place for the person’s latest pick, however quickly they pick 
     // Another home, then the first again at once: the first takes the place now, and the other, drawn after, waits
     // behind it; going back goes where the person was, never to the home they didn't stay on.
     const next = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page && candidate !== hetzner })
-    await pick(studio.id, saved.id)
+    await pick(page, studio.id, saved.id)
     const overtaken = await next
     await expect(overtaken.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
     await expect.poll(() => shownWindows(electronApp)).toEqual([away])
     expect(renderers()).toHaveLength(3)
     await hetzner.getByRole('button', { name: 'Go back', exact: true }).click()
     await expect.poll(() => shownWindows(electronApp)).toEqual([local])
+  } finally {
+    await electronApp.close()
+  }
+})
+
+test('leaves this window where it is when a later pick brings forward a home shown beside it', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const projects = join(home, 'Projects')
+  mkdirSync(projects)
+  const profile = join(home, 'profile')
+  mkdirSync(profile, { mode: 0o700 })
+  writeFileSync(join(profile, 'homes.json'), JSON.stringify({ version: 1, homes: [saved, studio] }), { mode: 0o600 })
+  const { electronApp, page } = await launch(home)
+  try {
+    await openFirstProject(electronApp, page, repository(projects))
+    const local = await windowIdOf(electronApp, page)
+    // hetzner-01 in a window of its own beside this one, both shown.
+    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
+    await page.evaluate((id) => window.althar.homes!.openApart!(id), saved.id)
+    const hetzner = await opened
+    const beside = await windowIdOf(electronApp, hetzner)
+    await expect(hetzner.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
+    const both = [local, beside].toSorted((a, b) => a - b)
+    await expect.poll(() => shownWindows(electronApp)).toEqual(both)
+
+    // From this window, studio, which has no window yet, then at once hetzner-01, shown beside: hetzner-01 comes
+    // forward, and studio, drawn after, waits parked behind this window rather than taking its place.
+    const next = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page && candidate !== hetzner })
+    await pick(page, studio.id, saved.id)
+    const overtaken = await next
+    await expect(overtaken.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
+    await expect.poll(() => shownWindows(electronApp)).toEqual(both)
+    // Picked again, it comes out from behind this window, drawn already.
+    await pick(page, studio.id)
+    await expect.poll(() => shownWindows(electronApp)).toEqual([beside, await windowIdOf(electronApp, overtaken)].toSorted((a, b) => a - b))
   } finally {
     await electronApp.close()
   }

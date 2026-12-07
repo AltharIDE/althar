@@ -388,6 +388,10 @@ export const startWindows = (options: WindowsOptions) => {
         if (fresh === true) say(() => tell(window.webContents, 'althar:homes-new-project'))
       }
       if (existing !== undefined) {
+        // A pick that keeps the window where it is, or brings forward a home shown elsewhere, is the latest from it: a
+        // home still drawing to take its place is overtaken, and waits parked once drawn.
+        const overtaking = asking !== undefined && !apart && !places.isComing(existing) && !places.isParked(existing)
+        if (overtaking) places.overtake(asking)
         if (existing === asking) return tellIt(existing, false)
         // Still drawing: picked again, it's the latest pick where it was asked from, to take that place once drawn; apart,
         // it shows on its own once drawn.
