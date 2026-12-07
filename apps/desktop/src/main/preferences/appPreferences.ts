@@ -114,6 +114,8 @@ export const PREFERENCES = {
   commandLine: onOff(true),
   /** The last choice to keep work running after the last window closes; an explicit Quit clears it. */
   keepWorkingOnClose: onOff(false),
+  /** Off a Mac, closing the last window leaves Althar in the system tray: said once, the first time it does (quit/quit.ts). */
+  inTraySaid: onOff(false),
   /** Where a link in a thread opens: beside the conversation, in the person's browser, or by address (browser/, ADR-100). */
   browserLinks: links,
   /** How long pages beside a conversation keep cookies and storage; the main process clears them at that moment (main/browser/cookies.ts). */

@@ -100,7 +100,7 @@ flowchart LR
 | `computer/main.ts`, `browser/main.ts`, `canvases/main.ts` | Computer use; the pages beside the conversations, the bridge the runtime's tools reach them by, and agents' screenshots; the canvases |
 | `system/sealing.ts`, `places/folders.ts`, `places/places.ts`, `system/system.ts`, `homes/workerHome.ts` | What the runtime and the window ask of this computer: secrets sealed, folders and files granted, where Althar keeps its data and new tasks' folders, the Dock's icon, an editor's, alert sounds and a token on the clipboard, a worker's preview and files |
 | `updates/updater.ts`, `edge/edgeWindows.ts`, `windows/menu.ts`, `system/dictation.ts`, `report/` | Updates (`holdUpdates`) and the edge of the screen (`holdEdge`), each answering the window from the start and starting once the app is ready; the menu; dictation; Report a problem |
-| `quit/quit.ts` | Quit with work under way: what it would stop, the person's answer, and keeping Althar working with its windows closed |
+| `quit/quit.ts` | Quit with work under way: what it would stop, the person's answer, and keeping Althar working with its windows closed, in the tray where there is one |
 
 Beside `main.ts`, `src/main/` holds only `boot.ts`, where Electron starts it. Every other module is in the folder of its part:
 

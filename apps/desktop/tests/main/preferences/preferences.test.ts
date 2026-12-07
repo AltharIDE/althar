@@ -34,6 +34,7 @@ describe('the app’s preferences kept in the profile', () => {
       openAtLogin: false,
       commandLine: true,
       keepWorkingOnClose: false,
+      inTraySaid: false,
       browserLinks: 'local',
       browserCookies: 'task',
       taskFolders: null,

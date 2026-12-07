@@ -1,9 +1,11 @@
 import { assert, describe, it } from '@effect/vitest'
+import { Effect } from 'effect'
 
 import {
   backWords,
   capitalized,
   goneWords,
+  type Limits,
   lowWords,
   noReportWords,
   outWords,
@@ -12,6 +14,7 @@ import {
   whenWords,
   windowWords,
 } from '../../../src/agents/accounts/limits'
+import { OFF_WAITS, routedWords } from '../../../src/agents/accounts/offRoute'
 
 const room = (over: Partial<Parameters<typeof roomWords>[0]> = {}) => ({
   agentId: 'codex',
@@ -190,5 +193,37 @@ describe('the words a limit is said in', () => {
     assert.strictEqual(whenWords(thisWeek, now), `${day(thisWeek, { weekday: 'long' })}, ${time(thisWeek)}`)
     assert.strictEqual(whenWords(later, now), `${day(later, { day: 'numeric', month: 'long' })}, ${time(later)}`)
     assert.strictEqual(capitalized('the review waits'), 'The review waits')
+  })
+})
+
+describe('what a thread says of work routed away from an agent that can’t take it', () => {
+  const names: Readonly<Record<string, string>> = { codex: 'Codex', opencode: 'OpenCode' }
+  // Only its names are read: an agent's as people know it, its model as it is.
+  const limits = {
+    named: (agentId: string, model: string | null) => Effect.succeed({ agent: names[agentId] ?? agentId, model }),
+  } as unknown as Limits['Service']
+  const from = { agent: 'OpenCode', model: 'Qwen4 Max' }
+  const to = { agentId: 'codex', accountId: 'work', model: 'GPT-6.2 Sol', ownWork: false }
+  const said = (way: Parameters<typeof routedWords>[2]) => Effect.runSync(routedWords(limits, from, way))
+
+  it('says why it doesn’t start where nothing can take it, and never to sign in', () => {
+    assert.deepStrictEqual(said({ kind: 'off', why: 'off' }), {
+      refused: `OpenCode is turned off, and no other agent has room to take the work. ${OFF_WAITS}`,
+    })
+    assert.deepStrictEqual(said({ kind: 'off', why: 'no_account' }), {
+      refused: `OpenCode has no account here, and no other agent has room to take the work. ${OFF_WAITS}`,
+    })
+  })
+
+  it('names where it went, and says nothing where it stays or nothing has its model', () => {
+    assert.deepStrictEqual(said({ kind: 'elsewhere', to }), { said: 'Qwen4 Max is turned off for OpenCode: it carries on through Codex.' })
+    assert.deepStrictEqual(said({ kind: 'elsewhere', to: { ...to, otherModel: true }, off: 'off' }), {
+      said: 'OpenCode is turned off, so GPT-6.2 Sol on Codex takes the work over.',
+    })
+    assert.deepStrictEqual(said({ kind: 'elsewhere', to, off: 'no_account' }), {
+      said: 'OpenCode has no account here: GPT-6.2 Sol carries on through Codex.',
+    })
+    assert.deepStrictEqual(said({ kind: 'here' }), {})
+    assert.deepStrictEqual(said({ kind: 'none' }), {})
   })
 })
