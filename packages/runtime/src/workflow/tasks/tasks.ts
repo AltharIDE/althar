@@ -610,6 +610,7 @@ export class Tasks extends Context.Service<
           const [task] = yield* sql<{
             projectId: ProjectId
             state: string
+            shelf: string | null
             run: string | null
             answered: number
             undrafted: number
@@ -617,7 +618,7 @@ export class Tasks extends Context.Service<
             empty: number
             open: number
           }>`
-            SELECT k.project_id, k.state,
+            SELECT k.project_id, k.state, k.shelf,
               (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run,
               ${sql.unsafe(answeredIn('k'))} AS answered,
               ${sql.unsafe(undraftedIn('k'))} AS undrafted,
@@ -661,16 +662,20 @@ export class Tasks extends Context.Service<
             yield* touchCard(input.taskId)
             return true
           }
+          // An aside its lead is at work on, cleared, is let go of rather than settled as it stands: Done would leave its lead to end
+          // its turn, at work on it until then, its pill back over the conversation.
+          const atWork = (task: { readonly shelf: string | null; readonly working: number }) =>
+            input.clear === true && task.shelf === 'scratch' && task.working === 1
           const ready = yield* doneable(input.taskId)
           // Only a press of Done clears an aside as it stands, from the person's window or any client of theirs (MarkTaskDone): an
           // agent's Done waits for what waits on the person.
-          if (ready === undefined) return input.clear === true ? yield* clearing(input) : false
+          if (ready === undefined || atWork(ready)) return input.clear === true ? yield* clearing(input) : false
           const at = yield* timestamp
           const settled = yield* sql.withTransaction(
             Effect.gen(function* () {
               // Read again where it is written: a round opened, a call came or a pull request opened meanwhile, and it stays.
               const task = yield* doneable(input.taskId)
-              if (task === undefined) return false
+              if (task === undefined || atWork(task)) return false
               const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.markDone' })
               yield* fact({
                 projectId: task.projectId,

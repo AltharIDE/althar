@@ -111,11 +111,13 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
       void (move === 'clear' ? client.markTaskDone({ taskId: task.taskId }) : client.shelveTask({ taskId: task.taskId, shelf: null })).then(
         async () => {
           // A clear the runtime answered without settling it (something of it opened meanwhile) says so: a read of the board's
-          // own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
+          // own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md). By its
+          // task's state, as the store has it: its card can still be the one worked out as it settled, its lead not yet stopped,
+          // until the board works it out again, which the move waits for.
           if (move === 'clear' && projectId !== null) {
             const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
             const now = after?.tasks.find((one) => one.taskId === task.taskId)
-            if (now !== undefined && now.scratch === true && now.phase !== 'settled') {
+            if (now !== undefined && now.scratch === true && now.state === 'open') {
               drop(task.taskId)
               setFailed(asidesText.clearFailed(title, asidesText.stillOpen))
               return

@@ -176,13 +176,34 @@ describe('moves on asides', () => {
   })
 
   it('brings one back with why where the runtime answered without settling it, by a read of the board after its answer', async () => {
-    const retry = boardTask({ taskId: 'a2', title: 'Retry', latest: { at: ago(0), by: 'lead', said: 'Twice.' } })
+    const retry = boardTask({ taskId: 'a2', title: 'Retry', state: 'open', latest: { at: ago(0), by: 'lead', said: 'Twice.' } })
     const { client } = fakeClient({ getBoard: vi.fn(async () => boardOf([retry])) })
     const { result } = renderHook(() => useScreen(client, { board: boardOf([retry]), lead: LEAD }))
     act(() => result.current.asides.clear(['a2']))
     expect(result.current.pills).toEqual([])
     await waitFor(() => expect(result.current.moves.failed).toBe('Couldn’t clear “Retry”. Something of it is still open.'))
     expect(result.current.pills.map((pill) => pill.id)).toEqual(['a2'])
+  })
+
+  it('keeps one cleared where the board read after the answer has it settled but its card not worked out again yet', async () => {
+    const retry = boardTask({ taskId: 'a2', title: 'Retry', state: 'open', phase: 'running' })
+    // Its card as the board worked it out as it settled, its lead not yet stopped: at work, though the task is done.
+    const getBoard = vi.fn(async () => boardOf([{ ...retry, state: 'done', settledAt: '2026-11-11T11:30:00.000Z' }]))
+    const { client } = fakeClient({ getBoard })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([retry]) },
+    })
+    act(() => result.current.asides.clear(['a2']))
+    await waitFor(() => expect(getBoard).toHaveBeenCalled())
+    // Its read answered: nothing says it failed, and it stays gone until the board works its card out again, settled.
+    await act(async () => {
+      await getBoard.mock.results[0]?.value
+    })
+    expect(result.current.moves.failed).toBeNull()
+    expect(result.current.pills).toEqual([])
+    rerender({ board: boardOf([{ ...retry, state: 'done', phase: 'settled' }]) })
+    expect(result.current.moves.moving.size).toBe(0)
+    expect(result.current.pills).toEqual([])
   })
 
   it('leaves two cleared whose reads of the board overlap: neither comes back, and no line says so', async () => {
