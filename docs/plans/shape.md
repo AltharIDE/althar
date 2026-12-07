@@ -522,6 +522,36 @@ The phases measure each one.
 | A part worked out from git | Its own budget, shown as being checked | 0.3 |
 | A home that is lost | Restored in minutes, with nothing lost that anyone saw | 5.3 |
 
+### What a hosted project costs
+
+A first look, on 7 December 2026. 0.8 measures a home at work.
+
+- **A home idles at about 210 MB.** That was measured on a home built from
+  main (`althar-host serve`): one Node process with 14 threads. It was the
+  same with a one-file repository and with Althar's own. A microVM adds
+  Firecracker's own memory, at most 5 MiB by its specification, and a small
+  guest kernel. Budget about 0.3 GB for an idle home, and 0.5 GB for one at
+  work.
+- **Memory is what costs.** On 7 December 2026, Hetzner lists an AX102
+  (16 cores, 128 GB) at €259 a month before VAT. `plainly.md` priced it at
+  €122.30 in April. About 110 GB is left for microVMs, so a GB costs about
+  €2.35 a month, or €0.0032 an hour.
+- **An awake home** therefore costs about €0.70 a month if it never
+  sleeps, or €1.40 with the machine half full. A home at work for 220
+  hours a month, about a working week's hours, and asleep otherwise, costs
+  about €0.35.
+- **A sleeping home** costs only its disk: its snapshot, its database and
+  its repository's mirror. That is cents a month.
+- **Workers cost more than homes.** A worker is a microVM of about 4.5 GB
+  that builds and tests, and it runs while an agent works. At this price a
+  worker-hour costs about €0.013 with the machine full, and €0.025 with it
+  half full.
+- **A home per project costs a process per project.** Projects in one home
+  would share its 210 MB. That saving matters only once there are many idle
+  projects that are often awake, so it stays [left open](#left-open).
+- **A home written in Rust** would save most of that 210 MB, about €0.50 a
+  month for a home that never sleeps. That isn't a reason to write one.
+
 ## What the review changed
 
 The first draft was reviewed by an agent asked to prove it wrong, with the
@@ -607,6 +637,8 @@ Smallest first, as the review listed them.
 - **0.7 A home at a team's size.** 160 scripted agents on one project, with
   the event loop held to the responsiveness run's budgets.
 - **0.8 Waking a home.** A microVM from its snapshot to its first command.
+  The memory a home takes at work, and so what an awake project costs
+  ([What a hosted project costs](#what-a-hosted-project-costs)).
 
 ### Phase 1: the protocol (M)
 
@@ -708,6 +740,7 @@ The sync plan's Phase 4.
 | [ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md) | Locally, unchanged: one home and one file for many projects. In the cloud, a home per project |
 | [Doc 07, Cloud authority](../architecture/07-persistence-security-and-cloud.md#cloud-authority) | Its Postgres authority for multiplayer is replaced by homes per project and the sync service |
 | [The sync plan](sync.md) | Its "cloud home on Postgres" is replaced by this shape. Its positions become per project. Its fan-out runs in the home and the sync service |
+| althar-cloud's `plainly.md`, 17 | An AX102 now costs €259 a month, not €122.30, so a VM-hour costs about twice as much ([What a hosted project costs](#what-a-hosted-project-costs)) |
 | althar-cloud's `docs/stack.md` | Hosted homes are per project. Adds the sync service: a few nodes per region, shared, with a partition per organization. The gateway routes a client's connection by organization to its node, not to a home |
 | althar-cloud's `docs/plainly.md` | Consistent: a home per project, a continuous copy, and failover built in-house |
 | althar-cloud's `docs/relay.md` | Cloud projects no longer go through the relay. Homes on people's own machines still do |
@@ -741,4 +774,6 @@ start now; it needs none of this.
 - Linear, [Rebuilding the delta sync read path](https://linear.app/now/rebuilding-delta-sync-read-path) (2026): "Each workspace has its own immutable ordered sync action log", and a search namespace per workspace "keeping tenant data and query work isolated". It doesn't say how its sync servers are deployed.
 - Linear, [Incident on 24 March 2026](https://linear.app/now/linear-incident-on-mar-24th-2026): private teams' data reached other members of the same workspace. "No data was exposed to anyone outside each workspace."
 - Figma, [How Figma's multiplayer technology works](https://www.figma.com/blog/how-figmas-multiplayer-technology-works/) (2019) and [Rust in production at Figma](https://www.figma.com/blog/rust-in-production-at-figma/) (2018): "a separate process for each multiplayer document", practical because the Rust process "used so little memory".
+- Hetzner, [AX102](https://www.hetzner.com/dedicated-rootserver/ax102), read on 7 December 2026: "€ 259.00 per month, excl. VAT", 128 GB.
+- Firecracker, [its specification](https://github.com/firecracker-microvm/firecracker/blob/main/SPECIFICATION.md): its own threads take at most 5 MiB for a 1 vCPU, 128 MiB microVM.
 - The sources of [the sync plan](sync.md#sources).
