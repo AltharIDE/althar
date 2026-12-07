@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vite-plus/test'
 
 import { ALTHAR } from '../../src/content/competitors/althar'
 import { BY_KIND, COMPETITORS, competitor, familyOf } from '../../src/content/competitors/competitors'
-import { type Competitor, Feature, FEATURES, Status } from '../../src/content/competitors/model'
+import { Billing, type Competitor, Feature, FEATURES, Platform, Status, Surface } from '../../src/content/competitors/model'
 
 /*
  * The comparison pages say what this database says, so it holds to its
@@ -57,6 +57,21 @@ describe('the competitors database', () => {
   it('says why a product is closing or closed to new users', () => {
     for (const one of COMPETITORS)
       if ([Status.WindingDown, Status.Discontinued, Status.Waitlist].includes(one.status)) expect(one.statusNote, one.id).toBeTruthy()
+  })
+
+  it('says each fact it holds twice the same way both times', () => {
+    for (const one of EVERYONE) {
+      const has = (feature: Feature) => one.features[feature].has
+      const phone = one.platforms.includes(Platform.IOS) || one.platforms.includes(Platform.Android)
+      if (has(Feature.Mobile) === 'yes') expect(phone, `${one.id}: a phone app, on no phone`).toBe(true)
+      if (phone) expect(has(Feature.Mobile), `${one.id}: on phones, with no phone app`).not.toBe('no')
+      if (has(Feature.ChatIntake) === 'yes') expect(one.surfaces, `${one.id}: started from chat`).toContain(Surface.Chat)
+      if (one.surfaces.includes(Surface.Chat)) expect(['yes', 'partial'], `${one.id}: a chat surface`).toContain(has(Feature.ChatIntake))
+      const ownPlan = one.billing.includes(Billing.OwnPlan)
+      expect(['yes', 'partial'].includes(has(Feature.OwnPlans)), `${one.id}: own plans, and billing`).toBe(ownPlan)
+      if (has(Feature.PullRequests) === 'yes') expect(one.codeHosts.length, `${one.id}: pull requests, on no host`).toBeGreaterThan(0)
+      if (has(Feature.CrossLabReview) === 'yes') expect(has(Feature.AutoReview), `${one.id}: reviewed by another lab`).not.toBe('no')
+    }
   })
 
   it('sets each competitor apart from Althar in more than one way', () => {

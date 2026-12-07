@@ -95,7 +95,19 @@ export enum Billing {
   Local = 'local',
 }
 
-/** How far a product does what a feature says. */
+/**
+ * How far a product does what a feature says, by one rule for every feature:
+ *
+ * - yes: shipped to everyone who pays for that plan, and documented.
+ * - partial: less than the feature's `yes` (its `partial` says what counts), or
+ *   only in a beta, preview, experimental setting, early access, TestFlight or
+ *   waitlist, which the note names.
+ * - no: its docs cover the area and don't offer it, or a product of its kind
+ *   can't (a command line has no browser of its own). Where a feature doesn't
+ *   apply to its kind, the note says so ("Runs in your terminal"), and a page
+ *   leaves the row out.
+ * - unknown: not found. Never a guess.
+ */
 export type Has = 'yes' | 'partial' | 'no' | 'unknown'
 
 export interface Mark {
@@ -119,10 +131,13 @@ export enum Feature {
   // The work
   Parallel = 'parallel',
   Isolation = 'isolation',
+  Sandbox = 'sandbox',
+  Setup = 'setup',
   Coordinator = 'coordinator',
   Board = 'board',
   ProjectMemory = 'projectMemory',
   // Review and landing
+  AutoReview = 'autoReview',
   CrossLabReview = 'crossLabReview',
   ReviewInApp = 'reviewInApp',
   PullRequests = 'pullRequests',
@@ -138,26 +153,32 @@ export enum Feature {
   AnyAgent = 'anyAgent',
   OwnPlans = 'ownPlans',
   AccountSwitch = 'accountSwitch',
+  Usage = 'usage',
   Skills = 'skills',
-  // Where it runs
+  // Where it runs, and what it sees
   Local = 'local',
   RemoteHosts = 'remoteHosts',
   Cloud = 'cloud',
   Mobile = 'mobile',
+  Privacy = 'privacy',
   // How work starts
   Trackers = 'trackers',
   Automations = 'automations',
   ChatIntake = 'chatIntake',
   Api = 'api',
+  Imports = 'imports',
   // Together
   Teams = 'teams',
+  Enterprise = 'enterprise',
 }
 
 export interface FeatureWords {
   /** The matrix's row: short, a fact, no verb where none is needed. */
   label: string
-  /** What counts as yes, for whoever fills the database in. Partial is less than this; say how in the note. */
+  /** What counts as yes, for whoever fills the database in. */
   yes: string
+  /** What counts as partial, where it isn't plain from `yes`. Beta and the like are partial everywhere (Has). */
+  partial?: string
   group: 'Work' | 'Review' | 'Window' | 'Agents' | 'Where' | 'Start' | 'Team'
 }
 
@@ -170,47 +191,74 @@ export const FEATURES: Record<Feature, FeatureWords> = {
   [Feature.Isolation]: {
     group: 'Work',
     label: 'Each task in its own checkout',
-    yes: 'Gives each task its own copy of the code: a Git worktree, a container or a VM. The note says which.',
+    yes: 'Gives each task its own copy of the code: a Git worktree, a clone, a container or a VM. The note says which.',
+    partial: 'Only when the person asks for one, or only for some tasks.',
+  },
+  [Feature.Sandbox]: {
+    group: 'Work',
+    label: 'Agents sandboxed',
+    yes: "Agents run contained, so they can't reach the person's other files, or the network beyond what is allowed: a container, a VM or the system's sandbox. The note says which.",
+    partial: 'Contained in some cases only, or for some commands. A Git worktree alone is no: it separates files, not processes.',
+  },
+  [Feature.Setup]: {
+    group: 'Work',
+    label: 'Sets up each checkout',
+    yes: 'Readies each new checkout before the agent starts: installs dependencies, copies env files or runs a setup script. The note says how.',
   },
   [Feature.Coordinator]: {
     group: 'Work',
     label: 'Plans and hands out the work',
-    yes: 'Something takes a request, splits it into tasks and assigns an agent to each, without the person starting each one.',
+    yes: 'Takes one request, splits it into tasks and starts an agent on each, each task in a checkout of its own and followed as a task of its own, without the person starting each one.',
+    partial:
+      "Splits the work across several agents' sessions that aren't tasks of their own (agent teams in one checkout), or files the tasks for the person to start. Subagents inside one session are no.",
   },
   [Feature.Board]: {
     group: 'Work',
     label: 'A board of every task',
-    yes: 'A board or list of every task by state (running, needs you, done), across agents.',
+    yes: 'Every task in one view, grouped by state, with what waits to start and what waits for the person (an answer, a review) apart from what runs.',
+    partial: 'A list of sessions with a status each.',
   },
   [Feature.ProjectMemory]: {
     group: 'Work',
-    label: "Keeps the project's rules and decisions",
-    yes: 'Keeps rules, notes and past decisions for the project, and gives them to every agent that works on it, whichever lab made it.',
+    label: "Keeps the project's decisions",
+    yes: "Keeps notes and decisions from past work, beyond the repository's own files, and gives them to every agent that works on the project, whichever lab made it.",
+    partial: 'Such memory for its own agent only. Reading AGENTS.md, CLAUDE.md or rules files alone is no: every agent does.',
+  },
+  [Feature.AutoReview]: {
+    group: 'Review',
+    label: 'Reviewed before you see it',
+    yes: "An agent reviews each task's work before the person sees it, without being asked, and the work is fixed for what it finds.",
+    partial: 'Review on request only, or as comments on a pull request the person then acts on.',
   },
   [Feature.CrossLabReview]: {
     group: 'Review',
-    label: 'Review by another lab’s model',
-    yes: "A model from another lab reviews each task's work before the person sees it (Claude's by GPT, or the other way). Partial: a review agent, but of the same lab or on request only.",
+    label: 'Reviewed by another lab’s model',
+    yes: "The reviewer is a model from another lab than the one that wrote the code (Claude's work by GPT, or the other way), on every task.",
+    partial: "Another lab's model can review, but only when the person asks for it. Review by the same lab is no.",
   },
   [Feature.ReviewInApp]: {
     group: 'Review',
     label: 'Diff review in the app',
     yes: 'Read the diff, and comment on it or send it back to the agent, without leaving the product.',
+    partial: 'Read the diff only.',
   },
   [Feature.PullRequests]: {
     group: 'Review',
     label: 'Pull requests, checks and merge',
-    yes: 'Opens pull requests, shows their checks and merges them. The note names the code hosts.',
+    yes: 'The product itself opens pull requests, shows their checks and merges them. `codeHosts` names the hosts.',
+    partial: "Shows a pull request's status, or leaves opening it to the agent.",
   },
   [Feature.MergeQueue]: {
     group: 'Review',
     label: 'Lands changes in order',
     yes: "Merges several pull requests one at a time in an order, or through the host's merge queue.",
+    partial: "Turns on the host's auto-merge, with no order of its own.",
   },
   [Feature.Browser]: {
     group: 'Window',
     label: 'Browser preview of the app',
     yes: 'Opens the app being built in a browser inside the product, for the person or the agent to try.',
+    partial: "The agent drives the person's own browser through an extension.",
   },
   [Feature.Terminal]: {
     group: 'Window',
@@ -220,7 +268,8 @@ export const FEATURES: Record<Feature, FeatureWords> = {
   [Feature.Editor]: {
     group: 'Window',
     label: 'Code editor',
-    yes: 'Edit files by hand inside the product, with syntax highlighting. Partial: small edits in a diff only.',
+    yes: 'Edit files by hand inside the product, with syntax highlighting.',
+    partial: 'Small edits in a diff only.',
   },
   [Feature.Canvases]: {
     group: 'Window',
@@ -246,16 +295,25 @@ export const FEATURES: Record<Feature, FeatureWords> = {
     group: 'Agents',
     label: 'Your own Claude and ChatGPT plans',
     yes: "Runs on the person's own subscriptions (Claude Pro or Max, ChatGPT Plus or Pro), not only API keys or the product's credits.",
+    partial: "One lab's plan only.",
   },
   [Feature.AccountSwitch]: {
     group: 'Agents',
     label: 'Carries on with another account',
-    yes: 'When one plan or account runs out of usage, carries on with another the person is signed in to.',
+    yes: 'When one plan or account runs out of usage, carries on with another the person is signed in to, on the same task.',
+    partial: 'Several accounts to switch between by hand.',
+  },
+  [Feature.Usage]: {
+    group: 'Agents',
+    label: 'Plan usage shown',
+    yes: 'Shows how much of each plan or credit balance is used, and when it resets, for the agents it runs.',
+    partial: 'For its own credits only, or as a cost per session.',
   },
   [Feature.Skills]: {
     group: 'Agents',
     label: 'Skills and MCP servers, set once',
-    yes: 'Set up a skill or an MCP server once and every agent it runs gets it. Partial: for its own agent only.',
+    yes: 'Set up a skill or an MCP server once and every agent it runs gets it.',
+    partial: 'For its own agent only.',
   },
   [Feature.Local]: {
     group: 'Where',
@@ -265,7 +323,7 @@ export const FEATURES: Record<Feature, FeatureWords> = {
   [Feature.RemoteHosts]: {
     group: 'Where',
     label: 'Runs on your other machines',
-    yes: "Agents run on another machine of the person's: a server over SSH, a workstation, their own cloud account.",
+    yes: "From one place, start and follow agents on another machine of the person's: an SSH host, a worker, their own cloud account. Installing the product again on that machine doesn't count.",
   },
   [Feature.Cloud]: {
     group: 'Where',
@@ -275,7 +333,14 @@ export const FEATURES: Record<Feature, FeatureWords> = {
   [Feature.Mobile]: {
     group: 'Where',
     label: 'Phone app',
-    yes: 'A released phone app to follow and answer agents. Partial: beta, or a web page that works on a phone.',
+    yes: 'A released phone app to follow and answer agents.',
+    partial: 'Beta, or a web page that works on a phone.',
+  },
+  [Feature.Privacy]: {
+    group: 'Where',
+    label: 'No account, nothing through its servers',
+    yes: "Works with no account with its maker, and the code, prompts and history don't pass through its maker's servers (the model's lab aside).",
+    partial: "An account is needed, but the code doesn't pass through its servers.",
   },
   [Feature.Trackers]: {
     group: 'Start',
@@ -297,10 +362,21 @@ export const FEATURES: Record<Feature, FeatureWords> = {
     label: 'CLI, SDK or MCP to drive it',
     yes: 'A command line, SDK, API or MCP server with which scripts or other agents start and follow its work.',
   },
+  [Feature.Imports]: {
+    group: 'Start',
+    label: 'Brings in work from other tools',
+    yes: 'Brings in work started in other tools (their worktrees, branches or sessions) to carry on with. The note names the tools.',
+  },
   [Feature.Teams]: {
     group: 'Team',
     label: 'Shared with a team',
-    yes: 'Teammates share workspaces, sessions or tasks, with seats or an organization to manage.',
+    yes: "Teammates see and pick up each other's sessions or tasks.",
+    partial: 'Seats and shared billing only.',
+  },
+  [Feature.Enterprise]: {
+    group: 'Team',
+    label: 'SSO and admin controls',
+    yes: 'SSO, admin controls or audit logs for an organization. The note names which.',
   },
 }
 
@@ -348,6 +424,8 @@ export interface Competitor {
   surfaces: Surface[]
   /** The agents or models it runs, as its own docs name them. */
   agents: string[]
+  /** The code hosts it opens pull requests on or reads from: GitHub, GitLab, Bitbucket, Azure DevOps. Empty where none. */
+  codeHosts: string[]
   billing: Billing[]
   price: Price
   features: Record<Feature, Mark>
