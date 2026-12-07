@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { API_VERSION, ApiError, ClientChallenge, ClientSignature, HomeId, clientChallengeMessage, codedError } from '@althar/contracts'
+import { cleanUp } from '@althar/provider-adapters'
 import { Cause, Effect, Layer, Option, Schema, type Scope } from 'effect'
 
 import { connection } from '../api'
@@ -84,7 +85,7 @@ export const listenLocalApi = (
     })
     const socketDirectory = yield* Effect.acquireRelease(
       Effect.tryPromise({ try: () => fs.mkdtemp(join(tmpdir(), 'althar-api-')), catch: unavailable }),
-      (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })).pipe(Effect.ignore),
+      (directory) => cleanUp(directory, "where the API's socket was"),
     )
     const address =
       process.platform === 'win32' ? `\\\\.\\pipe\\althar-${randomBytes(16).toString('hex')}` : join(socketDirectory, 'api.sock')
@@ -143,10 +144,11 @@ export const listenLocalApi = (
     const temporary = join(directory, `endpoint-${randomBytes(8).toString('hex')}.tmp`)
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
-        await fs.rm(temporary, { force: true })
+        // Files alone: the one written aside is usually renamed already.
+        await fs.unlink(temporary).catch(() => undefined)
         const current: unknown = JSON.parse(await fs.readFile(descriptor, 'utf8'))
         if (typeof current === 'object' && current !== null && 'address' in current && current.address === address)
-          await fs.rm(descriptor, { force: true })
+          await fs.unlink(descriptor)
       }).pipe(Effect.ignore),
     )
     yield* Effect.tryPromise({
