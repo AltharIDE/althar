@@ -229,13 +229,14 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
 
 /**
  * Opens a new terminal in a project's own checkout, named by `where`, raised in its foot, the bar shown again where it was
- * hidden: for a screen whose problem is in that checkout, as a merge here the person's own changes there hold back.
+ * hidden: in a project of several, the repository named (by its name or slug), else the first. For a screen whose problem
+ * is in that checkout, as a merge here the person's own changes there hold back.
  */
-export const useCheckoutTerminal = (): ((projectId: string, where: string) => void) => {
+export const useCheckoutTerminal = (): ((projectId: string, where: string, repository?: string) => void) => {
   const { client, feed, host } = useServices()
-  return (projectId, where) => {
+  return (projectId, where, repository) => {
     setFootShown(true)
-    footStoreOf(client, feed, host, projectId).openTerminal({ taskId: null, where })
+    footStoreOf(client, feed, host, projectId).openTerminal({ taskId: null, where, ...(repository === undefined ? {} : { repository }) })
   }
 }
 

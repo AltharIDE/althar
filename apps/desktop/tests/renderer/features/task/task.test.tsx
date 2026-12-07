@@ -1467,6 +1467,53 @@ describe('a task', () => {
     expect(outputs.queryByRole('button', { name: 'Ask the lead to resolve it' })).toBeNull()
   })
 
+  it('opens a terminal in the repository whose own changes hold a merge here back, and offers it no more once the error is another’s', async () => {
+    const file: ChangedFile = { path: 'engine/a.ts', from: null, status: 'modified', add: 1, del: 0, binary: false, uncommitted: false }
+    const repo = (name: string) => ({
+      repository: name,
+      name,
+      branch: 'main',
+      head: `${name}-head`,
+      remote: { name: 'origin', branch: 'althar/add-a-retry', newPullRequest: null, pushed: true, ahead: 1 },
+    })
+    const base = thread({ session: null })
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => ({
+        ...base,
+        host: null,
+        task: { ...base.task, phase: 'ready' as const, files: [file], commits: 2, here: [repo('engine'), repo('frontend')] },
+      })),
+      pushBranch: vi.fn(async () =>
+        Promise.reject(new ApiError({ reason: 'PushRefused', message: 'origin/althar/add-a-retry refused the push: protected branch.' })),
+      ),
+    })
+    vi.mocked(client.mergeHere).mockRejectedValueOnce(
+      new ApiError({
+        reason: 'CantMerge',
+        message: 'Your frontend’s main checkout has uncommitted changes to baseline.ts.',
+        code: {
+          _tag: 'CantMerge',
+          why: 'busy',
+          into: 'frontend’s main',
+          files: ['baseline.ts'],
+          detail: '/work/frontend',
+          repository: 'frontend',
+        },
+      }),
+    )
+    withServices(<Task />, client)
+    const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
+    await userEvent.click(outputs.getByRole('button', { name: /^Merge into main/ }))
+    expect(await outputs.findByText(/uncommitted changes to baseline\.ts/)).toBeTruthy()
+    // The second repository's checkout is in the way: the terminal opens there, not in the project's first.
+    await userEvent.click(outputs.getByRole('button', { name: 'Open a terminal there' }))
+    await waitFor(() => expect(client.openTerminal).toHaveBeenCalledWith(expect.objectContaining({ taskId: null, repository: 'frontend' })))
+    // A push refused after it: that is the error now, with no terminal beside it.
+    await userEvent.click(outputs.getByRole('button', { name: 'Push to origin' }))
+    expect(await outputs.findByText('origin/althar/add-a-retry refused the push: protected branch.')).toBeTruthy()
+    expect(outputs.queryByRole('button', { name: 'Open a terminal there' })).toBeNull()
+  })
+
   it('says what merged in each of several repositories, pushes them all, and names the branch a conflict is with', async () => {
     const merged = [
       { repository: 'api', name: 'api', branch: 'main', remote: 'origin/main', ahead: 1 },

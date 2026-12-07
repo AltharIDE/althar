@@ -316,6 +316,8 @@ export class CantMerge extends Schema.TaggedError<CantMerge>()('CantMerge', {
   into: Schema.optional(Schema.String),
   /** The files in the way, by their path in the repository: those that conflict, have changes not committed, or git doesn't track; or the submodule. */
   files: Schema.optional(Schema.Array(Schema.String)),
+  /** The repository whose checkout is in the way, by its slug: where the person puts it right. */
+  repository: Schema.optional(Schema.String),
 }) {}
 
 /**

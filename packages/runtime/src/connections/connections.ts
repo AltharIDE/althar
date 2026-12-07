@@ -1317,18 +1317,32 @@ export class Connections extends Context.Service<
 
       const Remotes = Schema.fromJsonString(Schema.Array(Schema.String))
 
-      /* What answered on the servers the remotes name, by service and host: asked once a launch. */
+      /*
+       * What answered on the servers the remotes name, by service and address: asked once a launch. The address is where a
+       * web remote says, its scheme, port and the path a server may live under (`/gitlab`) included; a host's HTTPS root
+       * for one over SSH, which doesn't say them.
+       */
       const servers = new Map<string, { readonly product: Product; readonly webUrl: string } | null>()
-      const serverAt = (service: Service, host: string) =>
+      const serverAt = (service: Service, address: string) =>
         Effect.gen(function* () {
-          const key = `${service} ${host}`
+          const key = `${service} ${address}`
           if (servers.has(key)) return servers.get(key) ?? null
-          const found = yield* identify(connectors.fetch, service, `https://${host}`)
+          const found = yield* identify(connectors.fetch, service, address)
           const known =
             found.product !== null && infoOf(found.product) !== undefined ? { product: found.product, webUrl: found.webUrl } : null
           servers.set(key, known)
           return known
         })
+
+      /**
+       * Where to ask what serves a remote: a web remote's own scheme, host and port, with its path's first folder, which a
+       * server may live under and `identify` tries after the root; one over SSH, its host's HTTPS root.
+       */
+      const serverAddressOf = (written: string, ref: RemoteRef) => {
+        if (!/^https?:\/\//i.test(written.trim())) return `https://${ref.host}`
+        const web = new URL(written.trim())
+        return ref.path.length > 2 ? `${web.origin}/${encodeURIComponent(ref.path[0] ?? '')}` : web.origin
+      }
 
       /** The code host that answered on a host, of those asked; null where none did, or none was asked yet. */
       const serverFoundAt = (host: string) =>
@@ -1426,7 +1440,7 @@ export class Connections extends Context.Service<
             yield* Effect.forEach(
               [...unknown],
               (host) =>
-                Effect.map(serverAt(service, host), (found) => {
+                Effect.map(serverAt(service, `https://${host}`), (found) => {
                   if (found !== null) known.push(found)
                 }),
               { concurrency: 4 },
@@ -1936,12 +1950,14 @@ export class Connections extends Context.Service<
           const known = yield* knownHosts
           let learned = false
           for (const remote of remotes) {
-            const ref = parseRemote(yield* reached(remote))
+            const written = yield* reached(remote)
+            const ref = parseRemote(written)
             // A folder, a name with no domain (a host in ssh's config), or one Althar knows a code host on already.
             if (ref === null || !ref.host.includes('.') || known.has(ref.host) || serverFoundAt(ref.host) !== null) continue
+            const address = serverAddressOf(written, ref)
             for (const service of ownCodeServices) {
-              const asked = servers.has(`${service} ${ref.host}`)
-              const found = yield* serverAt(service, ref.host)
+              const asked = servers.has(`${service} ${address}`)
+              const found = yield* serverAt(service, address)
               if (found === null || infoOf(found.product)?.host !== true) continue
               learned ||= !asked
               break

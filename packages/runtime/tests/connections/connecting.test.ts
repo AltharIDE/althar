@@ -16,6 +16,7 @@ import { CliUnanswered } from '../../src/kit/errors/errors'
 import { Instance } from '../../src/store/instance/instance'
 import { Projects } from '../../src/workspace/projects/projects'
 import { Changes } from '../../src/workflow/changes/changes'
+import { Queries } from '../../src/read/queries/queries'
 import * as Runtime from '../../src/runtime'
 import { Secrets } from '../../src/connections/secrets'
 import { fakeConnectors, HOST, hosted, repository, runtime } from '../support/support'
@@ -452,6 +453,64 @@ describe('connecting', () => {
       assert.isNull((yield* connections.placeOf('https://nowhere.test/team/api.git'))?.code ?? null)
     }).pipe(Effect.provide(layer))
   })
+
+  it.live(
+    'asks the server a web remote names, its port and the path it lives under included, and opens GitLab’s page for a merge request there',
+    () => {
+      const gitlab = makeFakeService({ product: 'gitlab' })
+      const under = 'https://git.halyard.test:8443/gitlab'
+      const plain = 'http://git.plain.test'
+      const fetch: Fetch = async (url) => {
+        if (url === `${under}/api/v4/version` || url === `${plain}/api/v4/version`)
+          return new Response(JSON.stringify({ version: '17.4.0', revision: 'abc' }))
+        // The server's root answers, as a GitLab under a path's host does, with a page that isn't GitLab's API.
+        if (url === 'https://git.halyard.test:8443/api/v4/version') return new Response('<html></html>', { status: 404 })
+        throw new Error('No network in tests')
+      }
+      const layer = Queries.layer.pipe(
+        Layer.provideMerge(
+          runtime(
+            ':memory:',
+            {},
+            { connectors: connectorsOf([{ ...products.gitlab, make: () => ({ host: gitlab, tracker: gitlab }) }], { fetch }) },
+          ),
+        ),
+      )
+      return Effect.gen(function* () {
+        const connections = yield* Connections
+        const projects = yield* Projects
+        const sql = yield* SqlClient.SqlClient
+        const working = repository()
+        const remote = `${under}/team/api.git`
+        execFileSync('git', ['remote', 'add', 'origin', remote], { cwd: working })
+        const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+        // On its port, under its path: asked there, not at the host's HTTPS root.
+        assert.isTrue(yield* connections.learnServers([remote]))
+        assert.deepInclude(yield* connections.placeOf(remote), { path: ['team', 'api'], url: `${under}/team/api`, server: under })
+        // Over plain HTTP, as written.
+        assert.isTrue(yield* connections.learnServers([`${plain}/team/web.git`]))
+        assert.strictEqual((yield* connections.placeOf(`${plain}/team/web.git`))?.server, plain)
+        // A task on it: the card's page for a merge request is GitLab's, though the server isn't called gitlab.
+        const task = yield* projects.createTask({
+          envelope: yield* Runtime.envelope('task.create', {}),
+          projectId: project.projectId,
+          title: 'Add a retry',
+        })
+        const [worktree] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces WHERE task_id = ${task.taskId}`
+        const path = worktree?.path ?? assert.fail('no worktree')
+        writeFileSync(join(path, 'retry.ts'), 'retry\n')
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'add', '.'], { cwd: path })
+        execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'Retry'], { cwd: path })
+        const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: path }).toString().trim()
+        const snapshot = yield* (yield* Queries).thread(task.threadId, {})
+        assert.strictEqual(
+          snapshot.task.here[0]?.remote?.newPullRequest,
+          `${under}/team/api/-/merge_requests/new?merge_request%5Bsource_branch%5D=${encodeURIComponent(branch)}&merge_request%5Btarget_branch%5D=main`,
+        )
+        assert.deepInclude(snapshot.host, { product: 'gitlab', webUrl: under, connected: false })
+      }).pipe(Effect.provide(layer))
+    },
+  )
 
   it.live('takes the email the projects commit with for a token that goes with one; and says when the account isn’t there', () => {
     const jira = makeFakeService({ product: 'jira_cloud', account: { id: 'u1', login: 'you@northwind.io', name: 'You' } })

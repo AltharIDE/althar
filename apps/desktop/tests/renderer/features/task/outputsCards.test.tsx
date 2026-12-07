@@ -44,8 +44,8 @@ const show = (
   snap: ThreadSnapshot,
   props: {
     error?: string | null
-    mergeBlocked?: boolean
-    onOpenCheckout?: () => void
+    mergeBlocked?: { readonly repository: string | null } | null
+    onOpenCheckout?: (repository: string | null) => void
     merging?: string | null
     mergeRefused?: string | null
     doing?: string | null
@@ -636,16 +636,29 @@ describe('what a task changed, card by card', () => {
     })
   })
 
-  it('offers a terminal in the checkout where what the person has there holds a merge here back', async () => {
+  it('offers a terminal in the checkout of the repository whose own changes hold a merge here back', async () => {
     const onOpenCheckout = vi.fn()
-    const here = [{ repository: 'fnt/engine', name: 'engine', branch: 'main', head: 'abc111' }]
+    const here = [
+      { repository: 'fnt/engine', name: 'engine', branch: 'main', head: 'abc111' },
+      { repository: 'fnt/frontend', name: 'frontend', branch: 'main', head: 'def222' },
+    ]
     show(task({ commits: 1, files: [FILE], here }, { host: null }), {
-      error: 'Your main checkout has uncommitted changes to baseline.ts.',
-      mergeBlocked: true,
+      error: 'Your frontend’s main checkout has uncommitted changes to baseline.ts.',
+      mergeBlocked: { repository: 'fnt/frontend' },
       onOpenCheckout,
     })
-    expect(screen.getByRole('alert').textContent).toContain('Your main checkout has uncommitted changes to baseline.ts.')
+    expect(screen.getByRole('alert').textContent).toContain('Your frontend’s main checkout has uncommitted changes to baseline.ts.')
     await userEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Open a terminal there' }))
-    expect(onOpenCheckout).toHaveBeenCalledOnce()
+    expect(onOpenCheckout).toHaveBeenCalledWith('fnt/frontend')
+  })
+
+  it('offers no terminal beside an error that isn’t a merge held back by the checkout', () => {
+    const here = [{ repository: 'fnt/engine', name: 'engine', branch: 'main', head: 'abc111' }]
+    show(task({ commits: 1, files: [FILE], here }, { host: null }), {
+      error: 'origin refused the push.',
+      mergeBlocked: null,
+      onOpenCheckout: vi.fn(),
+    })
+    expect(within(screen.getByRole('alert')).queryByRole('button', { name: 'Open a terminal there' })).toBeNull()
   })
 })

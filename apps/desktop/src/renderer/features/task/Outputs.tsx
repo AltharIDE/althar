@@ -225,7 +225,7 @@ export function Outputs({
   onPushHere,
   onPushBranch,
   onConnect,
-  mergeBlocked = false,
+  mergeBlocked = null,
   onOpenCheckout,
   refused = null,
   onReplace,
@@ -252,10 +252,10 @@ export function Outputs({
   onPushBranch: (open?: string) => void
   /** Opens where the project's code host is connected. */
   onConnect: () => void
-  /** The error is a merge here refused for what the person has in their own checkout: the ways on are offered beside it. */
-  mergeBlocked?: boolean
-  /** Opens a terminal in the project's own checkout, where that is what holds a merge here back. */
-  onOpenCheckout?: () => void
+  /** The error is a merge here refused for what the person has in their own checkout, in that repository (by its slug): the way on is offered beside it. */
+  mergeBlocked?: { readonly repository: string | null } | null
+  /** Opens a terminal in the project's own checkout of that repository (by its slug; the first where null), where that is what holds a merge here back. */
+  onOpenCheckout?: (repository: string | null) => void
   /**
    * For a task whose one repository is only on this computer: the code hosts
    * it can go on (connected, or to connect first), and, once one is chosen,
@@ -787,13 +787,13 @@ export function Outputs({
   // Merging here refused for what the person has in their own checkout: why, and a terminal there, beside the card's own way
   // by a pull request, which leads it.
   const blockedHere =
-    mergeBlocked && error !== null ? (
+    mergeBlocked !== null && error !== null ? (
       <>
         {error}
         {onOpenCheckout !== undefined && (
           <>
             {' '}
-            <Button size="small" onClick={onOpenCheckout}>
+            <Button size="small" onClick={() => onOpenCheckout(mergeBlocked.repository)}>
               {text.openCheckout}
             </Button>
           </>

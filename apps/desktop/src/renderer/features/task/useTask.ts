@@ -151,8 +151,12 @@ export interface TaskModel {
   /** The files merging it here conflicts in, after a merge that couldn't go ahead for that; null otherwise. */
   readonly conflict: string | null
   readonly dismissConflict: () => void
-  /** The error is a merge here refused for what the person has in their own checkout, changed or untracked: theirs to put right, or to go by a pull request instead. */
-  readonly mergeBlocked: boolean
+  /**
+   * The error is a merge here refused for what the person has in their own checkout, changed or untracked: theirs to put
+   * right, in the repository it names (by its slug, null where it names none), or to go by a pull request instead. Null
+   * once the error is another's.
+   */
+  readonly mergeBlocked: { readonly repository: string | null } | null
   /** The pull request a push was refused by for commits on it that aren't on the branch, by its address; null otherwise. */
   readonly refused: string | null
   /** Of its pull requests being accepted in turn, the one merging now, by its address; null otherwise. */
@@ -513,7 +517,8 @@ export const useTask = (threadId: string): TaskModel => {
   const [shipPressed, setShipPressed] = useState<ShipUnderWay | null>(null)
   const [shipRerouted, setShipRerouted] = useState<ShipRoute | null>(null)
   const [conflict, setConflict] = useState<string | null>(null)
-  const [blocked, setBlocked] = useState(false)
+  // A merge here refused for the person's own checkout: its words, so it holds only while that is the error, and where.
+  const [blocked, setBlocked] = useState<{ readonly message: string; readonly repository: string | null } | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   const [merging, setMerging] = useState<string | null>(null)
   const [mergeFailed, setMergeFailed] = useState<string | null>(null)
@@ -630,7 +635,7 @@ export const useTask = (threadId: string): TaskModel => {
     errorMore: error !== null && gitSaid !== null && error === gitSaid.message ? { why: gitSaid.why, detail: gitSaid.detail } : null,
     conflict,
     dismissConflict: () => setConflict(null),
-    mergeBlocked: error !== null && blocked,
+    mergeBlocked: blocked !== null && error === blocked.message ? { repository: blocked.repository } : null,
     refused,
     merging: merging !== null && takenOut.has(merging) ? null : merging,
     mergeRefused: error === null ? null : mergeFailed,
@@ -973,7 +978,7 @@ export const useTask = (threadId: string): TaskModel => {
     mergeHere: () =>
       act(async () => {
         setConflict(null)
-        setBlocked(false)
+        setBlocked(null)
         if (snapshot === null) return
         try {
           await client.mergeHere({ taskId: snapshot.task.id, heads: headsOf(snapshot.task.here) })
@@ -982,7 +987,10 @@ export const useTask = (threadId: string): TaskModel => {
           if (failure instanceof ApiError && refusedAs(failure, 'CantMerge', 'conflicts')) setConflict(failure.detail ?? '')
           // What the person has in their own checkout is theirs: the window offers to open it, or a pull request instead.
           if (failure instanceof ApiError && (refusedAs(failure, 'CantMerge', 'busy') || refusedAs(failure, 'CantMerge', 'untracked')))
-            setBlocked(true)
+            setBlocked({
+              message: messageOf(failure),
+              repository: failure.code?._tag === 'CantMerge' ? (failure.code.repository ?? null) : null,
+            })
           throw failure
         }
       }, doing.mergeHere),

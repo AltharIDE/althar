@@ -16,6 +16,7 @@ import { Changes } from '../../workflow/changes/changes'
 import type { Coordinator } from '../../coordinator/coordinator'
 import { PullRequestScreenshots } from '../../workflow/pullRequests/pullRequestScreenshots'
 import type { PullRequestFacts } from '../../connections/codeHosts/pullRequestStanding'
+import type { Connections } from '../../connections/connections'
 import { changeOf, field, parse, PRODUCTS, text } from '../../connections/codeHosts/changeSnapshot'
 import { withPushed } from '../../connections/codeHosts/mergeNeeds'
 import type { Artifacts } from '../../store/artifacts/artifacts'
@@ -44,6 +45,7 @@ export type Store =
   | Sessions
   | Coordinator
   | Changes
+  | Connections
   | PullRequestScreenshots
   | RuntimeConfig
   | Artifacts

@@ -70,7 +70,13 @@ export interface FootStore {
   readonly lower: () => void
   readonly setHeight: (height: number) => void
   /** Opens a terminal at once, shown in the drawer: in the run's folder, else the task's worktree, else the project's repository. */
-  readonly openTerminal: (input: { readonly taskId: string | null; readonly launchId?: string; readonly where: string }) => string
+  readonly openTerminal: (input: {
+    readonly taskId: string | null
+    readonly launchId?: string
+    readonly where: string
+    /** In a project of several, the repository it opens in, by its name or slug: the first without. */
+    readonly repository?: string
+  }) => string
   /** Closes it: a terminal and what runs in it; a run stopped, or one that ended cleared. */
   readonly dismiss: (choice: Choice) => void
   /** A terminal's session, made as it is first shown. */
@@ -271,7 +277,7 @@ export const makeFootStore = (
       globalThis.localStorage?.setItem(HEIGHT_KEY, String(Math.round(height)))
       set({ height })
     },
-    openTerminal: ({ taskId, launchId, where }) => {
+    openTerminal: ({ taskId, launchId, where, repository }) => {
       const id = newTerminalId()
       opening.set(id, {
         id,
@@ -297,6 +303,7 @@ export const makeFootStore = (
             projectId,
             taskId,
             ...(launchId === undefined ? {} : { launchId }),
+            ...(repository === undefined ? {} : { repository }),
             cols: Math.max(2, session.cols),
             rows: Math.max(2, session.rows),
           })

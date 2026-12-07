@@ -271,11 +271,16 @@ export class Launches extends Context.Service<
     /**
      * Where a terminal opens: the folder the run named ran in, while it is
      * there; else the task's worktree, or the project's own repository, at
-     * the folder in it the project is about; the first repository of several.
-     * With where that is, in words: the run's, the task's title, or the
-     * repository's name.
+     * the folder in it the project is about; of several, the one `repository`
+     * names, else the first. With where that is, in words: the run's, the
+     * task's title, or the repository's name.
      */
-    terminalFolder(input: { readonly projectId: string; readonly taskId: string | null; readonly launchId?: string }): Effect.Effect<
+    terminalFolder(input: {
+      readonly projectId: string
+      readonly taskId: string | null
+      readonly launchId?: string
+      readonly repository?: string
+    }): Effect.Effect<
       {
         readonly path: string
         readonly where: string
@@ -1890,7 +1895,7 @@ export class Launches extends Context.Service<
           }),
         stopAll,
         ofProject: (projectId) => Effect.sync(() => ofProject(projectId)),
-        terminalFolder: ({ projectId, taskId, launchId }) =>
+        terminalFolder: ({ projectId, taskId, launchId, repository }) =>
           provide(
             Effect.gen(function* () {
               const launch = launchId === undefined ? undefined : (launches.get(launchId) ?? leftBehind.get(launchId))
@@ -1934,7 +1939,7 @@ export class Launches extends Context.Service<
                   },
                 }
               }
-              const [place] = yield* placesOf(projectId, taskId, undefined)
+              const [place] = yield* placesOf(projectId, taskId, repository)
               if (place === undefined)
                 return yield* taskId === null ? launchRefused({ why: 'project_off_computer' }) : launchRefused({ why: 'task_off_computer' })
               const sql = yield* SqlClient.SqlClient

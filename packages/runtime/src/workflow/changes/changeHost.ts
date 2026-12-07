@@ -1236,7 +1236,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             SELECT k.state, k.title, k.project_id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             WHERE k.id = ${taskId}`
       if (task === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
-      const cant = (why: CantMerge['why'], detail = '', said: { into?: string; files?: ReadonlyArray<string> } = {}) =>
+      const cant = (why: CantMerge['why'], detail = '', said: { into?: string; files?: ReadonlyArray<string>; repository?: string } = {}) =>
         new CantMerge({ taskId, why, detail, ...said })
       if (task.state !== 'open') return yield* cant('settled')
       // A base a history rewrite pruned is found again while the branch it goes into is still as it was: once the merge moves
@@ -1293,8 +1293,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       for (const { repository, plan } of plans)
         if (plan.kind === 'busy')
           return yield* plan.untracked.length > 0
-            ? cant('untracked', plan.checkout, { into: into(repository), files: plan.untracked })
-            : cant('busy', plan.checkout, { into: into(repository), files: plan.files })
+            ? cant('untracked', plan.checkout, { into: into(repository), files: plan.untracked, repository: repository.slug })
+            : cant('busy', plan.checkout, { into: into(repository), files: plan.files, repository: repository.slug })
       for (const { repository, plan } of plans)
         if (plan.kind === 'submodule')
           return yield* cant('submodule', named(repository, plan.submodule), {

@@ -2000,7 +2000,13 @@ export function TaskView({
                   onConnect={() => setConnecting(true)}
                   mergeBlocked={model.mergeBlocked}
                   // What holds a merge here back is in the project's own checkout: a terminal there, as Ctrl+` opens one on the project.
-                  onOpenCheckout={() => openCheckout(snapshot.project.id, snapshot.project.name)}
+                  onOpenCheckout={(repository) =>
+                    openCheckout(
+                      snapshot.project.id,
+                      snapshot.task.here.find((one) => one.repository === repository)?.name ?? snapshot.project.name,
+                      ...(repository === null ? [] : [repository]),
+                    )
+                  }
                   // Only where this window may put it on a host: an older home doesn't let a window on another computer.
                   putOnHost={
                     canCall(client, 'ListRepositoryOwners') && canCall(client, 'PublishRepository')

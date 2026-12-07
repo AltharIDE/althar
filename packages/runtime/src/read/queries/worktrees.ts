@@ -6,6 +6,7 @@ import type { ChangeTarget } from '@althar/domain'
 
 import { noteLook, noteUnsure, there, unnoted } from '../../kit/git/standsOn'
 import { Changes } from '../../workflow/changes/changes'
+import { Connections } from '../../connections/connections'
 import { changedBetween, type ChangedFile, changedFiles, fileDiff } from '../../workspace/worktrees/diffs'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { GitFailed, NotFound } from '../../kit/errors/errors'
@@ -259,6 +260,10 @@ export const worktreeFacts = (instance: InstanceInfo) => {
       const ahead = asked || counted === 0 ? counted : null
       // Where the branch goes: the remote's push URL, which can be a fork of the one it fetches from.
       const url = (yield* namedRemotes(root, 'push').pipe(Effect.orElseSucceed(() => []))).find((one) => one.name === remote)?.url
+      // The code host Althar knows there, a company's own server it recognised by asking it included, connected or not: its
+      // page is laid out as that host's, whatever the server is called.
+      const place = url === undefined ? null : yield* (yield* Connections).placeOf(url).pipe(Effect.orElseSucceed(() => null))
+      const known = place?.code == null ? HOSTED : new Map([...HOSTED, [place.host, place.code.product]])
       return {
         name: remote,
         branch,
@@ -266,7 +271,7 @@ export const worktreeFacts = (instance: InstanceInfo) => {
         ahead,
         // An SSH alias of a known host (github.com-work) opens its page on that host.
         newPullRequest:
-          url === undefined ? null : newPullRequestLink(yield* reachedRemote(url, (host) => HOSTED.has(host)), branch, base, HOSTED),
+          url === undefined ? null : newPullRequestLink(yield* reachedRemote(url, (host) => known.has(host)), branch, base, known),
       }
     }).pipe(Effect.orElseSucceed(() => null))
 
