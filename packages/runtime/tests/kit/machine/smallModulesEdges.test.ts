@@ -636,7 +636,10 @@ describe('moving a task to and from workers', () => {
       assert.strictEqual(kept.steps[0]?.effort, 'high')
 
       // Back home, its checkpoint failing: it stays unless asked to move from its last turn.
-      assert.include(yield* refusal({ to: 'home' }), 'couldn’t bring its work home just now')
+      assert.strictEqual(
+        yield* refusal({ to: 'home' }),
+        'runner-1 couldn’t bring its work home, so it stays there: The worker is gone. Try again, or move it from what its last turn brought home.',
+      )
       // A folder that can't be closed keeps it there, in the words it gave, or in ours where it gave none.
       wandering.closing = 'fails'
       assert.include(yield* refusal({ to: 'home', fromLastTurn: true }), 'It was busy writing.')
@@ -1144,7 +1147,10 @@ describe('moving a task whose worker cannot checkpoint, or whose plan stays home
         workerId: RUNNER_1,
       })
       const stays = yield* Effect.flip(places.place({ taskId: made.taskId, to: 'home', actorId: instance.personId }))
-      assert.include((stays as { message: string }).message, 'couldn’t bring its work home just now')
+      assert.strictEqual(
+        (stays as { message: string }).message,
+        'runner-1 couldn’t bring its work home, so it stays there: This home can’t bring work back from its workers. Try again, or move it from what its last turn brought home.',
+      )
       const moved = yield* places.place({
         taskId: made.taskId,
         to: 'home',
