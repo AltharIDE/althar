@@ -47,23 +47,11 @@ test('a merged task with unfiled issue drafts settles, and its drafts wait in th
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
-    // Its lead drafts two issues as it works, and the person files neither.
-    await say(
-      page,
-      `Approval center and action ledger. [coordinator:plan-no-review] [coordinator:plan] ${draft('Browser end-to-end tests')} ${draft('CI: Postgres is slow on the runner')} [lead:finish] [lead:edit]`,
-    )
+    // Its plan runs, its pull request opens, and accepted, GitHub merges it.
+    await say(page, 'Approval center and action ledger. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
     await page.getByRole('button', { name: 'Start now' }).click()
     await expect(page.getByText('PR #1')).toBeVisible()
-    // Open, its drafts are a decision it waits on: the coordinator's card asks the person in.
-    await page.getByRole('button', { name: /^Answer/ }).click()
-    await toConversation(page)
-    await expect(page.getByRole('heading', { name: 'Browser end-to-end tests' })).toBeVisible()
-
-    // Accepted, GitHub merges it, and it settles though its drafts are unfiled.
-    await page
-      .getByRole('radiogroup', { name: 'Face' })
-      .getByRole('radio', { name: /Outputs/ })
-      .click()
+    await page.getByRole('button', { name: /Open task/ }).click()
     await page.getByRole('button', { name: 'Mark ready for review' }).click()
     await page.getByRole('button', { name: 'Accept and merge' }).click()
     const clone = mkdtempSync(join(tmpdir(), 'althar-e2e-merge-'))
@@ -71,6 +59,14 @@ test('a merged task with unfiled issue drafts settles, and its drafts wait in th
     git(clone, 'merge', '-q', '--squash', `origin/${branch}`)
     git(clone, 'commit', '-q', '-m', `Merge ${branch}`)
     git(clone, 'push', '-q', 'origin', 'main')
+
+    // Asked after, its lead drafts two issues, and the person files neither: the merged task settles all the same.
+    await page
+      .getByRole('radiogroup', { name: 'Face' })
+      .getByRole('radio', { name: /Conversation/ })
+      .click()
+    await say(page, `Anything left to do? ${draft('Browser end-to-end tests')} ${draft('CI: Postgres is slow on the runner')}`)
+    await expect(page.getByRole('heading', { name: 'CI: Postgres is slow on the runner' })).toBeVisible()
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
 
     // The board: settled, nothing in Needs you.
