@@ -110,6 +110,7 @@ export const homeWorkers = (
         ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
         ...(worker.release === undefined ? {} : { release: worker.release }),
         ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+        ...(worker.behind === undefined ? {} : { behind: worker.behind }),
         ...(worker.update === undefined ? {} : { update: worker.update }),
         ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
         ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
