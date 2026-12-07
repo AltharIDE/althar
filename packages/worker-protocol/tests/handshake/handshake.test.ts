@@ -2,7 +2,14 @@ import { deepEqual, throws } from 'node:assert/strict'
 import { it as test } from 'vitest'
 import { create, toBinary } from '@bufbuild/protobuf'
 
-import { MAX_HELLO_BYTES, WorkerFrameSchema, negotiateWorkerHello } from '../../src/index.ts'
+import {
+  MAX_HELLO_BYTES,
+  WORKER_VERSION_REFUSED,
+  WorkerFrameSchema,
+  negotiateWorkerHello,
+  olderOf,
+  workerVersionOf,
+} from '../../src/index.ts'
 
 const binding = {
   homeId: 'home_0123456789abcdef0123456789abcdef',
@@ -116,6 +123,19 @@ test('rejects absent versions, inverted ranges and unsupported versions', () => 
   ] as const) {
     throws(() => negotiateWorkerHello(offer(min, max), binding), { reason: 'IncompatibleVersion' })
   }
+})
+
+test('says which side to update where it refuses a worker’s versions', () => {
+  throws(() => negotiateWorkerHello(offer(2, 3), binding), { reason: 'IncompatibleVersion', message: WORKER_VERSION_REFUSED.home })
+  throws(() => negotiateWorkerHello(offer(0, 0), binding), { reason: 'IncompatibleVersion', message: WORKER_VERSION_REFUSED.worker })
+})
+
+test('serves a worker a version behind its home as well as its own, and none further apart', () => {
+  // A home on version 2: the newest both speak, down to 1.
+  deepEqual([workerVersionOf(1, 1, 2), workerVersionOf(2, 2, 2), workerVersionOf(1, 3, 2), workerVersionOf(1, 2, 2)], [1, 2, 2, 2])
+  // Further behind, or only ahead: none, and which side to update.
+  deepEqual([workerVersionOf(1, 1, 3), workerVersionOf(3, 4, 2)], [undefined, undefined])
+  deepEqual([olderOf(1, 3), olderOf(3, 2)], ['worker', 'home'])
 })
 
 test('checks the worker claim against the authenticated transport', () => {
