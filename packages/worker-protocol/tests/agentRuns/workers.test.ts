@@ -186,6 +186,17 @@ describe('a worker’s stream', () => {
     expect(last(call, 'heartbeat').value.wantedAgents).toEqual(['codex', 'claude-code'])
   })
 
+  it('tells every worker the home’s names at the relay, in order, each once, and only names of the relay’s form', () => {
+    const { pool } = home()
+    const name = (n: number) => `w-${n.toString(16).padStart(32, '0')}.eu.relay.example`
+    const tooLong = `w-${'a'.repeat(32)}.eu.${`${'b'.repeat(60)}.`.repeat(4)}example`
+    pool.relayNames([name(1), name(1), 'w-not-a-home.eu.relay.example', tooLong, ...Array.from({ length: 9 }, (_, n) => name(n + 2))])
+    // A worker at work on one project hears them too: any stream may be the one that loses the home's own addresses.
+    const call = connect(pool)
+    send(call, { case: 'heartbeat', value: { sequence: 1 } })
+    expect(last(call, 'heartbeat').value.relayNames).toEqual(Array.from({ length: 8 }, (_, n) => name(n + 1)))
+  })
+
   it('ends when its lease runs out between heartbeats', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {

@@ -1,4 +1,7 @@
 import { X509Certificate } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { duplexPair } from 'node:stream'
+import { connect as connectTls, type TLSSocket } from 'node:tls'
 
 import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/protobuf'
 import { status, type ServerDuplexStream } from '@grpc/grpc-js'
@@ -27,6 +30,10 @@ const grpc = vi.hoisted(() => ({
   services: [] as Array<Record<string, (call: unknown) => void>>,
   bind: undefined as Error | undefined,
   shutdowns: 0,
+  /** The connections handed to gRPC from elsewhere, past their TLS, and who waits for the next. */
+  injected: [] as Array<TLSSocket>,
+  onInject: undefined as (() => void) | undefined,
+  injectorsGone: 0,
 }))
 
 vi.mock('@grpc/grpc-js', async (importOriginal) => {
@@ -41,8 +48,19 @@ vi.mock('@grpc/grpc-js', async (importOriginal) => {
     forceShutdown() {
       grpc.shutdowns++
     }
+    createConnectionInjector(_credentials: unknown) {
+      return {
+        injectConnection(socket: TLSSocket) {
+          grpc.injected.push(socket)
+          grpc.onInject?.()
+        },
+        destroy() {
+          grpc.injectorsGone++
+        },
+      }
+    }
   }
-  return { ...actual, Server, ServerCredentials: { createSsl: () => ({}) } }
+  return { ...actual, Server, ServerCredentials: { createSsl: () => ({}), createInsecure: () => ({}) } }
 })
 
 /** A worker's certificate its home signed: enrolled by its key, it keeps its identity through one signed again. */
@@ -156,6 +174,8 @@ const claimed = async (given: Partial<Diagnostics> = {}, project = false) => {
 afterEach(() => {
   vi.useRealTimers()
   grpc.bind = undefined
+  for (const socket of grpc.injected.splice(0)) socket.destroy()
+  grpc.onInject = undefined
 })
 
 describe('the home’s listener', () => {
@@ -164,6 +184,7 @@ describe('the home’s listener', () => {
     expect(listener.port).toBe(4_000)
     listener.close()
     expect(grpc.shutdowns).toBe(1)
+    expect(grpc.injectorsGone).toBe(1)
     await expect(listening({ certificateAuthorityPem: Buffer.alloc(0) })).rejects.toThrow(
       'The home needs a certificate authority for enrolled workers',
     )
@@ -464,5 +485,79 @@ describe('a worker’s agent streams', () => {
     cancelled.emit('cancelled')
     vi.advanceTimersByTime(2_100)
     expect(ended(cancelled)).toEqual([])
+  })
+})
+
+describe('a worker’s connection brought from elsewhere', () => {
+  // Real TLS, over a pair of streams in memory: one certificate, its own authority, is the home's and the worker's.
+  const fixture = {
+    certificate: readFileSync(new URL('../fixtures/tls/certificate.pem', import.meta.url)),
+    key: readFileSync(new URL('../fixtures/tls/key.pem', import.meta.url)),
+  }
+  const raw = new X509Certificate(fixture.certificate).raw
+  /** Each worker's side of its TLS, let go after its test. */
+  const workers: Array<TLSSocket> = []
+  afterEach(() => {
+    for (const worker of workers.splice(0)) worker.destroy()
+  })
+
+  /** A home with the fixture's authority, certificate and key, and a worker's connection to it handed to its listener. */
+  const handed = async ({ enrolled = true, signed = true } = {}) => {
+    const { listener } = await listening({
+      certificateAuthorityPem: fixture.certificate,
+      certificatePem: fixture.certificate,
+      privateKeyPem: fixture.key,
+      workerForCertificate: (fingerprint) => (enrolled && fingerprint === workerCertificateFingerprint(raw) ? workerId : undefined),
+    })
+    const [connection, far] = duplexPair()
+    let verified = 0
+    listener.inject(connection, () => verified++)
+    const worker = connectTls({
+      socket: far,
+      ca: fixture.certificate,
+      servername: 'localhost',
+      ALPNProtocols: ['h2'],
+      ...(signed ? { cert: fixture.certificate, key: fixture.key } : {}),
+    }).on('error', () => undefined)
+    workers.push(worker)
+    return { connection, verified: () => verified }
+  }
+  const injection = () => new Promise<void>((resolve) => (grpc.onInject = resolve))
+  const closed = (socket: { once: (event: 'close', listener: () => void) => unknown }) =>
+    new Promise<void>((resolve) => void socket.once('close', resolve))
+
+  it('takes a worker the home has through mutual TLS, says it is through, and hands it to gRPC with its certificate', async () => {
+    const injected = injection()
+    const { verified } = await handed()
+    await injected
+    expect(verified()).toBe(1)
+    expect(grpc.injected).toHaveLength(1)
+    expect(grpc.injected[0]?.alpnProtocol).toBe('h2')
+    expect(grpc.injected[0]?.getPeerCertificate().raw.equals(raw)).toBe(true)
+  })
+
+  it('answers a worker its authority signed that the home no longer has, but never says it is through', async () => {
+    const injected = injection()
+    const { verified } = await handed({ enrolled: false })
+    await injected
+    expect(grpc.injected).toHaveLength(1)
+    expect(verified()).toBe(0)
+  })
+
+  it('lets its TLS go as the connection it came on closes', async () => {
+    const injected = injection()
+    const { connection } = await handed()
+    await injected
+    const gone = closed(grpc.injected[0]!)
+    connection.destroy()
+    await gone
+    expect(grpc.injected[0]?.destroyed).toBe(true)
+  })
+
+  it('lets a connection with no certificate go before gRPC hears of it', async () => {
+    const { connection, verified } = await handed({ signed: false })
+    await closed(connection)
+    expect(grpc.injected).toEqual([])
+    expect(verified()).toBe(0)
   })
 })
