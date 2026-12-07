@@ -316,6 +316,19 @@ export const reveal = async (page: Page, what: Locator) => {
   }).toPass({ timeout: budget.medium })
 }
 
+/** Althar's own windows shown now, by their ids: a home's window parked behind another isn't (main/windows/windowPlaces.ts). */
+export const shownWindows = (electronApp: ElectronApplication) =>
+  electronApp.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .filter((one) => !one.isDestroyed() && one.isVisible() && one.webContents.getURL().split(/[?#]/)[0]?.endsWith('/renderer/index.html'))
+      .map((one) => one.id)
+      .toSorted((a, b) => a - b),
+  )
+
+/** The id of the window a page is in. */
+export const windowIdOf = async (electronApp: ElectronApplication, page: Page) =>
+  (await electronApp.browserWindow(page)).evaluate((one) => one.id)
+
 /** Sizes Althar's window, and waits until its page is laid out at the new width. */
 export const sizeWindow = async (electronApp: ElectronApplication, page: Page, width: number, height: number) => {
   const made = await electronApp.browserWindow(page)

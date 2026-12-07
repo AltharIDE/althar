@@ -408,7 +408,8 @@ void ready.then(() => {
     name: app.name,
     dev: !app.isPackaged,
     checkForUpdates: updates.check(),
-    report: () => tell(windows.bringForward().window.webContents, 'althar:report'),
+    // Only a window on this computer reports a problem (report/reports.ts): one is brought forward, a parked one taking its place back.
+    report: () => tell(windows.bringForwardLocal().window.webContents, 'althar:report'),
     homes: windows.showHomes,
   })
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.

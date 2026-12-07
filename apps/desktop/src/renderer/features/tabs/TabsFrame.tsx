@@ -53,7 +53,9 @@ const text = {
  * workers'); that the computer is offline, and where it is, each in one quiet line; after it, at the very end, Althar's settings'
  * gear, whose quick settings ⌘, opens and closes, and whose All settings,
  * or ⌘⇧,, opens the settings' tab. Before there is any project there are no
- * tabs: the first screen has the whole window.
+ * tabs: the first screen has the whole window. Where the window has another
+ * home to go to, the home it's on leads the bar, before the tabs, and its menu
+ * takes the window to another home in place (features/homes/HomeConnections.tsx).
  */
 
 /** The settings' tab among the projects' ids, stepping from tab to tab: no project's id is empty. */
@@ -179,6 +181,8 @@ function TabsBar({
       onReorder={tabs.reorder}
       onOpen={tabs.open}
       onNewProject={tabs.newProject}
+      // The home the window is on, before its tabs, where it has another to go to (features/homes/HomeConnections.tsx).
+      start={<HomeButton place="start" />}
       end={
         <>
           <HomeButton />
@@ -233,7 +237,7 @@ function BareTitleBar({ className }: { className?: string }) {
   const chrome = useWindowChrome()
   return (
     <TitleBar {...chrome} className={className} end={<HomeButton />}>
-      {null}
+      <HomeButton place="start" />
     </TitleBar>
   )
 }

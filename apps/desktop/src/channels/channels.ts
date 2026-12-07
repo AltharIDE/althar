@@ -60,7 +60,8 @@ export interface Asks {
   'althar:homes-connect': (checkId: string, name: string) => void
   'althar:homes-save': (checkId: string, name: string) => void
   /** A home's window, opened or brought forward: on one of its projects, or on New project (`fresh`). */
-  'althar:homes-open': (id: string, projectId?: string, fresh?: boolean) => void
+  /** A home, in the place of the window that asks, or `apart` in a window of its own (main/windows/windows.ts). */
+  'althar:homes-open': (id: string, projectId?: string, fresh?: boolean, apart?: boolean) => void
   'althar:homes-rename': (id: string, name: string) => void
   // The window's home's relay names, as it said them connecting: kept with it, to reach it from anywhere.
   'althar:homes-relays': (names: ReadonlyArray<string>) => void

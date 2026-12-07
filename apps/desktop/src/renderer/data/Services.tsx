@@ -102,9 +102,11 @@ export interface QuitHost {
 }
 
 /**
- * What the window's own buttons ask the main process to do where the system draws none (window-chrome).
+ * What the window's own buttons ask the main process to do where the system draws none (window-chrome); and `back`, a
+ * home's window giving its place back to the window parked behind it, the one it came from, or closing where none is
+ * (main/windows/windowPlaces.ts).
  */
-export type WindowAction = 'close' | 'minimize' | 'toggle-maximize'
+export type WindowAction = 'close' | 'minimize' | 'toggle-maximize' | 'back'
 
 /**
  * What only the app's main process can do. The window never handles a path:
