@@ -38,7 +38,10 @@ const PAGES: Record<string, ComponentType> = {
   ...(import.meta.env.DEV ? { '/og': lazy(() => import('../og/Og').then((m) => ({ default: m.Og }))) } : {}),
   /** A prototype, four ways to set Althar beside another tool (compare/): in development, and in a build made to show it. */
   ...(import.meta.env.DEV || import.meta.env.MODE === 'prototype'
-    ? { '/compare/t3-code': lazy(() => import('../compare/Compare').then((m) => ({ default: m.Compare }))) }
+    ? {
+        '/compare/t3-code': lazy(() => import('../compare/Compare').then((m) => ({ default: m.Compare }))),
+        '/compare/conductor-alternatives': lazy(() => import('../posts/Post').then((m) => ({ default: m.ConductorAlternatives }))),
+      }
     : {}),
 }
 

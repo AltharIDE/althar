@@ -14,7 +14,7 @@ import { ThesisFigure } from './ThesisFigure'
  */
 
 /** A heading's anchor, as GitHub makes it, so the document's own links still land. */
-const slug = (text: string) =>
+export const slug = (text: string) =>
   text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s-]/gu, '')
@@ -23,13 +23,13 @@ const slug = (text: string) =>
 
 export const plain = (t: Token): string => ('tokens' in t && t.tokens ? t.tokens.map(plain).join('') : 'text' in t ? String(t.text) : '')
 
-/** The file's contents links already use GitHub's anchors, which the sections here share. */
+/** The file's contents links already use GitHub's anchors, which the sections here share. A path on the site stays one. */
 function href(to: string): string {
-  if (to.startsWith('#') || /^https?:/.test(to)) return to
+  if (to.startsWith('#') || to.startsWith('/') || /^https?:/.test(to)) return to
   return `${LINKS.repo}/blob/main/${to.replace(/^\.\//, '')}`
 }
 
-function inline(tokens: readonly Token[] | undefined, key = ''): ReactNode {
+export function inline(tokens: readonly Token[] | undefined, key = ''): ReactNode {
   return (tokens ?? []).map((t, i) => {
     const k = `${key}${i}`
     switch (t.type) {
