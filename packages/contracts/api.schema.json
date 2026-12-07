@@ -38597,7 +38597,7 @@
         "required": ["commandId", "body"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "type": "null"
       }

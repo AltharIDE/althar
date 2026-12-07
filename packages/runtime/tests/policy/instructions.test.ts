@@ -127,7 +127,7 @@ describe("the person's instructions", () => {
     assert.isTrue(instructionsChanged(both).endsWith(both ?? ''))
   })
 
-  it.live('are said and read from any of the person’s windows, at most so long', () =>
+  it.live('are said from the home’s own window and read from any of the person’s windows, at most so long', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const projectId = yield* opened
@@ -155,9 +155,12 @@ describe("the person's instructions", () => {
         // The longest they may be, with space around it that isn't kept, is kept.
         yield* window.SetInstructions({ commandId: commandId(), projectId, body: ` ${'x'.repeat(INSTRUCTIONS_LENGTH)}\n` })
         assert.lengthOf((yield* instructionsOf(projectId)).body, INSTRUCTIONS_LENGTH)
-        // A window on another computer changes them as this computer's does, as it does a project's notes and rules.
-        yield* socket.SetInstructions({ commandId: commandId(), body: `${EVERYWHERE}\n\nNever force-push.` })
-        assert.strictEqual((yield* instructionsOf(null)).body, `${EVERYWHERE}\n\nNever force-push.`)
+        // A window on another computer shows them but doesn't change them yet, and they stay as they were.
+        assert.strictEqual(
+          yield* refusal(socket.SetInstructions({ commandId: commandId(), body: `${EVERYWHERE}\n\nNever force-push.` })),
+          'PersonRequired',
+        )
+        assert.strictEqual((yield* instructionsOf(null)).body, EVERYWHERE)
         // A project there isn't has none.
         assert.strictEqual(yield* refusal(window.GetInstructions({ projectId: 'prj_gone' })), 'NotFound')
       }),
@@ -222,6 +225,41 @@ describe("the coordinator, given the person's instructions", () => {
 })
 
 describe("a task's lead and its reviewer, as the person's instructions are", () => {
+  it.live('tells the lead them from its next turn once the person changes them, once', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const projectId = yield* opened
+        const window = yield* windowClient
+        const sql = yield* SqlClient.SqlClient
+        yield* instruct(null, EVERYWHERE)
+        const task = yield* window.CreateTask({ commandId: commandId(), projectId, title: 'Fix the layout' })
+        yield* window.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'claude-code' })
+        const sent = (body: string) =>
+          Effect.gen(function* () {
+            yield* window.Send({ commandId: commandId(), threadId: task.threadId, body, disposition: 'after_current' })
+            const [turn] = yield* until(
+              sql<{ prompt: string; state: string }>`
+                SELECT d.prompt, d.state FROM turn_deliveries d JOIN turn_delivery_inputs i ON i.delivery_id = d.id
+                JOIN user_inputs u ON u.id = i.user_input_id WHERE u.thread_id = ${task.threadId} AND u.body = ${body}`,
+              (rows) => rows[0]?.state === 'completed',
+            )
+            return turn?.prompt ?? ''
+          })
+        const SAID = "The person's own instructions, in their words"
+        const CHANGED = 'The person changed their own instructions.'
+        assert.notInclude(yield* sent('hello'), CHANGED)
+
+        // Changed between its turns, its next is told them whole, first; the turn after, nothing again.
+        yield* instruct(projectId, HERE)
+        const next = yield* sent('and now?')
+        assert.include(next, `${CHANGED} These are them as they stand now, in place of any you were given before:\n\n${SAID}`)
+        assert.include(next, 'For every project:\n> Write in British English.')
+        assert.include(next, 'For this project:\n> Run the tests with bun.')
+        assert.notInclude(yield* sent('thanks'), SAID)
+      }),
+    ).pipe(Effect.provide(served(runtime()))),
+  )
+
   it.live('gives them to the lead in its brief, and not to the reviewer', () => {
     const agent = script({
       lead: [

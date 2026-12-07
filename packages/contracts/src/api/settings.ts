@@ -188,10 +188,10 @@ export const SettingsApi = RpcGroup.make(
   call('GetInstructions', { projectId: Schema.optional(Schema.String) }, Schema.Array(Instructions), { socket: true }),
   /**
    * Says the person's instructions for every project, or, where one is named, for that project, whole; empty takes them
-   * away. Each session of the coordinator and of a lead reads them from its next turn. Changed from any window, as the
-   * project's notes and rules are; no agent's tool changes them.
+   * away. Each session of the coordinator and of a lead reads them from its next turn. Changed from the home's own window:
+   * a window on another computer shows them, held, until a socket may change them too. No agent's tool changes them.
    */
-  command('SetInstructions', { projectId: Schema.optional(Schema.String), body: Schema.String }, Schema.Void, { socket: true }),
+  command('SetInstructions', { projectId: Schema.optional(Schema.String), body: Schema.String }, Schema.Void),
   /** Turns Althar's co-authoring of commits and pull requests on or off; the agents' own credit lines go either way. */
   command('SetCoAuthor', { on: Schema.Boolean }, Schema.Void, { socket: true }),
   /**

@@ -15,7 +15,8 @@ import { fact, timestamp } from '../store/records/records'
  * A layer to come, as a preset's, is a scope of its own: rows of the `instructions` table under its name (0119 lists no
  * scopes), a place in `LAYERS`, and what picks its set for a session in `InstructedFor`. What is kept now stays as it is.
  *
- * The person changes them, from any of their windows, as a project's notes and rules are changed; no agent's tool does.
+ * The person changes them from the home's own window; a window on another computer shows them, held, until a socket may
+ * change them too. No agent's tool does.
  * Words in a brief, they allow nothing: what an agent may do stays as its role and the project's rules have it.
  */
 

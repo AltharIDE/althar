@@ -4,6 +4,7 @@ import type { ConnectionList, ProjectRepository, Runnable } from '@althar/contra
 import { RemoveProject } from '@althar/ui/chrome'
 import { SettingsLayout, SettingsNav } from '@althar/ui/setup'
 
+import { LAST_WITHOUT_INSTRUCTIONS } from '../../../homes/homes'
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/Services'
 import { shortFolder } from '../../shared/words/folders'
@@ -236,7 +237,12 @@ function SectionBody({
       )
     case 'instructions':
       return (
-        <HomeHolds reads={['GetInstructions']} changes={['SetInstructions']} unshown={unshown.instructions}>
+        <HomeHolds
+          reads={['GetInstructions']}
+          changes={['SetInstructions']}
+          unshown={unshown.instructions}
+          since={LAST_WITHOUT_INSTRUCTIONS}
+        >
           <InstructionsSection
             model={instructions}
             project

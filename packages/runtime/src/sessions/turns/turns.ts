@@ -596,7 +596,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               : instructionsChanged(instructionsNow)
             : instructionsNow === instructionsBefore || (instructionsBefore === undefined && instructionsNow === null)
               ? null
-              : instructionsChanged(instructionsNow)
+              : // Not told them since a compaction that gave no records (a review's lead), they're given as they stand.
+                instructionsBefore === undefined
+                ? instructionsNow
+                : instructionsChanged(instructionsNow)
       const withRecords = (...news: Array<string | null>) =>
         [timeNews, records, copiesNews, instructionsNews, ...news].filter((part) => part !== null).join('\n\n') || null
       const added = [setUp, asked === null ? null : sentWithWords(asked), knowsTime ? timeLine(timeNow, zone) : null].filter(
