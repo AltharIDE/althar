@@ -1,12 +1,35 @@
 name: ui
 
-# On a pull request, checks, unit tests and the Storybook build. The coverage gate runs after merge, in post-merge.yml.
+# On a pull request: the checks and the unit tests its change reaches (packages/testing/src/ci/select.ts), and the
+# Storybook build. In the merge queue, only the checks and tests that both an entry and what landed beneath it reach
+# (queue.yml), and the Storybook build. The coverage gate runs after merge, in post-merge.yml.
 on:
+  # From queue.yml, for a pull request in the merge queue.
+  workflow_call:
   pull_request:
-    paths: ['packages/ui/**', 'package.json', 'bun.lock', 'vite.config.ts', '.github/workflows/ui.yml']
+    paths:
+      [
+        'packages/ui/**',
+        'package.json',
+        'bun.lock',
+        'vite.config.ts',
+        '.bun-version',
+        '.node-version',
+        'lint/**',
+        'patches/**',
+        'packages/testing/**',
+        '.github/actions/flaky/**',
+        '.github/actions/electron/**',
+        '.github/workflows/ui.yml',
+      ]
 
 permissions:
   contents: read
+  issues: write
+
+# Where the test reporters write which tests were flaky, for the Flaky tests step (.github/actions/flaky).
+env:
+  FLAKY_REPORT: ${{ github.workspace }}/flaky.jsonl
 
 concurrency:
   group: ui-${{ github.ref }}
@@ -27,13 +50,46 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # What the change is: against the pull request's base, or in the merge queue against main, since the build at a
+      # group's head merges the whole group when it passes, and so must cover every entry in it.
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         working-directory: .
-      - run: bun run check
-      - run: bun run test
+        run: |
+          if [ -n "$BASE" ] && git fetch --no-tags --depth=1 origin "$BASE"; then
+            git diff --name-only --no-renames FETCH_HEAD HEAD > "$RUNNER_TEMP/changed"
+          else
+            echo '*' > "$RUNNER_TEMP/changed"
+          fi
+      # In the merge queue, each entry's own change and what landed beneath it (queue.yml), when it could say.
+      - if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          name: queue-entries
+          path: ${{ runner.temp }}/queue
+      - id: plan
+        working-directory: .
+        env:
+          QUEUE_ENTRIES: ${{ github.event_name == 'merge_group' && format('{0}/queue/entries.json', runner.temp) || '' }}
+        run: bun packages/testing/src/ci/select.ts plan ui "$RUNNER_TEMP/changed"
+      # Tests with an open flaky issue run, but don't fail this job (packages/testing).
+      - if: steps.plan.outputs.any == 'true'
+        uses: ./.github/actions/flaky/quarantine
+      - if: steps.plan.outputs.any == 'true'
+        working-directory: .
+        env:
+          PLAN: ${{ steps.plan.outputs.jobs }}
+        run: bun packages/testing/src/ci/select.ts run
       - run: bun run build
       - uses: actions/upload-artifact@v6
         with:
           name: storybook
           path: packages/ui/dist/storybook
           retention-days: 7
+      # Tests that failed, then passed on their retry, filed as issues (packages/testing).
+      - if: always()
+        uses: ./.github/actions/flaky

@@ -1,14 +1,15 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { AskAnswered, AskCard, AskFoot } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
 import { Field, FieldError } from '../../primitives/Field/Field'
+import { Problem } from '../../primitives/Problem/Problem'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Question.module.css'
-import { focusQuietly, revealInScroller } from '../../lib/focusQuietly'
+import { focusQuietly, revealInScroller } from '../../lib/dom/focusQuietly'
 
 /*
  * An agent asking the person something, as Claude Code's AskUserQuestion
@@ -77,6 +78,8 @@ export interface QuestionText {
   join: (said: readonly string[]) => string
   /** A question withdrawn before it was answered. */
   notAnswered: string
+  /** Under what was said, where it was said elsewhere than here: on a phone the person paired, say. */
+  answeredFrom: (where: string) => string
   undo: string
 }
 
@@ -95,6 +98,7 @@ export const questionText: QuestionText = {
   missingWords: 'Write your answer',
   join: (said) => (said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said[said.length - 1] ?? ''}`),
   notAnswered: 'Not answered',
+  answeredFrom: (where) => `Answered from ${where}`,
   undo: 'Undo',
 }
 
@@ -108,6 +112,11 @@ export type QuestionProps = RootProps<
     answer?: QuestionAnswer | null
     /** Start already answered, when the component holds the answer: from history. */
     defaultAnswer?: QuestionAnswer | null
+    /**
+     * Answered elsewhere than here: the device it was answered on, by its name, or the command line. Said once, quietly,
+     * under the answer, or after them all where there are several, and cut short with the whole of it on hover.
+     */
+    answeredFrom?: string
     /** Answered: every question has a pick or words. Called at once. */
     onAnswer?: (answer: QuestionAnswer) => void
     /** The answer is on its way: Answer shows it and ignores presses, and the questions can't be changed. */
@@ -186,13 +195,15 @@ const keyOf = (i: number) => (i < 9 ? String(i + 1) : undefined)
  * One to four questions from an agent, answerable in place, with one Answer
  * for all of them. Violet, because it waits on you. Keys 1 to 9 pick within
  * the question that has focus. Once answered it folds to a line for each
- * question; withdrawn, to a quiet line for each, saying why.
+ * question, and says where it was answered where that was elsewhere;
+ * withdrawn, to a quiet line for each, saying why.
  */
 export function Question({
   title,
   parts,
   answer: answerProp,
   defaultAnswer = null,
+  answeredFrom,
   onAnswer,
   answering = false,
   error,
@@ -245,6 +256,15 @@ export function Question({
   }, [])
 
   if (answer) {
+    // Where it was answered, where that wasn't here: once, under the one answer, or after them all.
+    const from = answeredFrom === undefined ? undefined : t.answeredFrom(answeredFrom)
+    const saidFrom =
+      from === undefined ? null : (
+        <span className={s.from} title={from}>
+          {from}
+        </span>
+      )
+    const one = parts.length === 1
     return (
       <div className={cx(s.lines, className)} {...rest}>
         {parts.map((part, i) => {
@@ -254,7 +274,15 @@ export function Question({
               key={part.id}
               wrap
               denied={!said}
-              said={said || t.notAnswered}
+              said={
+                <span className={s.block}>
+                  <span className={s.asked} title={part.question}>
+                    {part.question}
+                  </span>
+                  <span className={said ? s.saidLine : s.quiet}>{said || t.notAnswered}</span>
+                  {one && saidFrom}
+                </span>
+              }
               focusOnMount={focusLine && i === 0}
               undo={t.undo}
               onUndo={
@@ -267,11 +295,10 @@ export function Question({
                     }
                   : undefined
               }
-            >
-              <span className={s.asked}>· {part.question}</span>
-            </AskAnswered>
+            />
           )
         })}
+        {!one && saidFrom}
       </div>
     )
   }
@@ -284,12 +311,19 @@ export function Question({
             key={part.id}
             wrap
             denied
-            said={<span className={s.notAnswered}>{t.notAnswered}</span>}
+            said={
+              <span className={s.block}>
+                <span className={s.asked} title={part.question}>
+                  {part.question}
+                </span>
+                <span className={s.quiet}>
+                  <span className={s.notAnswered}>{t.notAnswered}</span>
+                  {i === 0 && withdrawn && <> · {withdrawn}</>}
+                </span>
+              </span>
+            }
             focusOnMount={focusIn && i === 0}
-          >
-            <span className={cx(s.asked, s.unasked)}>· {part.question}</span>
-            {i === 0 && withdrawn && <span className={s.why}>· {withdrawn}</span>}
-          </AskAnswered>
+          />
         ))}
       </div>
     )
@@ -433,9 +467,9 @@ export function Question({
             {t.answer}
           </Button>
           {error && (
-            <span className={s.error} role="alert">
+            <Problem as="span" size="small">
               {error}
-            </span>
+            </Problem>
           )}
         </AskFoot>
       </form>

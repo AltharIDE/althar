@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Field, FieldError } from '../../primitives/Field/Field'
+import { Problem } from '../../primitives/Problem/Problem'
 import s from './AttachPullRequest.module.css'
 
 /*
@@ -11,7 +12,9 @@ import s from './AttachPullRequest.module.css'
  * link or number; from then on the task follows it, and its work goes to
  * that pull request's branch, with no new one. Where the task's branch isn't
  * based on that pull request's head, a second page says what starting from
- * the head keeps, and nothing changes until it is pressed.
+ * the head keeps, and nothing changes until it is pressed. One the runtime
+ * refuses says why under the link, which stays to be changed and sent again;
+ * the words go as soon as it is.
  */
 
 export interface AttachPullRequestText {
@@ -28,29 +31,23 @@ export interface AttachPullRequestText {
   startDescription: (name: string) => string
   /** Where its branch starts, by the pull request's branch. */
   startFrom: (name: string, source: string) => string
-  /** What it keeps: its own commits, by how many, on top; or none to lose. */
+  /** Its own commits, by how many, which go on top; said only where it has some. */
   keeps: (own: number) => string
-  kept: string
   start: string
 }
 
 export const attachPullRequestText: AttachPullRequestText = {
   title: 'Attach a pull request',
-  description:
-    'The task follows an open pull request it didn’t open: what people say on it and its checks come here, and its work goes to that pull request’s branch, with no new one.',
+  description: 'Its work goes to that pull request.',
   label: 'Its link or number',
   placeholder: 'https://github.com/owner/repo/pull/123, or #123',
   empty: 'Give the pull request’s link, or its number.',
   attach: 'Attach',
   cancel: 'Cancel',
   startTitle: (name) => `Start from ${name}’s head?`,
-  startDescription: (name) => `The task’s branch isn’t based on ${name}’s head, so its work can’t go there as it is.`,
+  startDescription: (name) => `The task’s branch isn’t based on ${name}’s head.`,
   startFrom: (name, source) => `Its branch starts again from ${name}’s head, on ${source}.`,
-  keeps: (own) =>
-    own === 0
-      ? 'It has no commits of its own, so none is lost.'
-      : `Its ${own === 1 ? 'own commit goes' : `${own} own commits go`} on top, one by one.`,
-  kept: 'Where it was is kept. If its commits conflict with the head, it stays as it was.',
+  keeps: (own) => `Its ${own === 1 ? 'own commit goes' : `${own} own commits go`} on top.`,
   start: 'Start from its head',
 }
 
@@ -82,13 +79,14 @@ export function AttachPullRequest({
   const t = { ...attachPullRequestText, ...text }
   const [value, setValue] = useState(defaultValue)
   const [missing, setMissing] = useState(false)
+  // The link changed since the runtime refused it: its words are about another one, so they go.
+  const [edited, setEdited] = useState(false)
+  const [refused, setRefused] = useState(error)
+  if (refused !== error) {
+    setRefused(error)
+    setEdited(false)
+  }
   const errorId = useId()
-  const failed =
-    error === undefined ? null : (
-      <p className={s.error} role="alert">
-        {error}
-      </p>
-    )
   if (start !== undefined)
     return (
       <Dialog
@@ -109,14 +107,17 @@ export function AttachPullRequest({
           </>
         }
       >
-        <ul className={s.list}>
-          <li>{t.startFrom(start.name, start.source)}</li>
-          <li>{t.keeps(start.own)}</li>
-          <li>{t.kept}</li>
-        </ul>
-        {failed}
+        <div className={s.body}>
+          <ul className={s.list}>
+            <li>{t.startFrom(start.name, start.source)}</li>
+            {start.own > 0 && <li>{t.keeps(start.own)}</li>}
+          </ul>
+          {error !== undefined && <Problem>{error}</Problem>}
+        </div>
       </Dialog>
     )
+  // What is wrong with the link, at the link: nothing given, or the runtime's word on the one sent.
+  const said = missing ? t.empty : error !== undefined && !edited ? error : null
   return (
     <Dialog
       title={t.title}
@@ -145,15 +146,15 @@ export function AttachPullRequest({
         aria-label={t.label}
         placeholder={t.placeholder}
         value={value}
-        invalid={missing}
-        {...(missing ? { 'aria-describedby': errorId } : {})}
+        invalid={said !== null}
+        {...(said === null ? {} : { 'aria-describedby': errorId })}
         onChange={(event) => {
           setValue(event.target.value)
           setMissing(false)
+          setEdited(true)
         }}
       />
-      {missing && <FieldError id={errorId}>{t.empty}</FieldError>}
-      {failed}
+      {said !== null && <FieldError id={errorId}>{said}</FieldError>}
     </Dialog>
   )
 }

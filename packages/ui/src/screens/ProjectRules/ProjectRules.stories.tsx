@@ -2,24 +2,32 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { KESTREL_COMMANDS, KESTREL_KINDS } from '../../fixtures/setup/rules'
+import { CommandMatch, PermissionPolicy, RuleKind, RulePlace } from '../../foundations/vocabulary'
 import {
-  exampleName,
-  MERIDIAN_ACCOUNTS,
-  MERIDIAN_BRANCHES,
-  MERIDIAN_BRANCHES_APART,
-  MERIDIAN_COMMANDS,
-  MERIDIAN_KINDS,
-  MERIDIAN_TEMPLATES,
-  MERIDIAN_TITLES,
-} from '../../fixtures/rules'
-import { CommandMatch, LimitPolicy, PermissionPolicy, RuleKind, RulePlace, TaskEnd } from '../../foundations/vocabulary'
-import { type CommandPlace, ProjectRules, type ProjectRulesProps, type RuleCommand, type SandboxList } from './ProjectRules'
+  type AskKind,
+  type AskPlace,
+  type CommandPlace,
+  type KindTally,
+  ProjectRules,
+  type ProjectRulesProps,
+  type RuleCommand,
+  type SandboxList,
+} from './ProjectRules'
 
-/** What Meridian's leads' sandboxes let through: what its packages, scripts and setup say, and its code host, registry and tracker. */
-const MERIDIAN_SANDBOX = {
+/** What Kestrel's leads' sandboxes let through: what its packages, scripts and setup say, and its code host, registry and tracker. */
+const KESTREL_SANDBOX = {
   commands: ['bunx playwright', 'bunx vp test run', 'node scripts/e2e.ts', 'ps', 'env -i'],
   hosts: ['github.com', 'api.github.com', 'registry.npmjs.org', 'linear.app', 'api.linear.app'],
 }
+
+/** How Kestrel's asks and refusals went in the last two weeks: what was asked and allowed, and what agents worked around. */
+const KESTREL_TALLY: readonly KindTally[] = [
+  { kind: RuleKind.Outside, asked: 13, allowed: 13, refused: 0, workedAround: 0 },
+  { kind: RuleKind.DefaultBranch, asked: 2, allowed: 1, refused: 0, workedAround: 1 },
+  { kind: 'unclear', asked: 0, allowed: 0, refused: 5, workedAround: 4 },
+  { kind: 'reader', asked: 0, allowed: 0, refused: 1, workedAround: 1 },
+]
 
 /** The screen with its values kept as they are changed, as the app keeps them; each change also goes to its spy. */
 function Live(args: ProjectRulesProps) {
@@ -27,11 +35,6 @@ function Live(args: ProjectRulesProps) {
   const [allowAll, setAllowAll] = useState(args.allowAll)
   const [kinds, setKinds] = useState(args.kinds)
   const [commands, setCommands] = useState(args.commands)
-  const [end, setEnd] = useState(args.end)
-  const [limit, setLimit] = useState(args.limit)
-  const [rotate, setRotate] = useState(args.rotate)
-  const [allowed, setAllowed] = useState(args.allowed)
-  const [branch, setBranch] = useState(args.branches.value)
   const [lists, setLists] = useState<Record<SandboxList, readonly string[]>>({
     commands: args.sandbox?.commands ?? [],
     hosts: args.sandbox?.hosts ?? [],
@@ -65,27 +68,6 @@ function Live(args: ProjectRulesProps) {
         if (problem === undefined) setCommands([...commands, { id: `${place}:${match}:${pattern}`, pattern, match, place }])
         return problem
       }}
-      end={end}
-      onEndChange={(next) => {
-        setEnd(next)
-        args.onEndChange(next)
-      }}
-      branches={{ ...args.branches, value: branch, onChange: setBranch }}
-      limit={limit}
-      onLimitChange={(next) => {
-        setLimit(next)
-        args.onLimitChange(next)
-      }}
-      rotate={rotate}
-      onRotateChange={(next) => {
-        setRotate(next)
-        args.onRotateChange(next)
-      }}
-      allowed={allowed}
-      onAllowedChange={(agent, ids) => {
-        setAllowed({ ...allowed, [agent]: ids })
-        args.onAllowedChange(agent, ids)
-      }}
       {...(sandbox === undefined
         ? {}
         : {
@@ -113,36 +95,47 @@ const meta = {
   decorators: [(Story) => <div style={{ maxWidth: 984, minHeight: 760 }}>{Story()}</div>],
   render: (args) => <Live {...args} />,
   args: {
-    project: 'Meridian',
+    project: 'Kestrel',
     mode: PermissionPolicy.Coordinator,
     onModeChange: fn(),
     allowAll: false,
     onAllowAllChange: fn(),
-    kinds: MERIDIAN_KINDS,
+    kinds: KESTREL_KINDS,
     onKindChange: fn(),
-    commands: MERIDIAN_COMMANDS,
+    commands: KESTREL_COMMANDS,
     onRemoveCommand: fn(),
     onAddCommand: fn((): string | undefined => undefined),
-    end: TaskEnd.DraftPr,
-    onEndChange: fn(),
-    branches: { value: null, exampleOf: exampleName, fallback: 'althar/{key}-{slug}', repositories: MERIDIAN_BRANCHES },
-    titles: { value: '{key}: {title}', onChange: fn(), exampleOf: exampleName, fallback: '{title}', repositories: MERIDIAN_TITLES },
-    templates: MERIDIAN_TEMPLATES,
-    limit: LimitPolicy.Move,
-    onLimitChange: fn(),
-    agentAccounts: MERIDIAN_ACCOUNTS,
-    rotate: false,
-    onRotateChange: fn(),
-    allowed: {},
-    onAllowedChange: fn(),
-    sandbox: { ...MERIDIAN_SANDBOX, onAdd: fn((): string | undefined => undefined), onRemove: fn() },
+    sandbox: { ...KESTREL_SANDBOX, onAdd: fn((): string | undefined => undefined), onRemove: fn() },
+    tally: KESTREL_TALLY,
   },
 } satisfies Meta<typeof ProjectRules>
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Meridian's rules: force pushes never, three kinds and three commands asked about, what goes ahead, and the coordinator for the rest. */
+/** Kestrel's rules: force pushes never, three kinds and three commands asked about, what goes ahead, and the coordinator for the rest. */
 export const AtRest: Story = {}
+
+/** The last two weeks: a line for each kind that asked or was refused, how often the person allowed it, and how often agents found another way. */
+export const LastTwoWeeks: Story = {
+  play: async ({ canvasElement }) => {
+    const weeks = within(within(canvasElement).getByRole('listitem', { name: 'Last 14 days' }))
+    await expect(weeks.getByText('Writing outside the task’s worktree: asked you 13 times, and you allowed all 13.')).toBeInTheDocument()
+    await expect(weeks.getByText('Pushing to the default branch: asked you 2 times, and you allowed 1.')).toBeInTheDocument()
+    await expect(
+      weeks.getByText('Commands Althar couldn’t read: refused 5 times, and agents found another way 4 times.'),
+    ).toBeInTheDocument()
+    await expect(weeks.getByText('What a reader may not do: refused once, and agents found another way that time.')).toBeInTheDocument()
+  },
+}
+
+/** Nothing asked or was refused lately: the sentence says so. */
+export const NothingLately: Story = {
+  args: { tally: [] },
+  play: async ({ canvasElement }) => {
+    const weeks = within(within(canvasElement).getByRole('listitem', { name: 'Last 14 days' }))
+    await expect(weeks.getByText('Nothing asked you or was refused.')).toBeInTheDocument()
+  },
+}
 
 /** Adding a command where it goes ahead: typed in the sentence, Enter adds it, and focus goes back to the +. */
 export const AddingACommand: Story = {
@@ -289,6 +282,8 @@ export const NewProject: Story = {
     mode: PermissionPolicy.Rules,
     kinds: Object.fromEntries(Object.values(RuleKind).map((kind) => [kind, RulePlace.Ask])) as Record<RuleKind, RulePlace>,
     commands: [],
+    // new, it has asked nothing yet
+    tally: [],
   },
 }
 
@@ -304,107 +299,21 @@ export const NothingNamed: Story = {
 /** Only commands are refused, and nothing asks: Agents is said where they are first named. */
 export const OnlyCommands: Story = {
   args: {
-    kinds: { ...MERIDIAN_KINDS, [RuleKind.ForcePush]: RulePlace.Rest },
-    commands: MERIDIAN_COMMANDS.filter((command) => command.place !== RulePlace.Ask),
+    kinds: { ...KESTREL_KINDS, [RuleKind.ForcePush]: RulePlace.Rest },
+    commands: KESTREL_COMMANDS.filter((command) => command.place !== RulePlace.Ask),
   },
 }
 
 /** Kinds always allowed go ahead beside the commands. */
 export const KindsGoAhead: Story = {
-  args: { kinds: { ...MERIDIAN_KINDS, [RuleKind.Deploy]: RulePlace.Allow, [RuleKind.Outside]: RulePlace.Allow } },
+  args: { kinds: { ...KESTREL_KINDS, [RuleKind.Deploy]: RulePlace.Allow, [RuleKind.Outside]: RulePlace.Allow } },
 }
-
-/** The repositories name branches each their own way: the sentence says so, and the name opens where each comes from. */
-export const NamesApart: Story = {
-  args: {
-    branches: { value: null, exampleOf: exampleName, fallback: 'althar/{key}-{slug}', repositories: MERIDIAN_BRANCHES_APART },
-    templates: MERIDIAN_TEMPLATES.map((each) => ({ ...each, path: null })),
-  },
-  play: async ({ canvasElement }) => {
-    const c = within(canvasElement)
-    const page = within(document.body)
-    await expect(c.getByRole('button', { name: 'Althar’s own words' })).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'as each repository says' }))
-    await expect(await page.findByText('CONTRIBUTING.md says feat/{key}-{slug}')).toBeInTheDocument()
-  },
-}
-
-/** A pattern of the person's own, typed in its popover: Enter gives it, and the sentence shows what it makes. */
-export const NamingBranches: Story = {
-  play: async ({ canvasElement }) => {
-    const c = within(canvasElement)
-    const page = within(document.body)
-    await userEvent.click(c.getByRole('button', { name: 'feat/MER-128-refund-banner' }))
-    const field = await page.findByRole('textbox', { name: 'Branch names' })
-    await userEvent.type(field, 'team/{{slug}{Enter}')
-    await expect(c.getByRole('button', { name: 'team/refund-banner' })).toBeInTheDocument()
-  },
-}
-
-/** Pushing the branch only: the sentence says so, and what a pull request opened from it would be titled. */
-export const PushOnly: Story = { args: { end: TaskEnd.PushOnly, limit: LimitPolicy.Wait } }
-
-/** When an account runs out, the step waits for the person: the sentence says what they'll choose between. */
-export const LimitAsks: Story = {
-  args: { limit: LimitPolicy.Ask },
-  play: async ({ canvasElement }) => {
-    const c = within(canvasElement)
-    await expect(c.getByRole('listitem', { name: 'Limits' })).toHaveTextContent(
-      'When an account runs out, the work waits for you to move it to a model that’s free, or to wait for the reset.',
-    )
-  },
-}
-
-/** The three things a limit can do, from its word; asking is one. */
-export const ChoosingALimit: Story = {
-  play: async ({ args, canvasElement }) => {
-    const c = within(canvasElement)
-    const page = within(document.body)
-    await userEvent.click(c.getByRole('button', { name: 'moves to the next agent free' }))
-    await expect(await page.findAllByRole('menuitemradio')).toHaveLength(3)
-    await userEvent.click(page.getByRole('menuitemradio', { name: 'Ask me' }))
-    await expect(args.onLimitChange).toHaveBeenCalledWith(LimitPolicy.Ask)
-    await expect(c.getByRole('button', { name: 'waits for you' })).toBeInTheDocument()
-  },
-}
-
-/** Work goes on with an agent's next account: the limit sentence says that comes first, and the accounts read in order. */
-export const NextAccount: Story = { args: { rotate: true } }
-
-/** An agent's accounts: which this project may use, the last one kept, and whether work goes on with the next. */
-export const ChoosingAccounts: Story = {
-  play: async ({ args, canvasElement }) => {
-    const c = within(canvasElement)
-    const page = within(document.body)
-    await userEvent.click(c.getByRole('button', { name: 'Personal' }))
-    await userEvent.click(await page.findByRole('menuitemcheckbox', { name: 'Personal' }))
-    await expect(args.onAllowedChange).toHaveBeenCalledWith('claude-code', ['work'])
-    await expect(page.getByRole('menuitemcheckbox', { name: 'Work' })).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.click(page.getByRole('menuitemradio', { name: 'Go on with the next' }))
-    await expect(args.onRotateChange).toHaveBeenCalledWith(true)
-  },
-}
-
-/** The one account this project named is gone: work runs on every one again, and the sentence says so. */
-export const AccountGone: Story = {
-  args: { allowed: { 'claude-code': ['removed'] } },
-  play: async ({ canvasElement }) => {
-    const c = within(canvasElement)
-    const page = within(document.body)
-    await userEvent.click(c.getByRole('button', { name: 'Personal' }))
-    await expect(await page.findByRole('menuitemcheckbox', { name: 'Personal' })).toHaveAttribute('aria-checked', 'true')
-    await expect(page.getByRole('menuitemcheckbox', { name: 'Work' })).toHaveAttribute('aria-checked', 'true')
-  },
-}
-
-/** With no agent of several accounts, the limit sentence stands alone. */
-export const OneAccountEach: Story = { args: { agentAccounts: [] } }
 
 /** A command too long for its box is cut short, and reads whole on hover or focus. */
 export const LongCommands: Story = {
   args: {
     commands: [
-      ...MERIDIAN_COMMANDS,
+      ...KESTREL_COMMANDS,
       {
         id: 'long',
         pattern: 'terraform -chdir=environments/production apply -auto-approve',
@@ -417,6 +326,29 @@ export const LongCommands: Story = {
 
 /** What leads' sandboxes let through while the rest is allowed: known commands outside it, known hosts without asking. */
 export const Sandbox: Story = { args: { mode: PermissionPolicy.Rules } }
+
+/* The commands a project with every usual tool lets out of the sandbox: each by itself and through npx, bunx, pnpm exec and yarn. */
+const EVERY_WAY = [
+  'ps',
+  'env -i',
+  ...['vite', 'next dev', 'next start', 'astro dev', 'storybook dev', 'vitest', 'jest', 'playwright'].flatMap((tool) => [
+    tool,
+    `npx ${tool}`,
+    `bunx ${tool}`,
+    `pnpm exec ${tool}`,
+    `yarn ${tool}`,
+  ]),
+  ...['dev', 'start', 'test'].flatMap((script) => [`npm run ${script}`, `pnpm ${script}`, `yarn run ${script}`]),
+]
+
+/** A sandbox that lets out every usual tool, however it is run: each named once, not once for each runner. */
+export const CrowdedSandbox: Story = {
+  args: { mode: PermissionPolicy.Rules, sandbox: { commands: EVERY_WAY, hosts: KESTREL_SANDBOX.hosts, onAdd: fn(), onRemove: fn() } },
+  play: async ({ canvasElement }) => {
+    const clause = within(canvasElement).getByText(/outside their sandbox from the start, however they’re run\./)
+    await expect(within(clause).queryByText('npx vite')).toBeNull()
+  },
+}
 
 /** Adding a host: typed where it will sit, Enter adds it, and focus goes back to the +. */
 export const AddingAHost: Story = {
@@ -450,4 +382,30 @@ export const RemovingAnOutsideCommand: Story = {
 /** A project that has nothing outside the sandbox: every command in it first, every host asking. */
 export const NothingOutside: Story = {
   args: { sandbox: { commands: [], hosts: [], onAdd: fn((): string | undefined => undefined), onRemove: fn() } },
+}
+
+/** What asks, with everything else allowed (ADR-097): the kinds of what can't be undone, each Asks you or Never, then your own commands. */
+function LiveAsks(args: ProjectRulesProps) {
+  const [places, setPlaces] = useState<Record<AskKind, AskPlace>>({ history: 'asks', publish: 'asks', speak: 'asks' })
+  return (
+    <Live
+      {...args}
+      allowAll
+      whatAsks={{
+        places,
+        onChange: (kind, place) => setPlaces({ ...places, [kind]: place }),
+        onAskMore: fn(),
+      }}
+    />
+  )
+}
+
+export const WhatAsks: Story = {
+  render: (args) => <LiveAsks {...args} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('heading', { name: 'What asks' })).toBeVisible()
+    await expect(c.getByText('Publishing and merging')).toBeVisible()
+    await expect(c.queryByText('The rest')).toBeNull()
+  },
 }

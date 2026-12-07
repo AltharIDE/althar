@@ -103,6 +103,7 @@
   display: flex;
   align-items: center;
   min-height: 22px;
+  gap: 8px;
 }
 .under {
   grid-column: 2 / -1;
@@ -544,4 +545,19 @@
 .lineTitle {
   font-weight: 600;
   color: var(--t-2);
+}
+
+/* dictation's permission, as a quiet word at the row's end */
+.state {
+  font-size: 12px;
+  color: var(--t-3);
+}
+.state[data-state='allowed'] {
+  color: var(--t-1);
+}
+
+/* Unchangeable from here: quieter, and nothing to grab. */
+.track[data-disabled] {
+  cursor: default;
+  opacity: 0.6;
 }

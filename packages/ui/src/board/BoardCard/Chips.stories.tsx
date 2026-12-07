@@ -1,12 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { GITHUB } from '../../fixtures/outputs'
-import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/shots'
+import { GITHUB } from '../../fixtures/work/outputs'
+import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { States } from '../../storybook/States'
 import { laneDecorator } from '../../storybook/lane'
 import { BoardCard } from './BoardCard'
-import { BranchChip, CommandChip, Fact, FactLine, FileChips, Findings, NextStep, PullChip, Thumbs } from './Chips'
+import { NextStep } from '../../primitives/NextStep/NextStep'
+import { BranchChip, Fact, FactLine, FileChips, Findings, PullChip, Thumbs } from './Chips'
 
 /* The chips a board card holds, each at a card's width, and narrow, where what gives way first shows. */
 
@@ -14,7 +15,7 @@ const meta = {
   title: 'Board/Chips',
   component: PullChip,
   decorators: [laneDecorator],
-  args: { host: GITHUB, repo: 'meridian-api', number: 1187, add: 412, del: 37 },
+  args: { host: GITHUB, repo: 'kestrel-api', number: 1187, add: 412, del: 37 },
 } satisfies Meta<typeof PullChip>
 export default meta
 type Story = StoryObj<typeof meta>
@@ -26,7 +27,7 @@ const narrow = { width: 190 }
 export const PullRequest: Story = {
   play: async ({ canvasElement }) => {
     const chip = within(canvasElement)
-    await expect(chip.getByText('meridian-api')).toBeInTheDocument()
+    await expect(chip.getByText('kestrel-api')).toBeInTheDocument()
     await expect(chip.getByText('#1187')).toBeInTheDocument()
     await expect(chip.getByText('+412')).toBeInTheDocument()
   },
@@ -38,7 +39,7 @@ export const TheirPullRequest: Story = {
     const chip = within(canvasElement)
     await expect(chip.getByText('#1199')).toBeInTheDocument()
     await expect(chip.getByText('ninemate')).toBeInTheDocument()
-    await expect(chip.queryByText('meridian-api')).not.toBeInTheDocument()
+    await expect(chip.queryByText('kestrel-api')).not.toBeInTheDocument()
   },
 }
 /** A host that doesn't count lines: no size, rather than +0 −0. */
@@ -56,9 +57,9 @@ export const NoMarkOtherPrefix: Story = {
   },
 }
 export const Branch: Story = {
-  render: () => <BranchChip name="meridian/return-409-on-reused-idempotency-key" add={84} del={6} />,
+  render: () => <BranchChip name="kestrel/return-409-on-reused-idempotency-key" add={84} del={6} />,
 }
-export const BranchUncounted: Story = { render: () => <BranchChip name="meridian/return-409" /> }
+export const BranchUncounted: Story = { render: () => <BranchChip name="kestrel/return-409" /> }
 export const Files: Story = {
   render: () => (
     <FileChips
@@ -73,7 +74,7 @@ export const Files: Story = {
     const chips = within(canvasElement)
     await expect(chips.getAllByRole('listitem')).toHaveLength(3)
     // A file at the top of its repository has no folder to give way.
-    await expect(chips.getByText('CHANGELOG.md')).toBeInTheDocument()
+    await expect(chips.getByTitle('CHANGELOG.md')).toHaveTextContent('CHANGELOG.md')
   },
 }
 export const Pictures: Story = {
@@ -83,7 +84,6 @@ export const Pictures: Story = {
   },
 }
 export const PicturesBeingMade: Story = { render: () => <Thumbs pictures={pictures.slice(0, 1)} making={2} /> }
-export const Command: Story = { render: () => <CommandChip>bun run scripts/backfill-idempotency.ts --env staging --batch 500</CommandChip> }
 export const Facts: Story = {
   render: () => (
     <div style={{ display: 'grid', gap: 8, fontSize: 11.5 }}>
@@ -101,7 +101,7 @@ export const Facts: Story = {
     </div>
   ),
 }
-/** What stands between a ready change and merging, as one line, the most pressing first; then the one next thing, at the foot's end. */
+/** What stands between a ready change and merging, as one line, the most pressing first. */
 export const FactsInALine: Story = {
   render: () => (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 10px', fontSize: 11.5 }}>
@@ -113,9 +113,6 @@ export const FactsInALine: Story = {
           harness / verify failed
         </Fact>
       </FactLine>
-      <NextStep onPress={() => {}} label="Push 2 commits to #1187" signal>
-        Push 2 commits
-      </NextStep>
     </div>
   ),
   play: async ({ canvasElement }) => {
@@ -124,7 +121,6 @@ export const FactsInALine: Story = {
     await expect(line.getByText('harness / verify failed')).toBeInTheDocument()
     // One middot between two facts, and none before the first.
     await expect(line.getAllByText('·')).toHaveLength(1)
-    await expect(line.getByRole('button', { name: 'Push 2 commits to #1187' })).toBeInTheDocument()
   },
 }
 /** A step the person does from the card is a button of its own; pressing it does the step and does not open the card. */
@@ -135,7 +131,7 @@ export const NextStepButton: Story = {
       word="Ready to accept"
       title="Add a retry to the sync"
       onOpen={opened}
-      foot={
+      next={
         <NextStep signal onPress={fn()} label="Push 13 commits to #189">
           Push 13 commits
         </NextStep>
@@ -151,7 +147,7 @@ export const NextStepButton: Story = {
     await expect(opened).toHaveBeenCalledOnce()
   },
 }
-/** A push that failed says why in the foot's line, and the button offers to try again. */
+/** A push that failed says why in the foot's line, and the strip offers to try again. */
 export const NextStepFailed: Story = {
   render: () => (
     <BoardCard
@@ -159,19 +155,19 @@ export const NextStepFailed: Story = {
       title="Add a retry to the sync"
       onOpen={opened}
       foot={
-        <>
-          <FactLine>
-            <Fact key="failed" icon="close" tone="danger" role="alert">
-              Push failed: the branch is protected
-            </Fact>
-            <Fact key="unpushed" tone="warm">
-              13 commits not on the PR
-            </Fact>
-          </FactLine>
-          <NextStep signal onPress={fn()} label="Try pushing 13 commits to #189 again">
-            Try again
-          </NextStep>
-        </>
+        <FactLine>
+          <Fact key="failed" icon="close" tone="danger" role="alert">
+            Push failed: the branch is protected
+          </Fact>
+          <Fact key="unpushed" tone="warm">
+            13 commits not on the PR
+          </Fact>
+        </FactLine>
+      }
+      next={
+        <NextStep signal onPress={fn()} label="Try pushing 13 commits to #189 again">
+          Try again
+        </NextStep>
       }
     />
   ),
@@ -179,31 +175,6 @@ export const NextStepFailed: Story = {
     const card = within(canvasElement)
     await expect(card.getByRole('alert')).toHaveTextContent('Push failed: the branch is protected')
     await expect(card.getByRole('button', { name: 'Try pushing 13 commits to #189 again' })).toBeInTheDocument()
-  },
-}
-/** Under way it says so, stays focusable and ignores presses. */
-export const NextStepBusy: Story = {
-  render: () => {
-    const press = fn()
-    return (
-      <NextStep signal busy onPress={press} label="Push 13 commits to #189" doing="Pushing 13 commits">
-        Push 13 commits
-      </NextStep>
-    )
-  },
-  play: async ({ canvasElement }) => {
-    const button = within(canvasElement).getByRole('button', { name: 'Push 13 commits to #189' })
-    await expect(button).toHaveAttribute('aria-busy', 'true')
-    await expect(button).toHaveTextContent('Pushing 13 commits')
-  },
-}
-/** What needs the lead is words with an arrow, a link into the task: the card around it opens the task. */
-export const NextStepLink: Story = {
-  render: () => <NextStep>Ask the lead to fix it</NextStep>,
-  play: async ({ canvasElement }) => {
-    const step = within(canvasElement)
-    await expect(step.getByText('Ask the lead to fix it')).toBeInTheDocument()
-    await expect(step.queryByRole('button')).toBeNull()
   },
 }
 /** A live fact has its cobalt dot, not a glyph, even given one. */
@@ -238,7 +209,7 @@ export const AllStates: Story = {
       cells={[
         { state: 'pull request', node: <PullChip {...args} /> },
         { state: 'theirs', node: <PullChip host={GITHUB} number={1199} add={58} del={20} by="ninemate" /> },
-        { state: 'uncounted', node: <PullChip host={GITHUB} repo="meridian-api" number={1187} /> },
+        { state: 'uncounted', node: <PullChip host={GITHUB} repo="kestrel-api" number={1187} /> },
         {
           state: 'theirs, narrow',
           node: (
@@ -247,7 +218,7 @@ export const AllStates: Story = {
             </div>
           ),
         },
-        { state: 'branch', node: <BranchChip name="meridian/return-409-on-reused-idempotency-key" add={84} del={6} /> },
+        { state: 'branch', node: <BranchChip name="kestrel/return-409-on-reused-idempotency-key" add={84} del={6} /> },
         {
           state: 'files, narrow',
           node: (
@@ -257,7 +228,6 @@ export const AllStates: Story = {
           ),
         },
         { state: 'pictures', node: <Thumbs pictures={pictures} making={1} /> },
-        { state: 'command', node: <CommandChip>bun run scripts/backfill-idempotency.ts --env staging --batch 500</CommandChip> },
         { state: 'fact', node: <Fact>6 of 8 checks passed</Fact> },
         {
           state: 'fact, ok',

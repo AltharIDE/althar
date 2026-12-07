@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 
 import { unreachable } from '../../foundations/vocabulary'
 import type { IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../ActionButton/ActionButton'
 import { Tooltip } from '../HoverCard/HoverCard'
 import { VisuallyHidden } from '../VisuallyHidden/VisuallyHidden'
@@ -43,7 +43,7 @@ function look(result: Result, t: CopyButtonText): { said: string; icon: IconName
     case 'done':
       return { said: t.copied, icon: 'check' }
     case 'failed':
-      return { said: t.failed, icon: 'close' }
+      return { said: t.failed, icon: 'problem' }
     default:
       return unreachable(result)
   }

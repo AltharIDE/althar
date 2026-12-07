@@ -1,7 +1,7 @@
 import { Dialog as D } from 'radix-ui'
 import { type FormEvent, type ReactNode, useState } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { IconButton } from '../IconButton/IconButton'
 import s from './Dialog.module.css'
 
@@ -10,7 +10,7 @@ import s from './Dialog.module.css'
  * happens, what it needs, and its buttons, the one that does it last. Built
  * on Radix's dialog, which keeps focus inside and closes on Escape or a
  * click outside. Mount it to open it; closing gives focus back to what had it
- * as it opened, where that is still on the page. With `onSubmit` it is a
+ * as it opened, where that is still on the page, else to `returnFocus`. With `onSubmit` it is a
  * form: Enter in a field submits it. One that steps through pages of its
  * own, as a walk in to a service does, has a way back before its title,
  * which Escape takes first, and its pages bring their own buttons.
@@ -33,8 +33,12 @@ export interface DialogProps {
   onClose: () => void
   /** A step back, for a dialog that steps through pages of its own: a round chevron before its title, and what Escape does instead of closing it. */
   onBack?: () => void
+  /** A field or module may consume Escape before it closes the dialog or takes its step back. */
+  onEscapeKeyDown?: (event: KeyboardEvent) => void
   /** Something in it is under way: a press outside doesn't close it. Escape still does, or steps back. */
   holding?: boolean
+  /** Where focus goes as it closes when what had it as it opened is gone by then, such as a button in a popover that closed. */
+  returnFocus?: () => HTMLElement | null
   /** Makes it a form, submitted by Enter in a field or a submit button. */
   onSubmit?: () => void
   width?: number
@@ -51,7 +55,9 @@ export function Dialog({
   actions,
   onClose,
   onBack,
+  onEscapeKeyDown,
   holding = false,
+  returnFocus,
   onSubmit,
   width = 420,
   tall = false,
@@ -91,8 +97,10 @@ export function Dialog({
           style={{ width: `min(${width}px, calc(100vw - 32px))` }}
           {...(description == null ? { 'aria-describedby': undefined } : {})}
           onEscapeKeyDown={(event) => {
+            if (event.defaultPrevented) return
+            onEscapeKeyDown?.(event)
             // A step back before it closes.
-            if (onBack === undefined) return
+            if (event.defaultPrevented || onBack === undefined) return
             event.preventDefault()
             onBack()
           }}
@@ -100,6 +108,7 @@ export function Dialog({
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
+            else returnFocus?.()?.focus()
           }}
           asChild={onSubmit !== undefined}
         >

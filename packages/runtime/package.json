@@ -7,36 +7,63 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./locations": "./src/locations.ts",
-    "./artifacts": "./src/artifactFiles.ts"
+    "./host": "./src/host.ts",
+    "./locations": "./src/kit/files/locations.ts",
+    "./logFile": "./src/kit/files/logFile.ts",
+    "./artifacts": "./src/kit/files/artifactFiles.ts",
+    "./device": "./src/store/words/device.ts",
+    "./attachments": "./src/kit/files/attachments.ts",
+    "./screenshots": "./src/store/artifacts/screenshots.ts",
+    "./pageBridge": "./src/kit/bridges/pageBridge.ts",
+    "./computerBridge": "./src/kit/bridges/computerBridge.ts",
+    "./pullRequestReview": "./src/workflow/changes/pullRequestReview.ts",
+    "./privateFiles": "./src/kit/files/privateFiles.ts",
+    "./workerHome": "./src/api/workerHome/index.ts",
+    "./installs": "./src/agents/installs/installs.ts",
+    "./windowActions": "./src/api/clients/windowActions.ts",
+    "./repositories": "./src/workspace/projects/repositoriesFound.ts"
   },
   "scripts": {
-    "check": "vp check",
+    "check": "vp check && bun scripts/checkSourceSize.ts",
     "fix": "vp check --fix",
     "test": "vp test run",
-    "probe:tools": "bun scripts/probe-tools.ts",
+    "probe:tools": "bun scripts/probeTools.ts",
     "test:coverage": "vp test run --coverage",
+    "test:performance": "vp test bench --run",
     "verify": "bun run check && bun run test:coverage",
-    "test:agents": "vp test run --config vite.agents.config.ts"
+    "test:agents": "vp test run --config vite.agents.config.ts",
+    "test:responsiveness": "vp test run --config vite.real.config.ts tests/real/responsiveness.test.ts",
+    "test:relay": "vp test run --config vite.relay.config.ts"
   },
   "dependencies": {
+    "@althar/access": "workspace:*",
     "@althar/connectors": "workspace:*",
     "@althar/contracts": "workspace:*",
     "@althar/domain": "workspace:*",
     "@althar/persistence-sqlite": "workspace:*",
     "@althar/provider-adapters": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.31.0",
-    "effect": "4.0.0-rc.118",
-    "fflate": "0.8.3"
+    "@althar/skills": "workspace:*",
+    "@althar/transport-node": "workspace:*",
+    "@althar/worker-protocol": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@simplewebauthn/server": "14.1.0",
+    "effect": "4.1.7",
+    "fflate": "0.8.3",
+    "js-yaml": "4.3.2",
+    "jsonc-parser": "3.3.1",
+    "node-pty": "1.1.0",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.0-rc.118",
+    "@althar/testing": "workspace:*",
+    "@effect/vitest": "4.1.7",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^24.0.0",
-    "@vitest/coverage-v8": "5.0.1",
+    "@vitest/coverage-v8": "5.1.0",
     "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.0.0-rc.0",
-    "vite-plus": "1.0.0-rc.0",
-    "vitest": "5.0.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+    "vite-plus": "1.6.0",
+    "vitest": "5.1.0"
   },
   "engines": {
     "node": "^22.18.0 || ^24.11.0 || >=26.0.0"

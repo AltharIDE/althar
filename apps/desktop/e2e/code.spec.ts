@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, startTask, toConversation } from './support'
+import { appPath, launch, openFirstProject, say, startTask, still, toConversation, showPanes } from './support'
 
 /*
  * The code an agent names, in a real window with the fake agents, which say
@@ -28,7 +28,7 @@ const standIn = (home: string) => {
   mkdirSync(bin)
   const log = join(home, 'opened.log')
   for (const name of ['open', 'cursor']) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 })
-  return { path: `${bin}:${process.env.PATH ?? ''}`, asked: () => (existsSync(log) ? readFileSync(log, 'utf8') : '') }
+  return { path: `${bin}:${appPath(home)}`, asked: () => (existsSync(log) ? readFileSync(log, 'utf8') : '') }
 }
 
 /** The panel's button to the person's editor, or to the file manager where there is none; not the one to another editor. */
@@ -46,7 +46,7 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
   try {
     const checkout = repository(projects)
     await openFirstProject(electronApp, page, checkout)
-    await page.getByRole('radio', { name: 'Conversation' }).click()
+    await showPanes(page, { conversation: true, board: false })
 
     // The coordinator's names, read on main: a file and its line, a path that isn't there, and a command, which stays code.
     await say(page, 'The title is in `README.md:1`. The plan was `docs/plan.md`; `npm test` checks it.')
@@ -59,8 +59,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await named.hover()
     const peek = page.getByRole('dialog', { name: 'README.md:1' })
     await expect(peek).toBeVisible()
-    await expect(peek.getByText('# meridian')).toBeVisible()
-    await page.waitForTimeout(400)
+    await expect(peek.getByText('# kestrel')).toBeVisible()
+    await still(page)
     await peek.screenshot({ path: 'test-results/code-peek.png', scale: 'css' })
 
     // Pressed, the whole file beside the conversation, on main.
@@ -69,7 +69,7 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await expect(panel).toBeVisible()
     await expect(panel.getByText('main', { exact: true })).toBeVisible()
     await page.mouse.move(10, 400)
-    await page.waitForTimeout(400)
+    await still(page)
     await page.screenshot({ path: 'test-results/code-coordinator.png', scale: 'css' })
 
     // In the person's editor, from the person's own checkout, at its line.
@@ -96,14 +96,14 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await expect(page.getByRole('complementary')).toHaveCount(0)
 
     // Beside the board, where the conversation has no room to share, the file opens over the board against it.
-    await page.getByRole('radio', { name: 'Home' }).click()
+    await showPanes(page, { conversation: true, board: true })
     await page.getByRole('button', { name: 'Open README.md:1' }).last().click()
     await expect(page.getByRole('complementary', { name: 'README.md' })).toBeVisible()
     await page.mouse.move(10, 400)
-    await page.waitForTimeout(400)
+    await still(page)
     await page.screenshot({ path: 'test-results/code-beside-board.png', scale: 'css' })
     await page.keyboard.press('Escape')
-    await page.getByRole('radio', { name: 'Conversation' }).click()
+    await showPanes(page, { conversation: true, board: false })
 
     // A lead's names, in its task's worktree: the file it committed, with what the task changed in it.
     await startTask(page, 'Add a retry to checkout', '[lead:finish] [lead:edit]')
@@ -119,7 +119,7 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await file.getByRole('radio', { name: /^Change/ }).click()
     await expect(file.getByRole('group', { name: 'change.txt' })).toBeVisible()
     await page.mouse.move(10, 400)
-    await page.waitForTimeout(400)
+    await still(page)
     await page.screenshot({ path: 'test-results/code-task-change.png', scale: 'css' })
 
     // In the editor, from the task's worktree, not the person's checkout, at its line.

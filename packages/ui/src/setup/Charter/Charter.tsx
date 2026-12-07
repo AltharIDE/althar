@@ -2,8 +2,8 @@ import { type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } fr
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { CommandMatch } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { FieldError } from '../../primitives/Field/Field'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
@@ -327,7 +327,7 @@ export const newCommandHintText: NewCommandHintText = {
   holds: 'Holds for',
   holdsLine: 'Holds for this line alone',
   empty: {
-    [CommandMatch.Prefix]: 'How the command starts, * for anything. It holds for what an agent asks to run beyond its sandbox',
+    [CommandMatch.Prefix]: 'How the command starts, * for anything',
     [CommandMatch.Exact]: 'The whole line, as an agent would run it',
   },
   enter: '↵',

@@ -1,9 +1,10 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 
+import { device } from '../../foundations/device'
 import { Icon } from '../../foundations/Icon/Icon'
 import { DictationSetup, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -32,7 +33,8 @@ export interface DictationTrayText {
   download: string
   notNow: string
   asking: string
-  askingNote: string
+  /** Under the wait for the system's question; none where the question says it. */
+  askingNote?: string
   downloading: string
   downloadingFacts: (got: string, size: string, left?: string) => string
   /** The bar's name. */
@@ -60,24 +62,23 @@ export interface DictationTrayText {
 
 export const dictationTrayText: DictationTrayText = {
   label: 'Dictation',
-  offer: 'Dictation needs a speech model on this Mac',
+  offer: `Dictation needs a speech model on ${device.this}`,
   offerFacts: (size) => `${size}, downloaded once`,
-  offerNote: 'It turns what you say into text here; nothing you say leaves the Mac.',
+  offerNote: `Runs on ${device.this}`,
   download: 'Download',
   notNow: 'Not now',
   asking: 'Waiting for macOS to allow the microphone',
-  askingNote: 'Answer the question macOS shows to go on.',
   downloading: 'Downloading the speech model',
   downloadingFacts: (got, size, left) => `${got} of ${size}${left ? `, ${left}` : ''}`,
   progress: 'Speech model download',
   preparing: 'Getting the speech model ready',
   cancel: 'Cancel',
-  hide: 'Hide; the download carries on',
+  hide: 'Hide',
   stopped: 'The download stopped',
-  stoppedNote: (got, size) => `At ${got} of ${size}. It carries on from there.`,
+  stoppedNote: (got, size) => `At ${got} of ${size}`,
   retry: 'Try again',
   noRoom: 'Not enough space for the speech model',
-  noRoomNote: (need, free) => `It needs ${need}; ${free} is free. Make room, then try again.`,
+  noRoomNote: (need, free) => `It needs ${need}; ${free} is free.`,
   denied: 'Althar can’t use the microphone',
   deniedNote: 'Turn on Althar in System Settings › Privacy & Security › Microphone, then press the microphone again.',
   openPrivacy: 'Open System Settings',
@@ -85,7 +86,7 @@ export const dictationTrayText: DictationTrayText = {
   noMicrophoneNote: 'Connect one, or choose an input in System Settings › Sound.',
   openSound: 'Open Sound settings',
   failed: 'Couldn’t write that down',
-  failedNote: (said) => (said ? `What you said (${said}) is kept; try again.` : 'Nothing was written; try again.'),
+  failedNote: (said) => (said ? `What you said (${said}) is kept.` : 'Nothing was written.'),
   discard: 'Throw it away',
   close: 'Close',
 }
@@ -202,6 +203,7 @@ export function DictationTray({
       case DictationSetup.Stopped:
         return {
           head: t.stopped,
+          problem: true,
           note: t.stoppedNote(state.got, state.size),
           bar: state.progress,
           stopped: true,
@@ -219,6 +221,7 @@ export function DictationTray({
       case DictationSetup.NoRoom:
         return {
           head: t.noRoom,
+          problem: true,
           note: t.noRoomNote(state.need, state.free),
           actions: (
             <>
@@ -234,6 +237,7 @@ export function DictationTray({
       case DictationSetup.Denied:
         return {
           head: t.denied,
+          problem: true,
           note: t.deniedNote,
           actions: (
             <>
@@ -249,6 +253,7 @@ export function DictationTray({
       case DictationSetup.NoMicrophone:
         return {
           head: t.noMicrophone,
+          problem: true,
           note: t.noMicrophoneNote,
           actions: (
             <>
@@ -264,6 +269,7 @@ export function DictationTray({
       case DictationSetup.Failed:
         return {
           head: t.failed,
+          problem: true,
           note: t.failedNote(state.said),
           actions: (
             <>
@@ -283,8 +289,9 @@ export function DictationTray({
 
   return (
     <div ref={root} role="group" aria-label={t.label} className={cx(s.tray, className)} onKeyDown={keys} {...rest}>
-      <div className={s.main}>
-        <Icon name="mic" size={14} className={s.icon} />
+      <div className={cx(s.main, 'problem' in view && s.problem)}>
+        {/* what is in the way reads as a problem by its mark and colour, as Problem does */}
+        <Icon name={'problem' in view ? 'problem' : 'mic'} size={14} className={s.icon} />
         <div className={s.words}>
           <p className={s.head}>
             <output className={s.live}>{view.head}</output>

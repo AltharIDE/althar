@@ -3,9 +3,11 @@ import {
   createContext,
   type CSSProperties,
   isValidElement,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -14,17 +16,20 @@ import {
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BoardLane, unreachable } from '../../foundations/vocabulary'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
+import { boardLaneText } from '../../foundations/vocabularyText'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
+import { Menu, MenuRadioGroup, MenuRadioItem } from '../../primitives/Menu/Menu'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Board.module.css'
 
 /*
  * The board: every piece of a project's work, in the order it moves. Up
- * next, running, waiting on you, settled. Each lane holds its own kind of
+ * next, running, needs you, settled. Each lane holds its own kind of
  * object, because each is read differently: a queue says what it waits for,
  * a running task where it is, a call its choices, and settled work what it
  * came to. There is no held lane: a task held on a call stays in Up next,
@@ -36,37 +41,36 @@ import s from './Board.module.css'
  * Needs you never collapses while something waits in it. The person collapses
  * a lane from the chevron its head shows on hover, and opens one from its
  * rail; one they opened stays open, and another collapses instead. Each lane
- * scrolls on its own.
+ * scrolls on its own. It says which lane the pointer is in, for a consumer
+ * that keeps a card from moving out from under the person's hand.
  */
 
 export interface BoardText {
   lane: Record<BoardLane, string>
-  /** An empty lane. */
-  empty: Record<BoardLane, string>
   /** The chevron on a lane's head, by the lane's name. */
   collapse: (lane: string) => string
   /** A collapsed lane's rail, by the lane's name and how many it holds. */
   expand: (lane: string, count: number) => string
   /** The chevron on Needs you's head while something waits in it. */
   stays: string
+  /** The button on a lane's head that chooses its order, by the lane's name. */
+  sort: (lane: string) => string
+  /** What an empty lane says, where its consumer doesn't say more: what will be here, then how it gets here. */
+  empty: Record<BoardLane, { title: string; how: string }>
 }
 
 export const boardText: BoardText = {
-  lane: {
-    [BoardLane.Next]: 'Up next',
-    [BoardLane.Running]: 'Running',
-    [BoardLane.Yours]: 'Needs you',
-    [BoardLane.Settled]: 'Settled',
-  },
-  empty: {
-    [BoardLane.Next]: 'Nothing is waiting to start.',
-    [BoardLane.Running]: 'Nothing is running.',
-    [BoardLane.Yours]: 'Nothing needs you.',
-    [BoardLane.Settled]: 'Nothing has settled yet.',
-  },
+  lane: boardLaneText,
   collapse: (lane) => `Collapse ${lane}`,
   expand: (lane, count) => `Expand ${lane}, ${count}`,
   stays: 'Needs you stays open while something waits on you',
+  sort: (lane) => `Sort ${lane}`,
+  empty: {
+    [BoardLane.Next]: { title: 'Nothing queued', how: 'The tasks the coordinator plans line up here.' },
+    [BoardLane.Running]: { title: 'Nothing running', how: 'A task shows here while an agent works on it.' },
+    [BoardLane.Yours]: { title: 'Nothing needs you', how: 'Questions, permissions and finished work wait here.' },
+    [BoardLane.Settled]: { title: 'Nothing settled yet', how: 'Merged and finished tasks are kept here.' },
+  },
 }
 
 /** What the person chose about the lanes: those they collapsed, and those they opened from a rail, kept open while another collapses instead. */
@@ -130,23 +134,58 @@ const chose = (folds: BoardFolds, lane: BoardLane, collapse: boolean): BoardFold
     : { collapsed: without(folds.collapsed), opened: [...without(folds.opened), lane] }
 }
 
-/** How wide the board is, and a lane's narrowest there (its container's `--lane-min`); 0 wide until it is measured. */
-function useRoom(ref: RefObject<HTMLElement | null>) {
-  const [room, setRoom] = useState({ width: 0, narrowest: NARROWEST })
+/** How wide the board is, and a lane's narrowest there (its container's `--lane-min`). */
+interface Room {
+  readonly width: number
+  readonly narrowest: number
+}
+
+/** Which lanes a room makes rails of, as one string: two rooms that make the same rails say the same. */
+const railsKey = (rails: ReadonlySet<BoardLane>) => [...rails].toSorted().join(' ')
+
+/** The rails a room makes of these lanes, so folded. */
+const railsAt = (lanes: ReadonlyArray<LaneCount>, folds: BoardFolds) => (room: Room) => railsOf(lanes, folds, room.width, room.narrowest)
+
+/**
+ * The lanes shown as rails, by the board's room (`railsOf`). A new width draws the board again only where it changes
+ * them, so a divider dragged beside the board doesn't draw it on each frame (nor have its cards measured and set
+ * moving, ListMotion). The room it draws by may lag the one measured where both make the same rails, so it is kept
+ * here and not given out: it is good for the rails and nothing else. 0 wide until it is measured.
+ */
+function useRails(ref: RefObject<HTMLElement | null>, lanes: ReadonlyArray<LaneCount>, folds: BoardFolds): ReadonlySet<BoardLane> {
+  const [room, setRoom] = useState<Room>({ width: 0, narrowest: NARROWEST })
+  // As last measured.
+  const measured = useRef<Room | null>(null)
+  /*
+   * The room drawn and the lanes and folds drawn, for the observer, which outlives a render. Its first value is the
+   * first render's, so the observer's first measure has it whichever of the two effects runs first; after, the first
+   * effect keeps it.
+   */
+  const drawn = useRef({ room, at: railsAt(lanes, folds) })
+  // Drawn with other lanes or folds, the room last measured may make other rails than the one drawn: drawn again with it.
+  useLayoutEffect(() => {
+    const at = railsAt(lanes, folds)
+    drawn.current = { room, at }
+    const now = measured.current
+    if (now !== null && now !== room && railsKey(at(now)) !== railsKey(at(room))) setRoom(now)
+  }, [room, lanes, folds])
   useLayoutEffect(() => {
     const element = ref.current
     if (element === null || typeof ResizeObserver === 'undefined') return
     const measure = () => {
       const width = element.clientWidth
       const narrowest = Number.parseFloat(getComputedStyle(element).getPropertyValue('--lane-min')) || NARROWEST
-      setRoom((was) => (was.width === width && was.narrowest === narrowest ? was : { width, narrowest }))
+      const now = { width, narrowest }
+      measured.current = now
+      const { room: shown, at: rails } = drawn.current
+      if (railsKey(rails(now)) !== railsKey(rails(shown))) setRoom(now)
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
   }, [ref])
-  return room
+  return railsAt(lanes, folds)(room)
 }
 
 interface Folding {
@@ -158,7 +197,11 @@ interface Folding {
 const FoldingContext = createContext<Folding | null>(null)
 
 export interface BoardProps {
-  /** Its lanes: BoardLane elements. */
+  /**
+   * Its lanes: BoardLane elements. A card or row given its task's key as
+   * `data-move` slides when its place changes, travels when it changes
+   * lanes, comes in and fades out (ListMotion).
+   */
   children: ReactNode
   /** What the board is, for assistive technology. */
   label: string
@@ -167,19 +210,47 @@ export interface BoardProps {
   defaultFolds?: BoardFolds
   /** Each time the person collapses or opens a lane. */
   onFoldsChange?: (folds: BoardFolds) => void
+  /** Each time the pointer goes into a lane, or out of the board (null); while a row is dragged, it stays in the lane the drag began in. */
+  onPointerLane?: (lane: BoardLane | null) => void
+  /**
+   * What its cards' places stand on, such as the lanes they are drawn from (ListMotion's `version`): a board drawn again
+   * with it as it was moves nothing and reads nothing of the page. Without it, any update may move a card.
+   */
+  version?: unknown
   className?: string
 }
 
-export function Board({ children, label, folds, defaultFolds = NO_FOLDS, onFoldsChange, className }: BoardProps) {
+const LANES: ReadonlySet<string> = new Set(Object.values(BoardLane))
+
+/** The lane an element is in, by its column's `data-lane`; null outside any. */
+const laneUnder = (target: EventTarget | null): BoardLane | null => {
+  const lane = target instanceof Element ? target.closest('[data-lane]')?.getAttribute('data-lane') : null
+  return lane != null && LANES.has(lane) ? (lane as BoardLane) : null
+}
+
+export function Board({ children, label, folds, defaultFolds = NO_FOLDS, onFoldsChange, onPointerLane, version, className }: BoardProps) {
   const [chosen, setChosen] = useControlled(folds, defaultFolds, onFoldsChange)
   const ref = useRef<HTMLElement>(null)
-  const room = useRoom(ref)
+  // The lane last said, so each crossing is said once.
+  const pointed = useRef<BoardLane | null>(null)
+  const point = (lane: BoardLane | null) => {
+    if (pointed.current === lane) return
+    pointed.current = lane
+    onPointerLane?.(lane)
+  }
+  // Hidden with the pointer on it, as a kept screen is, nothing says the pointer left: back, it is told the lane anew.
+  useEffect(
+    () => () => {
+      pointed.current = null
+    },
+    [],
+  )
   const lanes: ReadonlyArray<LaneCount> = Children.toArray(children).flatMap((child) =>
     isValidElement<BoardColumnProps>(child) && child.type === BoardColumn
       ? [{ lane: child.props.lane, count: child.props.count, ...(child.props.filled === undefined ? {} : { filled: child.props.filled }) }]
       : [],
   )
-  const rails = railsOf(lanes, chosen, room.width, room.narrowest)
+  const rails = useRails(ref, lanes, chosen)
   const style: CSSProperties | undefined =
     lanes.length === 0
       ? undefined
@@ -189,11 +260,28 @@ export function Board({ children, label, folds, defaultFolds = NO_FOLDS, onFolds
             .join(' '),
         }
   return (
-    <section ref={ref} aria-label={label} className={cx(s.board, className)} style={style}>
+    <section
+      ref={ref}
+      aria-label={label}
+      className={cx(s.board, className)}
+      style={style}
+      {...(onPointerLane === undefined
+        ? {}
+        : { onPointerOver: (event: PointerEvent) => point(laneUnder(event.target)), onPointerLeave: () => point(null) })}
+    >
       <FoldingContext.Provider
         value={{ rail: (lane) => rails.has(lane), fold: (lane, collapse) => setChosen(chose(chosen, lane, collapse)) }}
       >
-        {children}
+        {/* A lane folding or opening moves what is beside it, whatever drew the board again. */}
+        {/* One flat run of entries, its own and the rails': ListMotion compares a version entry by entry, so an array kept
+            whole inside another would be new on every draw, and the page read each time. */}
+        <ListMotion
+          within={ref}
+          steady
+          {...(version === undefined ? {} : { version: [...(Array.isArray(version) ? version : [version]), railsKey(rails)] })}
+        >
+          {children}
+        </ListMotion>
       </FoldingContext.Provider>
     </section>
   )
@@ -223,6 +311,12 @@ export interface LaneShelf {
   readonly icon?: IconName
 }
 
+/** One order a lane can be in. */
+export interface LaneOrder {
+  readonly value: string
+  readonly label: string
+}
+
 export interface BoardColumnProps {
   lane: BoardLane
   /** How many it holds. */
@@ -241,20 +335,50 @@ export interface BoardColumnProps {
     readonly value: string
     readonly onChange: (value: string) => void
   }
+  /**
+   * The orders its cards can be in, chosen from a menu on its head. The
+   * first is the lane's own: while another is chosen, the button stays in
+   * sight, so the lane never looks as it always does when it isn't.
+   */
+  order?: {
+    readonly label: string
+    readonly options: ReadonlyArray<LaneOrder>
+    readonly value: string
+    readonly onChange: (value: string) => void
+  }
   children?: ReactNode
+  /** What comes first in it, before its cards or its empty box, whether it holds any: Up next's Scratch chip. */
+  lead?: ReactNode
+  /**
+   * What it says while it holds nothing, in its empty box: what will be here and how it gets here, and what starts it
+   * (BoardEmpty). Without it, the lane's own words (`text.empty`).
+   */
+  empty?: ReactNode
   /** The lane's name's rank in the page's outline. */
   headingLevel?: HeadingLevel
   text?: Partial<BoardText>
 }
 
 /**
- * One lane: its name and count, then its cards or rows. Empty, it says so.
+ * One lane: its name and count, then its cards or rows. Empty, it says so,
+ * in a box that says what will be here, and no count.
  * On a board, its head shows a chevron on hover that collapses it to a rail:
  * its glyph, its count and its name written down it, the whole of it the
  * button that opens it again. The focus goes with it either way, and where
  * the board collapses or opens it by itself from under the focus, too.
  */
-export function BoardColumn({ lane, count, filled = count > 0, shelves, children, headingLevel = 2, text }: BoardColumnProps) {
+export function BoardColumn({
+  lane,
+  count,
+  filled = count > 0,
+  shelves,
+  order,
+  children,
+  lead,
+  empty,
+  headingLevel = 2,
+  text,
+}: BoardColumnProps) {
   const t = { ...boardText, ...text }
   const id = useId()
   const bodyId = useId()
@@ -307,7 +431,7 @@ export function BoardColumn({ lane, count, filled = count > 0, shelves, children
 
   if (rail)
     return (
-      <section ref={self} aria-labelledby={id} className={cx(s.column, s[lane], s.collapsed)}>
+      <section ref={self} aria-labelledby={id} data-lane={lane} className={cx(s.column, s[lane], s.collapsed)}>
         <span className={s.railGlyph}>
           <Glyph lane={lane} />
         </span>
@@ -327,7 +451,7 @@ export function BoardColumn({ lane, count, filled = count > 0, shelves, children
     )
 
   return (
-    <section ref={self} aria-labelledby={id} className={cx(s.column, s[lane])}>
+    <section ref={self} aria-labelledby={id} data-lane={lane} className={cx(s.column, s[lane])}>
       <header className={s.head}>
         {shown?.icon === undefined ? <Glyph lane={lane} /> : <Icon name={shown.icon} size={11} className={s.settledGlyph} />}
         {shelves === undefined ? (
@@ -335,7 +459,11 @@ export function BoardColumn({ lane, count, filled = count > 0, shelves, children
             <Heading level={headingLevel} id={id} className={s.title}>
               {name}
             </Heading>
-            <span className={cx(s.count, count === 0 && s.none)}>{count}</span>
+            {/* Counted where the number says more than the cards: what waits on the person, and everything settled, older
+                ones not yet loaded too. Up next and Running are there to see. Empty, its box says so, and a 0 would say it again. */}
+            {filled && (lane === BoardLane.Yours || lane === BoardLane.Settled) && (
+              <span className={cx(s.count, count === 0 && s.none)}>{count}</span>
+            )}
           </>
         ) : (
           <>
@@ -361,6 +489,30 @@ export function BoardColumn({ lane, count, filled = count > 0, shelves, children
             </fieldset>
           </>
         )}
+        {order !== undefined && filled && (
+          <Menu
+            label={order.label}
+            align="end"
+            trigger={
+              <IconButton
+                icon="sort"
+                size="small"
+                tooltip="below"
+                tooltipAlign="end"
+                label={t.sort(name)}
+                className={cx(s.sort, order.value !== order.options[0]?.value && s.sorted)}
+              />
+            }
+          >
+            <MenuRadioGroup label={order.label} value={order.value} onChange={order.onChange}>
+              {order.options.map((one) => (
+                <MenuRadioItem key={one.value} value={one.value}>
+                  {one.label}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </Menu>
+        )}
         {folding !== null && (
           <IconButton
             icon="chevronL"
@@ -378,9 +530,29 @@ export function BoardColumn({ lane, count, filled = count > 0, shelves, children
         )}
       </header>
       <div className={s.body} id={bodyId}>
-        {filled ? children : <p className={s.empty}>{t.empty[lane]}</p>}
+        {lead}
+        {/* An empty lane is a box that says what will be here: the consumer's words, or the lane's own. */}
+        {filled ? (
+          children
+        ) : (
+          <div className={cx(s.empty, s.says)}>{empty ?? <BoardEmpty title={t.empty[lane].title}>{t.empty[lane].how}</BoardEmpty>}</div>
+        )}
       </div>
     </section>
+  )
+}
+
+/**
+ * What an empty lane says, in its box: what will be here, then how it gets
+ * here, smaller and lighter, and the action that starts it, where there is one.
+ */
+export function BoardEmpty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <>
+      <p className={s.emptyTitle}>{title}</p>
+      {children !== undefined && children !== null && <p className={s.emptyHow}>{children}</p>}
+      {action !== undefined && action !== null && <div className={s.emptyAction}>{action}</div>}
+    </>
   )
 }
 
@@ -395,11 +567,18 @@ export function BoardList({ children }: { children: ReactNode }) {
   )
 }
 
-/** A quiet line between groups in a lane, naming the group under it: what starts when an agent is free; at its end, what to do with the group. */
-export function BoardDivider({ children, end }: { children: ReactNode; end?: ReactNode }) {
+/**
+ * A quiet line between groups in a lane, naming the group under it: what starts when an agent is free; at its end, what to
+ * do with the group. `whole` keeps its words whole where the lane is narrow, its end going under them, rather than cut.
+ */
+export function BoardDivider({ children, end, whole = false }: { children: ReactNode; end?: ReactNode; whole?: boolean }) {
   return (
-    <p className={s.divider}>
-      {children}
+    <p className={cx(s.divider, whole && s.whole)}>
+      <span className={s.dividerLead}>
+        <span className={s.dividerLabel} {...(typeof children === 'string' ? { title: children } : {})}>
+          {children}
+        </span>
+      </span>
       {end !== undefined && end !== null && <span className={s.dividerEnd}>{end}</span>}
     </p>
   )

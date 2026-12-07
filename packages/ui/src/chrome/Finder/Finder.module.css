@@ -1,9 +1,9 @@
+/* Opened by key, many times a day: there at once, and gone at once. */
 .overlay {
   position: fixed;
   inset: 0;
   z-index: var(--z-dialog);
   background: var(--scrim);
-  animation: fade var(--fast) var(--ease);
 }
 .dialog {
   position: fixed;
@@ -21,27 +21,9 @@
   overflow: hidden;
   box-shadow: var(--lift-dialog);
   color: var(--t-1);
-  animation: in var(--base) var(--ease);
 }
 .dialog:focus {
   outline: none;
-}
-@keyframes in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 4px);
-  }
-}
-@keyframes fade {
-  from {
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .overlay,
-  .dialog {
-    animation: none;
-  }
 }
 
 .search {
@@ -50,7 +32,6 @@
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
   color: var(--t-3);
 }
 .search input {
@@ -77,6 +58,11 @@
   min-height: 0;
   overflow-y: auto;
   padding: 6px 8px 8px;
+  border-top: 1px solid var(--line);
+}
+/* nothing to list yet: the field alone, with no empty strip under it */
+.results:empty {
+  display: none;
 }
 .label {
   padding: 6px 10px 4px;

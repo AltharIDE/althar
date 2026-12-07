@@ -7,8 +7,9 @@ import { NeedList } from '../../home/NeedLine/NeedLine'
 import { type ProjectListItem, ProjectList, type ProjectListText } from '../../home/ProjectList/ProjectList'
 import type { ProjectRef } from '../../home/ProjectWord/ProjectWord'
 import { SinceRow, type SinceRowProps } from '../../home/SinceRow/SinceRow'
-import { cx } from '../../lib/cx'
-import { reducedMotion } from '../../lib/motion'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
+import { reducedMotion } from '../../lib/motion/motion'
 import { Button } from '../../primitives/Button/Button'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import { Heading } from '../../primitives/Heading/Heading'
@@ -38,7 +39,9 @@ import s from './Home.module.css'
  * the calls arrive in its place.
  *
  * As the window opens, each line arrives on its own, top to bottom
- * (`data-arrive-each`, see screens/Launch).
+ * (`data-arrive-each`, see screens/Launch). After, a line given its call's
+ * key as `data-move` comes in, moves up as one above it goes, and fades
+ * once answered and gone (ListMotion).
  */
 
 export interface HomeText {
@@ -46,7 +49,7 @@ export interface HomeText {
   title: string
   /** How many calls wait on you, over them. */
   yours: (n: number) => string
-  /** Under it, where: in Halyard and Meridian, or in 4 projects. */
+  /** Under it, where: in Halyard and Kestrel, or in 4 projects. */
   where: (projects: readonly string[]) => string
   /** The line that opens what the loop did: how many things, since when you last looked (3 h ago). */
   since: (n: number, when: string) => string
@@ -62,8 +65,6 @@ export interface HomeText {
     quiet: string
     /** Under it, while work is moving: how much, and where. */
     moving: (tasks: number, projects: number) => string
-    tellOne: string
-    tellMany: string
     talk: (project: string) => string
     /** More projects with no task yet than it offers ways to. */
     more: (n: number) => string
@@ -85,8 +86,6 @@ export const homeText: HomeText = {
     quiet: 'Nothing needs you',
     moving: (tasks, projects) =>
       `${tasks === 1 ? '1 task' : `${tasks} tasks`} moving in ${projects === 1 ? '1 project' : `${projects} projects`}.`,
-    tellOne: 'Tell its coordinator what you want done. It plans the tasks and hands them to your agents.',
-    tellMany: 'Tell a project’s coordinator what you want done. It plans the tasks and hands them to your agents.',
     talk: (project) => `Talk to ${project}’s coordinator`,
     more: (n) => (n === 1 ? '1 more under Projects' : `${n} more under Projects`),
   },
@@ -98,7 +97,7 @@ export const REST_WAYS = 3
 /** The most marks it stacks beside the heading, and stands up at rest. */
 export const MARKS_SHOWN = 4
 
-/** A task in progress, as the home is given it: a tick in its project's row; still, when held or stopped. */
+/** A task in progress, as the home is given it: a tick in its project's row; still, when held or waiting. */
 export interface HomeRun {
   id: string
   project: ProjectRef
@@ -149,6 +148,9 @@ export interface HomeProps {
   onTalk?: (id: string) => void
   /** Start a new project, in a tab of its own. Without it, no way to from here. */
   onNewProject?: () => void
+  /** From a project's menu in the list: its settings, and taking it out of Althar, which asks first. */
+  onProjectSettings?: (id: string) => void
+  onRemoveProject?: (id: string) => void
   className?: string
   text?: Partial<HomeText>
 }
@@ -181,6 +183,8 @@ export function Home({
   onOpenProject,
   onTalk,
   onNewProject,
+  onProjectSettings,
+  onRemoveProject,
   className,
   text,
 }: HomeProps) {
@@ -235,29 +239,32 @@ export function Home({
           />
         ) : (
           <div ref={stream} className={s.column}>
-            <section aria-labelledby={headingId} className={s.needs}>
-              <header className={s.head} data-arrive>
-                <span className={s.stack} aria-hidden="true">
-                  {whose.slice(0, MARKS_SHOWN).map((project) => (
-                    <ProjectMark key={project.seed} seed={project.seed} ink={project.ink} size={34} />
-                  ))}
-                </span>
-                <span className={s.headWords}>
-                  <Heading level={2} id={headingId} className={s.yours}>
-                    {t.yours(waiting)}
-                  </Heading>
-                  {whose.length > 0 && <span className={s.where}>{t.where(whose.map((project) => project.name))}</span>}
-                </span>
-              </header>
-              {groups.map(({ project, lines }) => (
-                <Group key={project.seed} project={project}>
-                  {lines.map((need) => (
-                    <Fragment key={need.key}>{need.line}</Fragment>
-                  ))}
-                </Group>
-              ))}
-            </section>
-            {sinceLine}
+            {/* Drawn with it: its lines arrive by their own choreography first, and move as a list after. */}
+            <ListMotion within={stream}>
+              <section aria-labelledby={headingId} className={s.needs}>
+                <header className={s.head} data-arrive>
+                  <span className={s.stack} aria-hidden="true">
+                    {whose.slice(0, MARKS_SHOWN).map((project) => (
+                      <ProjectMark key={project.seed} seed={project.seed} ink={project.ink} size={34} />
+                    ))}
+                  </span>
+                  <span className={s.headWords}>
+                    <Heading level={2} id={headingId} className={s.yours}>
+                      {t.yours(waiting)}
+                    </Heading>
+                    {whose.length > 0 && <span className={s.where}>{t.where(whose.map((project) => project.name))}</span>}
+                  </span>
+                </header>
+                {groups.map(({ project, lines }) => (
+                  <Group key={project.seed} project={project}>
+                    {lines.map((need) => (
+                      <Fragment key={need.key}>{need.line}</Fragment>
+                    ))}
+                  </Group>
+                ))}
+              </section>
+              {sinceLine}
+            </ListMotion>
           </div>
         )}
       </main>
@@ -268,6 +275,9 @@ export function Home({
         text={t.projects}
         {...(onOpenProject ? { onOpenProject } : {})}
         {...(onNewProject ? { onNewProject } : {})}
+        {...(onTalk ? { onTalk } : {})}
+        {...(onProjectSettings ? { onProjectSettings } : {})}
+        {...(onRemoveProject ? { onRemoveProject } : {})}
       />
     </div>
   )
@@ -278,7 +288,7 @@ function Group({ project, children }: { project: ProjectRef; children: ReactNode
   const id = useId()
   return (
     <section aria-labelledby={id} className={s.group}>
-      <Heading level={3} id={id} className={s.groupHead} data-arrive>
+      <Heading level={3} id={id} className={s.groupHead} data-arrive data-move={`group:${project.seed}`}>
         <ProjectMark seed={project.seed} ink={project.ink} size={20} />
         {project.name}
       </Heading>
@@ -349,13 +359,7 @@ function Rest({
   // Where work is moving, its projects' marks stand up in place of Althar's.
   const moving = running.filter(movingOf)
   const where = projects.filter((p) => moving.some((run) => run.project.seed === p.project.seed))
-  const note = everyFresh
-    ? projects.length === 1
-      ? t.tellOne
-      : t.tellMany
-    : moving.length > 0
-      ? t.moving(moving.length, where.length)
-      : undefined
+  const note = !everyFresh && moving.length > 0 ? t.moving(moving.length, where.length) : undefined
   const ways = !hasSince && onTalk ? fresh.slice(0, REST_WAYS) : []
   const figure =
     where.length > 0 ? (

@@ -1,0 +1,17 @@
+{
+  "moves": {
+    "packages/access/src/authorize.ts": "packages/access/src/permissions/authorize.ts",
+    "packages/access/src/catalog.ts": "packages/access/src/permissions/catalog.ts",
+    "packages/access/src/list.ts": "packages/access/src/accessList/list.ts",
+    "packages/access/src/overlap.ts": "packages/access/src/teamwork/overlap.ts",
+    "packages/access/src/roles.ts": "packages/access/src/permissions/roles.ts",
+    "packages/access/src/setup.ts": "packages/access/src/setup/setup.ts",
+    "packages/access/src/sign.ts": "packages/access/src/accessList/sign.ts",
+    "packages/access/src/wakes.ts": "packages/access/src/teamwork/wakes.ts",
+    "packages/access/tests/authorize.test.ts": "packages/access/tests/permissions/authorize.test.ts",
+    "packages/access/tests/catalog.test.ts": "packages/access/tests/permissions/catalog.test.ts",
+    "packages/access/tests/setup.test.ts": "packages/access/tests/setup/setup.test.ts",
+    "packages/access/tests/sign.test.ts": "packages/access/tests/accessList/sign.test.ts",
+    "packages/access/tests/teamwork.test.ts": "packages/access/tests/teamwork/teamwork.test.ts"
+  }
+}

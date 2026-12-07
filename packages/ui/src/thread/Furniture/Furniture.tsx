@@ -1,28 +1,31 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
+import { NoteDetails } from '../NoteDetails/NoteDetails'
 import s from './Furniture.module.css'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 
 export type ThreadDividerProps = RootProps<
   'div',
   {
     icon: IconName
     children: ReactNode
+    /** What the line is built on, such as a host's raw answer: folded under it as Details. */
+    details?: string
   } & ({ action: string; onAction: () => void } | { action?: undefined; onAction?: undefined })
 >
 
 /** A line across the thread that marks a change of scene: the lead changed, the task resumed. It may carry one action. */
-export function ThreadDivider({ icon, children, action, onAction, className, ...rest }: ThreadDividerProps) {
-  return (
+export function ThreadDivider({ icon, children, details, action, onAction, className, ...rest }: ThreadDividerProps) {
+  const line = (
     /* not role=separator: a separator's content is hidden from assistive technology, and this one says something */
     <div className={cx(s.divider, className)} {...rest}>
       <Icon name={icon} size={11} />
@@ -35,6 +38,13 @@ export function ThreadDivider({ icon, children, action, onAction, className, ...
       )}
     </div>
   )
+  if (details === undefined) return line
+  return (
+    <div className={s.withDetails}>
+      {line}
+      <NoteDetails>{details}</NoteDetails>
+    </div>
+  )
 }
 
 export interface InterruptedText {
@@ -42,6 +52,41 @@ export interface InterruptedText {
 }
 
 export const interruptedText: InterruptedText = { interrupted: 'Interrupted by you' }
+
+export interface CompactedText {
+  summary: string
+  hide: string
+}
+
+export const compactedText: CompactedText = { summary: 'Show summary', hide: 'Hide summary' }
+
+export interface CompactedProps {
+  /** What the line says: that the context compacted, and how far, or how it stands. */
+  children: ReactNode
+  /** The summary the agent kept, where it said one: behind Show summary, under the line. */
+  summary?: ReactNode
+  defaultOpen?: boolean
+  text?: Partial<CompactedText>
+  'data-item'?: string
+}
+
+/** The agent compacted its context here: a line across the thread, with the summary it kept behind Show summary. */
+export function Compacted({ children, summary, defaultOpen = false, text, 'data-item': item }: CompactedProps) {
+  const t = { ...compactedText, ...text }
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div data-item={item}>
+      {summary === undefined ? (
+        <ThreadDivider icon="compress">{children}</ThreadDivider>
+      ) : (
+        <ThreadDivider icon="compress" action={open ? t.hide : t.summary} onAction={() => setOpen((was) => !was)}>
+          {children}
+        </ThreadDivider>
+      )}
+      {open && summary !== undefined && <div className={s.summary}>{summary}</div>}
+    </div>
+  )
+}
 
 /** You interrupted the agent's turn here, with the composer's square. The task kept going. */
 export function Interrupted({ text }: { text?: Partial<InterruptedText> }) {
@@ -57,13 +102,11 @@ export function Interrupted({ text }: { text?: Partial<InterruptedText> }) {
 export interface RestartedText {
   checking: string
   carriedOn: string
-  nothingTwice: string
 }
 
 export const restartedText: RestartedText = {
-  checking: 'Althar restarted. Checking where the lead had got to before carrying on',
+  checking: 'Restarted; checking where the lead got to',
   carriedOn: 'Carried on after a restart',
-  nothingTwice: 'nothing was run twice',
 }
 
 /**
@@ -76,7 +119,7 @@ export function Restarted({ checking = false, text }: { checking?: boolean; text
   return (
     <output className={s.divider}>
       {checking ? <Spinner size="small" /> : <Icon name="corner" size={11} />}
-      <span>{checking ? t.checking : `${t.carriedOn} · ${t.nothingTwice}`}</span>
+      <span>{checking ? t.checking : t.carriedOn}</span>
       <span className={s.rule} aria-hidden="true" />
     </output>
   )

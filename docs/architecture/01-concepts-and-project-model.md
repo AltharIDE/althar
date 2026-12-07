@@ -235,12 +235,23 @@ project again.
   task needs one.
 - **A role** is one of the roles its settings offer, suggested
   from the repository's name. Tasks and the coordinator are told it.
-- **A fork** is known from its clone's remotes, an `upstream` beside
-  `origin` on the same host. Its binding says where tasks open pull requests:
-  on the fork, as before, or on the repository it was forked from, from the
-  fork's branch. The branch is pushed to the fork either way. A task made
-  for the repository it came from starts from that repository's default
-  branch, and its pull request targets it.
+- **A fork** is known as its code host says, where one is connected: Althar
+  asks it whether `origin`'s repository is a fork and of what, keeps the
+  answer an hour, and finds that repository among the clone's remotes by its
+  address, whatever the remote is called (`upstream`, `base`, an owner's
+  name); for a fork of a fork, the root of its forks where no remote has its
+  parent, and an `upstream` by its name where the host can't say the root.
+  Where no remote has it, the repository's settings offer to add it,
+  as `upstream`, or `parent` where that name is taken. Without a host's
+  answer, it is known from its clone's remotes, an `upstream` beside
+  `origin` on the same host. Its binding says where tasks' work goes: on the
+  fork, as before; pull requests on the repository it was forked from, from
+  the fork's branch; or, where the host says the person can push there, both
+  branches and pull requests on that repository, which Althar offers once
+  ([ADR-085](../decisions/code-hosts.md#a-forks-branches)).
+  The remotes are never rewritten, and a pull request already open stays where
+  its branch is. A task made for the repository it came from starts from that
+  repository's default branch, and its pull request targets it.
 - **Removing** sets the project's `archived_at`. Its proposed plans are
   declined, its calls withdrawn and its runs cancelled, so no step reacts to
   its agents stopping; then every agent on it stops. Nothing starts in it
@@ -251,10 +262,11 @@ project again.
 
 ### Existing working copies
 
-An existing clone is an input source, not the default execution workspace.
-Althar prepares a Git worktree per task in a folder it owns,
+An existing clone is an input source, not the default execution workspace,
+unless a task works Local (below). Althar prepares a Git worktree per task in
+a folder it owns,
 `~/Althar/<project>/<task>/<repository>` by default, with a root that can
-be changed per project ([ADR-006](../decisions/006-worktree-per-task.md)).
+be changed per project ([ADR-006](../decisions/workspaces-and-runs.md#worktree)).
 Opening the task's folder in an editor shows all its repositories together.
 It never:
 
@@ -263,16 +275,29 @@ It never:
 - resets their working tree;
 - removes their worktree, but for a finished task's folder once its wait
   is up, its branch kept, and only where nothing in it exists nowhere
-  else ([ADR-056](../decisions/056-a-finished-task-s-folder-goes-after-a-wait-and-comes-back-when-needed.md));
+  else ([ADR-056](../decisions/workspaces-and-runs.md#finished-tasks-folders));
 - rewrites remotes;
 - initializes Git without a separate explicit action.
 
+A task may work **Local** instead, in each of its repositories' own clone
+here, where the person works, as a project's default or the coordinator's
+choice for a task ([ADR-091](../decisions/workspaces-and-runs.md#local)).
+That relaxes the first rule, and only it: as its first step begins, a Local
+task makes its branch where it starts and checks it out, one task at a time,
+and once it is settled the checkout goes back to the branch it was on. It
+still never switches a checkout with changes not committed, or one on a
+branch of the person's own, without asking them; never stashes, resets or
+cleans; and never removes the checkout or sets it up. Git that would throw
+away what isn't committed there asks, even with everything allowed.
+
 Each new worktree is set up before its lead starts, by Althar itself and
-outside any agent's sandbox: the setup kept for its repository, else the
-install its lockfile names, which never changes the lockfile
-([ADR-023](../decisions/023-althar-runs-the-project.md),
-[03](03-agent-runtime-and-auth.md#setting-up-a-worktree)). Untracked files to
-copy into it, such as `.env`, are not declared yet.
+outside any agent's sandbox: the setup the project's first lead worked out
+and recorded, replayed as a plain script, which copies files such as `.env`
+too; before one is recorded, the install its lockfile names, which never
+changes the lockfile. Nobody writes setup config by hand; a lead fixes and
+records it again when it fails
+([setting up a task's folder](../decisions/workspaces-and-runs.md#setting-up-a-tasks-folder),
+[03](03-agent-runtime-and-auth.md#setting-up-a-worktree)).
 
 A planned task's worktree is on its own branch from the start. A plain task's,
 one the coordinator starts with no plan (a question, a quick look, a
@@ -282,7 +307,7 @@ everything in it for what its lead throws away. Its branch's name is planned
 as any task's, and Althar makes the branch where the lead first changes the
 repository, with that work on it, as its turn ends or as it reports
 (`workspaces.branched_at`;
-[ADR-035](../decisions/035-a-task-s-kind-is-read-from-what-it-has.md)), so
+[ADR-035](../decisions/tasks.md#kinds-read-from-what-a-task-has)), so
 nothing is lost. The lead stays in the same folder and session, the branch
 stays on this Mac, and the task stays plain until the person asks its lead to
 make it a change (`make_it_a_change`), which makes its branch then where it
@@ -500,13 +525,19 @@ The default meanings are intentionally different:
 
 - **Send / after current** appends the input to the durable FIFO.
 - **Interrupt and continue** asks the active turn to stop at the earliest safe
-  boundary, moves this input ahead of ordinary pending input, and then continues
-  the existing task with both its unfinished objective and the new instruction.
+  boundary, then continues the existing task with its unfinished objective and
+  all pending inputs in send order. It never jumps ahead of earlier input.
 - **Supersede pending** explicitly replaces identified, not-yet-started input;
   it does not erase completed history.
 - **Cancel run** terminates the run under its cancellation policy.
 
 An interrupt is never interpreted as “forget what you were doing.”
+
+Messages arriving together form a burst, held until attachment preparation is
+complete and a short quiet interval has passed. The burst is delivered together
+in send order. If any input interrupts, the whole burst is delivered as one
+interruption, including earlier inputs still queued from a previous burst. The
+thread shows the person's messages in that same order.
 
 ### Two acknowledgements
 
@@ -528,8 +559,8 @@ After interruption, the next turn receives:
 - the original task objective and current workflow node;
 - a summary/reference to completed and partially completed work;
 - outstanding verification, cleanup, and follow-up obligations;
-- the interrupting message;
-- any earlier queued inputs in their original order.
+- all queued inputs in send order, under one interruption wrapper for the whole
+  burst.
 
 The scheduler may revise the plan in light of the new message, but unfinished
 work remains pending unless the user explicitly cancels it or the new

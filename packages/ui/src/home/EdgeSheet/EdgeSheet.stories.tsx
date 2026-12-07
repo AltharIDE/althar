@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 
-import { EDGE_NEEDS, EDGE_WORK, type EdgeDemoCall, edgeLineOf } from '../../fixtures/edge'
-import { PUBLISH } from '../../fixtures/home'
+import { EDGE_NEEDS, EDGE_WORK, type EdgeDemoCall, edgeLineOf } from '../../fixtures/home/edge'
+import { PUBLISH } from '../../fixtures/home/home'
 import { NeedLine } from '../NeedLine/NeedLine'
 import { EdgeSheet } from './EdgeSheet'
 import s from './EdgeSheet.stories.module.css'
@@ -35,8 +35,8 @@ export const NothingWaits: Story = { args: { waiting: 0, needs: [] } }
 /** Nothing at all: it says so, and still opens Althar. */
 export const NothingAtAll: Story = { args: { waiting: 0, needs: [], work: { inProgress: 0 } } }
 
-/** Work held and stopped: the foot says how many of each, and nothing more. */
-export const HeldAndStopped: Story = { args: { work: { inProgress: 6, held: 2, stopped: 1 } } }
+/** Work held: the foot says how many, and nothing more. */
+export const Held: Story = { args: { work: { inProgress: 6, held: 2 } } }
 
 /** A call just answered here stays its line, quiet, as on the home: same place, same height. */
 export const JustAnswered: Story = {

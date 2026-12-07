@@ -1,0 +1,147 @@
+name: stress
+
+# New and changed tests, run many times over with no retry, on Linux (packages/testing/src/ci/stress.ts). On a pull
+# request, three times each and a changed end-to-end spec twice, a few minutes: a race that shows one run in three
+# fails here, on the pull request that brought it, rather than on everyone's after it lands. The pull request's
+# required `merge queue` check waits for it (queue.yml). Not on a draft, which runs it once it is ready for review; and
+# not in the merge queue, since the pull request ran it on the same tests. Called by nightly.yml with `nightly`, on the
+# tests main changed that day, twenty times for a few and a spec up to five: what shows one run in ten, found within a
+# day. On Windows, nightly.yml runs those tests many times over too.
+on:
+  workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
+  pull_request:
+    # And when a draft is ready for review.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      [
+        'packages/*/tests/**',
+        'packages/*/src/**/*.test.*',
+        'apps/*/tests/**',
+        'apps/desktop/e2e/**',
+        'packages/testing/src/ci/stress.ts',
+        '.github/workflows/stress.yml',
+      ]
+
+permissions:
+  contents: read
+  # Which tests are quarantined, from their flaky issues (.github/actions/flaky/quarantine).
+  issues: read
+
+concurrency:
+  group: stress-${{ inputs.nightly && 'nightly' || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.plan.outputs.linux }}
+      specs: ${{ steps.plan.outputs.specs }}
+      any-linux: ${{ steps.plan.outputs.any-linux }}
+      any-specs: ${{ steps.plan.outputs.any-specs }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # At night, the day's history, to tell what it changed.
+          fetch-depth: ${{ inputs.nightly && '0' || '1' }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      # What the pull request changes, against its base.
+      - if: ${{ !inputs.nightly }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          bun packages/testing/src/ci/stress.ts changed "$BASE" > "$RUNNER_TEMP/changed"
+      # What main changed in the last day (a little more, as a night's run may start late).
+      - if: ${{ inputs.nightly }}
+        run: |
+          since="$(git rev-list -1 --before='26 hours ago' HEAD)"
+          bun packages/testing/src/ci/stress.ts changed "${since:-HEAD}" > "$RUNNER_TEMP/changed"
+          cat "$RUNNER_TEMP/changed"
+      - id: plan
+        env:
+          WHEN: ${{ inputs.nightly && 'nightly' || 'pull-request' }}
+        run: bun packages/testing/src/ci/stress.ts plan "$RUNNER_TEMP/changed" "$WHEN"
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.any-linux == 'true'
+    runs-on: ubuntu-24.04
+    # Each package's tests run as many times as fit in their share of fifteen minutes, or forty at night, three at least
+    # (packages/testing/src/ci/stress.ts).
+    timeout-minutes: ${{ inputs.nightly && 60 || 30 }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # Ubuntu 24.04 keeps unprivileged user namespaces from apps, and Chromium's sandbox needs them.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Prepare isolated host SSH tests
+        if: contains(needs.plan.outputs.linux, 'apps/host')
+        run: |
+          if [ ! -x /usr/sbin/sshd ]; then
+            sudo apt-get update
+            sudo apt-get install -y openssh-server
+          fi
+      - env:
+          PLAN: ${{ needs.plan.outputs.linux }}
+        run: bun packages/testing/src/ci/stress.ts run
+
+  e2e:
+    name: e2e (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.any-specs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.specs).shards }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      # As in e2e.yml: Chromium's sandbox, and a keyring on a virtual display.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: sudo apt-get update && sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
+      # On a pull request, a spec whose quarantine lapsed is left out, as e2e.yml leaves it out: it is known to fail
+      # and gates only at night, so a pull request that merely touches it (a rename) isn't held on it. The night's run
+      # reads no quarantine, so QUARANTINE_SKIPPED is empty there and every changed spec runs.
+      - uses: ./.github/actions/flaky/quarantine
+        if: ${{ !inputs.nightly }}
+      # The display is xvfb-run's, so the run keeps it (apps/desktop/scripts/display.ts).
+      - env:
+          ALTHAR_E2E_DISPLAY: inherit
+          SHARD: ${{ matrix.shard }}
+          RUNS: ${{ fromJSON(needs.plan.outputs.specs).runs }}
+          SPECS: ${{ join(fromJSON(needs.plan.outputs.specs).files, ' ') }}
+        run: dbus-run-session -- bash -c 'printf "althar\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; xvfb-run --auto-servernum bun run test:e2e --repeat-each="$RUNS" --retries=0 --pass-with-no-tests --shard="$SHARD" ${QUARANTINE_SKIPPED:+"--grep-invert=$QUARANTINE_SKIPPED"} $SPECS'
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: stress-e2e-${{ strategy.job-index }}
+          path: apps/desktop/test-results
+          retention-days: 7

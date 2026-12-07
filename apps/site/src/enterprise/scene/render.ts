@@ -1,4 +1,4 @@
-import { BRANDS, type Brand } from '@althar/ui'
+import { BRANDS, type Brand } from '@althar/ui/foundations'
 
 import { clamp, ease, lerp } from '../../lib/motion'
 import { brandOf, TASKS } from '../../content/site'

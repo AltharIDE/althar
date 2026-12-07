@@ -1,0 +1,267 @@
+import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
+import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
+
+import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from '../homes/homes'
+import type { HostReleaseNews, OwnSkill, PairingInfo, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
+import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../main/preferences/appPreferences'
+import type { Rect, Viewport } from '../main/browser/devices'
+import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../main/browser/page'
+import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
+import type { CanvasTarget } from '../main/canvases/views'
+import type { DesktopChrome } from '../main/windows/desktop'
+import type { SpeechMessage } from '../main/system/dictation'
+import type { QuitAnswer, QuitQuestion } from '../main/quit/quitWork'
+import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../main/report/bundle'
+import type { UpdateGlance } from '../main/updates/updates'
+import type { GroundChange, GroundPin } from '../overlay/ground'
+import type { DictationState, FoundRepositories, StoragePlace, StoreFailure } from '../renderer/data/Services'
+import type { WelcomeMilestone, WindowAction, WindowError } from '../renderer/data/Services'
+import type { Attached } from '../renderer/shared/items/files'
+import type { SlowFrames } from '../renderer/shared/window/frames'
+import type { StartupStage } from '../startup/startup'
+import type { WorkerAgent, WorkerCheck, WorkerReachFound, WorkerReleaseState, WorkerSetup, WorkerSetupAction } from '../homes/workers'
+import type { WorkerSignInEvent } from '../homes/workers'
+
+/*
+ * Every channel between the window and the main process, one entry each: its
+ * name, what it carries and what it answers. The preload sends and hears on
+ * them only through its end (preload/ipc.ts), and main only through its own
+ * (main/ipc/ipc.ts), so a channel this doesn't name can't be used, nor one used
+ * with the wrong shape, nor answered with one. Main receives what a window
+ * sends unchecked, as anything from another process is, and reads each
+ * argument itself; the window trusts main's. tests/channels/channels.test.ts holds
+ * both sides to it. The edge's pages share the window's preload, so they
+ * share its channels too.
+ */
+
+/** What the window asks of the main process, and what main answers (`invoke`, `handle`). */
+export interface Asks {
+  // Adding a worker over SSH, from Settings › Computers (homes/workerMain.ts).
+  'althar:workers-release': (fresh: boolean) => WorkerReleaseState
+  'althar:workers-setup': () => WorkerSetup | null
+  'althar:workers-set-up': (target: SshHomeTarget, here: boolean) => void
+  'althar:workers-setup-act': (action: WorkerSetupAction) => void
+  'althar:workers-agents': (ssh: string) => ReadonlyArray<WorkerAgent>
+  'althar:workers-check': (ssh: string) => WorkerCheck['sandbox'] | null
+  'althar:workers-reach': (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => WorkerReachFound
+  'althar:workers-sign-in': (ssh: string, agent: string, way: 'browser' | 'device') => void
+  'althar:workers-sign-in-act': (action: { readonly paste: string } | { readonly cancel: true }) => void
+
+  // Homes, and the window's own (homes/main.ts).
+  'althar:homes-state': () => HomeState
+  'althar:homes-list': () => ReadonlyArray<RemoteHome>
+  'althar:homes-pairing-info': (code: string) => PairingInfo
+  'althar:homes-pair': (code: string, name: string) => void
+  'althar:homes-answer-permission': (answer: PermissionApproval) => void
+  'althar:homes-enroll-approval-key': () => void
+  'althar:homes-overview': () => HomesOverview
+  'althar:homes-inspect': (target: SshHomeTarget) => CheckedHome
+  'althar:homes-connect': (checkId: string, name: string) => void
+  'althar:homes-save': (checkId: string, name: string) => void
+  /** A home's window, opened or brought forward: on one of its projects, or on New project (`fresh`). */
+  'althar:homes-open': (id: string, projectId?: string, fresh?: boolean) => void
+  'althar:homes-rename': (id: string, name: string) => void
+  // The window's home's relay names, as it said them connecting: kept with it, to reach it from anywhere.
+  'althar:homes-relays': (names: ReadonlyArray<string>) => void
+  'althar:homes-change': (id: string, checkId: string) => void
+  'althar:homes-forget': (id: string) => void
+  'althar:homes-restore': (id: string) => void
+  'althar:homes-cancel': () => void
+  'althar:homes-setup': () => HomeSetup | null
+  'althar:homes-set-up': (target: SshHomeTarget) => void
+  'althar:homes-setup-act': (action: SetupAction) => void
+  'althar:homes-reconnect': () => void
+  'althar:homes-update': (accept?: string) => HomeUpdated
+  'althar:homes-update-check': () => HomeUpdateCheck
+  'althar:homes-release': (fresh: boolean) => HostReleaseNews
+  /**
+   * This computer's own MCP servers, by name and the variables each reads, and the skills the person added here from
+   * GitHub, for a window on another home to offer there; main adds the servers itself, once the person says so in a
+   * dialog of the system's (homes/servers.ts), and says what went wrong with any, or that they said no.
+   */
+  'althar:homes-this-computer-servers': () => ReadonlyArray<ServerHere>
+  'althar:homes-add-this-computer-servers': (
+    names: ReadonlyArray<string>,
+    agents: ReadonlyArray<SyncedAgent>,
+  ) => { readonly cancelled?: boolean; readonly failed: ReadonlyArray<string> }
+  'althar:homes-this-computer-skills': () => ReadonlyArray<OwnSkill>
+  /**
+   * This computer's editors that open a folder over SSH, for a window on a home reached over SSH; none otherwise. Opening
+   * one on a place on the home (`PlaceInTask`, `PlaceOfCode`) at a line, through the home's SSH: whether it went.
+   */
+  'althar:homes-editors': () => ReadonlyArray<{ readonly id: string; readonly name: string }>
+  'althar:homes-open-in-editor': (editor: string, folder: string, file: string | null, line: number | null) => boolean
+
+  // The window itself.
+  'althar:maximized': () => boolean
+
+  // Folders and files, each handed back as a grant the runtime knows it by; the window never handles a path.
+  'althar:pick-folder': (purpose: 'project' | 'account') => string | null
+  'althar:pick-folders': () => ReadonlyArray<string>
+  'althar:pick-place': (name: string) => string | null
+  /** A folder dropped on the window, by the path the preload read from the drop. */
+  'althar:grant-dropped': (path: string) => string | null
+  /** A file or folder added to a message, by the path the preload read from it. */
+  'althar:attach': (path: string) => Attached | null
+  'althar:attach-pasted': () => ReadonlyArray<Attached>
+  'althar:find-repositories': () => FoundRepositories
+  'althar:grant-found': (id: string) => string | null
+  'althar:clone-place': () => { readonly grant: string; readonly where: string } | null
+  'althar:pick-clone-place': () => { readonly grant: string; readonly where: string } | null
+  'althar:open-folder-access': () => boolean
+
+  // A store the runtime can't serve, and where Althar keeps its data and new tasks' folders.
+  'althar:try-again': () => void
+  'althar:show-backup': () => void
+  'althar:storage-places': () => Record<StoragePlace, string>
+  'althar:storage-show': (place: StoragePlace) => void
+  'althar:task-folders': () => TaskFolders
+  'althar:choose-task-folders': () => TaskFolders | TaskFoldersRefusal | null
+  'althar:default-task-folders': () => TaskFolders
+  'althar:show-task-folders': () => void
+
+  // The app's own preferences, its icon, its sounds and the clipboard.
+  'althar:preferences': () => AppPreferences
+  'althar:set-preference': (key: PreferenceKey, value: AppPreferences[PreferenceKey]) => AppPreferences
+  'althar:claim-homes-experimental': () => boolean
+  'althar:app-icon': () => string | null
+  'althar:set-app-icon': (icon: string) => void
+  'althar:editor-picture': (id: string) => string | null
+  'althar:sounds': () => ReadonlyArray<string>
+  'althar:play-sound': (name: string) => void
+  'althar:clipboard-token': () => string | null
+  'althar:save-worker-snapshot': (request: { readonly projectId: string; readonly taskId: string }) => void
+
+  // Updates, and the edge of the screen.
+  'althar:update': () => UpdateGlance | null
+  'althar:update-restart': () => boolean
+  'althar:update-check': () => void
+  'althar:edge': () => { readonly place: string; readonly notch: boolean; readonly platform: string; readonly tray: boolean } | null
+  'althar:set-edge': (place: string) => void
+
+  // Dictation (dictation.ts).
+  'althar:dictation-state': () => DictationState
+  'althar:dictation-allow': () => boolean
+  'althar:dictation-download': () => void
+  'althar:dictation-cancel': () => void
+  'althar:dictation-remove': () => void
+  'althar:dictation-prepare': () => void
+  'althar:dictation-transcribe': (samples: Float32Array, sampleRate: number) => string
+  'althar:dictation-settings': (pane: 'privacy' | 'sound') => boolean
+
+  // Report a problem (report/reports.ts).
+  'althar:report-open': (context: ReportContext) => Opened
+  'althar:report-preview': (reportId: string) => ReportPreview
+  'althar:report-send': (reportId: string, choices: ReportChoices) => Sent
+
+  // Computer use (computer/ipc.ts).
+  'althar:computer-states': () => ReadonlyArray<ComputerState>
+  'althar:computer-allow': (task: string, decision: ComputerDecision) => boolean
+  'althar:computer-control': (task: string, action: 'pause' | 'resume' | 'stop') => boolean
+
+  // The pages beside the conversations, each by its owner (browser/ipc.ts).
+  'althar:page-open': (owner: string, address: string, run?: Omit<PageRun, 'projectId'>) => PageState | null
+  'althar:pages-states': () => ReadonlyArray<PageState>
+  'althar:page-move': (owner: string, move: PageMove) => void
+  'althar:page-viewport': (owner: string, viewport: Viewport) => void
+  'althar:page-point': (owner: string) => Pointed | null
+  'althar:page-stop-pointing': (owner: string) => void
+  'althar:page-pins': (
+    owner: string,
+    pins: ReadonlyArray<PagePin>,
+  ) => { readonly address: string; readonly found: ReadonlyArray<number> } | null
+  'althar:page-find': (owner: string, selector: string, address: string) => Pointed | null
+  'althar:page-still': (owner: string) => string | null
+  'althar:page-cover': (owner: string, covered: boolean) => void
+  'althar:page-outside': (owner: string, what: 'page' | 'download') => void
+  'althar:page-dismiss': (owner: string) => void
+  'althar:page-close': (owner: string) => void
+  'althar:page-clear': (owner: string) => void
+  'althar:pages-clear': () => void
+
+  // The canvases beside the conversations, each by the thread it is beside (canvases/ipc.ts).
+  'althar:canvas-still': (threadId: string) => string | null
+  'althar:canvas-cover': (threadId: string, covered: boolean) => void
+  'althar:canvas-pins': (threadId: string, pins: ReadonlyArray<GroundPin>) => ReadonlyArray<number> | null
+  'althar:canvas-find': (threadId: string, part: { page: string; board: string; selector: string }) => CanvasPointed | null
+  'althar:canvas-picture': (manifest: string) => string | null
+  'althar:canvas-download': (request: CanvasDownload) => CanvasDownloaded
+}
+
+/** What the window tells the main process, which answers nothing (`send`, `on`). */
+export interface Says {
+  /** A step of the window's start, for main's log; how long it took, where it says. */
+  'althar:startup': (stage: string, duration?: number) => void
+  'althar:welcome-usage': (...milestone: WelcomeMilestone) => void
+  /** The window's own buttons. */
+  'althar:window': (action: WindowAction) => void
+  /** A terminal's paste key: the clipboard pasted where the window's focus is. */
+  'althar:paste': () => void
+  'althar:homes-report': (projects: ReadonlyArray<HomeProject>) => void
+  // From the edge's pages: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
+  'althar:edge-drawn': (rect: Rect) => void
+  'althar:edge-size': (height: number) => void
+  'althar:edge-open': (threadId: string | null) => void
+  'althar:report-close': (reportId: string) => void
+  'althar:quit-answer': (answer: QuitAnswer) => void
+  /** Sent every frame while the person drags the workbench's edge. */
+  'althar:page-show': (owner: string, panel: Rect | null, where?: 'beside' | 'tab') => void
+  'althar:canvas-show': (threadId: string, target: CanvasTarget, panel: Rect | null) => void
+  'althar:canvas-close': (threadId: string) => void
+  'althar:canvas-reload': (threadId: string) => void
+  'althar:canvas-ground': (threadId: string, change: GroundChange) => void
+  'althar:canvas-chip': (threadId: string, chip: { readonly title: string; readonly comment: boolean } | null) => void
+  'althar:canvas-clear': (threadId: string) => void
+  'althar:canvas-forget': (projectId: string, canvasId: string) => void
+  // For main's log, and crash reports: what the page couldn't handle, and what made it slow.
+  'althar:window-error': (error: WindowError) => void
+  'althar:window-frames': (frames: SlowFrames) => void
+}
+
+/** What the main process tells the window (`webContents.send`, `on`). */
+export interface Tells {
+  /** The window's port to its runtime, local or a home's, in the message's ports: once each page load. */
+  'althar:port': () => void
+  'althar:startup-stage': (stage: StartupStage) => void
+  /** A store the runtime can't serve, in place of a port. */
+  'althar:store-failed': (failure: StoreFailure) => void
+  /** A thread to open: a notification clicked, or a prompt it raised itself (`asked`). */
+  'althar:open': (threadId: string, asked: boolean) => void
+  /** A link that opens Althar on a project with a task drafted (althar://new), as main read it, or why it can't be opened. */
+  'althar:draft-link': (link: DraftLink) => void
+  'althar:maximized': (maximized: boolean) => void
+  /** The desktop the window sits on, as it changes; nothing where main doesn't know it yet. */
+  'althar:chrome': (chrome: DesktopChrome | undefined) => void
+  /** Report a problem, asked from Help in the app's menu. */
+  'althar:report': () => void
+  'althar:quit-ask': (question: QuitQuestion | null) => void
+  'althar:update': (glance: UpdateGlance) => void
+  /** How the speech model's download goes, as the speech process says it. */
+  'althar:dictation': (event: SpeechMessage) => void
+  /** Whether the pointer is on the island. */
+  'althar:edge-pointed': (on: boolean) => void
+  'althar:computer-state': (state: ComputerState) => void
+  'althar:page': (state: PageState) => void
+  'althar:page-key': (owner: string, key: PageKey) => void
+  'althar:page-opened': (owner: string) => void
+  'althar:page-closed': (owner: string) => void
+  'althar:canvas-ground': (threadId: string, news: CanvasGroundNews) => void
+  // Homes: the window's own, Manage homes asked from the menu, and every home as it changes.
+  'althar:home-state': (state: HomeState) => void
+  'althar:homes-open': () => void
+  'althar:homes-overview': (overview: HomesOverview) => void
+  'althar:homes-project': (projectId: string) => void
+  'althar:homes-new-project': () => void
+  'althar:home-setup': (setup: HomeSetup | null) => void
+  'althar:worker-setup': (setup: WorkerSetup | null) => void
+  'althar:worker-sign-in': (event: WorkerSignInEvent) => void
+}
+
+/** What a channel carries, as the side that sends it gives it. */
+export type CarriedBy<Channel> = Channel extends (...args: infer Args) => unknown ? Args : never
+
+/** What a channel answers. */
+export type AnswerOf<Channel> = Channel extends (...args: never) => infer Answer ? Answer : never
+
+/** What a channel carries as the main process receives it from a window: each argument as it came, unchecked. */
+export type Unchecked<Channel> = Channel extends (...args: infer Args) => unknown ? { [K in keyof Args]?: unknown } : never

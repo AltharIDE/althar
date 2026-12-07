@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { homedir, hostname, release, userInfo } from 'node:os'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, ipcMain, net, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, net, shell, type WebContents } from 'electron'
+
+import { tail } from '@althar/runtime/logFile'
 
 import { masker } from '../../logs/mask'
-import { tail } from '../../logs/logFile'
-import { readPreferences, writePreference } from '../preferences'
+import { answer, hear } from '../ipc/ipc'
+import { readPreferences, writePreference } from '../preferences/preferences'
 import { assemble, type Gathered, type Opened, type Picture, preview, type ReportChoices, type ReportContext, type Sent } from './bundle'
 import { mailto, NotDelivered, post, reportAddress, save } from './deliver'
 import { factsIn, type RuntimeFacts } from './facts'
@@ -52,6 +54,8 @@ export interface ReportsOptions {
   readonly address: string | undefined
   /** Where the mail goes. */
   readonly email: string
+  /** Counts successful deliveries without any part of the report. */
+  readonly sent: () => void
 }
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -116,10 +120,10 @@ const factsFrom = async (ask: () => Promise<unknown>): Promise<RuntimeFacts | nu
 /**
  * The runtime's answers to what the reports ask it, by request: asked over
  * its port, answered with a message of the same type, `facts` by default
- * (runtime/facts.ts), or `names` for a crash report's names to hide.
+ * (runtime/facts.ts), `names` for a crash report's names to hide, or `work` for what Quit would stop (`Host.work`).
  * Whatever is waiting when the runtime goes is answered with nothing.
  */
-export const factsAsker = (type: 'facts' | 'names' = 'facts') => {
+export const factsAsker = (type: 'facts' | 'names' | 'work' | 'own-servers' | 'own-skills' = 'facts') => {
   const waiting = new Map<string, (value: unknown) => void>()
   return {
     ask: (runtime: { postMessage: (message: unknown) => void } | undefined, threadId: string | null) =>
@@ -145,7 +149,17 @@ export const factsAsker = (type: 'facts' | 'names' = 'facts') => {
 
 export const startReports = (options: ReportsOptions) => {
   const address = reportAddress(options.address)
-  const open = new Map<string, Promise<Gathered>>()
+  /*
+   * Reports open, by id, with the window each is for. One a window at most:
+   * a window reloaded, or its runtime restarted, while its dialog was open
+   * never closes it, so the next one it opens takes its place, and a window
+   * that goes takes its own with it.
+   */
+  const open = new Map<string, { readonly gathering: Promise<Gathered>; readonly from: number }>()
+  const watched = new Set<number>()
+  const closeFrom = (from: number) => {
+    for (const [reportId, report] of open) if (report.from === from) open.delete(reportId)
+  }
 
   const gather = async (context: ReportContext, screenshot: Picture | null): Promise<Gathered> => {
     const [id, asked] = await Promise.all([options.installId(), factsFrom(() => options.askRuntime(context.threadId))])
@@ -173,7 +187,7 @@ export const startReports = (options: ReportsOptions) => {
     }
   }
 
-  ipcMain.handle('althar:report-open', async (event, context: unknown): Promise<Opened> => {
+  answer('althar:report-open', async (event, context: unknown): Promise<Opened> => {
     if (!options.mine(event.sender)) throw new Error('Only Althar’s own windows report a problem.')
     // The window as it is now, before the dialog draws over it.
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -192,7 +206,16 @@ export const startReports = (options: ReportsOptions) => {
     const gathering = gather(contextIn(context), goes)
     // Nothing waits on it yet; a failure is said when something does.
     gathering.catch(() => undefined)
-    open.set(reportId, gathering)
+    const from = event.sender.id
+    closeFrom(from)
+    if (!watched.has(from)) {
+      watched.add(from)
+      event.sender.once('destroyed', () => {
+        watched.delete(from)
+        closeFrom(from)
+      })
+    }
+    open.set(reportId, { gathering, from })
     const kept = (await readPreferences(options.profile())).reportEmail
     return {
       reportId,
@@ -203,14 +226,14 @@ export const startReports = (options: ReportsOptions) => {
     }
   })
 
-  ipcMain.handle('althar:report-preview', async (_event, reportId: unknown) => {
-    const gathering = typeof reportId === 'string' ? open.get(reportId) : undefined
+  answer('althar:report-preview', async (_event, reportId: unknown) => {
+    const gathering = typeof reportId === 'string' ? open.get(reportId)?.gathering : undefined
     if (gathering === undefined) throw new Error('That report isn’t open.')
     return preview(await gathering)
   })
 
-  ipcMain.handle('althar:report-send', async (_event, reportId: unknown, given: unknown): Promise<Sent> => {
-    const gathering = typeof reportId === 'string' ? open.get(reportId) : undefined
+  answer('althar:report-send', async (_event, reportId: unknown, given: unknown): Promise<Sent> => {
+    const gathering = typeof reportId === 'string' ? open.get(reportId)?.gathering : undefined
     if (gathering === undefined) return { kind: 'failed', reason: 'That report isn’t open any more.' }
     const choices = choicesIn(given)
     if (typeof choices === 'string') return { kind: 'failed', reason: choices }
@@ -218,7 +241,11 @@ export const startReports = (options: ReportsOptions) => {
       const report = assemble(await gathering, choices)
       // Kept as given, cleared as cleared: the next report starts from it.
       await writePreference(options.profile(), 'reportEmail', choices.email ?? '')
-      if (address !== null) return await post(address, report, (url, init) => net.fetch(url, init))
+      if (address !== null) {
+        const result = await post(address, report, (url, init) => net.fetch(url, init))
+        if (result.kind === 'sent') options.sent()
+        return result
+      }
       const downloads = app.getPath('downloads')
       const file = await save(downloads, report)
       shell.showItemInFolder(join(downloads, file))
@@ -230,7 +257,7 @@ export const startReports = (options: ReportsOptions) => {
     }
   })
 
-  ipcMain.on('althar:report-close', (_event, reportId: unknown) => {
+  hear('althar:report-close', (_event, reportId: unknown) => {
     if (typeof reportId === 'string') open.delete(reportId)
   })
 }

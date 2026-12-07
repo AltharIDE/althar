@@ -1,18 +1,21 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
+import { modKey } from '../../foundations/keys'
 import { Logo } from '../../foundations/Logo/Logo'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
+import type { RootProps } from '../../lib/dom/props'
 import { IconButton } from '../../primitives/IconButton/IconButton'
+import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Menu, MenuGroup, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { ChromeButton } from '../ChromeButton/ChromeButton'
-import { WindowButtons } from '../WindowButtons/WindowButtons'
+import { dotControls, type WindowControls, WindowButtons } from '../WindowButtons/WindowButtons'
 import s from './ProjectTabs.module.css'
-import { type Dragging, useReorder } from '../../lib/useReorder'
+import { type Dragging, useReorder } from '../../lib/motion/useReorder'
 
 /*
  * The top of the window, and its one bar: a tab for the home, then one for
@@ -31,7 +34,9 @@ import { type Dragging, useReorder } from '../../lib/useReorder'
  * bar to change the order, the others giving way; the home's stays first.
  * While Althar's settings are open they
  * have a tab too, beside the home's, as the app's and no project's: a gear
- * and their name, closed by its ×. On macOS the system draws the traffic
+ * and their name, closed by its ×. After them, Althar's own tab, its news:
+ * sparks and its name, with a quiet dot while an update hasn't been looked
+ * at, closed by its × until the next. On macOS the system draws the traffic
  * lights over its start, so it keeps their space; where the system draws
  * none, the same three dots are the window's own buttons (close, minimize,
  * maximize), and the app behind them does what they ask.
@@ -52,6 +57,29 @@ export interface ProjectTab {
   fixed?: boolean
 }
 
+/** A web page in a tab of its own, after the projects' (ADR-100). */
+export interface PageTab {
+  /** Whose page it is: the task or project it came from. */
+  id: string
+  /** Its page's title, or its address where it has none. */
+  title: string
+  /** It has the window: no other tab does. */
+  current: boolean
+  onSelect: () => void
+  onClose: () => void
+}
+
+/** Althar's own tab: what's new in an update, and what's coming next. */
+export interface AltharTab {
+  /** It has the window: no other tab does. */
+  current: boolean
+  /** An update the person hasn't looked at yet: a quiet dot, not the violet of what waits on them. */
+  news?: boolean
+  onSelect: () => void
+  /** Closed, it goes until the next update. */
+  onClose?: () => void
+}
+
 /** Althar's settings, while they have a tab of their own. */
 export interface SettingsTab {
   /** It has the window: no other tab does. */
@@ -66,7 +94,13 @@ export interface ProjectTabsText {
   /** The settings' tab, and closing it. */
   settings: string
   closeSettings: string
+  /** Althar's own tab, closing it, and what its dot says. */
+  althar: string
+  closeAlthar: string
+  news: string
   close: (name: string) => string
+  /** The pages' tabs, as a list. */
+  pages: string
   /** Read after a tab's count. */
   yours: (n: number) => string
   running: string
@@ -88,13 +122,17 @@ export const projectTabsText: ProjectTabsText = {
   home: 'Home',
   settings: 'Settings',
   closeSettings: 'Close Settings',
+  althar: 'Althar',
+  closeAlthar: 'Close Althar',
+  news: 'what’s new in this version',
   close: (name) => `Close ${name}`,
+  pages: 'Pages',
   yours: (n) => (n === 1 ? '1 call waits on you' : `${n} calls wait on you`),
   running: 'work running',
   open: 'Open a project',
   others: 'Other projects',
   newProject: 'New project',
-  newProjectKbd: '⌘N',
+  newProjectKbd: modKey('N'),
   all: 'All open projects',
   closeWindow: 'Close the window',
   minimizeWindow: 'Minimize the window',
@@ -105,11 +143,16 @@ export const projectTabsText: ProjectTabsText = {
 export type ProjectTabsProps = RootProps<
   'header',
   {
+    home?: boolean
+    onCloseHome?: () => void
+    onOpenHome?: () => void
     tabs: readonly ProjectTab[]
     /** The tab that has the window: a project's id, or null for the home. The settings' own tab, where it has the window, says so itself. */
     current: string | null
     /** A tab was pressed: a project's id, or null for the home. */
     onSelect: (id: string | null) => void
+    /** A tab was pointed at or reached by keyboard, before it is pressed, a project's or (null) the home's: what it shows can be read ahead. */
+    onPreview?: (id: string | null) => void
     onClose: (id: string) => void
     /** A project's tab was moved: `id` goes before `beforeId`, or to the end where that is null. The home's tab and the settings' stay first. Without it, tabs stay where they are. */
     onReorder?: (id: string, beforeId: string | null) => void
@@ -119,6 +162,10 @@ export type ProjectTabsProps = RootProps<
     others?: readonly ProjectTab[]
     /** Althar's settings, beside the home's tab, while they are open. */
     settings?: SettingsTab
+    /** Althar's own tab, after the settings'. */
+    althar?: AltharTab
+    /** Web pages in tabs of their own, after the projects'. */
+    pages?: readonly PageTab[]
     /** Gives one of the others a tab. Without it, the + offers none of them. */
     onOpen?: (id: string) => void
     /** Starts a new project, in a tab of its own. Without it or any others to open, there is no +. */
@@ -134,6 +181,8 @@ export type ProjectTabsProps = RootProps<
     onToggleMaximize?: () => void
     /** The window is maximized: the third button restores it. */
     maximized?: boolean
+    /** With lights='drawn': which buttons, whose manner, at which end (the desktop's, ADR-098); Althar's dots at the start where not given. */
+    controls?: WindowControls
     text?: Partial<ProjectTabsText>
   }
 >
@@ -149,6 +198,12 @@ function Yours({ n, text }: { n: number; text: ProjectTabsText }) {
   )
 }
 
+/** Where the tabs end as laid out: a tab still sliding into its place shows further on, and makes no more room to scroll. */
+const laidOutEnd = (list: HTMLElement) => {
+  const last = list.lastElementChild
+  return last instanceof HTMLElement ? last.offsetLeft + last.offsetWidth : 0
+}
+
 /** How far a tab is from its place while one is dragged: the dragged one by the pointer, the others as they give way. */
 const tabShift = (dragging: Dragging | null, id: string): CSSProperties | undefined => {
   if (dragging === null) return undefined
@@ -157,14 +212,20 @@ const tabShift = (dragging: Dragging | null, id: string): CSSProperties | undefi
 }
 
 export function ProjectTabs({
+  home = true,
+  onCloseHome,
+  onOpenHome,
   tabs,
   current: route,
   onSelect,
+  onPreview,
   onClose,
   onReorder,
   yours = 0,
   others = [],
   settings,
+  althar,
+  pages,
   onOpen,
   onNewProject,
   end,
@@ -173,14 +234,16 @@ export function ProjectTabs({
   onMinimize,
   onToggleMaximize,
   maximized = false,
+  controls = dotControls,
   className,
   text,
   ...rest
 }: ProjectTabsProps) {
   const t = { ...projectTabsText, ...text }
-  // While the settings' tab has the window, neither the home's nor a project's does.
   const onSettings = settings?.current === true
-  const current = onSettings ? undefined : route
+  // While the settings' tab, Althar's, or a page's, has the window, neither the home's nor a project's does.
+  const elsewhere = onSettings || althar?.current === true || (pages ?? []).some((page) => page.current)
+  const current = elsewhere ? undefined : route
   const offered = onOpen ? others : []
   const list = useRef<HTMLUListElement>(null)
   // Where the projects' tabs scroll to, when more are open than fit: more before, more after.
@@ -190,7 +253,7 @@ export function ProjectTabs({
     if (element === null) return
     const measure = () => {
       const before = element.scrollLeft > 1
-      const after = element.scrollLeft + element.clientWidth < element.scrollWidth - 1
+      const after = element.scrollLeft + element.clientWidth < laidOutEnd(element) - 1
       setMore((was) => (was.before === before && was.after === after ? was : { before, after }))
     }
     // A wheel that turns up and down moves them across, as a trackpad does.
@@ -210,11 +273,17 @@ export function ProjectTabs({
       resized?.disconnect()
     }
   }, [tabs.length])
-  // The tab with the window is kept in sight.
+  // The tab with the window is kept in sight, clear of the fading edge: by where it is laid out, not where it shows while it
+  // slides there (a tab closed before it), so the bar isn't left scrolled to where the tab was.
   useEffect(() => {
-    list.current
-      ?.querySelector<HTMLElement>('[aria-current="page"]')
-      ?.parentElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    const element = list.current
+    const tab = element?.querySelector<HTMLElement>('[aria-current="page"]')?.parentElement
+    if (element == null || tab == null) return
+    const clear = Number.parseFloat(getComputedStyle(element).scrollPaddingInlineStart) || 0
+    const from = Math.max(0, tab.offsetLeft - clear)
+    const to = Math.min(laidOutEnd(element) - element.clientWidth, tab.offsetLeft + tab.offsetWidth + clear - element.clientWidth)
+    if (element.scrollLeft > from) element.scrollLeft = from
+    else if (element.scrollLeft < to) element.scrollLeft = to
   }, [current, tabs.length])
   const movable = tabs.findIndex((tab) => tab.fixed === true)
   const { dragging, bind } = useReorder({
@@ -223,34 +292,51 @@ export function ProjectTabs({
     list,
     onReorder,
   })
+  const windowButtons = (side: 'start' | 'end') =>
+    lights !== 'drawn' || controls[side].length === 0 ? null : (
+      <WindowButtons
+        look={controls.look}
+        {...(controls.tone === undefined ? {} : { tone: controls.tone })}
+        buttons={controls[side]}
+        side={side}
+        onClose={onCloseWindow}
+        onMinimize={onMinimize}
+        onToggleMaximize={onToggleMaximize}
+        maximized={maximized}
+        text={{ close: t.closeWindow, minimize: t.minimizeWindow, maximize: t.maximizeWindow, restore: t.restoreWindow }}
+      />
+    )
+  const windowEnd = windowButtons('end')
   return (
-    <header className={cx(s.strip, className)} data-drag="" {...rest}>
-      {lights === 'drawn' ? (
-        <WindowButtons
-          onClose={onCloseWindow}
-          onMinimize={onMinimize}
-          onToggleMaximize={onToggleMaximize}
-          maximized={maximized}
-          text={{ close: t.closeWindow, minimize: t.minimizeWindow, maximize: t.maximizeWindow, restore: t.restoreWindow }}
-        />
-      ) : (
-        lights !== 'none' && (
-          <span className={s.lights} aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-        )
-      )}
+    <header className={cx(s.strip, windowEnd !== null && s[`end-${controls.look}`], className)} data-drag="" {...rest}>
+      {lights === 'drawn'
+        ? windowButtons('start')
+        : lights !== 'none' && (
+            <span className={s.lights} aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
       <nav className={s.nav} aria-label={t.label}>
         <ul className={s.pinned}>
-          <li className={cx(s.tab, s.home, current === null && s.current)}>
-            <button type="button" className={s.select} aria-current={current === null ? 'page' : undefined} onClick={() => onSelect(null)}>
-              <Logo size={15} className={s.logo} />
-              <span className={s.name}>{t.home}</span>
-              <Yours n={yours} text={t} />
-            </button>
-          </li>
+          {home && (
+            <li className={cx(s.tab, s.home, current === null && s.current)}>
+              <button
+                type="button"
+                className={s.select}
+                aria-current={current === null ? 'page' : undefined}
+                onClick={() => onSelect(null)}
+                onPointerEnter={() => onPreview?.(null)}
+                onFocus={() => onPreview?.(null)}
+              >
+                <Logo size={15} className={s.logo} />
+                <span className={s.name}>{t.home}</span>
+                <Yours n={yours} text={t} />
+              </button>
+              {onCloseHome && <IconButton icon="close" label={t.close(t.home)} size="small" className={s.close} onClick={onCloseHome} />}
+            </li>
+          )}
           {settings !== undefined && (
             <li className={cx(s.tab, s.project, onSettings && s.current)}>
               <button type="button" className={s.select} aria-current={onSettings ? 'page' : undefined} onClick={settings.onSelect}>
@@ -260,31 +346,69 @@ export function ProjectTabs({
               <IconButton icon="close" label={t.closeSettings} size="small" className={s.close} onClick={settings.onClose} />
             </li>
           )}
-        </ul>
-        <ul className={cx(s.tabs, dragging !== null && s.sorting, more.before && s.moreBefore, more.after && s.moreAfter)} ref={list}>
-          {tabs.map((tab) => (
-            <li
-              key={tab.id}
-              className={cx(s.tab, s.project, tab.id === current && s.current, dragging?.id === tab.id && s.lifted)}
-              style={tabShift(dragging, tab.id)}
-            >
+          {althar !== undefined && (
+            <li className={cx(s.tab, s.project, althar.current && s.current)}>
               <button
                 type="button"
                 className={s.select}
-                aria-current={tab.id === current ? 'page' : undefined}
-                onClick={() => onSelect(tab.id)}
-                {...bind(tab.id)}
+                aria-current={althar.current ? 'page' : undefined}
+                // Named whole, so every reader says it as one: "Althar, what's new in this version".
+                aria-label={althar.news === true ? `${t.althar}, ${t.news}` : undefined}
+                onClick={althar.onSelect}
               >
-                {/* The dot after its name says what waits; the mark says only that work runs. */}
-                <ProjectMark seed={tab.seed} ink={tab.ink} size={15} running={tab.running} className={s.mark} />
-                <span className={s.name}>{tab.name}</span>
-                {tab.running && <VisuallyHidden>, {t.running}</VisuallyHidden>}
-                <Yours n={tab.yours} text={t} />
+                <Icon name="news" size={15} className={s.logo} />
+                <span className={s.name}>{t.althar}</span>
+                {althar.news === true && <span className={cx(s.yours, s.news)} aria-hidden="true" />}
               </button>
-              <IconButton icon="close" label={t.close(tab.name)} size="small" className={s.close} onClick={() => onClose(tab.id)} />
+              {althar.onClose !== undefined && (
+                <IconButton icon="close" label={t.closeAlthar} size="small" className={s.close} onClick={althar.onClose} />
+              )}
             </li>
-          ))}
+          )}
         </ul>
+        {/* A tab opened grows in, a closed one fades, and the rest close up; dragged, the tabs are the drag's to move. */}
+        <ListMotion within={list} enter="grow" still={dragging !== null}>
+          <ul className={cx(s.tabs, dragging !== null && s.sorting, more.before && s.moreBefore, more.after && s.moreAfter)} ref={list}>
+            {tabs.map((tab) => (
+              <li
+                key={tab.id}
+                data-move={tab.id}
+                className={cx(s.tab, s.project, tab.id === current && s.current, dragging?.id === tab.id && s.lifted)}
+                style={tabShift(dragging, tab.id)}
+              >
+                <button
+                  type="button"
+                  className={s.select}
+                  aria-current={tab.id === current ? 'page' : undefined}
+                  onClick={() => onSelect(tab.id)}
+                  onPointerEnter={() => onPreview?.(tab.id)}
+                  onFocus={() => onPreview?.(tab.id)}
+                  {...bind(tab.id)}
+                >
+                  {/* The dot after its name says what waits; the mark says only that work runs. */}
+                  <ProjectMark seed={tab.seed} ink={tab.ink} size={15} running={tab.running} className={s.mark} />
+                  <span className={s.name}>{tab.name}</span>
+                  {tab.running && <VisuallyHidden>, {t.running}</VisuallyHidden>}
+                  <Yours n={tab.yours} text={t} />
+                </button>
+                <IconButton icon="close" label={t.close(tab.name)} size="small" className={s.close} onClick={() => onClose(tab.id)} />
+              </li>
+            ))}
+          </ul>
+        </ListMotion>
+        {pages !== undefined && pages.length > 0 && (
+          <ul className={cx(s.pinned, s.pages)} aria-label={t.pages}>
+            {pages.map((page) => (
+              <li key={page.id} className={cx(s.tab, s.project, page.current && s.current)}>
+                <button type="button" className={s.select} aria-current={page.current ? 'page' : undefined} onClick={page.onSelect}>
+                  <Icon name="globe" size={15} className={s.logo} />
+                  <span className={s.name}>{page.title}</span>
+                </button>
+                <IconButton icon="close" label={t.close(page.title)} size="small" className={s.close} onClick={page.onClose} />
+              </li>
+            ))}
+          </ul>
+        )}
         {(more.before || more.after) && (
           <Menu label={t.all} align="end" width={260} trigger={<ChromeButton icon="list" label={t.all} compact className={s.plus} />}>
             {tabs.map((tab) => (
@@ -298,6 +422,16 @@ export function ProjectTabs({
               </MenuItem>
             ))}
           </Menu>
+        )}
+        {/* Home dismissed: its mark comes back to reopen it, with the dot while anything waits in any project. */}
+        {!home && onOpenHome && (
+          <Tooltip label={t.home} placement="below">
+            <button type="button" className={s.reopenHome} onClick={onOpenHome}>
+              <Logo size={15} className={s.logo} />
+              <VisuallyHidden>{t.home}</VisuallyHidden>
+              <Yours n={yours} text={t} />
+            </button>
+          </Tooltip>
         )}
         {offered.length === 0 && onNewProject && (
           <ChromeButton icon="plus" label={t.newProject} kbd={t.newProjectKbd} compact className={s.plus} onClick={onNewProject} />
@@ -326,6 +460,7 @@ export function ProjectTabs({
         )}
       </nav>
       {end !== undefined && <div className={s.end}>{end}</div>}
+      {windowEnd}
     </header>
   )
 }

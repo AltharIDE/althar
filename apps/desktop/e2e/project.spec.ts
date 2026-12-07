@@ -6,12 +6,12 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, chooseFolder, launch, openFirstProject, projectSettings, say } from './support'
+import { backToWork, chooseFolder, launch, openFirstProject, projectSettings, say, still } from './support'
 
 /*
  * A project made in a tab of its own, named first and then given its
  * folders; and a project after it is made, from its settings, a view of it
- * in the window's bar: renamed and drawn in another ink in place, a
+ * in its header: renamed and drawn in another ink in place, a
  * repository added, its host connected from where its work goes, and left
  * out, and removed from Althar, each showing in the tabs and the home at
  * once, with the person's folders left exactly as they were.
@@ -31,22 +31,24 @@ const asLeft = (folder: string): string =>
 
 test('renames a project, adds and leaves out a repository, and removes it, all without a restart', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
-  const web = repository(home, 'meridian-web')
+  const kestrel = repository(home, 'kestrel')
+  const web = repository(home, 'kestrel-web')
   // Its work goes to the fake GitHub, which isn't connected yet.
-  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/meridian/web.git'], { cwd: web })
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/web.git'], { cwd: web })
   const { electronApp, page } = await launch(home)
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
-    const before = [asLeft(meridian), asLeft(web)]
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    const before = [asLeft(kestrel), asLeft(web)]
 
-    // Its front page says what it is made of, and never where it is.
-    await expect(page.getByRole('list', { name: 'Made of' }).getByRole('listitem')).toHaveText(['meridian'])
-    await expect(page.getByText(meridian)).toHaveCount(0)
+    // Its header's ⋯ says what it is made of, and never where it is.
+    await page.getByRole('button', { name: 'More', exact: true }).click()
+    await expect(page.getByRole('menu', { name: 'More' }).getByRole('menuitem')).toHaveText([/^kestrel/])
+    await page.keyboard.press('Escape')
+    await expect(page.getByText(kestrel)).toHaveCount(0)
 
-    // Renamed in place: the front page and the tab say it at once.
+    // Renamed in place: the header and the tab say it at once.
     await projectSettings(page, 'General')
     const name = page.getByRole('textbox', { name: 'Name' })
     await name.fill('Refunds v2')
@@ -55,17 +57,19 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await expect(page.getByRole('heading', { name: 'Refunds v2', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^Refunds v2/ })).toBeVisible()
 
-    // Drawn in another ink: the front page's wash takes it, and it is kept.
+    // Drawn in another ink: the header's mark takes it, and it is kept.
     await page.getByRole('radio', { name: /^Rose/ }).click()
     await expect(page.getByRole('radio', { name: /^Rose/ })).toBeChecked()
-    await expect(page.locator('header', { has: page.getByRole('heading', { name: 'Refunds v2', level: 1 }) })).toHaveAttribute(
-      'style',
-      /--project-rose/,
-    )
-    // Tasks: each switch says when it acts.
-    await expect(page.getByRole('switch', { name: 'Resolve merge conflicts automatically' })).not.toBeChecked()
-    await expect(page.getByRole('switch', { name: 'Move issues to In Progress' })).toBeChecked()
+    await expect(
+      page.locator('header', { has: page.getByRole('heading', { name: 'Refunds v2', level: 1 }) }).locator('[data-ink]'),
+    ).toHaveAttribute('data-ink', 'rose')
     await page.screenshot({ path: 'test-results/project-settings-general.png', animations: 'disabled' })
+
+    // Tasks: each switch says when it acts. Leads resolve conflicts unless the person turns it off (ADR-092).
+    await projectSettings(page, 'Tasks')
+    await expect(page.getByRole('switch', { name: 'Resolve merge conflicts automatically' })).toBeChecked()
+    await expect(page.getByRole('switch', { name: 'Move issues along with their tasks' })).toBeChecked()
+    await page.screenshot({ path: 'test-results/project-settings-tasks.png', animations: 'disabled' })
 
     // A repository added, with its role, and where its work goes; GitHub connected from there; then left out again.
     await projectSettings(page, 'Code and issues')
@@ -73,15 +77,17 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await chooseFolder(electronApp, web)
     await page.getByRole('button', { name: 'Add a folder' }).click()
     const here = page.getByRole('list', { name: HERE })
-    await expect(here.getByText('meridian-web', { exact: true })).toBeVisible()
-    await expect(here.getByRole('combobox', { name: 'Role of meridian-web' })).toHaveText(/Frontend/)
+    // The name, first in its card; its folder, which ends the same, follows.
+    await expect(here.getByText('kestrel-web', { exact: true }).first()).toBeVisible()
+    // The branch its new tasks work toward, a picker on its card.
+    await expect(here.getByRole('button', { name: /^Branch new tasks in kestrel-web work toward: / })).toBeVisible()
     const github = page.getByRole('region', { name: 'GitHub' })
-    await expect(github.getByText('meridian/web')).toBeVisible()
+    await expect(github.getByText('kestrel/web')).toBeVisible()
     await expect(github.getByText('Not connected')).toBeVisible()
     // Its own work stays here: it has no remote.
-    await expect(page.getByRole('region', { name: 'No remote' }).getByText('meridian', { exact: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'No remote' }).getByText('kestrel', { exact: true })).toBeVisible()
     await page.screenshot({ path: 'test-results/project-repositories.png', animations: 'disabled' })
-    // GitHub's own walk, over the page: a token, pasted, and what it can do. The fake GitHub has no meridian/web, which the check
+    // GitHub's own walk, over the page: a token, pasted, and what it can do. The fake GitHub has no kestrel/web, which the check
     // says; connected as it is, the walk closes.
     await github.getByRole('button', { name: 'Connect GitHub' }).click()
     const connecting = page.getByRole('dialog', { name: 'GitHub' })
@@ -93,15 +99,15 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
     await connecting.getByLabel('Paste it').fill('github_pat_e2e')
     await connecting.getByRole('button', { name: 'Check' }).click()
     await expect(connecting.getByRole('heading', { name: 'It doesn’t reach every repository' })).toBeVisible()
-    await expect(connecting.getByText('It doesn’t see meridian/web.')).toBeVisible()
+    await expect(connecting.getByText('It doesn’t see kestrel/web.')).toBeVisible()
     await connecting.getByRole('button', { name: 'Connect as it is' }).click()
     await expect(connecting).toHaveCount(0)
     // The page hears it, and says who Althar is there.
     await expect(github.getByText('Connected as you')).toBeVisible()
     await page.screenshot({ path: 'test-results/project-repositories-connected.png', animations: 'disabled' })
-    await here.getByRole('button', { name: 'More for meridian-web' }).click()
+    await here.getByRole('button', { name: 'More for kestrel-web' }).click()
     await page.getByRole('menuitem', { name: /Leave out of Refunds v2/ }).click()
-    await expect(here.getByText('meridian-web', { exact: true })).toBeHidden()
+    await expect(here.getByText('kestrel-web', { exact: true })).toHaveCount(0)
     // The last one stays: with no remote, it has nothing more to offer.
     await expect(here.getByRole('button', { name: /More for/ })).toBeHidden()
     // Back to its work.
@@ -110,20 +116,21 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
 
     // On the home, by its new name.
     await tabs.getByRole('button', { name: /^Home/ }).click()
-    await expect(page.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /Refunds v2/ })).toBeVisible()
+    await expect(page.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^Refunds v2/ })).toBeVisible()
     await tabs.getByRole('button', { name: /^Refunds v2/ }).click()
 
     // Removed, from the foot of its settings' side: it says what happens first, then the window goes home, without its tab.
     await projectSettings(page, 'General')
     await page.getByRole('navigation', { name: 'Project settings' }).getByRole('button', { name: 'Remove from Althar…' }).click()
     const remove = page.getByRole('dialog', { name: 'Remove Refunds v2 from Althar?' })
-    await expect(remove.getByText(/Nothing in its folders changes/)).toBeVisible()
+    await expect(remove.getByText(/Its folders.* stay\./)).toBeVisible()
     await page.screenshot({ path: 'test-results/project-remove.png', animations: 'disabled' })
     await remove.getByRole('button', { name: 'Remove project' }).click()
     await expect(remove).toBeHidden()
     await expect(tabs.getByRole('button', { name: /^Refunds v2/ })).toBeHidden()
-    await expect(page.getByRole('button', { name: /Add a folder/ })).toBeVisible()
-    expect([asLeft(meridian), asLeft(web)]).toEqual(before)
+    // With no project left, the welcome again, past the tour already seen.
+    await expect(page.getByRole('heading', { name: 'Your agents', level: 1 })).toBeVisible()
+    expect([asLeft(kestrel), asLeft(web)]).toEqual(before)
   } finally {
     await electronApp.close()
   }
@@ -131,7 +138,7 @@ test('renames a project, adds and leaves out a repository, and removes it, all w
 
 test('makes a project in a tab of its own: named first, then its folders, found here and chosen, and made into its tab', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   // Where people keep code: Northwind's repositories, on GitHub and GitLab, and one of nobody's.
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -143,35 +150,40 @@ test('makes a project in a tab of its own: named first, then its folders, found 
   const { electronApp, page } = await launch(home)
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
-    // The + opens a tab of its own, named as it is typed, on what this computer has named like it.
+    // The + opens a tab of its own, named as it is typed; a folder of this computer's, what it has named like it.
     await tabs.getByRole('button', { name: 'New project' }).click()
     const name = page.getByRole('textbox', { name: 'Name' })
     await expect(name).toBeFocused()
     await name.fill('Northwind')
     await expect(tabs.getByRole('button', { name: /^Northwind/ })).toHaveAttribute('aria-current', 'page')
+    await page
+      .getByRole('radiogroup', { name: 'Where its code comes from' })
+      .getByRole('radio', { name: /^A folder/ })
+      .click()
     await expect(page.getByRole('heading', { name: /named like Northwind/ })).toBeVisible()
     await page.getByRole('button', { name: 'Add northwind-app' }).click()
-    const folders = page.getByRole('list', { name: 'Its folders' })
-    await expect(folders.getByText('northwind-co/app')).toBeVisible()
+    // Each folder a card on the page's side, which leaves it out where there are several.
+    const folders = page.getByRole('region', { name: 'Its folders' })
+    await expect(folders.getByText('northwind-app', { exact: true })).toBeVisible()
     // One from anywhere, by the picker.
     await chooseFolder(electronApp, ops)
-    await page.getByRole('button', { name: 'Choose a folder…' }).click()
-    await expect(folders.getByText('northwind/ops')).toBeVisible()
+    await page.getByRole('button', { name: 'Add a folder…' }).click()
+    await expect(folders.getByText('northwind-ops', { exact: true })).toBeVisible()
     const read = page.getByRole('region', { name: 'What Althar read' })
     await expect(read.getByText(/is on GitLab, which isn’t connected/)).toBeVisible()
     await expect(read.getByRole('button', { name: 'Connect GitHub' })).toBeVisible()
-    await expect(page.getByText('2 repositories')).toBeVisible()
-    await page.waitForTimeout(400)
+    await expect(folders.getByRole('button', { name: 'Leave out' })).toHaveCount(2)
+    await still(page)
     await page.screenshot({ path: 'test-results/new-project.png' })
 
     // Away and back, it is as it was.
-    await tabs.getByRole('button', { name: /^meridian/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await tabs.getByRole('button', { name: /^kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await tabs.getByRole('button', { name: /^Northwind/ }).click()
-    await expect(folders.getByRole('listitem')).toHaveCount(2)
+    await expect(folders.getByRole('button', { name: 'Leave out' })).toHaveCount(2)
 
     // Made, its tab is the project's, open on its conversation.
     await page.getByRole('button', { name: /^Create Northwind/ }).click()
@@ -181,13 +193,14 @@ test('makes a project in a tab of its own: named first, then its folders, found 
     await page.screenshot({ path: 'test-results/new-project-made.png' })
 
     // Another, left with Escape: nothing is made, and the tab before it has the window.
-    await page.keyboard.press('Meta+n')
+    await page.keyboard.press('ControlOrMeta+n')
     await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused()
     await page.keyboard.type('Scratch')
     await page.keyboard.press('Escape')
     await expect(page.getByRole('heading', { name: 'Northwind', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^Scratch/ })).toHaveCount(0)
-    await expect(tabs.getByRole('listitem')).toHaveCount(3)
+    // Home's, Althar's own, and the projects': kestrel and Northwind.
+    await expect(tabs.getByRole('listitem')).toHaveCount(4)
   } finally {
     await electronApp.close()
   }
@@ -195,10 +208,10 @@ test('makes a project in a tab of its own: named first, then its folders, found 
 
 test('says a note the coordinator kept in the person’s own words, in place, shown as markdown and kept so', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, meridian)
+    await openFirstProject(electronApp, page, kestrel)
     // The person decides something in conversation, and the coordinator keeps it.
     await say(page, 'Release from `main` on Tuesdays, **never on a Friday**. [coordinator:keep-note]')
     await expect(page.getByText(/^Kept as note_/)).toBeVisible()

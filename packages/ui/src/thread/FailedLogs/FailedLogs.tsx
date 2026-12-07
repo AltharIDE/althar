@@ -1,3 +1,4 @@
+import { Problem } from '../../primitives/Problem/Problem'
 import { Terminal } from '../Terminal/Terminal'
 import s from './FailedLogs.module.css'
 
@@ -22,6 +23,23 @@ export interface FailedLog {
   lines: string[] | null
   /** Why it couldn't be read: "GitHub refused (401)". */
   missing: string | null
+}
+
+/** A GitHub Actions log line's time, which every line starts with: noise on a card. */
+const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z /
+
+/**
+ * A failed check's log as its card shows it: by its lines, without their
+ * times, ending where GitHub Actions marked it failed (`##[error]`), not in
+ * the job's cleanup after.
+ */
+export const logLines = (log: string) => {
+  const lines = log
+    .trimEnd()
+    .split('\n')
+    .map((line) => line.replace(STAMP, ''))
+  const failed = lines.findLastIndex((line) => line.startsWith('##[error]'))
+  return failed === -1 ? lines : lines.slice(0, failed + 1)
 }
 
 /** How many of a log's last lines show at first: where a run says how it failed. The rest are one click away. */
@@ -49,14 +67,20 @@ export function FailedLogs({ logs, text }: FailedLogsProps) {
           {log.lines !== null ? (
             <Terminal lines={log.lines.slice(-SHOWN)} earlier={log.lines.slice(0, -SHOWN)} />
           ) : (
-            <p className={s.missing}>
-              <span>{t.missing(log.missing ?? '')}</span>
-              {log.url !== null && (
-                <a href={log.url} target="_blank" rel="noreferrer">
-                  {t.open}
-                </a>
-              )}
-            </p>
+            <Problem
+              size="small"
+              {...(log.url === null
+                ? {}
+                : {
+                    action: (
+                      <a className={s.open} href={log.url} target="_blank" rel="noreferrer">
+                        {t.open}
+                      </a>
+                    ),
+                  })}
+            >
+              {t.missing(log.missing ?? '')}
+            </Problem>
           )}
         </section>
       ))}

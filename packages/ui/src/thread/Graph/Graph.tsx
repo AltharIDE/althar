@@ -3,10 +3,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { AllowedBy, GraphAnswer, GraphNodeState, unreachable } from '../../foundations/vocabulary'
-import { cssVars } from '../../lib/cssVars'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
-import { useOnScreen } from '../../lib/onScreen'
+import { cssVars } from '../../lib/dom/cssVars'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
+import { useOnScreen } from '../../lib/dom/onScreen'
 import { Button } from '../../primitives/Button/Button'
 import { Disclosure, Fold, type Disclosable } from '../../primitives/Fold/Fold'
 import { KeyValues } from '../../primitives/KeyValues/KeyValues'
@@ -14,7 +14,7 @@ import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask'
 import { StepMore } from '../Step/Step'
 import s from './Graph.module.css'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 
 /*
  * How a task's graph changes, in the thread. A change inside what the run may
@@ -129,10 +129,10 @@ export const graphChangedText: GraphChangedText = {
   undo: 'Undo',
   left: (n) => `${n}s`,
   detail: 'What changed',
-  byRule: (rule, project) => `Added by ${project}’s rule: ${rule}. Rules apply without asking.`,
+  byRule: (rule, project) => `Added by ${project}’s rule: ${rule}`,
   byModel: (model, why) => (
     <>
-      Proposed by {model} {why}. Inside what this run may already do, so it applied without asking.
+      Proposed by {model} {why}
     </>
   ),
 }
@@ -345,7 +345,7 @@ export function GraphProposal({
       }
       what={what}
     >
-      <div className={s.proposed}>
+      <div className={s.proposal}>
         <GraphStrip nodes={nodes} />
       </div>
       <KeyValues

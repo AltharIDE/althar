@@ -23,10 +23,10 @@ export const PAGE_META = {
   '/': {
     path: '/',
     name: 'Althar',
-    title: 'Althar · every coding agent you pay for, in one app',
+    title: 'Althar · an open-source IDE for building with AI agents',
     description:
-      'An open-source desktop app that runs Claude Code, Codex and OpenCode side by side, on the plans you already pay for. Other models review every task.',
-    image: '/og/home.png',
+      'An open-source IDE for building with AI agents. It runs the ones you already pay for, and keeps going whatever the labs change.',
+    image: '/og/home.jpg',
     index: true,
   },
   '/shifts': {
@@ -34,8 +34,16 @@ export const PAGE_META = {
     name: 'Shifts',
     title: 'Shifts · Althar',
     description:
-      'New models, limits, owners and terms for people who code with agents, since August 2026. Each one dated, with its source.',
-    image: '/og/shifts.png',
+      'New models, limits, owners, terms and security incidents for people who code with agents, since August 2026. Each one dated, with its source.',
+    image: '/og/shifts.jpg',
+    index: true,
+  },
+  '/changelog': {
+    path: '/changelog',
+    name: 'Changelog',
+    title: 'Changelog · Althar',
+    description: 'What changed in Althar, release by release since the first, and what’s next.',
+    image: '/og/changelog.jpg',
     index: true,
   },
   '/thesis': {
@@ -43,7 +51,7 @@ export const PAGE_META = {
     name: 'The Fourth Age of Software Engineering',
     title: 'The Fourth Age of Software Engineering · Althar',
     description: 'The hypothesis Althar comes out of: how software engineering changes once coding agents are abundant.',
-    image: '/og/thesis.png',
+    image: '/og/thesis.jpg',
     index: true,
     type: 'article',
   },
@@ -58,9 +66,90 @@ export const PAGE_META = {
   '/docs': {
     path: '/docs',
     name: 'Docs',
-    title: 'Docs · Althar',
-    description: 'Althar’s documentation is being written. Until it’s published: the README, the thesis and the issues on GitHub.',
-    image: '/og/home.png',
+    title: 'Install Althar · Althar docs',
+    description: 'Install Althar on macOS, Windows or Linux, from a download or with Homebrew, and what its first screen does.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/agents': {
+    path: '/docs/agents',
+    name: 'Agents',
+    title: 'Agents · Althar docs',
+    description:
+      'The ten coding agents Althar runs, what pays for each, where it comes from, and how it signs in, with more than one account.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/projects': {
+    path: '/docs/projects',
+    name: 'Projects',
+    title: 'Projects · Althar docs',
+    description:
+      'Making a project in Althar, what it reads first, its repositories, views and settings, what agents may do in it, and removing it.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/coordinator': {
+    path: '/docs/coordinator',
+    name: 'The coordinator',
+    title: 'The coordinator · Althar docs',
+    description:
+      'The agent you tell what you want: what it knows, the plans it proposes, starting or holding them, and how it directs the tasks.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/tasks': {
+    path: '/docs/tasks',
+    name: 'Tasks and their lead',
+    title: 'Tasks and their lead · Althar docs',
+    description:
+      'What a task is, the lead that owns it, its steps and review, talking to it while it works, the calls it raises, and accepting its work.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/homes': {
+    path: '/docs/homes',
+    name: 'Homes',
+    title: 'Homes · Althar docs',
+    description:
+      'Where Althar runs your projects: this computer, or a Linux server that keeps working while yours sleeps. What a home holds, and what a window on one can’t do.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/workers': {
+    path: '/docs/workers',
+    name: 'Workers',
+    title: 'Workers · Althar docs',
+    description:
+      'Linux machines of yours that run a home’s tasks: what runs where, adding one, how it reaches its home, and its agents. In early access.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/office-hours': {
+    path: '/office-hours',
+    name: 'Office hours',
+    title: 'Office hours · Althar',
+    description:
+      'Twenty minutes on video with Balazs and Niko, who build Althar: get it set up together, or talk through working with coding agents. Free.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/privacy': {
+    path: '/privacy',
+    name: 'Privacy',
+    title: 'Privacy policy · Althar',
+    description:
+      'What the Althar apps and this site collect, who gets it, how long it’s kept and how to delete it. No accounts, no cookies, no advertising.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  /** What a phone's camera opens from the pairing QR in Althar on a computer, where the phone has no Althar yet: linked from nowhere, kept out of search. */
+  '/pair': {
+    path: '/pair',
+    name: 'Pair your phone',
+    title: 'Pair your phone · Althar',
+    description: 'Get Althar on your phone, then open the pairing code your computer showed.',
+    image: '/og/home.jpg',
     index: false,
   },
   /** The earlier page, kept for the company version: linked from nowhere, and kept out of search until then. */
@@ -69,7 +158,7 @@ export const PAGE_META = {
     name: 'Althar for companies',
     title: 'Althar · agents come and go, the project stays',
     description: 'The earlier Althar page: a project that keeps its rules, notes, decisions and history while agents come and go.',
-    image: '/og/home.png',
+    image: '/og/home.jpg',
     index: false,
   },
 } as const satisfies Record<string, PageMeta>
@@ -82,7 +171,7 @@ export const NOT_FOUND: PageMeta = {
   name: 'No such page',
   title: 'No such page · Althar',
   description: 'There is no page at this address on Althar’s site.',
-  image: '/og/home.png',
+  image: '/og/home.jpg',
   index: false,
 }
 

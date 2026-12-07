@@ -1,9 +1,9 @@
 import { DropdownMenu as M } from 'radix-ui'
-import { createContext, type ReactElement, type ReactNode, useContext, useId, useState } from 'react'
+import { createContext, type ReactElement, type ReactNode, useContext, useId, useRef, useState } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import { radixSide, type OverlayAlign, type OverlayPlacement } from '../../lib/overlay'
+import { cx } from '../../lib/dom/cx'
+import { OverlayBoundary, radixSide, type OverlayAlign, type OverlayPlacement } from '../../lib/dom/overlay'
 import { Kbd } from '../Kbd/Kbd'
 import seg from '../Segmented/Segmented.module.css'
 import sw from '../Switch/Switch.module.css'
@@ -76,7 +76,10 @@ export function Menu({
   className,
 }: MenuProps) {
   const noteId = useId()
+  const boundary = useContext(OverlayBoundary)
   const [said, setSaid] = useState<ReactNode>(null)
+  const [shown, setShown] = useState(defaultOpen ?? false)
+  const button = useRef<HTMLButtonElement>(null)
   const describing: Describing = { foot: descriptions === 'foot', show: setSaid, hide: () => setSaid(null) }
   return (
     <M.Root
@@ -85,11 +88,14 @@ export function Menu({
       onOpenChange={(next) => {
         // Opened again, it says nothing until an item is highlighted.
         setSaid(null)
+        setShown(next)
         onOpenChange?.(next)
       }}
       modal={false}
     >
-      <M.Trigger asChild>{trigger}</M.Trigger>
+      <M.Trigger asChild ref={button}>
+        {trigger}
+      </M.Trigger>
       <M.Portal>
         <M.Content
           /* Radix names the menu after its trigger, which would override the label: Effort, not Effort: High */
@@ -100,9 +106,24 @@ export function Menu({
           align={align}
           sideOffset={6}
           collisionPadding={8}
+          {...(boundary === null ? {} : { collisionBoundary: boundary })}
           loop
           onCloseAutoFocus={(event) => {
-            if (returnFocus !== undefined && !returnFocus()) event.preventDefault()
+            // Focus goes back to its button once it has gone, unless it was put somewhere since, as into another menu opened
+            // while this one went: taken from there, it would close that menu.
+            const since = document.activeElement !== null && document.activeElement !== document.body
+            if (since || (returnFocus !== undefined && !returnFocus())) event.preventDefault()
+          }}
+          /*
+           * Going, it is inert: the pointer leaving an item as it stops taking
+           * the pointer would focus the menu, taking focus from where the
+           * chosen item put it, such as a field to type in.
+           */
+          inert={!(open ?? shown)}
+          onClick={(event) => event.stopPropagation()}
+          /* Its button opens and closes it: pressed as the menu goes, it opens it again, which a dismissal would undo at once. */
+          onInteractOutside={(event) => {
+            if (event.target instanceof Node && button.current?.contains(event.target)) event.preventDefault()
           }}
           className={cx('ch-root', s.menu, className)}
           style={width ? { width } : undefined}

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { CSSProperties } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { CODEX, OPUS } from '../../fixtures/models'
+import { CODEX, OPUS } from '../../fixtures/world/models'
 import { GraphNodeState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { StepGraph, type StepGraphLane, type StepGraphRound, type StepGraphStep } from './StepGraph'
@@ -51,13 +51,14 @@ const LOOP: StepGraphStep[] = [
 
 const report = (id: string) => <p style={{ margin: 0 }}>{`The report of ${id}: what it found, what it did, and its summary.`}</p>
 
-const frame: CSSProperties = { height: 460, border: '1px solid var(--line)', borderRadius: 10, overflow: 'hidden' }
+const frame: CSSProperties = { width: '100%', height: 460, border: '1px solid var(--line)', borderRadius: 10, overflow: 'hidden' }
 
 const meta = {
   title: 'Thread/StepGraph',
   component: StepGraph,
   args: { lanes: LANES, rounds: [ASKED], steps: SIMPLE, detail: report, onRound: fn() },
-  decorators: [(Story) => <div style={frame}>{Story()}</div>],
+  // each story in a graph's frame; a grid frames each of its cells itself
+  decorators: [(Story, { parameters }) => (parameters.grid === true ? Story() : <div style={frame}>{Story()}</div>)],
   parameters: { layout: 'padded' },
 } satisfies Meta<typeof StepGraph>
 export default meta
@@ -68,6 +69,22 @@ export const Simple: Story = {}
 
 /** The review loop: the lead and the reviewer hand the work back and forth; the lead settles the second review. */
 export const ReviewLoop: Story = { args: { steps: LOOP } }
+
+/** A whole task as the README shows it: implemented, reviewed, settled, reviewed again until it passes, then its draft pull request. */
+export const RoundUntilClean: Story = {
+  args: {
+    rounds: [
+      { id: 'r1', by: 'You asked', said: 'EU customers are seeing the wrong VAT rate on their invoice PDFs since Monday. Can you fix it?' },
+    ],
+    steps: [
+      step('implement', 'lead', 'Implement', GraphNodeState.Done, { corner: '21m' }),
+      step('review-1', 'reviewer', 'Review 1', GraphNodeState.Done, { corner: '3m', outcome: '2 findings', warn: true }),
+      step('settle-1', 'lead', 'Settle', GraphNodeState.Done, { corner: '8m', outcome: '2 settled' }),
+      step('review-2', 'reviewer', 'Review 2', GraphNodeState.Done, { corner: '2m', outcome: 'Passed' }),
+      step('publish', 'althar', 'Pull request', GraphNodeState.Done, { corner: '9s', outcome: 'Draft #1214' }),
+    ],
+  },
+}
 
 /** A command waits for the person to allow it, mid-step: the step, and the line into it, in their colour. */
 export const AsksYou: Story = {
@@ -192,6 +209,59 @@ export const Keyboard: Story = {
   },
 }
 
+const MANY_ROUNDS: StepGraphRound[] = [
+  ASKED,
+  { id: 'r2', by: 'You followed up', after: '57m later', said: 'Also keep the retry count in the log.' },
+  { id: 'r3', by: 'You followed up', after: '17h later', said: 'Make it three tries, not five.' },
+  { id: 'r4', by: 'From the coordinator', after: '2d later', said: 'The reviewer found a conflict on main.' },
+]
+const roundStep = (id: string, lane: string, round: string, state: GraphNodeState) => step(id, lane, id, state, { round, corner: '3m' })
+const ROUND_STEPS: StepGraphStep[] = [
+  step('implement', 'lead', 'Implement', GraphNodeState.Done, { corner: '55m' }),
+  step('review-1', 'reviewer', 'Review 1', GraphNodeState.Done, { corner: '2m' }),
+  step('settle-1', 'lead', 'Settle', GraphNodeState.Done, { corner: '6m' }),
+  step('review-2', 'reviewer', 'Review 2', GraphNodeState.Done, { corner: '2m' }),
+  step('publish', 'althar', 'Pull request', GraphNodeState.Done, { corner: '9s' }),
+  roundStep('fix-a', 'lead', 'r2', GraphNodeState.Done),
+  roundStep('check-a', 'reviewer', 'r2', GraphNodeState.Done),
+  roundStep('fix-b', 'lead', 'r3', GraphNodeState.Done),
+  roundStep('fix-c', 'lead', 'r4', GraphNodeState.Now),
+]
+
+/** Panned so the first round's start is off to the left: its marker holds at the edge until the next one pushes it out. */
+export const PinnedMeetsNext: Story = {
+  args: { rounds: MANY_ROUNDS, steps: ROUND_STEPS },
+  play: async ({ canvasElement }) => {
+    const canvas = await within(canvasElement).findByRole('region', { name: 'The task’s steps' })
+    canvas.focus()
+    await userEvent.keyboard('0++')
+    await userEvent.keyboard('{ArrowRight}'.repeat(6))
+  },
+}
+
+/** One-card rounds, narrower than their labels: each label is cut with an ellipsis, none overlaps. */
+export const NarrowRounds: Story = {
+  args: {
+    rounds: [
+      ASKED,
+      { id: 'r2', by: 'You followed up', after: '17h later', said: 'One.' },
+      { id: 'r3', by: 'You followed up', after: '17h later', said: 'Two.' },
+      { id: 'r4', by: 'From the coordinator', after: '2d later', said: 'Three.' },
+    ],
+    steps: [
+      roundStep('a', 'lead', 'r1', GraphNodeState.Done),
+      roundStep('b', 'lead', 'r2', GraphNodeState.Done),
+      roundStep('c', 'lead', 'r3', GraphNodeState.Done),
+      roundStep('d', 'lead', 'r4', GraphNodeState.Now),
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = await within(canvasElement).findByRole('region', { name: 'The task’s steps' })
+    canvas.focus()
+    await userEvent.keyboard('0--')
+  },
+}
+
 export const AllStates: Story = {
   render: (args) => (
     <States
@@ -272,5 +342,5 @@ export const AllStates: Story = {
       ]}
     />
   ),
-  decorators: [(Story) => <>{Story()}</>],
+  parameters: { grid: true },
 }

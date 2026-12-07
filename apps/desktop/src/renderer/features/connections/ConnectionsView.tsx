@@ -1,9 +1,11 @@
 import { useState } from 'react'
 
 import type { ConnectionList, ConnectPlace, Service } from '@althar/contracts'
-import { Connections, Heading, LinkButton, type ServiceConnection, type ServiceOption } from '@althar/ui'
+import { Heading, LinkButton, Problem } from '@althar/ui/primitives'
+import { Connections, type ServiceConnection, type ServiceOption } from '@althar/ui/setup'
 
-import { PartPending } from '../../shared/Pending'
+import { PartPending } from '../../shared/window/Pending'
+import { ReadFailed } from '../../shared/window/ReadFailed'
 import { ConnectFlow } from './ConnectFlow'
 import s from './Connections.module.css'
 import { useConnect } from './useConnect'
@@ -13,8 +15,9 @@ import { hostOf, hostsCode, SERVICES, serviceBrand, serviceName, serviceOf } fro
 /*
  * The code hosts and trackers Althar reaches for the person, drawn by the
  * kit: each service, who they are signed in as there, or the one press that
- * connects it. Connect, Sign in again and Add a server open the service's
- * walk in: where the host has a place for it (a dialog over a project holds
+ * connects it. Connect, Sign in again, Add a server and Add a workspace
+ * (another of Linear's, beside the first, ADR-059) open the service's walk
+ * in: where the host has a place for it (a dialog over a project holds
  * it at the card's width), it opens there; otherwise, as on the Settings
  * tab, here, in place of the list.
  */
@@ -32,7 +35,12 @@ export const text = {
   on: (project: string, host: string) => `${project}’s code is on ${host}`,
   reading: 'Reading the connections',
   backToList: 'Back to code hosts and trackers',
+  /** Back from a walk in, to one kind's list. */
+  backTo: { hosts: 'Back to code hosts', trackers: 'Back to trackers' },
 }
+
+/** One kind of service: the code hosts, or the trackers. */
+export type ServiceKind = 'hosts' | 'trackers'
 
 /** A walk in to open: a service, a connection to sign in again, or a company's own server. */
 export interface Connecting {
@@ -43,7 +51,7 @@ export interface Connecting {
 
 const HOSTED = /^https:\/\/(github\.com|gitlab\.com|bitbucket\.org)$/
 
-/** Where the projects' code is on a service, in a few words: Meridian's code is here. */
+/** Where the projects' code is on a service, in a few words: Kestrel's code is here. */
 const whereOf = (places: ReadonlyArray<ConnectPlace>): string | undefined => {
   const [first] = places
   if (first === undefined) return undefined
@@ -64,11 +72,12 @@ export const servicesOf = (list: ConnectionList, { what = true }: { readonly wha
         brand: serviceBrand(service),
         ...(said === undefined ? {} : { what: said }),
         ...(products.some((product) => product.selfHosted) ? { selfHosted: true } : {}),
+        ...(products.some((product) => product.workspaces === true) ? { workspaces: true } : {}),
       },
     ]
   })
 
-/** The connections as the kit lists them, by service: who, and where, when it isn't the hosted service. */
+/** The connections as the kit lists them, by service: who, and where, when it isn't the hosted service, or in which workspace. */
 export const connectionsOf = (list: ConnectionList): ReadonlyArray<ServiceConnection> =>
   list.connections.map((connection) => {
     const product = list.products.find((option) => option.product === connection.product)
@@ -77,6 +86,7 @@ export const connectionsOf = (list: ConnectionList): ReadonlyArray<ServiceConnec
       service: product?.service ?? connection.product,
       account: connection.account.login,
       ...(connection.webUrl === product?.hostedUrl ? {} : { instance: connection.webUrl }),
+      ...(connection.workspace === undefined || connection.workspace === null ? {} : { workspace: connection.workspace.name }),
       ...(connection.state === 'reauth_required' ? { needsSignIn: true } : {}),
     }
   })
@@ -89,19 +99,27 @@ export interface ConnectionsViewProps {
   columns?: boolean
   /** Opens a walk in where the host has a place for it; without it, the walk opens here, in place of the list. */
   onConnect?: (connecting: Connecting) => void
+  /** Only one kind, as one list: the code hosts, or the trackers, as a step of the welcome asks. */
+  only?: ServiceKind
 }
 
 /**
  * The services, in one list, or with `columns` the code hosts beside the
  * trackers, each saying what that kind is for, so its services needn't.
  */
-export function ConnectionsView({ model, columns = false, onConnect }: ConnectionsViewProps) {
+export function ConnectionsView({ model, columns = false, onConnect, only }: ConnectionsViewProps) {
   const [here, setHere] = useState<Connecting | null>(null)
   const open = onConnect ?? setHere
-  if (here !== null) return <ConnectingHere connecting={here} onClose={() => setHere(null)} />
+  if (here !== null)
+    return (
+      <ConnectingHere connecting={here} back={only === undefined ? text.backToList : text.backTo[only]} onClose={() => setHere(null)} />
+    )
   const list = model.list
-  if (list === null) return model.error === null ? <PartPending label={text.reading} /> : <p role="alert">{model.error}</p>
-  const services = servicesOf(list, { what: !columns })
+  if (list === null) return model.error === null ? <PartPending label={text.reading} /> : <ReadFailed error={model.error} />
+  // Under a heading that says what they are for, a row says only where the projects' code is.
+  const services = servicesOf(list, { what: !columns && only === undefined }).filter(
+    (service) => only === undefined || (isService(service.id) && hostsCode(service.id) === (only === 'hosts')),
+  )
   const listOf = (label: string, shown: ReadonlyArray<ServiceOption>) => (
     <Connections
       label={label}
@@ -116,6 +134,10 @@ export function ConnectionsView({ model, columns = false, onConnect }: Connectio
       }}
       onAddServer={(service) => {
         if (isService(service)) open({ service, server: true })
+      }}
+      onAddWorkspace={(service) => {
+        // The same walk as the first: the sign-in picks the workspace, and one already connected is renewed, not doubled.
+        if (isService(service)) open({ service })
       }}
       onDisconnect={(connectionId) => void model.disconnect(connectionId)}
     />
@@ -140,26 +162,20 @@ export function ConnectionsView({ model, columns = false, onConnect }: Connectio
           ))}
         </div>
       ) : (
-        listOf(text.label, services)
+        listOf(only === undefined ? text.label : text.columns[only].title, services)
       )}
-      {model.error !== null && (
-        <p className={s.error} role="alert">
-          {model.error}
-        </p>
-      )}
+      {model.error !== null && <Problem className={s.error}>{model.error}</Problem>}
     </div>
   )
 }
 
 /** A walk in, in place of the list, with the way back to it. */
-function ConnectingHere({ connecting, onClose }: { connecting: Connecting; onClose: () => void }) {
+function ConnectingHere({ connecting, back, onClose }: { connecting: Connecting; back: string; onClose: () => void }) {
   const flow = useConnect({ ...connecting, onClose })
   return (
     <div className={s.here}>
-      <LinkButton onClick={onClose}>{text.backToList}</LinkButton>
-      <div className={s.card}>
-        <ConnectFlow model={flow} />
-      </div>
+      <LinkButton onClick={onClose}>{back}</LinkButton>
+      <ConnectFlow model={flow} align="start" />
     </div>
   )
 }

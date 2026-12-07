@@ -1,17 +1,18 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useEffect, useRef, useState } from 'react'
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react'
 import { expect, fireEvent, fn, screen, userEvent, waitFor, within } from 'storybook/test'
 
-import { MODEL_LIST, model, useModelPrefs } from '../../fixtures/models'
-import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/shots'
+import { MODEL_LIST, model, useModelPrefs } from '../../fixtures/world/models'
+import { SHOT_AFTER, SHOT_BEFORE } from '../../fixtures/thread/shots'
 import { Brand } from '../../foundations/brands/brands'
 import { DictationSetup } from '../../foundations/vocabulary'
 import { ContextRing } from '../ContextRing/ContextRing'
 import { DictationTray, type DictationState } from '../DictationTray/DictationTray'
-import { Listening } from '../Listening/Listening'
-import { Running } from '../Running/Running'
+import { Behind } from '../Behind/Behind'
 import { ModelPick } from '../ModelPick/ModelPick'
-import { Composer, type ComposerImage, type ComposerProps, type DictationInput } from './Composer'
+import { isMac } from '../../foundations/keys'
+import { Composer, type ComposerFile, type ComposerImage, type ComposerProps, type DictationInput } from './Composer'
+import { createComposerHistory, putBack } from './history'
 import { States, statesOn } from '../../storybook/States'
 
 const clock = (n: number) => `0:${String(n).padStart(2, '0')}`
@@ -58,7 +59,21 @@ const SHOTS: ComposerImage[] = [
 ]
 
 /* What the host says of a file that isn't a picture it can send. */
-const refusedNote = (name: string) => `${name} isn’t a PNG, JPEG, GIF or WebP image, so it can’t be sent.`
+const refusedNote = (name: string) => `${name} is larger than 50 MB, so it can’t be sent.`
+
+/* What the host shows for a file it adds, as the desktop does: its size, or a folder's files and size. */
+const DOCUMENTS: ComposerFile[] = [
+  { id: 'f1', name: 'refund-spec.pdf', meta: '1.2 MB' },
+  { id: 'f2', name: 'checkout-errors.log', meta: '48 KB' },
+  { id: 'f3', name: 'fixtures', meta: '14 files · 320 KB', folder: true },
+]
+
+/* The kinds the host draws as images; anything else is a file, and one with no kind and no extension a folder, as a drop gives it. */
+const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`)
+
+/* Each file added in a story a name of its own, even after one is taken off. */
+let addedSoFar = 0
 
 function Example(
   props: Partial<ComposerProps> & {
@@ -74,8 +89,10 @@ function Example(
     inputs?: readonly DictationInput[]
     /** Images already added. */
     pictures?: ComposerImage[]
-    /** Takes images: what is dropped, pasted or picked is read as the host would, and anything that isn't an image refused. */
-    takesImages?: boolean
+    /** Files and folders already added. */
+    documents?: ComposerFile[]
+    /** Takes files: what is dropped, pasted or picked is added as the host would, an image drawn small and anything else as a chip; one called huge… refused. */
+    takesFiles?: boolean
   },
 ) {
   const {
@@ -88,14 +105,28 @@ function Example(
     at,
     inputs = INPUTS,
     pictures = [],
-    takesImages = false,
+    documents = [],
+    takesFiles = false,
     onSendNow = () => {},
     ...rest
   } = props
   const [value, setValue] = useState(initial)
   const [input, setInput] = useState<string | null>(null)
   const [images, setImages] = useState(pictures)
+  const [files, setFiles] = useState(documents)
   const [note, setNote] = useState<string | undefined>(undefined)
+  /* What was taken off, to put back with Undo: kept beside the draft, as the desktop keeps it. */
+  const [history] = useState(createComposerHistory)
+  /* Takes one off, as a step Undo puts back where it was. */
+  const takeOff = <T extends { readonly id: string }>(list: readonly T[], set: Dispatch<SetStateAction<T[]>>, id: string) => {
+    const at = list.findIndex((one) => one.id === id)
+    const one = list[at]
+    if (one === undefined) return
+    const before = list.slice(0, at).map((x) => x.id)
+    const off = () => set((now) => now.filter((x) => x.id !== id))
+    off()
+    history.push({ undo: () => set((now) => putBack(now, one, before)), redo: off })
+  }
   const [queue, setQueue] = useState(waiting.map((said, i) => ({ id: `q${i}`, ...(typeof said === 'string' ? { text: said } : said) })))
   const [seconds, setSeconds] = useState<number | null>(recording ? 4 : null)
   const [tick, setTick] = useState(0)
@@ -120,25 +151,43 @@ function Example(
           if (rest.busy)
             setQueue([
               ...queue,
-              { id: `q${queue.length}-${text.length}`, text, ...(images.length > 0 ? { attached: `${images.length} images` } : {}) },
+              {
+                id: `q${queue.length}-${text.length}`,
+                text,
+                ...(images.length + files.length > 0 ? { attached: `${images.length + files.length} attachments` } : {}),
+              },
             ])
           setValue('')
           setImages([])
+          setFiles([])
+          history.clear()
         }}
         images={images}
-        {...(takesImages
+        files={files}
+        {...(takesFiles
           ? {
-              onAddImages: (files: readonly File[]) => {
-                const refused = files.find((file) => !file.type.startsWith('image/'))
+              onAddFiles: (added: readonly File[]) => {
+                const refused = added.find((file) => file.name.startsWith('huge'))
                 setNote(refused === undefined ? undefined : refusedNote(refused.name))
-                const added = files.filter((file) => file.type.startsWith('image/'))
+                const taken = added.filter((file) => file !== refused)
+                const pictured = taken.filter((file) => PICTURE_TYPES.includes(file.type))
+                const others = taken.filter((file) => !PICTURE_TYPES.includes(file.type))
                 setImages((now) => [
                   ...now,
-                  ...added.map((file, i) => ({ id: `added-${now.length + i}`, name: file.name, src: SHOT_BEFORE.src })),
+                  ...pictured.map((file) => ({ id: `added-${(addedSoFar += 1)}`, name: file.name, src: SHOT_BEFORE.src })),
+                ])
+                setFiles((now) => [
+                  ...now,
+                  ...others.map((file) => {
+                    const folder = file.type === '' && !file.name.includes('.')
+                    return { id: `file-${(addedSoFar += 1)}`, name: file.name, meta: folder ? '3 files · 2 KB' : sizeOf(file.size), folder }
+                  }),
                 ])
               },
-              onRemoveImage: (id: string) => setImages((now) => now.filter((image) => image.id !== id)),
-              imageNote: note,
+              onRemoveImage: (id: string) => takeOff(images, setImages, id),
+              onRemoveFile: (id: string) => takeOff(files, setFiles, id),
+              history,
+              fileNote: note,
             }
           : {})}
         placeholder="Tell the lead"
@@ -265,12 +314,6 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Empty: Story = { render: () => <Example /> }
-export const Drafting: Story = { render: () => <Example initial="Keep the limiter where it is, and add the test first." /> }
-export const MultiLine: Story = {
-  render: () => <Example initial={'Two things:\n1. keep the limiter where it is\n2. add the test first'} />,
-}
-/** The lead is working: an empty composer offers to interrupt it. The task keeps going; the lead waits for you. */
 /** A finished task's likely next word, in grey: Tab takes it into the field, Enter then sends it. */
 export const Suggesting: Story = {
   render: () => <Example suggestion="Mark this as done" />,
@@ -283,9 +326,6 @@ export const Suggesting: Story = {
     await expect(field).toHaveValue('Mark this as done')
   },
 }
-export const Busy: Story = { render: () => <Example busy onStopAgent={() => {}} /> }
-/** The lead is working and you have written something: Enter queues it, and Send now interrupts the lead with it instead. */
-export const BusyWithDraft: Story = { render: () => <Example busy initial="Also check the webhook retry path." /> }
 /** The foot from 300 to 900px, in each state: the picker gives way first, then the recording gets compact; send stays on the row at the right. */
 export const NarrowFoot: Story = {
   render: () => (
@@ -293,11 +333,11 @@ export const NarrowFoot: Story = {
       {[300, 420, 560, 720, 900].map((w) => (
         <div key={w} style={{ width: w }} data-testid={`foot-${w}`}>
           <p style={{ margin: '0 0 6px', font: '11px var(--mono)' }}>{w}px: idle, typing, dictating, transcribing, lead working</p>
-          <Example takesImages />
-          <Example takesImages initial="Two things: keep the limiter" />
-          <Example takesImages recording />
-          <Example takesImages dictation={{ elapsed: null, busy: true, onStart: () => {}, onStop: () => {} }} />
-          <Example busy takesImages recording initial="Two things: keep the limiter" />
+          <Example takesFiles />
+          <Example takesFiles initial="Two things: keep the limiter" />
+          <Example takesFiles recording />
+          <Example takesFiles dictation={{ elapsed: null, busy: true, onStart: () => {}, onStop: () => {} }} />
+          <Example busy takesFiles recording initial="Two things: keep the limiter" />
         </div>
       ))}
     </div>
@@ -321,11 +361,14 @@ export const SendingNow: Story = {
     await expect(args.onSendNow).toHaveBeenLastCalledWith('And keep the test.')
   },
 }
-/** Your voice drawn as bars while you talk; stopping puts what was heard in the field. */
-export const Dictating: Story = { render: () => <Example recording /> }
+/** Set to steer: Enter sends now, and Queue, beside it, waits for the turn to end. */
+export const Steering: Story = {
+  args: { onSendNow: fn() },
+  render: (args) => <Example busy steer onSendNow={args.onSendNow} initial="Stop, the limiter belongs in charges." />,
+}
 /** A transcriber that streams: the words arrive faint in the field as you say them. */
 export const DictatingWordByWord: Story = { render: () => <Example recording streaming initial="Keep the limiter where it is." /> }
-/** Enter while dictating stops without sending, and the field is the size the same text typed would be: one row for a short transcript. */
+/** Stopping dictation puts the words in the field, and it is the size the same text typed would be: one row for a short transcript. */
 export const EnterEndsDictationAtItsSize: Story = {
   render: () => {
     const said = SAID.join(' ')
@@ -359,14 +402,114 @@ export const EnterEndsDictationAtItsSize: Story = {
         await waitFor(() => expect((field.previousElementSibling as HTMLElement).getBoundingClientRect().height).toBeGreaterThan(80), {
           timeout: 10000,
         })
-      await userEvent.type(field, '{Enter}')
+      await userEvent.click(within(c.getByTestId(`dictated-${kind}`)).getByRole('button', { name: /^Stop dictating/ }))
       await expect(within(c.getByTestId(`dictated-${kind}`)).queryByRole('button', { name: /^Stop dictating/ })).not.toBeInTheDocument()
-      /* stopped, not sent: the words are in the field, and it is as tall as the same text typed */
+      /* the words are in the field, and it is as tall as the same text typed */
       await expect(field.value).toBe(box(`typed-${kind}`).value)
       await expect(height(`dictated-${kind}`)).toBeCloseTo(height(`typed-${kind}`), 0)
     }
     /* a short transcript stays one row; a long one is capped like typed text */
     await expect(height('dictated-short')).toBeLessThan(height('dictated-long'))
+  },
+}
+/*
+ * Sending while dictating: it stops the recording, waits for the words to be
+ * written down, and sends them with what is attached. `hold` leaves the
+ * writing down under way; `fails` has it fail.
+ */
+function SendWhileDictating({ hold = false, fails = false, typed = '' }: { hold?: boolean; fails?: boolean; typed?: string }) {
+  const [value, setValue] = useState(typed)
+  const [phase, setPhase] = useState<'recording' | 'writing' | 'idle'>('recording')
+  const [failed, setFailed] = useState<object | null>(null)
+  const [sent, setSent] = useState<string[]>([])
+  const [seconds, setSeconds] = useState(4)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    if (phase !== 'recording') return
+    const t = window.setInterval(() => setSeconds((n) => n + 1), 1000)
+    const w = window.setInterval(() => setTick((n) => n + 1), 140)
+    return () => {
+      window.clearInterval(t)
+      window.clearInterval(w)
+    }
+  }, [phase])
+  useEffect(() => {
+    if (phase !== 'writing' || hold) return
+    const t = window.setTimeout(() => {
+      if (fails) setFailed({})
+      else setValue((v) => `${v ? `${v.trimEnd()} ` : ''}${SAID.join(' ')}`)
+      setPhase('idle')
+    }, 600)
+    return () => window.clearTimeout(t)
+  }, [phase, hold, fails])
+  const [images, setImages] = useState<ComposerImage[]>([{ id: 'i1', name: 'refunds-before.png', src: SHOT_BEFORE.src }])
+  return (
+    <div style={{ maxWidth: 700, paddingTop: 60 }}>
+      <Composer
+        value={value}
+        onChange={setValue}
+        onSubmit={(text) => {
+          setSent((now) => [...now, `${text} + ${images.length} image`])
+          setValue('')
+          setImages([])
+        }}
+        images={images}
+        placeholder="Tell the lead"
+        hint="/"
+        picker={<Picker />}
+        dictation={{
+          elapsed: phase === 'recording' ? clock(seconds) : null,
+          levels: voice(tick),
+          busy: phase === 'writing',
+          failed,
+          kbd: '⌘⇧D',
+          onStart: () => {
+            setPhase('recording')
+            setSeconds(0)
+          },
+          onStop: () => setPhase('writing'),
+        }}
+      />
+      <output data-testid="sent" style={{ display: 'block', marginTop: 12, font: '12px var(--mono)' }}>
+        {sent.length === 0 ? 'Nothing sent' : `Sent: ${sent.join(' | ')}`}
+      </output>
+    </div>
+  )
+}
+
+/** Enter while dictating, with an image attached: the recording ends, the send button turns to say it is finishing the transcription, and nothing goes yet. */
+export const SendWaitsForTheTranscription: Story = {
+  render: () => <SendWhileDictating hold />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.type(c.getByRole('textbox', { name: 'Tell the lead' }), '{Enter}')
+    await expect(await c.findByRole('button', { name: 'Finishing the transcription' })).toBeInTheDocument()
+    await expect(c.queryByRole('button', { name: /^Stop dictating/ })).toBeNull()
+    await expect(c.getByTestId('sent')).toHaveTextContent('Nothing sent')
+  },
+}
+/** Once the words are written down they go with the image, as one message. */
+export const SendGoesWithTheTranscript: Story = {
+  render: () => <SendWhileDictating typed="Look at this." />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Send' }))
+    await expect(await c.findByRole('button', { name: 'Finishing the transcription' })).toBeInTheDocument()
+    await waitFor(() => expect(c.getByTestId('sent')).toHaveTextContent(`Sent: Look at this. ${SAID.join(' ')} + 1 image`), {
+      timeout: 4000,
+    })
+    await expect(c.queryByRole('button', { name: 'Finishing the transcription' })).toBeNull()
+  },
+}
+/** The transcription failed: nothing is sent, the image stays, and a line says why. */
+export const SendHeldBackWhenItFails: Story = {
+  render: () => <SendWhileDictating fails />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.type(c.getByRole('textbox', { name: 'Tell the lead' }), '{Enter}')
+    await expect(await c.findByRole('alert', {}, { timeout: 4000 })).toHaveTextContent('Not sent')
+    await expect(c.getByTestId('sent')).toHaveTextContent('Nothing sent')
+    await expect(c.getByRole('list', { name: '1 attachment to send' })).toBeInTheDocument()
   },
 }
 /** A dictation grown past the composer's max height: it stays at 200px with the newest words in view, and the earlier text scrolls under the wheel. */
@@ -415,7 +558,7 @@ export const ChoosingTheMicrophoneFirstTime: Story = {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Choose the microphone' }))
     const menu = await screen.findByRole('menu', { name: 'Microphone' })
     await expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(1)
-    await expect(within(menu).getByText(/Other microphones show here/)).toBeInTheDocument()
+    await expect(within(menu).getByText('Others show once the microphone is allowed')).toBeInTheDocument()
   },
 }
 /** Another microphone, chosen while you talk: it goes on from that one, and what you said before stays. */
@@ -472,11 +615,11 @@ export const DictatedWhileAway: Story = {
   ),
 }
 /** What floats on the edge sits above the tray, not over it. */
-export const DictationTrayAndListening: Story = {
+export const DictationTrayAndBehind: Story = {
   render: () => (
     <Example
       busy
-      above={<Listening sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 1206', what: 'review comments and checks' }]} />}
+      above={<Behind sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 1206', what: 'review comments and checks' }]} />}
       tray={<DictationTray state={{ kind: DictationSetup.Denied }} onOpenSettings={() => {}} onDismiss={() => {}} />}
       dictation={{ elapsed: null, expanded: true, onStart: () => {}, onStop: () => {} }}
     />
@@ -506,18 +649,14 @@ export const DictatingMidSentence: Story = {
     await expect(field).toHaveAttribute('readonly')
   },
 }
-/** Sent while the lead worked: it waits until the lead is done with what it is doing, and can be taken back or out. */
-export const Queued: Story = {
-  render: () => <Example busy onStopAgent={() => {}} waiting={['Also check the webhook retry path.']} />,
-}
 /** Queueing another, taking one out, and editing the one left. */
 export const QueueingAndEditing: Story = {
   render: () => <Example busy onStopAgent={() => {}} waiting={['Also check the webhook retry path.']} />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('Queued; the lead reads it next')).toBeInTheDocument()
+    await expect(c.getByText('Queued')).toBeInTheDocument()
     await userEvent.type(c.getByRole('textbox', { name: 'Tell the lead' }), 'And keep the limiter where it is.{Enter}')
-    await expect(c.getByText('2 queued; the lead reads them in order')).toBeInTheDocument()
+    await expect(c.getByText('2 queued')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Take “Also check the webhook retry path.” out of the queue' }))
     await userEvent.click(c.getByRole('button', { name: 'Edit' }))
     await expect(c.getByRole('textbox', { name: 'Tell the lead' })).toHaveValue('And keep the limiter where it is.')
@@ -540,22 +679,9 @@ export const SendingQueuedNow: Story = {
     await userEvent.click(c.getAllByRole('button', { name: 'Send now' })[1]!)
     await expect(args.onSendNow).toHaveBeenCalledTimes(1)
     await expect(args.onSendNow).toHaveBeenCalledWith('Use the fixture log, not staging.')
-    await expect(c.getByText('Queued; the lead reads it next')).toBeInTheDocument()
+    await expect(c.getByText('Queued')).toBeInTheDocument()
     await expect(c.queryByText('Use the fixture log, not staging.')).toBeNull()
   },
-}
-export const SeveralQueued: Story = {
-  render: () => (
-    <Example
-      busy
-      onStopAgent={() => {}}
-      waiting={[
-        'Also check the webhook retry path.',
-        'Use the fixture log, not staging.',
-        'And say what the headers look like on a 429 once it passes.',
-      ]}
-    />
-  ),
 }
 const long =
   "Okay, so there's a few bits and bars that um we would need to fix. Number one, I've attached a screenshot just here of the passcard, which is just a bit convoluted. Like you can see that some things are just not fitting."
@@ -581,44 +707,78 @@ export const LongQueuedWide: Story = {
     </div>
   ),
 }
-export const Listening_: Story = {
-  name: 'Listening',
+/** What goes on behind the task, on the composer's edge: the pull request it listens to. */
+export const Behind_: Story = {
+  name: 'Behind',
   render: () => (
-    <Example
-      busy
-      above={<Listening sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 1206', what: 'review comments and checks' }]} />}
-    />
+    <Example busy above={<Behind sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 1206', what: 'review comments and checks' }]} />} />
   ),
 }
-/** Listening, and a dev server the agent started and left running. */
-export const ListeningAndRunning: Story = {
+/** Waiting for a place, a dev server the agent started and left running, and the pull request: one chip. */
+export const BehindAll: Story = {
   render: () => (
     <Example
       above={
-        <>
-          <Listening sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 1206', what: 'review comments and checks' }]} />
-          <Running processes={[{ id: 'dev', command: 'bun dev', url: 'localhost:5173', since: '12m' }]} />
-        </>
+        <Behind
+          wait={{ place: '2nd in Up next', holders: [{ id: 't2', title: 'Prototype the board' }] }}
+          sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 1206', what: 'review comments and checks' }]}
+          processes={[{ id: 'dev', name: 'Site dev server', command: 'bun dev', url: 'localhost:5173', since: '12m' }]}
+        />
       }
     />
   ),
 }
-/** Nothing in the lower row but send: no picker, no meter, no dictation. */
-export const Minimal: Story = { render: () => <Example picker={undefined} meter={undefined} dictation={undefined} hint={undefined} /> }
+const handingOver = (
+  <>
+    GPT-6.1 Sol takes over from Claude Opus 5 when you send. <button type="button">Keep Claude Opus 5</button>
+  </>
+)
+const behindMuch = (
+  <Behind
+    wait={{ place: '2nd in Up next', holders: [{ id: 't2', title: 'Prototype the board' }] }}
+    sources={[{ id: 'pr', mark: Brand.GitHub, label: 'PR 1206', what: 'review comments and checks' }]}
+    processes={[{ id: 'dev', name: 'Site dev server', command: 'bun dev', url: 'localhost:5173', since: '12m' }]}
+  />
+)
+/** The chip and the notice share the edge: the chip over the line, never on it, and the link in it still works. */
+const apart: Story['play'] = async ({ canvasElement }) => {
+  const c = within(canvasElement)
+  const chip = canvasElement.querySelector('button[aria-expanded]')!.getBoundingClientRect()
+  const line = c.getByText(/takes over from/).getBoundingClientRect()
+  const keep = c.getByRole('button', { name: /^Keep/ })
+  // Boxes are drawn only in a browser (Storybook); under the unit tests' jsdom they are all zero, and the stacking is what is asserted.
+  const chipEl = canvasElement.querySelector('button[aria-expanded]')!
+  await expect(chipEl.closest('[class*="above"]')).not.toBe(keep.closest('[class*="notice"]'))
+  await expect(keep.closest('[class*="notice"]')).not.toBeNull()
+  if (line.width > 0) await expect(chip.bottom <= line.top || line.bottom <= chip.top).toBe(true)
+  if (line.width === 0) return
+  const at = keep.getBoundingClientRect()
+  await expect(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)).toBe(keep)
+}
+/** The Behind chip and a notice line (who takes over) float on the edge together, stacked. */
+export const BehindAndNotice: Story = {
+  render: () => <Example busy above={behindMuch} notice={handingOver} />,
+  play: apart,
+}
+/** Narrow, both wrap: nothing overlaps. */
+export const BehindAndNoticeNarrow: Story = {
+  render: () => (
+    <div style={{ width: 300 }}>
+      <Example busy above={behindMuch} notice={handingOver} />
+    </div>
+  ),
+  play: apart,
+}
 
 /** The context's detail open, as pointing at the ring opens it: the numbers, and Compact under them. */
 export const ContextDetail: Story = {
   render: () => <Example meter={<ContextRing used={412} total={1000} model={model('claude-opus-5')} onCompact={() => {}} defaultOpen />} />,
 }
 
-/** Images to send with what you write, drawn small above the field, each with a way off. */
-export const WithImages: Story = {
-  render: () => <Example takesImages pictures={SHOTS} initial="The refund button moved; put it back where it was." />,
-}
 /** Images alone are something to send: the button shows, and Enter sends them with nothing written. */
 export const ImagesOnly: Story = {
   args: { onSubmit: fn() },
-  render: (args) => <Example takesImages pictures={SHOTS.slice(0, 1)} onSubmit={args.onSubmit} />,
+  render: (args) => <Example takesFiles pictures={SHOTS.slice(0, 1)} onSubmit={args.onSubmit} />,
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('button', { name: 'Send' })).toBeInTheDocument()
@@ -627,54 +787,138 @@ export const ImagesOnly: Story = {
     await expect(args.onSubmit).toHaveBeenCalledWith('')
   },
 }
-/** Dropped on it, pasted into it or picked with Add images: each goes to the host, which adds it, and takes it off again. */
-export const AddingImages: Story = {
-  render: () => <Example takesImages />,
+/** Images and files waiting together: the images drawn small, then a chip for each file and folder, with its size. */
+export const WithFilesAndImages: Story = {
+  render: () => (
+    <Example
+      takesFiles
+      pictures={SHOTS.slice(0, 1)}
+      documents={DOCUMENTS}
+      initial="The spec, the errors and the fixtures; see the shot too."
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('list', { name: '4 attachments to send' })).toBeInTheDocument()
+    await expect(c.getByText('refund-spec.pdf')).toBeInTheDocument()
+    await expect(c.getByText('14 files · 320 KB')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Remove checkout-errors.log' }))
+    await expect(c.getByRole('list', { name: '3 attachments to send' })).toBeInTheDocument()
+    await expect(c.queryByText('checkout-errors.log')).toBeNull()
+  },
+}
+/** Files alone are something to send, as images are. */
+export const FilesOnly: Story = {
+  args: { onSubmit: fn() },
+  render: (args) => <Example takesFiles documents={DOCUMENTS.slice(0, 1)} onSubmit={args.onSubmit} />,
+  play: async ({ args, canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('textbox', { name: 'Tell the lead' }))
+    await userEvent.keyboard('{Enter}')
+    await expect(args.onSubmit).toHaveBeenCalledWith('')
+  },
+}
+/** ⌘Z / Ctrl+Z, as the key the system has. */
+const UNDO = isMac ? '{Meta>}z{/Meta}' : '{Control>}z{/Control}'
+const REDO = isMac ? '{Meta>}{Shift>}z{/Shift}{/Meta}' : '{Control>}y{/Control}'
+/**
+ * Taken off by mistake: Undo puts it back where it was, as it was, and Redo takes it off again. Words and attachments
+ * are one history, taken back in the order they happened; the composer takes the focus the × had, so Undo is a key away.
+ */
+export const UndoBringsBackAnImage: Story = {
+  render: () => (
+    <Example takesFiles pictures={SHOTS} documents={DOCUMENTS.slice(0, 1)} initial="The refunds page before and after the fix." />
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const field = c.getByRole('textbox', { name: 'Tell the lead' })
+    const shown = () => c.getAllByRole('img').map((one) => one.getAttribute('alt'))
+    const said = 'The refunds page before and after the fix.'
+    await userEvent.click(c.getByRole('button', { name: 'Remove refunds-before.png' }))
+    await expect(canvasElement.querySelector('form')).toHaveFocus()
+    await userEvent.type(field, ' See the second.')
+    await userEvent.click(c.getByRole('button', { name: 'Remove refund-spec.pdf' }))
+    await expect(c.getByRole('list', { name: '1 attachment to send' })).toBeInTheDocument()
+    // The file went last, so it comes back first; then the words typed since the image went; then the image, where it was.
+    await userEvent.keyboard(UNDO)
+    await expect(c.getByText('refund-spec.pdf')).toBeInTheDocument()
+    await expect(field).toHaveValue(`${said} See the second.`)
+    await userEvent.keyboard(UNDO)
+    await expect(field).toHaveValue(said)
+    await expect(shown()).toEqual(['refunds-after.png'])
+    await userEvent.keyboard(UNDO)
+    await expect(shown()).toEqual(['refunds-before.png', 'refunds-after.png'])
+    await expect(c.getByRole('img', { name: 'refunds-before.png' })).toHaveAttribute('src', SHOT_BEFORE.src)
+    // Redo, in the order they were taken back: the image off again, then the words.
+    await userEvent.keyboard(REDO)
+    await expect(shown()).toEqual(['refunds-after.png'])
+    await expect(field).toHaveValue(said)
+    await userEvent.keyboard(REDO)
+    await expect(field).toHaveValue(`${said} See the second.`)
+    await userEvent.keyboard(UNDO)
+    await userEvent.keyboard(UNDO)
+    await expect(shown()).toEqual(['refunds-before.png', 'refunds-after.png'])
+    await expect(c.getByRole('list', { name: '3 attachments to send' })).toBeInTheDocument()
+    await expect(field).toHaveValue(said)
+  },
+}
+export const UndoBringsBackAnImageDark: Story = { ...UndoBringsBackAnImage, globals: { theme: 'dark' } }
+/** Dropped on it, pasted into it or picked with Add files: each goes to the host, which adds it, and takes it off again. */
+export const AddingFiles: Story = {
+  render: () => <Example takesFiles />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     const field = c.getByRole('textbox', { name: 'Tell the lead' })
     const shot = new File(['png'], 'shot.png', { type: 'image/png' })
     // Held over it, it says what dropping does; carried away, it doesn't.
     await fireEvent.dragEnter(field, { dataTransfer: { types: ['Files'], files: [shot] } })
-    await expect(c.getByText('Drop to add them to your message')).toBeInTheDocument()
+    await expect(c.getByText('Drop to add to your message')).toBeInTheDocument()
     await fireEvent.dragLeave(field, { dataTransfer: { types: ['Files'], files: [shot] } })
-    await expect(c.queryByText('Drop to add them to your message')).toBeNull()
+    await expect(c.queryByText('Drop to add to your message')).toBeNull()
     await fireEvent.dragEnter(field, { dataTransfer: { types: ['Files'], files: [shot] } })
     await fireEvent.drop(field, { dataTransfer: { types: ['Files'], files: [shot] } })
-    await expect(c.getByRole('list', { name: '1 image to send' })).toBeInTheDocument()
+    await expect(c.getByRole('list', { name: '1 attachment to send' })).toBeInTheDocument()
     await expect(c.getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
-    // A picture on the clipboard is added, not pasted as words.
+    // Any file, and a folder, dropped with it: each a chip.
+    const pdf = new File(['%PDF'], 'spec.pdf', { type: 'application/pdf' })
+    const folder = new File([], 'fixtures')
+    await fireEvent.drop(field, { dataTransfer: { types: ['Files'], files: [pdf, folder] } })
+    await expect(c.getByRole('list', { name: '3 attachments to send' })).toBeInTheDocument()
+    await expect(c.getByText('spec.pdf')).toBeInTheDocument()
+    await expect(c.getByText('fixtures')).toBeInTheDocument()
+    // A picture or a file on the clipboard is added, not pasted as words.
     await fireEvent.paste(field, { clipboardData: { files: [new File(['jpg'], 'photo.jpg', { type: 'image/jpeg' })], types: ['Files'] } })
-    await expect(c.getByRole('list', { name: '2 images to send' })).toBeInTheDocument()
+    await expect(c.getByRole('list', { name: '4 attachments to send' })).toBeInTheDocument()
     await expect(field).toHaveValue('')
     // Words on the clipboard paste as words.
     await fireEvent.paste(field, { clipboardData: { files: [], types: ['text/plain'] } })
-    await expect(c.getByRole('list', { name: '2 images to send' })).toBeInTheDocument()
+    await expect(c.getByRole('list', { name: '4 attachments to send' })).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Remove shot.png' }))
-    await expect(c.getByRole('list', { name: '1 image to send' })).toBeInTheDocument()
-    // Picked with the button, from the file input it opens.
+    await userEvent.click(c.getByRole('button', { name: 'Remove spec.pdf' }))
+    await expect(c.getByRole('list', { name: '2 attachments to send' })).toBeInTheDocument()
+    // Picked with the button, from the file input it opens: any kind.
     const input = canvasElement.querySelector<HTMLInputElement>('input[type="file"]')
-    await expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/gif,image/webp')
-    if (input !== null) await userEvent.upload(input, new File(['gif'], 'loop.gif', { type: 'image/gif' }))
-    await expect(c.getByRole('list', { name: '2 images to send' })).toBeInTheDocument()
-    await expect(c.getByRole('button', { name: 'Add images' })).toBeInTheDocument()
+    await expect(input).not.toHaveAttribute('accept')
+    if (input !== null) await userEvent.upload(input, new File(['a,b'], 'rows.csv', { type: 'text/csv' }))
+    await expect(c.getByRole('list', { name: '3 attachments to send' })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Add files' })).toBeInTheDocument()
   },
 }
 /** A file the host won't send: it says why in a line over the field, and the rest are added. */
-export const ImageRefused: Story = {
-  render: () => <Example takesImages />,
+export const FileRefused: Story = {
+  render: () => <Example takesFiles />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    const files = [new File(['%PDF'], 'notes.pdf', { type: 'application/pdf' }), new File(['png'], 'shot.png', { type: 'image/png' })]
+    const files = [new File(['zip'], 'huge-export.zip', { type: 'application/zip' }), new File(['png'], 'shot.png', { type: 'image/png' })]
     await fireEvent.drop(c.getByRole('textbox', { name: 'Tell the lead' }), { dataTransfer: { types: ['Files'], files } })
-    await expect(c.getByRole('status')).toHaveTextContent(refusedNote('notes.pdf'))
-    await expect(c.getByRole('list', { name: '1 image to send' })).toBeInTheDocument()
+    await expect(c.getByRole('alert')).toHaveTextContent(refusedNote('huge-export.zip'))
+    await expect(c.getByRole('list', { name: '1 attachment to send' })).toBeInTheDocument()
   },
 }
 /** One still being read or made smaller turns until it is ready. */
 export const ReadingImage: Story = {
   render: () => (
-    <Example takesImages pictures={[SHOTS[0] ?? { id: 'i1', name: 'refunds-before.png' }, { id: 'i3', name: 'huge.png', reading: true }]} />
+    <Example takesFiles pictures={[SHOTS[0] ?? { id: 'i1', name: 'refunds-before.png' }, { id: 'i3', name: 'huge.png', reading: true }]} />
   ),
   play: async ({ canvasElement }) => {
     // Said as a status, in place of its picture.
@@ -686,20 +930,20 @@ export const ReadingImage: Story = {
 export const AgentTakesNoImages: Story = {
   render: () => (
     <Example
-      takesImages
+      takesFiles
       pictures={SHOTS}
-      imageNote="Codex doesn’t take images. Remove them to send this, or pick an agent that does."
+      fileNote="Codex doesn’t take images. Remove them to send this, or pick an agent that does."
       initial="Why does it look like this?"
     />
   ),
 }
-/** Without an image the placeholder stands in its place; without onAddImages there is no button, and nothing is taken. */
+/** Without an image the placeholder stands in its place; without onAddFiles there is no button, and nothing is taken. */
 export const NoImageSource: Story = {
   render: () => <Example pictures={[{ id: 'i1', name: 'refunds-before.png' }]} />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('img', { name: 'refunds-before.png' })).toBeInTheDocument()
-    await expect(c.queryByRole('button', { name: 'Add images' })).toBeNull()
+    await expect(c.queryByRole('button', { name: 'Add files' })).toBeNull()
     await expect(c.queryByRole('button', { name: /^Remove/ })).toBeNull()
   },
 }
@@ -732,8 +976,8 @@ export const SendsOnEnter: Story = {
   },
 }
 
-/** Enter while dictating wraps up and writes down what was said, and does not send; with ⌘Enter the same. */
-export const EnterStopsDictating: Story = {
+/** Enter while dictating stops it and waits for what was said, to send it with the rest: pressed again, or with ⌘Enter, it does not stop or send twice. */
+export const EnterWhileDictatingStopsAndWaits: Story = {
   args: { onSubmit: fn(), onSendNow: fn(), busy: true, dictation: { elapsed: '0:04', onStart: () => {}, onStop: fn() } },
   render: (args) => <Composer {...args} value="Keep the limiter where it is." onChange={() => {}} />,
   play: async ({ args, canvasElement }) => {
@@ -742,13 +986,14 @@ export const EnterStopsDictating: Story = {
     await userEvent.click(field)
     await userEvent.keyboard('{Enter}')
     await userEvent.keyboard('{Meta>}{Enter}{/Meta}')
-    await expect(args.dictation?.onStop).toHaveBeenCalledTimes(2)
+    await expect(args.dictation?.onStop).toHaveBeenCalledTimes(1)
+    await expect(c.getByRole('button', { name: 'Finishing the transcription' })).toBeInTheDocument()
     await expect(args.onSubmit).not.toHaveBeenCalled()
     await expect(args.onSendNow).not.toHaveBeenCalled()
   },
 }
-/** Enter while what was said is written down does nothing: a half-finished message cannot go. */
-export const EnterWhileWritingDoesNothing: Story = {
+/** Enter while what was said is written down waits for it too, without stopping anything: a half-finished message cannot go. */
+export const EnterWhileWritingWaits: Story = {
   args: { onSubmit: fn(), onSendNow: fn(), dictation: { elapsed: null, busy: true, onStart: () => {}, onStop: fn() } },
   render: (args) => <Composer {...args} value="Keep the limiter where it is." onChange={() => {}} />,
   play: async ({ args, canvasElement }) => {
@@ -756,6 +1001,7 @@ export const EnterWhileWritingDoesNothing: Story = {
     await userEvent.click(c.getByRole('textbox', { name: 'Tell the lead' }))
     await userEvent.keyboard('{Enter}')
     await expect(args.dictation?.onStop).not.toHaveBeenCalled()
+    await expect(c.getByRole('button', { name: 'Finishing the transcription' })).toBeInTheDocument()
     await expect(args.onSubmit).not.toHaveBeenCalled()
   },
 }
@@ -802,19 +1048,20 @@ export const AllStates: Story = {
         { state: 'dictating', node: <Example recording /> },
         { state: 'dictating, word by word', node: <Example recording streaming initial="Keep the limiter where it is." /> },
         { state: 'minimal', node: <Example picker={undefined} meter={undefined} dictation={undefined} hint={undefined} /> },
-        { state: 'images', node: <Example takesImages pictures={SHOTS} initial="Put the button back." /> },
-        { state: 'images only', node: <Example takesImages pictures={SHOTS.slice(0, 1)} /> },
+        { state: 'images', node: <Example takesFiles pictures={SHOTS} initial="Put the button back." /> },
+        { state: 'images only', node: <Example takesFiles pictures={SHOTS.slice(0, 1)} /> },
+        { state: 'files and images', node: <Example takesFiles pictures={SHOTS.slice(0, 1)} documents={DOCUMENTS} /> },
         {
           state: 'reading an image',
-          node: <Example takesImages pictures={[{ id: 'i3', name: 'huge.png', reading: true }]} />,
+          node: <Example takesFiles pictures={[{ id: 'i3', name: 'huge.png', reading: true }]} />,
         },
         {
           state: 'agent takes no images',
           node: (
             <Example
-              takesImages
+              takesFiles
               pictures={SHOTS}
-              imageNote="Codex doesn’t take images. Remove them to send this, or pick an agent that does."
+              fileNote="Codex doesn’t take images. Remove them to send this, or pick an agent that does."
             />
           ),
         },

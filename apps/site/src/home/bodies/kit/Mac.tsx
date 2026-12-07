@@ -1,4 +1,4 @@
-import { Logo } from '@althar/ui'
+import { Logo } from '@althar/ui/foundations'
 import type { CSSProperties, ReactNode } from 'react'
 
 import { cx } from '../../../lib/cx'
@@ -70,26 +70,6 @@ export function Desktop({
   )
 }
 
-/** A window: rounded, with the system's shadow. Its content draws its own bar. */
-export function MacWindow({
-  children,
-  className,
-  style,
-  front = true,
-}: {
-  children: ReactNode
-  className?: string
-  style?: CSSProperties
-  /** Behind another: its shadow lighter. */
-  front?: boolean
-}) {
-  return (
-    <div className={cx(s.window, !front && s.behind, className)} style={style}>
-      {children}
-    </div>
-  )
-}
-
 /** Another app's window, for behind Althar's: a code editor, its text as bars. */
 export function EditorWindow({ className, style }: { className?: string; style?: CSSProperties }) {
   const lines = [62, 48, 0, 30, 72, 66, 54, 0, 40, 76, 58, 0, 44, 70, 36, 64, 50, 0, 28, 60, 74, 46, 0, 38, 68, 52]
@@ -101,7 +81,7 @@ export function EditorWindow({ className, style }: { className?: string; style?:
           <i />
           <i />
         </span>
-        <span className={s.editorTitle}>router.ts — meridian-api</span>
+        <span className={s.editorTitle}>router.ts — tally-api</span>
       </div>
       <div className={s.editorBody}>
         <div className={s.files}>
@@ -128,7 +108,7 @@ export function EditorWindow({ className, style }: { className?: string; style?:
 export function BrowserWindow({
   className,
   style,
-  url = 'github.com/meridian/meridian-api/pull/1191',
+  url = 'github.com/tally/tally-api/pull/1191',
 }: {
   className?: string
   style?: CSSProperties
@@ -142,7 +122,7 @@ export function BrowserWindow({
           <i />
           <i />
         </span>
-        <span className={cx(s.tab, s.tabOn)}>Pull request #1191 · meridian-api</span>
+        <span className={cx(s.tab, s.tabOn)}>Pull request #1191 · tally-api</span>
         <span className={s.tab}>Refunds · Stripe Docs</span>
         <span className={s.tab}>Partner dashboard</span>
       </div>
@@ -187,7 +167,7 @@ export function TerminalWindow({ className, style }: { className?: string; style
           <i />
           <i />
         </span>
-        <span className={s.editorTitle}>meridian-api — zsh</span>
+        <span className={s.editorTitle}>tally-api — zsh</span>
       </div>
       <div className={s.termBody}>
         {lines.map(([p, l], i) => (

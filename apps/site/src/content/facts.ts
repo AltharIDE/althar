@@ -19,14 +19,22 @@ export const LINKS = {
   components: `${REPO}/tree/main/packages/ui`,
   releases: `${REPO}/releases`,
   acp: 'https://agentclientprotocol.com',
+  /**
+   * The community's Discord. Not the invite the desktop app links to, from About, What's New and the Althar page
+   * (apps/desktop/src/renderer/shared/window/links.ts): the site moved to this one in #1230 and the app didn't. They
+   * differ until the founder confirms which is current.
+   */
+  discord: 'https://discord.gg/dWJd3qpyTR',
+  /** Office hours with Balazs and Niko: twenty minutes, booked on Cal.com (Balazs's booking page). */
+  officeHours: 'https://cal.com/balazs-althar/20min',
 } as const
 
 /** GitHub's API for the latest published release: its files are what the download links give (src/lib/download.ts). Unauthenticated, 60 calls an hour per address. */
 export const LATEST_RELEASE = 'https://api.github.com/repos/AltharIDE/althar/releases/latest'
 
-/** How to install it. The releases are published; the cask and the clone URL are placeholders until they ship. */
+/** How to install it. The releases and the Homebrew tap (packaging/homebrew) are published; the clone URL is a placeholder until it ships. */
 export const INSTALL = {
-  brew: 'brew install --cask althar',
+  brew: 'brew install --cask altharide/tap/althar',
   clone: 'git clone github.com/AltharIDE/althar',
   platforms: 'For macOS, Windows and Linux.',
 } as const

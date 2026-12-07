@@ -128,18 +128,29 @@ observation after admission, not proof that the node succeeded.
 ```mermaid
 stateDiagram-v2
     [*] --> ready
+    [*] --> admitted: made as its step is admitted
     ready --> admitted
     admitted --> running
     admitted --> cancelled
+    admitted --> held: waits before it starts, for a place, its checkout or a reset
+    held --> admitted: a held step given its place
+    admitted --> waiting_attention: couldn't start, asks the person
+    admitted --> succeeded: its report kept before it ran
+    admitted --> failed: handed over before it ran
     running --> succeeded
     running --> waiting_attention
     waiting_attention --> running
+    waiting_attention --> held: answered, waits for a place or a reset
+    waiting_attention --> succeeded: its report kept while it waits on the person
+    waiting_attention --> failed: handed over, or tried again
     running --> verifying
     verifying --> succeeded
     running --> cancelling
     waiting_attention --> cancelling
     cancelling --> cancelled
     cancelling --> uncertain: stop not confirmed
+    running --> cancelled: its task stopped, or the step skipped
+    waiting_attention --> cancelled: its task stopped, or the step skipped
     running --> failed
     verifying --> failed
     running --> uncertain
@@ -151,7 +162,11 @@ stateDiagram-v2
     running --> held: waiting without a person
     held --> running
     held --> cancelling
+    held --> cancelled: its task stopped, or the step skipped
+    held --> waiting_attention: held and not handed on, asks the person
+    held --> failed: handed over, or tried again
     held --> superseded
+    failed --> waiting_attention: its hand-over failed to carry on
     running --> superseded: another agent takes over
     waiting_attention --> superseded
     failed --> [*]
@@ -160,11 +175,37 @@ stateDiagram-v2
     superseded --> [*]
 ```
 
-The same lifecycle is data in `@althar/domain` (`lifecycles.ts`). An
-attempt ends as `superseded` when a switch hands the node to another agent;
-a new attempt of the same node takes over. An attempt is `held`, with a reason,
-when it waits without needing a person, such as for a usage limit to reset;
-`waiting_attention` is only for a person.
+The same lifecycle is data in `@althar/domain` (`lifecycles.ts`), and the
+runtime refuses, under its tests, a move it doesn't draw. An attempt is made
+`admitted`, as its step is admitted: `ready` is drawn for one queued before
+admission, and nothing writes it yet. An attempt is `held`, with a reason,
+when it waits without needing a person, such as for a usage limit to reset,
+or for a place among the agents at work before it starts, when it is
+admitted again once it has one; `waiting_attention` is only for a person.
+`verifying`, for a step checked before it ends, `cancelling`, for a stop
+not yet confirmed, and `uncertain` and `reconciling`, for an effect Althar
+can't confirm, are drawn, and nothing writes them yet.
+
+Stopping a task, unstarting it, removing its project, skipping its review,
+replacing its stopped run with a Ship, and skipping or abandoning a step as
+the person answers each end an attempt `cancelled` at once, in the
+transaction that decides it, without `cancelling`: its agent is stopped
+after, and what it still says finds its attempt ended. A step's report kept
+while it waits on the person, or before it ran, as a review's verdict, ends
+it `succeeded` from there.
+
+A lead's step handed to another agent goes on in the same attempt, on a new
+session. A review handed to another agent, and publishing tried again, end
+their attempt `failed`, not `superseded`: the attempt's end is its node's
+too, and a node has no `superseded`; a new attempt of the same node takes
+over, and the failed one says whom it was handed to (`handedTo`), or that it
+goes again. Where the hand-over then fails to carry on, the attempt it ended
+waits on the person again, one way whoever asks: the call that asked for it
+opens again, or, for a hand-over Althar made itself, a new one asks. Its end
+and its node's are taken back, unless another attempt of its node took its
+place (`reopenAttempt`); it is the only move out of an end. Nothing writes
+`superseded` yet: it is drawn for a switch that hands a node to another
+agent mid-attempt.
 
 A retry creates a new `NodeAttempt`. It never erases the failed attempt.
 
@@ -179,6 +220,32 @@ Failure policy is node-specific:
 - fallback provider/tool;
 - verification and compensation requirements.
 
+## Attention request lifecycle
+
+A call is an attention request: progress waiting on the person, for a
+permission, a question, a step that is stuck, a plan or a checkout
+([01](01-concepts-and-project-model.md#core-lifetimes)). It waits open, and
+ends answered, by the person or by the rules; expired; or withdrawn: taken
+back by its agent, its turn or task stopped, or nothing left to answer it
+for. Ended, it stays ended, and what is asked again is a new call, with one
+exception: a stuck step's call whose answer failed to carry on, as a
+hand-over to an agent that couldn't start, is open again, its step waiting
+on it, to be answered anew. The lifecycle is data in `@althar/domain`
+(`attentionRequestLifecycle`). `expired` is drawn for a call with a deadline,
+and nothing writes it yet.
+
+```mermaid
+stateDiagram-v2
+    [*] --> open
+    open --> answered
+    open --> expired
+    open --> withdrawn
+    answered --> open: its answer failed to carry on
+    answered --> [*]
+    expired --> [*]
+    withdrawn --> [*]
+```
+
 ## Task and run lifecycle
 
 A task's course is the person's to steer, from its menu. Each action is
@@ -190,9 +257,19 @@ so a Resume pressed while a Stop waits for its agents runs once they have
 gone, and an agent on its way out is never carried on with. Both lifecycles
 are data in `@althar/domain` (`taskLifecycle`, `runLifecycle`).
 
+A task is made a draft, with its plan, or `open` where it has no plan to
+wait for: asked for so, as a review, or as a worktree another tool made,
+brought in. A run is made `running`, as its plan starts, as a round of work
+after it opens and as a Ship; `admitted` is drawn for one let in before it
+runs, and nothing writes it yet. Settling a merged task moves it to `done`
+only from `open` or `abandoned`, as settling read it before git looked: one
+reopened as a draft meanwhile is left a draft, and the next settle reads it
+again; one abandoned meanwhile is done all the same.
+
 ```mermaid
 stateDiagram-v2
     [*] --> draft
+    [*] --> open: asked for with no plan to wait for, a review, or brought in
     draft --> open: its run starts
     draft --> abandoned
     open --> done: every repository merged
@@ -207,6 +284,7 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> admitted
+    [*] --> running: its plan starts, a round of work opens, or a Ship
     admitted --> running
     admitted --> cancelled
     running --> suspended: stopped, or its task abandoned
@@ -218,6 +296,29 @@ stateDiagram-v2
     succeeded --> [*]
     failed --> [*]
     cancelled --> [*]
+```
+
+A task's plan is proposed, and waits on the person, counting down or held:
+holding it, changing it or placing it keeps it proposed. A new proposal for
+its task replaces it, a start accepts it, and letting its task go, or
+removing its project, declines it. An acceptance that made no run, as where
+Althar stopped between them, or one held while its first step waited for a
+place, is proposed again, held, for the person to start. A plan replaced or
+declined stays so: a task reopened before its plan started proposes it anew.
+The lifecycle is data in `@althar/domain` (`planLifecycle`), and a plan's
+state is written only by the runtime's `planStates.ts`, each move with the
+fact that says it.
+
+```mermaid
+stateDiagram-v2
+    [*] --> proposed
+    proposed --> accepted: started
+    proposed --> replaced: another proposed for its task
+    proposed --> declined: its task let go, or its project removed
+    accepted --> proposed: held, its run not made, or unmade as its first step waited
+    accepted --> declined: its task let go before its run was made
+    replaced --> [*]
+    declined --> [*]
 ```
 
 - **Start now** applies while the task's plan waits to start, counting down
@@ -273,7 +374,7 @@ stateDiagram-v2
   place of `abandon` for a `done` task, and for an open one merged in
   every repository, as settling it asks (a repository with no pull request
   merged where its branch is in its default branch)
-  ([ADR-034](../decisions/034-a-task-goes-back-to-work-and-ships-again.md)).
+  ([ADR-034](../decisions/tasks.md#rounds-back-to-work-and-shipping-again)).
   The menu says Abandon for both, and the dialog that it stays merged.
   Where each worktree is is kept in a ref of Althar's, and only what is
   committed after counts again; the task settles as a merge does, `done`,
@@ -284,7 +385,7 @@ stateDiagram-v2
 ### Rounds of work after the plan
 
 A task is a conversation that outlives its plan
-([ADR-034](../decisions/034-a-task-goes-back-to-work-and-ships-again.md)).
+([ADR-034](../decisions/tasks.md#rounds-back-to-work-and-shipping-again)).
 When a turn of its lead delivers the person's own words and its latest run is
 over, Althar opens a **round**: a run with no plan, whose steps and ending
 are the plan's run's, its Implement step under way on the lead's session as
@@ -300,7 +401,7 @@ pushes it, or, once the last merged or closed, into a **new pull request**
 the person opens from the task, on a new branch from the default branch as
 the host has it, its new commits cherry-picked onto it, never forced. A
 quick task's round offers none. Between turns a round takes no place among the agents at work
-([ADR-032](../decisions/032-agents-at-once-on-this-machine.md)). Whenever an
+([ADR-032](../decisions/scheduling.md#how-many-agents-work-at-once)). Whenever an
 agent on a task is in a turn, starting, or waiting for a place, its card says
 Running, whatever the task was.
 
@@ -309,7 +410,7 @@ Running, whatever the task was.
 A task the coordinator starts with `start_task` is a quick task: its plan
 stays on this Mac (`here`) and ends in nothing, and its worktree has no
 branch, detached where it started
-([ADR-035](../decisions/035-a-task-s-kind-is-read-from-what-it-has.md)).
+([ADR-035](../decisions/tasks.md#kinds-read-from-what-a-task-has)).
 Whenever its lead's turn ends, or its session goes, and when it calls
 `finish_step`, Althar looks at what it has: new commits, or changes not
 committed that aren't evidence it handed (its scratch folder git ignores).
@@ -433,6 +534,19 @@ every running turn instead, every 30 seconds.
 - **The agent's own limits.** A turn cut off at the agent's output or step
   limit carries on where it was, a few times, before the step is reminded to
   report. A refusal goes to the person at once.
+- **A step without its report.** A turn that ends without the step's report
+  (`finish_step`, or a review's `report_review`) gets the agent reminded once:
+  report, or say what blocks it, and say so where the tool isn't among its
+  tools. Ending again without it, the step goes by itself to the best model
+  of another agent that is free, by the rules a usage limit hands work on by
+  (room, a plan, a review away from the lead's maker), briefed from the
+  thread so far; the thread says who missed and who takes over, and the
+  home counts it as something Althar dealt with. Only with no other agent
+  free, or handed on for this once already in the step's round, is the
+  person asked, the call saying it was handed on. An automation's run goes
+  the same way. Each miss is in the record (`node_attempt.no_report`, by
+  agent and model), and a week's count is beside each model in list_models
+  and in the pickers, so a model that keeps missing can be left out.
 - **A turn that did nothing.** A turn that ended having used no tokens and
   said nothing never reached the agent's model: Claude Code's turns end so
   while another of its processes renews the sign-in they share, as an agent
@@ -602,11 +716,11 @@ person ([03](03-agent-runtime-and-auth.md), Permission routing).
 With **The coordinator decides** selected, the coordinator answers requests
 outside the explicit always-ask and never rules in a fresh session, after
 routine reads, searches and own-file edits pass through without a judgment
-([ADR-019](../decisions/019-coordinator-judges-permissions.md)). The project's
+([ADR-019](../decisions/what-agents-may-do.md#ask-about-more-and-the-coordinator-decides)). The project's
 allow rules answer before it: what one covers is let through by the rule,
 with no judgment, and a call the coordinator leaves to the person offers Allow
 always, so the next one needs no judgment either
-([ADR-018](../decisions/018-allow-always-keeps-a-rule.md)). It uses the
+([ADR-018](../decisions/what-agents-may-do.md#the-persons-rules)). It uses the
 coordinator's agent and model, with the task's recent context, only where the
 registry has verified settings that remove its tools (currently Claude Code).
 Other agents fall back to the person. At most two judgments run at once, and
@@ -616,25 +730,68 @@ person. Each answer records its reason, cost when reported, token usage and
 latency; the thread shows who decided, and the home counts coordinator answers.
 
 Existing modes remain: allow what no rule keeps, ask the person, or allow
-everything subject to never rules ([ADR-013](../decisions/013-project-rules.md)).
+everything subject to never rules ([ADR-013](../decisions/what-agents-may-do.md#the-persons-rules)).
 Existing projects keep their mode. The project's rules are checked again before
 a coordinator decision is committed, so a rule changed while it thinks wins,
 an allow rule kept meanwhile included.
 
 **Usage limits pause an account, not an agent.** A limit belongs to one of an
-agent's accounts ([ADR-012](../decisions/012-several-accounts-per-agent.md)),
+agent's accounts ([ADR-012](../decisions/agents.md#accounts)),
 so it pauses every node running on that account at once: the lead, any steps,
 and their sub-agents. The agent's other accounts carry on. How Althar
 detects a limit is in [03](03-agent-runtime-and-auth.md), Usage limits.
 
+**Before a limit is reached, new work steers by the plans' windows** as last
+read ([03](03-agent-runtime-and-auth.md), Usage limits). Work starts on the
+account with the most room where the project rotates through an agent's
+accounts, room for the model it runs where that model has a window of its own
+(Opus's week), and a conversation keeps its account unless it is nearly out
+(under 5% of its tightest window): a session kept for a new step, as the lead
+for its fixes or the reviewer for a later round, goes on on another of its
+agent's accounts that has room. A new step whose agent is nearly out on
+every account it could run on goes by the project's rule as if it were out,
+the lead's fixes after a review and a review that waited for a place
+included: moved
+to an agent with room (or, with none, started on what is left), held until
+the reset, or asked about, with the agent itself among the ways on; the
+thread says why ("Codex has 3% of its five-hour limit left, until 14:00, so
+Claude Code takes the review instead, on Sonnet 5.5"). A step already running
+is never stopped for it. The coordinator's `list_models` says each model's
+room, so it plans with it.
+
 Under the default project rule, the paused work moves on, in this order:
 1. the same agent's next account that the project allows;
-2. the next free agent.
+2. the best free model on a plan, carrying its account and model together.
+
+Free routes must be signed in, allowed, unblocked and have usage left. A
+subscription on the model's provider counts even when the account otherwise
+pays per use; session startup uses the same rule. First comes the
+model the work was on, through another agent with room (one model whatever
+agent offers it, by the model list's id or its name); only where none has
+room does it go to another model, which the thread's line says. Then
+prefer models from a different maker than the other step, keeping review
+cross-maker whenever possible. Then prefer models not nearly out. Within
+five score points of the strongest model in that class, prefer a known
+other maker than the one being replaced, then higher score, then the plan's
+or person's recent choice. Strength uses the same Artificial Analysis
+coding, agentic and intelligence scores as `list_models`. Unknown scores
+and makers do not outrank substantially stronger scored models. An agent
+with only its own default is eligible unless that default is blocked.
 
 Either way the new session takes the work over from a brief in the same
-workspace (03, Switching model or agent), and the thread shows one line per
-move. Under the wait rule, or where nothing else was free to move it to, the
-work is held until the reset, and the thread says which it was. A held step
+workspace (03, Switching model or agent): the step's brief, commit subjects,
+changes and recent thread. The thread shows one line per move naming the
+agent, model and reason; a same-maker review fallback is said as such, not
+as an agent reviewing its own work. The replacement finishes the current
+step even if the original account resets meanwhile. At the next step the
+planned lead returns if it has room. Under the wait rule, or where nothing else was free to move it to, the
+work is held until the reset, and the thread says which it was. An account
+marked out is back before its reset when it shows it works: a reading of its
+plan taken after the limit with room in every window, or a turn that completed
+on it after (`Limits.outOf`, the one rule the model list, picking an account,
+the pickers and the cards go by); a step held for it goes on at once then, not
+at the reset, and the model list asks an out account's plan again before it
+leaves its models out. A held step
 keeps who could take it over, so the task offers them while it waits, without
 asking: the person can move it to one (as answering the call below would; a
 lead's step waits its turn for a place among the agents at work, as work
@@ -677,7 +834,7 @@ explicit merge or select step.
 
 **Lead recommendation.** The coordinator ([04](04-coordinator.md)) recommends
 a lead model per task, never an agent: an agent is only a way to a model
-([ADR-015](../decisions/015-coordinator-picks-models.md)). It
+([ADR-015](../decisions/agents.md#how-models-are-picked)). It
 weighs the kind of work, each model's scores, past outcomes on similar tasks,
 runtime availability and usage limits, and cost. The user can override it. The recommendation and
 its reasons are recorded on the task.
@@ -696,8 +853,11 @@ changes code. Later steps, such as review, receive its result.
 
 **Review and settling loop, within a bound.** After a review, the lead settles
 the findings. If settling changed code, verification and review run again, up
-to a bound (3 rounds by default). Past the bound, the task is Stuck, with the
-findings still open.
+to a bound (3 rounds unless Settings' Tasks say 1, 2 or 5). Past the bound, with changes no review has
+read, Settings' "When rounds run out" decides. By default the task goes on to its ending once the lead has settled every
+finding (fixed, or set aside with a reason); a finding left open makes it Stuck, as "Ask me" does for any task out of
+rounds. A task that goes on says in its thread and its pull request that the last fixes weren't reviewed, and carries no
+review seal; merging stays the person's word.
 
 **A later review round builds on the earlier ones.** The reviewer in round 2
 or later is briefed on every earlier round: its findings, and how each was
@@ -713,9 +873,11 @@ run only read-only commands (diff, search, log). Running tests belongs to
 verification: tests write caches and snapshots into the workspace, and would
 duplicate it.
 
-**The default reviewer** runs on a model from a different maker than the
-lead's when one can be used, picked by what the review needs
-([ADR-015](../decisions/015-coordinator-picks-models.md)). The plan shows the
+**The default reviewer** follows the person's preferences first (GPT-6.1
+Sol or Terra, with DeepSeek V4.1 Flash on OpenCode Go as the backup, never
+Luna); within them, a model from a different maker than the lead's when one
+can be used, picked by what the review needs
+([how models are picked](../decisions/agents.md#how-models-are-picked)). The plan shows the
 choice, and it can be changed. If the lead and reviewer end up the same model,
 the thread says so quietly.
 

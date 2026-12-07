@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
-import { OPUS } from '../../fixtures/models'
+import { OPUS } from '../../fixtures/world/models'
 import { ToolKind, ToolState } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -74,7 +74,6 @@ export const AllStates: Story = {
         { state: 'hover', node: <WorkLine {...args} /> },
         { state: 'focus', node: <WorkLine {...args} /> },
         { state: 'pressed', node: <WorkLine {...args} /> },
-        { state: 'dark', node: <WorkLine {...args} defaultOpen />, dark: true },
       ]}
     />
   ),

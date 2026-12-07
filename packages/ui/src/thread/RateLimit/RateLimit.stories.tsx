@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { LIMIT_OPTIONS } from '../../fixtures/meridian'
-import { CODEX, GEMINI_PRO, OPUS, SONNET } from '../../fixtures/models'
+import { LIMIT_OPTIONS } from '../../fixtures/world/kestrel'
+import { CODEX, GEMINI_PRO, OPUS, SONNET } from '../../fixtures/world/models'
 import { LimitAnswer } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { ThreadFrame } from '../../storybook/ThreadFrame'
@@ -106,7 +106,7 @@ export const TryingAgain: Story = {
   args: { resets: null, onWait: undefined, onAgain: fn() },
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText(/didn’t say when it resets/)).toBeInTheDocument()
+    await expect(c.getByText('Claude Code reached its usage limit.')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Try Claude Code again' }))
     await expect(args.onAgain).toHaveBeenCalledOnce()
     await expect(document.activeElement).toHaveTextContent('Trying Claude Code again')

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { PeekDetail, PeekSection } from '../Dock/Dock'
 import s from './ListPeek.module.css'

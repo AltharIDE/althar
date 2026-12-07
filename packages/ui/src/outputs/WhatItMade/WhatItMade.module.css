@@ -19,10 +19,13 @@
   text-transform: uppercase;
   color: var(--t-3);
 }
-.count {
-  font: 500 11px/1 var(--font);
-  letter-spacing: 0;
-  text-transform: none;
+/* the heading, and what can be done with the pictures at the row's end */
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  min-width: 0;
 }
 
 /* what it is: its first paragraph a size up, the rest at reading size under it */
@@ -88,4 +91,10 @@
   line-height: 1.5;
   color: var(--t-3);
   text-wrap: pretty;
+}
+
+.note {
+  display: block;
+  color: var(--t-3);
+  font-size: 12px;
 }

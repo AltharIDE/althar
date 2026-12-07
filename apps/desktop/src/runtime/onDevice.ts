@@ -32,11 +32,21 @@ export const portalPath = (path: string, uid: number): string =>
 /** What the device's session says: the names every process needs, and only those. */
 const FROM_THE_DEVICE = ['HOME', 'PATH', 'TMPDIR', 'LANG', 'LANGUAGE', 'TZ', 'USER', 'LOGNAME', 'XDG_RUNTIME_DIR'] as const
 
+/** Where the person's replay server (ADEMark) points agents: they cross whenever set, even when the sandbox has the same value, as the device's session doesn't. */
+const BASE_URLS = ['ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL'] as const
+
 /** What an executor set for the agent itself — an account's home, Althar's settings: these cross where they differ from the sandbox's own. */
 const FROM_THE_EXECUTOR = [
   'CODEX_HOME',
   'CODEX_CONFIG',
   'CLAUDE_CONFIG_DIR',
+  // Claude Code's launch: Node's fetch takes the proxy its sandbox names.
+  'NODE_USE_ENV_PROXY',
+  // Claude Code writes no auto memory into the person's own folder.
+  'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+  // Each agent's own helpers in the background off, as its launch sets (ADR-087): Claude Code's, OpenCode's, Grok's, Vibe's.
+  'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS',
+  'OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS',
   'XDG_DATA_HOME',
   'XDG_CONFIG_HOME',
   'OPENCODE_CONFIG_DIR',
@@ -46,17 +56,24 @@ const FROM_THE_EXECUTOR = [
   'GIT_CONFIG_COUNT',
   'GIT_CONFIG_KEY_0',
   'GIT_CONFIG_VALUE_0',
+  'GIT_CONFIG_KEY_1',
+  'GIT_CONFIG_VALUE_1',
+  'GIT_CONFIG_KEY_2',
+  'GIT_CONFIG_VALUE_2',
   'GIT_TERMINAL_PROMPT',
   // The agents after the first three: each one's home, and what its launch sets to keep it asking, off its own and the repository's settings, and not updating itself.
   'COPILOT_HOME',
   'COPILOT_AUTO_UPDATE',
   'COPILOT_DISABLE_LOGIN_SHELL_ENV',
+  'GH_HOST',
+  'COPILOT_GH_HOST',
   'JUNIE_HOME',
   'JUNIE_SKIP_UPDATE_CHECK',
   'JUNIE_CONFIG_DEFAULT_LOCATIONS',
   'JUNIE_MCP_DEFAULT_LOCATIONS',
   'GROK_HOME',
   'GROK_DISABLE_AUTOUPDATER',
+  'GROK_SUBAGENTS',
   'GROK_CLAUDE_MCPS_ENABLED',
   'GROK_CURSOR_MCPS_ENABLED',
   'GROK_CLAUDE_HOOKS_ENABLED',
@@ -69,6 +86,7 @@ const FROM_THE_EXECUTOR = [
   'VIBE_SMART_APPROVE_DEFAULT',
   'VIBE_SMART_APPROVE_AVAILABLE',
   'VIBE_ENABLE_UPDATE_CHECKS',
+  'VIBE_ENABLE_SUBAGENTS',
   'QWEN_HOME',
 ] as const
 
@@ -124,6 +142,10 @@ export const relayOut = (
     const value = at.env[name]
     if (value !== undefined && value !== facts.ambient[name]) args.push(`--env=${name}=${portalPath(value, facts.uid)}`)
   }
+  for (const name of BASE_URLS) {
+    const value = at.env[name]
+    if (value !== undefined) args.push(`--env=${name}=${value}`)
+  }
   if (at.cwd !== undefined) {
     for (const [name, value] of Object.entries(worktreeEnvironmentAt(at.cwd, facts.uid))) args.push(`--env=${name}=${value}`)
     args.push(`--directory=${portalPath(at.cwd, facts.uid)}`)
@@ -139,7 +161,7 @@ export const relayOut = (
  * The commands whose places are looked up on the device: the agents the
  * person may have installed themselves. Claude's status and sign-in run the
  * host's own CLI where there is one; its usual account keeps a home under the
- * app's profile (`Accounts.ts`), so the host CLI and its bundled sessions
+ * app's profile (`accounts/accounts.ts`), so the host CLI and its bundled sessions
  * read the same sign-in.
  */
 export const HOST_COMMANDS = ['opencode', 'claude', 'codex', 'copilot', 'junie', 'grok', 'kimi', 'vibe-acp', 'qwen'] as const

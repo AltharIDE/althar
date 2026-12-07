@@ -54,6 +54,12 @@
 .away:hover .chip {
   opacity: 1;
 }
+/* turned off: in its place, quieter, saying so */
+.offWord {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--t-3);
+}
 .dot {
   width: 6px;
   height: 6px;
@@ -66,8 +72,8 @@
 .panel {
   container-type: inline-size;
   display: grid;
-  gap: 14px;
-  padding: 16px 18px;
+  gap: 16px;
+  padding: 18px 20px 20px;
   border-radius: 15px;
   background: var(--page-sheet, var(--frost-raised));
   box-shadow: var(--frost-ring);
@@ -102,11 +108,27 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* whether Althar uses it, at the head's end, on the name's line */
+.use {
+  align-self: center;
+  margin-left: auto;
+}
+.offLine {
+  margin: -6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+/* off, what its work would start on is quieter: none of it is offered */
+.off .aside {
+  opacity: 0.55;
+  transition: opacity var(--fast) var(--ease);
+}
 
 /* its settings, and beside them, narrower, what new work starts on */
 .body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 180px;
+  grid-template-columns: minmax(0, 1fr) 260px;
   gap: 26px;
 }
 .main,

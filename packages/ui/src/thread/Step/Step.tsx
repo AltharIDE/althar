@@ -3,14 +3,14 @@ import type { ReactNode } from 'react'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { StepState, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Caret, Disclosure, DisclosureTrigger, Fold, type Disclosable } from '../../primitives/Fold/Fold'
 import { HoverCard } from '../../primitives/HoverCard/HoverCard'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { useThreadShell, type StepRef } from '../Shell/Shell'
 import s from './Step.module.css'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 
 export interface StepText {
   /** Where the step sits in the graph. */
@@ -142,7 +142,7 @@ export function Step({
         <b className={s.label}>{label}</b>
         {model && <Model model={model} short />}
         {outcome && <span className={s.outcome}>· {outcome}</span>}
-        {took && <span className={s.note}>· {took}</span>}
+        {took && <span className={s.took}>· {took}</span>}
         {why && (
           <HoverCard card={why} width={260} placement="above">
             <button type="button" className={s.why}>

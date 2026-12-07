@@ -26,6 +26,16 @@ type Story = StoryObj<typeof meta>
 export const Closed: Story = {}
 /** While it works, waits on you, or waits out a limit: stop it, or abandon it. */
 export const Working: Story = { args: { defaultOpen: true } }
+/** A task at work: its team still changes, as a task that hasn't begun does. */
+export const ChangingTheTeam: Story = { args: { onChangeTeam: fn(), defaultOpen: true } }
+
+export const ChangingTheTeamDark: Story = { ...ChangingTheTeam, globals: { theme: 'dark' } }
+
+/** A prototype, finished on its branch: made a change in one move, a reviewer on and a pull request to end in. */
+export const MakingItAChange: Story = { args: { onChangeTeam: fn(), onMakeChange: fn(), defaultOpen: true } }
+
+export const MakingItAChangeDark: Story = { ...MakingItAChange, globals: { theme: 'dark' } }
+
 /** Stopped by you, its step cut short: resume it, or abandon it. */
 export const Stopped: Story = { args: { onStop: undefined, onResume: fn(), defaultOpen: true } }
 /** Its plan waits to start, counting down or held: start it now, or abandon it. */
@@ -40,14 +50,14 @@ export const Merged: Story = { args: { onStop: undefined, onAbandon: undefined, 
 export const MergedWithCommitsAfter: Story = { args: { onStop: undefined, merged: true, defaultOpen: true } }
 /** With no editor found, nothing but abandoning. */
 export const OnlyAbandon: Story = { args: { onOpen: undefined, onStop: undefined, defaultOpen: true } }
-/** Long words, as a translation might have them, wrap inside the menu. */
+/** Long words, as a translation might have them: each row stays one line and ends short with “…”. */
 export const LongWords: Story = {
   args: {
     onResume: fn(),
     defaultOpen: true,
     editor: 'Visual Studio Code – Insiders',
     text: {
-      stopAbout: 'Every agent working on this task stops at once. Its branch, its worktree and everything it found stay as they are.',
+      stop: 'Stop every agent working on this task at once, wherever each of them is',
     },
   },
 }
@@ -78,6 +88,14 @@ export const AllowedEverything: Story = {
 export const AllowedByProject: Story = {
   args: { allowEverything: { on: false, project: true, onChange: fn() }, onRules: fn(), defaultOpen: true },
 }
+/** Working toward a release branch rather than the default (ADR-093): the branch first, its name copied when chosen. */
+export const TowardARelease: Story = {
+  args: { toward: 'release/0.8.0', defaultOpen: true },
+  play: async () => {
+    await expect(within(document.body).getByRole('menuitem', { name: 'Into release/0.8.0' })).toBeInTheDocument()
+  },
+}
+export const TowardAReleaseDark: Story = { ...TowardARelease, globals: { theme: 'dark' } }
 /** With nothing it can do, there is no menu at all. */
 export const NothingToDo: Story = { args: { onOpen: undefined, onStop: undefined, onAbandon: undefined } }
 
@@ -177,7 +195,7 @@ export const OpeningTheRules: Story = {
   play: async ({ canvasElement }) => {
     const page = await opened(canvasElement)
     const held = await page.findByRole('menuitem', { name: /Allow everything on this task/ })
-    await expect(held).toHaveAccessibleDescription(/On for every task in this project/)
+    await expect(held).toHaveTextContent('On for the project, in its Rules')
     await userEvent.click(held)
     await expect(rules).toHaveBeenCalledOnce()
   },
@@ -185,13 +203,13 @@ export const OpeningTheRules: Story = {
 
 /** Every row is one line: what the one highlighted does shows at the menu's foot, and is its description either way. */
 export const SayingWhatItDoes: Story = {
-  args: { defaultOpen: true },
+  args: { defaultOpen: true, merged: true },
   play: async () => {
     const page = within(document.body)
-    const stop = await page.findByRole('menuitem', { name: /Stop the task/ })
-    await expect(stop).toHaveAccessibleDescription(/Every agent on it stops/)
-    await userEvent.hover(stop)
-    await expect(await page.findByText(/Every agent on it stops/, { selector: '[aria-hidden="true"]' })).toBeVisible()
+    const abandon = await page.findByRole('menuitem', { name: /Abandon/ })
+    await expect(abandon).toHaveAccessibleDescription('Its pull request stays merged.')
+    await userEvent.hover(abandon)
+    await expect(await page.findByText('Its pull request stays merged.', { selector: '[aria-hidden="true"]' })).toBeVisible()
   },
 }
 
@@ -220,3 +238,21 @@ export const AllStates: Story = {
   parameters: statesParameters,
   render: (args) => <States cells={['rest', 'hover', 'focus', 'pressed'].map((state) => ({ state, node: <TaskMenu {...args} /> }))} />,
 }
+
+/** Where it runs, among the home and its workers: one ready, with what it installs first; one that can't take it, greyed with why. */
+export const RunsOn: Story = {
+  args: {
+    defaultOpen: true,
+    runsOn: {
+      value: 'home',
+      places: [
+        { value: 'home', label: 'This Mac' },
+        { value: 'wrk_a', label: 'runner-1', hint: '12 GB free' },
+        { value: 'wrk_b', label: 'runner-2', hint: 'Sandbox can’t start', disabled: true },
+      ],
+      onMove: fn(),
+    },
+  },
+}
+
+export const RunsOnDark: Story = { ...RunsOn, globals: { theme: 'dark' } }

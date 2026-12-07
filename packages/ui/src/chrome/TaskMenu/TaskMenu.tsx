@@ -1,12 +1,14 @@
 import { type ReactElement, useRef } from 'react'
 
-import { Menu, MenuItem, MenuSegments, MenuSeparator, MenuSwitchItem } from '../../primitives/Menu/Menu'
+import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSegments, MenuSeparator, MenuSwitchItem } from '../../primitives/Menu/Menu'
+import { Icon } from '../../foundations/Icon/Icon'
 import { ChromeButton } from '../ChromeButton/ChromeButton'
+import s from './TaskMenu.module.css'
 
 /*
  * What you can do with a task as a whole, from its bar, by intent. First what
- * moves it on where it stands (start its plan now, mark its draft pull
- * request ready, skip the review under way, resume it, reopen it) and what
+ * moves it on where it stands (start its plan now or change who does it, make a
+ * prototype or a chat a change, mark its draft pull request ready, resume it, reopen it) and what
  * you do with it (rename it, open its folder in an editor, attach a pull
  * request it didn't open). Then its own two settings, changed in place:
  * whether its lead resolves a conflict with the default branch on its own,
@@ -23,6 +25,10 @@ import { ChromeButton } from '../ChromeButton/ChromeButton'
  * composer's square stops one turn and the task keeps going; this stops every
  * agent on it until you resume it.
  *
+ * Where the home has workers, where it runs is one choice among them: picking
+ * another place moves it there, its work coming along, once its lead's turn
+ * ends; a place that can't take it now is there, greyed, with why.
+ *
  * Where the task resolves conflicts otherwise than its project, a dot on the
  * button says so, and its tooltip how; otherwise nothing shows of it until the
  * menu opens. Where its project allows everything, the task's switch shows on,
@@ -37,83 +43,91 @@ export interface TaskMenuText {
   label: string
   /** Opening the folder, in the editor named. */
   open: (editor: string) => string
-  openAbout: string
   rename: string
-  renameAbout: string
   startNow: string
-  startNowAbout: string
+  /** Takes its plan out of the line, or stops its countdown, until it is started. */
+  hold: string
+  changeTeam: string
+  /** Makes it a change in one move: a reviewer on, and a pull request to end in; and what that does, at the menu's foot. */
+  makeChange: string
+  makeChangeAbout: string
   markReady: string
-  markReadyAbout: string
   attach: string
-  attachAbout: string
-  skipReview: string
-  skipReviewAbout: string
+  /** Its parts kept as a preset of the person's own (a task is a conversation plus parts). */
+  savePreset: string
+  /** A chat moved off Scratch to the board, or a task to Scratch. */
+  toBoard: string
+  toScratch: string
   stop: string
-  stopAbout: string
   resume: string
-  resumeAbout: string
   abandon: string
-  abandonAbout: string
   /** For a merged task, which abandons only what came after its pull request. */
   abandonMergedAbout: string
   reopen: string
-  reopenAbout: string
   conflicts: string
-  /** Going by the project, with what the project says now: the choice, and what it means. */
+  /** Going by the project, with what the project says now. */
   conflictsProject: (on: boolean) => string
-  conflictsProjectAbout: (on: boolean) => string
   conflictsOn: string
-  conflictsOnAbout: string
   conflictsOff: string
-  conflictsOffAbout: string
   /** On the button, where the task says otherwise than its project. */
   conflictsHint: (on: boolean) => string
-  /** Allowing everything its agents ask on the task: the switch, what it does, and, while its project allows everything, why it is on and where that is changed. */
+  /** Allowing everything its agents ask on the task: the switch, what it leaves out, and, while its project allows everything, where that is changed. */
   allowAll: string
   allowAllAbout: string
-  allowAllProject: string
   allowAllHeld: string
+  /** The branch its work goes into (ADR-093): the word before it, and what choosing it does, at the menu's foot. */
+  into: string
+  intoAbout: string
+  /** Where it runs (ADR-103): the group's heading, and what picking another place does, at the menu's foot. */
+  runsOn: string
+  runsOnAbout: string
 }
 
 export const taskMenuText: TaskMenuText = {
   trigger: 'More for this task',
   label: 'This task',
   open: (editor) => `Open in ${editor}`,
-  openAbout: 'The task’s folder, on its branch.',
   rename: 'Rename',
-  renameAbout: 'Give it another title. Its branch and folder keep their names.',
   startNow: 'Start now',
-  startNowAbout: 'Its plan starts now, without waiting.',
+  hold: 'Hold',
+  changeTeam: 'Change the team…',
+  makeChange: 'Make it a change',
+  makeChangeAbout: 'Adds a reviewer and a pull request. Ship reviews it, then opens the pull request.',
   markReady: 'Mark ready for review',
-  markReadyAbout: 'Its draft pull request is no longer a draft.',
   attach: 'Attach a pull request…',
-  attachAbout: 'Follow an open pull request it didn’t open. Its work goes there, with no new one.',
-  skipReview: 'Skip the review',
-  skipReviewAbout: 'Its work is ready once its lead is done, unreviewed this time. A review under way stops.',
+  savePreset: 'Save as preset',
+  toBoard: 'Move to the board',
+  toScratch: 'Move to Scratch',
   stop: 'Stop the task',
-  stopAbout: 'Every agent on it stops. The branch and what it found stay, and you can resume it.',
   resume: 'Resume',
-  resumeAbout: 'The lead carries on from the step it was on, in a fresh session.',
   abandon: 'Abandon',
-  abandonAbout: 'It ends here, and its change isn’t merged. Its worktree and branch stay.',
-  abandonMergedAbout: 'Its pull request stays merged. The commits after it stay on its branch, in no pull request.',
+  abandonMergedAbout: 'Its pull request stays merged.',
   reopen: 'Reopen',
-  reopenAbout: 'It opens again, on the same worktree and branch.',
   conflicts: 'Resolve conflicts automatically',
   conflictsProject: (on) => `Project (${on ? 'on' : 'off'})`,
-  conflictsProjectAbout: (on) => `As the project setting, which is ${on ? 'on' : 'off'}.`,
   conflictsOn: 'On',
-  conflictsOnAbout: 'The lead fixes merge conflicts itself, and Althar pushes the fix to an open pull request.',
   conflictsOff: 'Off',
-  conflictsOffAbout: 'You ask the lead to fix a conflict when one comes up.',
   conflictsHint: (on) => `Resolve conflicts automatically: ${on ? 'on' : 'off'}`,
   allowAll: 'Allow everything on this task',
-  allowAllAbout: 'Nothing its agents ask waits for you but what could lose work, such as a force push. Never still holds.',
-  allowAllProject: 'On for every task in this project, from its Rules.',
+  allowAllAbout: 'Except what can’t be undone.',
   allowAllHeld: 'On for the project, in its Rules',
+  into: 'Into',
+  intoAbout: 'Its pull request goes into this branch. Copies its name.',
+  runsOn: 'Runs on',
+  runsOnAbout: 'Moves it there once its lead’s turn ends, with its work.',
+}
+
+/** A place a task can run: the home, or one of its workers, with how it stands, and greyed where it can't take the task now. */
+export interface TaskPlaceOption {
+  readonly value: string
+  readonly label: string
+  readonly hint?: string
+  readonly disabled?: boolean
 }
 
 export interface TaskMenuProps {
+  /** The branch its work goes into, where it isn't the default (ADR-093): first, said and copied when chosen. */
+  toward?: string
   /** Renames it, in any state: the consumer turns its title into a field. */
   onRename?: () => void
   /** Opens the task's folder in `editor`, the one its files open in. */
@@ -122,12 +136,20 @@ export interface TaskMenuProps {
   editor?: string
   /** Starts its plan now, while it waits to start. */
   onStartNow?: () => void
+  /** Holds its plan until it is started, while it counts down or waits for a free agent: it leaves the line. */
+  onHold?: () => void
+  /** Changes who does its plan's steps, while nothing of it has begun: the consumer opens the team. */
+  onChangeTeam?: () => void
+  /** Makes a prototype, a chat or a quick task a change: a reviewer on, and a pull request to end in. */
+  onMakeChange?: () => void
   /** Marks its draft pull request ready for review. */
   onMarkReady?: () => void
   /** Attaches it to an open pull request it didn't open; the consumer asks which. */
   onAttach?: () => void
-  /** Skips the review of the work under way, while it still has one to come or under way. */
-  onSkipReview?: () => void
+  /** Saves its parts, team and the start of its brief as a preset. */
+  onSavePreset?: () => void
+  /** Moves it between Scratch and the board: `to` says which way. */
+  shelf?: { readonly to: 'scratch' | 'board'; readonly onMove: () => void }
   onStop?: () => void
   onResume?: () => void
   /** Abandons it; the consumer asks first, since it settles the task. */
@@ -148,22 +170,32 @@ export interface TaskMenuProps {
   allowEverything?: { readonly on: boolean; readonly project: boolean; readonly onChange: (on: boolean) => void }
   /** Opens its project's rules: where its project allows everything, the task's held switch opens them. */
   onRules?: () => void
+  /** Where it runs, among the home and its workers: picking another moves it there. Given where it has somewhere to go. */
+  runsOn?: { readonly value: string; readonly places: ReadonlyArray<TaskPlaceOption>; readonly onMove: (place: string) => void }
   open?: boolean
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   text?: Partial<TaskMenuText>
 }
 
+/** Onto the clipboard, where there is one; nothing said where it refuses, as the name is still in the menu. */
+const copy = (text: string) => navigator.clipboard?.writeText(text).catch(() => undefined)
+
 const present = (item: ReactElement | false | undefined | null): item is ReactElement => Boolean(item)
 
 export function TaskMenu({
+  toward,
   onRename,
   onOpen,
   editor,
   onStartNow,
+  onHold,
+  onChangeTeam,
+  onMakeChange,
   onMarkReady,
   onAttach,
-  onSkipReview,
+  onSavePreset,
+  shelf,
   onStop,
   onResume,
   onAbandon,
@@ -172,6 +204,7 @@ export function TaskMenu({
   conflicts,
   allowEverything,
   onRules,
+  runsOn,
   open,
   defaultOpen,
   onOpenChange,
@@ -180,30 +213,49 @@ export function TaskMenu({
   const t = { ...taskMenuText, ...text }
   // Renaming puts the cursor in the title's field: the menu closing doesn't take focus back to its button.
   const renaming = useRef(false)
+  // Where its work goes, where that isn't the default branch: copied, as a branch's name is wanted elsewhere.
+  const into =
+    toward === undefined || toward === ''
+      ? []
+      : [
+          <MenuItem key="into" icon="branch" description={t.intoAbout} onSelect={() => void copy(toward)}>
+            {t.into} <code className={s.branch}>{toward}</code>
+          </MenuItem>,
+        ]
   // What moves it on where it stands, then what you do with it.
   const work = [
     onStartNow && (
-      <MenuItem key="start" icon="play" description={t.startNowAbout} onSelect={onStartNow}>
+      <MenuItem key="start" icon="play" onSelect={onStartNow}>
         {t.startNow}
       </MenuItem>
     ),
+    onHold && (
+      <MenuItem key="hold" icon="hold" onSelect={onHold}>
+        {t.hold}
+      </MenuItem>
+    ),
+    onChangeTeam && (
+      <MenuItem key="team" icon="agents" onSelect={onChangeTeam}>
+        {t.changeTeam}
+      </MenuItem>
+    ),
+    onMakeChange && (
+      <MenuItem key="make-change" icon="pr" description={t.makeChangeAbout} onSelect={onMakeChange}>
+        {t.makeChange}
+      </MenuItem>
+    ),
     onMarkReady && (
-      <MenuItem key="ready" icon="pr" description={t.markReadyAbout} onSelect={onMarkReady}>
+      <MenuItem key="ready" icon="pr" onSelect={onMarkReady}>
         {t.markReady}
       </MenuItem>
     ),
-    onSkipReview && (
-      <MenuItem key="skip-review" icon="after" description={t.skipReviewAbout} onSelect={onSkipReview}>
-        {t.skipReview}
-      </MenuItem>
-    ),
     onResume && (
-      <MenuItem key="resume" icon="arrow" description={t.resumeAbout} onSelect={onResume}>
+      <MenuItem key="resume" icon="arrow" onSelect={onResume}>
         {t.resume}
       </MenuItem>
     ),
     onReopen && (
-      <MenuItem key="reopen" icon="corner" description={t.reopenAbout} onSelect={onReopen}>
+      <MenuItem key="reopen" icon="corner" onSelect={onReopen}>
         {t.reopen}
       </MenuItem>
     ),
@@ -211,7 +263,6 @@ export function TaskMenu({
       <MenuItem
         key="rename"
         icon="pencil"
-        description={t.renameAbout}
         onSelect={() => {
           renaming.current = true
           onRename()
@@ -221,16 +272,53 @@ export function TaskMenu({
       </MenuItem>
     ),
     onOpen && editor !== undefined && (
-      <MenuItem key="open" icon="external" description={t.openAbout} onSelect={onOpen}>
+      <MenuItem key="open" icon="external" onSelect={onOpen}>
         {t.open(editor)}
       </MenuItem>
     ),
     onAttach && (
-      <MenuItem key="attach" icon="clip" description={t.attachAbout} onSelect={onAttach}>
+      <MenuItem key="attach" icon="clip" onSelect={onAttach}>
         {t.attach}
       </MenuItem>
     ),
+    shelf && (
+      <MenuItem key="shelf" icon="move" onSelect={shelf.onMove}>
+        {shelf.to === 'scratch' ? t.toScratch : t.toBoard}
+      </MenuItem>
+    ),
+    onSavePreset && (
+      <MenuItem key="preset" icon="list" onSelect={onSavePreset}>
+        {t.savePreset}
+      </MenuItem>
+    ),
   ].filter(present)
+  // Where it runs: another place moves it there.
+  const place = runsOn
+    ? [
+        <MenuRadioGroup
+          key="runs-on"
+          label={t.runsOn}
+          value={runsOn.value}
+          onChange={(next) => {
+            if (next !== runsOn.value) runsOn.onMove(next)
+          }}
+        >
+          {runsOn.places.map((option) => (
+            <MenuRadioItem
+              key={option.value}
+              value={option.value}
+              // The home and its workers, marked as Runs on marks them on a plan.
+              lead={<Icon name={option.value === 'home' ? 'house' : 'worker'} size={13} />}
+              {...(option.hint === undefined ? {} : { hint: option.hint })}
+              {...(option.value === runsOn.value || option.disabled === true ? {} : { description: t.runsOnAbout })}
+              {...(option.disabled === true ? { disabled: true } : {})}
+            >
+              {option.label}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>,
+      ]
+    : []
   // Its own settings, changed in place.
   const settings = [
     conflicts && (
@@ -240,9 +328,9 @@ export function TaskMenu({
         value={conflicts.choice}
         onChange={(choice) => conflicts.onChange(choice as TaskConflicts)}
         options={[
-          { value: 'project', label: t.conflictsProject(conflicts.project), description: t.conflictsProjectAbout(conflicts.project) },
-          { value: 'on', label: t.conflictsOn, description: t.conflictsOnAbout },
-          { value: 'off', label: t.conflictsOff, description: t.conflictsOffAbout },
+          { value: 'project', label: t.conflictsProject(conflicts.project) },
+          { value: 'on', label: t.conflictsOn },
+          { value: 'off', label: t.conflictsOff },
         ]}
       />
     ),
@@ -254,8 +342,7 @@ export function TaskMenu({
         // Its project's switch holds over the task's: that one is turned off in the project's rules, which it opens.
         held={allowEverything.project}
         {...(onRules === undefined ? {} : { onHeld: onRules })}
-        {...(allowEverything.project ? { note: t.allowAllHeld } : {})}
-        description={allowEverything.project ? t.allowAllProject : t.allowAllAbout}
+        {...(allowEverything.project ? { note: t.allowAllHeld } : { description: t.allowAllAbout })}
       >
         {t.allowAll}
       </MenuSwitchItem>
@@ -264,7 +351,7 @@ export function TaskMenu({
   // What stops or ends it, last; abandoning grey among the rest until pointed at.
   const end = [
     onStop && (
-      <MenuItem key="stop" icon="hold" description={t.stopAbout} onSelect={onStop}>
+      <MenuItem key="stop" icon="hold" onSelect={onStop}>
         {t.stop}
       </MenuItem>
     ),
@@ -274,14 +361,14 @@ export function TaskMenu({
         icon="close"
         tone="danger"
         quiet
-        description={merged ? t.abandonMergedAbout : t.abandonAbout}
+        {...(merged ? { description: t.abandonMergedAbout } : {})}
         onSelect={onAbandon}
       >
         {t.abandon}
       </MenuItem>
     ),
   ].filter(present)
-  const groups = [work, settings, end].filter((group) => group.length > 0)
+  const groups = [into, work, place, settings, end].filter((group) => group.length > 0)
   if (groups.length === 0) return null
   // Said on the button only where the task goes otherwise than its project.
   const differs = conflicts !== undefined && conflicts.choice !== 'project' && (conflicts.choice === 'on') !== conflicts.project
