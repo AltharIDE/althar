@@ -20,8 +20,9 @@ import { launch, openFirstProject, still } from './support'
 
 const SWITCH = 'Let the command line reach Althar'
 
-/** Settings › Work on this computer, in the Settings tab. */
+/** Settings › Work on this computer, in the Settings tab, once the window has its tabs and so hears the shortcut. */
 const thisComputer = async (page: Page) => {
+  await expect(page.getByRole('navigation', { name: 'Projects' })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+Shift+Comma')
   await page
     .getByRole('navigation', { name: 'Settings' })
