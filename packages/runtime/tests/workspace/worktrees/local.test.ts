@@ -191,15 +191,17 @@ describe('a task working Local', () => {
 
   it.live('names tracked changes and counts untracked files by the folders most are in; midway, waits for git’s step', () => {
     const root = repository()
-    // A name git would quote, were it not read as it is.
-    writeFileSync(join(root, 'q"uote.txt'), 'one\n')
+    // A name git would quote, were it not read as it is: one with a quote in it, or, where Windows won't name a file so, one
+    // not in ASCII, which git quotes too while core.quotePath is on, as it is unless set.
+    const quoted = process.platform === 'win32' ? 'naïve.txt' : 'q"uote.txt'
+    writeFileSync(join(root, quoted), 'one\n')
     git(root, 'add', '.')
     git(root, 'commit', '-q', '-m', 'Quote')
     return Effect.gen(function* () {
       const projectId = yield* opened(root)
       const task = yield* drafted(projectId, 'Fix the login')
       writeFileSync(join(root, 'README.md'), '# Mine\n')
-      writeFileSync(join(root, 'q"uote.txt'), 'two\n')
+      writeFileSync(join(root, quoted), 'two\n')
       for (const [folder, count] of [
         ['dist', 5],
         ['build', 3],
@@ -212,12 +214,12 @@ describe('a task working Local', () => {
       const asked = yield* place(task.taskId, 'checkout')
       assert.deepInclude(asked.kind === 'asks' ? asked.ask : {}, {
         holdup: 'changes',
-        files: ['README.md', 'q"uote.txt'],
+        files: ['README.md', quoted],
         untracked: { count: 10, folders: ['dist', 'build'] },
       })
 
       // In the middle of a merge, with nothing git tracks changed: it waits for the merge, and there is nothing to commit.
-      git(root, 'checkout', '--', 'README.md', 'q"uote.txt')
+      git(root, 'checkout', '--', 'README.md', quoted)
       writeFileSync(join(root, '.git', 'MERGE_HEAD'), `${git(root, 'rev-parse', 'HEAD')}\n`)
       const merging = yield* place(task.taskId, 'checkout')
       assert.deepInclude(merging.kind === 'asks' ? merging.ask : {}, { holdup: 'changes', files: [], midway: 'merge' })
