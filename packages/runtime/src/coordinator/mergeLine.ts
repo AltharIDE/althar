@@ -712,16 +712,24 @@ export class MergeLine extends Context.Service<
               return conflicting(`: ${entry.branch}’s ${words} sent it back`)
             // A queue build tests the head with the work ahead of it. Green checks on the PR's head do not supersede a
             // failed queue build. Keep the rejected head on the errand, so a restart or a host dropping its reason cannot
-            // silently put it back. Only the person's fresh word puts it back in (`queue_readmitted`).
+            // silently put it back. Only the person's fresh word puts it back in (`queue_readmitted`), for one try: each
+            // rejection is kept by the try it ended (its `merging` note), so a second at the same head, its build unnamed too,
+            // is kept as well and waits for their word again.
             if (
               merging !== undefined &&
               merging.head === change.headSha &&
               (change.leftQueue === 'checks' || ((change.leftQueue === 'other' || change.leftQueue == null) && change.queueSha != null))
             )
-              yield* note(projectId, stepOf(entry), 'queue_rejected', `rejected:${change.headSha}:${change.queueSha ?? ''}`, {
-                head: change.headSha,
-                queueSha: change.queueSha ?? null,
-              })
+              yield* note(
+                projectId,
+                stepOf(entry),
+                'queue_rejected',
+                `rejected:${merging.rowId}:${change.headSha}:${change.queueSha ?? ''}`,
+                {
+                  head: change.headSha,
+                  queueSha: change.queueSha ?? null,
+                },
+              )
             if (yield* sentBackAt(entry, change.headSha))
               return said(
                 {

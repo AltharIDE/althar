@@ -1319,8 +1319,8 @@ describe('a lead merging its own task’s pull request, on the person’s word i
       assert.include((yield* news(lead)).at(-1), `merge_pull_request with errand "${errand}" and step "merge"`)
       assert.match(yield* takeStep(lead, errand), /is in main’s merge queue at head-1/)
 
-      // The queue's build fails: it is sent back, and the line waits for the person, never putting it back by itself.
-      did.queueCommit(number, 'group-1')
+      // The queue's build fails, GitHub naming no build: it is sent back, and the line waits for the person, never putting it
+      // back by itself.
       did.dequeue(number, 'checks')
       yield* sweep(coordinator)
       yield* sweep(coordinator)
@@ -1346,6 +1346,18 @@ describe('a lead merging its own task’s pull request, on the person’s word i
         yield* sql<{ id: string; state: string }>`SELECT id, state FROM errands WHERE project_id = ${lead.projectId}`,
         [{ id: errand, state: 'open' }],
       )
+
+      // Sent back again at the same head, again with no build named: that word was for the one try, so it waits for another.
+      did.dequeue(number, 'checks')
+      yield* sweep(coordinator)
+      yield* sweep(coordinator)
+      assert.notInclude((yield* news(lead)).at(-1), `Take it now: merge_pull_request with errand "${errand}"`)
+      yield* turn(lead, 'news', 'The merge queue took PR #1 out: its checks failed.')
+      assert.match(yield* merge(lead, { errand, step: 'merge' }), /sent back by main’s merge queue/)
+      assert.lengthOf(did.merged, 2)
+      const third = yield* turn(lead, 'person', 'Queue it once more')
+      assert.match(yield* merge(lead, { head: `head-${number}`, message: third }), /is in main’s merge queue at head-1/)
+      assert.lengthOf(did.merged, 3)
 
       // It lands, and the tag follows on what landed, on that errand's word alone.
       service.mergeByHand(number)
