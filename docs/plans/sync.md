@@ -588,6 +588,37 @@ sequenceDiagram
 - **What isn't synced stays as it is:** diffs, outputs, settings and
   connections stay with TanStack Query on the desktop and with
   `src/data/queries.ts` on the phone.
+- **Screens subscribe by key, not through MobX.** Linear's models are MobX
+  observables because a Linear client works out its own graph: it follows
+  references between models and edits their fields in place. Here the home
+  works out the views and sends each one whole, made once per revision. So
+  the store keeps read-only objects and replaces one when it changes. A
+  screen subscribes to what it reads (an object, a collection, or a selector
+  over them) through `useSyncExternalStore`. The window already does this
+  in 103 places. A screen renders again when what it reads changes, and for
+  nothing else. A value a screen works out from several objects is a
+  selector, kept by its inputs. MobX would cost three things:
+  - **A second model of each kind.** The contract's objects are read-only
+    Effect schemas, and the rules over them are `@althar/domain`'s (rule 4).
+    Made observable, they become a model of their own beside the contract's,
+    with their own way of changing.
+  - **A press the lint can't read.** A press shows at once through
+    `usePress`, and `althar/press-at-once` reads it. The lint doesn't see an
+    assignment to an observable as a change, so every edit would be flagged
+    as a press that waits, or need a line saying why it doesn't.
+  - **No React Compiler.** The compiler can't compile `observer` components.
+    React's docs tell them to opt out with `"use no memo"`. That would matter
+    if the window ever took the compiler.
+- **Our own store, or TanStack DB.** TanStack DB is close to the store
+  described here, and already built and tested. It has collections, live
+  queries over them, optimistic transactions, a sync adapter of one's own,
+  and SQLite on React Native. It drops what it kept when its schema version
+  moves, which is this plan's rule too. Against it: it had no stable 1.0
+  when read. Its React Native persistence goes through op-sqlite, but the
+  phone keeps its data in expo-sqlite under SQLCipher, keyed from the
+  keychain (`src/data/disk.ts`). And it is not yet known whether its
+  collections can say how much of themselves they hold, as Collections
+  needs. 2.0 decides between the two.
 - **The command line's attachment** (`apps/cli/src/attachment/attachment.ts`)
   can hold one in memory, where it shows more than a thread.
 
@@ -680,8 +711,20 @@ time per extra watching client stays flat.
 
 ### Phase 2: a store on every client
 
+- **2.0 Our own store, or TanStack DB (S).** A spike builds a thread's
+  items and a board both ways, on the phone and in the window. TanStack DB
+  gets a sync adapter over `WatchFrom`. It decides on:
+  - ranges and wholeness, as Collections needs them;
+  - the phone's encrypted database;
+  - renders while an agent streams;
+  - size on Hermes;
+  - how `usePress` holds a pending edit over the store.
+
+  MobX isn't one of the options ([The client store](#the-client-store)).
 - **2.1 `@althar/client-store` (M):** objects and collections, with memory
   and SQLite, tested against a fake home (the phone's `tests/fakeHome.ts`).
+  If 2.0 picks TanStack DB, the package wraps it. Screens and the phone then
+  see the same API whichever store is underneath.
 - **2.2 `GetCollections` (M).** Several collections in one call, each by
   range or since a position, with the position it read at. Its `since` needs
   an index on `change_log_of` by thread and cursor, in a migration.
@@ -819,6 +862,14 @@ Raised after the plan was pushed:
   phone's `pages.ts`, the board's settled pages). Collections are now part of
   the design, Linear's lazy collections one level deep, with a range, a
   version and catching up `since` a position (Collections, 2.2, 2.6).
+- **Linear keeps its models in MobX. Should the store?** No. MobX fits
+  models a client edits in place and follows references between. This
+  plan's objects come whole from the home, and screens subscribe to them by
+  key, as the window already does. MobX would add a second model of each
+  kind beside the contract's. It would also hide edits from
+  `althar/press-at-once`, and React Compiler can't compile `observer`
+  components. The question MobX did raise is a real one: build the store, or
+  take TanStack DB. 2.0 decides it ([The client store](#the-client-store)).
 
 Choices it weighed, and kept:
 
@@ -883,6 +934,7 @@ Left open:
   card's calls as their own collection. Linear nests up to three; one is
   enough for every screen named here.
 - The phone's bounds, set from 0.1.
+- Our own store or TanStack DB, decided by 2.0.
 - How presence says agents. Their cards say who leads already, so presence
   may need nothing for them.
 
@@ -903,4 +955,6 @@ they say is taken from Linear's own posts and Tuomas Artman's comments.
 - Linear, [Editor improvements](https://linear.app/changelog/2023-12-06-editor-improvements) (December 2023): descriptions and documents edited together.
 - wzhudev, [Reverse engineering Linear's sync engine](https://github.com/wzhudev/reverse-linear-sync-engine): the object pool, bootstrap kinds, load strategies, the transaction queue and rebasing. Tuomas Artman called it correct.
 - [localfirst.fm #15](https://www.localfirst.fm/15/transcript), with Tuomas Artman: the half year spent on sync before the product, and where the approach fits.
+- React, [incompatible-library](https://react.dev/reference/eslint-plugin-react-hooks/lints/incompatible-library): MobX's `observer` and React Compiler.
+- TanStack DB, [overview](https://tanstack.com/db/latest/docs/overview.md), [SQLite persistence](https://tanstack.com/db/latest/docs/guides/sqlite-persistence) and [a collection's options](https://tanstack.com/db/latest/docs/guides/collection-options-creator): collections, live queries, a sync of one's own, op-sqlite on React Native.
 - Rocicorp, [Zero: when to use](https://zero.rocicorp.dev/docs/when-to-use) and [mutators](https://zero.rocicorp.dev/docs/mutators).
