@@ -94,10 +94,15 @@ where people keep code. Each is read as it is added, and what reading found
   project has the folder now. Nothing asks first: the person chose
   the folder, and the project is theirs as they left it. It comes back under
   its own id, name, ink and settings, with its conversation, its tasks and
-  their threads and worktrees; the tab opens on it, and what was typed or
-  picked for a new one (its name, its ink, a tracker) goes unused. Only
-  where its code lives is done before Create brings it back: a folder with
-  no remote is put on the code host picked, under the name typed. What
+  their threads and worktrees; the tab opens on it. The tab says so before
+  Create, where the folders chosen are that project's and nothing else (the
+  reading says which removed project a folder was, `removed`): its folder
+  says "kestrel was removed from Althar. It comes back as it was, with its
+  own name, colour and settings.", Create reads "Bring back kestrel", and where its code
+  lives and its issues aren't asked, since nothing is put on a host or given
+  a tracker for it. What was typed for a new one (its name, its ink) goes
+  unused. Its folder chosen beside another makes the new project the tab
+  says, and the removed one lets go of the folder. What
   removing it ended stays ended: its runs, plans and calls. What was held
   back only while it was gone starts again: its automations that were on
   run, and its finished tasks' folders go on the wait the person chose. A
@@ -110,8 +115,9 @@ where people keep code. Each is read as it is added, and what reading found
   coming back says ("Folder back from its branch"); the rest says why it is
   back rather than what came back, which the board and the conversation
   show (DEV-108). A project made on purpose comes back only where the window
-  says it follows one that does (`bringBack`): an earlier release's window,
-  on a newer home, gets the new project it asked for, as it always did.
+  says it does (`bringBack`), which it sends only where it said so: an
+  earlier release's window, on a newer home, gets the new project it asked
+  for, as it always did.
 - **The draft is the window's, for this launch,** never stored. Closing the
   tab or Escape makes nothing; once made, the tab becomes the project's.
 
@@ -829,4 +835,4 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 23 Nov 2026: a slash in a composer opens its commands on the composer's edge, each with where it stands, `/goal` opening into the goal itself; a task's and the coordinator's composers offer what each can do now ([Commands in the composer](#commands-in-the-composer)).
 - 24 Nov 2026: `/goal` in the coordinator's composer says the objective to the coordinator, which plans a task toward it with the goal on it.
 - 7 Dec 2026: an `althar://new` link opens Althar on a project, named by its id or a repository's path, with a task drafted under what its composer holds, sent by no one but the person; a project Althar hasn't, or a link it can't follow, a command among them, is said over the window ([A link drafts a task](#a-link-drafts-a-task), DEV-287).
-- 7 Dec 2026: a folder that was a removed project brings that project back as it was, saying so in its conversation, rather than making a new one ([A new project](#a-new-project), DEV-108).
+- 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).

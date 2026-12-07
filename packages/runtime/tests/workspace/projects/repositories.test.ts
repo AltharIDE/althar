@@ -119,10 +119,15 @@ describe('opening a folder', () => {
       assert.notStrictEqual((yield* open(join(folder, 'api'))).projectId, opened.projectId)
       // Once removed from Althar, opened again, it comes back as it was, whatever the person kept this time.
       yield* sql`UPDATE projects SET archived_at = '2026-10-05T00:00:00.000Z' WHERE id = ${opened.projectId}`
-      assert.isNull((yield* projects.read(folder)).project)
+      // Read before it is opened, it says which comes back, so the window can say so.
+      const before = yield* projects.read(folder)
+      assert.isNull(before.project)
+      assert.deepStrictEqual(before.removed, { id: opened.projectId, name: basename(folder) })
       const back = yield* open(folder, [join(folder, 'api')])
       assert.strictEqual(back.projectId, opened.projectId)
-      assert.deepStrictEqual((yield* projects.read(folder)).project, { id: opened.projectId, name: basename(folder) })
+      const after = yield* projects.read(folder)
+      assert.deepStrictEqual(after.project, { id: opened.projectId, name: basename(folder) })
+      assert.isUndefined(after.removed)
       const kept = yield* sql<{ slug: string }>`
         SELECT slug FROM repository_bindings WHERE project_id = ${opened.projectId} ORDER BY created_at, rowid`
       assert.deepStrictEqual(kept, [{ slug: 'api' }, { slug: 'web' }])

@@ -212,8 +212,8 @@ test('brings a removed project back as its folder is added again: as it was, wit
   const ops = repository(home, 'ops')
   const { electronApp, page } = await launch(home)
   const tabs = page.getByRole('navigation', { name: 'Projects' })
-  /** A new project in a tab of its own, from a folder chosen, as the person makes one; its tab shot before Create where named. */
-  const fromFolder = async (name: string, path: string, shot?: string) => {
+  /** A new project in a tab of its own, from a folder chosen, as the person makes one, up to Create. */
+  const chosen = async (name: string, path: string) => {
     await tabs.getByRole('button', { name: 'New project' }).click()
     await page.getByRole('textbox', { name: 'Name' }).fill(name)
     await page
@@ -223,8 +223,6 @@ test('brings a removed project back as its folder is added again: as it was, wit
     await chooseFolder(electronApp, path)
     await page.getByRole('button', { name: 'Choose a folder…' }).click()
     await expect(page.getByRole('region', { name: 'Its folders' }).getByText(basename(path), { exact: true })).toBeVisible()
-    if (shot !== undefined) await page.screenshot({ path: `test-results/${shot}.png`, animations: 'disabled' })
-    await page.getByRole('button', { name: new RegExp(`^Create ${name}`) }).click()
   }
   try {
     await openFirstProject(electronApp, page, kestrel)
@@ -232,7 +230,8 @@ test('brings a removed project back as its folder is added again: as it was, wit
     // A task its lead finished, and another project, so the window keeps its tabs once kestrel goes.
     await startTask(page, 'Add a retry to the checkout call')
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
-    await fromFolder('Ops', ops)
+    await chosen('Ops', ops)
+    await page.getByRole('button', { name: /^Create Ops/ }).click()
     await expect(page.getByRole('heading', { name: 'Ops', level: 1 })).toBeVisible()
 
     // Removed from its settings: the dialog says adding its folder again brings it back.
@@ -245,8 +244,14 @@ test('brings a removed project back as its folder is added again: as it was, wit
     await remove.getByRole('button', { name: 'Remove project' }).click()
     await expect(tabs.getByRole('button', { name: /^kestrel/ })).toBeHidden()
 
-    // Its folder added as a new project, under another name: kestrel comes back instead, as it was, and the tab opens on it.
-    await fromFolder('Payments', kestrel, 'project-back-readd')
+    // Its folder added as a new project, under another name: the tab says kestrel comes back instead, before Create, and it
+    // does, as it was, the tab opening on it.
+    await chosen('Payments', kestrel)
+    await expect(
+      page.getByText('kestrel was removed from Althar. It comes back as it was, with its own name, colour and settings.'),
+    ).toBeVisible()
+    await page.screenshot({ path: 'test-results/project-back-readd.png', animations: 'disabled' })
+    await page.getByRole('button', { name: /^Bring back kestrel/ }).click()
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('button', { name: /^kestrel/ })).toHaveAttribute('aria-current', 'page')
     await expect(tabs.getByRole('button', { name: /^Payments/ })).toHaveCount(0)

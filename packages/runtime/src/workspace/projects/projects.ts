@@ -108,6 +108,8 @@ export interface Reading {
   readonly name: string
   readonly repositories: ReadonlyArray<Found>
   readonly project: { readonly id: string; readonly name: string } | null
+  /** A project removed from Althar there, where no other has it now: what opening it brings back (`open`). */
+  readonly removed?: { readonly id: string; readonly name: string }
   /** A folder that isn't a repository: whether it has nothing in it but what is hidden. */
   readonly empty?: boolean
   /** A folder that isn't a repository: where it is. */
@@ -656,7 +658,13 @@ export class Projects extends Context.Service<
         Effect.gen(function* () {
           const reading = yield* readFolder(opened)
           const known = yield* knownAt(real(opened), reading.kind)
-          return { ...reading, project: known === undefined ? null : { id: known.projectId, name: known.name } } satisfies Reading
+          // Said before it is opened, so the window can say it comes back rather than make a new one.
+          const removed = known === undefined ? yield* knownAt(real(opened), reading.kind, true) : undefined
+          return {
+            ...reading,
+            project: known === undefined ? null : { id: known.projectId, name: known.name },
+            ...(removed === undefined ? {} : { removed: { id: removed.projectId, name: removed.name } }),
+          } satisfies Reading
         })
 
       const open = (input: {
