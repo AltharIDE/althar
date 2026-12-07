@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { Button } from '../../primitives/Button/Button'
@@ -8,10 +10,11 @@ import s from './LinkRefused.module.css'
 /*
  * A link that opens Althar on a project with a task drafted (althar://new)
  * that the window can't follow as it is: it names a project Althar doesn't
- * have, it names several, it says no project or too much, or Althar couldn't
- * look. Said over the window, with the way on where there is one: New
- * project, the project the person means, or Try again. Nothing in the link
- * is drafted until it has its project.
+ * have, it names several, it says no project or too much, its task starts
+ * with a command, or Althar couldn't look. Said over the window, with the way
+ * on where there is one: New project, the project the person means, or Try
+ * again, the dialog staying up while Althar looks. Nothing in the link is
+ * drafted until it has its project.
  */
 
 /** A project a link names, as the person knows it. */
@@ -28,17 +31,21 @@ export type LinkRefusal =
   | { readonly kind: 'several'; readonly project: string; readonly projects: ReadonlyArray<LinkProject> }
   | { readonly kind: 'no-project' }
   | { readonly kind: 'too-long'; readonly most: number }
-  | { readonly kind: 'failed'; readonly why: string }
+  | { readonly kind: 'command' }
+  /** `looking` while Althar looks again, as Try again asked. */
+  | { readonly kind: 'failed'; readonly why: string; readonly looking?: boolean }
 
 export interface LinkRefusedText {
   unknown: string
-  /** What it names, and how it can be followed: by adding it, then opening the link again. */
-  unknownWhat: string
+  /** How a link to what it names can be followed: by adding it, then opening the link again. */
+  unknownWhat: (project: ReactNode) => ReactNode
   several: string
-  severalWhat: string
+  severalWhat: (project: ReactNode) => ReactNode
   unread: string
   noProject: string
+  /** A link longer than it may be: its task, mostly, and, rarely, its project or the whole link. */
   tooLong: (most: number) => string
+  command: string
   close: string
   newProject: string
   tryAgain: string
@@ -46,13 +53,14 @@ export interface LinkRefusedText {
 
 export const linkRefusedText: LinkRefusedText = {
   unknown: 'This project isn’t in Althar',
-  unknownWhat: 'Add it as a project, then open the link again.',
+  unknownWhat: (project) => <>Add {project} as a project, then open the link again.</>,
   several: 'Which project is it for?',
-  severalWhat: 'is in more than one project.',
+  severalWhat: (project) => <>{project} is in more than one project.</>,
   unread: 'This link can’t be opened',
   noProject: 'It doesn’t say which project the task is for.',
   tooLong: (most) =>
-    `Its task is longer than ${most.toLocaleString('en-US')} characters. Copy the text into the project’s composer instead.`,
+    `It’s longer than a link can be: a task may be at most ${most.toLocaleString('en-US')} characters. Copy the text into the project’s composer instead.`,
+  command: 'Its task starts with a command, which a link can’t give. Copy the text into the project’s composer instead.',
   close: 'Close',
   newProject: 'New project',
   tryAgain: 'Try again',
@@ -82,11 +90,7 @@ export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAg
       return (
         <Dialog
           title={t.unknown}
-          description={
-            <>
-              <Code>{refusal.project}</Code> {t.unknownWhat}
-            </>
-          }
+          description={t.unknownWhat(<Code>{refusal.project}</Code>)}
           onClose={onClose}
           width={440}
           actions={
@@ -99,17 +103,7 @@ export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAg
       )
     case 'several':
       return (
-        <Dialog
-          title={t.several}
-          description={
-            <>
-              <Code>{refusal.project}</Code> {t.severalWhat}
-            </>
-          }
-          onClose={onClose}
-          width={440}
-          actions={close}
-        >
+        <Dialog title={t.several} description={t.severalWhat(<Code>{refusal.project}</Code>)} onClose={onClose} width={440} actions={close}>
           <ul className={s.projects}>
             {refusal.projects.map((project) => (
               <li key={project.id}>
@@ -132,7 +126,9 @@ export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAg
           actions={
             <>
               {close}
-              <Button onClick={onTryAgain}>{t.tryAgain}</Button>
+              <Button onClick={onTryAgain} busy={refusal.looking}>
+                {t.tryAgain}
+              </Button>
             </>
           }
         />
@@ -141,7 +137,7 @@ export function LinkRefused({ refusal, onClose, onNewProject, onProject, onTryAg
       return (
         <Dialog
           title={t.unread}
-          description={refusal.kind === 'no-project' ? t.noProject : t.tooLong(refusal.most)}
+          description={refusal.kind === 'no-project' ? t.noProject : refusal.kind === 'command' ? t.command : t.tooLong(refusal.most)}
           onClose={onClose}
           width={440}
           actions={close}

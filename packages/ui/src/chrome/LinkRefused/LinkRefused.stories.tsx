@@ -24,7 +24,9 @@ type Story = StoryObj<typeof meta>
 export const Unknown: Story = {
   play: async ({ args }) => {
     const page = within(document.body)
-    await expect(await page.findByRole('dialog', { name: 'This project isn’t in Althar' })).toHaveTextContent('meridian/checkout')
+    await expect(await page.findByRole('dialog', { name: 'This project isn’t in Althar' })).toHaveTextContent(
+      'Add meridian/checkout as a project, then open the link again.',
+    )
     await userEvent.click(page.getByRole('button', { name: 'New project' }))
     await expect(args.onNewProject).toHaveBeenCalledOnce()
   },
@@ -60,6 +62,9 @@ export const NoProject: Story = { args: { refusal: { kind: 'no-project' } } }
 /** A task longer than a link may draft. */
 export const TooLong: Story = { args: { refusal: { kind: 'too-long', most: 8000 } } }
 
+/** A task that starts with a command (/model haiku), which the composer would do on Enter rather than send. */
+export const Command: Story = { args: { refusal: { kind: 'command' } } }
+
 /** Althar couldn't look for the project: why, and Try again. */
 export const Failed: Story = {
   args: { refusal: { kind: 'failed', why: 'Althar is starting again. Try again in a moment.' } },
@@ -67,5 +72,17 @@ export const Failed: Story = {
     const page = within(document.body)
     await userEvent.click(await page.findByRole('button', { name: 'Try again' }))
     await expect(args.onTryAgain).toHaveBeenCalledOnce()
+  },
+}
+
+/** Looking again, as Try again asked: the dialog stays, and its button says so and takes no second press. */
+export const FailedLooking: Story = {
+  args: { refusal: { kind: 'failed', why: 'Althar is starting again. Try again in a moment.', looking: true } },
+  play: async ({ args }) => {
+    const page = within(document.body)
+    const again = await page.findByRole('button', { name: 'Try again' })
+    await expect(again).toHaveAttribute('aria-busy', 'true')
+    await userEvent.click(again)
+    await expect(args.onTryAgain).not.toHaveBeenCalled()
   },
 }

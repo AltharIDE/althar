@@ -9,18 +9,21 @@ import { Room } from '@althar/ui/foundations'
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
-import { addToDraft, draftKey, focusDraft } from '../../shared/composer/drafts'
+import { addToDraft, draftKey, draftOf, focusDraft } from '../../shared/composer/drafts'
+import { openCoordinator } from '../../shared/composer/openCoordinator'
 import { tabOf } from './tabs'
 
 /*
  * A link that opens Althar on a project with a task drafted (althar://new),
  * as main read it (main/windows/appLinks.ts). Its project is found by the
  * home (FindProjects: its id, or a repository of it), and its words go under
- * what the project's composer holds, a blank line between, never over it;
- * the project opens on its conversation with the composer taking the focus,
- * and nothing is sent: the person reads it and sends it, or doesn't. A link
- * whose project isn't here, or is several, or that says too much, is said
- * over the window instead, with the way on where there is one.
+ * what the project's composer holds, a blank line between, never over it,
+ * and once where the same link is opened again; the project opens on its
+ * coordinator's conversation, over any aside, with the composer taking the
+ * focus, and nothing is sent: the person reads it and sends it, or doesn't.
+ * A link whose project isn't here, or is several, or that says too much or
+ * starts with a command, is said over the window instead, with the way on
+ * where there is one.
  */
 
 /** A link's task, as it waits for its project. */
@@ -34,7 +37,7 @@ type Shown =
 
 /** Why main couldn't read a link, as the window says it. */
 const refusalOf = (why: Extract<DraftLink, { kind: 'refused' }>['why']): LinkRefusal =>
-  why === 'no-project' ? { kind: 'no-project' } : { kind: 'too-long', most: DRAFT_LINK_TEXT }
+  why === 'too-long' ? { kind: 'too-long', most: DRAFT_LINK_TEXT } : { kind: why }
 
 /** Links that draft a task, as the window follows them; `newProject` is New project, for a link to a project Althar hasn't. */
 export const useLinkDrafts = (newProject: () => void) => {
@@ -44,12 +47,18 @@ export const useLinkDrafts = (newProject: () => void) => {
   const [shown, setShown] = useState<Shown | null>(null)
   // The link last handed over: what the window says is of it alone, an earlier one's refusal coming too late to say.
   const latest = useRef<DraftLink | null>(null)
+  // Links whose dialog the person closed, as Althar looked again: what it then finds is neither drafted nor said.
+  const closed = useRef(new WeakSet<DraftLink>())
 
-  /** The words under the project's composer's, the project open on its conversation, and the composer taking the focus. */
+  /** The words under the project's composer's, the project open on its coordinator's conversation, and the composer taking the focus. */
   const draftIn = (projectId: string, text: string) => {
     const key = draftKey.coordinator(projectId)
-    if (text !== '') addToDraft(key, text)
+    // The same link opened again, as a browser may hand it twice, drafts its words once.
+    const now = draftOf(key).text.trimEnd()
+    if (text !== '' && now !== text && !now.endsWith(`\n\n${text}`)) addToDraft(key, text)
     focusDraft(key)
+    // Its own conversation shows, over any aside open there, as Run's Ask brings it.
+    openCoordinator(projectId)
     void navigate({ to: '/projects/$projectId', params: { projectId }, search: { room: Room.Talk } })
   }
 
@@ -61,6 +70,7 @@ export const useLinkDrafts = (newProject: () => void) => {
     }
     void client.findProjects({ named: link.project }).then(
       (ids) => {
+        if (closed.current.has(link)) return
         // Its project found, its task is drafted, though another link came meanwhile; what's said is the last link's alone.
         const [only] = ids
         if (ids.length === 1 && only !== undefined) {
@@ -73,7 +83,8 @@ export const useLinkDrafts = (newProject: () => void) => {
         else setShown({ kind: 'several', link, ids })
       },
       (error: unknown) => {
-        if (latest.current === link) setShown({ kind: 'refused', link, refusal: { kind: 'failed', why: messageOf(error) } })
+        if (latest.current === link && !closed.current.has(link))
+          setShown({ kind: 'refused', link, refusal: { kind: 'failed', why: messageOf(error) } })
       },
     )
   }
@@ -99,8 +110,9 @@ export const useLinkDrafts = (newProject: () => void) => {
   return {
     /** Why the last link wasn't followed, while it is said; null once it is closed, or where it was. */
     refusal,
+    /** Closed, its link forgotten; a newer link's refusal, still to come, is said. */
     close: () => {
-      latest.current = null
+      if (shown !== null && shown.link !== null) closed.current.add(shown.link)
       setShown(null)
     },
     /** One of the projects a link names: its task is drafted there. */
@@ -113,10 +125,11 @@ export const useLinkDrafts = (newProject: () => void) => {
       setShown(null)
       newProject()
     },
-    /** Looking for its project again, where Althar couldn't. */
+    /** Looking for its project again, where Althar couldn't, the dialog saying so until it is found or not. */
     tryAgain: () => {
-      setShown(null)
-      if (shown !== null && shown.link !== null) follow(shown.link)
+      if (shown === null || shown.kind !== 'refused' || shown.refusal.kind !== 'failed' || shown.link === null) return
+      setShown({ ...shown, refusal: { ...shown.refusal, looking: true } })
+      follow(shown.link)
     },
   }
 }
