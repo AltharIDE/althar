@@ -14150,6 +14150,19 @@
                           }
                         ]
                       },
+                      "instructions": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/ReviewInstructions"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "keptViews": {
                         "anyOf": [
                           {
@@ -21238,6 +21251,19 @@
         "fork": {
           "type": "boolean"
         },
+        "instructions": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ReviewInstructions"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "number": {
           "maximum": 9007199254740991,
           "minimum": -9007199254740991,
@@ -21399,6 +21425,25 @@
     "ReviewDraftState": {
       "enum": ["pending", "posting", "posted", "failed", "uncertain", "discarded"],
       "type": "string"
+    },
+    "ReviewInstructions": {
+      "additionalProperties": true,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": ["repository", "path", "branch", "cut"],
+      "type": "object"
     },
     "ReviewSeverity": {
       "enum": ["blocking", "major", "minor", "nit"],
@@ -23879,6 +23924,19 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/GalleryUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "instructions": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/ReviewInstructions"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"

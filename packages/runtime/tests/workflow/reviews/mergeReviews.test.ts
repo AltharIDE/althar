@@ -22,7 +22,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { fakeConnectors, HOST, hosted, items, runtime, turns, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
 /*
@@ -184,6 +184,27 @@ describe('the review after a merge, in the same task', () => {
       assert.isUndefined(card?.afterMerge)
       const result = (yield* items(task.threadId)).filter((item) => item.kind === 'step_result').at(-1)
       assert.strictEqual((result?.content as { verdict?: unknown } | undefined)?.verdict, 'pass')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('gives its reviewer the repository’s review instructions from main, and its report names them', () => {
+    const { working, bare, github } = onGitHub()
+    writeFileSync(join(working, 'REVIEW.md'), 'Every migration needs a down step.\n')
+    git(working, 'add', 'REVIEW.md')
+    git(working, 'commit', '-q', '-m', 'Review rules')
+    git(working, 'push', '-q', bare, 'main')
+    return Effect.gen(function* () {
+      const task = yield* smallChange(working, '[review:pass]')
+      yield* mergeIt(bare, github, task.taskId)
+      yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
+      const reviewer = (yield* reviewerThread(task.taskId)) ?? assert.fail('no reviewer thread')
+      const [first] = yield* turns(reviewer)
+      assert.include(first?.prompt ?? '', 'REVIEW.md on main:\n> Every migration needs a down step.')
+      const snapshot = yield* (yield* Queries).thread(task.threadId)
+      const report = snapshot.items.findLast((item) => item.kind === 'step_result')
+      assert.deepStrictEqual(report?.kind === 'step_result' ? report.content.instructions : undefined, [
+        { repository: basename(working), path: 'REVIEW.md', branch: 'main', cut: false },
+      ])
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

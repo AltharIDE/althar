@@ -16,6 +16,7 @@ import { LAST_MESSAGE_COORDINATOR, LAST_MESSAGE_LEAD, LAST_MESSAGE_REVIEWER } fr
 import { notesOf } from '../../store/threads/notes'
 import { PAGE_VIEW_BRIEF } from '../../kit/bridges/pageBridge'
 import { type Policies, worksInOf } from '../../policy/policies'
+import { instructionsSection, taskInstructions } from '../../policy/reviewInstructions'
 import { LEAD_PLANS_FROM_PRESETS, PARTS_CHANGE, PLAN_FROM_PRESETS } from '../../agents/models/presetBrief'
 import { evidenceFolderOf } from '../../workspace/worktrees/reviewCopy'
 import { type Reviewed, reviewOf, reviewBrief as reviewingBrief } from '../../connections/codeHosts/reviewing'
@@ -141,20 +142,33 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       `What you were asked:\n\n${helper.brief}`,
     ].join('\n\n')
 
-  /** A review task's lead's brief: someone else's pull request, where its copy is, what it may do, and how it drafts. */
+  /**
+   * A review task's lead's brief: someone else's pull request, where its copy is, what it may do, the repository's own
+   * instructions for its reviewers, and how it drafts.
+   */
   const reviewTaskBrief = (thread: TaskThread, review: Reviewed) =>
     Effect.gen(function* () {
+      const instructions = yield* taskInstructions(thread.taskId, { deviceId: instance.deviceId, access: 'read' })
       return [
-        ...reviewingBrief({ cwd: thread.cwd, review, trust: thread.trust }),
+        ...reviewingBrief({ cwd: thread.cwd, review, trust: thread.trust, instructions }),
         ...askedFor(thread),
         ...(yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
     })
 
-  /** A reviewer's brief: the task, how to see the change, what it may do, and how to report. */
+  /** A reviewer's brief: the task, how to see the change, what it may do, the repository's own instructions, and how to report. */
   const reviewBrief = (thread: ReviewThread) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      // The repository's own instructions for its reviewers, from its default branch: never the change's, which may rewrite them.
+      const instructions = instructionsSection(
+        yield* taskInstructions(thread.taskId, {
+          deviceId: instance.deviceId,
+          access: 'write',
+          only: thread.repositories.map((repository) => repository.name),
+        }),
+      )
+      const instructed = instructions === null ? [] : [instructions]
       const [lead] = yield* sql<{ content: string }>`
             SELECT i.content FROM thread_items i JOIN threads t ON t.id = i.thread_id
             WHERE t.task_id = ${thread.taskId} AND t.kind = 'task' AND i.kind = 'step_result'
@@ -181,6 +195,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
                 "Only blocking and major findings come back to the person: those put the task in front of them, to have its lead fix them or leave them. Minor findings and nits stay in the task's thread, where they can read them, and ask for nothing. So report what really matters, rate each honestly, and don't pad the review with small things to make it look thorough.",
               ]
             : []),
+          ...instructed,
           "Look for what would make the change wrong or unsafe: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
           LAST_MESSAGE_REVIEWER,
           ...(yield* threadSoFar(thread.threadId)),
@@ -195,6 +210,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
           : `The change spans several repositories, each copied as the lead's work stood when this round began, side by side in ${thread.cwd}; Althar throws them away after, and nothing you do there reaches the lead. See each one's change with git diff there; new files are in it:\n${thread.repositories.map((repository) => `- ${repository.name}: ${repository.worktree}, \`git diff ${repository.baseCommit ?? 'HEAD~1'}\``).join('\n')}`,
         ...(summary === '' ? [] : [`The lead says:\n${summary}`]),
         ...(shown === '' ? [] : [shown]),
+        ...instructed,
         "Look for what would make the change wrong or unsafe to merge: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Where the lead's evidence leaves out something important the change should be seen doing, say so as a minor finding; that alone doesn't fail a review. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
         LAST_MESSAGE_REVIEWER,
         ...(yield* threadSoFar(thread.threadId)),

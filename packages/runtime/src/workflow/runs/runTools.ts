@@ -12,6 +12,7 @@ import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
 import { RuntimeConfig } from '../../store/instance/config'
 import { conventionsAt } from '../../policy/conventions'
+import { followed, taskInstructions } from '../../policy/reviewInstructions'
 import { coordinatorFolderAt } from '../../workspace/worktrees/coordinatorFolder'
 import { thisDevice } from '../../store/words/device'
 import type { GitFailed } from '../../kit/errors/errors'
@@ -828,6 +829,8 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         const current = access.taskId === null ? undefined : yield* currentRun(access.taskId)
         const attempt = current === undefined ? undefined : yield* running(current, ['review'])
         if (current === undefined || attempt === undefined) return yield* new ToolRefused({ message: 'No review is waiting on you.' })
+        // The repository's own instructions its brief gave it, which its report names, so the person sees what it went by.
+        const instructions = followed(yield* taskInstructions(current.taskId, { deviceId: instance.deviceId, access: 'write' }))
         const recorded = yield* sql.withTransaction(
           Effect.gen(function* () {
             if (!(yield* keeps(current, attempt.id, { step: 'review', verdict: reviewed.verdict, summary: reviewed.summary })))
@@ -863,6 +866,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
               verdict: reviewed.verdict,
               summary: reviewed.summary,
               findings,
+              ...(instructions.length === 0 ? {} : { instructions }),
               agentId: reviewer?.agentId ?? null,
               ...(model === null ? {} : { model }),
             })

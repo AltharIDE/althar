@@ -302,6 +302,43 @@ isn't a review task on its card, and posting the review doesn't settle it.
 Not built yet: posting on the person's word in the thread (`post_review`),
 as well as from the card.
 
+## The repository's review instructions
+
+A team writes down how it wants its code reviewed in the repository, and
+every reviewer Althar starts is given it (DEV-319): a change's reviewer, a
+check of its fixes, a review after a merge, a review task's lead, a review
+an automation started, and a task that took on a review with `add_review`.
+
+- **Two files, in this order:** `REVIEW.md` at the repository's root, which
+  Claude Code's own reviews read too, and `.althar/review.md`. Both are
+  given where both are there. An empty one is none.
+- **From the default branch, never from the change under review:** each is
+  read with `git show` from the repository's default branch as its remote
+  has it (`origin/main`), else as the checkout here has it, never from the
+  worktree's head or the pull request's. A change can't rewrite the rules it
+  is reviewed by, a pull request from outside the project least of all, and
+  a change to them holds from the next review after it merges.
+- **About 8 KB in all:** past 8,000 characters the file that runs over is
+  cut at a line's end and said to be cut, and none after it is given.
+- **Words in the brief, as the repository's:** a section of its own, just
+  before what to look for, quoted and named as the team's words rather than
+  Althar's. They allow nothing: what the reviewer may do, and how it
+  reports, stay as its role has them, and where they ask for more than
+  reading and reporting, the reviewer leaves it and says so.
+- **The review says what it went by:** its report keeps each file it was
+  given (`instructions`: the repository, the path, the branch, whether it
+  was cut), and its line in the thread opens to "Reviewed with `REVIEW.md`
+  from `main`." above its findings. A review draft keeps them as it is
+  drafted (`review_drafts.instructions`), and its card has the same line
+  above it until it is posted. Both are read again when the review reports
+  or drafts, from the same branch, so a file changed on it meanwhile is
+  named as it now stands.
+- **No file, no change:** the brief, the report and the card are as before.
+
+Not built yet: `REVIEW.md` files in the folders above a changed file, which
+Claude Code also reads, each read from the default branch the same way; and
+a link from the line to the file on its host.
+
 ## What a pull request shows of its review
 
 Where a task's change had a review before its pull request opened, and the
@@ -409,6 +446,8 @@ what goes.
 
 
 ## Changes
+
+- 6 Dec 2026: every reviewer is given the repository's own review instructions, `REVIEW.md` and `.althar/review.md` from its default branch, and its report or draft names them ([The repository's review instructions](#the-repositorys-review-instructions), DEV-319).
 
 - 20 Nov 2026: GitLab review posting publishes the summary and inline comments together from draft notes. Existing unpublished notes stay private until their author handles them.
 

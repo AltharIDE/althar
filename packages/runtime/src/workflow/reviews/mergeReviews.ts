@@ -26,6 +26,7 @@ import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { toolRefusalOf } from '../../store/tools/toolRefusal'
 import { DESCRIPTION_SHAPE } from '../../connections/codeHosts/pullRequestWords'
+import { followed, taskInstructions } from '../../policy/reviewInstructions'
 import { summarize } from '../../store/words/words'
 
 /*
@@ -297,7 +298,10 @@ export class MergeReviews extends Context.Service<
           }
         })
 
-      /** The worktree the pull request came from, the repository's checkout here its commits live in, and what Althar pushed of it. */
+      /**
+       * The worktree the pull request came from, the repository's checkout here its commits live in, and what Althar pushed
+       * of it; and the repository by name.
+       */
       const placeOf = (taskId: string, url: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -308,9 +312,10 @@ export class MergeReviews extends Context.Service<
             branch: string
             pushed: string | null
             repository: string | null
+            name: string
           }>`
             SELECT w.id, w.path, coalesce(w.base_commit, w.base_ref) AS base, coalesce(c.branch, w.branch) AS branch,
-              c.head_commit AS pushed,
+              c.head_commit AS pushed, (SELECT display_name FROM repository_bindings WHERE id = w.binding_id) AS name,
               (SELECT l.path FROM repository_locations l WHERE l.binding_id = w.binding_id AND l.device_id = ${instance.deviceId}) AS repository
             FROM workspaces w
             LEFT JOIN repository_changes c ON c.workspace_id = w.id AND c.pull_request_url = ${url}
@@ -765,6 +770,12 @@ export class MergeReviews extends Context.Service<
           const kept = report.verdict === 'changes_requested' && !found && report.findings.length > 0
           const [reviewer] = yield* sql<{ agentId: string }>`SELECT agent_id FROM provider_sessions WHERE id = ${access.sessionId}`
           const threadId = yield* taskThreadOf(row.taskId)
+          // The repository's own instructions its brief gave it, from the merged change's repository.
+          const place = yield* placeOf(row.taskId, row.url)
+          const instructions =
+            place === undefined
+              ? []
+              : followed(yield* taskInstructions(row.taskId, { deviceId: instance.deviceId, access: 'write', only: [place.name] }))
           // Its state and its report in the task's thread together: where the report can't be kept, the review still waits for
           // it, and the reviewer's Try again is taken.
           yield* sql.withTransaction(
@@ -783,6 +794,7 @@ export class MergeReviews extends Context.Service<
                   verdict: report.verdict,
                   summary: report.summary,
                   findings: report.findings,
+                  ...(instructions.length === 0 ? {} : { instructions }),
                   agentId: reviewer?.agentId ?? null,
                   ...(report.model === null ? {} : { model: report.model }),
                   afterMerge: { url: row.url, words: wordsOf(row), ...(kept ? { kept: true } : {}) },
