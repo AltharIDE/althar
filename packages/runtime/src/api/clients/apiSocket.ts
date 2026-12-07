@@ -11,6 +11,7 @@ import { Cause, Effect, Layer, Option, Schema, type Scope } from 'effect'
 import { connection } from '../api'
 import { ClientIdentities } from './identities'
 import { Instance } from '../../store/instance/instance'
+import { senderOf } from '../../store/instance/clientContext'
 
 import {
   AUTH_FRAME_LIMIT,
@@ -58,9 +59,7 @@ const accept = (port: SocketPort, secret: string) =>
     yield* identities.check(identity)
     port.setFrameLimit(MAX_SOCKET_FRAME)
     port.post({ type: 'Authenticated', identity, apiVersion: API_VERSION })
-    const sender =
-      identity.role === 'paired_device' ? { kind: 'paired_device' as const, deviceId: identity.deviceId } : { kind: 'socket' as const }
-    yield* untilPortCloses(port, Layer.launch(connection(port, sender, identity)))
+    yield* untilPortCloses(port, Layer.launch(connection(port, senderOf(identity), identity)))
   })
 
 /** A fresh private socket per launch; the descriptor is published only after the server is listening. No network interface is opened. */

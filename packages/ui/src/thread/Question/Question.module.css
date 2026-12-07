@@ -199,6 +199,19 @@
   color: var(--t-3);
   overflow-wrap: break-word;
 }
+/* where it was answered, where that wasn't here: quiet, on one line, cut short and whole on hover */
+.from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+/* after several answers, for them all: in line with what was said, past the card's padding, its mark and the gap after it */
+.lines > .from {
+  padding: 2px 12px 0 calc(12px + 11px + 8px);
+}
 .notAnswered {
   white-space: nowrap;
   color: var(--t-2);

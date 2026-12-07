@@ -34,6 +34,7 @@ import { CurrentClient } from '../store/instance/clientContext'
 import { Queries } from '../read/queries/queries'
 import { lagLogged, slowCall } from '../kit/background/lag'
 import { timestamp } from '../store/records/records'
+import type { DecisionSender } from '../store/records/envelope'
 import { Setups } from '../workspace/launches/setups'
 import * as Runtime from '../runtime'
 import { checkFiles, copyFiles, type InputFile } from '../sessions/input/sentFiles'
@@ -61,9 +62,18 @@ export const ConnectionSender = Context.Reference<MessageSender>('@althar/runtim
 })
 
 /**
- * What every area's handlers share on one connection: who is calling (`sender`, `identity`, `actorId`), how a call
- * answers the window (`api`), how a command is said (`envelope`), and the helpers more than one area uses. Built once a
- * connection, before the areas. Each area reads the services it needs itself: the kit reads only what its own helpers use.
+ * Where this connection's answers come from, as their decisions keep it: its sender, or the command line, whose own
+ * task is served as a window (`Host.serve`). Without it, its sender.
+ */
+export const AnswersFrom = Context.Reference<DecisionSender | undefined>('@althar/runtime/AnswersFrom', {
+  defaultValue: () => undefined,
+})
+
+/**
+ * What every area's handlers share on one connection: who is calling (`sender`, `identity`, `actorId`) and where its
+ * answers come from (`answersFrom`), how a call answers the window (`api`), how a command is said (`envelope`), and the
+ * helpers more than one area uses. Built once a connection, before the areas. Each area reads the services it needs
+ * itself: the kit reads only what its own helpers use.
  */
 export const apiKit = Effect.gen(function* () {
   const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
@@ -81,6 +91,7 @@ export const apiKit = Effect.gen(function* () {
     | SignIns
   const queryContext = yield* Effect.context<QueryServices>()
   const sender = yield* ConnectionSender
+  const answersFrom: DecisionSender = (yield* AnswersFrom) ?? sender
   const artifacts = yield* Artifacts
   const queries = yield* Queries
   const folders = yield* Folders
@@ -283,6 +294,7 @@ export const apiKit = Effect.gen(function* () {
     )
   return {
     sender,
+    answersFrom,
     identity,
     actorId,
     api,
