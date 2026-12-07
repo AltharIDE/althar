@@ -280,16 +280,14 @@ export const workerExecution = (
   let homeToolPort: number | undefined
   /** The worker as the person named it, or in words that start a sentence (`start`) or go in one. */
   const nameOf = (workerId: string, start = false) => named().get(workerId) ?? (start ? 'The worker' : 'the worker')
-  const behindWords = (workerId: string, why: 'offline' | 'unsent' | 'kept' | 'lost' | 'updating') =>
-    why === 'updating'
-      ? `${nameOf(workerId, true)} was asked to update before the task’s last changes there could come home, so the home’s copy is from its last checkpoint.`
-      : why === 'offline'
-        ? `${nameOf(workerId, true)} went offline before the task’s last changes there came home, so the home’s copy is from its last checkpoint.`
-        : why === 'kept'
-          ? `${nameOf(workerId, true)} isn’t connected. It keeps the task’s folder there, with its changes since the home’s copy’s last checkpoint, and they come home once it’s back.`
-          : why === 'lost'
-            ? `${nameOf(workerId, true)} stopped keeping the task’s folder before the home could take it up again, so the home’s copy is from its last checkpoint.`
-            : `${nameOf(workerId, true)} couldn’t send the task’s last changes home as its folder closed, so the home’s copy is from its last checkpoint.`
+  const behindWords = (workerId: string, why: 'offline' | 'unsent' | 'kept' | 'lost') =>
+    why === 'offline'
+      ? `${nameOf(workerId, true)} went offline before the task’s last changes there came home, so the home’s copy is from its last checkpoint.`
+      : why === 'kept'
+        ? `${nameOf(workerId, true)} isn’t connected. It keeps the task’s folder there, with its changes since the home’s copy’s last checkpoint, and they come home once it’s back.`
+        : why === 'lost'
+          ? `${nameOf(workerId, true)} stopped keeping the task’s folder before the home could take it up again, so the home’s copy is from its last checkpoint.`
+          : `${nameOf(workerId, true)} couldn’t send the task’s last changes home as its folder closed, so the home’s copy is from its last checkpoint.`
   /** The open folder of a worktree, for this worker and project, while its run is still the worker's. */
   const holdAt = (input: { readonly worktree: string; readonly workerId: string; readonly projectId: string }) => {
     const found = workspaces.get(input.worktree)
@@ -437,16 +435,12 @@ export const workerExecution = (
         const saved = yield* Effect.exit(bringHome(hold))
         hold.closing = false
         if (hold.agents + hold.commands > 0 || hold.closed) return
-        // Asked to update, it updates before its next task: a folder nothing uses there doesn't hold it, though its last work
-        // can't come home now. The worker keeps the folder as it is; the home's copy says it is from its last checkpoint.
-        const updating = saved._tag === 'Failure' && hold.agent.ownsRun() && updateAsked(hold.workerId)
-        if (updating) for (const entry of hold.entries) behindAt.set(entry.worktree, behindWords(hold.workerId, 'updating'))
-        else if (saved._tag === 'Failure' && hold.agent.ownsRun()) {
+        if (saved._tag === 'Failure' && hold.agent.ownsRun()) {
           const why = Cause.findErrorOption(saved.cause)
           hold.problem = `${behindWords(hold.workerId, 'unsent')} Its folder there stays open, with the work, until they do.${Option.isSome(why) ? ` ${why.value.message}` : ''}`
           return
-        } else if (saved._tag === 'Failure')
-          for (const entry of hold.entries) behindAt.set(entry.worktree, behindWords(hold.workerId, 'offline'))
+        }
+        if (saved._tag === 'Failure') for (const entry of hold.entries) behindAt.set(entry.worktree, behindWords(hold.workerId, 'offline'))
         hold.closed = true
         forget(hold)
         if (hold.scope !== undefined) yield* Scope.close(hold.scope, Exit.void)
@@ -1372,14 +1366,7 @@ export const workerExecution = (
           if (!pool.update(workerId, undefined, (id) => readying(id).length > 0)) throw new Error(WORKER_UPDATE_UNSUPPORTED)
           // It updates before its next task: a folder taken up again after a restart, held there only in case its lead or a
           // command joins it, is let go now, its work brought home first, so the update doesn't wait out that time.
-          for (const hold of holdsOn(workerId)) {
-            endLinger(hold)
-            // One kept open only as its last work couldn't come home: tried once more, and closed though it still can't.
-            if (hold.problem !== undefined) {
-              delete hold.problem
-              letGo(hold)
-            }
-          }
+          for (const hold of holdsOn(workerId)) endLinger(hold)
         },
         catch: (error) => (error instanceof Error ? error.message : 'Could not ask the worker to update.'),
       }),
