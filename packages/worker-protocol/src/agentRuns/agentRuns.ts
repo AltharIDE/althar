@@ -974,8 +974,17 @@ export const makeAgentWorkerPool = (
         return Promise.reject(new Error('The project setup is too large for the worker.'))
       const assets = skills === undefined ? undefined : workerSkillBundle(skills)
       const id = `war_${randomUUID().replaceAll('-', '')}`
-      if (slot === undefined || !ledger.begin(slot.workerId, { ...placement, runId: id }))
-        return Promise.reject(new Error('A previous run still owns this worker or workspace.'))
+      if (slot === undefined) return Promise.reject(new Error('The worker connection is closed.'))
+      if (!ledger.begin(slot.workerId, { ...placement, runId: id })) {
+        // Its folder's earlier run there not ended yet, as the worker last said, or a command the worker runs alone: the start
+        // waits for it as for a busy worker, and goes once it is over, rather than failing on its own predecessor and being
+        // tried again into it. Neither, the worker isn't the project's.
+        const earlier = ledger.outstanding(slot.workerId).some((one) => one.workspaceId === placement.workspaceId)
+        if (earlier) return Promise.reject(workerBusyError('An earlier run of this task there hasn’t ended yet. It starts once that has.'))
+        if (ledger.permits(slot.workerId, placement.projectId))
+          return Promise.reject(workerBusyError('The worker is running a command of its own. Its task starts once that’s done.'))
+        return Promise.reject(new Error('This worker isn’t set up for this project now.'))
+      }
       const output = new PassThrough({ highWaterMark: MAX_BUFFERED_BYTES })
       // A disconnect can arrive before a consumer has attached to either result.
       output.on('error', () => undefined)
