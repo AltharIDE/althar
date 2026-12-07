@@ -1,43 +1,166 @@
-.row {
+.worked {
+  display: block;
+}
+/* one quiet header, how long it worked, a hairline under it */
+.head {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 5px;
   width: 100%;
-  height: 30px;
+  min-height: 30px;
+  padding: 2px 0 7px;
+  border-bottom: 1px solid var(--line-2);
   font-size: 12.5px;
-  color: var(--t-2);
+  color: var(--t-3);
+  text-align: left;
+  transition: color var(--fast) var(--ease);
 }
 .took {
   flex: none;
-  font-weight: 550;
+  font-variant-numeric: tabular-nums;
 }
-.summary {
-  flex: 0 1 auto;
+/* the part of its time that took most, quieter than the time it took: smaller, in the same readable grey */
+.most {
   min-width: 0;
   overflow: hidden;
-  color: var(--t-3);
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 12px;
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
 }
-.rule {
-  flex: 1;
-  height: 1px;
-  background: var(--line-2);
-}
-.row:hover .took {
+button.head:hover,
+.worked[data-state='open'] > .head {
   color: var(--t-1);
 }
-.row:hover .rule {
-  background: var(--line-3);
+/* the ring rounds its corners, as every other row's does */
+button.head:focus-visible {
+  border-radius: var(--r-sm);
 }
-.body {
+.chevron {
+  flex: none;
+  color: var(--t-4);
+  transition:
+    transform var(--fold) var(--ease-fold),
+    opacity var(--fast) var(--ease);
+}
+.worked[data-state='open'] > .head .chevron {
+  transform: rotate(90deg);
+}
+/* at work, it opens all the same, but says so only to the pointer or the keyboard */
+.worked[data-live]:not([data-state='open']) > .head .chevron {
+  opacity: 0;
+}
+.worked[data-live] > .head:is(:hover, :focus-visible) .chevron {
+  opacity: 1;
+}
+
+/* opened: every step in order, under the header, in the same column */
+.trail {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 6px 0 4px 12px;
-  margin-left: 5px;
+  margin: 10px 0 2px 5px;
+  padding: 2px 0 2px 12px;
   box-shadow: -1px 0 0 var(--line-2);
 }
-.body > * + * {
+.trail > * + * {
   margin-top: 4px;
+}
+/* where its time went, first in the trail */
+.spent {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* at work: what it said on the way, then what it is doing now, a breath apart as the answer will be */
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+}
+.now {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--t-3);
+}
+.icon {
+  flex: none;
+  color: var(--t-4);
+}
+/* the step's words, a light passing over them as Reasoning's thinking does (its .shimmer says how): a copy of them in full
+   ink, seen through a window gliding across while the copy moves back as far, so only transforms run */
+.doing {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-3);
+  animation: step var(--enter) var(--ease-out);
+}
+@keyframes step {
+  from {
+    opacity: 0;
+  }
+}
+.sheen {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 50%;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+  pointer-events: none;
+  user-select: none;
+  animation: sweep 2.2s linear infinite;
+}
+.sheen::before {
+  content: attr(data-words);
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 200%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-1);
+  animation: stay 2.2s linear infinite;
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-175%);
+  }
+  to {
+    transform: translateX(575%);
+  }
+}
+@keyframes stay {
+  from {
+    transform: translateX(87.5%);
+  }
+  to {
+    transform: translateX(-287.5%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .head,
+  .chevron {
+    transition: none;
+  }
+  .doing {
+    animation: none;
+  }
+  .sheen {
+    display: none;
+  }
 }

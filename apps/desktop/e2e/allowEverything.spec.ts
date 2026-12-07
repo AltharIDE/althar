@@ -5,7 +5,19 @@ import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, planTask, projectSettings, say, startTask, toConversation } from './support'
+import {
+  askAboutMore,
+  launch,
+  openFirstProject,
+  planTask,
+  projectSettings,
+  say,
+  shown,
+  startTask,
+  still,
+  toConversation,
+  showPanes,
+} from './support'
 
 /*
  * Allow everything (ADR-043), as the person meets it: a new project always
@@ -33,7 +45,7 @@ const openReady = async (page: Page, title: string) => {
 const shots = process.env.ALTHAR_SHOTS
 
 const shoot = async (page: Page, name: string) => {
-  await page.waitForTimeout(400)
+  await still(page)
   if (shots) await page.screenshot({ path: join(shots, name) })
 }
 
@@ -43,7 +55,9 @@ test('allows everything on a task or a project, clearing what waits, and says so
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    // Asking about more than what can't be undone, as the person may: allowing everything is the default (ADR-097).
+    await askAboutMore(page)
     await startTask(page, 'Ship the fix')
     await openReady(page, 'Ship the fix')
 
@@ -51,7 +65,7 @@ test('allows everything on a task or a project, clearing what waits, and says so
     await say(page, 'run each make deploy; npm run deploy; ./deploy.sh')
     await expect(page.getByRole('button', { name: 'Allow all 3' })).toBeVisible()
     await expect(page.getByRole('radio', { name: /Yes, and always allow/ })).toHaveCount(0)
-    await expect(page.getByText(/meridian always asks you about this, so there’s no “always allow”/)).toBeVisible()
+    await expect(page.getByText('kestrel always asks about this.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Change it in Rules' })).toBeVisible()
     await shoot(page, 'app-burst-waiting.png')
 
@@ -72,21 +86,21 @@ test('allows everything on a task or a project, clearing what waits, and says so
     await page.keyboard.press('Escape')
 
     // Its card on the board.
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
-    await page.getByRole('radio', { name: /^Board/ }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
+    await showPanes(page, { conversation: false, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
     const cardOf = (title: string) => work.getByRole('article').filter({ hasText: title })
     await expect(cardOf('Ship the fix')).toBeVisible()
     await shoot(page, 'app-board-allowed.png')
 
     // Another task's deploys wait on the person, as a stack of its own: on the board, it needs you, and asks as ever.
-    await page.getByRole('radio', { name: /^Conversation/ }).click()
+    await showPanes(page, { conversation: true, board: false })
     await startTask(page, 'Tag the release')
     await openReady(page, 'Tag the release')
     await say(page, 'run each make deploy; npm run deploy')
     await expect(page.getByRole('button', { name: 'Allow all 2' })).toBeVisible()
-    await page.getByRole('button', { name: 'Back to meridian' }).click()
-    await page.getByRole('radio', { name: /^Board/ }).click()
+    await page.getByRole('button', { name: 'Back to kestrel' }).click()
+    await showPanes(page, { conversation: false, board: true })
     // The card shows its oldest call: the agent asked for both at once, so either may be it.
     await expect(
       cardOf('Tag the release')
@@ -95,33 +109,32 @@ test('allows everything on a task or a project, clearing what waits, and says so
     ).toBeVisible()
     await shoot(page, 'app-board-waiting.png')
 
-    // The project's switch, over the sentences it quietens; Never isn't one of them.
+    // The project's switch, asked about more since the start: turned on again, what asks takes the sentences' place (ADR-097).
     await openRules(page)
     const allowAll = page.getByRole('switch', { name: 'Allow everything' })
     await expect(allowAll).not.toBeChecked()
-    await expect(page.getByText('Off while everything is allowed.')).toHaveCount(0)
     await allowAll.click()
-    await expect(allowAll).toBeChecked()
-    await expect(page.getByText('Off while everything is allowed.')).toHaveCount(3)
-    await expect(page.getByRole('listitem', { name: 'Never' }).getByText('Off while everything is allowed.')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'What asks' })).toBeVisible()
+    await expect(allowAll).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Ask about more' })).toBeVisible()
     await shoot(page, 'app-rules-allow-everything.png')
-    await page.getByRole('radio', { name: /^Board/ }).click()
+    await showPanes(page, { conversation: false, board: true })
 
     // Turned on, the other task's stack went ahead: it waits on no one.
     await expect(cardOf('Tag the release').getByText(/make deploy|npm run deploy/)).toHaveCount(0)
     // A task planned now is up next.
-    await page.getByRole('radio', { name: /^Conversation/ }).click()
+    await showPanes(page, { conversation: true, board: false })
     await planTask(page, 'Rotate the keys')
     await expect(page.getByRole('button', { name: 'Start now' }).last()).toBeVisible()
-    await page.getByRole('radio', { name: /^Board/ }).click()
+    await showPanes(page, { conversation: false, board: true })
     await expect(cardOf('Rotate the keys')).toBeVisible()
     await shoot(page, 'app-board-cleared.png')
 
     // Its own screen shows what went ahead.
     await cardOf('Tag the release').getByRole('button', { name: 'Tag the release' }).click()
     await toConversation(page)
-    await expect(page.getByText('chosen=allow_once,allow_once')).toBeVisible()
-    await expect(page.getByText('Needs your permission')).toHaveCount(0)
+    await expect(page.getByText('chosen=allow_once,allow_once', { exact: true })).toBeVisible()
+    await expect(shown(page, 'Needs your permission')).toHaveCount(0)
     await shoot(page, 'app-project-allowed-task.png')
   } finally {
     await electronApp.close()

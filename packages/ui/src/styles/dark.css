@@ -36,12 +36,15 @@
 
   /* ---- Lines: the paper's warm white at low alpha ---- */
   --line: rgba(255, 240, 215, 0.075);
+  --field-edge: var(--line-2);
+  --field-edge-hover: var(--line-3);
   --line-2: rgba(255, 240, 215, 0.115);
   --line-3: rgba(255, 240, 215, 0.19);
 
   /* ---- Signal: lighter, to read as words; its fill deeper, so its words stay white ---- */
   --signal: #a68aff;
   --signal-bright: #b9a1ff;
+  --signal-ink: var(--signal);
   --signal-dim: rgba(166, 138, 255, 0.13);
   --selection: rgba(166, 138, 255, 0.34);
   --signal-line: rgba(166, 138, 255, 0.42);
@@ -63,6 +66,7 @@
   --danger-dim: rgba(242, 129, 111, 0.11);
   --danger-hover: rgba(242, 129, 111, 0.18);
   --ok: #5fc47e;
+  --ok-ink: var(--ok);
 
   /* ---- Roles on paper: on dark each is a lighter wash, as a hover lightens here ---- */
   --hover-paper: color-mix(in oklab, var(--paper), var(--t-1) 6%);
@@ -144,6 +148,27 @@
   --named-gutter: color-mix(in oklab, #d6a72a 26%, var(--n-1));
   --named-edge: #d6a72a;
   --named-ink: #f0d78f;
+  --terminal-paper: #25231f;
+  --terminal-selection: rgba(176, 140, 255, 0.28);
+  --terminal-selection-away: rgba(239, 234, 225, 0.1);
+  --terminal-match: #5c4a1c;
+  --terminal-match-chosen: #9a7420;
+  --ansi-black: #3a3732;
+  --ansi-red: #f2816f;
+  --ansi-green: #5fc47e;
+  --ansi-yellow: #e3c16f;
+  --ansi-blue: #7fa8f0;
+  --ansi-magenta: #e58ad2;
+  --ansi-cyan: #6cc9c4;
+  --ansi-white: #d8d2c6;
+  --ansi-bright-black: #8a8378;
+  --ansi-bright-red: #ff9c8a;
+  --ansi-bright-green: #7ad696;
+  --ansi-bright-yellow: #f0d48a;
+  --ansi-bright-blue: #9dbdf6;
+  --ansi-bright-magenta: #f0a6e0;
+  --ansi-bright-cyan: #8fdcd7;
+  --ansi-bright-white: #f5f1e9;
   --note-paper: color-mix(in oklab, #d6a72a 9%, var(--n-1));
   --note-line: color-mix(in oklab, #d6a72a 24%, var(--n-1));
   --add-ink: #c5f1d1;
@@ -173,6 +198,7 @@
   --logo-tile: var(--pressed-paper); /* a source's logo on an issue: its own dark tile, light mark */
   --logo-ink: var(--t-1);
   --logo-edge: var(--line-2);
+  --qr-tile: #e8e4da; /* a pairing QR's tile: a little dimmer, still light enough for a camera */
   --linear-tile: #5e6ad2; /* Linear keeps its brand indigo, with white */
   --linear-tile-ink: #ffffff;
   --icon-edge: drop-shadow(0 0 0.6px rgba(255, 240, 215, 0.5)); /* a dark app's icon keeps its edge */
@@ -192,17 +218,18 @@
   --glow-lift: 30%; /* a project's wash: its ink lifted toward the words, and fainter, so it reads as light */
   --glow-strength: 0.75;
   --grain-scale: 0.4; /* the light's grain: its light specks read as static on dark */
-  --gather: 0.22; /* the light gathered under an agent on first run: a hint, so the names under it read */
-  --gather-off: 0.08;
-  --wash-blend: screen; /* a hover wash on the welcome's pictures lightens */
 
   /* ---- Projects: a step lighter, for a swatch and the wash of a project's page ---- */
   --project-clay: #d4774f;
   --project-ochre: #c3a259;
+  --project-sand: #b4a285;
   --project-olive: #a3ab5a;
   --project-moss: #82b07c;
   --project-teal: #5fa8b4;
   --project-slate: #95a0ae;
+  --project-indigo: #8798d7;
+  --project-plum: #c082b2;
   --project-rose: #d27d8e;
+  --project-brick: #d57e75;
   --project-umber: #b48b77;
 }

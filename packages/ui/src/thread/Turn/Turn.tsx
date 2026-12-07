@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/CopyButton'
 import s from './Turn.module.css'
@@ -14,8 +14,8 @@ export interface TurnText {
 
 export const turnText: TurnText = { quote: 'Quote' }
 
-/** Who speaks: a model, or a voice that is not one, like the coordinator. */
-type Speaker = { model: ModelInfo; voice?: undefined } | { voice: string; model?: undefined }
+/** Who speaks: a model, or a voice that is not one, like the coordinator, with its mark where it has one. */
+type Speaker = { model: ModelInfo; voice?: undefined; mark?: undefined } | { voice: string; mark?: ReactNode; model?: undefined }
 
 export type TurnProps = RootProps<
   'article',
@@ -37,22 +37,30 @@ export type TurnProps = RootProps<
 /**
  * The agent's turn: one name for the whole turn, then whatever it holds. Its
  * actions row, when it has Copy, Quote or a note, waits for the turn to be
- * hovered or reached by keyboard.
+ * hovered or reached by keyboard. Words selected in what it said can be
+ * quoted (SelectedWords).
  */
-export function Turn({ model, voice, at, children, meta, copy, onQuote, bare, className, text, ...rest }: TurnProps) {
+export function Turn({ model, voice, mark, at, children, meta, copy, onQuote, bare, className, text, ...rest }: TurnProps) {
   const t = { ...turnText, ...text }
   const name = model ? model.name : voice
   return (
-    <article className={cx(s.turn, className)} aria-label={name} {...rest}>
+    <article className={cx(s.turn, className)} aria-label={name} data-arrivals="" data-turn="" {...rest}>
       {!bare && (
         <header className={s.head}>
-          {model ? <Model model={model} strong className={s.agent} /> : <span className={s.who}>{voice}</span>}
+          {model ? (
+            <Model model={model} strong className={s.agent} />
+          ) : (
+            <span className={cx(s.who, mark !== undefined && s.marked)}>
+              {mark}
+              {voice}
+            </span>
+          )}
           {at && <span className={s.at}>{at}</span>}
         </header>
       )}
       {children}
       {(copy !== undefined || onQuote || meta) && (
-        <div className={s.actions}>
+        <div className={s.actions} data-turn-actions="">
           {copy !== undefined && <CopyButton value={copy} text={t.copy} />}
           {onQuote && (
             <ActionButton icon="quote" onClick={onQuote}>
@@ -68,7 +76,11 @@ export function Turn({ model, voice, at, children, meta, copy, onQuote, bare, cl
 
 /** A paragraph of what the agent said. */
 export function Prose({ children, dim, className }: { children: ReactNode; dim?: boolean; className?: string }) {
-  return <p className={cx(s.prose, dim && s.dim, className)}>{children}</p>
+  return (
+    <p className={cx(s.prose, dim && s.dim, className)} data-thread-preview="">
+      {children}
+    </p>
+  )
 }
 
 /** Class for prose rendered by something else, like a stream. */

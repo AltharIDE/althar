@@ -3,15 +3,17 @@ import { useId, type ReactNode, type Ref } from 'react'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { stoppedByYou, taskStatusText } from '../../foundations/vocabularyText'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
-import { Button } from '../../primitives/Button/Button'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
+import { NextStep, NextSteps } from '../../primitives/NextStep/NextStep'
 import { StepTrack, trackOf } from '../../primitives/StepTrack/StepTrack'
 import { TaskGlyph } from '../../primitives/TaskGlyph/TaskGlyph'
 import { IssueRef, type IssueRefProps } from '../Issue/Issue'
 import s from './TaskCard.module.css'
-import { Rhythm } from '../../lib/rhythm'
+import { Rhythm } from '../../lib/dom/rhythm'
 
 /*
  * A task, once it runs: where it is, who leads it, and a way in. There is one
@@ -29,52 +31,58 @@ export interface TaskCardText {
 }
 
 export const taskCardText: TaskCardText = {
-  status: {
-    [TaskStatus.Running]: 'Running',
-    [TaskStatus.Yours]: 'Waiting on you',
-    [TaskStatus.Done]: 'Done',
-    [TaskStatus.Paused]: 'Paused',
-    [TaskStatus.Queued]: 'Waiting',
-    [TaskStatus.Stopped]: 'Stopped by you',
-  },
+  status: { ...taskStatusText, [TaskStatus.Stopped]: stoppedByYou },
   lead: 'Lead',
   answeredBy: 'Answered by',
   open: 'Open task',
   answer: 'Answer',
 }
 
-export interface TaskCardProps {
-  task: string
-  title: string
-  status: TaskStatus
-  /** Its steps, by name, in order. */
-  steps: readonly string[]
-  /** The step it is on, from 0. */
-  at: number
-  /** The furthest step it had reached, if it was sent back. */
-  seen?: number
-  /** What it is doing now, in a line. */
-  now?: string
-  /** When it started, short: 12m ago. */
-  started: string
-  lead: ModelInfo
-  /** How hard its lead thinks, in the picker's words (High); left out where it isn't known. */
-  effort?: string
-  /** A question, not a change: its lead is who answered it. */
-  question?: boolean
-  /** Where it came from. */
-  from?: IssueRefProps
-  pr?: string
-  /** Anything else for the foot, in a few words. */
-  meta?: ReactNode
-  /** Just started: it lands, and its track fills in. */
-  fresh?: boolean
-  /** Just jumped to: it flashes once. */
-  found?: boolean
-  onOpen?: (task: string) => void
-  ref?: Ref<HTMLDivElement>
-  text?: Partial<TaskCardText>
-}
+export type TaskCardProps = RootProps<
+  'article',
+  {
+    task: string
+    errands?: readonly string[] | undefined
+    title: string
+    status: TaskStatus
+    /** Its steps, by name, in order. */
+    steps: readonly string[]
+    /** The step it is on, from 0. */
+    at: number
+    /** The furthest step it had reached, if it was sent back. */
+    seen?: number
+    /** What it is doing now, in a line. */
+    now?: string
+    /** Why it stands where it does, under its title, where a word isn't enough: who stopped it, and why. */
+    why?: string
+    /** When it started, short: 12m ago. */
+    started: string
+    lead: ModelInfo
+    /** How hard its lead thinks, in the picker's words (High); left out where it isn't known. */
+    effort?: string
+    /** A question, not a change: its lead is who answered it. */
+    question?: boolean
+    /**
+     * Whether its way in answers what it asks: so by default where it waits on the person. One that waits on them for something
+     * else, as failing checks its lead brought to them, opens instead: nothing asks for an answer.
+     */
+    asks?: boolean
+    /** Where it came from. */
+    from?: IssueRefProps
+    pr?: string
+    /** Anything else for the foot, in a few words. */
+    meta?: ReactNode
+    /** Something offered about the task, quiet at the end of its foot's facts: keeping its parts as a preset. */
+    footNote?: ReactNode
+    /** Just started: it lands, and its track fills in. */
+    fresh?: boolean
+    /** Just jumped to: it flashes once. */
+    found?: boolean
+    onOpen?: (task: string) => void
+    ref?: Ref<HTMLDivElement>
+    text?: Partial<TaskCardText>
+  }
+>
 
 export function TaskCard({
   task,
@@ -84,41 +92,63 @@ export function TaskCard({
   at,
   seen = at,
   now,
+  why,
   started,
   lead,
   effort,
   question,
+  asks,
   from,
   pr,
   meta,
+  footNote,
+  errands,
   fresh,
   found,
   onOpen,
   ref,
   text,
+  className,
+  ...rest
 }: TaskCardProps) {
   const t = { ...taskCardText, ...text }
   const yours = status === TaskStatus.Yours
+  const answers = asks ?? yours
   const titleId = useId()
   return (
     <article
       ref={ref}
       data-task={task}
       data-rhythm={Rhythm.Card}
-      className={cx(s.card, s[status], fresh && s.fresh, found && s.found)}
+      className={cx(s.card, s[status], fresh && s.fresh, found && s.found, className)}
       aria-labelledby={titleId}
+      {...rest}
     >
       <div className={s.top}>
         <span className={s.status}>
           <TaskGlyph status={status} />
           {t.status[status]}
         </span>
-        {now && <span className={s.nowText}>{now}</span>}
+        {now && (
+          <span className={s.nowText} title={now}>
+            {now}
+          </span>
+        )}
         {started && <span className={s.at}>{started}</span>}
       </div>
       <p className={s.title} id={titleId}>
         {title}
       </p>
+      {why !== undefined && why !== '' && (
+        <p className={s.why} title={why}>
+          {why}
+        </p>
+      )}
+      {errands?.map((line) => (
+        <p className={s.errand} key={line} title={line}>
+          {line}
+        </p>
+      ))}
       {steps.length > 0 && (
         <StepTrack steps={trackOf(steps, at, seen, status === TaskStatus.Done)} status={status} labels fresh={fresh} className={s.track} />
       )}
@@ -137,11 +167,14 @@ export function TaskCard({
               <span className={s.prName}>{pr}</span>
             </span>
           )}
+          {footNote}
         </div>
         {onOpen && (
-          <Button variant={yours ? 'signal' : 'default'} trailingIcon="arrow" className={s.open} onClick={() => onOpen(task)}>
-            {yours ? t.answer : t.open}
-          </Button>
+          <NextSteps className={s.next}>
+            <NextStep signal={yours} arrow onPress={() => onOpen(task)}>
+              {answers ? t.answer : t.open}
+            </NextStep>
+          </NextSteps>
         )}
       </div>
     </article>

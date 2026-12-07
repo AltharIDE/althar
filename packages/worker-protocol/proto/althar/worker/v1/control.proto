@@ -1,0 +1,751 @@
+syntax = "proto3";
+
+package althar.worker.v1;
+
+// The worker initiates the stream. Authentication belongs to the transport;
+// a worker ID in a message is only a claim to check against that identity.
+service WorkerControlService {
+  rpc Connect(stream WorkerFrame) returns (stream HomeFrame);
+  rpc RunAgent(stream AgentWorkerFrame) returns (stream AgentHomeFrame);
+  rpc AgentTools(stream AgentToolsRequest) returns (stream AgentToolsResponse);
+  rpc AgentPreview(stream AgentPreviewRequest) returns (stream AgentPreviewResponse);
+}
+
+// Separate from the diagnostic exchange. One stream advertises one agent
+// execution slot. A started slot is never reattached or reassigned.
+message AgentWorkerFrame {
+  oneof payload {
+    AgentWorkerHello hello = 1;
+    AgentRunReady ready = 2;
+    AgentRunBytes output = 3;
+    AgentRunExit exit = 4;
+    AgentWorkerHeartbeat heartbeat = 5;
+    AgentSnapshotResult snapshot = 6;
+    AgentRunBytes patch = 7;
+    AgentRunBytes commits = 8;
+    AgentManagedRef managed_ready = 9;
+    AgentManagedOutput managed_output = 10;
+    AgentManagedExit managed_exit = 11;
+    AgentFileResult file_result = 12;
+    AgentFileChunk file_chunk = 13;
+    AgentRunBytes index_patch = 14;
+    AgentRunAccepted accepted = 15;
+    // How an update the home asked for went, where it ended without the
+    // worker restarting: on success it restarts, and its next hello says its
+    // new release.
+    AgentWorkerUpdateState update_state = 16;
+    // Whether a file the home put in the run's checkout was written.
+    AgentFileResult file_put_result = 17;
+    // Its answer to a resume: the run it kept going after its home's last stream for it ended, taken up on this stream,
+    // as its ready said it at its start, with the port of its tools connection on this stream.
+    AgentRunReady resumed = 18;
+    // What runs in front of a terminal's shell now, by name, each time it changes.
+    AgentTerminalFront terminal_front = 19;
+    // The files beneath a folder of the run's checkout, as file_list asked.
+    AgentFileListing file_listing = 20;
+    // Whether the refs the home brought (refs_put) are in the checkout now, at the commits it named.
+    AgentRefsResult refs_result = 21;
+  }
+}
+
+message AgentHomeFrame {
+  oneof payload {
+    AgentHomeHello hello = 1;
+    AgentRunStart start = 2;
+    AgentRunBytes input = 3;
+    AgentRunStop stop = 4;
+    AgentWorkerHeartbeat heartbeat = 5;
+    AgentRunReconcile reconcile = 6;
+    AgentRunBytes checkout = 7;
+    AgentSnapshotRequest snapshot = 8;
+    AgentRunBytes setup_chunk = 9;
+    AgentManagedStart managed_start = 10;
+    AgentManagedRef managed_stop = 11;
+    AgentPreviewOpen preview_open = 12;
+    AgentHelperStart helper_start = 13;
+    AgentManagedInput helper_input = 14;
+    AgentRunBytes skills_chunk = 15;
+    AgentManagedInput helper_skills_chunk = 16;
+    AgentManagedInput helper_checkout_chunk = 17;
+    AgentFileRequest file_request = 18;
+    // The person removed this worker from its home: it takes itself off its
+    // computer. Sent between runs, or instead of a hello to a worker the home
+    // removed while it was away.
+    AgentWorkerRemoved removed = 19;
+    // The person asked the worker to update now: it runs its own updater, as
+    // its hourly timer would. Sent between runs, and only to a worker whose
+    // hello says it updates on request.
+    AgentWorkerUpdate update = 20;
+    // A file the home puts in the run's checkout, under its .althar folder, such as a canvas's: its bytes follow in file_put_chunk
+    // frames, and the worker says whether it was written (file_put_result). Sent only to one whose capability says file_writes.
+    AgentFilePut file_put = 21;
+    AgentFileChunk file_put_chunk = 22;
+    // Takes up, on this stream, a run the worker kept going after its home's last stream for it ended: sent first, in
+    // place of a start, and only for one its hello says it kept (detached_runs).
+    AgentRunResume resume = 23;
+    // A terminal in the run's folder: a login shell in a pseudo-terminal of the given size, as a managed command. What it
+    // prints comes as managed_output and how it ended as managed_exit; what is typed goes as helper_input. Sent only to a
+    // worker whose capability says terminals.
+    AgentTerminalStart terminal_start = 24;
+    AgentTerminalSize terminal_size = 25;
+    // Holds what a terminal prints while the home's window can't keep up, and lets it go again.
+    AgentTerminalFlow terminal_flow = 26;
+    // Lists the files beneath a folder of the run's checkout. Sent only to a worker whose capability says folder_files.
+    AgentFileList file_list = 27;
+    // Branches, tags or pull requests the home fetched for the task, brought into a repository of the run's checkout as
+    // its start was: a Git bundle, thin against a commit the checkout holds, whose refs the worker sets there to the
+    // commits named. Its bytes follow in refs_chunk frames, and the worker says whether it took them (refs_result). One
+    // at a time, and sent only to a worker whose capability says ref_puts.
+    AgentRefsPut refs_put = 28;
+    AgentFileChunk refs_chunk = 29;
+  }
+}
+
+message AgentWorkerHello {
+  string worker_id = 1;
+  uint32 version = 2;
+  repeated AgentWorkerCapability capabilities = 3;
+  string journal_id = 4;
+  AgentWorkerCapacity capacity = 5;
+  bool reserve_before_transfer = 6;
+  // A worker its home set up offers each agent for any project the home grants
+  // it, as a capability whose project_id is "*". The home's grants decide.
+  bool any_project = 7;
+  // It says which of its providers are signed in on it.
+  bool reports_sign_in = 8;
+  repeated string signed_in = 9;
+  // The Althar release it runs, where it was installed from one.
+  string release = 10;
+  // What its own check found it can do, where it has checked.
+  AgentWorkerReadiness readiness = 11;
+  // It updates when its home asks (AgentWorkerUpdate): it has its updater's
+  // service. An older worker, or one set up by hand, doesn't.
+  bool updates_on_request = 12;
+  // It keeps a copy of each project's Git history and takes a send that
+  // carries only what that copy lacks: a bundle whose prerequisites are among
+  // `histories`, up to 4 GiB each. An older worker takes whole bundles of at
+  // most 128 MiB.
+  bool keeps_history = 13;
+  // The commits its copies hold, with all their history, for each project.
+  repeated AgentWorkerHistory histories = 14;
+  // It runs several tasks at once, each on a stream of its own: it keeps one stream waiting beside those at work, and
+  // opens another as one takes a run. An older worker runs one at a time, on one stream.
+  bool side_by_side = 15;
+  // Runs it kept going after their home's last stream for them ended (AgentRunStart.keep), each waiting for its home to
+  // take it up again (resume).
+  repeated string detached_runs = 16;
+  // It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
+  bool more_detached = 17;
+}
+
+// The newest commits a worker's copy of a project's history holds.
+message AgentWorkerHistory {
+  string project_id = 1;
+  repeated string commits = 2;
+}
+
+// A worker's check of itself, as its setup and its hourly timer run it: whether
+// Claude Code's sandbox starts there, which tools it has, and the models its
+// signed-in agents offer.
+message AgentWorkerReadiness {
+  bool sandbox_starts = 1;
+  // Where it doesn't: why, as a code (NoUserNamespaces, NoBubblewrap, NoSocat,
+  // Failed), and the command an administrator runs there to let it, where one would.
+  string sandbox_problem = 2;
+  string sandbox_fix = 3;
+  repeated AgentWorkerTool tools = 4;
+  repeated AgentWorkerModels models = 5;
+  // Each signed-in agent, started once as a run starts it: whether it did, and
+  // where not, why in its own words.
+  repeated AgentWorkerAgentStart agents = 6;
+}
+
+message AgentWorkerAgentStart {
+  string provider_id = 1;
+  bool starts = 2;
+  string problem = 3;
+}
+
+// A program on the worker's PATH, or one a run asks it to have first.
+message AgentWorkerTool {
+  string name = 1;
+  string version = 2;
+}
+
+message AgentWorkerModels {
+  string provider_id = 1;
+  repeated AgentWorkerModel models = 2;
+}
+
+message AgentWorkerModel {
+  string id = 1;
+  string name = 2;
+}
+
+message AgentWorkerCapacity {
+  // These refer to the worker and its workspace volume, never the home.
+  string platform = 1;
+  string architecture = 2;
+  uint32 cpu_cores = 3;
+  uint32 free_memory_mib = 4;
+  uint32 free_disk_mib = 5;
+  bool account_reserved = 6;
+  // All the memory its runs may use, free or not: the machine's, or its cgroup's budget where smaller. What its home's
+  // default for how many tasks it runs at once is worked out from. Zero from an older worker.
+  uint32 total_memory_mib = 7;
+}
+
+// A worker can only start a provider that its operator enabled for the project.
+message AgentWorkerCapability {
+  string project_id = 1;
+  string provider_id = 2;
+  bool workspace_setup = 3;
+  bool managed_commands = 4;
+  bool managed_preview = 5;
+  bool workspace_sets = 6;
+  bool helper_agents = 7;
+  bool skill_files = 8;
+  bool helper_skill_files = 9;
+  bool helper_checkouts = 10;
+  bool file_reads = 11;
+  bool workspace_index = 12;
+  // It takes files the home puts under a run checkout's .althar folder (file_put), such as a canvas's version.
+  bool file_writes = 13;
+  // It runs as many commands, helpers and terminals in a run's folder at once as its computer has room for. An older
+  // worker runs at most eight.
+  bool many_commands = 14;
+  // It opens terminals in a run's folder (terminal_start).
+  bool terminals = 15;
+  // It lists a folder's files (file_list), and reads, writes and lists at a repository set's own folder, above its
+  // repositories, by an empty workspace_id.
+  bool folder_files = 16;
+  // It opens a run's folder with no agent of its own (an empty provider_id), and keeps one going through its home's
+  // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep).
+  bool folder_runs = 17;
+  // It takes refs the home brings into a run's checkout (refs_put): a branch, a tag or a pull request fetched for the task.
+  bool ref_puts = 18;
+  // It keeps a kept run's helper agents (its lead among them) going through a connection that drops, holding what they
+  // say for the home, where the home's hello says it takes them up again (keeps_helpers): taken up with their run
+  // (AgentRunResume.helpers), each carries on from what the home last had of it.
+  bool kept_helpers = 19;
+}
+
+message AgentHomeHello {
+  string home_id = 1;
+  string worker_id = 2;
+  uint32 version = 3;
+  uint32 lease_ms = 4;
+  bool reserve_before_transfer = 5;
+  // It takes a checkpoint's patch, staged patch and commits each up to 4 GiB,
+  // through its disk. An older home takes a 16 MiB patch and 64 MiB of commits.
+  bool takes_large_checkpoints = 6;
+  // It takes up a kept run's helper agents again after its stream for them ends (AgentRunResume.helpers), so a worker
+  // that keeps them (kept_helpers) keeps them going meanwhile. An older home doesn't: theirs stop with the stream.
+  bool keeps_helpers = 7;
+}
+
+// Provider executable, provider arguments, and account credentials stay on the worker.
+message AgentRunStart {
+  string run_id = 1;
+  string project_id = 2;
+  string provider_id = 3;
+  string workspace_id = 4;
+  AgentWorkspaceSource source = 5;
+  bool tools = 6;
+  // The home's saved project setup, run from the staged task checkout.
+  AgentWorkspaceSetupSource setup = 7;
+  // Multi-repository tasks send the listed bundles in order. The primary
+  // repository's ID is workspace_id. A single source and a set are exclusive.
+  repeated AgentWorkspaceRepository repositories = 8;
+  AgentWorkspaceSetupSource skills = 9;
+  // Kept going, with its folder, for a while after its home's last stream for it ends, for the home to take up again
+  // (AgentRunResume): its commands and terminals stop then, and its helpers too unless both say they keep them
+  // (kept_helpers, keeps_helpers). Only for a run with no agent of its own.
+  bool keep = 10;
+}
+
+message AgentRunResume {
+  string run_id = 1;
+  // The helpers of the run the home takes up with it, each with how much of what it said the home has: the worker says
+  // again what comes after that, and stops any other it kept.
+  repeated AgentHelperResume helpers = 2;
+}
+
+message AgentHelperResume {
+  string command_id = 1;
+  uint64 output_received = 2;
+}
+
+// A helper taken up again with its run, with how much the worker has taken of what the home sent it: the home sends
+// again what comes after that. What it said since output_received follows as managed_output, then its managed_exit
+// where it ended meanwhile.
+message AgentHelperResumed {
+  string command_id = 1;
+  uint64 input_received = 2;
+}
+
+message AgentWorkspaceRepository {
+  string workspace_id = 1;
+  string directory = 2;
+  AgentWorkspaceSource source = 3;
+}
+
+message AgentWorkspaceSetupSource {
+  uint32 size = 1;
+  bytes sha256 = 2;
+}
+
+message AgentSkillFiles {
+  repeated AgentSkillFile files = 1;
+}
+
+message AgentSkillFile {
+  string path = 1;
+  bytes data = 2;
+  bool executable = 3;
+}
+
+message AgentWorkspaceSetup {
+  // The repository's relative project folder, or empty for its root.
+  string directory = 1;
+  repeated string commands = 2;
+  repeated AgentRepositorySetup repositories = 3;
+  // Tools the project needs that the worker installs into its own folder,
+  // without root, before the commands run: bun, node, pnpm or uv, at a version
+  // or the latest.
+  repeated AgentWorkerTool tools = 4;
+}
+
+message AgentRepositorySetup {
+  string workspace_id = 1;
+  string directory = 2;
+  repeated string commands = 3;
+}
+
+// A single Git bundle with one scoped snapshot ref, staged before launch. To a
+// worker that keeps history, its prerequisites are commits it said it holds.
+message AgentWorkspaceSource {
+  uint32 size = 1;
+  bytes sha256 = 2;
+  string head = 3;
+  // The commit, in the bundle as refs/althar/worker-index, whose tree is what the home has staged: the checkout's index
+  // is made that, so what was staged stays staged. Empty where the home sends none.
+  string index = 4;
+}
+
+message AgentRunAccepted {
+  string run_id = 1;
+}
+
+message AgentRunReady {
+  string run_id = 1;
+  // The canonical absolute path of the leased workspace on the worker.
+  string workspace_path = 2;
+  uint32 tools_port = 3;
+  AgentWorkspaceSetupResult setup = 4;
+  string skills_path = 5;
+  repeated AgentWorkerMcpCommand mcp_commands = 6;
+  // In a resume's answer: each helper it named that the worker took up again. One it named and left out is gone.
+  repeated AgentHelperResumed helpers = 7;
+}
+
+// A tool registered by name on the execution worker for this project.
+// Command arguments and credentials are provisioned on that worker.
+message AgentWorkerMcpCommand {
+  string name = 1;
+  string executable = 2;
+}
+
+message AgentWorkspaceSetupResult {
+  uint32 exit_code = 1;
+  bool timed_out = 2;
+  // A bounded tail of the command output, kept with the home’s setup record.
+  bytes output_tail = 3;
+  repeated AgentRepositorySetupResult repositories = 4;
+}
+
+message AgentRepositorySetupResult {
+  string workspace_id = 1;
+  uint32 exit_code = 2;
+  bool timed_out = 3;
+  bytes output_tail = 4;
+}
+
+// Managed commands share the assigned task checkout. They have their own
+// process group and output stream and end when its workspace lease ends.
+message AgentManagedRef {
+  string run_id = 1;
+  string command_id = 2;
+}
+
+message AgentManagedStart {
+  AgentManagedRef managed = 1;
+  string directory = 2;
+  string command = 3;
+}
+
+message AgentManagedOutput {
+  AgentManagedRef managed = 1;
+  bytes data = 2;
+}
+
+message AgentHelperStart {
+  AgentManagedRef managed = 1;
+  string directory = 2;
+  string provider_id = 3;
+  AgentWorkspaceSetupSource skills = 4;
+  AgentWorkspaceSource checkout = 5;
+}
+
+message AgentTerminalStart {
+  AgentManagedRef managed = 1;
+  string directory = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+message AgentTerminalSize {
+  AgentManagedRef managed = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+message AgentTerminalFlow {
+  AgentManagedRef managed = 1;
+  bool paused = 2;
+}
+
+message AgentTerminalFront {
+  AgentManagedRef managed = 1;
+  string name = 2;
+}
+
+message AgentManagedInput {
+  AgentManagedRef managed = 1;
+  bytes data = 2;
+}
+
+message AgentManagedExit {
+  AgentManagedRef managed = 1;
+  AgentRunOutcome outcome = 2;
+  optional uint32 exit_code = 3;
+}
+
+message AgentPreviewOpen {
+  AgentManagedRef managed = 1;
+  string tunnel_id = 2;
+  uint32 port = 3;
+}
+
+message AgentPreviewRequest {
+  oneof payload {
+    string tunnel_id = 1;
+    bytes data = 2;
+  }
+}
+
+message AgentPreviewResponse {
+  bytes data = 1;
+}
+
+message AgentRunBytes {
+  string run_id = 1;
+  bytes data = 2;
+}
+
+message AgentRunStop {
+  string run_id = 1;
+}
+
+message AgentRunReconcile {
+  string run_id = 1;
+  string workspace_id = 2;
+}
+
+message AgentRunExit {
+  string run_id = 1;
+  AgentRunOutcome outcome = 2;
+  // Present only for a confirmed process exit with an exit code.
+  optional uint32 exit_code = 3;
+  bool worker_busy = 4;
+  // Where it couldn't start: why, in words to show, such as the disk the
+  // task's checkout needs there.
+  string problem = 5;
+}
+
+enum AgentRunOutcome {
+  AGENT_RUN_OUTCOME_UNSPECIFIED = 0;
+  AGENT_RUN_OUTCOME_EXITED = 1;
+  AGENT_RUN_OUTCOME_STOPPED = 2;
+  AGENT_RUN_OUTCOME_START_FAILED = 3;
+  AGENT_RUN_OUTCOME_UNCONFIRMED = 4;
+}
+
+message AgentWorkerHeartbeat {
+  uint32 sequence = 1;
+  AgentWorkerCapacity capacity = 2;
+  // Which of its providers are signed in now, where it says: an agent signed
+  // in or out during a run reaches the home without the worker starting again.
+  bool reports_sign_in = 3;
+  repeated string signed_in = 4;
+  // Its check again, with every fourth heartbeat.
+  AgentWorkerReadiness readiness = 5;
+  // In the home’s reply, the agent programs to have ready on its worker.
+  repeated string wanted_agents = 6;
+  // In the home’s reply, its names for its workers at Althar’s relay (`w-<home>.<region>.<domain>`), in the order to try
+  // them once none of its own addresses answers (apps/relay/PROTOCOL.md, section 9). None from an older home, or one with
+  // no relay: a worker keeps the names it heard last.
+  repeated string relay_names = 7;
+}
+
+message AgentFileRef {
+  string run_id = 1;
+  string file_id = 2;
+}
+
+message AgentFileRequest {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  string relative_path = 3;
+}
+
+message AgentFileList {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  // A folder beneath the checkout, as .althar/canvases/login-flow.
+  string relative_path = 3;
+}
+
+// Each regular file beneath the folder, by its path from it, at most 512 of them; links and .git folders are left out.
+message AgentFileListing {
+  AgentFileRef file = 1;
+  bool unavailable = 2;
+  repeated AgentListedFile files = 3;
+}
+
+message AgentListedFile {
+  string path = 1;
+  uint32 size = 2;
+}
+
+message AgentFilePut {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  // Beneath the checkout's .althar folder, as .althar/canvases/login-flow/index.html: never anywhere else.
+  string relative_path = 3;
+  uint32 size = 4;
+  bytes sha256 = 5;
+}
+
+message AgentFileResult {
+  AgentFileRef file = 1;
+  bool unavailable = 2;
+  uint32 size = 3;
+  bytes sha256 = 4;
+}
+
+message AgentFileChunk {
+  AgentFileRef file = 1;
+  bytes data = 2;
+}
+
+// Refs for a repository of the run's checkout, and the bundle that carries them: `size` bytes whose SHA-256 is `sha256`.
+// Each ref is a full name under refs/remotes/, refs/tags/, refs/heads/ or refs/althar/, never the branch checked out.
+message AgentRefsPut {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  uint32 size = 3;
+  bytes sha256 = 4;
+  repeated AgentRef refs = 5;
+}
+
+message AgentRef {
+  string name = 1;
+  string commit = 2;
+}
+
+message AgentRefsResult {
+  AgentFileRef file = 1;
+  bool unavailable = 2;
+  // Where it is unavailable: why, in words to show, such as what the checkout lacks.
+  string problem = 3;
+}
+
+message AgentSnapshotRequest {
+  string run_id = 1;
+  string base_tree = 2;
+  string base_head = 3;
+  // Either the task repository ID or an active helper's scoped command ID.
+  string workspace_id = 4;
+  bool capture_index = 5;
+}
+
+// A Git binary patch against the requested tree. The home verifies its own
+// workspace before applying it. Failure leaves the worker checkout in place.
+message AgentSnapshotResult {
+  string run_id = 1;
+  string tree = 2;
+  uint32 size = 3;
+  bytes sha256 = 4;
+  bool unavailable = 5;
+  string head = 6;
+  uint32 commits_size = 7;
+  bytes commits_sha256 = 8;
+  string workspace_id = 9;
+  AgentSnapshotIndex index = 10;
+  // Where it is unavailable: why, in words to show, such as what is too large.
+  string problem = 11;
+}
+
+message AgentSnapshotIndex {
+  string tree = 1;
+  uint32 size = 2;
+  bytes sha256 = 3;
+}
+
+// A connection to just the home tool server for this active run. Tool
+// authority still travels in the request's session-specific bearer token.
+message AgentToolsRequest {
+  oneof payload {
+    string run_id = 1;
+    bytes data = 2;
+  }
+}
+
+message AgentToolsResponse {
+  bytes data = 1;
+}
+
+message WorkerFrame {
+  oneof payload {
+    WorkerHello hello = 1;
+    DiagnosticClaim diagnostic_claim = 2;
+    DiagnosticResult diagnostic_result = 3;
+    DiagnosticRenew diagnostic_renew = 4;
+    DiagnosticLog diagnostic_log = 5;
+  }
+}
+
+message HomeFrame {
+  oneof payload {
+    HomeHello hello = 1;
+    DiagnosticOffer diagnostic_offer = 2;
+    DiagnosticStart diagnostic_start = 3;
+    DiagnosticLease diagnostic_lease = 4;
+  }
+}
+
+// The first worker frame declares an inclusive range of supported versions.
+// Both endpoints reject zero, inverted ranges and unsupported selections.
+message WorkerHello {
+  string worker_id = 1;
+  uint32 min_version = 2;
+  uint32 max_version = 3;
+  bool accepts_diagnostics = 4;
+  bool renews_diagnostic_lease = 5;
+  bool streams_diagnostic_logs = 6;
+  bool accepts_project_commands = 7;
+}
+
+// The first home frame binds this stream to one authenticated, negotiated session.
+message HomeHello {
+  string home_id = 1;
+  string worker_id = 2;
+  string session_id = 3;
+  uint32 version = 4;
+  bool supports_diagnostics = 5;
+  bool supports_diagnostic_lease_renewal = 6;
+  bool supports_diagnostic_logs = 7;
+  bool supports_project_commands = 8;
+}
+
+// A lease of zero requests reconciliation without granting a new start.
+message DiagnosticOffer {
+  string attempt_id = 1;
+  string fence = 2;
+  uint32 claimable_for_ms = 3;
+  ProjectCommand project_command = 4;
+}
+
+// The worker operator resolves this reference locally. No paths or argv are sent.
+message ProjectCommand {
+  string project_id = 1;
+  string command_name = 2;
+}
+
+message DiagnosticClaim {
+  string attempt_id = 1;
+  string fence = 2;
+}
+
+// A home persists the claim before sending this once. Zero means reconcile.
+message DiagnosticStart {
+  string attempt_id = 1;
+  string fence = 2;
+  uint32 run_for_ms = 3;
+}
+
+enum DiagnosticOutcome {
+  DIAGNOSTIC_OUTCOME_UNSPECIFIED = 0;
+  DIAGNOSTIC_OUTCOME_SUCCEEDED = 1;
+  DIAGNOSTIC_OUTCOME_FAILED = 2;
+  DIAGNOSTIC_OUTCOME_UNKNOWN = 3;
+  DIAGNOSTIC_OUTCOME_CANCELLED = 4;
+}
+
+message DiagnosticResult {
+  string attempt_id = 1;
+  string fence = 2;
+  DiagnosticOutcome outcome = 3;
+  bytes output = 4;
+}
+
+// Available only when both peers negotiate renewal. Sequence starts at one.
+// A request is only valid on the stream that received the original start.
+message DiagnosticRenew {
+  string attempt_id = 1;
+  string fence = 2;
+  uint32 sequence = 3;
+}
+
+// A renewal confirms the current authority and never authorizes another start.
+// A zero grant requests cancellation only for a negotiated project command.
+message DiagnosticLease {
+  string attempt_id = 1;
+  string fence = 2;
+  uint32 sequence = 3;
+  uint32 run_for_ms = 4;
+}
+
+// Raw stdout, emitted before the result on the claiming stream. Offsets are
+// contiguous byte offsets from zero, independent of character encoding.
+message DiagnosticLog {
+  string attempt_id = 1;
+  string fence = 2;
+  uint32 offset = 3;
+  bytes output = 4;
+}
+
+message AgentWorkerRemoved {}
+
+message AgentWorkerUpdate {}
+
+// Where an update the home asked for got to, as the worker's updater said.
+message AgentWorkerUpdateState {
+  AgentWorkerUpdateOutcome outcome = 1;
+  // The newest release its updater found, where it says.
+  string version = 2;
+  // Why it failed, in the updater's own words; at most 512 characters.
+  string message = 3;
+}
+
+enum AgentWorkerUpdateOutcome {
+  AGENT_WORKER_UPDATE_OUTCOME_UNSPECIFIED = 0;
+  // Its updater started: it restarts into the new release once it has it.
+  AGENT_WORKER_UPDATE_OUTCOME_STARTED = 1;
+  // No newer release it trusts.
+  AGENT_WORKER_UPDATE_OUTCOME_CURRENT = 2;
+  // Something of its own runs: it updates later, between runs.
+  AGENT_WORKER_UPDATE_OUTCOME_WAITING = 3;
+  AGENT_WORKER_UPDATE_OUTCOME_FAILED = 4;
+}

@@ -7,8 +7,6 @@
 
 .failure {
   margin: 16px 0 0;
-  color: var(--danger);
-  font-size: 13px;
   /* Some say what git said, line by line. */
   white-space: pre-line;
 }
@@ -27,4 +25,13 @@
   line-height: 1.45;
   color: var(--t-3);
   text-wrap: pretty;
+}
+
+/* Up next's line over what is held back for now: in the load meter's warm, as it says the same of this computer. Its
+   words stay whole, the way to the meter going under them where the lane is narrow. */
+.held {
+  color: var(--warm);
+}
+.heldLink {
+  font-size: 11.5px;
 }

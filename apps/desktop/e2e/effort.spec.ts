@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, say } from './support'
+import { launch, openMadeProject, say, toFirstProject } from './support'
 
 /*
  * The effort the coordinator picks for a step, in a real window with the
@@ -24,20 +24,24 @@ test('shows on the plan the effort the coordinator picked for its lead, which th
   const { electronApp, page } = await launch(home)
   try {
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
+    await toFirstProject(page)
     await page
       .getByRole('list', { name: 'Repositories for the project' })
-      .getByRole('checkbox', { name: /meridian/ })
+      .getByRole('checkbox', { name: /kestrel/ })
       .click()
     await page.getByRole('button', { name: /Make the project/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openMadeProject(page)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await say(page, 'Rework how the cache expires. [coordinator:plan-effort] [coordinator:plan-no-review] [lead:finish]')
 
     // The lead at the coordinator's effort, on its card with the time it starts.
     const lead = page.getByRole('button', { name: /^Lead for this task: .*Large High$/ })
-    await expect(lead).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByText(/^Starts in \d+s$/)).toBeVisible()
+    await expect(lead).toBeVisible()
+    // Up next on the board beside says the same.
+    const conversation = page.getByRole('region', { name: 'Conversation' })
+    await expect(conversation.getByText(/^Starts in \d+s$/)).toBeVisible()
     await page.getByRole('button', { name: 'Hold' }).click()
-    await expect(page.getByText('Held. Starts when you say')).toBeVisible()
+    await expect(conversation.getByText('Held', { exact: true })).toBeVisible()
     const plan = page.locator('div[data-rhythm]', { has: lead }).last()
     await plan.screenshot({ path: 'test-results/plan-effort.png', animations: 'disabled' })
     await page.screenshot({ path: 'test-results/plan-effort-window.png', animations: 'disabled' })
@@ -51,7 +55,7 @@ test('shows on the plan the effort the coordinator picked for its lead, which th
     // Started, its card says what its lead is on.
     await page.getByRole('button', { name: 'Start', exact: true }).click()
     const task = page.getByRole('article', { name: 'Rework how the cache expires' })
-    await expect(task.getByText('Low', { exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect(task.getByText('Low', { exact: true })).toBeVisible()
     await expect(task.getByText(/Large/)).toBeVisible()
     await task.screenshot({ path: 'test-results/task-effort.png', animations: 'disabled' })
   } finally {

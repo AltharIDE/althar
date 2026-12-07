@@ -25,7 +25,7 @@
   /* ---- Ink ---------------------------------------------------------------*/
   --t-1: #141417; /* primary */
   --t-2: #45454c; /* secondary */
-  --t-3: #6f6f77; /* tertiary — metadata */
+  --t-3: #63636b; /* tertiary — metadata */
   --t-4: #9a99a0; /* quaternary — disabled, faint scaffolding */
 
   /* ---- Lines -------------------------------------------------------------
@@ -34,11 +34,14 @@
   --line: rgba(20, 20, 28, 0.07);
   --line-2: rgba(20, 20, 28, 0.11);
   --line-3: rgba(20, 20, 28, 0.18);
+  --field-edge: #85858b; /* a field's edge: 3:1 against the page (WCAG 1.4.11) */
+  --field-edge-hover: #6c6c73;
 
   /* ---- Signal ------------------------------------------------------------
      Violet means exactly one thing: this requires a person.                 */
   --signal: #7a3ff0;
   --signal-bright: #6a2fd6;
+  --signal-ink: #6a2fd6; /* violet as words on its own wash (a status chip): --signal itself reads 4.3:1 there */
   --signal-dim: rgba(122, 63, 240, 0.1);
   --selection: rgba(122, 63, 240, 0.1); /* selected text */
   --signal-line: rgba(122, 63, 240, 0.32);
@@ -63,6 +66,7 @@
   --danger-dim: rgba(196, 64, 47, 0.07);
   --danger-hover: rgba(196, 64, 47, 0.12);
   --ok: #2e8c46;
+  --ok-ink: #237a3a; /* green as words: --ok is for marks, this reads at 4.5:1 */
 
   /* ---- Roles on paper -----------------------------------------------------
      What sits on a raised sheet, by what it does. On paper each is a shade
@@ -108,6 +112,14 @@
   --lift-pop: 0 1px 2px rgba(60, 50, 30, 0.06), 0 10px 24px -12px var(--shadow); /* popovers and menus */
   /* shadows are neutral and short: paper lifting off paper, never a glow */
   --traffic: #d0cbc0;
+  /* under a desktop's close button as it is pointed at (Windows'), white glyph on it: the same in both schemes */
+  --window-close: #c42b1c;
+  --window-close-yaru: #e95420; /* Ubuntu's orange, where Yaru is the theme */
+  --on-window-close: #ffffff;
+  /* KDE's softer close: a light red disc as it is pointed at, deeper pressed, a dark glyph on it (7.9:1, 6:1 pressed) */
+  --window-close-soft: #f0909a;
+  --window-close-soft-pressed: #e66f7c;
+  --on-window-close-soft: #2a0b0f;
 
   /* ---- Frost --------------------------------------------------------------
      A panel the page shows through, the way the Mac's Control Center is:
@@ -181,6 +193,33 @@
   --named-gutter: #f5e2a0;
   --named-edge: #d6a72a;
   --named-ink: #5c4300;
+
+  /* ---- The person's terminals -------------------------------------------
+     A terminal in the window's own paper, its sixteen colours the syntax
+     inks' kin: each readable on that paper at 4.5:1, the bright ones a step
+     on, and white a grey that still shows on white, as an editor's light
+     terminal has it. Found matches in the named line's yellow.              */
+  --terminal-paper: #ffffff;
+  --terminal-selection: rgba(122, 63, 240, 0.2);
+  --terminal-selection-away: rgba(20, 20, 28, 0.09);
+  --terminal-match: #f5e2a0;
+  --terminal-match-chosen: #e4b53e;
+  --ansi-black: #141417;
+  --ansi-red: #b8382a;
+  --ansi-green: #237a3a;
+  --ansi-yellow: #8a6200;
+  --ansi-blue: #1a56a6;
+  --ansi-magenta: #a3217b;
+  --ansi-cyan: #0b6f73;
+  --ansi-white: #6b6a70;
+  --ansi-bright-black: #63636b;
+  --ansi-bright-red: #d1452f;
+  --ansi-bright-green: #2e8c46;
+  --ansi-bright-yellow: #a37400;
+  --ansi-bright-blue: #2f6fd0;
+  --ansi-bright-magenta: #c13a97;
+  --ansi-bright-cyan: #128287;
+  --ansi-bright-white: #8d8c92;
   /* a word over a file's lines about what they are: as they were, past the end, cut */
   --note-paper: #fdf7e3;
   --note-line: #efe2b6;
@@ -214,14 +253,85 @@
   /* ---- Scale and air -----------------------------------------------------*/
   --sp: 1.15; /* air inside the working surfaces */
   --measure: 700px; /* how wide the conversation and the task read */
+  --page-width: 1320px; /* how wide a full page grows on a big screen: Settings, Artifacts, Automations */
+  --page-inline: clamp(16px, 3vw, 48px); /* a full page's margins, closing as the window narrows */
 
-  /* ---- Motion ------------------------------------------------------------*/
+  /* ---- Motion ------------------------------------------------------------
+     Named by what happens (DESIGN.md, Motion): something arrives or answers
+     (enter), goes, quicker than it came (exit), already on screen goes
+     somewhere else (move, a spring), or is pressed. Hover and colour stay
+     quick (fast). Only transform and opacity move. The springs are
+     lib/motion/motion.ts's, sampled as linear() curves; tests/tokens keeps them
+     the same. */
   --ease: cubic-bezier(0.22, 0.61, 0.24, 1);
-  --fast: 110ms;
+  --fast: 110ms; /* hover, colour, a control's state */
   --base: 180ms;
   --slow: 260ms;
   --fold: 320ms; /* anything that opens */
   --ease-fold: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1); /* quick off the mark, a long soft landing */
+  --enter: 200ms; /* arrives or answers: an overlay, a new row */
+  --exit: 140ms; /* goes, quicker than it came */
+  --stream-in: 700ms; /* a word as it streams in, from dim to bright (Markdown/fresh.tsx's FADE) */
+  --scale-pop: 0.96; /* an overlay grows from its trigger from here, never from nothing */
+  --scale-press: 0.97; /* a button under the pointer */
+  --press: 140ms;
+  --move: 406ms; /* on screen, going elsewhere: a reorder, a card changing lanes */
+  --ease-move: linear(
+    0,
+    0.0473,
+    0.1561,
+    0.2901,
+    0.4268,
+    0.5531,
+    0.6627,
+    0.7535,
+    0.8258,
+    0.8815,
+    0.9231,
+    0.9531,
+    0.974,
+    0.988,
+    0.997,
+    1.0022,
+    1.005,
+    1.0061,
+    1.0062,
+    1.0058,
+    1.005,
+    1.0041,
+    1.0033,
+    1.0025,
+    1
+  ); /* a spring: most of the way in 150 ms, half a percent past, settled */
+  --slide: 351ms; /* a selection moving between choices */
+  --ease-slide: linear(
+    0,
+    0.0507,
+    0.1672,
+    0.3098,
+    0.4539,
+    0.5856,
+    0.698,
+    0.7893,
+    0.8601,
+    0.9129,
+    0.9507,
+    0.9765,
+    0.9932,
+    1.0032,
+    1.0086,
+    1.0108,
+    1.011,
+    1.0101,
+    1.0087,
+    1.0071,
+    1.0055,
+    1.0041,
+    1.003,
+    1.002,
+    1
+  ); /* a quicker spring, a hair of overshoot */
 
   /* ---- The thread ----------------------------------------------------------
      Four levels, so a thread never reads as one grey block: who is speaking,
@@ -241,11 +351,15 @@
      A project's mark in its own inks, the same in every theme (ProjectMark). */
   --mark-clay: #b4532a;
   --mark-ochre: #8a6d2f;
+  --mark-sand: #998a71;
   --mark-olive: #6b7330;
   --mark-moss: #4f7a4a;
   --mark-teal: #2f6f7a;
   --mark-slate: #56616e;
+  --mark-indigo: #4e5c96;
+  --mark-plum: #814a76;
   --mark-rose: #a24d5c;
+  --mark-brick: #923b34;
   --mark-umber: #6e4b3a;
 
   /* ---- Projects --------------------------------------------------------------
@@ -254,10 +368,14 @@
      say what runs and what waits on you. */
   --project-clay: #b4532a;
   --project-ochre: #8a6d2f;
+  --project-sand: #998a71;
   --project-olive: #6b7330;
   --project-moss: #4f7a4a;
   --project-teal: #2f6f7a;
   --project-slate: #56616e;
+  --project-indigo: #4e5c96;
+  --project-plum: #814a76;
   --project-rose: #a24d5c;
+  --project-brick: #923b34;
   --project-umber: #6e4b3a;
 }

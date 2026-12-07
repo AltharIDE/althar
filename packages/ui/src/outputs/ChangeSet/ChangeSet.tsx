@@ -1,28 +1,34 @@
-import { useState, type ReactNode } from 'react'
+import { Children, useState, type ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import type { CodeHost } from '../../foundations/codeHost'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { ChangeState, CheckState } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import { safeHref } from '../../lib/safeHref'
+import { cx } from '../../lib/dom/cx'
+import { safeHref } from '../../lib/dom/safeHref'
 import { Button } from '../../primitives/Button/Button'
 import { Checks, type ChangeCheck } from '../../primitives/Checks/Checks'
 import { Delta, FileChanges, type ChangedFile } from '../../primitives/FileChanges/FileChanges'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
-import { Model, type ModelInfo } from '../../primitives/Model/Model'
+import { MergeFeel, type MergeFeelStage } from '../../primitives/MergeFeel/MergeFeel'
+import { ModelList, type ModelInfo } from '../../primitives/Model/Model'
+import { Problem } from '../../primitives/Problem/Problem'
 import s from './ChangeSet.module.css'
+import { type ChecksWent, type MergeNeed, MergeNeeds, mergeNeedsText, type MergeNeedsText } from './MergeNeeds'
 
 /*
  * What a task changed, beside what it is, for deciding on it: each thing
  * said once. Its pull requests, each the one link to its host; work with
- * none says where its branch is. Its checks in a line, what failed named,
- * opening to the list; its review in a line, by whom. Then what can be done
- * now, which the page gives: one button, or two where it is a choice. Under
- * it, how big it is with the one way into the diff, and its files by folder,
- * the most first, each opening to its files.
+ * none, its branch by name, and what of it isn't pushed, if anything. Its
+ * checks in a line, what failed named, opening to the list, and once they
+ * pass, how they went; its review in a line, by whom. Then what can be done
+ * now, which the page gives: one button, or two where it is a choice, beside
+ * the facts where the card is wide and under them where it is narrow. Under
+ * it all, how big it is with the one way into the diff, and its files: each
+ * listed with its lines, under its folder where folders hold several; past
+ * twenty, by folder, the most first, each opening to its files.
  */
 
 export interface PullRequest {
@@ -46,33 +52,32 @@ export interface ChangeReview {
 export interface ChangeSetText {
   /** What the card is, read out. */
   label: string
-  /** Said beside its pull request where it isn't open for accepting; on its branch with no remote, in its place. */
+  /** Said beside its pull request where it isn't open for accepting; with no pull request and no branch named, in its place. */
   state: Record<ChangeState, string>
   /** A pull request by its number, alone: PR #258. */
   pr: (n: number) => string
-  /** One of several, by its repository: meridian-api #1187. */
+  /** One of several, by its repository: kestrel-api #1187. */
   named: (repo: string, n: number) => string
   onHostLabel: (repo: string, n: number, host: string) => string
-  /** Work on its branch, as its remote has it: not there yet, behind by some commits, or there. */
-  notOn: (remote: string) => string
-  behindOn: (n: number, remote: string) => string
-  on: (remote: string) => string
+  /** Work on its branch: its commits the remote doesn't have, and its files with changes no commit has, which no push takes. */
+  unpushed: (n: number) => string
+  uncommitted: (n: number) => string
   /** The host's page for a new pull request from the branch, pushed without a connection. */
   newPullRequest: (host: string | undefined) => string
-  checksPassed: (n: number) => string
+  checksPassed: (n: number, skipped?: number) => string
   checksFailed: (names: readonly string[]) => string
   checksRunning: (passed: number, total: number) => string
   checksHeld: (name: string) => string
   /** Before any check has started, as on a pull request just opened. */
   noChecks: string
+  /** How its checks went, after the line that says they passed: on the first push, on every push, after 2 fixes. */
+  went: (went: ChecksWent) => string
   /** Opens the list of its checks, read out. */
   checks: string
   reviewed: Record<'passed' | 'failed' | 'running', string>
   files: (n: number) => string
   diff: string
   openFile: (path: string) => string
-  /** The folder for files at the top of the repository. */
-  root: string
   more: (n: number) => string
   fewer: string
 }
@@ -83,26 +88,30 @@ export const changeSetText: ChangeSetText = {
     [ChangeState.Draft]: 'Draft',
     [ChangeState.Ready]: 'Ready to accept',
     [ChangeState.Merged]: 'Merged',
+    [ChangeState.Queued]: 'In the merge queue',
     [ChangeState.Branch]: 'On its branch',
   },
   pr: (n) => `PR #${n}`,
   named: (repo, n) => `${repo.slice(repo.lastIndexOf('/') + 1)} #${n}`,
   onHostLabel: (repo, n, host) => `Open ${repo} #${n} on ${host}`,
-  notOn: (remote) => `Not on ${remote} yet`,
-  behindOn: (n, remote) => (n === 1 ? `1 commit not on ${remote} yet` : `${n} commits not on ${remote} yet`),
-  on: (remote) => `On ${remote}`,
+  unpushed: (n) => (n === 1 ? '1 commit not pushed' : `${n.toLocaleString('en-US')} commits not pushed`),
+  uncommitted: (n) => (n === 1 ? 'Uncommitted changes in 1 file' : `Uncommitted changes in ${n.toLocaleString('en-US')} files`),
   newPullRequest: (host) => (host === undefined ? 'Open a pull request' : `Open a pull request on ${host}`),
-  checksPassed: (n) => (n === 1 ? '1 check passed' : `${n} checks passed`),
+  checksPassed: (n, skipped = 0) => {
+    const ran = n - skipped
+    if (skipped === 0) return n === 1 ? '1 check passed' : `${n} checks passed`
+    return ran === 0 ? `${skipped} skipped` : `${ran} ${ran === 1 ? 'check' : 'checks'} passed, ${skipped} skipped`
+  },
   checksFailed: (names) => (names.length === 1 ? `${names[0] ?? ''} failed` : `${names.length} checks failed: ${names.join(', ')}`),
   checksRunning: (passed, total) => `${passed} of ${total} checks passed, the rest running`,
   checksHeld: (name) => `${name} waits on your call`,
   noChecks: 'No checks have run yet',
+  went: mergeNeedsText.went,
   checks: 'Its checks',
   reviewed: { passed: 'Reviewed by', failed: 'Changes asked by', running: 'Being reviewed by' },
   files: (n) => (n === 1 ? '1 file' : `${n.toLocaleString('en-US')} files`),
   diff: 'Review the diff',
   openFile: (path) => `Open the diff of ${path}`,
-  root: 'Top level',
   more: (n) => `${n} more folders`,
   fewer: 'Fewer folders',
 }
@@ -112,16 +121,33 @@ export interface ChangeSetProps {
   /** Where its pull requests live; none for work on its branch. */
   host?: CodeHost
   prs: readonly PullRequest[]
+  /** Work on its branch, with no pull request: the branch, by name, which heads the card. */
+  branch?: string
   /** Work on its branch, as its remote has it: the remote's name, whether it has the branch, and how many commits it doesn't have. */
   remote?: { readonly name: string; readonly pushed: boolean; readonly ahead: number }
+  /** Work on its branch: how many of its files have changes not committed yet, which no push takes. */
+  uncommitted?: number
+  /** What pushes the commits its remote doesn't have, beside them: a quiet button. */
+  push?: ReactNode
   /** A line under where it stands, where there is more to it: merged here, and whether its remote has it. */
   note?: ReactNode
-  /** Its host's checks; without them, no line for them, and with none yet, a line saying so. */
+  /** Its host's checks; without them, no line for them, and with none yet, a line saying so, unless it merged: none will run now. */
   checks?: readonly ChangeCheck[]
+  /** How its checks went (DEV-200), said on their line once it says they passed; without it, nothing. */
+  went?: ChecksWent
+  /**
+   * What merging it needs on its host, each ticked, crossed or waiting (DEV-204): in place of its checks' line, its checks'
+   * line among them, opening to its checks. Without it, its checks' line alone.
+   */
+  needs?: readonly MergeNeed[]
+  /** The branch it merges into, which its needs name: main. */
+  target?: string
+  /** Words for its needs. */
+  needsText?: Partial<MergeNeedsText>
   review?: ChangeReview
-  /** What can be done with it now: one button, or two where it's a choice. The first is as wide as the card. */
+  /** What can be done with it now: one button, or two where it's a choice; the first is the one to press. */
   actions?: ReactNode
-  /** Why the last action did not go through. */
+  /** Why the last action did not go through, as a problem under the buttons: a line or two, with a quiet button where one puts it right. */
   error?: ReactNode
   /** Open the whole diff. */
   onReviewDiff?: () => void
@@ -129,7 +155,7 @@ export interface ChangeSetProps {
   diffKey?: string
   /** Open one file's diff. Without it, files are not links. */
   onOpenFile?: (path: string) => void
-  /** How many folders show before the rest are a press away. */
+  /** Past twenty files, how many folders show before the rest are a press away. */
   folders?: number
   className?: string
   text?: Partial<ChangeSetText>
@@ -139,9 +165,16 @@ export function ChangeSet({
   state,
   host,
   prs,
+  branch,
   remote,
+  uncommitted = 0,
+  push,
   note,
   checks,
+  went,
+  needs,
+  target,
+  needsText,
   review,
   actions,
   error,
@@ -159,24 +192,44 @@ export function ChangeSet({
     reviewed: { ...changeSetText.reviewed, ...text?.reviewed },
   }
   const files = prs.flatMap((pr) => pr.files)
+  const acting = actions !== undefined && actions !== null && actions !== false
+  // Wide, one or two buttons sit beside what they act on; more, as several repositories' are, get a row of their own under it.
+  const many = Children.toArray(actions).length > 2
+  // Merged with no checks, none will run: nothing to say of them.
+  const checked = checks !== undefined && (checks.length > 0 || state !== ChangeState.Merged)
+  // The files at the top of the repository are under its name; in a task of several, each path starts with its own.
+  const root = nameOf(prs[0]?.repo ?? '')
   return (
     <article className={cx(s.change, className)} aria-label={t.label}>
-      <div className={s.decide}>
+      <div className={cx(s.decide, acting && !many && s.acting)}>
         <div className={s.facts}>
-          <Head state={state} host={host} prs={prs} remote={remote} t={t} />
+          <Head state={state} host={host} prs={prs} branch={branch} remote={remote} uncommitted={uncommitted} push={push} t={t} />
           {note !== undefined && <p className={s.note}>{note}</p>}
-          {(checks !== undefined || review !== undefined) && (
-            <div className={s.lines}>
-              {checks !== undefined && <ChecksLine checks={checks} t={t} />}
-              {review !== undefined && <ReviewLine review={review} t={t} />}
-            </div>
-          )}
+          {/* its lines, a list: one rhythm down it, whatever the line holds */}
+          <div className={s.rows}>
+            {needs !== undefined && needs.length > 0 && (
+              <MergeNeeds
+                needs={needs}
+                host={host?.name ?? ''}
+                {...(target === undefined ? {} : { target })}
+                {...(checks === undefined ? {} : { checks })}
+                {...(went === undefined ? {} : { went })}
+                {...(needsText === undefined ? {} : { text: needsText })}
+              />
+            )}
+            {((checked && (needs === undefined || needs.length === 0)) || review !== undefined) && (
+              <div className={s.lines}>
+                {checked && (needs === undefined || needs.length === 0) && <ChecksLine checks={checks ?? []} went={went} t={t} />}
+                {review !== undefined && <ChangeReviewLine review={review} t={t} />}
+              </div>
+            )}
+          </div>
         </div>
-        {actions !== undefined && actions !== null && actions !== false && <div className={s.actions}>{actions}</div>}
+        {acting && <div className={s.actions}>{actions}</div>}
         {error && (
-          <p className={s.error} role="alert">
+          <Problem size="small" className={s.problem}>
             {error}
-          </p>
+          </Problem>
         )}
       </div>
       {files.length > 0 && (
@@ -190,18 +243,41 @@ export function ChangeSet({
               </Button>
             )}
           </div>
-          <Folders files={files} shown={folders} onOpenFile={onOpenFile} t={t} />
+          <ChangeFiles files={files} root={root} folders={folders} onOpenFile={onOpenFile} t={t} />
         </div>
       )}
+      <MergeFeel stage={feelOf[state] ?? null} />
     </article>
   )
 }
 
-/** Its pull requests, each the one link to its host, with where it stands where it isn't open; work with none, where its branch is. */
-function Head({ state, host, prs, remote, t }: Pick<ChangeSetProps, 'state' | 'host' | 'prs' | 'remote'> & { t: ChangeSetText }) {
+/** Where its merge stands, as its feel plays it: Merging shows on its button, in its actions. */
+const feelOf: Partial<Record<ChangeState, MergeFeelStage>> = {
+  [ChangeState.Ready]: 'ready',
+  [ChangeState.Queued]: 'queued',
+  [ChangeState.Merged]: 'merged',
+}
+
+/** A repository by its name alone: `kestrel-api` for `stripe-internal/kestrel-api`. */
+const nameOf = (repo: string) => repo.slice(repo.lastIndexOf('/') + 1)
+
+/**
+ * Its pull requests, each the one link to its host, with where it stands where it isn't open. Work with none: its branch, what of
+ * it isn't pushed, and, where Althar can't open its pull request, the host's page for one.
+ */
+function Head({
+  state,
+  host,
+  prs,
+  branch,
+  remote,
+  uncommitted,
+  push,
+  t,
+}: Pick<ChangeSetProps, 'state' | 'host' | 'prs' | 'branch' | 'remote' | 'push'> & { uncommitted: number; t: ChangeSetText }) {
   const several = prs.length > 1
   const numbered = prs.filter((pr) => pr.number !== undefined)
-  const said = state === ChangeState.Draft || state === ChangeState.Merged ? t.state[state] : null
+  const said = state === ChangeState.Draft || state === ChangeState.Merged || state === ChangeState.Queued ? t.state[state] : null
   if (numbered.length > 0)
     return (
       <div className={s.head}>
@@ -223,51 +299,89 @@ function Head({ state, host, prs, remote, t }: Pick<ChangeSetProps, 'state' | 'h
                   <Icon name="external" size={10} />
                 </a>
               )}
-              {i === 0 && said !== null && <span className={s.state}>{said}</span>}
+              {/* Where a merge goes once pressed, and what fills as it lands: merged, with its check. */}
+              {i === 0 && said !== null && (
+                <span className={s.state} data-merge-target="words">
+                  {said}
+                  {state === ChangeState.Merged && <Icon name="check" size={11} className={s.merged} />}
+                </span>
+              )}
             </p>
           )
         })}
       </div>
     )
-  // On its branch: where its remote has it, else where it stands; each repository, where there are several, with its page for a pull request.
-  const where =
-    state !== ChangeState.Branch || remote === undefined
-      ? t.state[state]
-      : !remote.pushed
-        ? t.notOn(remote.name)
-        : remote.ahead > 0
-          ? t.behindOn(remote.ahead, remote.name)
-          : t.on(remote.name)
+  // On its branch: what its remote doesn't have, if anything; all of it pushed and committed, nothing to say.
+  const ahead = state === ChangeState.Branch ? (remote?.ahead ?? 0) : 0
+  const pages = prs.flatMap((pr) => {
+    const url = pr.newPullRequest === undefined ? undefined : safeHref(pr.newPullRequest.url)
+    return url === undefined ? [] : [{ repo: pr.repo, url, host: pr.newPullRequest?.host }]
+  })
+  const [page] = pages
   return (
     <div className={s.head}>
       <p className={s.pr}>
-        <span className={s.prName}>{where}</span>
+        {branch === undefined || state !== ChangeState.Branch ? (
+          <span className={s.prName}>{t.state[state]}</span>
+        ) : (
+          <span className={s.branch} title={branch}>
+            <Icon name="branch" size={13} />
+            <span className={s.branchName}>{branch}</span>
+          </span>
+        )}
       </p>
-      {prs.map((pr) => {
-        const page = pr.newPullRequest === undefined ? undefined : safeHref(pr.newPullRequest.url)
-        if (!several && page === undefined) return null
-        return (
-          <p key={pr.repo} className={s.repo}>
-            {several && <span className={s.repoName}>{pr.repo}</span>}
-            {page !== undefined && (
-              <a className={s.page} href={page} target="_blank" rel="noreferrer">
-                {t.newPullRequest(pr.newPullRequest?.host)}
-                <Icon name="external" size={10} />
-              </a>
-            )}
-          </p>
-        )
-      })}
+      {ahead > 0 && (
+        <p className={s.standing}>
+          <span>{t.unpushed(ahead)}</span>
+          {push}
+        </p>
+      )}
+      {state === ChangeState.Branch && uncommitted > 0 && <p className={s.standing}>{t.uncommitted(uncommitted)}</p>}
+      {!several && page !== undefined && (
+        <p className={s.standing}>
+          <a className={s.page} href={page.url} target="_blank" rel="noreferrer">
+            {t.newPullRequest(page.host)}
+            <Icon name="external" size={10} />
+          </a>
+        </p>
+      )}
+      {several &&
+        prs.map((pr) => {
+          const its = pages.find((one) => one.repo === pr.repo)
+          return (
+            <p key={pr.repo} className={s.repo}>
+              <span className={s.repoName}>{pr.repo}</span>
+              {its !== undefined && (
+                <a className={s.page} href={its.url} target="_blank" rel="noreferrer">
+                  {t.newPullRequest(its.host)}
+                  <Icon name="external" size={10} />
+                </a>
+              )}
+            </p>
+          )
+        })}
     </div>
   )
 }
 
-/** Its checks in a line: what failed by name, else what waits on you, else how far they are; opening to the list. */
-function ChecksLine({ checks, t }: { checks: readonly ChangeCheck[]; t: ChangeSetText }) {
+/**
+ * Its checks in a line: what failed by name, else what waits on you, else how far they are; once they all passed, how they
+ * went, where that is known. Opening to the list.
+ */
+export function ChecksLine({
+  checks,
+  went,
+  t,
+}: {
+  checks: readonly ChangeCheck[]
+  went?: ChecksWent | undefined
+  t: Pick<ChangeSetText, 'noChecks' | 'checks' | 'checksPassed' | 'checksFailed' | 'checksRunning' | 'checksHeld' | 'went'>
+}) {
   if (checks.length === 0) return <p className={cx(s.line, s.quiet)}>{t.noChecks}</p>
   const failed = checks.filter((check) => check.state === CheckState.Failed)
   const held = checks.find((check) => check.state === CheckState.Held)
-  const passed = checks.filter((check) => check.state === CheckState.Passed).length
+  const skipped = checks.filter((check) => check.state === CheckState.Skipped).length
+  const passed = checks.filter((check) => check.state === CheckState.Passed).length + skipped
   const [mark, said, tone] =
     failed.length > 0
       ? [<Icon key="m" name="close" size={12} />, t.checksFailed(failed.map((check) => check.name)), s.bad]
@@ -275,14 +389,18 @@ function ChecksLine({ checks, t }: { checks: readonly ChangeCheck[]; t: ChangeSe
         ? [<span key="m" className={s.you} aria-hidden="true" />, t.checksHeld(held.name), s.held]
         : passed < checks.length
           ? [<LiveDot key="m" ping />, t.checksRunning(passed, checks.length), s.running]
-          : [<Icon key="m" name="check" size={12} />, t.checksPassed(checks.length), s.good]
+          : [<Icon key="m" name="check" size={12} />, t.checksPassed(checks.length, skipped), s.good]
+  // Said only beside checks that all passed: never beside a failure, or checks still to finish.
+  const how = failed.length === 0 && held === undefined && passed === checks.length && went !== undefined ? t.went(went) : null
+  const whole = how === null ? said : `${said}, ${how}`
   return (
     <Disclosure>
       <DisclosureTrigger>
-        <button type="button" className={cx(s.line, s.opens, tone)} aria-label={`${t.checks}: ${said}`}>
+        <button type="button" className={cx(s.line, s.opens, tone)} aria-label={`${t.checks}: ${whole}`}>
           <span className={s.mark}>{mark}</span>
-          <span className={s.said} title={said}>
+          <span className={s.said} title={whole}>
             {said}
+            {how !== null && <span className={s.went}>{how}</span>}
           </span>
           <Caret />
         </button>
@@ -296,7 +414,8 @@ function ChecksLine({ checks, t }: { checks: readonly ChangeCheck[]; t: ChangeSe
   )
 }
 
-function ReviewLine({ review, t }: { review: ChangeReview; t: ChangeSetText }) {
+/** Its review in a line: how it ended, by whom. */
+export function ChangeReviewLine({ review, t }: { review: ChangeReview; t: Pick<ChangeSetText, 'reviewed'> }) {
   const [mark, said, tone] =
     review.state === CheckState.Failed
       ? [<Icon key="m" name="close" size={12} />, t.reviewed.failed, s.bad]
@@ -304,13 +423,10 @@ function ReviewLine({ review, t }: { review: ChangeReview; t: ChangeSetText }) {
         ? [<Icon key="m" name="check" size={12} />, t.reviewed.passed, s.good]
         : [<LiveDot key="m" ping />, t.reviewed.running, s.running]
   return (
-    <p className={cx(s.line, tone)}>
+    <p className={cx(s.line, s.review, tone)}>
       <span className={s.mark}>{mark}</span>
-      <span className={s.said}>
-        {said}{' '}
-        {review.by.map((model) => (
-          <Model key={model.id} model={model} className={s.model} />
-        ))}
+      <span className={cx(s.said, s.reviewSaid)}>
+        {said} <ModelList models={review.by} className={s.model} />
       </span>
     </p>
   )
@@ -325,6 +441,27 @@ export interface Folder {
 
 const parentOf = (path: string, depth: number) => path.split('/').slice(0, depth).join('/')
 
+/** The folder a file is in, empty at the top of the repository. */
+const dirOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+
+/** By where they are: the top of the repository first, then by folder, then by name. */
+const byPlace = (a: ChangedFile, b: ChangedFile) => {
+  const [here, there] = [dirOf(a.path), dirOf(b.path)]
+  if (here === there) return a.path.localeCompare(b.path)
+  return here === '' ? -1 : there === '' ? 1 : here.localeCompare(there)
+}
+
+/**
+ * Its files under the folder each is in, the top of the repository first;
+ * or none where most folders hold one file, as a dependency update's
+ * manifests do: there a heading would only say again what its one path says.
+ */
+export const groupsOf = (files: readonly ChangedFile[]): Folder[] | null => {
+  const groups = new Map<string, ChangedFile[]>()
+  for (const file of [...files].sort(byPlace)) groups.set(dirOf(file.path), [...(groups.get(dirOf(file.path)) ?? []), file])
+  return groups.size > files.length / 2 ? null : [...groups].map(([path, list]) => ({ path, files: list }))
+}
+
 /** The folders every one of the files is in, from the top. */
 const commonOf = (files: readonly ChangedFile[]) =>
   files.reduce<string[] | null>((common, file) => {
@@ -335,11 +472,11 @@ const commonOf = (files: readonly ChangedFile[]) =>
   }, null) ?? []
 
 /**
- * Its files by folder, the most first. By their top folder; a folder that
- * holds only folders (apps/, packages/), or one that holds most of the
- * change, gives its own folders in its place. Each is named by where its
- * files are, two folders deep at most: apps/desktop rather than apps, so the
- * list says where the work is.
+ * Its files by folder, the most first, for a change too big to list. By
+ * their top folder; a folder that holds only folders (apps/, packages/), or
+ * one that holds most of the change, gives its own folders in its place.
+ * Each is named by where its files are, two folders deep at most:
+ * apps/desktop rather than apps, so the list says where the work is.
  */
 export const foldersOf = (files: readonly ChangedFile[]): Folder[] => {
   const groups = new Map<string, ChangedFile[]>()
@@ -369,50 +506,126 @@ export const foldersOf = (files: readonly ChangedFile[]): Folder[] => {
     .sort((a, b) => b.files.length - a.files.length || a.path.localeCompare(b.path))
 }
 
-/** As many files as show without opening their folders. */
-const FEW = 8
+/** As many files as are listed themselves; past it, their folders, each opening to its files. */
+const LISTED = 20
 
-function Folders({
+type FilesText = Pick<ChangeSetText, 'files' | 'openFile' | 'more' | 'fewer'>
+
+/**
+ * Its files: each by its path, under its folder where folders hold several; past twenty, by folder, the most first, each opening
+ * to its files, `folders` of them shown before the rest are a press away. Their bars on the scale of `most`, the largest of them
+ * by default; `root` names the top of the repository.
+ */
+export function ChangeFiles({
   files,
-  shown,
+  root,
+  folders = 6,
+  most,
   onOpenFile,
   t,
 }: {
   files: readonly ChangedFile[]
-  shown: number
+  root: string
+  folders?: number
+  most?: number
   onOpenFile: ((path: string) => void) | undefined
-  t: ChangeSetText
+  t: FilesText
+}) {
+  const scale = most ?? Math.max(1, ...files.map((file) => file.add + file.del))
+  return files.length > LISTED ? (
+    <Folders files={files} root={root} shown={folders} most={scale} onOpenFile={onOpenFile} t={t} />
+  ) : (
+    <Listed files={files} root={root} most={scale} onOpenFile={onOpenFile} t={t} />
+  )
+}
+
+/** A folder's files, each by its path in it, opening its diff by its whole path; all on one scale. */
+function FilesIn({
+  folder,
+  most,
+  onOpenFile,
+  t,
+}: {
+  folder: Folder
+  most: number
+  onOpenFile: ((path: string) => void) | undefined
+  t: FilesText
+}) {
+  const whole = (path: string) => (folder.path === '' ? path : `${folder.path}/${path}`)
+  return (
+    <FileChanges
+      files={folder.files.map((file) => ({ ...file, path: folder.path === '' ? file.path : file.path.slice(folder.path.length + 1) }))}
+      most={most}
+      {...(onOpenFile === undefined ? {} : { onOpen: (path: string) => onOpenFile(whole(path)) })}
+      text={{ open: (path) => t.openFile(whole(path)) }}
+    />
+  )
+}
+
+/** A change of a few files: each of them, by path, under its folder where folders hold several. */
+function Listed({
+  files,
+  root,
+  most,
+  onOpenFile,
+  t,
+}: {
+  files: readonly ChangedFile[]
+  root: string
+  most: number
+  onOpenFile: ((path: string) => void) | undefined
+  t: FilesText
+}) {
+  const groups = groupsOf(files)
+  if (groups === null) return <FilesIn folder={{ path: '', files: [...files].sort(byPlace) }} most={most} onOpenFile={onOpenFile} t={t} />
+  return (
+    <div className={s.groups}>
+      {groups.map((folder) => (
+        <div key={folder.path} className={s.group}>
+          <p className={s.heading}>{folder.path === '' ? root : folder.path}</p>
+          <FilesIn folder={folder} most={most} onOpenFile={onOpenFile} t={t} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** A change of many files: its folders, each with how much changed in it, opening to its files; past a few, the rest a press away. */
+function Folders({
+  files,
+  root,
+  shown,
+  most,
+  onOpenFile,
+  t,
+}: {
+  files: readonly ChangedFile[]
+  root: string
+  shown: number
+  most: number
+  onOpenFile: ((path: string) => void) | undefined
+  t: FilesText
 }) {
   const [all, setAll] = useState(false)
   const folders = foldersOf(files)
   // Folding away one or two folders saves nothing: they show.
   const cut = folders.length - shown <= 2 ? folders.length : shown
   const left = folders.length - cut
-  // A change of a few files shows them: a press each to open its folder would hide them for nothing.
-  const few = files.length <= FEW
   return (
     <div className={s.folders}>
       {(all ? folders : folders.slice(0, cut)).map((folder) => (
-        <Disclosure key={folder.path} defaultOpen={few}>
+        <Disclosure key={folder.path}>
           <DisclosureTrigger>
             <button type="button" className={s.folder}>
               <Caret />
-              <span className={s.path}>{folder.path === '' ? t.root : folder.path}</span>
-              <span className={s.n}>{folder.files.length}</span>
+              <span className={s.path}>{folder.path === '' ? root : folder.path}</span>
+              <Delta add={folder.files.reduce((n, f) => n + f.add, 0)} del={folder.files.reduce((n, f) => n + f.del, 0)} />
+              <span className={s.n}>{t.files(folder.files.length)}</span>
             </button>
           </DisclosureTrigger>
           <Fold bleed={false}>
             <div className={s.in}>
-              <FileChanges
-                files={folder.files.map((file) => ({
-                  ...file,
-                  path: folder.path === '' ? file.path : file.path.slice(folder.path.length + 1),
-                }))}
-                {...(onOpenFile === undefined
-                  ? {}
-                  : { onOpen: (path: string) => onOpenFile(folder.path === '' ? path : `${folder.path}/${path}`) })}
-                text={{ open: (path) => t.openFile(folder.path === '' ? path : `${folder.path}/${path}`) }}
-              />
+              <FilesIn folder={folder} most={most} onOpenFile={onOpenFile} t={t} />
             </div>
           </Fold>
         </Disclosure>

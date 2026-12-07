@@ -1,8 +1,7 @@
 import { Logger } from 'effect'
 
 import type { AgentStderr } from '@althar/runtime'
-
-import { type LogFile, openLogFile } from '../logs/logFile'
+import { type LogFile, logLine, openLogFile } from '@althar/runtime/logFile'
 
 /*
  * What the runtime's process logs (DEV-61). Its own lines go to stdout in
@@ -12,12 +11,9 @@ import { type LogFile, openLogFile } from '../logs/logFile'
  * this process alone writes, each line tagged with the agent and its pid.
  */
 
-/** The runtime's log line: level, message, cause and annotations, as logfmt, without the time or the fiber. */
-const line = Logger.map(Logger.formatLogFmt, (formatted) => formatted.replace(/^timestamp=\S+ /, '').replace(/ fiber=#\d+/, ''))
-
-/** Writes each of the runtime's log lines to stdout, for the main process to keep. */
+/** Writes each of the runtime's log lines to stdout, for the main process to keep (`logLine`). */
 export const stdoutLogger = Logger.make((options) => {
-  process.stdout.write(`${line.log(options)}\n`)
+  process.stdout.write(`${logLine(options)}\n`)
 })
 
 /** The most agents' processes whose half-written line is held at once; the oldest is written out to make room. */
@@ -30,7 +26,13 @@ export const agentsLog = (dir: string | undefined): { readonly file: LogFile; re
   const streams = new Map<number, ReturnType<LogFile['stream']>>()
   return {
     file,
-    stderr: (agentId, chunk, pid) => {
+    stderr: (agentId, chunk, pid, ended) => {
+      // Its stderr over: what it held of a line goes, and it holds nothing more.
+      if (ended === true) {
+        streams.get(pid)?.end()
+        streams.delete(pid)
+        return
+      }
       let stream = streams.get(pid)
       if (stream === undefined) {
         stream = file.stream(`${agentId}[${pid}]`)

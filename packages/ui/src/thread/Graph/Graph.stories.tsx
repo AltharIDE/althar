@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { PROJECT } from '../../fixtures/meridian'
-import { CODEX } from '../../fixtures/models'
+import { PROJECT } from '../../fixtures/world/kestrel'
+import { CODEX } from '../../fixtures/world/models'
 import { AllowedBy, GraphAnswer, GraphNodeState } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -60,9 +60,6 @@ export const UndoingAChange: Story = {
   },
 }
 
-/** Past the time to undo, opened to what changed and who changed it. */
-export const SettledOpen: Story = { args: { settled: true, defaultOpen: true } }
-
 /** Added by one of the project's rules. */
 export const ByRule: Story = {
   args: {
@@ -73,8 +70,6 @@ export const ByRule: Story = {
     cause: { by: AllowedBy.Rule, rule: 'a security review whenever authentication files change' },
   },
 }
-
-export const Strip: Story = { render: () => <GraphStrip nodes={REPLACED} /> }
 
 const PROPOSAL = {
   by: CODEX,

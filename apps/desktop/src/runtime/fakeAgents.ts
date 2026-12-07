@@ -1,8 +1,9 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { agents, type AgentDefinition } from '@althar/provider-adapters'
-import { codexLikeMeanings, fakeAgent } from '@althar/provider-adapters/testing'
+import { codexLikeMeanings, fakeAgent, fileHolds } from '@althar/provider-adapters/testing'
 import { type AgentEntry, Agents } from '@althar/runtime'
 import { Layer } from 'effect'
 
@@ -17,8 +18,34 @@ import { Layer } from 'effect'
 /** Agents whose sign-in can't be checked, as where their status command isn't there: ALTHAR_FAKE_UNCHECKED lists them. */
 const unchecked = new Set((process.env.ALTHAR_FAKE_UNCHECKED ?? '').split(',').filter((agentId) => agentId !== ''))
 
-const definition = (real: AgentDefinition): AgentDefinition => ({
+/** Agents whose sign-in reads as signed out, as where no one signed in: ALTHAR_FAKE_SIGNED_OUT lists them. */
+const signedOut = new Set((process.env.ALTHAR_FAKE_SIGNED_OUT ?? '').split(',').filter((agentId) => agentId !== ''))
+
+/**
+ * The fake agents' connection, where ALTHAR_FAKE_CONNECTION names a file:
+ * what it says as each prompt starts, `offline`, `server` or `waits`, ends
+ * the prompt as the real agents' did when theirs was down (ADR-060); empty
+ * or missing, it is up. Their service is at ALTHAR_FAKE_SERVICE where that
+ * is set, a test's own server, so whether it answers is the test's; else
+ * they have none, and only whether the computer is online counts.
+ */
+const connectionFile = process.env.ALTHAR_FAKE_CONNECTION
+const connection =
+  connectionFile === undefined
+    ? undefined
+    : () => {
+        try {
+          const said = readFileSync(connectionFile, 'utf8').trim()
+          return said === 'offline' || said === 'server' || said === 'waits' || said === 'lost' ? said : undefined
+        } catch {
+          return undefined
+        }
+      }
+const serviceUrl = process.env.ALTHAR_FAKE_SERVICE
+
+const definition = ({ service, ...real }: AgentDefinition): AgentDefinition => ({
   ...real,
+  ...(service === undefined || serviceUrl === undefined ? {} : { service: { name: service.name, url: serviceUrl } }),
   modes: { ask: 'ask', readOnly: 'read-only', reader: 'read-only' },
   options: { mode: 'mode', model: 'model', effort: 'effort' },
   signIn: {
@@ -26,7 +53,7 @@ const definition = (real: AgentDefinition): AgentDefinition => ({
       if (unchecked.has(real.id)) throw new Error(`${real.name}’s status command isn’t there`)
       return { command: 'true', args: [] }
     },
-    read: () => true,
+    read: () => !signedOut.has(real.id),
     paidBy: () => 'plan',
     login: real.signIn.login,
   },
@@ -58,6 +85,12 @@ const out = new Map(
 
 /** How long each fake agent takes to start a session, in milliseconds, where ALTHAR_FAKE_SLOW_START says: for what shows meanwhile. */
 const slowStart = process.env.ALTHAR_FAKE_SLOW_START === undefined ? undefined : Number(process.env.ALTHAR_FAKE_SLOW_START)
+// A test can make subsequent starts fail after it has prepared a task.
+const failStart = process.env.ALTHAR_FAKE_FAIL_START
+
+/** A spec releases each named marker by writing its file, after it has asserted the waiting state. */
+const held = process.env.ALTHAR_FAKE_AGENT_HELD
+const heldMarkers = held === undefined ? undefined : fileHolds(JSON.parse(held) as Readonly<Record<string, string>>)
 
 /**
  * Every other agent the registry has, as it is, where ALTHAR_FAKE_EVERY_AGENT
@@ -87,7 +120,26 @@ export const fakeAgents = Layer.succeed(
           const own = out.get(`${real.id}@${home === undefined ? 'usual' : basename(home)}`) ?? limited
           return {
             _tag: 'InProcess' as const,
-            agent: fakeAgent({ ...(own === undefined ? {} : { outOfUsage: own }), ...(slowStart === undefined ? {} : { slowStart }) }),
+            agent: fakeAgent({
+              ...(heldMarkers === undefined ? {} : { holds: heldMarkers }),
+              ...(own === undefined ? {} : { outOfUsage: own }),
+              ...(slowStart === undefined ? {} : { slowStart }),
+              ...(failStart === undefined
+                ? {}
+                : {
+                    beforeNewSession: async () => {
+                      if (existsSync(failStart)) throw new Error('Fake agent could not start')
+                    },
+                  }),
+              ...(connection === undefined ? {} : { connection }),
+              ...(connectionFile === undefined
+                ? {}
+                : {
+                    closed: () => {
+                      if (connection?.() === 'lost') writeFileSync(`${connectionFile}.closed`, '')
+                    },
+                  }),
+            }),
           }
         },
       }

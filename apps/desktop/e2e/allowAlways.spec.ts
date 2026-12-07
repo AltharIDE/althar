@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, launch, openFirstProject, projectSettings, say, startTask, toConversation } from './support'
+import { backToWork, launch, openFirstProject, projectSettings, say, shown, startTask, still, toConversation } from './support'
 
 /*
  * Allow always (ADR-018), as the person meets it: under "Ask me", a lead's
@@ -34,7 +34,7 @@ const startAndOpen = async (page: Page, title: string) => {
 const backToProject = async (page: Page) => {
   await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 }
 
 const shots = process.env.ALTHAR_SHOTS
@@ -45,36 +45,38 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
+    // Asking about more than what can't be undone, as the person may (ADR-097).
+    await page.getByRole('button', { name: 'Ask about more' }).click()
     await page.getByRole('button', { name: 'allowed', exact: true }).click()
     await page.getByRole('menuitemradio', { name: 'Ask me' }).click()
     const goAhead = page.getByRole('listitem', { name: 'Go ahead' })
-    await expect(goAhead).toContainText('Nothing goes ahead by a rule yet: a permission answered with “always allow” adds one here.')
+    await expect(goAhead).toContainText('Nothing goes ahead by a rule yet.')
     await backToWork(page)
 
     await startAndOpen(page, 'Look at the tree')
 
     // The lead's `git status` waits for the person, who allows commands starting so always.
     await say(page, 'run git status')
-    await expect(page.getByText('Needs your permission')).toBeVisible()
+    await expect(shown(page, 'Needs your permission')).toBeVisible()
     await page.getByRole('radio', { name: /Yes, and always allow/ }).click()
     await page.getByRole('combobox', { name: 'What to always allow' }).click()
     await page.getByRole('option', { name: 'commands starting “git status”' }).click()
     if (shots) await page.screenshot({ path: join(shots, 'app-allow-always-card.png') })
     await page.getByRole('button', { name: /^Allow(?! all)/ }).click()
-    await expect(page.getByText('chosen=allow_once')).toHaveCount(1)
+    const allowedResults = shown(page, 'chosen=allow_once', { exact: true })
+    await expect(allowedResults).toHaveCount(1)
 
     // The next is let through by the rule, and the thread says so.
     await say(page, 'run git status --short')
-    await expect(page.getByText('chosen=allow_once')).toHaveCount(2)
+    await expect(allowedResults).toHaveCount(2)
     await expect(page.getByText('Needs your permission')).toHaveCount(0)
     const receipt = page.getByRole('button', { name: /Allowed 1 request/ })
     await expect(receipt).toBeVisible()
     await receipt.click()
     await expect(page.getByText('commands starting “git status”')).toBeVisible()
-    // Once its fold has opened.
-    await page.waitForTimeout(400)
+    await still(page)
     if (shots) await page.screenshot({ path: join(shots, 'app-allowed-by-rule.png') })
 
     // The rule is in the project's rules; taken off there, the next asks again.
@@ -90,12 +92,12 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
     await page.getByRole('button', { name: /Open task/ }).click()
     await toConversation(page)
     await say(page, 'run git status -s')
-    await expect(page.getByText('Needs your permission')).toBeVisible()
+    await expect(shown(page, 'Needs your permission')).toBeVisible()
     // Another task's lead asks for something else, and waits after it.
     await backToProject(page)
     await startAndOpen(page, 'Run the tests')
     await say(page, 'run npm test')
-    await expect(page.getByText('Needs your permission')).toBeVisible()
+    await expect(shown(page, 'Needs your permission')).toBeVisible()
 
     // On the home, its card offers the same: always allow, from beside Allow once.
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
@@ -107,16 +109,16 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
     if (shots) await page.screenshot({ path: join(shots, 'app-home-permission.png') })
     await status.getByRole('button', { name: 'More answers' }).click()
     await expect(page.getByRole('menuitem', { name: 'Always allow commands starting “git status”' })).toBeVisible()
-    await page.waitForTimeout(400)
+    await still(page)
     if (shots) await page.screenshot({ path: join(shots, 'app-home-more-answers.png') })
     await page.getByRole('menuitem', { name: 'Always allow commands starting “git status”' }).click()
     // Answered, its line stays where it was, quiet, saying what was said; the other still waits under it.
-    await expect(status).toHaveAccessibleDescription('Allowed Always · kept in meridian’s rules')
+    await expect(status).toHaveAccessibleDescription('Allowed Always · kept in kestrel’s rules')
     await expect(status.getByRole('button')).toHaveCount(1)
     await expect(tests.getByRole('button', { name: 'Allow once' })).toBeVisible()
     await expect(needs.getByRole('article').nth(0)).toHaveAccessibleName('Run git status -s')
     await expect(needs.getByRole('article').nth(1)).toHaveAccessibleName('Run npm test')
-    await page.waitForTimeout(400)
+    await still(page)
     if (shots) await page.screenshot({ path: join(shots, 'app-home-answered-always.png') })
   } finally {
     await electronApp.close()

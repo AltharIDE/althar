@@ -1,5 +1,6 @@
 import {
   Activity,
+  AppWindow,
   Archive,
   ArrowDown,
   ArrowRight,
@@ -8,50 +9,86 @@ import {
   Bell,
   Book,
   ChatBubble,
+  ChatPlusIn,
   Check,
   Clock,
+  Cloud,
+  ClockRotateRight,
   CoffeeCup,
+  CursorPointer,
   Community,
   Compress,
+  Computer,
+  Cookie,
   Copy,
   Download,
+  DragHandGesture,
   Edit,
   EditPencil,
+  Expand,
+  Flask,
   Folder,
+  Frame,
+  InfoCircle,
+  Key,
   GitBranch,
+  GitCommit,
+  GitCompare,
   GitMerge,
   GitPullRequest,
   Globe,
   HalfMoon,
+  HomeSimple,
+  KanbanBoard,
+  Laptop,
   LightBulb,
+  LinkSlash,
   List,
   Lock,
+  LogOut,
   LongArrowDownLeft,
+  Mail,
   MediaImage,
   Microphone,
   NavArrowDown,
   NavArrowLeft,
   NavArrowRight,
   NavArrowUp,
+  OneFingerSelectHandGesture,
   OpenNewWindow,
   Page,
+  Palette,
   PageMinus,
   PagePlus,
   PageRight,
   Pause,
+  PauseSolid,
   Pin,
   Play,
+  PlaySolid,
   Plus,
   Prohibition,
   Quote,
+  Refresh,
   Search,
+  Server,
+  SmartphoneDevice,
   ServerConnection,
   Settings,
+  ShieldCheck,
+  SidebarExpand,
+  Sort,
   SoundHigh,
+  Sparks,
   Square,
   TaskList,
   Terminal,
   Tools,
+  TriangleFlag,
+  User,
+  ViewGrid,
+  WarningCircle,
+  WifiOff,
   Xmark,
 } from 'iconoir-react'
 import { type ComponentType, createElement, type SVGProps } from 'react'
@@ -122,8 +159,32 @@ export const ICONS = {
   move: PageRight,
   tool: Tools,
   globe: Globe,
+  /** The computer is offline. */
+  offline: WifiOff,
   /** An MCP server. */
   plug: ServerConnection,
+  /** A home: one of the person's own computers that keeps Althar's work, reached over SSH. */
+  home: Server,
+  /** A phone a home opens on: pairing one, and those it has paired. */
+  phone: SmartphoneDevice,
+  /** This computer, as one of the homes. */
+  computer: Laptop,
+  /** The home, among the computers it runs work on: it keeps the projects. */
+  house: HomeSimple,
+  /** A worker: a computer the home runs tasks on. */
+  worker: Computer,
+  /** Althar Cloud, where a home may run tasks that would wait. */
+  cloud: Cloud,
+  /** A home's connection that dropped. */
+  unlinked: LinkSlash,
+  /** The person, as their Althar account knows them: their profile. */
+  person: User,
+  /** A way to sign in to Althar: a passkey. */
+  key: Key,
+  /** An email address, and a code sent to it. */
+  mail: Mail,
+  /** Signs out of Althar on this computer. */
+  signOut: LogOut,
   agents: Community,
   copy: Copy,
   clip: Attachment,
@@ -136,8 +197,15 @@ export const ICONS = {
   down: ArrowDown,
   lock: Lock,
   compress: Compress,
+  /** Opens something bigger, as a diagram over the window. */
+  expand: Expand,
   up: ArrowUp,
+  /** When something happens on a schedule. */
   clock: Clock,
+  /** An automation: work that starts by itself. */
+  automation: ClockRotateRight,
+  /** A goal: what a lead keeps working toward on its own. */
+  goal: TriangleFlag,
   /** Keeps the Mac awake while work runs. */
   cup: CoffeeCup,
   /** How hard the computer works. */
@@ -148,12 +216,58 @@ export const ICONS = {
   sound: SoundHigh,
   /** Plays something once, to hear it. */
   play: Play,
+  pause: Pause,
+  /** A moving picture's own pause and play, solid as a player's are (the outline pause reads as "00" small). */
+  stillPicture: PauseSolid,
+  playPicture: PlaySolid,
   /** Waits for something else to merge first. */
   after: GitMerge,
   external: OpenNewWindow,
   /** Fetches something to this computer: an agent Althar can download. */
   download: Download,
   pr: GitPullRequest,
+  /** Two changes that touch the same lines, and resolving them: merge conflicts. */
+  conflict: GitCompare,
+  /** A tracker's issues, moving through its statuses as their tasks go. */
+  issues: KanbanBoard,
+  /** The order a list is in, and choosing another. */
+  sort: Sort,
+  /** Loads a page again. */
+  reload: Refresh,
+  /** Points at something on a page, to comment on it for the lead. */
+  comment: ChatPlusIn,
+  /** A page's own session, kept apart from Althar's and the person's browser's. */
+  session: ShieldCheck,
+  /** The size a page is laid out at. */
+  viewport: Frame,
+  /** A page in a tab of its own. */
+  tab: AppWindow,
+  /** A page back beside the conversation it came from. */
+  beside: SidebarExpand,
+  /** What sites keep: cookies and storage. */
+  cookie: Cookie,
+  /** One of the project's canvases: what its agents drew for the person to look at and iterate on (ADR-104). */
+  canvas: Palette,
+  /** A canvas of boards: designs laid side by side, every board of a page at once. */
+  boards: ViewGrid,
+  /** One board at a time, on a canvas of boards. */
+  board: Frame,
+  /** Pointing at a part of a board, to say something about it. */
+  point: CursorPointer,
+  /** Moving around a canvas by dragging it. */
+  hand: DragHandGesture,
+  /** Using a board as the page it is: its links and buttons take the press. */
+  use: OneFingerSelectHandGesture,
+  /** A commit, as git keeps what was saved to a repository. */
+  commit: GitCommit,
+  /** What something is, explained where it is pointed at. */
+  info: InfoCircle,
+  /** Still experimental: what works, but may change or have rough edges, as homes. */
+  flask: Flask,
+  /** Something failed: the mark before the words that say what, in the danger colour. */
+  problem: WarningCircle,
+  /** Althar's own news: its tab, with what's new in an update and what's coming next. */
+  news: Sparks,
 } satisfies Record<string, ComponentType<SVGProps<SVGSVGElement> & { strokeWidth?: number | string }>>
 
 export type IconName = keyof typeof ICONS

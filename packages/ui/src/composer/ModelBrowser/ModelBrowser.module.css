@@ -3,7 +3,7 @@
   inset: 0;
   z-index: var(--z-dialog);
   background: var(--scrim);
-  animation: fade var(--fast) var(--ease);
+  animation: fade var(--enter) var(--ease-out);
 }
 .dialog {
   position: fixed;
@@ -22,7 +22,9 @@
   container-type: inline-size;
   box-shadow: var(--lift-dialog);
   color: var(--t-1);
-  animation: in var(--fast) var(--ease);
+  /* it grows from its middle; it closes at once, as its consumer takes it away */
+  transform-origin: 50% 50%;
+  animation: in var(--enter) var(--ease-out);
 }
 .dialog:focus {
   outline: none;
@@ -30,7 +32,7 @@
 @keyframes in {
   from {
     opacity: 0;
-    transform: translate(-50%, 4px);
+    transform: translateX(-50%) scale(var(--scale-pop));
   }
 }
 @keyframes fade {
@@ -137,11 +139,17 @@
   overflow-y: auto;
   padding: 4px 8px 8px;
   container-type: inline-size;
+  /* the name takes what the rest leaves; a column that has nothing to show is left out, gap and all */
+  --agent-col: 92px;
+  --effort-col: 104px;
+}
+.results[data-context] {
+  --ctx-col: 48px;
 }
 .cols,
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.3fr) 56px 104px 62px;
+  grid-template-columns: minmax(0, 1fr) var(--agent-col,) var(--ctx-col,) var(--effort-col,) 62px;
   align-items: center;
   gap: 10px;
 }
@@ -149,7 +157,8 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 8px 10px 6px;
+  /* the row's own insets, so each heading stands over its column */
+  padding: 8px 4px 6px 10px;
   background: var(--paper);
   font-size: 11px;
   color: var(--t-3);
@@ -181,18 +190,15 @@
   color: var(--t-1);
   font-weight: 500;
 }
+/* no mark of its own: its name starts where the others' do, after a mark and its gap */
+.unmarked {
+  padding-left: calc(10px + 14px + 5px);
+}
 .use:focus-visible {
   outline-offset: -1.5px;
 }
 .use > :first-child {
   min-width: 0;
-}
-.inUse {
-  flex: none;
-  white-space: nowrap;
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--t-3);
 }
 .via {
   overflow: hidden;
@@ -201,7 +207,16 @@
   color: var(--t-2);
 }
 .via span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10.5px;
   color: var(--t-3);
+}
+.name {
+  display: block;
+  min-width: 0;
+  height: 100%;
 }
 .ctx,
 .none {
@@ -262,12 +277,35 @@
 .footRight {
   margin-left: auto;
 }
+/* a change that didn't go through, taken back */
+.failed {
+  color: var(--danger);
+}
+.retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--t-1);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 
 /* its actions at the row's end: switching it off, and pinning it */
 .actions {
   display: flex;
   justify-content: flex-end;
   gap: 2px;
+}
+/* the model in use is the row that stays tinted */
+.current,
+.current:hover,
+.current:focus-within {
+  background: var(--pressed-paper);
+}
+.current .use {
+  font-weight: 600;
 }
 /* a model switched off: there, quieter, not to be chosen */
 .off .use {
@@ -279,7 +317,7 @@
 
 /* Narrow, the table gives way before anything overlaps: the rail slims and then
    goes, the context window goes and the agent keeps only its name, then the
-   agent goes, and last the default effort. */
+   agent and the usage go, and last the default effort. */
 @container (max-width: 640px) {
   .rail {
     width: 150px;
@@ -289,13 +327,11 @@
   .rail {
     display: none;
   }
-}
-@container (max-width: 520px) {
   .cols,
   .row {
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 104px 62px;
+    --ctx-col: initial;
   }
-  .cols > :nth-child(3),
+  .colContext,
   .ctx,
   .via span {
     display: none;
@@ -304,9 +340,9 @@
 @container (max-width: 440px) {
   .cols,
   .row {
-    grid-template-columns: minmax(0, 1fr) 104px 62px;
+    --agent-col: initial;
   }
-  .cols > :nth-child(2),
+  .colAgent,
   .via {
     display: none;
   }
@@ -314,10 +350,10 @@
 @container (max-width: 270px) {
   .cols,
   .row {
-    grid-template-columns: minmax(0, 1fr) 62px;
+    --effort-col: initial;
   }
-  .cols > :nth-child(4),
-  .row > :nth-child(4) {
+  .cols > :nth-last-child(2),
+  .row > :nth-last-child(2) {
     display: none;
   }
 }

@@ -24,14 +24,14 @@ import {
 } from './ConnectParts'
 
 /*
- * The walk in to GitHub for Meridian, whose repositories are northwind's,
+ * The walk in to GitHub for Kestrel, whose repositories are northwind's,
  * step by step, as Settings shows it in its panel narrowed to a card; then
  * GitLab on a company's own server, Trello's key, and Jira's token that ran
  * out. Each step is the card and the parts the consumer puts in it.
  */
 
 const FOOT = 'Kept encrypted on this Mac. Agents never get it; they reach GitHub through Althar.'
-const FOR = 'For Meridian: northwind/meridian-api and northwind/meridian-web'
+const FOR = 'For Kestrel: northwind/kestrel-api and northwind/kestrel-web'
 
 const WAYS = [
   { id: 'browser', title: 'Continue with GitHub', line: 'Approve in your browser, then let Althar into northwind', brand: Brand.GitHub },
@@ -51,7 +51,7 @@ const can = (id: string, text: string, state: CanState, more: Partial<ConnectCan
 
 const CHECKED: ConnectCan[] = [
   can('account', 'Your GitHub account', CanState.Can, { fact: 'balazs' }),
-  can('reach', 'Reaches meridian-api and meridian-web', CanState.Can, { fact: 'northwind' }),
+  can('reach', 'Reaches kestrel-api and kestrel-web', CanState.Can, { fact: 'northwind' }),
   can('push', 'Push a task’s branch', CanState.Can),
   can('changes', 'Open, update and merge pull requests', CanState.Can),
   can('checks', 'Read checks and a failed job’s log', CanState.Can),
@@ -98,12 +98,12 @@ function Install() {
   return (
     <ConnectCard brand={Brand.GitHub} title="Let Althar into northwind" pager={{ steps: 3, at: 1 }}>
       <ConnectText>
-        Signed in as <b>balazs</b>. Meridian’s repositories belong to <b>northwind</b>, where Althar isn’t installed yet.
+        Signed in as <b>balazs</b>. Kestrel’s repositories belong to <b>northwind</b>, where Althar isn’t installed yet.
       </ConnectText>
       <ConnectActions primary>
         <Button trailingIcon="external">Install Althar on northwind</Button>
       </ConnectActions>
-      <ConnectSteps items={['Choose Only select repositories.', 'Pick meridian-api and meridian-web.', 'Install.']} />
+      <ConnectSteps items={['Choose Only select repositories.', 'Pick kestrel-api and kestrel-web.', 'Install.']} />
       <ConnectActions>
         <ConnectWaiting>Waiting for GitHub</ConnectWaiting>
       </ConnectActions>
@@ -140,10 +140,7 @@ function Make() {
       <ConnectText tone="note">It opens with the name, northwind as the owner, 90 days and the permissions set.</ConnectText>
       <ConnectPerms rows={PERMISSIONS} fold />
       <ConnectSteps
-        items={[
-          'Under Repository access, choose Only select repositories: meridian-api and meridian-web.',
-          'Generate token, then copy it.',
-        ]}
+        items={['Under Repository access, choose Only select repositories: kestrel-api and kestrel-web.', 'Generate token, then copy it.']}
       />
       <ConnectActions>
         <ConnectWaiting>Waiting for a token on the clipboard</ConnectWaiting>
@@ -285,6 +282,32 @@ export const TheWaysIn: Story = {
 }
 
 const chose = fn()
+
+/** Set in a card, from its left edge: a small mark beside the heading, the ways and the foot from the same edge as what is over them. */
+export const SetInACard: Story = {
+  decorators: [(Story) => <div style={{ width: 640, padding: '18px 20px', borderRadius: 14, background: 'var(--paper)' }}>{Story()}</div>],
+  render: () => (
+    <ConnectCard brand={Brand.GitHub} title="Connect GitHub" line={FOR} foot={FOOT} align="start">
+      <ConnectWays label="Ways to connect GitHub" ways={WAYS} onChoose={fn()} />
+      <ConnectActions align="start">
+        <LinkButton>On a company’s own server</LinkButton>
+      </ConnectActions>
+    </ConnectCard>
+  ),
+}
+
+/** A step of the way, set in a card: how far along at the head's end. */
+export const SetInACardStepped: Story = {
+  decorators: SetInACard.decorators,
+  render: () => (
+    <ConnectCard brand={Brand.GitHub} title="Make a token on GitHub" pager={{ steps: 3, at: 0 }} align="start">
+      <ConnectActions primary>
+        <Button trailingIcon="external">Open GitHub’s token page</Button>
+      </ConnectActions>
+      <ConnectText tone="note">It opens with the name, northwind as the owner, 90 days and the permissions set.</ConnectText>
+    </ConnectCard>
+  ),
+}
 
 /** Choosing a way, by pointer or keyboard, says which. */
 export const ChoosingAWay: Story = {

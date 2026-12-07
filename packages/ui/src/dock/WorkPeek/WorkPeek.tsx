@@ -1,7 +1,7 @@
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus, TrackStep, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { TaskGlyph } from '../../primitives/TaskGlyph/TaskGlyph'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { PeekDetail, PeekFoot, PeekHead, PeekSection } from '../Dock/Dock'
@@ -27,9 +27,9 @@ export interface PeekStep {
 export interface WorkPeekText {
   steps: string
   waiting: string
+  /** In the lead's place, before there is one. */
   chosenLater: string
   lead: string
-  unstarted: string
   added: string
   state: Record<TrackStep, string>
 }
@@ -37,9 +37,8 @@ export interface WorkPeekText {
 export const workPeekText: WorkPeekText = {
   steps: 'Steps',
   waiting: 'Waiting for',
-  chosenLater: 'Its steps are chosen when it starts, not before.',
+  chosenLater: 'Its lead is chosen when it starts',
   lead: 'Lead',
-  unstarted: 'Not started · no agent holds it yet',
   added: 'added by rule',
   state: { [TrackStep.Done]: 'done', [TrackStep.Now]: 'now', [TrackStep.Seen]: 'reached, then sent back', [TrackStep.Next]: 'to come' },
 }
@@ -99,9 +98,7 @@ export function WorkPeek({ title, note, status = TaskStatus.Running, steps, wait
       ) : (
         waiting && (
           <PeekSection label={t.waiting}>
-            <PeekDetail>
-              {waiting}. {t.chosenLater}
-            </PeekDetail>
+            <PeekDetail>{waiting}.</PeekDetail>
           </PeekSection>
         )
       )}
@@ -111,7 +108,7 @@ export function WorkPeek({ title, note, status = TaskStatus.Running, steps, wait
             {t.lead} <Model model={lead} className={s.model} />
           </span>
         ) : (
-          t.unstarted
+          t.chosenLater
         )}
       </PeekFoot>
     </>
@@ -122,7 +119,7 @@ export interface SettledPeekText {
   kept: string
 }
 
-export const settledPeekText: SettledPeekText = { kept: 'Kept by the project. No agent holds it.' }
+export const settledPeekText: SettledPeekText = { kept: 'Kept by the project' }
 
 /** Settled work in the dock: what it came to. */
 export function SettledPeek({ title, meta, text }: { title: string; meta?: string; text?: Partial<SettledPeekText> }) {

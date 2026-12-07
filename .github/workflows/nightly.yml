@@ -1,0 +1,341 @@
+name: nightly
+
+# Every night, main's whole unit suite in a shuffled order, on Linux once and on Windows five times over: what a pull
+# request's checks, the merge queue and post-merge can miss by running each test once, in the same order. And the
+# tests main added or changed that day, many times over on Windows with no retry, as a pull request's stress run does
+# them on Linux (stress.yml). A test that fails, then passes on its retry, is filed as flaky (.github/actions/flaky);
+# one that fails both times, or in any of its stress runs, opens or adds to the issue "Nightly tests failed", which
+# closes when a night passes. The seed in each part's log runs its order again (`--sequence.seed`).
+#
+# Nothing is quarantined here, so a test whose quarantine lapsed, skipped in every other run, runs and gates here: the
+# unit tests with the rest, and the end-to-end tests on their own (`lapsed`). And each night tends the quarantines
+# (packages/testing/src/quarantine/tend.ts): it names each one's owner on its issue, and labels `broken` each that has lapsed.
+on:
+  schedule:
+    # 03:00 UTC, when no one is merging.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# Where the test reporters write which tests were flaky, for the Flaky tests step (.github/actions/flaky).
+env:
+  FLAKY_REPORT: ${{ github.workspace }}/flaky.jsonl
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: linux (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: runtime 1/4
+            packages: packages/runtime
+            shard: 1/4
+          - part: runtime 2/4
+            packages: packages/runtime
+            shard: 2/4
+          - part: runtime 3/4
+            packages: packages/runtime
+            shard: 3/4
+          - part: runtime 4/4
+            packages: packages/runtime
+            shard: 4/4
+          - part: packages
+            packages: apps/desktop packages/ui packages/provider-adapters packages/access packages/connectors packages/contracts packages/transport-node packages/domain packages/persistence-sqlite apps/cli apps/site apps/report
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # Ubuntu 24.04 keeps unprivileged user namespaces from apps, and Chromium's sandbox needs them.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - env:
+          PACKAGES: ${{ matrix.packages }}
+          SHARD: ${{ matrix.shard }}
+          SEED: ${{ github.run_id }}
+        run: |
+          echo "Shuffled with seed $SEED."
+          failed=''
+          for package in $PACKAGES; do
+            echo "::group::$package"
+            (cd "$package" && bun run test --sequence.shuffle --sequence.seed="$SEED" ${SHARD:+--shard=$SHARD}) || failed="$failed $package"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Failed:$failed"
+            exit 1
+          fi
+      # Tests that failed, then passed on their retry, filed as issues (packages/testing).
+      - if: always()
+        uses: ./.github/actions/flaky
+
+  # As post-merge.yml's Windows parts, each test run five times over: where most flakes have been. The runtime in six
+  # parts, not post-merge's four: five runs of a quarter of it took up to the job's ninety minutes.
+  windows:
+    name: windows (${{ matrix.part }})
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: desktop
+            packages: apps/desktop
+          - part: runtime 1/6
+            packages: packages/runtime
+            shard: 1/6
+          - part: runtime 2/6
+            packages: packages/runtime
+            shard: 2/6
+          - part: runtime 3/6
+            packages: packages/runtime
+            shard: 3/6
+          - part: runtime 4/6
+            packages: packages/runtime
+            shard: 4/6
+          - part: runtime 5/6
+            packages: packages/runtime
+            shard: 5/6
+          - part: runtime 6/6
+            packages: packages/runtime
+            shard: 6/6
+          - part: packages
+            packages: packages/provider-adapters packages/access packages/connectors packages/contracts packages/transport-node packages/domain packages/persistence-sqlite packages/ui
+    defaults:
+      run:
+        shell: bash
+    env:
+      # As in post-merge.yml: the repositories the tests make write LF and compare it.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      # As in post-merge.yml: a temporary folder with no short name.
+      - run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - env:
+          PACKAGES: ${{ matrix.packages }}
+          SHARD: ${{ matrix.shard }}
+          SEED: ${{ github.run_id }}
+        run: |
+          echo "Shuffled with seed $SEED, each test five times."
+          failed=''
+          for package in $PACKAGES; do
+            echo "::group::$package"
+            (cd "$package" && bun run test --repeats=4 --sequence.shuffle --sequence.seed="$SEED" ${SHARD:+--shard=$SHARD}) || failed="$failed $package"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Failed on Windows:$failed"
+            exit 1
+          fi
+      # Tests that failed, then passed on their retry, filed as issues (packages/testing).
+      - if: always()
+        uses: ./.github/actions/flaky
+
+  # The tests main added or changed in the last day (a little more, as a night's run may start late), each run ten times
+  # over on Windows for a few, fewer for many, with no retry (packages/testing/src/ci/stress.ts): the stress run a pull
+  # request does on Linux, here where tests run three or four times slower.
+  stress-windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # As in post-merge.yml: the repositories the tests make write LF and compare it.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      # As in post-merge.yml: a temporary folder with no short name.
+      - run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
+        with:
+          # The day's history, to tell what it changed.
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: |
+          since="$(git rev-list -1 --before='26 hours ago' HEAD)"
+          git diff --name-only --diff-filter=AMR "${since:-HEAD}" HEAD > "$RUNNER_TEMP/changed"
+          cat "$RUNNER_TEMP/changed"
+      - id: plan
+        run: bun packages/testing/src/ci/stress.ts plan "$RUNNER_TEMP/changed" nightly
+      - if: steps.plan.outputs.any-windows == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - if: steps.plan.outputs.any-windows == 'true'
+        uses: ./.github/actions/electron
+      - if: steps.plan.outputs.any-windows == 'true'
+        env:
+          PLAN: ${{ steps.plan.outputs.windows }}
+        run: bun packages/testing/src/ci/stress.ts run
+
+  # The tests main added or changed in the last day, on Linux, twenty times over for a few and fewer for many, and the
+  # specs it changed up to five times, with no retry: the long stress run, here, where no pull request waits on it, as
+  # a pull request's own is three runs (stress.yml).
+  stress-linux:
+    uses: ./.github/workflows/stress.yml
+    with:
+      nightly: true
+
+  # How fast the paths with a budget are, out of every gate (docs/plans/tests-that-hold.md, F): each package's
+  # `test:performance`, Vitest's benchmarks in its tests/*.bench.ts, reported on the run's summary. One over its budget is
+  # a warning there and nothing fails for it; the job fails only where a benchmark couldn't run, and even then it turns
+  # no night red, as the report below doesn't wait for it.
+  performance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - env:
+          LOG: ${{ runner.temp }}/performance.txt
+        run: |
+          failed=''
+          for package in packages/runtime packages/connectors packages/ui; do
+            echo "::group::$package"
+            (cd "$package" && bun run test:performance --reporter=verbose) 2>&1 | tee -a "$LOG" || failed="$failed $package"
+            echo "::endgroup::"
+          done
+          over="$(grep -h 'over its budget' "$LOG" | sed 's/^[^a-zA-Z]*//' || true)"
+          {
+            echo '## Performance'
+            echo
+            if [ -n "$over" ]; then echo 'Over budget:'; echo; echo "$over" | sed 's/^/- /'; else echo 'Every path within its budget.'; fi
+            [ -z "$failed" ] || printf '\nCould not run:%s\n' "$failed"
+            printf '\n<details><summary>Every benchmark</summary>\n\n```\n'
+            grep -hE '^ *(✓|×) |^ +(name +hz|.* ±[0-9.]+%)' "$LOG" || true
+            printf '```\n\n</details>\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$over" ] || echo "$over" | while read -r line; do echo "::warning title=Over budget::$line"; done
+          if [ -n "$failed" ]; then
+            echo "::error::Could not run:$failed"
+            exit 1
+          fi
+
+  # The end-to-end tests whose quarantine lapsed, which every other run skips: here, with no retry, they gate the night.
+  lapsed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      # Which tests' quarantines lapsed, as Playwright's --grep (QUARANTINE_SKIPPED); none at all most nights.
+      - uses: ./.github/actions/flaky/quarantine
+      - if: env.QUARANTINE_SKIPPED != ''
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - if: env.QUARANTINE_SKIPPED != ''
+        uses: ./.github/actions/electron
+      # As in e2e.yml: Chromium's sandbox, and a keyring on a virtual display.
+      - if: env.QUARANTINE_SKIPPED != ''
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update && sudo apt-get install -y gnome-keyring libsecret-1-0 openssh-server
+      # Without QUARANTINE, the reporter lets nothing through: a lapsed test that fails fails the night.
+      - if: env.QUARANTINE_SKIPPED != ''
+        env:
+          ALTHAR_E2E_DISPLAY: inherit
+        run: unset QUARANTINE; dbus-run-session -- bash -c 'printf "althar\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; xvfb-run --auto-servernum bun run test:e2e --retries=0 "--grep=$QUARANTINE_SKIPPED"'
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: lapsed-e2e
+          path: apps/desktop/test-results
+          retention-days: 7
+
+  # The quarantines, tended (packages/testing/src/quarantine/tend.ts): each one's owner, by git's whole history, named on its issue;
+  # and each whose quarantine lapsed, by its age or by failing on its retry twice in a day, labelled broken, saying so
+  # to its owner. It reads what each test imports from the tree, with no install.
+  quarantine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bun packages/testing/src/quarantine/tend.ts
+
+  # The night's result as one open issue: opened (or added to) when a night fails, closed when one passes.
+  report:
+    needs: [linux, windows, stress-windows, stress-linux, lapsed]
+    if: ${{ always() && !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      FAILED: ${{ contains(needs.*.result, 'failure') }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open, add to or close "Nightly tests failed"
+        run: |
+          title="Nightly tests failed"
+          open="$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")"
+          short="${GITHUB_SHA::8}"
+          if [ "$FAILED" = true ]; then
+            body="A test failed twice in a row on main at $short, shuffled or run over: $RUN"
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --body "$body"
+            else
+              gh issue create --title "$title" --body "$body"$'\n\n'"A test that fails only in another order leans on one before it; one that fails only when run over races something. The seed in the failing part's log runs the same order again. This closes itself when a night passes."
+            fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "The night passed on $short: $RUN"
+          fi

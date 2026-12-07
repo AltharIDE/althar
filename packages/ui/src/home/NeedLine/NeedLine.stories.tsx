@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { DECISION, PUBLISH, QUESTION, READY, STATUS, STUCK } from '../../fixtures/home'
+import { DECISION, PUBLISH, QUESTION, QUESTION_LONG, READY, STATUS, STUCK } from '../../fixtures/home/home'
 import { Button } from '../../primitives/Button/Button'
 import { States } from '../../storybook/States'
 import { NeedLine, NeedList } from './NeedLine'
@@ -149,6 +149,32 @@ export const Question: Story = {
   },
 }
 
+/** A free-form question, no options: its headline and Answer. */
+export const QuestionNoOptions: Story = {
+  render: () => (
+    <NeedList style={{ maxWidth: 760 }}>{question({ title: QUESTION_LONG.title, task: QUESTION_LONG.task, brief: undefined })}</NeedList>
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('heading', { name: QUESTION_LONG.title })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Answer' })).toBeInTheDocument()
+  },
+}
+
+/** The lead sent a paragraph: the headline, and the background clamped to two lines. */
+export const QuestionLong: Story = {
+  render: () => (
+    <NeedList style={{ maxWidth: 760 }}>
+      {question({ title: QUESTION_LONG.title, task: QUESTION_LONG.task, brief: QUESTION_LONG.background })}
+    </NeedList>
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('heading', { name: QUESTION_LONG.title })).toBeInTheDocument()
+    await expect(c.getByText(/^ADR-070 says/)).toBeInTheDocument()
+  },
+}
+
 /** The agent said nothing before it asked: who asks, and where. */
 export const QuestionWhoAsks: Story = {
   render: () => <NeedList style={{ maxWidth: 760 }}>{question({ brief: 'Opus 5 asks, in Queue refund retries' })}</NeedList>,
@@ -281,7 +307,6 @@ export const AllStates: Story = {
       size="wide"
       cells={[
         { state: 'every kind', node: <NeedList style={{ width: 820 }}>{lines}</NeedList> },
-        { state: 'narrow', node: <NeedList style={{ width: 480 }}>{lines}</NeedList> },
         {
           state: 'allowed always',
           node: <NeedList style={{ width: 760 }}>{settled({ said: 'Always', note: 'kept in Halyard’s rules' })}</NeedList>,

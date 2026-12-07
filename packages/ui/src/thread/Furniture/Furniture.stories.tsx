@@ -1,12 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { PROJECT } from '../../fixtures/meridian'
-import { CODEX, GEMINI_PRO, OPUS } from '../../fixtures/models'
+import { PROJECT } from '../../fixtures/world/kestrel'
+import { CODEX, GEMINI_PRO, OPUS } from '../../fixtures/world/models'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Prose, Turn } from '../Turn/Turn'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { Interrupted, JumpToLatest, LeadLine, LimitMoved, ModelSwap, Restarted, ThreadDivider, ThreadEmpty } from './Furniture'
+import { Compacted, Interrupted, JumpToLatest, LeadLine, LimitMoved, ModelSwap, Restarted, ThreadDivider, ThreadEmpty } from './Furniture'
 import { States, statesOn } from '../../storybook/States'
 
 const meta = {
@@ -19,6 +19,25 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const ContextCompacted: Story = {}
+/** As the agent reports a compaction itself: its line, and the summary it kept, opened. */
+export const ContextCompactedSummary: Story = {
+  render: () => (
+    <Compacted
+      defaultOpen
+      summary={
+        <p style={{ margin: 0 }}>
+          We were fixing the checkout retry: a 429 now waits out its Retry-After, in seconds or as a date, and retries once.
+        </p>
+      }
+    >
+      Context compacted · 212k → 38k tokens
+    </Compacted>
+  ),
+}
+/** A task's folder whose link to its repository broke, as after moving to another build with the same profile, repaired by Althar (decisions: workspaces-and-runs, A worktree whose link broke). */
+export const FolderRepaired: Story = {
+  args: { icon: 'folder', children: 'Folder link repaired, and its review copy’s', action: undefined, onAction: undefined },
+}
 /** You interrupted a turn with the composer's square; the task kept going. */
 export const InterruptedByYou: Story = {
   render: () => (
@@ -32,7 +51,7 @@ export const InterruptedByYou: Story = {
 }
 /** Althar restarted mid-task: it checks what already happened before carrying on. */
 export const RestartedChecking: Story = { render: () => <Restarted checking /> }
-/** Checked, and carried on: nothing was run twice. */
+/** Checked, and carried on. */
 export const RestartedCarriedOn: Story = { render: () => <Restarted /> }
 /** A usage limit the rule handled: the work moved. */
 export const LimitHandled: Story = {
@@ -43,7 +62,7 @@ export const LimitWaits: Story = { render: () => <LimitMoved what="The lead" run
 export const EmptyThread: Story = {
   render: () => (
     <ThreadEmpty kicker="Task 432 · held before it started" title="Backfill idempotency keys on refunds created before PR 1184">
-      You held the plan in the coordinator. Nothing has run yet; tell the lead how to start, or start it as planned.
+      Nothing has run yet.
     </ThreadEmpty>
   ),
 }
@@ -129,4 +148,37 @@ export const AllStates: Story = {
       ]}
     />
   ),
+}
+export const FolderRepairedDark: Story = { ...FolderRepaired, globals: { theme: 'dark' } }
+
+const RAW_ANSWER = JSON.stringify(
+  {
+    status: 200,
+    body: {
+      html_url: 'https://github.com/AltharIDE/althar/pull/698',
+      body: 'The note an errand step leaves was the person’s whole message and the host’s whole answer. '.repeat(10),
+      user: { login: 'ninemate', url: 'https://api.github.com/users/ninemate' },
+    },
+  },
+  null,
+  2,
+)
+
+/** A coordinator thread's note of an errand step: one wrapping line, its raw answer folded under Details. */
+export const LongNoteWithDetails: Story = {
+  args: {
+    icon: 'agents',
+    action: undefined,
+    onAction: undefined,
+    details: RAW_ANSWER,
+    children: (
+      <>
+        Asked balazsotakomaiya to review <a href="https://github.com/AltharIDE/althar/pull/698">#698</a>
+      </>
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Details' }))
+    await expect(await within(canvasElement).findByText(/"status": 200/)).toBeVisible()
+  },
 }

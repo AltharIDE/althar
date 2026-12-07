@@ -1,8 +1,8 @@
 import type { ComponentProps } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { OverlayAlign, OverlayPlacement } from '../../lib/overlay'
+import { cx } from '../../lib/dom/cx'
+import type { OverlayAlign, OverlayPlacement } from '../../lib/dom/overlay'
 import { Tooltip } from '../HoverCard/HoverCard'
 import { Spinner } from '../Spinner/Spinner'
 import s from './IconButton.module.css'
@@ -13,8 +13,12 @@ export interface IconButtonProps extends Omit<ComponentProps<'button'>, 'childre
   label: string
   /** A shortcut shown in the tooltip; the consumer binds it. */
   kbd?: string
-  /** Where the tooltip opens. */
-  tooltip?: OverlayPlacement
+  /**
+   * Where the tooltip opens; false for none of its own, where a tooltip or hover card around it says what it is. One
+   * of its own, even kept shut, would still try to open as the pointer rests, and Radix shuts every other as one opens:
+   * the card around it would close under the pointer.
+   */
+  tooltip?: OverlayPlacement | false
   /** Which of the button's edges the tooltip lines up with: its end, for a button at the end of a row. */
   tooltipAlign?: OverlayAlign
   /** Its tooltip kept shut, as while it is dragged. */
@@ -49,21 +53,21 @@ export function IconButton({
 }: IconButtonProps) {
   const around = 2 * Math.PI * RING
   const done = progress === undefined ? null : Math.max(0, Math.min(1, progress))
+  const button = (
+    <button type={type} aria-label={label} aria-busy={busy || undefined} className={cx(s.button, s[size], s[tone], className)} {...rest}>
+      {done !== null && (
+        <svg className={s.ring} viewBox="0 0 28 28" aria-hidden="true">
+          <circle cx="14" cy="14" r={RING} className={s.ringTrack} />
+          <circle cx="14" cy="14" r={RING} className={s.ringFill} strokeDasharray={around} strokeDashoffset={around * (1 - done)} />
+        </svg>
+      )}
+      {busy ? <Spinner size="small" tone={tone === 'fill' ? 'onFill' : 'live'} /> : <Icon name={icon} size={size === 'small' ? 11 : 14} />}
+    </button>
+  )
+  if (tooltip === false) return button
   return (
     <Tooltip label={label} kbd={kbd} placement={tooltip} align={tooltipAlign} shut={tooltipShut}>
-      <button type={type} aria-label={label} aria-busy={busy || undefined} className={cx(s.button, s[size], s[tone], className)} {...rest}>
-        {done !== null && (
-          <svg className={s.ring} viewBox="0 0 28 28" aria-hidden="true">
-            <circle cx="14" cy="14" r={RING} className={s.ringTrack} />
-            <circle cx="14" cy="14" r={RING} className={s.ringFill} strokeDasharray={around} strokeDashoffset={around * (1 - done)} />
-          </svg>
-        )}
-        {busy ? (
-          <Spinner size="small" tone={tone === 'fill' ? 'onFill' : 'live'} />
-        ) : (
-          <Icon name={icon} size={size === 'small' ? 11 : 14} />
-        )}
-      </button>
+      {button}
     </Tooltip>
   )
 }

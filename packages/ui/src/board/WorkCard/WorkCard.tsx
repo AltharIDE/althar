@@ -1,7 +1,8 @@
 import { Icon } from '../../foundations/Icon/Icon'
-import { Model, type ModelInfo } from '../../primitives/Model/Model'
+import { Model, ModelList, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { stoppedByYou, taskStatusText } from '../../foundations/vocabularyText'
+import { cx } from '../../lib/dom/cx'
 import { StepTrack, trackOf } from '../../primitives/StepTrack/StepTrack'
 import { TaskGlyph } from '../../primitives/TaskGlyph/TaskGlyph'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
@@ -25,14 +26,7 @@ export interface WorkCardText {
 }
 
 export const workCardText: WorkCardText = {
-  status: {
-    [TaskStatus.Running]: 'Running',
-    [TaskStatus.Yours]: 'Waiting on you',
-    [TaskStatus.Done]: 'Done',
-    [TaskStatus.Paused]: 'Paused',
-    [TaskStatus.Queued]: 'Waiting',
-    [TaskStatus.Stopped]: 'Stopped by you',
-  },
+  status: { ...taskStatusText, [TaskStatus.Stopped]: stoppedByYou },
   task: (task) => `Task ${task}`,
   of: (step, steps) => `${step} of ${steps}`,
   lead: 'Lead',
@@ -99,9 +93,7 @@ export function WorkCard({
       <StepTrack steps={trackOf(steps, at, seen)} status={status} className={s.track} />
       <div className={s.step}>
         <span className={s.now}>{steps[at]}</span>
-        {onStep?.map((m) => (
-          <Model key={m.id} model={m} short className={s.agent} />
-        ))}
+        {onStep !== undefined && onStep.length > 0 && <ModelList models={onStep} short className={s.agent} />}
         <span className={s.of}>{note ?? t.of(at + 1, steps.length)}</span>
       </div>
       <div className={b.foot}>

@@ -7,17 +7,24 @@ import { Logo } from '../../foundations/Logo/Logo'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { EdgeSpot } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
+import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { States } from '../../storybook/States'
 import { ControlSheet } from '../ControlCenter/ControlCenter'
 import { EdgeMini } from '../EdgeMini/EdgeMini'
 import {
   AgentsAtOnce,
+  type AgentsAtOnceProps,
+  BrowserPreferences,
+  type CookieKeep,
   CrashReports,
   CrashReportsLine,
   EdgeHere,
+  DictationSettings,
+  type DictationSettingsProps,
   EdgePlaces,
   EdgeScene,
   KeepAwake,
+  type LinksOpen,
   NotificationSettings,
   NotificationSound,
   type NotifyChoices,
@@ -61,7 +68,7 @@ const island = (
       <span>2 need you</span>
     </div>
     <div style={{ display: 'grid', gap: 8, marginTop: 12, opacity: 0.85 }}>
-      <span>Meridian · Publish to npm asks to run npm publish</span>
+      <span>Kestrel · Publish to npm asks to run npm publish</span>
       <span>Halyard · Retry the checkout call is ready</span>
       <span>Tessera · Name the limits better, running 4 min</span>
     </div>
@@ -80,7 +87,7 @@ const sheet = (
     }}
   >
     <b>Needs you · 2</b>
-    <span>Meridian · Publish to npm asks to run npm publish</span>
+    <span>Kestrel · Publish to npm asks to run npm publish</span>
     <span>Halyard · Retry the checkout call is ready</span>
     <b style={{ marginTop: 6 }}>In progress · 1</b>
     <span>Tessera · Name the limits better</span>
@@ -93,11 +100,12 @@ const menuMark = (
 )
 
 /* How many agents at once, as a consumer keeps it: the person's number, or none for the default. */
-function AtOnce({ compact = false }: { compact?: boolean }) {
+function AtOnce({ compact = false, fewer = null }: { compact?: boolean; fewer?: AgentsAtOnceProps['fewer'] }) {
   const [own, setOwn] = useState<number | null>(null)
   return (
     <AgentsAtOnce
       compact={compact}
+      fewer={fewer}
       count={own ?? MACHINE.count}
       machine={MACHINE}
       onChange={(count) => {
@@ -225,7 +233,7 @@ export const GeneralSettings: Story = {
     const c = within(canvasElement)
     const awake = c.getByRole('switch', { name: 'Keep this Mac awake while work runs' })
     const battery = c.getByRole('switch', { name: 'On battery too' })
-    await expect(awake).toHaveAccessibleDescription('Work stops when the Mac sleeps. The display can still sleep.')
+    await expect(awake).toHaveAccessibleDescription('The display can still sleep.')
     await userEvent.click(awake)
     await expect(onAwake).toHaveBeenCalledWith(false)
     await expect(battery).toBeDisabled()
@@ -242,9 +250,7 @@ export const UsageDataSwitch: Story = {
   play: async ({ canvasElement }) => {
     const usage = within(canvasElement).getByRole('switch', { name: 'Usage data' })
     await expect(usage).toBeChecked()
-    await expect(usage).toHaveAccessibleDescription(
-      'Anonymous: steps such as a project made or a task settled. Never your code, what is written, or any name.',
-    )
+    await expect(usage).toHaveAccessibleDescription('Anonymous. Never your code or any name.')
     await userEvent.click(usage)
     await expect(onUsage).toHaveBeenCalledWith(false)
     await expect(usage).not.toBeChecked()
@@ -257,9 +263,7 @@ export const CrashReportsSwitch: Story = {
   play: async ({ canvasElement }) => {
     const crashes = within(canvasElement).getByRole('switch', { name: 'Crash reports' })
     await expect(crashes).toBeChecked()
-    await expect(crashes).toHaveAccessibleDescription(
-      'What failed and where in Althar’s code, when it crashes or hits an error. Never your code, what is written, or any name.',
-    )
+    await expect(crashes).toHaveAccessibleDescription('What failed, and where. Never your code or any name.')
     await userEvent.click(crashes)
     await expect(onCrashes).toHaveBeenCalledWith(false)
     await expect(crashes).not.toBeChecked()
@@ -273,9 +277,7 @@ export const CrashReportsFirstScreen: Story = {
   play: async ({ canvasElement }) => {
     const crashes = within(canvasElement).getByRole('switch', { name: 'Crash reports' })
     await expect(crashes).toBeChecked()
-    await expect(crashes).toHaveAccessibleDescription(
-      'go to Althar’s team when something fails: what failed and where, never your code or any name.',
-    )
+    await expect(crashes).toHaveAccessibleDescription('go to Althar’s team. Never your code or any name.')
     await userEvent.click(crashes)
     await expect(onCrashes).toHaveBeenCalledWith(false)
   },
@@ -310,15 +312,15 @@ export const AgentsAtOnceSetting: Story = {
     const c = within(canvasElement)
     const count = c.getByRole('slider', { name: 'Agents at once' })
     await expect(count).toHaveAttribute('aria-valuenow', '4')
-    await expect(c.getByText('4: this Mac has 16 GB and 10 cores. More tasks than that wait their turn.')).toBeInTheDocument()
+    await expect(c.getByText('Default for 16 GB and 10 cores')).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: 'Use the default' })).toBeNull()
     count.focus()
     await userEvent.keyboard('{ArrowRight}{ArrowRight}')
     await expect(onAtOnce).toHaveBeenLastCalledWith(6)
     await expect(count).toHaveAttribute('aria-valuenow', '6')
-    await expect(c.getByText(/^6: a little more than this Mac’s 16 GB suggests\./)).toBeInTheDocument()
+    await expect(c.getByText('Tests may slow down')).toBeInTheDocument()
     await userEvent.keyboard('{End}')
-    await expect(c.getByText(/^16: well past what this Mac’s 16 GB suggests\./)).toBeInTheDocument()
+    await expect(c.getByText('May run hot')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Use the default' }))
     await expect(onAtOnce).toHaveBeenLastCalledWith(null)
     await expect(count).toHaveAttribute('aria-valuenow', '4')
@@ -346,14 +348,38 @@ export const AgentsAtOnceCompact: Story = {
     const c = within(canvasElement)
     const count = c.getByRole('slider', { name: 'Agents at once' })
     await expect(count).toHaveAttribute('aria-valuetext', '4, this Mac’s default')
-    await expect(c.getByText('More tasks than this wait their turn.')).toBeInTheDocument()
+    await expect(c.getByText('The rest wait their turn')).toBeInTheDocument()
     count.focus()
     await userEvent.keyboard('{ArrowRight}{ArrowRight}')
     await expect(count).toHaveAttribute('aria-valuenow', '6')
     // Past the default the line stays the same; the way back follows it.
-    await expect(c.getByText('More tasks than this wait their turn.')).toBeInTheDocument()
+    await expect(c.getByText('The rest wait their turn')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Use the default' }))
     await expect(count).toHaveAttribute('aria-valuenow', '4')
+  },
+}
+
+/** This Mac under load: fewer work for now than the number, and the note says so at it, the same in the quick settings; moved under it, the note is the number's again. */
+export const AgentsAtOnceFewerForNow: Story = {
+  render: () => (
+    <div style={{ display: 'grid', gap: 16, width: 416 }}>
+      <SettingList>
+        <AtOnce fewer={{ atOnce: 2, why: 'memory' }} />
+      </SettingList>
+      <ControlSheet>
+        <AtOnce compact fewer={{ atOnce: 2, why: 'cpu' }} />
+      </ControlSheet>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('2 at a time until memory frees up')).toBeInTheDocument()
+    await expect(c.getByText('2 at a time until the CPU frees up')).toBeInTheDocument()
+    const [count] = c.getAllByRole('slider', { name: 'Agents at once' })
+    count?.focus()
+    await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
+    await expect(count).toHaveAttribute('aria-valuenow', '2')
+    await expect(c.getByText('Below the default')).toBeInTheDocument()
   },
 }
 
@@ -490,14 +516,7 @@ export const AllStates: Story = {
           node: (
             <SettingList>
               <NotificationSettings value={ALL_ON} onChange={fn()} count={false} />
-              <NotificationSound
-                sounds={[]}
-                system="default"
-                value="default"
-                onChange={fn()}
-                onPlay={fn()}
-                text={{ note: 'The system’s own sound, with each notification, or none.' }}
-              />
+              <NotificationSound sounds={[]} system="default" value="default" onChange={fn()} onPlay={fn()} />
             </SettingList>
           ),
         },
@@ -571,7 +590,7 @@ export const Groups: Story = {
         }
       >
         <SettingList>
-          <SettingRow title="Linear · MER issues" note="Connected as balazs" mark={<BrandMark brand={Brand.Linear} size={18} />}>
+          <SettingRow title="Linear · KES issues" note="Connected as balazs" mark={<BrandMark brand={Brand.Linear} size={18} />}>
             {() => null}
           </SettingRow>
           <SettingRow title="Jira · OPS issues" note="Not connected" mark={<BrandMark brand={Brand.Jira} size={18} />}>
@@ -579,6 +598,16 @@ export const Groups: Story = {
               <Button size="small" variant="signal">
                 Connect
               </Button>
+            )}
+          </SettingRow>
+          <SettingRow title="Linear · FNT issues" note="Signed out as mate" mark={<BrandMark brand={Brand.Linear} size={18} />}>
+            {() => (
+              <>
+                <Button size="small" variant="signal">
+                  Sign in again
+                </Button>
+                <LinkButton>Open on Linear</LinkButton>
+              </>
             )}
           </SettingRow>
         </SettingList>
@@ -599,5 +628,127 @@ export const Groups: Story = {
     const c = within(canvasElement)
     await expect(c.getByRole('region', { name: 'Trackers' })).toBeVisible()
     await expect(c.getByRole('heading', { name: 'How its tasks work', level: 2 })).toBeVisible()
+    const signIn = c.getByRole('button', { name: 'Sign in again' }).getBoundingClientRect()
+    const open = c.getByRole('button', { name: 'Open on Linear' }).getBoundingClientRect()
+    await expect(open.left - signIn.right).toBeGreaterThanOrEqual(8)
   },
 }
+
+const MICS = [
+  { id: 'built-in', label: 'MacBook Pro Microphone' },
+  { id: 'usb', label: 'Shure MV7' },
+]
+
+const PRESENT = { name: 'Parakeet TDT 0.6B v3', state: 'present', onDisk: '670 MB', size: '670 MB' } as const
+
+function Dictation(props: Partial<DictationSettingsProps>) {
+  const [microphone, setMicrophone] = useState<string | null>(null)
+  return (
+    <DictationSettings
+      microphones={MICS}
+      microphone={microphone}
+      onMicrophone={setMicrophone}
+      permission="allowed"
+      model={PRESENT}
+      onRemove={fn()}
+      {...props}
+    />
+  )
+}
+
+/** Allowed, the model here: the microphone chosen from the list, and Remove saying what it frees and what dictating does after. */
+export const DictationAllowed: Story = {
+  render: () => <Dictation />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('combobox', { name: 'Microphone' })).toHaveTextContent('System default')
+    await expect(c.getByText(/Dictation is allowed/)).toBeVisible()
+    await expect(c.getByText(/downloads it again/)).toBeVisible()
+    await expect(c.queryByRole('button', { name: 'Open System Settings' })).toBeNull()
+  },
+}
+
+/** Denied: the way to the system's settings is beside it. */
+export const DictationDenied: Story = {
+  render: () => <Dictation permission="denied" microphones={[]} onOpenSettings={fn()} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Open System Settings' }))
+  },
+}
+
+/** Linux: Althar can't tell, and says so, with nothing to open. */
+export const DictationNotCheckable: Story = {
+  render: () => <Dictation permission="unknown" />,
+}
+
+/** The model is on the computer: its name and size on disk, and Remove. */
+export const DictationModelPresent: Story = {
+  render: () => <Dictation />,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('button', { name: 'Remove' })).toBeVisible()
+  },
+}
+
+/** The model isn't there: what dictating does, and no Remove. */
+export const DictationModelAbsent: Story = {
+  render: () => <Dictation model={{ ...PRESENT, state: 'absent', onDisk: '0 MB' }} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/Dictating downloads it first/)).toBeVisible()
+    await expect(c.queryByRole('button', { name: 'Remove' })).toBeNull()
+  },
+}
+
+/** The model is coming down: how far, and nothing to remove yet. */
+export const DictationDownloading: Story = {
+  render: () => <Dictation model={{ ...PRESENT, state: 'downloading', onDisk: '240 MB', got: '240 MB' }} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/Downloading Parakeet TDT 0.6B v3: 240 MB of 670 MB/)).toBeVisible()
+    await expect(c.queryByRole('button', { name: 'Remove' })).toBeNull()
+  },
+}
+
+function Browser() {
+  const [links, setLinks] = useState<LinksOpen>('local')
+  const [keep, setKeep] = useState<CookieKeep>('task')
+  const [cleared, setCleared] = useState(false)
+  return (
+    <BrowserPreferences links={links} onLinks={setLinks} keep={keep} onKeep={setKeep} onClear={() => setCleared(true)} cleared={cleared} />
+  )
+}
+
+/** Settings › Browser: where a thread's links open (a task's run beside its conversation either way), how long pages keep cookies, and clearing all of them. */
+export const BrowserSettings: Story = {
+  decorators: [(Story) => <div style={{ width: 620 }}>{Story()}</div>],
+  render: () => <Browser />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('radio', { name: 'Local only' })).toBeChecked()
+    await userEvent.click(c.getByRole('radio', { name: 'All in your browser' }))
+    await expect(c.getByRole('radio', { name: 'All in your browser' })).toBeChecked()
+    await userEvent.click(c.getByRole('radio', { name: 'Local only' }))
+    await expect(c.getByRole('radio', { name: 'Local only' })).toBeChecked()
+    await userEvent.click(c.getByRole('button', { name: 'Clear all' }))
+    await expect(c.getByText('None kept.')).toBeInTheDocument()
+  },
+}
+export const BrowserSettingsDark: Story = { ...BrowserSettings, globals: { theme: 'dark' } }
+
+const onLookAgain = fn()
+
+/** Settings › Editor and browser with no editor found: what will be here, how one gets here, where files open until then, and Look again. */
+export const NoEditorFound: Story = {
+  decorators: [(Story) => <div style={{ width: 760 }}>{Story()}</div>],
+  render: () => <OpenFilesIn editors={[]} value={null} onChange={fn()} onLookAgain={onLookAgain} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('heading', { level: 3, name: 'No editor found' })).toBeVisible()
+    await expect(c.getByText(/files open in Finder/)).toBeVisible()
+    await expect(c.queryByRole('radiogroup')).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Look again' }))
+    await expect(onLookAgain).toHaveBeenCalled()
+  },
+}
+export const NoEditorFoundDark: Story = { ...NoEditorFound, globals: { theme: 'dark' } }

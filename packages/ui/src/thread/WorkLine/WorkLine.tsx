@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
 import { Disclosure, DisclosureTrigger, Fold, type Disclosable } from '../../primitives/Fold/Fold'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { Spinner } from '../../primitives/Spinner/Spinner'
@@ -49,8 +50,20 @@ export interface WorkLineProps extends Disclosable {
  * quiet sheet in the same column, what it said on the way among them; closed,
  * nothing is left under it. While the lead works, the line says what it is on.
  */
-export function WorkLine({ took, live = false, summary, who, children, className, text, ...disclosure }: WorkLineProps) {
+export function WorkLine({
+  took,
+  live = false,
+  summary,
+  who,
+  children,
+  className,
+  text,
+  open,
+  defaultOpen = false,
+  onOpenChange,
+}: WorkLineProps) {
   const t = { ...workLineText, ...text }
+  const [opened, setOpened] = useControlled(open, defaultOpen, onOpenChange)
   const words = who === undefined ? (live ? t.working(took) : t.worked(took)) : live ? t.workingBy(took) : t.workedBy(took)
   const line = (
     <>
@@ -59,7 +72,12 @@ export function WorkLine({ took, live = false, summary, who, children, className
         {live ? <Spinner size="small" /> : children !== undefined && <Icon name="chevron" size={11} className={s.chevron} />}
       </span>
       <span className={s.took}>{words}</span>
-      {summary !== undefined && summary !== '' && <span className={s.summary}>{summary}</span>}
+      {/* While it works, each new step it names comes in by a fade, not a flip. */}
+      {summary !== undefined && summary !== '' && (
+        <span key={summary} className={cx(s.summary, live && s.relabelled)}>
+          {summary}
+        </span>
+      )}
     </>
   )
   if (children === undefined)
@@ -71,7 +89,7 @@ export function WorkLine({ took, live = false, summary, who, children, className
       </div>
     )
   return (
-    <Disclosure {...disclosure} className={cx(s.work, className)}>
+    <Disclosure open={opened} onOpenChange={setOpened} className={cx(s.work, className)}>
       <DisclosureTrigger>
         <button type="button" className={s.row} aria-busy={live || undefined}>
           {line}

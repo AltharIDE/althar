@@ -2,14 +2,18 @@ import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useRef, use
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { useRefocus } from '../../lib/refocus'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { useRefocus } from '../../lib/dom/refocus'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
+import { Button } from '../../primitives/Button/Button'
 import { Field, FieldError } from '../../primitives/Field/Field'
+import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { IconButton } from '../../primitives/IconButton/IconButton'
+import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { Spinner } from '../../primitives/Spinner/Spinner'
+import { EmptyState } from '../EmptyState/EmptyState'
 import s from './Accounts.module.css'
 
 /*
@@ -45,10 +49,28 @@ export interface AccountEntry {
   name: string
   place: AccountPlace
   state: AccountState
-  /** Who it is signed in as, when the agent says: you@meridian.dev, or a key by its last characters. */
+  /** Who it is signed in as, when the agent says: you@kestrel.dev, or a key by its last characters. */
   who?: string
   /** The plan that pays for it, when the agent says: Claude Max. */
   plan?: string
+  /**
+   * When its sign-in ends, where the agent says, as the person reads it: Mon 09:30. Given only within its last days, and
+   * said then in the signal's colour, before its plan's word; nothing is said of an end further off.
+   */
+  ends?: { at: string }
+  /**
+   * For an agent with a sign-in for each provider it reaches (OpenCode): those to say, each with how it is paid for, and
+   * whether it refused work lately though the account is signed in. Said in place of the account's one word.
+   */
+  providers?: readonly AccountProvider[]
+}
+
+/** A provider within an agent, with a sign-in of its own: OpenCode Go on a plan, OpenCode Zen per use. */
+export interface AccountProvider {
+  name: string
+  paid?: 'plan' | 'key'
+  /** It refused work lately: its sign-in needs doing again. */
+  refused?: boolean
 }
 
 /** A folder an account switcher keeps one of the agent's accounts in, not added yet. */
@@ -79,19 +101,39 @@ export interface AccountsText {
   signedOut: string
   checking: string
   out: (back: string) => string
+  /** When its sign-in ends, at the latest: the date its agent gives. */
+  ends: (at: string) => string
   signIn: string
   signInAgain: string
+  /** What signing the usual folder's account in again does: the agent's own command, which reads the same folder, follows. */
+  signInAgainUsual: (agent: string) => string
+  signOut: string
+  /** What signing the usual folder's account out does: the agent's own command is signed out with it. */
+  signOutUsual: (agent: string) => string
+  /** A provider within the agent that refused its sign-in, as the button that signs it in. */
+  providerSignIn: (provider: string) => string
+  /** The same, where no sign-in can start from here. */
+  providerOut: (provider: string) => string
   more: (name: string) => string
   rename: string
   up: string
   down: string
   remove: string
-  /** What removing does to one in a folder Althar made, and to one another tool made. */
+  /** What removing does to one in a folder Althar made, to one another tool made, and to the usual folder's. */
   removeOwn: string
   removeAdopted: string
+  removeUsual: (agent: string) => string
+  /** In the removed one's place, for a moment: which, and the way to take it back. */
+  removed: (name: string) => string
+  undo: string
   nameField: string
   emptyName: string
   add: string
+  /** With none yet: what will be here, and how one gets here. */
+  none: string
+  noneLine: (agent: string) => string
+  /** What signs the first one in, where it can start from here. */
+  firstSignIn: string
 }
 
 export const accountsText: AccountsText = {
@@ -103,18 +145,30 @@ export const accountsText: AccountsText = {
   signedOut: 'Signed out',
   checking: 'Checking…',
   out: (back) => `until ${back}`,
+  ends: (at) => `sign-in ends by ${at}`,
   signIn: 'Sign in',
   signInAgain: 'Sign in again',
+  signInAgainUsual: (agent) => `${agent}'s own command switches too`,
+  signOut: 'Sign out',
+  signOutUsual: (agent) => `Signs out ${agent}'s own command too`,
+  providerSignIn: (provider) => `${provider}: sign in again`,
+  providerOut: (provider) => `${provider}: signed out`,
   more: (name) => `More for ${name}`,
   rename: 'Rename',
   up: 'Move up',
   down: 'Move down',
   remove: 'Remove',
-  removeOwn: 'Signs it out and deletes its folder.',
-  removeAdopted: 'Its folder stays, signed in, for the tool that made it.',
+  removeOwn: 'Signs out and deletes its folder',
+  removeAdopted: 'Its folder stays',
+  removeUsual: (agent) => `${agent}'s own sign-in stays`,
+  removed: (name) => `Removed ${name}`,
+  undo: 'Undo',
   nameField: 'Name',
   emptyName: 'Give it a name',
   add: 'Add an account',
+  none: 'No accounts yet',
+  noneLine: (agent) => `Sign in to ${agent}, and its work runs on that account.`,
+  firstSignIn: 'Sign in',
 }
 
 export type AccountsProps = RootProps<
@@ -127,12 +181,18 @@ export type AccountsProps = RootProps<
     onSignIn?: (id: string) => void
     onRename?: (id: string, name: string) => void
     onMove?: (id: string, to: 'up' | 'down') => void
-    /** Stops using it. Not offered for the usual folder's account. */
+    /** Stops using it: the usual folder's account too, whose folder and sign-in stay the agent's own. */
     onRemove?: (id: string) => void
+    /** One just removed, in its place in the list (`at`) for a moment, with Undo, which takes it back. */
+    removed?: { readonly name: string; readonly at: number; readonly onUndo: () => void }
+    /** Signs the usual folder's account out, which stays, to sign in again; the others are removed instead. */
+    onSignOut?: (id: string) => void
     /** Starts adding one. Without it, no way to add. */
     onAdd?: () => void
     /** A sign-in under way, drawn in the list. While one is, there is no way to start another. */
     signIn?: AccountsSignIn
+    /** The rank of the heading that says there are none yet. */
+    headingLevel?: HeadingLevel
     text?: Partial<AccountsText>
   }
 >
@@ -145,8 +205,11 @@ export function Accounts({
   onRename,
   onMove,
   onRemove,
+  onSignOut,
   onAdd,
   signIn,
+  removed,
+  headingLevel = 3,
   className,
   text,
   ...rest
@@ -160,6 +223,41 @@ export function Accounts({
       {signIn?.node}
     </li>
   )
+  // The one just removed, in its place, its Undo there.
+  const gone = removed === undefined ? -1 : Math.min(Math.max(removed.at, 0), accounts.length)
+  const undoLine = removed && (
+    <li key="removed" className={cx(s.row, s.removed)}>
+      <span className={s.number} aria-hidden="true" />
+      <span className={s.removedName} title={removed.name}>
+        {t.removed(removed.name)}
+      </span>
+      <span className={s.end}>
+        <LinkButton onClick={removed.onUndo}>{t.undo}</LinkButton>
+      </span>
+    </li>
+  )
+  // None yet, and none signing in nor just removed: what will be here, and the press that signs the first one in, in place of the list.
+  if (accounts.length === 0 && signIn === undefined && removed === undefined)
+    return (
+      <div className={cx(s.accounts, className)} {...rest}>
+        <EmptyState
+          variant="flush"
+          icon="agents"
+          title={t.none}
+          line={t.noneLine(agent)}
+          headingLevel={headingLevel}
+          {...(onAdd === undefined
+            ? {}
+            : {
+                actions: (
+                  <Button ref={add} size="small" onClick={onAdd}>
+                    {t.firstSignIn}
+                  </Button>
+                ),
+              })}
+        />
+      </div>
+    )
   return (
     <div className={cx(s.accounts, className)} {...rest}>
       <div className={s.top}>
@@ -169,6 +267,7 @@ export function Accounts({
       <ol aria-label={t.label(agent)} className={s.list}>
         {accounts.map((account, index) => (
           <Fragment key={account.id}>
+            {index === gone && undoLine}
             {index === at && sheet('new')}
             {signIn?.account === account.id ? (
               sheet(account.id)
@@ -179,15 +278,18 @@ export function Accounts({
                 first={index === 0}
                 last={index === accounts.length - 1}
                 busy={signIn !== undefined}
+                agent={agent}
                 t={t}
                 onSignIn={onSignIn}
                 onRename={onRename}
                 onMove={onMove}
                 onRemove={onRemove}
+                onSignOut={onSignOut}
               />
             )}
           </Fragment>
         ))}
+        {gone === accounts.length && undoLine}
         {at === accounts.length && sheet('new')}
       </ol>
       {onAdd && (
@@ -199,8 +301,9 @@ export function Accounts({
   )
 }
 
-interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove' | 'onRemove'> {
+interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove' | 'onRemove' | 'onSignOut'> {
   account: AccountEntry
+  agent: string
   number: number
   first: boolean
   last: boolean
@@ -209,15 +312,55 @@ interface RowProps extends Pick<AccountsProps, 'onSignIn' | 'onRename' | 'onMove
   t: AccountsText
 }
 
-function Row({ account, number, first, last, busy, t, onSignIn, onRename, onMove, onRemove }: RowProps) {
+function Row({ account, number, first, last, busy, agent, t, onSignIn, onRename, onMove, onRemove, onSignOut }: RowProps) {
   const [renaming, setRenaming] = useState(false)
   const { state, place } = account
   // Who it is when the agent says; a folder another tool made, by where it is.
   const who = account.who ?? (place.kind === 'adopted' ? [place.folder, place.from].filter(Boolean).join(' · ') : null)
+  // When its sign-in ends, before its one word, where it ends soon.
+  const withEnds = (word: ReactNode): ReactNode =>
+    account.ends === undefined ? (
+      word
+    ) : (
+      <span className={s.endsWith}>
+        <span className={s.ends}>{t.ends(account.ends.at)}</span>
+        {word}
+      </span>
+    )
   const end = ((): ReactNode => {
     switch (state.kind) {
       case 'ready':
-        return account.plan ?? (state.paid === 'key' ? t.key : state.paid === 'plan' ? t.plan : null)
+        if (account.providers !== undefined && account.providers.length > 0)
+          return (
+            <span className={s.providers}>
+              {account.providers.map((provider) =>
+                provider.refused === true ? (
+                  onSignIn && !busy ? (
+                    <ActionButton
+                      key={provider.name}
+                      tone="strong"
+                      size="small"
+                      flush="start"
+                      className={s.endAction}
+                      onClick={() => onSignIn(account.id)}
+                    >
+                      {t.providerSignIn(provider.name)}
+                    </ActionButton>
+                  ) : (
+                    <span key={provider.name} className={s.signedOut}>
+                      {t.providerOut(provider.name)}
+                    </span>
+                  )
+                ) : (
+                  <span key={provider.name} className={s.provider}>
+                    {provider.name}
+                    {provider.paid !== undefined && <span>{provider.paid === 'plan' ? t.plan : t.key}</span>}
+                  </span>
+                ),
+              )}
+            </span>
+          )
+        return withEnds(account.plan ?? (state.paid === 'key' ? t.key : state.paid === 'plan' ? t.plan : null))
       case 'out':
         return (
           <span className={s.until}>
@@ -234,7 +377,7 @@ function Row({ account, number, first, last, busy, t, onSignIn, onRename, onMove
         )
       case 'signedOut':
         return onSignIn && !busy ? (
-          <ActionButton tone="strong" size="small" flush="end" onClick={() => onSignIn(account.id)}>
+          <ActionButton tone="strong" size="small" flush="start" className={s.endAction} onClick={() => onSignIn(account.id)}>
             {t.signIn}
           </ActionButton>
         ) : (
@@ -244,9 +387,13 @@ function Row({ account, number, first, last, busy, t, onSignIn, onRename, onMove
         return unreachable(state)
     }
   })()
-  const removable = place.kind !== 'usual' && onRemove !== undefined
+  const usual = place.kind === 'usual'
+  // Every one may go: the usual folder's too, whose folder and sign-in stay, as the agent's own command reads them.
+  const removable = onRemove !== undefined && !busy
   const again = onSignIn !== undefined && state.kind !== 'signedOut' && !busy
-  const menu = (again || onRename || onMove || removable) && (
+  // The usual folder's account signed out stays, to sign in again: its agent's own command is signed out with it.
+  const signsOut = usual && onSignOut !== undefined && state.kind !== 'signedOut' && state.kind !== 'checking' && !busy
+  const menu = (again || onRename || onMove || removable || signsOut) && (
     <Menu
       label={t.more(account.name)}
       align="end"
@@ -256,7 +403,7 @@ function Row({ account, number, first, last, busy, t, onSignIn, onRename, onMove
       trigger={<IconButton icon="more" label={t.more(account.name)} size="small" className={s.more} />}
     >
       {again && (
-        <MenuItem icon="external" onSelect={() => onSignIn(account.id)}>
+        <MenuItem icon="external" {...(usual ? { description: t.signInAgainUsual(agent) } : {})} onSelect={() => onSignIn(account.id)}>
           {t.signInAgain}
         </MenuItem>
       )}
@@ -275,18 +422,21 @@ function Row({ account, number, first, last, busy, t, onSignIn, onRename, onMove
           </MenuItem>
         </>
       )}
+      {(removable || signsOut) && <MenuSeparator />}
+      {signsOut && (
+        <MenuItem icon="remove" tone="danger" description={t.signOutUsual(agent)} onSelect={() => onSignOut(account.id)}>
+          {t.signOut}
+        </MenuItem>
+      )}
       {removable && (
-        <>
-          <MenuSeparator />
-          <MenuItem
-            icon="remove"
-            tone="danger"
-            description={place.kind === 'own' ? t.removeOwn : t.removeAdopted}
-            onSelect={() => onRemove(account.id)}
-          >
-            {t.remove}
-          </MenuItem>
-        </>
+        <MenuItem
+          icon="remove"
+          tone="danger"
+          description={usual ? t.removeUsual(agent) : place.kind === 'own' ? t.removeOwn : t.removeAdopted}
+          onSelect={() => onRemove(account.id)}
+        >
+          {t.remove}
+        </MenuItem>
       )}
     </Menu>
   )

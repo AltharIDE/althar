@@ -1,7 +1,7 @@
 import { Icon } from '../../foundations/Icon/Icon'
-import { Model, type ModelInfo } from '../Model/Model'
+import { ModelList, type ModelInfo } from '../Model/Model'
 import { CheckState, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { LiveDot } from '../LiveDot/LiveDot'
 import { VisuallyHidden } from '../VisuallyHidden/VisuallyHidden'
 import s from './Checks.module.css'
@@ -36,6 +36,7 @@ export const checksText: ChecksText = {
     [CheckState.Held]: 'held on your call',
     [CheckState.Queued]: 'queued',
     [CheckState.Failed]: 'failed',
+    [CheckState.Skipped]: 'skipped',
   },
   added: 'by rule',
 }
@@ -51,6 +52,7 @@ function Mark({ state }: { state: CheckState }) {
     case CheckState.Failed:
       return <Icon name="close" size={10} />
     case CheckState.Queued:
+    case CheckState.Skipped:
       return null
     default:
       return unreachable(state)
@@ -76,9 +78,11 @@ export function Checks({ checks, className, text }: ChecksProps) {
             <span className={s.name}>
               {c.name}
               <VisuallyHidden>, {t.state[c.state]}</VisuallyHidden>
-              {c.by?.map((m) => (
-                <Model key={m.id} model={m} short className={s.by} />
-              ))}
+              {c.by !== undefined && c.by.length > 0 && (
+                <span className={s.by}>
+                  <ModelList models={c.by} short />
+                </span>
+              )}
               {c.added && (
                 <span className={s.added}>
                   <Icon name="plus" size={9} />
@@ -99,4 +103,10 @@ export function Checks({ checks, className, text }: ChecksProps) {
 }
 
 /** How many passed, for a heading: 3 of 4. */
+/** Skipped ones last, the rest in the order given. */
+export const skippedLast = (checks: readonly ChangeCheck[]) => [
+  ...checks.filter((c) => c.state !== CheckState.Skipped),
+  ...checks.filter((c) => c.state === CheckState.Skipped),
+]
+
 export const passedOf = (checks: readonly ChangeCheck[]) => checks.filter((c) => c.state === CheckState.Passed).length

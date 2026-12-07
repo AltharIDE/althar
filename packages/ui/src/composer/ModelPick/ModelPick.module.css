@@ -35,6 +35,11 @@
   background: var(--paper);
   box-shadow: inset 0 0 0 1px var(--line-3);
 }
+.tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .effort {
   color: var(--t-3);
 }
@@ -57,15 +62,19 @@
   flex-direction: column;
 }
 .option {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 11px;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   width: 100%;
-  height: 30px;
-  padding: 0 9px;
+  min-height: 30px;
+  padding: 6px 9px;
   border-radius: 6px;
   font-size: 12.5px;
   color: var(--t-1);
+}
+.option > :first-child {
+  min-width: 0;
 }
 .option:hover {
   background: var(--hover-paper);
@@ -76,26 +85,11 @@
 .current {
   font-weight: 550;
 }
-.unpinned {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--t-3);
-}
-.note {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--t-3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .check {
-  flex: none;
-  margin-left: auto;
+  grid-column: 2;
+  grid-row: 1;
   visibility: hidden;
 }
-
 /* A pick that asks first: what it would do, and the answer. */
 .ask {
   display: flex;

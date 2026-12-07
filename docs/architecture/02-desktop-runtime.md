@@ -1,5 +1,10 @@
 # Desktop Application and Local Runtime
 
+[ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)
+proposes remote project homes and worker pools alongside this local topology.
+Its persistent headless service is a proposed exception to the no-service
+deployment below; the local utility process stays. No remote host is built yet.
+
 ## Purpose
 
 This document explains how the local desktop application is divided, why that
@@ -28,7 +33,7 @@ desktop product and communicate locally rather than over the public internet.
 ## The renderer
 
 The renderer is MVVM, organised by feature
-([ADR-010](../decisions/010-desktop-app-mvvm.md)):
+([ADR-010](../decisions/foundations.md#the-desktop-apps-layers)):
 
 ```mermaid
 flowchart TB
@@ -47,9 +52,9 @@ flowchart TB
 - **View models are hooks.** They turn data into what a view shows, and user
   intent into commands.
 - **The data layer** is the only code that talks to the runtime. It is written
-  with Effect ([ADR-009](../decisions/009-effect-on-the-runtime-side.md)), but
+  with Effect ([ADR-009](../decisions/foundations.md#effect-on-the-runtime-side)), but
   view models see plain values, promises and subscriptions.
-- **Features are folders.** `apps/desktop/src/features/<feature>/` holds a
+- **Features are folders.** `apps/desktop/src/renderer/features/<feature>/` holds a
   feature's routes (TanStack Router), views, view models and tests together.
 
 ## What a process is
@@ -94,6 +99,7 @@ flowchart LR
 | Runtime | Commands, queries, policy, workflow scheduling, persistence, process supervision | Provider model loop or window state |
 | Provider child | Provider-native conversation, model/tool loop, provider context | Althar project or workflow truth |
 | Speech process | Dictation's speech model: bringing it down, and turning speech into text on this machine (ADR-017) | Anything but speech; it starts when someone dictates and stops when idle |
+| Page beside a conversation | A web page the person looks at with a lead: a task's run, a link from its thread (ADR-100) | Althar's bridge, the runtime's port, any of Althar's sessions, cookies or credentials, file or other schemes, web permissions |
 | SQLite | Canonical local structured state | Large blobs or live process streams |
 | Artifact store | Content-addressed immutable bytes | Mutable domain authority |
 
@@ -121,11 +127,11 @@ A separate runtime gives Althar:
    the same typed contract.
 
 The runtime runs in an Electron utility process (`utilityProcess`), which main
-starts and supervises ([ADR-003](../decisions/003-electron-shell.md)). The
+starts and supervises ([ADR-003](../decisions/foundations.md#the-shell-and-the-runtime)). The
 runtime package imports nothing from Electron, so the same code runs under
 plain Node for tests, the CLI, and a headless host for the CLI and cloud
 runners (DEV-125). Althar installs no daemon or operating-system service: work
-outlives the window, not the app, and [ADR-048](../decisions/048-where-the-runtime-runs-and-who-may-reach-it.md)
+outlives the window, not the app, and [ADR-048](../decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)
 says when a daemon would become worth it.
 
 ## Why Electron
@@ -167,7 +173,7 @@ Electrobun is too young to build a product on today.
 Main and runtime don't exchange versions: they ship as one binary, so they
 can't differ. A client that can (the CLI over the socket, a phone through the
 relay) says which API version it speaks as it connects, and is refused where
-it doesn't match (DEV-117, [ADR-048](../decisions/048-where-the-runtime-runs-and-who-may-reach-it.md)).
+it doesn't match (DEV-117, [ADR-048](../decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)).
 
 If a migration fails, the runtime tells main what stopped it, serves nothing,
 and every window shows a recovery state (`store-failed`). It must not fall
@@ -229,25 +235,101 @@ what was said into text. That process runs a native addon (sherpa-onnx), so
 it is kept apart from the runtime, and stops once it has sat idle. Nothing
 said leaves the machine (ADR-017).
 
+### A page beside the conversation
+
+A task's run, and a link in its thread, open on the conversation's
+workbench, beside the thread and its composer (ADR-100). The page is not
+part of the window's page. It is a `WebContentsView` the main process lays
+over the window, at the place the window measures and sends each frame. It
+runs in the task's own persistent partition (`persist:task-<id>`; beside
+the coordinator, the project's), with no preload, sandboxed and
+context-isolated, so nothing in it reaches the bridge, the runtime or what
+Althar keeps.
+
+```mermaid
+flowchart LR
+    Window["Window<br/>PagePanel: bar, frame, comment box"]
+    Main["Main process<br/>browser/: pages, guards, devices"]
+    View["WebContentsView<br/>persist:task-id, no preload"]
+    Overlay["Overlay<br/>isolated world, closed shadow root"]
+    Runtime["Runtime"]
+
+    Window -- "open, place each frame, point, viewport" --> Main
+    Main -- "state, keys pressed in the page" --> Window
+    Main --> View
+    Main -- "executeJavaScriptInIsolatedWorld" --> Overlay
+    Overlay -- "element pointed at" --> Main
+    Main -- "capturePage: crop, still" --> Window
+    Window -- "Send: words, comments, crops" --> Runtime
+    Runtime -- "tasks settled" --> Main
+```
+
+- **Its rules are the main process's** (`browser/guards.ts`):
+  - **What loads.** Only `http:` and `https:` load, on navigation,
+    redirect, frame and pop-up. A pop-up opens in the same view.
+  - **What is sent out.** Sign-ins of Claude, GitHub, GitLab and Linear go
+    to the person's browser. Downloads are refused, and offered to the
+    person's browser.
+  - **Permissions.** Every web permission is refused, but writing to the
+    clipboard what the person copies.
+- **Pointing at the page** runs an overlay script in an isolated world of
+  the page. It hands back the element's selector, words, place and look,
+  checked as untrusted. The main process crops the spot with `capturePage`.
+  The comment is written in the window, over a picture of the page, and
+  waits in the composer to go with the person's words.
+- **The window's own menus and dialogs** would draw under the native view.
+  While one is over the page's place, the window shows a picture of the
+  page there, and the view steps aside.
+- **Viewport** lays the page out at a device's size, drawn whole and
+  smaller, through the DevTools protocol, with touch and a mobile browser's
+  user agent for a tablet or a phone.
+- **Cookies** are kept as the person chooses (Settings › Browser). The
+  runtime tells the main process as tasks are done or abandoned and
+  projects removed, and the main process clears their partitions where the
+  person keeps cookies only that long. Their pages close then, and the
+  windows hear it.
+- **Pages are the main process's, not a window's.** A window that closes
+  or reloads (as when the runtime restarts) leaves its pages hidden. The
+  window keeps where each shows in its storage; one opened or reloaded
+  after asks the main process which it still has and how each stands, and
+  shows those where they were.
+
 ### Window close and application quit
 
 Closing a window is not the same as quitting the application. On a Mac,
-closing the last window leaves the runtime and its work running. Elsewhere it
-quits today (`main.ts`, `window-all-closed`); where there is a tray, it will
-keep working there (DEV-122).
+closing the last window leaves the runtime and its work running. On Windows
+and Linux it does too where the system shows a tray (Windows' beside the
+clock; on Linux, a StatusNotifierWatcher on the session bus with a tray
+showing what it holds, `findTray` in `edge/edge.ts`): Althar stays there, and
+the first time a notification says so, once for the profile (`quit/quit.ts`).
+Where there is none, as on stock GNOME, closing the last window quits,
+through the same question.
 
-Quitting today (`main.ts`, `before-quit`):
+Quitting (`main.ts`, `before-quit`):
 
-1. main posts `shutdown` to the runtime;
-2. the runtime closes its scope, which stops every session as Stop does: the
+1. every quit, from the menu, ⌘Q, the edge or a window closing, is held while
+   main asks the runtime what it would stop (`work`, `Host.work` in `@althar/runtime/host`):
+   the leads and reviews at work as Busy counts them, the project runs still
+   going, and what agents left running. With nothing at work it goes on at
+   once; a runtime that doesn't answer in time is not nothing: the question
+   is asked as "may stop work";
+2. otherwise a window asks the person (`QuitWork` in the kit): quit anyway,
+   keep working in the background where the edge keeps Althar in reach,
+   round a notch or in a tray (the windows close, the runtime carries on,
+   and closing the last window no longer quits until one opens again), or
+   cancel. An update that waits says
+   quitting installs it now. A second quit while the question is open is the
+   person's yes;
+3. main posts `shutdown` to the runtime;
+4. the runtime closes its scope, which stops every session as Stop does: the
    turn ends, the agent's process group gets TERM, a grace period, then KILL,
-   and both are recorded (`Sessions.ts`, `stopProcessGroup` in
+   and both are recorded (`sessions/sessions.ts`, `stopProcessGroup` in
    `provider-adapters`);
-3. main waits for the runtime to exit, at most 20 seconds, then kills it.
+5. main waits for the runtime to exit, at most 20 seconds, then kills it.
 
-It doesn't yet check for active work, say what will be interrupted, or offer to
-keep working in the background instead: that is DEV-118, and with it Quit
-records what it stopped and what remains uncertain.
+The turn a quit stopped is recorded as interrupted, and Althar carries the
+task on when it opens again. What remains uncertain after a quit is still
+recovery's to compare (below).
 
 The product should never imply that work survives full application termination
 unless an independent runner/daemon actually exists.
@@ -311,7 +393,7 @@ task, holding its title; what the person asked of it, as they asked it and in
 their later messages to its lead; its lead's step summaries and what it said
 it built; its pull requests' numbers, its issue's key and its branches; and
 the files its agents changed, as their tool calls name them. The runtime
-writes a task's row in the transaction that changes one of those (`Search.ts`:
+writes a task's row in the transaction that changes one of those (`tasks/search.ts`:
 the task made or renamed, a message from the person, a step's report, a pull
 request, issue or new branch linked), so the files stand as of the lead's
 last report; tasks made before the index get their rows in the background as
@@ -339,12 +421,84 @@ They have different compatibility and retention requirements.
 ## Local transport
 
 The desktop uses `MessagePort` channels: main creates each channel and hands
-one end to the runtime and the other to a renderer. Holding the port is the
-only credential. The CLI and a headless host will speak the same contract over
-a local socket in the profile (DEV-121, DEV-123), and a phone through a relay
-the runtime dials out to (DEV-131); none exists yet
-([ADR-048](../decisions/048-where-the-runtime-runs-and-who-may-reach-it.md)).
-The domain API must not depend on any transport.
+one end to the runtime and the other to a renderer. Main also owns an internal
+API connection for `WatchAttention`; nudges, badge counts and work state no
+longer use a separate untyped parent message. Main assigns the connection's
+authority. Ordinary RPC payloads cannot choose their actor or device.
+
+The runtime also exports `listenLocalApi`, `openApiSocket` and
+`authenticateApiClient`. The desktop listens while it is open, unless the
+person turned off Let the command line reach Althar in Settings › Work on this
+computer (the `commandLine` preference): main tells the runtime once it has
+read the preferences and again as the person switches it
+(`runtime/localSocket.ts`). Each opening publishes
+`<profile>/api/endpoint.json`: protocol, home, API version, address and a
+fresh secret. The directory is private and the descriptor is
+owner-readable/writable (0700/0600 on POSIX); the Unix socket lives in a fresh
+short private temporary directory, or a random Windows named pipe. Turning it
+off, or shutdown, closes its connections and removes that opening's descriptor
+and socket; shut, the runtime removes a descriptor a crashed launch left. No
+TCP interface is opened. The secret grants the restricted socket role, and the
+desktop's listener takes no call only the person's own clients may make
+(`admin`): pairing a device, adding a worker, phone access and the relay stay
+in the window. A home's service keeps them, for its operator.
+
+`socketPort` adapts Node sockets to `PortLike`: a four-byte big-endian length
+and a versioned portable value envelope (`wire.ts`), preserving bytes and
+request ids without collisions with user objects. Frames are limited to
+16 KiB before authentication and 96 MiB afterwards, allowing the existing
+bounded image-message payload. There are at most 32 socket connections,
+32 queued messages per connection, a frame-sized receive queue, and a
+128 MiB write-buffer limit. Invalid framing, UTF-8, value envelopes or RPC
+metadata close the connection. Fragmented frames and the handshake-to-RPC
+handoff are buffered. Pending client calls fail when the port closes.
+
+Device attachment uses a registered Ed25519 public key. A signed challenge
+binds the protocol, home, client device, API version, random nonce and expiry.
+Challenges expire after 30 seconds, are consumed once, and are bounded to
+eight per device and 512 per home. Attachment times out after ten seconds.
+`ClientIdentities` checks current authority before each request and signals
+live revocation. The same authentication helper can run over an SSH-protected
+port; SSH/relay bootstrap and encryption are separate work and are not
+provided by the portable framing protocol itself.
+
+`runtime_homes` pins the profile owner and host device independently of
+`client_devices`. `GetConnectionInfo` reports both authenticated client and
+execution host. `CurrentClient` supplies actor/device provenance to command
+envelopes; filesystem and process operations retain the execution device.
+Registered clients are owner devices, not a membership system.
+
+`ApiCommands` commits an admission before invoking a command carrying
+`commandId`, outside any database transaction. It binds the method, canonical
+decoded payload and identity, joins concurrent retries, and records encoded
+success or `ApiError`. Its runtime scope survives the request's cancellation.
+Admission is limited to 128 active commands per home and 16 per device;
+completion frees capacity. A pending intent from a prior launch is marked
+uncertain and never automatically executed. Receipts are retained with the
+profile so an old retry cannot become a new action. Domain transaction
+receipts remain the authority for atomic database mutations.
+
+Restoring an older database can also remove receipts for external effects
+that happened after that backup. A future host recovery procedure must fence
+old writers and invalidate outstanding client command retries before serving
+the restored home. Feed checkpoints detect projection divergence; they do not
+make an external push or deployment transactional with SQLite.
+
+Snapshots carrying a cursor also carry an optional `position` for additive
+compatibility: home, cursor and a random persistent checkpoint for that exact
+change-log entry. New clients save the snapshot's position and use
+`WatchFrom`, advancing it with each durable `Changed` event's checkpoint.
+`SnapshotRequired` means discard the saved projection and read fresh
+snapshots, then resume from their positions. Cursor zero has a null checkpoint.
+Home mismatch, a cursor ahead of the database, missing retained history or a
+checkpoint mismatch refuses resume. The checkpoint detects divergent regrowth
+after restoring a backup even if numeric cursors are reused. Transient token
+and attention events are not replayed; asks remain in snapshots and threads.
+Legacy local `Watch` keeps its numeric cursor behavior.
+
+The CLI still starts its own runtime. A headless host, SSH bootstrap, phone,
+relay and project-scoped multiplayer access remain future work
+([authority decision](../decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)).
 
 Agents run as the person's OS user, so whatever a socket client can read, an
 agent can too, and a per-launch secret doesn't tell them apart. A socket client
@@ -369,10 +523,9 @@ Required properties:
 
 Until it attaches over the socket (DEV-128), the command-line client
 (`apps/cli`) runs the runtime inside its own process. One runtime at a time may
-use a profile, whichever host runs it: the
-store holds its database in SQLite's exclusive locking mode, so a second
-runtime fails to open it rather than taking the first one's live sessions for
-a crashed launch's and reconciling them.
+use a profile, whichever host runs it. The runtime holds an exclusive SQLite
+lock on the profile's ownership file. A second runtime fails to open the
+profile before it can reconcile the first runtime's live sessions.
 
 ## Child processes and supervision
 
@@ -407,7 +560,7 @@ A provider may launch shells, tools, language servers, or tests. Those form a
 **process tree**. Stopping only the first process can leave descendants running.
 
 On Unix-like systems, Althar uses an owned process group. On Windows it uses
-a Job Object, through a keeper (`packages/provider-adapters/src/keeper.ts`):
+a Job Object, through a keeper (`packages/provider-adapters/src/processes/keeper.ts`):
 a small C# program, built at first use by the .NET Framework 4 compiler that
 comes with Windows, as Node can't make a job without a native module. Althar
 spawns the keeper with the command; the keeper starts it suspended, puts it in
@@ -498,27 +651,34 @@ together:
 apps/
   desktop/
     src/
-      features/<feature>/ # routes, views, view models, tests
-      shared/             # what several features use
-      data/               # the Effect data layer: RPC client, change feed
-  cli/                    # optional diagnostic/control client
+      main/               # Electron's main process: windows, the runtime's process
+      runtime/            # the runtime as the app starts it, in a utility process
+      renderer/
+        features/<feature>/ # routes, views, view models
+        shared/             # what several features use
+        data/               # the RPC client, the change feed, the cache
+  cli/                    # a command-line client of the runtime
+  host/                   # a persistent home on a Linux host
+  worker/                 # an execution worker (Rust)
+  report/                 # the Worker that files a problem report
+  site/
 packages/
   contracts/              # versioned client/runtime schemas
   domain/                 # entities, commands, policies, projections
-  runtime/                # composition root and process supervision
+  runtime/                # composition root, the workflow, Althar's tools
   persistence-sqlite/
-  workflow/
   provider-adapters/      # the ACP adapter, agent registry, native side channels
-  althar-tools/        # the MCP server agents use to reach Althar
-  integration-connectors/
-  mcp-broker/
+  connectors/             # code hosts and trackers, with their fakes
   skills/
+  transport-node/         # local socket and SSH transports
+  worker-protocol/        # the home's contract with its workers
+  testing/                # how the tests run
   ui/
-  testkit/
+brand/
 ```
 
 Runtime-side packages are written with Effect; `ui` never uses it
-([ADR-009](../decisions/009-effect-on-the-runtime-side.md)).
+([ADR-009](../decisions/foundations.md#effect-on-the-runtime-side)).
 
 These are package boundaries, not network services:
 
@@ -526,7 +686,7 @@ These are package boundaries, not network services:
 - adapters depend inward on domain ports and contracts;
 - `runtime` composes implementations and owns side effects;
 - `desktop` speaks through the control-plane contract;
-- contract suites for adapters/connectors live in `testkit`;
+- adapters and connectors keep their fakes and contract suites beside them;
 - production UI primitives stay with the product until they need an independent
   release.
 

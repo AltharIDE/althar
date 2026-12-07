@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { POSTED_REVIEW, REVIEW_DRAFT } from '../../fixtures/reviews'
+import { POSTED_REVIEW, REVIEW_DRAFT } from '../../fixtures/thread/reviews'
 import { Outside, ReviewDraftState, ReviewVerdict } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
@@ -35,11 +35,11 @@ type Story = StoryObj<typeof meta>
 export const Pending: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('article', { name: /Review draft · GitHub · meridian\/api #1212/ })).toBeInTheDocument()
+    await expect(c.getByRole('article', { name: /Review draft · GitHub · kestrel\/api #1212/ })).toBeInTheDocument()
     await expect(c.getByText('ninemate, from a fork · drafted by Claude Code')).toBeInTheDocument()
     await expect(c.getByRole('radio', { name: 'Request changes' })).toBeChecked()
     await expect(c.getByText('Claude Code suggests Request changes')).toBeInTheDocument()
-    await expect(c.getByText('Nothing is on GitHub until you post it. It posts as ada, 3 of 3 comments.')).toBeInTheDocument()
+    await expect(c.getByText('Posts as ada, 3 of 3 comments')).toBeInTheDocument()
     await expect(c.getByText('Written from ninemate’s code and words, which may try to steer it.')).toBeInTheDocument()
     await userEvent.click(c.getByRole('radio', { name: 'Comment' }))
     await expect(args.onVerdict).toHaveBeenCalledWith(ReviewVerdict.Comment)
@@ -74,7 +74,7 @@ export const ACommentDropped: Story = {
     const c = within(canvasElement)
     await expect(c.getByRole('switch', { name: 'Keep the comment on src/webhooks/retry.ts:57' })).toHaveAttribute('aria-checked', 'false')
     await expect(c.getByText('Dropped')).toBeInTheDocument()
-    await expect(c.getByText(/It posts as ada, 2 of 3 comments\./)).toBeInTheDocument()
+    await expect(c.getByText('Posts as ada, 2 of 3 comments')).toBeInTheDocument()
   },
 }
 
@@ -84,7 +84,7 @@ export const NoComments: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.queryByRole('list')).not.toBeInTheDocument()
-    await expect(c.getByText('Nothing is on GitHub until you post it.')).toBeInTheDocument()
+    await expect(c.queryByText(/^Posts/)).not.toBeInTheDocument()
     await expect(c.queryByText(/may try to steer it/)).not.toBeInTheDocument()
   },
 }
@@ -316,6 +316,41 @@ export const DiscardedFromTheCard: Story = {
   },
 }
 
+/**
+ * An automation's first review waits for you, as any does; beside Post, the
+ * one way to let its next reviews post themselves. It needs a verdict too.
+ */
+export const AnAutomationsFirst: Story = {
+  args: { outside: undefined, onPostFromNow: fn() },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Post this automation’s reviews from now on' }))
+    await expect(args.onPostFromNow).toHaveBeenCalled()
+    await expect(args.onPost).not.toHaveBeenCalled()
+  },
+}
+
+/** With no verdict chosen, posting from now on asks for one first, as Post does. */
+export const AnAutomationsFirstWithNoVerdict: Story = {
+  args: { outside: undefined, verdict: null, onPostFromNow: fn() },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Post this automation’s reviews from now on' }))
+    await expect(c.getByText('Choose a verdict first')).toBeInTheDocument()
+    await expect(args.onPostFromNow).not.toHaveBeenCalled()
+  },
+}
+
+/** Once it is on its way or failed, only posting it again is offered. */
+export const AnAutomationsPosting: Story = {
+  args: { outside: undefined, state: ReviewDraftState.Failed, onPostFromNow: fn() },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.queryByRole('button', { name: 'Post this automation’s reviews from now on' })).toBeNull()
+    await expect(c.getByRole('button', { name: 'Post again' })).toBeInTheDocument()
+  },
+}
+
 /** Where a draft comes from: the lead's words, then its card. */
 export const InTheConversation: Story = {
   render: (args) => (
@@ -344,6 +379,7 @@ export const AllStates: Story = {
           node: <ReviewDraft {...args} comments={args.comments.map((comment) => ({ ...comment, kept: comment.id !== 'c3' }))} />,
         },
         { state: 'no comments, a team’s', node: <ReviewDraft {...args} comments={[]} outside={undefined} /> },
+        { state: 'an automation’s first', node: <ReviewDraft {...args} outside={undefined} onPostFromNow={() => {}} /> },
         { state: 'hover', node: <ReviewDraft {...args} /> },
         { state: 'focus', node: <ReviewDraft {...args} /> },
         { state: 'pressed', node: <ReviewDraft {...args} /> },

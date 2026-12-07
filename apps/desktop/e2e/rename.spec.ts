@@ -20,7 +20,7 @@ test('renames a task from its header, and the new title shows everywhere', async
   try {
     await openFirstProject(electronApp, page, repository(home))
     await startTask(page, 'Keep the session alive', '[lead:wait]')
-    await expect(page.getByText('Running', { exact: true }).first()).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('Running', { exact: true }).first()).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()
     const title = page.getByRole('heading', { name: 'Keep the session alive', level: 1 })
     await expect(title).toBeVisible()
@@ -49,7 +49,7 @@ test('renames a task from its header, and the new title shows everywhere', async
     await expect(page.getByRole('textbox', { name: 'Rename' })).toBeFocused()
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: /Back to/ }).click()
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await expect(page.getByText('Keep the session alive across a restart').first()).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Keep the session alive across a restart', level: 1 })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/rename-4-project.png', animations: 'disabled' })

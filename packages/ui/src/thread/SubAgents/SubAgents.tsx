@@ -4,8 +4,8 @@ import type { ReactNode } from 'react'
 import { Icon } from '../../foundations/Icon/Icon'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { ToolState, unreachable } from '../../foundations/vocabulary'
-import { useControlled } from '../../lib/controlled'
-import { cx } from '../../lib/cx'
+import { useControlled } from '../../lib/dom/controlled'
+import { cx } from '../../lib/dom/cx'
 import { Caret, foldClass } from '../../primitives/Fold/Fold'
 import { Spinner } from '../../primitives/Spinner/Spinner'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
@@ -20,7 +20,8 @@ import s from './SubAgents.module.css'
 export interface SubAgent {
   id: string
   label: string
-  model: ModelInfo
+  /** The model it runs on, where it is known. */
+  model?: ModelInfo
   state: ToolState
   /** How far along, or how long it took. */
   meta: string
@@ -101,7 +102,7 @@ export function SubAgents({ list, open, defaultOpen = null, onOpenChange, classN
                         {a.label}
                         <VisuallyHidden>, {t.state[a.state]}</VisuallyHidden>
                       </span>
-                      <Model model={a.model} short />
+                      {a.model !== undefined && <Model model={a.model} short />}
                       <span className={s.meta}>{a.meta}</span>
                       <Caret open={isOpen} />
                     </A.Trigger>

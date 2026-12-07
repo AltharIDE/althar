@@ -1,435 +1,199 @@
 import {
-  type AccountSignInState,
-  type AccountStatus,
-  type AgentModels,
+  API_VERSION,
+  codedError,
+  errorWords,
+  homeHas,
+  homeLacks,
+  homeTooOldFor,
+  homeVersionRefusal,
+  IsCommand,
+  ownClientsOnly,
+  refusingCalls,
+  socketCanCall,
+  type ClientIdentity,
+  type ConnectionInfo,
+  type FeedPosition,
+  type FinderQuery,
+  type GoalSetBy,
+  type SearchDocuments,
+} from '@althar/contracts'
+import { checkedPosition, checkedWatch } from './checkedWatch'
+
+import {
+  type TerminalChunk,
+  type PlaceId,
+  type StorageSize,
   type AlwaysScope,
-  type AppSettings,
-  type Attachment,
+  type AutomationDefinition,
   type BoardTask,
-  type FieldAnswer,
+  type OnePressAction,
   type FoundAccount,
-  type ProjectNote,
   type ProjectRulesView,
   type SandboxEdits,
   Api,
   ApiError,
-  type BoardSnapshot,
-  type HomeSnapshot,
+  BACKGROUND,
+  isKnownEvent,
   clientProtocol,
-  type ConnectGuide,
-  type ConnectionCheck,
-  type ConnectionList,
-  type ConnectionSummary,
-  type FoundServer,
-  type FoundTasks,
-  type CoordinatorSnapshot,
-  type CodeFound,
-  type CodePlace,
-  type CodeText,
-  type DocumentText,
+  LANE_HEADER,
+  THREAD_ITEMS_AT_ONCE,
   type DomMessagePort,
   domPort,
-  type FileDiff,
-  type FolderHeld,
-  type FolderReading,
-  type FoldersFreed,
-  type FolderWait,
-  type IssueList,
-  type Load,
-  type OutputText,
-  type Product,
-  type ChangeTarget,
-  type ProjectInk,
-  type ProjectList,
-  type ProjectRepository,
-  type ProjectSummary,
-  type RepositoryRole,
-  type ReviewVerdict,
-  type PlanStep,
-  type Service,
-  type SignInStart,
-  type SignInState,
-  type Status,
-  type SentImage,
-  type TaskEnd,
-  type TaskFolders,
-  type TaskList,
-  type TaskSummary,
+  untraced,
   type ThreadItem,
-  type ThreadSnapshot,
   type WatchEvent,
-  type Launch,
-  type RepositoryScript,
+  PictureApi,
+  WorkerPreviewApi,
+  WorkerSnapshotApi,
 } from '@althar/contracts'
-import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
-import { RpcClient } from 'effect/rpc'
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, SchemaAST, Scope, Stream } from 'effect'
+import { type Rpc, RpcClient, type RpcGroup, RpcSchema } from 'effect/rpc'
 
 /*
  * The data layer (ADR-010): the only code that talks to the runtime. It is
  * Effect inside; what it hands the view models is plain promises and a
  * subscription, so they stay ordinary React hooks.
  *
- * Every command gets an id here. When a command's answer doesn't come back
+ * Every call of the API the window makes is a method here, made from the
+ * contract (`Calls`): named as its tag is with a small first letter, and given
+ * its payload as the contract has it, a command's without its id. A new call
+ * needs nothing written here. What is written by hand (`Written`) does more
+ * than pass a payload on, or isn't a call.
+ *
+ * Every command gets an id here. On a local connection, when its answer doesn't come back
  * (the runtime didn't answer, rather than said no), it is tried once more
  * with the same id, and the runtime answers the retry from the first one's
- * receipt instead of doing it twice. `watch` picks up from the last change it
- * heard when its stream breaks.
+ * receipt instead of doing it twice. Remote commands are sent once and never replayed automatically.
+ * A local `watch` picks up after a broken stream; remote watches use checked home positions.
  */
 
 /** What may change of a project's rules at once: any of it. */
-export type ProjectRulesChange = { readonly projectId: string } & Partial<Omit<ProjectRulesView, 'projectId' | 'revision' | 'sandbox'>> & {
+export type ProjectRulesChange = { readonly projectId: string } & Partial<
+  Omit<ProjectRulesView, 'projectId' | 'revision' | 'sandbox' | 'trustedBots' | 'suggestedBots'>
+> & {
+    /** The bots its leads hear, by their accounts, the list whole (code-hosts § Review and triage bots). */
+    readonly trustedBots?: ReadonlyArray<string>
     /** What the person changed of what leads' sandboxes let through: each list's edits, whole. */
     readonly sandbox?: { readonly commands?: SandboxEdits; readonly hosts?: SandboxEdits }
     /** The revision a change that replaces a list was made against: refused where the rules have moved on since. */
     readonly expectedRevision?: number
   }
 
-export interface Client {
-  /** The runtime's version and the agents on this Mac; `recheck` asks each agent again rather than trust the last minute's answer. */
-  readonly status: (options?: { readonly recheck?: boolean }) => Promise<Status>
-  readonly listProjects: () => Promise<ProjectList>
-  /** What opening the folder a grant names would make, read without changing anything. */
-  readonly readFolder: (grant: string) => Promise<FolderReading>
+/** A card in Needs you settled with one press (DEV-173): a call's by the call, else its task's. */
+export type OnePress =
+  | { readonly taskId: string; readonly action: OnePressAction }
+  | { readonly attentionId: string; readonly action: OnePressAction }
+
+/**
+ * What the window never calls of the API: what a worker serves its home (a launch's preview and its sockets, its files
+ * and snapshots), and a picture by its digest, which the main process reads for the window.
+ */
+const OTHERS_GROUPS = [WorkerPreviewApi, WorkerSnapshotApi, PictureApi] as const
+
+/**
+ * Nor these: pairing a device by a code and registering or revoking its key, which the home's operator does, and what
+ * the connection is, which `connect` reads before anything else and keeps as `connection`.
+ */
+const OTHERS_CALLS = [
+  'IssueDevicePairing',
+  'RegisterClientDevice',
+  'RevokeClientDevice',
+  'GetConnectionInfo',
+] as const satisfies ReadonlyArray<RpcGroup.Rpcs<Api>['_tag']>
+
+const UNREACHED: ReadonlySet<string> = new Set([...OTHERS_GROUPS.flatMap((group) => [...group.requests.keys()]), ...OTHERS_CALLS])
+
+/** The API's calls the window may make: all but those. */
+type Reached = Exclude<
+  RpcGroup.Rpcs<Api>,
+  { readonly _tag: RpcGroup.Rpcs<(typeof OTHERS_GROUPS)[number]>['_tag'] | (typeof OTHERS_CALLS)[number] }
+>
+
+/** What a call is given: its payload, a command's without the id the client makes for it. */
+type Given<R extends Rpc.Any> =
+  Rpc.PayloadConstructor<R> extends { readonly commandId: unknown }
+    ? Omit<Rpc.PayloadConstructor<R>, 'commandId'>
+    : Rpc.PayloadConstructor<R>
+
+/** A payload with nothing it needs may be left out. */
+type Arguments<P> = Partial<P> extends P ? [payload?: P] : [payload: P]
+
+/**
+ * Every call of the API the window makes, as the contract has it: named as its tag is with a small first letter
+ * (`GetHome`, `getHome`), given its payload, and answering a promise as `settle` does. A stream isn't one: the client
+ * watches its own way.
+ */
+export type Calls = {
+  readonly [R in Reached as Rpc.SuccessSchema<R> extends RpcSchema.Stream<infer _A, infer _E> ? never : Uncapitalize<R['_tag']>]: (
+    ...payload: Arguments<Given<R>>
+  ) => Promise<Rpc.Success<R>>
+}
+
+/** The window's client: every call as `Calls` has it, and where one is written by hand, that one. */
+export type Client = Written & Omit<Calls, keyof Written>
+
+/**
+ * What the client says its own way: a call that does more than pass its payload on (reads in batches, gives up on a
+ * signal, answers with part of what the runtime does, goes through main) or streams; and what isn't a call.
+ */
+interface Written {
+  /** What a connection to another computer's home is, read once by `connect` before anything else. */
+  readonly connection?: ConnectionInfo
   /**
-   * Opens the folder a grant names: one the person chose in the picker or
-   * dropped on the window. A folder of several repositories opens with the
-   * ones the person kept, each by the grant of the folder it was found in.
-   * A project made on purpose comes with the id the window made for it
-   * (`newProjectId`), and the ink the person saw.
+   * Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last.
+   * `signal` gives up on it, for a search no one waits on any more.
    */
-  readonly openProject: (
-    grant: string,
-    options?: {
-      readonly name?: string
-      readonly repositories?: ReadonlyArray<{ readonly grant: string; readonly path: string }>
-      readonly projectId?: string
-      readonly ink?: ProjectInk
-    },
-  ) => Promise<ProjectSummary>
-  readonly listTasks: (projectId: string) => Promise<TaskList>
-  /** Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last. */
-  readonly searchTasks: (input: { readonly projectId?: string; readonly text: string; readonly limit?: number }) => Promise<FoundTasks>
-  readonly createTask: (input: {
-    readonly projectId: string
-    readonly title: string
-    readonly description?: string
-    readonly issue?: string
-  }) => Promise<TaskSummary>
-  /** The thread, with the newest `limit` items before `before`. */
-  /** A task's thread; `fresh` reads the files it changed from git, for the person looking at them. */
-  readonly getThread: (
-    threadId: string,
-    page?: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean },
-  ) => Promise<ThreadSnapshot>
-  readonly getThreadItem: (threadId: string, itemId: string) => Promise<ThreadItem>
-  /** What a command in a thread printed, as kept once it ended. */
-  readonly readOutput: (threadId: string, itemId: string) => Promise<OutputText>
-  /** A markdown document an agent in a thread wrote, as it is now in the task's worktree. */
-  readonly readDocument: (threadId: string, path: string) => Promise<DocumentText>
-  /** One file a task changed, as a diff from its base to its worktree. */
-  readonly getFileDiff: (taskId: string, path: string) => Promise<FileDiff>
-  /** What the names in a thread's messages name where its agent works, each message by its item where it has one. */
-  readonly findCode: (
-    threadId: string,
-    messages: ReadonlyArray<{ readonly itemId?: string; readonly names: ReadonlyArray<string> }>,
-  ) => Promise<{ readonly place: CodePlace; readonly messages: ReadonlyArray<{ readonly found: ReadonlyArray<CodeFound> }> }>
-  /** A file a thread's agent named, by its path as findCode named it: as it is now, or at the commit it was when a message was said. */
-  readonly readCode: (threadId: string, path: string, at?: { readonly commit?: string; readonly line?: number }) => Promise<CodeText>
-  /** A project's board: its tasks, by card, and the calls that wait on the person. */
-  readonly getBoard: (projectId: string) => Promise<BoardSnapshot>
-  /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie). */
+  readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
+  /**
+   * Several items of a thread in one call, as `getThreadItem` reads each: by id, null for one it keeps for Althar and
+   * never shows, or that has gone. Asked of more than one call takes, it reads in as many.
+   */
+  readonly getThreadItems: (threadId: string, itemIds: Iterable<string>) => Promise<ReadonlyMap<string, ThreadItem | null>>
+  /**
+   * Runs `start`, and every read it starts goes behind (`BACKGROUND`): a read nobody waits on, as the change feed starts
+   * them to keep what a screen holds current, which the runtime answers a few at a time, after a press. What `start`
+   * returns, as it returned it.
+   */
+  readonly behind: <A>(start: () => A) => A
+  /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie): its tasks. */
   readonly getOlderSettled: (projectId: string, before: string, taskId: string) => Promise<ReadonlyArray<BoardTask>>
-  /** The home, across every project; what the loop did from `since`, else from when the person last left the home. */
-  readonly getHome: (since?: string) => Promise<HomeSnapshot>
-  /** The person left the home: what the loop does from now on is new to them. */
-  readonly leftHome: () => Promise<void>
-  /** The person opened a task's screen: a plain task that finished is done once seen. */
-  readonly seeTask: (taskId: string) => Promise<void>
-  readonly startSession: (input: Start) => Promise<string>
-  /** Hands the thread to another agent; with `body`, what the person said, and any images, its first turn after the brief. */
-  readonly switchAgent: (
-    input: Start & { readonly body?: string; readonly images?: ReadonlyArray<SentImage>; readonly dictated?: boolean },
-  ) => Promise<string>
-  readonly setModel: (input: { readonly threadId: string; readonly model: string }) => Promise<void>
-  /** How hard the thread's agent thinks, as the agent names it. */
-  readonly setEffort: (input: { readonly threadId: string; readonly effort: string }) => Promise<void>
-  /** The models each agent offers, and its efforts, as far as they are known. */
-  readonly getModels: () => Promise<ReadonlyArray<AgentModels>>
-  /** The person's default effort for one of an agent's models: every session on it starts there. */
-  readonly setDefaultEffort: (input: { readonly agentId: string; readonly model: string; readonly effort: string }) => Promise<void>
-  /** Switches one of an agent's models off, or on again (ADR-015). */
-  readonly setModelBlocked: (input: { readonly agentId: string; readonly model: string; readonly blocked: boolean }) => Promise<void>
-  /** The person's settings for the app as a whole. */
-  readonly getSettings: () => Promise<AppSettings>
-  /** Althar as co-author of the commits and pull requests it sends, or not. */
-  readonly setCoAuthor: (on: boolean) => Promise<void>
-  /** How many agents work at once on this machine: the person's number, or null for the default again. */
-  readonly setAgentsAtOnce: (count: number | null) => Promise<void>
-  /** When finished tasks' folders go from now on (ADR-056). */
-  readonly setFolderWait: (wait: FolderWait) => Promise<void>
-  /** Finished tasks' folders on this computer, with the disk they are on. */
-  readonly getTaskFolders: () => Promise<TaskFolders>
-  /** Removes every finished task's folder nothing holds; what it freed, measured after. */
-  readonly cleanUpFolders: () => Promise<FoldersFreed>
-  /** Removes one finished task's folder by hand, though something holds it: refused where more would be lost than `seen`, what the person was told holds it. */
-  readonly removeTaskFolder: (taskId: string, seen: FolderHeld | null) => Promise<FoldersFreed>
-  /** Puts a task waiting for a free agent at a place in its project's line, from 0 the front; the line starts in that order. */
-  readonly moveInLine: (taskId: string, to: number) => Promise<void>
-  /** Puts a project's line back in the order its tasks began waiting. */
-  readonly lineOldestFirst: (projectId: string) => Promise<void>
-  /** Whether a review of the person's team's pull request posts itself once drafted; an outside one always waits. */
-  readonly setPostTeamReviews: (on: boolean) => Promise<void>
-  readonly interrupt: (threadId: string) => Promise<void>
-  /** Asks the thread's agent to compact its context, after what it was told before. */
-  readonly compact: (threadId: string) => Promise<void>
-  /** Stops a task: every agent on it, and the step it was on waits until it is resumed. */
-  readonly stopTask: (taskId: string) => Promise<void>
-  /** Whether a task's lead resolves conflicts on its own otherwise than its project says; null goes back to the project. */
-  readonly setTaskResolveConflicts: (input: { readonly taskId: string; readonly resolveConflicts: boolean | null }) => Promise<void>
-  /** Allows everything its agents ask on one task, short of what its project never allows, or takes it back. */
-  readonly setTaskAllowEverything: (input: { readonly taskId: string; readonly allowEverything: boolean }) => Promise<void>
-  /** Carries a stopped task on from the step it was on: with its last lead, or the agent picked. */
-  readonly resumeTask: (input: {
-    readonly taskId: string
-    readonly agentId?: string
-    readonly model?: string | null
-    readonly effort?: string | null
-  }) => Promise<void>
-  /** Leaves out the commits after a task's last pull request that are in none yet: it settles without them, and they stay on its branch. */
-  readonly leaveOutCommits: (taskId: string) => Promise<void>
-  /** Settles a task without its change; its worktree and branch stay. */
-  readonly abandonTask: (taskId: string) => Promise<void>
-  /** Opens an abandoned task again, on its worktree and branch. */
-  readonly reopenTask: (taskId: string) => Promise<void>
-  /** Settles a finished task that isn't a change as Done, stopping what it left running, such as a page. */
-  readonly markTaskDone: (taskId: string) => Promise<void>
-  /** Takes a finished task that isn't a change out of Needs you as it is, kept for later. */
-  readonly keepTaskForLater: (taskId: string) => Promise<void>
-  /** Gives the task another title, in any state; its slug, branch and folder stay. */
-  readonly renameTask: (taskId: string, title: string) => Promise<void>
-  readonly send: (input: {
-    readonly threadId: string
-    readonly body: string
-    readonly disposition: 'after_current' | 'interrupt_and_continue'
-    /** Images sent with it, in order. */
-    readonly images?: ReadonlyArray<SentImage>
-    /** Any of its words came from dictation, even if edited after. */
-    readonly dictated?: boolean
-  }) => Promise<void>
-  /** Takes back a message still waiting its turn, by its item. */
-  readonly takeBack: (itemId: string) => Promise<void>
-  /** The person's answer to a permission; with `always`, kept in the project's rules by that scope, one of those offered. */
+  /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
+  readonly getStorageSize: (place: PlaceId, refresh: boolean, signal?: AbortSignal) => Promise<StorageSize>
+  /** Makes an automation in a project, on this Mac: proposed, waiting for the person to turn it on, unless `on`. Its id, of what the runtime answers. */
+  readonly makeAutomation: (input: {
+    readonly projectId: string
+    readonly definition: AutomationDefinition
+    readonly on?: boolean
+  }) => Promise<string>
+  /**
+   * The person's answer to a permission; with `always`, kept in the project's rules by that scope, one of those offered.
+   * Where main answers permissions for this window (`connect`'s `answerPermission`), it goes through main.
+   */
   readonly answer: (input: {
     readonly attentionId: string
     readonly decision: 'allow' | 'reject'
     readonly reason?: string
     readonly always?: AlwaysScope
   }) => Promise<void>
-  /** The person's answer to an agent's question, field by field: the options picked, and any words of their own. */
-  readonly answerQuestion: (input: {
-    readonly attentionId: string
-    readonly answers: Readonly<Record<string, FieldAnswer>>
-  }) => Promise<void>
-  /** The project's coordinator thread, with the newest `limit` items before `before`. */
-  readonly getCoordinator: (projectId: string, page?: { readonly before?: number; readonly limit?: number }) => Promise<CoordinatorSnapshot>
-  /** Starts a task the person planned: its card shows in the coordinator's thread. */
-  readonly startTask: (input: {
-    readonly projectId: string
-    readonly title: string
-    readonly description?: string
-    readonly steps: ReadonlyArray<PlanStep>
-    /** The issue it comes from: its link or key. */
-    readonly issue?: string
-    readonly end?: TaskEnd | null
-    /** The project's repositories it changes, by name: needed only in a project of several. */
-    readonly repositories?: ReadonlyArray<string>
-  }) => Promise<TaskSummary>
-  readonly startPlan: (planId: string) => Promise<void>
-  readonly holdPlan: (planId: string) => Promise<void>
-  readonly changePlan: (planId: string, steps: ReadonlyArray<PlanStep>, end?: TaskEnd | null) => Promise<void>
-  /** Changes what an issue the coordinator drafted says, before it is filed. */
-  readonly changeIssueDraft: (
-    draftId: string,
-    edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
-  ) => Promise<void>
-  /** Files an issue the coordinator drafted, or one that wasn't filed, again: its card says how it went. */
-  readonly fileIssueDraft: (draftId: string) => Promise<void>
-  readonly discardIssueDraft: (draftId: string) => Promise<void>
-  /** Changes a review the lead drafted, before it is posted: its verdict, its summary, which comments are kept and what they say. */
-  readonly changeReviewDraft: (
-    draftId: string,
-    edit: {
-      readonly verdict?: ReviewVerdict
-      readonly summary?: string
-      readonly comments?: ReadonlyArray<{ readonly id: string; readonly kept?: boolean; readonly body?: string }>
-    },
-  ) => Promise<void>
-  /** Posts a review the lead drafted, or one that wasn't posted, again: its card says how it went. */
-  readonly postReviewDraft: (draftId: string) => Promise<void>
-  readonly discardReviewDraft: (draftId: string) => Promise<void>
-  /** The connections on this Mac, and the code hosts and trackers a person can connect. */
-  readonly listConnections: () => Promise<ConnectionList>
-  /** Starts a service's own sign-in. */
-  readonly startSignIn: (product: Product, webUrl?: string, connectionId?: string) => Promise<SignInStart>
-  readonly getSignIn: (flowId: string) => Promise<SignInState>
-  readonly cancelSignIn: (flowId: string) => Promise<void>
-  /** Connects with a pasted token; with a connection, signs it in again with a new one. */
-  readonly connectToken: (input: {
-    readonly product: Product
-    readonly webUrl?: string
-    readonly user?: string
-    readonly key?: string
-    readonly token: string
-    readonly connectionId?: string
-  }) => Promise<ConnectionSummary>
-  /** What connecting a service starts from. */
-  readonly getConnectGuide: (service: Service) => Promise<ConnectGuide>
-  /** Which of a service's products answers at an address. */
-  readonly findServer: (service: Service, webUrl: string) => Promise<FoundServer>
-  /** Connects with gh's or glab's sign-in on this device. */
-  readonly connectCli: (product: Product, webUrl: string, connectionId?: string) => Promise<ConnectionSummary>
-  /** What a connection can do, as its service says. */
-  readonly checkConnection: (connectionId: string) => Promise<ConnectionCheck>
-  readonly disconnect: (connectionId: string) => Promise<void>
-  /** A project's rules. */
-  /** Renames a project; its mark and its worktrees' folders stay. */
-  readonly renameProject: (projectId: string, name: string) => Promise<void>
-  /** Draws a project's mark in another ink, wherever it shows. */
-  readonly setProjectInk: (projectId: string, ink: ProjectInk) => Promise<void>
-  /** Removes a project from Althar: its agents stop; its folders, worktrees and branches stay. */
-  readonly removeProject: (projectId: string) => Promise<void>
-  readonly getRepositories: (projectId: string) => Promise<ReadonlyArray<ProjectRepository>>
-  /** Adds the repositories at the folder a grant names. */
-  readonly addRepositories: (projectId: string, grant: string) => Promise<void>
-  readonly leaveOutRepository: (projectId: string, repositoryId: string) => Promise<void>
-  readonly setRepository: (input: {
-    readonly projectId: string
-    readonly repositoryId: string
-    readonly role?: RepositoryRole
-    readonly changeTarget?: ChangeTarget
-  }) => Promise<void>
-  readonly getProjectRules: (projectId: string) => Promise<ProjectRulesView>
-  /** A project's notes, oldest first: the decisions its coordinator keeps. */
-  readonly getProjectNotes: (projectId: string) => Promise<ReadonlyArray<ProjectNote>>
-  /** Drops one of a project's notes: no coordinator session starts with it again. */
-  readonly dropProjectNote: (projectId: string, noteId: string) => Promise<void>
-  /** Says one of its notes in the person's words. */
-  readonly editProjectNote: (projectId: string, noteId: string, body: string) => Promise<void>
-  /** The names a project's code uses that have parts, most used first, for dictation to write as it does. */
-  readonly getVocabulary: (projectId: string) => Promise<ReadonlyArray<string>>
-  /** Changes what is given of a project's rules; the rules as they are after it. */
-  readonly setProjectRules: (input: ProjectRulesChange) => Promise<ProjectRulesView>
-  /** Adds an account to an agent: in the folder a grant names, or one Althar makes. */
-  readonly addAccount: (input: { readonly agentId: string; readonly name: string; readonly grant?: string }) => Promise<AccountStatus>
-  readonly renameAccount: (accountId: string, name: string) => Promise<void>
-  /** Stops using an account; `anyway`, its folder goes even where its sign-out didn't happen. */
-  readonly removeAccount: (accountId: string, anyway?: boolean) => Promise<void>
-  readonly orderAccounts: (agentId: string, accountIds: ReadonlyArray<string>) => Promise<void>
-  /** Folders account switchers keep the agent's accounts in, not added yet. */
+  /** Folders account switchers keep the agent's accounts in, not added yet: the list, of what the runtime answers. */
   readonly findAccounts: (agentId: string) => Promise<ReadonlyArray<FoundAccount>>
-  /** Opens the agent's own sign-in for the account in Terminal: the line it runs, and whether it could. */
-  readonly signInAccount: (accountId: string) => Promise<{ readonly line: string; readonly opened: boolean }>
-  /** Signs an account in inside Althar, this way; its id, to ask how it stands. */
-  readonly startAccountSignIn: (
-    accountId: string,
-    way: 'browser' | 'device',
-  ) => Promise<{ readonly flowId: string; readonly state: AccountSignInState }>
-  readonly getAccountSignIn: (flowId: string) => Promise<AccountSignInState>
-  readonly pasteAccountSignInCode: (flowId: string, code: string) => Promise<void>
-  readonly cancelAccountSignIn: (flowId: string) => Promise<void>
-  /** The person's open issues, for a project. */
-  readonly listIssues: (projectId: string) => Promise<IssueList>
-  /** Marks a task's draft pull request ready for review: in a task of several repositories, the one at `url`. */
-  readonly markReady: (taskId: string, url?: string) => Promise<void>
-  /** Opens the pull request of a task whose work ended on its branch: a draft, as the person said. */
-  readonly openChange: (taskId: string) => Promise<void>
-  /** Skips the review of the task's work under way. */
-  readonly skipReview: (taskId: string) => Promise<void>
-  /** Merges the task's pull request at the head the person saw, as they said to; a draft is marked ready first. */
-  readonly merge: (taskId: string, head: string, url?: string) => Promise<void>
-  /** Merges a task without a pull request into its repositories' default branches on this Mac, up to the commit the person saw in each. */
-  readonly mergeHere: (taskId: string, heads: ReadonlyArray<{ readonly repository: string; readonly head: string }>) => Promise<void>
-  /** Pushes the default branches the task merged into here to their remotes, with the person's own git sign-in. */
-  readonly pushHere: (taskId: string) => Promise<void>
-  /** Pushes the task's branch to its repositories' remotes, up to the commit the person saw in each, with their own git sign-in. */
-  readonly pushBranch: (taskId: string, heads: ReadonlyArray<{ readonly repository: string; readonly head: string }>) => Promise<void>
-  /** The editors on this Mac a task's files open in. */
-  readonly listEditors: () => Promise<ReadonlyArray<{ readonly id: string; readonly name: string }>>
-  /** How hard this computer works now, and Althar's work's part, for the bar while it shows it. */
-  readonly getLoad: () => Promise<Load>
-  /** Downloads an agent for the person, checks it, and keeps it for Althar to run; done once it is ready. */
-  readonly installAgent: (agentId: string) => Promise<void>
-  /** Opens a task's folder in an editor, at one of its files and a line; whether it could. */
-  readonly openInEditor: (input: {
-    readonly taskId: string
-    readonly editor: string
-    readonly path?: string
-    readonly line?: number
-  }) => Promise<boolean>
-  /** Opens a file a thread's agent named in an editor, at a line where given: a task's in its folder, the coordinator's in the person's checkout. */
-  readonly openCode: (input: {
-    readonly threadId: string
-    readonly editor: string
-    readonly path: string
-    readonly line?: number
-  }) => Promise<boolean>
-  /** Pushes the task's branch to its pull request, up to the commit the person saw; in a task of several repositories, the one at `url`. */
-  readonly push: (taskId: string, head: string, url?: string) => Promise<void>
-  /** Replaces the commits on the task's pull request with its branch, up to the commit the person saw, only while it is still at `replaces`: a force push they confirmed. */
-  readonly replacePullRequest: (taskId: string, head: string, replaces: string, url?: string) => Promise<void>
-  /** What to tell the lead so its branch takes the pull request's commits in by merging; they are fetched to its worktree first. */
+  /** What to tell the lead so its branch takes the pull request's commits in by merging, the note alone; they are fetched to its worktree first. */
   readonly mergeNote: (taskId: string, url?: string) => Promise<string>
-  /** Asks a task's pull request for news now. */
-  readonly refreshTask: (taskId: string) => Promise<void>
-  /** Stops listening to the task's pull request at this address. */
-  readonly stopListening: (taskId: string, url: string) => Promise<void>
-  /** Attaches the task to an open pull request it didn't open, by its link or number; `start` starts its branch from that one's head. */
-  readonly attachPullRequest: (taskId: string, pullRequest: string, start: boolean) => Promise<Attachment>
-  /**
-   * Closes the task's pull request at this address on its host, unmerged; its branch there too, with `deleteBranch`. What the
-   * host said to deleting the branch, where it didn't.
-   */
-  readonly closePullRequest: (input: { readonly taskId: string; readonly url: string; readonly deleteBranch: boolean }) => Promise<{
-    readonly branch: string | null
-  }>
-  /** Stops a command the session on a thread left running. */
-  readonly stopBackground: (threadId: string, id: string) => Promise<void>
-  /** Clears one that ended by itself from the list. */
-  readonly clearBackground: (threadId: string, id: string) => Promise<void>
-  /** Runs one of the project's runnables with no agent, its default without one: what the task built, or with none, a copy of the default branch. */
-  readonly runProject: (projectId: string, taskId: string | null, threadId: string | null, runnableId?: string) => Promise<Launch>
-  readonly stopLaunch: (id: string) => Promise<void>
-  readonly clearLaunch: (id: string) => Promise<void>
-  /** Keeps something for the project to run: a new one, or, by id, a change to one; a null command is its repository's own way. */
-  readonly keepRunnable: (input: {
-    readonly projectId: string
-    readonly id?: string
-    readonly name: string | null
-    readonly command: string | null
-    readonly repository?: string
-  }) => Promise<{ readonly id: string }>
-  /** Drops one of the project's runnables. */
-  readonly dropRunnable: (projectId: string, id: string) => Promise<void>
-  /** Puts the project's runnables in this order: the first is its default. */
-  readonly orderRunnables: (projectId: string, ids: ReadonlyArray<string>) => Promise<void>
-  /** The scripts in the project's package.json files, to pick something to run from. */
-  readonly getRepositoryScripts: (projectId: string) => Promise<ReadonlyArray<RepositoryScript>>
-  /** The person's answer to a step that needs them. */
-  readonly answerStuck: (input: { readonly attentionId: string; readonly answer: StuckAnswer }) => Promise<void>
-  /** Hands the task's step held for a usage limit to an agent, on the account and model picked, rather than waiting for the reset. */
-  readonly handOverHeld: (input: {
-    readonly taskId: string
-    readonly agentId: string
-    readonly accountId?: string
-    readonly model?: string
-  }) => Promise<void>
+  /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
+  readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
   /**
    * Calls `listener` with each change after `since` (or from now) until the
    * returned function is called; and `onWatching` each time it starts
    * listening, at first and again after it broke, when what streams only to
    * those listening (an agent's words, a command's output) may have been missed.
    */
-  readonly watch: (listener: (event: WatchEvent) => void, since?: number, onWatching?: () => void) => () => void
+  readonly watch: (
+    listener: (event: WatchEvent) => void,
+    since?: number | FeedPosition,
+    onWatching?: () => void,
+    onReset?: () => void,
+  ) => () => void
+  /** Closes the connection. */
   readonly close: () => Promise<void>
 }
 
@@ -442,19 +206,27 @@ export interface Start {
 }
 
 /**
- * Tell a step's agent what to do, hand the step to an agent (on an account
- * and model, where one was picked), wait for a usage limit's reset, or
+ * Tell a step's agent what to do, hand the step to an agent (on an account,
+ * model and effort, where one was picked), wait for a usage limit's reset, or
  * abandon it.
  */
 export type StuckAnswer =
   | { readonly kind: 'tell'; readonly note: string }
-  | { readonly kind: 'retry'; readonly agentId: string; readonly accountId?: string; readonly model?: string }
+  | { readonly kind: 'retry'; readonly agentId: string; readonly accountId?: string; readonly model?: string; readonly effort?: string }
   | { readonly kind: 'wait' }
   | { readonly kind: 'abandon' }
 
-/** What went wrong with a call, in words a view can show. */
+/** A branch or a pull request to run, in a copy of its own (ADR-066); in a project of several repositories, which one's. */
+export type RunRef =
+  | { readonly branch: string; readonly repository?: string }
+  | { readonly pullRequest: string; readonly repository?: string }
+
+/**
+ * What went wrong with a call, in words a view can show: the window's own words for its code, else what its home
+ * said (`errorWords`).
+ */
 export const messageOf = (error: unknown): string =>
-  error instanceof ApiError ? error.message : "Althar's runtime didn't answer. If it keeps happening, restart Althar."
+  error instanceof ApiError ? errorWords(error) : "Althar's runtime didn't answer. If it keeps happening, restart Althar."
 
 /** A new command id, as the contract has them. */
 export const newCommandId = (): string => `cmd_${globalThis.crypto.randomUUID().replaceAll('-', '')}`
@@ -464,21 +236,66 @@ export const newCommandId = (): string => `cmd_${globalThis.crypto.randomUUID().
  * ids sort by when they were made. The window makes one for a project before
  * it is made, to draw its mark from as it is named.
  */
-export const newProjectId = (now: number = Date.now()): string => {
+export const newProjectId = (now: number = Date.now()): string => `proj_${uuidV7(now)}`
+
+/** A new task's id, as the runtime makes them: the window makes one for an aside as + is pressed, to key its pill from then. */
+export const newTaskId = (now: number = Date.now()): string => `task_${uuidV7(now)}`
+
+/** A UUIDv7 as 32 hex digits: ids sort by when they were made. */
+const uuidV7 = (now: number) => {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
   // 48 bits of milliseconds, then the version and the variant over the random rest.
   for (let i = 0; i < 6; i++) bytes[i] = Math.floor(now / 2 ** (8 * (5 - i))) % 256
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
-  return `proj_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** Runs a call and settles its promise with the call's own failure, not Effect's wrapper around it. */
-const settle = <A>(effect: Effect.Effect<A, unknown>): Promise<A> =>
-  Effect.runPromiseExit(effect).then((exit) => {
+/**
+ * How deep the window is in `behind`: a read started meanwhile goes behind. It is said as the call is made, which is
+ * synchronous, so only what `behind`'s `start` starts is behind, never a call made after it returns.
+ */
+let behindNow = 0
+
+/** The header a read nobody waits on carries. */
+const laneHeaders = { [LANE_HEADER]: BACKGROUND }
+
+/**
+ * Runs a call and settles its promise with the call's own failure, not Effect's wrapper around it, or stops it with
+ * `signal`. One made while `behind` runs says so; the runtime puts a read so marked behind, and answers a command as it
+ * comes either way.
+ */
+const settle = <A>(effect: Effect.Effect<A, unknown>, signal?: AbortSignal): Promise<A> =>
+  Effect.runPromiseExit(
+    behindNow > 0 ? RpcClient.withHeaders(effect, laneHeaders) : effect,
+    signal === undefined ? undefined : { signal },
+  ).then((exit) => {
     if (Exit.isSuccess(exit)) return exit.value
     throw Cause.squash(exit.cause)
   })
+
+/**
+ * A message as it streams, whole again, from what a watch that asked for deltas sends: each item's text as far as it
+ * came, by id, for this run of the watch, the latest few more than the runtime keeps for it (`SENT_KEPT`), so any it
+ * sends what was added to is here.
+ */
+const STREAMED_KEPT = 256
+const wholeAgain = () => {
+  const texts = new Map<string, string>()
+  return (event: WatchEvent): WatchEvent | undefined => {
+    if (event._tag !== 'Streaming' || event.offset === undefined) return event
+    const { offset, ...rest } = event
+    const before = offset === 0 ? '' : texts.get(event.itemId)
+    // What came before it never came on this watch: nothing to add it to. The runtime sends each item whole first.
+    if (before === undefined || before.length !== offset) return undefined
+    const text = before + event.text
+    texts.delete(event.itemId)
+    texts.set(event.itemId, text)
+    const oldest = texts.keys().next()
+    if (texts.size > STREAMED_KEPT && oldest.done !== true) texts.delete(oldest.value)
+    return { ...rest, text }
+  }
+}
 
 /** How long before a command with no answer is tried again, once. */
 const RETRY_AFTER = Duration.millis(300)
@@ -487,7 +304,7 @@ const RETRY_AFTER = Duration.millis(300)
 const REWATCH_AFTER = Duration.seconds(1)
 
 /** A command, under one id however often it is tried: once more when the runtime didn't answer, never when it said no. */
-const command = <A>(run: (commandId: string) => Effect.Effect<A, unknown>): Promise<A> => {
+const retryingCommand = <A>(run: (commandId: string) => Effect.Effect<A, unknown>): Promise<A> => {
   const commandId = newCommandId()
   return settle(
     Effect.catchCause(run(commandId), (cause) => {
@@ -497,206 +314,243 @@ const command = <A>(run: (commandId: string) => Effect.Effect<A, unknown>): Prom
   )
 }
 
+/** How a connection sends a command: tried once more under its id on this computer's runtime, sent once to a home. */
+type Command = <A>(run: (commandId: string) => Effect.Effect<A, unknown>) => Promise<A>
+
+/**
+ * Every call the window makes as the contract has it (`Calls`), through `api` as it is when the call is made: a query
+ * settled, a command sent as `command` sends it. So a call this connection may not make is refused before it goes, and
+ * one made while `behind` runs goes behind, as one written by hand is and does.
+ */
+const contractCalls = (api: object, command: Command): Calls => {
+  const calls: Record<string, (payload?: object) => Promise<unknown>> = {}
+  for (const rpc of Api.requests.values()) {
+    const tag = rpc._tag
+    if (UNREACHED.has(tag) || RpcSchema.isStreamSchema(rpc.successSchema)) continue
+    // Made from the contract's list, a call is a name and a payload here; `Calls` says what each takes and answers.
+    const call = (payload: object) => (Reflect.get(api, tag) as (payload: object) => Effect.Effect<unknown, unknown>)(payload)
+    // A call that takes nothing is given nothing, whatever it is called with: `onClick={client.leftHome}`'s event is no payload.
+    const ast = rpc.payloadSchema.ast
+    const takes = SchemaAST.isObjects(ast) ? ast.propertySignatures.some((field) => field.name !== 'commandId') : !SchemaAST.isVoid(ast)
+    const given = (payload: object | undefined) => (takes && payload !== undefined ? payload : {})
+    calls[tag.charAt(0).toLowerCase() + tag.slice(1)] = Context.get(rpc.annotations, IsCommand)
+      ? (payload) => command((commandId) => call({ commandId, ...given(payload) }))
+      : (payload) => settle(call(given(payload)))
+  }
+  return calls as Calls
+}
+
 /** Connects to the runtime over a port, and keeps the connection until `close`. */
-export const connect = async (port: DomMessagePort): Promise<Client> => {
+export const connect = async (
+  port: DomMessagePort,
+  expected?: ClientIdentity,
+  answerPermission?: (answer: Parameters<Client['answer']>[0] & { readonly commandId: string }) => Promise<void>,
+): Promise<Client> => {
   const scope = await Effect.runPromise(Scope.make())
-  const api = await Effect.runPromise(
+  const rawApi = await Effect.runPromise(
     Effect.gen(function* () {
       const protocol = yield* Layer.build(clientProtocol(domPort(port)))
-      return yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
-    }).pipe(Scope.provide(scope)),
+      return yield* RpcClient.make(Api, untraced).pipe(Effect.provideContext(protocol))
+    }).pipe(
+      Scope.provide(scope),
+      Effect.onError(() => Scope.close(scope, Exit.void)),
+    ),
   )
-  return {
-    status: (options = {}) => settle(api.Status(options.recheck === undefined ? {} : { recheck: options.recheck })),
-    listProjects: () => settle(api.ListProjects()),
-    readFolder: (grant) => settle(api.ReadFolder({ grant })),
-    openProject: (grant, options = {}) =>
-      command((commandId) =>
-        api.OpenProject({
-          commandId,
-          grant,
-          ...(options.name === undefined ? {} : { name: options.name }),
-          ...(options.repositories === undefined ? {} : { repositories: options.repositories }),
-          ...(options.projectId === undefined ? {} : { projectId: options.projectId }),
-          ...(options.ink === undefined ? {} : { ink: options.ink }),
-        }),
-      ),
-    listTasks: (projectId) => settle(api.ListTasks({ projectId })),
-    searchTasks: (input) => settle(api.SearchTasks(input)),
-    createTask: (input) => command((commandId) => api.CreateTask({ commandId, ...input })),
-    getThread: (threadId, page = {}) => settle(api.GetThread({ threadId, ...page })),
-    getThreadItem: (threadId, itemId) => settle(api.GetThreadItem({ threadId, itemId })),
-    readOutput: (threadId, itemId) => settle(api.ReadOutput({ threadId, itemId })),
-    readDocument: (threadId, path) => settle(api.ReadDocument({ threadId, path })),
-    getFileDiff: (taskId, path) => settle(api.GetFileDiff({ taskId, path })),
-    findCode: (threadId, messages) => settle(api.FindCode({ threadId, messages })),
-    readCode: (threadId, path, at = {}) =>
+  let connection: ConnectionInfo | undefined
+  try {
+    if (expected !== undefined) {
+      connection = await settle(rawApi.GetConnectionInfo({}).pipe(Effect.timeout('10 seconds')))
+      // A home of another major version: which of the two to update, in words, with both versions.
+      if (connection.apiVersion !== API_VERSION) throw homeVersionRefusal(connection.apiVersion)
+      if (
+        expected.role !== 'socket' ||
+        connection.identity.role !== 'socket' ||
+        connection.identity.homeId !== expected.homeId ||
+        connection.identity.actorId !== expected.actorId ||
+        connection.identity.deviceId !== expected.deviceId
+      )
+        throw new ApiError({ reason: 'AuthenticationFailed', message: 'This connection changed its expected home or authority.' })
+      checkedPosition(connection.position, expected.homeId)
+    }
+  } catch (error) {
+    await Effect.runPromise(Scope.close(scope, Exit.void))
+    throw error
+  }
+  const command: Command =
+    expected === undefined ? retryingCommand : <A>(run: (id: string) => Effect.Effect<A, unknown>) => settle(run(newCommandId()))
+  // On another computer's home, a call is refused before it goes where the home doesn't have it, being of an older
+  // release, though a window on another computer could make it there; or where the home doesn't take it from this
+  // window: by what it says this connection may call, where it says, else by what this app's own contracts allow a socket.
+  const home = connection
+  const api =
+    home === undefined
+      ? rawApi
+      : refusingCalls(rawApi, (tag) => {
+          if (homeTooOldFor(home, tag)) return homeLacks(tag)
+          return (home.calls?.includes(tag) ?? socketCanCall(tag)) ? undefined : refusedHere(tag)
+        })
+  const written: Written = {
+    ...(connection === undefined ? {} : { connection }),
+    getSearchDocuments: (after, search, signal) =>
       settle(
-        api.ReadCode({
-          threadId,
-          path,
-          ...(at.commit === undefined ? {} : { commit: at.commit }),
-          ...(at.line === undefined ? {} : { line: at.line }),
+        api.GetSearchDocuments({
+          ...(after === undefined ? {} : { after }),
+          ...(search === undefined ? {} : { search }),
         }),
+        signal,
       ),
-    getBoard: (projectId) => settle(api.GetBoard({ projectId })),
+    getThreadItems: (threadId, itemIds) => {
+      const asked = [...new Set(itemIds)]
+      const calls = Array.from({ length: Math.ceil(asked.length / THREAD_ITEMS_AT_ONCE) }, (_, at) =>
+        settle(api.GetThreadItems({ threadId, itemIds: asked.slice(at * THREAD_ITEMS_AT_ONCE, (at + 1) * THREAD_ITEMS_AT_ONCE) })),
+      )
+      return Promise.all(calls).then((read) => {
+        const found = new Map<string, ThreadItem | null>(asked.map((id) => [id, null]))
+        for (const item of read.flat()) found.set(item.id, item)
+        return found
+      })
+    },
+    behind: (start) => {
+      behindNow += 1
+      try {
+        return start()
+      } finally {
+        behindNow -= 1
+      }
+    },
     getOlderSettled: (projectId, before, taskId) => settle(api.GetOlderSettled({ projectId, before, taskId })).then((older) => older.tasks),
-    getHome: (since) => settle(api.GetHome(since === undefined ? {} : { since })),
-    leftHome: () => command((commandId) => api.LeftHome({ commandId })),
-    seeTask: (taskId) => command((commandId) => api.SeeTask({ commandId, taskId })),
-    startSession: (input) => command((commandId) => api.StartSession({ commandId, ...input })),
-    switchAgent: (input) => command((commandId) => api.SwitchAgent({ commandId, ...input })),
-    setModel: (input) => command((commandId) => api.SetModel({ commandId, ...input })),
-    setEffort: (input) => command((commandId) => api.SetEffort({ commandId, ...input })),
-    getModels: () => settle(api.GetModels({})),
-    setDefaultEffort: (input) => command((commandId) => api.SetDefaultEffort({ commandId, ...input })),
-    setModelBlocked: (input) => command((commandId) => api.SetModelBlocked({ commandId, ...input })),
-    getSettings: () => settle(api.GetSettings({})),
-    setCoAuthor: (on) => command((commandId) => api.SetCoAuthor({ commandId, on })),
-    setPostTeamReviews: (on) => command((commandId) => api.SetPostTeamReviews({ commandId, on })),
-    setAgentsAtOnce: (count) => command((commandId) => api.SetAgentsAtOnce({ commandId, count })),
-    setFolderWait: (wait) => command((commandId) => api.SetFolderWait({ commandId, wait })),
-    getTaskFolders: () => settle(api.GetTaskFolders({})),
-    cleanUpFolders: () => command((commandId) => api.CleanUpFolders({ commandId })),
-    removeTaskFolder: (taskId, seen) => command((commandId) => api.RemoveTaskFolder({ commandId, taskId, seen })),
-    moveInLine: (taskId, to) => command((commandId) => api.MoveInLine({ commandId, taskId, to })),
-    lineOldestFirst: (projectId) => command((commandId) => api.LineOldestFirst({ commandId, projectId })),
-    interrupt: (threadId) => command((commandId) => api.Interrupt({ commandId, threadId })),
-    compact: (threadId) => command((commandId) => api.CompactContext({ commandId, threadId })),
-    stopTask: (taskId) => command((commandId) => api.StopTask({ commandId, taskId })),
-    setTaskResolveConflicts: (input) => command((commandId) => api.SetTaskResolveConflicts({ commandId, ...input })),
-    setTaskAllowEverything: (input) => command((commandId) => api.SetTaskAllowEverything({ commandId, ...input })),
-    resumeTask: (input) => command((commandId) => api.ResumeTask({ commandId, ...input })),
-    leaveOutCommits: (taskId) => command((commandId) => api.LeaveOutCommits({ commandId, taskId })),
-    abandonTask: (taskId) => command((commandId) => api.AbandonTask({ commandId, taskId })),
-    reopenTask: (taskId) => command((commandId) => api.ReopenTask({ commandId, taskId })),
-    markTaskDone: (taskId) => command((commandId) => api.MarkTaskDone({ commandId, taskId })),
-    keepTaskForLater: (taskId) => command((commandId) => api.KeepTaskForLater({ commandId, taskId })),
-    renameTask: (taskId, title) => command((commandId) => api.RenameTask({ commandId, taskId, title })),
-    send: (input) => command((commandId) => api.Send({ commandId, ...input })),
-    takeBack: (itemId) => command((commandId) => api.TakeBack({ commandId, itemId })),
-    answer: (input) => command((commandId) => api.Answer({ commandId, ...input })),
-    answerQuestion: (input) => command((commandId) => api.AnswerQuestion({ commandId, ...input })),
-    getCoordinator: (projectId, page = {}) => settle(api.GetCoordinator({ projectId, ...page })),
-    startTask: (input) => command((commandId) => api.StartTask({ commandId, ...input })),
-    startPlan: (planId) => command((commandId) => api.StartPlan({ commandId, planId })),
-    holdPlan: (planId) => command((commandId) => api.HoldPlan({ commandId, planId })),
-    changePlan: (planId, steps, end) =>
-      command((commandId) => api.ChangePlan({ commandId, planId, steps, ...(end === undefined ? {} : { end }) })),
-    changeIssueDraft: (draftId, edit) => command((commandId) => api.ChangeIssueDraft({ commandId, draftId, ...edit })),
-    fileIssueDraft: (draftId) => command((commandId) => api.FileIssueDraft({ commandId, draftId })),
-    discardIssueDraft: (draftId) => command((commandId) => api.DiscardIssueDraft({ commandId, draftId })),
-    changeReviewDraft: (draftId, edit) => command((commandId) => api.ChangeReviewDraft({ commandId, draftId, ...edit })),
-    postReviewDraft: (draftId) => command((commandId) => api.PostReviewDraft({ commandId, draftId })),
-    discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
-    listConnections: () => settle(api.ListConnections()),
-    startSignIn: (product, webUrl, connectionId) =>
-      command((commandId) =>
-        api.StartSignIn({
-          commandId,
-          product,
-          ...(webUrl === undefined ? {} : { webUrl }),
-          ...(connectionId === undefined ? {} : { connectionId }),
-        }),
+    makeAutomation: ({ projectId, definition, on }) =>
+      command((commandId) => api.MakeAutomation({ commandId, projectId, definition, ...(on === undefined ? {} : { on }) })).then(
+        (made) => made.automationId,
       ),
-    getSignIn: (flowId) => settle(api.GetSignIn({ flowId })),
-    cancelSignIn: (flowId) => command((commandId) => api.CancelSignIn({ commandId, flowId })),
-    connectToken: (input) => command((commandId) => api.ConnectToken({ commandId, ...input })),
-    getConnectGuide: (service) => settle(api.GetConnectGuide({ service })),
-    findServer: (service, webUrl) => settle(api.FindServer({ service, webUrl })),
-    connectCli: (product, webUrl, connectionId) =>
-      command((commandId) => api.ConnectCli({ commandId, product, webUrl, ...(connectionId === undefined ? {} : { connectionId }) })),
-    checkConnection: (connectionId) => settle(api.CheckConnection({ connectionId })),
-    disconnect: (connectionId) => command((commandId) => api.Disconnect({ commandId, connectionId })),
-    renameProject: (projectId, name) => command((commandId) => api.RenameProject({ commandId, projectId, name })),
-    setProjectInk: (projectId, ink) => command((commandId) => api.SetProjectInk({ commandId, projectId, ink })),
-    removeProject: (projectId) => command((commandId) => api.RemoveProject({ commandId, projectId })),
-    getRepositories: (projectId) => settle(api.GetRepositories({ projectId })),
-    addRepositories: (projectId, grant) => command((commandId) => api.AddRepositories({ commandId, projectId, grant })),
-    leaveOutRepository: (projectId, repositoryId) => command((commandId) => api.LeaveOutRepository({ commandId, projectId, repositoryId })),
-    setRepository: (input) => command((commandId) => api.SetRepository({ commandId, ...input })),
-    getProjectRules: (projectId) => settle(api.GetProjectRules({ projectId })),
-    getProjectNotes: (projectId) => settle(api.GetProjectNotes({ projectId })),
-    dropProjectNote: (projectId, noteId) => command((commandId) => api.DropProjectNote({ commandId, projectId, noteId })),
-    editProjectNote: (projectId, noteId, body) => command((commandId) => api.EditProjectNote({ commandId, projectId, noteId, body })),
-    getVocabulary: (projectId) => settle(api.GetVocabulary({ projectId })),
-    setProjectRules: (input) => command((commandId) => api.SetProjectRules({ commandId, ...input })),
-    addAccount: (input) => command((commandId) => api.AddAccount({ commandId, ...input })),
-    renameAccount: (accountId, name) => command((commandId) => api.RenameAccount({ commandId, accountId, name })),
-    removeAccount: (accountId, anyway) =>
-      command((commandId) => api.RemoveAccount({ commandId, accountId, ...(anyway === undefined ? {} : { anyway }) })),
-    orderAccounts: (agentId, accountIds) => command((commandId) => api.OrderAccounts({ commandId, agentId, accountIds })),
+    getStorageSize: (place, refresh, signal) => settle(api.GetStorageSize({ place, refresh }), signal),
+    answer: (input) =>
+      answerPermission === undefined
+        ? command((commandId) => api.Answer({ commandId, ...input }))
+        : answerPermission({ commandId: newCommandId(), ...input }),
     findAccounts: (agentId) => settle(api.FindAccounts({ agentId })).then((list) => list.found),
-    signInAccount: (accountId) => command((commandId) => api.SignInAccount({ commandId, accountId })),
-    startAccountSignIn: (accountId, way) => command((commandId) => api.StartAccountSignIn({ commandId, accountId, way })),
-    getAccountSignIn: (flowId) => settle(api.GetAccountSignIn({ flowId })),
-    pasteAccountSignInCode: (flowId, code) => command((commandId) => api.PasteAccountSignInCode({ commandId, flowId, code })),
-    cancelAccountSignIn: (flowId) => command((commandId) => api.CancelAccountSignIn({ commandId, flowId })),
-    listIssues: (projectId) => settle(api.ListIssues({ projectId })),
-    markReady: (taskId, url) => command((commandId) => api.MarkReady({ commandId, taskId, ...(url === undefined ? {} : { url }) })),
-    openChange: (taskId) => command((commandId) => api.OpenChange({ commandId, taskId })),
-    skipReview: (taskId) => command((commandId) => api.SkipReview({ commandId, taskId })),
-    merge: (taskId, head, url) => command((commandId) => api.Merge({ commandId, taskId, head, ...(url === undefined ? {} : { url }) })),
-    mergeHere: (taskId, heads) => command((commandId) => api.MergeHere({ commandId, taskId, heads })),
-    pushHere: (taskId) => command((commandId) => api.PushHere({ commandId, taskId })),
-    pushBranch: (taskId, heads) => command((commandId) => api.PushBranch({ commandId, taskId, heads })),
-    listEditors: () => settle(api.ListEditors({})),
-    getLoad: () => settle(api.GetLoad({})),
-    openInEditor: (input) => command((commandId) => api.OpenInEditor({ commandId, ...input })),
-    openCode: (input) => command((commandId) => api.OpenCode({ commandId, ...input })),
-    installAgent: (agentId) => command((commandId) => api.InstallAgent({ commandId, agentId })),
-    push: (taskId, head, url) => command((commandId) => api.Push({ commandId, taskId, head, ...(url === undefined ? {} : { url }) })),
-    replacePullRequest: (taskId, head, replaces, url) =>
-      command((commandId) => api.ReplacePullRequest({ commandId, taskId, head, replaces, ...(url === undefined ? {} : { url }) })),
     mergeNote: (taskId, url) =>
       command((commandId) => api.MergeNote({ commandId, taskId, ...(url === undefined ? {} : { url }) })).then(({ note }) => note),
-    refreshTask: (taskId) => command((commandId) => api.RefreshTask({ commandId, taskId })),
-    stopListening: (taskId, url) => command((commandId) => api.StopListening({ commandId, taskId, url })),
-    attachPullRequest: (taskId, pullRequest, start) =>
-      command((commandId) => api.AttachPullRequest({ commandId, taskId, pullRequest, start })),
-    closePullRequest: (input) => command((commandId) => api.ClosePullRequest({ commandId, ...input })),
-    stopBackground: (threadId, id) => command((commandId) => api.StopBackground({ commandId, threadId, id })),
-    clearBackground: (threadId, id) => command((commandId) => api.ClearBackground({ commandId, threadId, id })),
-    runProject: (projectId, taskId, threadId, runnableId) =>
-      command((commandId) =>
-        api.RunProject({ commandId, projectId, taskId, threadId, ...(runnableId === undefined ? {} : { runnableId }) }),
-      ),
-    keepRunnable: (input) => command((commandId) => api.KeepRunnable({ commandId, ...input })),
-    dropRunnable: (projectId, id) => command((commandId) => api.DropRunnable({ commandId, projectId, id })),
-    orderRunnables: (projectId, ids) => command((commandId) => api.OrderRunnables({ commandId, projectId, ids })),
-    getRepositoryScripts: (projectId) => settle(api.GetRepositoryScripts({ projectId })),
-    stopLaunch: (id) => command((commandId) => api.StopLaunch({ commandId, id })),
-    clearLaunch: (id) => command((commandId) => api.ClearLaunch({ commandId, id })),
-    answerStuck: (input) => command((commandId) => api.AnswerStuck({ commandId, ...input })),
-    handOverHeld: (input) => command((commandId) => api.HandOverHeld({ commandId, ...input })),
-    watch: (listener, since, onWatching) => {
-      let cursor = since
-      // A stream that ends or breaks starts again from the last change heard, so nothing in between is missed.
-      // Said once the watch's request has gone, a moment after it starts, so a read made then comes after it on the port.
-      const started = Effect.sync(() => void setTimeout(() => onWatching?.(), 0))
-      const heard = Effect.suspend(() =>
-        Stream.runForEach(Stream.onStart(api.Watch(cursor === undefined ? {} : { since: cursor }), started), (event) =>
-          Effect.sync(() => {
-            if (event._tag === 'Changed') cursor = event.cursor
-            listener(event)
+    attachTerminal: (id, onChunk, onEnd) => {
+      const fiber = Effect.runFork(
+        Stream.runForEach(api.AttachTerminal({ id }), (chunk) => Effect.sync(() => onChunk(chunk))).pipe(
+          Effect.matchCause({
+            onSuccess: () => onEnd(),
+            onFailure: (cause) => {
+              if (!Cause.hasInterruptsOnly(cause)) onEnd(Cause.squash(cause))
+            },
           }),
         ),
       )
+      return () => void Effect.runFork(Fiber.interrupt(fiber))
+    },
+    watch: (listener, since, onWatching, onReset) => {
+      if (expected !== undefined) {
+        const position = checkedPosition(since, expected.homeId)
+        const watching = checkedWatch(
+          { watch: (position) => Stream.filter(api.WatchFrom({ position }), isKnownEvent), snapshot: () => api.ListProjects() },
+          expected.homeId,
+          position,
+          listener,
+          onWatching,
+          onReset,
+        )
+        const fiber = Effect.runFork(Effect.catchCause(watching, () => Scope.close(scope, Exit.void)))
+        return () => void Effect.runFork(Fiber.interrupt(fiber))
+      }
+      let cursor = typeof since === 'number' ? since : since?.cursor
+      // A stream that ends or breaks starts again from the last change heard, so nothing in between is missed.
+      // Said once the watch's request has gone, a moment after it starts, so a read made then comes after it on the port.
+      const started = Effect.sync(() => void setTimeout(() => onWatching?.(), 0))
+      // An agent's message comes as what was added since this run of the watch last sent it, and goes to listeners whole.
+      const heard = Effect.suspend(() => {
+        const whole = wholeAgain()
+        return Stream.runForEach(
+          // An event of a type a newer home sends, and this window doesn't know, is passed over.
+          Stream.onStart(
+            Stream.filter(api.Watch(cursor === undefined ? { deltas: true } : { since: cursor, deltas: true }), isKnownEvent),
+            started,
+          ),
+          (event) =>
+            Effect.sync(() => {
+              if (event._tag === 'Changed') cursor = event.cursor
+              const shown = whole(event)
+              if (shown !== undefined) listener(shown)
+            }),
+        )
+      })
       const fiber = Effect.runFork(Effect.forever(Effect.andThen(Effect.ignore(heard), Effect.sleep(REWATCH_AFTER))))
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
     close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
   }
+  return { ...contractCalls(api, command), ...written }
 }
 
 /** The port the preload hands the page, once the main process has made it. */
-export const receivePort = (target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window): Promise<DomMessagePort> =>
-  new Promise((resolve) => {
+export const receivePort = (
+  target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window,
+  signal?: AbortSignal,
+): Promise<DomMessagePort> =>
+  new Promise((resolve, reject) => {
+    const aborted = () => {
+      target.removeEventListener('message', onMessage)
+      reject(new Error('The connection was cancelled.'))
+    }
+    if (signal?.aborted === true) {
+      reject(new Error('The connection was cancelled.'))
+      return
+    }
     const onMessage = (event: MessageEvent) => {
       const port = event.ports[0]
       if (event.data !== 'althar:port' || port === undefined) return
       target.removeEventListener('message', onMessage)
+      signal?.removeEventListener('abort', aborted)
       resolve(port)
     }
     target.addEventListener('message', onMessage)
+    signal?.addEventListener('abort', aborted, { once: true })
   })
+
+/**
+ * A call the window's home doesn't take from it, refused before it goes: with a code of its own, so a screen can say
+ * calmly what isn't shown here rather than an error. One only the person's own clients make, as pairing a device, no
+ * home takes from this window, now or later (`ownClientsOnly`): refused as its home refuses it, saying where it's made.
+ */
+export const refusedHere = (tag: string) =>
+  ownClientsOnly(tag)
+    ? codedError({ _tag: 'Forbidden', why: 'admin' }, { detail: tag })
+    : codedError({ _tag: 'HomeKeeps', call: tag }, { detail: tag })
+
+/**
+ * Whether this window may make a call: any, on this computer's own runtime;
+ * on another computer's home, one the home has and says its connection may.
+ * A home from before it said is taken to allow none of what came since, such
+ * as making projects from a window: its window offers no more than it can do.
+ */
+export const canCall = (client: Pick<Client, 'connection'>, tag: string) =>
+  client.connection === undefined || (homeHas(client.connection, tag) && (client.connection.calls?.includes(tag) ?? false))
+
+/**
+ * Whether this window sets goals, as `/goal` and the goal's controls offer to: any, on this computer's own runtime; on
+ * another computer's home, only where the home says it has the call (`has`) and lists it for this connection. Every
+ * release before goals came to a socket (v0.11.0 and host-v0.3.3 the last) lists `SetThreadGoal` in a socket's `calls`,
+ * as its contract marked it, yet refuses it, and none of them says `has`: offered there, each press would be refused.
+ */
+export const setsGoals = (client: Pick<Client, 'connection'>) =>
+  client.connection === undefined ||
+  (canCall(client, 'SetThreadGoal') && (client.connection.identity.role !== 'socket' || client.connection.has !== undefined))
+
+/**
+ * Who a goal is set by once this window sets or changes it, as its home keeps it: the person, on this computer's own
+ * runtime; another connection, on another computer's home, which this window reaches through the home's socket.
+ */
+export const goalsSetBy = (client: Pick<Client, 'connection'>): GoalSetBy =>
+  client.connection === undefined ? 'person' : 'anotherConnection'
+
+/**
+ * Whether this window's home doesn't have a call it could make there, being of an older release: updating it there
+ * would give it. One a window on another computer can't make anyway is held as before, whatever the home's age.
+ */
+export const homeLacksCall = (client: Pick<Client, 'connection'>, tag: string) =>
+  client.connection !== undefined && homeTooOldFor(client.connection, tag)

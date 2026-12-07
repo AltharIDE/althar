@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { LINT_OUTPUT, ROUTER_DIFF, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/meridian'
+import { LINT_OUTPUT, ROUTER_DIFF, TEST_EARLIER, TEST_OUTPUT } from '../../fixtures/world/kestrel'
 import { ThreadFrame, threadDecorator } from '../../storybook/ThreadFrame'
 import { ToolKind, ToolState } from '../../foundations/vocabulary'
 import { Diff } from '../Diff/Diff'
@@ -33,7 +33,7 @@ export const Edit: Story = {
     sheet: true,
     meta: <Delta add={14} del={3} />,
     defaultOpen: true,
-    children: <Diff lines={ROUTER_DIFF} />,
+    children: <Diff lines={ROUTER_DIFF} path="src/refunds/router.ts" />,
   },
 }
 
@@ -67,7 +67,7 @@ export const CommandFolded: Story = {
   args: { ...Command.args, defaultOpen: false },
 }
 
-/** Opened, a command becomes a sheet, with Copy in its header. */
+/** Opened, a command shows what it printed under its row; Copy is an icon on the row, shown on hover. */
 export const OpeningACommand: Story = {
   args: { ...Command.args, defaultOpen: false },
   play: async ({ canvasElement }) => {
@@ -76,7 +76,8 @@ export const OpeningACommand: Story = {
     await userEvent.click(row)
     await expect(row).toHaveAttribute('aria-expanded', 'true')
     /* it eases in: wait for the transition to finish */
-    await waitFor(() => expect(c.getByRole('button', { name: 'Copy command' })).toBeVisible())
+    await waitFor(() => expect(c.getByRole('button', { name: /earlier lines/ })).toBeVisible())
+    await expect(c.getByRole('button', { name: 'Copy command' })).toBeInTheDocument()
   },
 }
 
@@ -95,9 +96,65 @@ export const Failed: Story = {
   },
 }
 
-/** You said no to it: it never ran. Set back, and not red. */
+/** You said no to it: it never ran. Set back, and not red. Nothing more is said, as you know why. */
 export const Declined: Story = {
   args: { kind: ToolKind.Run, verb: 'Run', target: 'psql $STAGING_URL -f backfill.sql', state: ToolState.Declined, meta: undefined },
+}
+
+/** Refused by the project's rules: the row says who, and why in a few words. */
+export const DeclinedByRules: Story = {
+  args: {
+    kind: ToolKind.Run,
+    verb: 'Run',
+    target: 'git pull -q 2>/dev/null; git log --oneline -5; grep -n "network\\|offline" docs/*.md | head',
+    state: ToolState.Declined,
+    why: 'Althar’s rules: git pull changes the repository; this role only reads',
+    meta: undefined,
+  },
+}
+
+/** Allowed on another device than this one, such as the person's phone: the row says which, quietly. */
+export const AllowedElsewhere: Story = {
+  args: {
+    kind: ToolKind.Run,
+    verb: 'Ran',
+    target: 'fly deploy --app kestrel-staging',
+    meta: undefined,
+    answeredFrom: 'iPhone',
+    took: '41s',
+  },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Allowed from iPhone')).toBeInTheDocument()
+  },
+}
+
+/** Said no to on another device: the row says which, after "Denied". */
+export const DeclinedElsewhere: Story = {
+  args: { ...Declined.args, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('from iPhone')).toBeInTheDocument()
+  },
+}
+
+/* a computer paired by code is named by its hostname, which can run long */
+const LONG_DEVICE = 'Kestrel’s MacBook Pro (16-inch, 2024) in the studio upstairs, by the window that looks over the yard'
+
+/** Allowed on a device with a long name, in a narrow column: the name gives way, cut short, and says it all on hover. */
+export const AllowedElsewhereLongName: Story = {
+  args: { ...AllowedElsewhere.args, answeredFrom: LONG_DEVICE },
+  decorators: [(Story) => <div style={{ width: 420 }}>{Story()}</div>],
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`Allowed from ${LONG_DEVICE}`)).toBeInTheDocument()
+  },
+}
+
+/** Denied on a device with a long name, in a narrow column: cut short after "Denied", and whole on hover. */
+export const DeclinedElsewhereLongName: Story = {
+  args: { ...DeclinedElsewhere.args, answeredFrom: LONG_DEVICE },
+  decorators: AllowedElsewhereLongName.decorators,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`from ${LONG_DEVICE}`)).toBeInTheDocument()
+  },
 }
 
 /** A command written over several lines, such as a script fed in with a heredoc: the row shows its first line and says there is more. */
@@ -112,6 +169,21 @@ export const LongCommand: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText("python3 - <<'EOF' …")).toBeInTheDocument()
+  },
+}
+
+/** Opened, a long command shows whole in its row, each line wrapping under its start, and isn't said again over its output. */
+export const LongCommandOpen: Story = {
+  args: {
+    ...LongCommand.args,
+    copy: LongCommand.args?.target,
+    defaultOpen: true,
+    children: <Terminal lines={['done']} exit={0} />,
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/p.write_text/)).toBeInTheDocument()
+    await expect(c.queryByText("python3 - <<'EOF' …")).not.toBeInTheDocument()
   },
 }
 
@@ -199,7 +271,10 @@ export const AllStates: Story = {
         { state: 'command, open', node: <Tool {...args} {...Command.args} /> },
         { state: 'edit, open', node: <Tool {...args} {...Edit.args} /> },
         { state: 'failed', node: <Tool {...args} {...Failed.args} /> },
-        { state: 'declined', node: <Tool {...args} {...Declined.args} /> },
+        { state: 'declined by you', node: <Tool {...args} {...Declined.args} /> },
+        { state: 'declined by rules', node: <Tool {...args} {...DeclinedByRules.args} /> },
+        { state: 'allowed elsewhere', node: <Tool {...args} {...AllowedElsewhere.args} /> },
+        { state: 'declined elsewhere', node: <Tool {...args} {...DeclinedElsewhere.args} /> },
         { state: 'cancelled', node: <Tool {...args} {...Cancelled.args} /> },
         { state: 'long command', node: <Tool {...args} {...LongCommand.args} /> },
         { state: 'live', node: <Tool {...args} {...Live.args} /> },

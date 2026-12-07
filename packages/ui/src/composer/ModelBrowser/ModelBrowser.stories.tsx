@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { Brand } from '../../foundations/brands/brands'
-import { effortFor, MODEL_LIST, RUNTIMES, UNKNOWN_MODEL, useModelPrefs } from '../../fixtures/models'
+import { effortFor, MODEL_LIST, RUNTIMES, UNKNOWN_MODEL, useModelPrefs } from '../../fixtures/world/models'
 import { Button } from '../../primitives/Button/Button'
 import { ModelBrowser } from './ModelBrowser'
 
@@ -122,6 +122,51 @@ export const SwitchingOff: Story = {
   },
 }
 
+/** A change that didn't go through is taken back and said in the foot, in the room its hint keeps, with Try again. */
+export const NotSwitched: Story = {
+  args: {
+    blocked: [],
+    onToggleBlocked: fn(),
+    failed: { text: 'Couldn’t switch GPT-5.2 Codex off.', retry: fn() },
+  },
+  play: async ({ args }) => {
+    const body = within(document.body)
+    await expect(body.getByRole('status')).toHaveTextContent('Couldn’t switch GPT-5.2 Codex off.')
+    await userEvent.click(body.getByRole('button', { name: 'Try again' }))
+    await expect(args.failed?.retry).toHaveBeenCalledOnce()
+  },
+}
+
+/** Usable models first, pinned ones leading their group; the switched-off ones last, pinned or not. */
+export const UsableFirst: Story = {
+  args: {
+    pins: ['gpt-5.2-codex', 'gemini-3-pro'],
+    blocked: ['gpt-5.2-codex', 'kimi-k2'],
+    onToggleBlocked: fn(),
+  },
+  play: async () => {
+    const body = within(document.body)
+    const order = body.getAllByRole('listitem').map((row) => row.getAttribute('data-id'))
+    await expect(order).toEqual([
+      'gemini-3-pro',
+      'claude-opus-5',
+      'claude-sonnet-5',
+      'claude-haiku-4-5',
+      'gpt-5.2',
+      'gpt-5-mini',
+      'gemini-3-flash',
+      'qwen3-coder',
+      'devstral-small',
+      'deepseek-v3.2',
+      'glm-4.6',
+      'grok-4',
+      'llama-4-maverick',
+      'gpt-5.2-codex',
+      'kimi-k2',
+    ])
+  },
+}
+
 export const NoMatch: Story = {
   render: () => <Example />,
   play: async () => {
@@ -156,7 +201,7 @@ export const AllStates: Story = {
   render: () => <Example onConnect={() => {}} />,
 }
 
-const OPENCODE = { id: 'opencode', name: 'OpenCode', how: 'signed in', brand: Brand.OpenCode }
+const OPENCODE = { id: 'opencode', name: 'OpenCode', brand: Brand.OpenCode }
 const LONG_NAMES: typeof MODEL_LIST = [
   ...MODEL_LIST.slice(0, 3),
   ...[
@@ -187,4 +232,86 @@ function Long({ blocked }: { blocked: readonly string[] }) {
 /** Long names, and models switched off: no text spills into another column, at any width. */
 export const LongNames: Story = {
   render: () => <Long blocked={['opencode-1', 'opencode-2']} />,
+}
+
+/* OpenCode's list as it really runs: long names, some told apart by their provider, none with a context window. */
+const OPENCODE_NAMES = [
+  'DeepSeek V4 Pro',
+  'DeepSeek V4 Flash',
+  'DeepSeek V4.1 Flash Free',
+  'DeepSeek V4 Pro · OpenCode Go',
+  'DeepSeek V4.1 Flash · OpenCode Go',
+  'GLM-5.3',
+  'GLM-5.3-Flash Free',
+  'GLM-5.3 Air · OpenCode Zen',
+  'Kimi K3',
+  'Kimi K3 Thinking · OpenCode Go',
+  'Kimi K2.6 Turbo Preview · OpenCode Zen',
+  'Qwen3 Coder Next 480B A35B Instruct · OpenCode Zen',
+  'Muse Spark 1.3 Contributor · OpenCode Go',
+  'Nemotron 3.5 Super VL Free',
+  'MiMo-V2.6-Flash Free',
+  ...Array.from({ length: 69 }, (_, i) => `Open Model ${i + 1}${i % 4 === 0 ? ' Instruct Preview Free' : ''}`),
+]
+const OPENCODE_MODELS: typeof MODEL_LIST = OPENCODE_NAMES.map((name, i) => ({
+  id: `oc-${i}`,
+  name,
+  short: name,
+  runtime: 'opencode',
+  efforts: ['low', 'high'],
+}))
+
+function OpenCodeList({ signedOut = false }: { signedOut?: boolean }) {
+  return (
+    <ModelBrowser
+      models={[...MODEL_LIST.slice(0, 3), ...OPENCODE_MODELS]}
+      runtimes={[...RUNTIMES, { ...OPENCODE, ...(signedOut ? { how: 'signed out' } : {}) }]}
+      value="oc-2"
+      pins={[]}
+      defaultEffort={() => 'high'}
+      onTogglePin={fn()}
+      onSetDefaultEffort={fn()}
+      onClose={fn()}
+      onPick={fn()}
+      blocked={['oc-4', 'oc-9']}
+      onToggleBlocked={fn()}
+    />
+  )
+}
+
+/**
+ * OpenCode's 84 models, searched for "deepse": every name in full, the agent
+ * only its name, no column of "no reading" or "—", the model in use tinted and
+ * the ones switched off last, dimmed. Where a name is still cut, hovering or
+ * focusing it says it in full.
+ */
+export const OpenCodeModels: Story = {
+  render: () => <OpenCodeList />,
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.type(body.getByRole('searchbox'), 'deepse')
+    await expect(body.queryByText(/no reading|signed in/)).toBeNull()
+    await expect(body.queryByText('Context')).toBeNull()
+    await expect(body.getByRole('button', { name: 'Use DeepSeek V4.1 Flash Free, in use' })).toHaveAttribute('aria-current', 'true')
+  },
+}
+
+/** Where the agent isn't in its normal state, its row says so. */
+export const OpenCodeSignedOut: Story = {
+  render: () => <OpenCodeList signedOut />,
+  play: async () => {
+    const body = within(document.body)
+    await expect(body.getAllByText('signed out').length).toBeGreaterThan(0)
+  },
+}
+
+/** The longest names in OpenCode's list, told apart by their provider, in full at the browser's normal width. */
+export const OpenCodeLongest: Story = {
+  render: () => <OpenCodeList />,
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.type(body.getByRole('searchbox'), 'zen')
+    const name = body.getByRole('button', { name: 'Use Qwen3 Coder Next 480B A35B Instruct · OpenCode Zen' })
+    for (const n of name.querySelectorAll('span')) await expect(n.scrollWidth).toBeLessThanOrEqual(n.clientWidth)
+  },
 }

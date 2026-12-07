@@ -1,0 +1,43 @@
+{
+  "name": "@althar/testing",
+  "version": "0.0.0",
+  "private": true,
+  "description": "How Althar's tests run: a time budget by the size of a test, scaled for the machine, one way to wait, and in CI a retry that reports the tests that needed it.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./budget": "./src/budget/budget.ts",
+    "./vitest": "./src/setup/vitest.ts",
+    "./setup": "./src/setup/setup.ts",
+    "./effect": "./src/budget/effect.ts",
+    "./performance": "./src/budget/performance.ts",
+    "./reporter": "./src/reporters/reporter.ts",
+    "./playwright": "./src/reporters/playwright.ts",
+    "./shards": "./src/shards/shards.ts",
+    "./sequencer": "./src/shards/sequencer.ts"
+  },
+  "scripts": {
+    "check": "vp check",
+    "fix": "vp check --fix",
+    "test": "vp test run",
+    "test:coverage": "vp test run --coverage",
+    "verify": "bun run check && bun run test:coverage"
+  },
+  "dependencies": {
+    "effect": "4.1.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.0.0",
+    "@vitest/coverage-v8": "5.1.0",
+    "oxc-parser": "0.158.0",
+    "typescript": "^7.0.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+    "vite-plus": "1.6.0",
+    "vitest": "5.1.0"
+  },
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+  }
+}

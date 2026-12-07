@@ -2,13 +2,15 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { ACCOUNTS, AGENT_TABS, CODEX_MODELS } from '../../fixtures/setup'
+import { ACCOUNTS, AGENT_TABS, CODEX_MODELS } from '../../fixtures/setup/setup'
 import { Brand } from '../../foundations/brands/brands'
 import { States, statesOn } from '../../storybook/States'
 import { Accounts } from '../Accounts/Accounts'
 import { AgentInstall } from '../AgentInstall/AgentInstall'
 import { ControlDetail } from '../ControlCenter/ControlCenter'
 import { ModelSwitches } from '../ModelSwitches/ModelSwitches'
+import { SettingsLayout } from '../SettingsLayout/SettingsLayout'
+import { SettingsNav } from '../SettingsNav/SettingsNav'
 import { type AgentTab, AgentTabList, AgentTabPanel, AgentTabs, type AgentTabsProps } from './AgentTabs'
 
 const onValueChange = fn()
@@ -18,17 +20,36 @@ function Agents({
   value: start = 'codex',
   models = true,
   width = 696,
-  agents = AGENT_TABS,
+  agents: given = AGENT_TABS,
+  off: offAtFirst,
 }: {
   value?: string
   models?: boolean
   width?: number
   agents?: ReadonlyArray<AgentTab>
+  /** With a switch on each agent's panel, those turned off at first. */
+  off?: ReadonlyArray<string>
 }) {
   const [value, setValue] = useState(start)
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set(offAtFirst ?? []))
+  const agents = offAtFirst === undefined ? given : given.map((agent) => (off.has(agent.id) ? { ...agent, off: true } : agent))
   const chosen = agents.find((agent) => agent.id === value)
+  const turn = (id: string, on: boolean) =>
+    setOff((was) => {
+      const next = new Set(was)
+      if (on) next.delete(id)
+      else next.add(id)
+      return next
+    })
   return (
-    <div style={{ width, padding: 12, borderRadius: 20, background: 'var(--frost)' }}>
+    <div
+      style={{
+        width,
+        padding: 12,
+        borderRadius: 20,
+        background: 'var(--frost)',
+      }}
+    >
       <AgentTabs
         value={value}
         onValueChange={(id) => {
@@ -45,8 +66,11 @@ function Agents({
           {chosen && (
             <AgentTabPanel
               agent={chosen}
+              {...(offAtFirst === undefined ? {} : { onUse: (on: boolean) => turn(chosen.id, on) })}
               {...(models
-                ? { aside: <ModelSwitches agent={chosen.name} models={CODEX_MODELS} off={['gpt-5-mini']} onChange={fn()} /> }
+                ? {
+                    aside: <ModelSwitches agent={chosen.name} models={CODEX_MODELS} off={['gpt-5-mini']} onChange={fn()} />,
+                  }
                 : {})}
             >
               {chosen.away ? (
@@ -58,7 +82,16 @@ function Agents({
                   onInstall={fn()}
                 />
               ) : (
-                <Accounts agent={chosen.name} accounts={ACCOUNTS} onSignIn={fn()} onAdd={fn()} />
+                <Accounts
+                  agent={chosen.name}
+                  accounts={
+                    chosen.id === 'opencode'
+                      ? [{ id: 'acc_main', name: 'main', place: { kind: 'usual' }, state: { kind: 'ready', paid: 'plan' } }]
+                      : ACCOUNTS
+                  }
+                  onSignIn={fn()}
+                  onAdd={fn()}
+                />
               )}
             </AgentTabPanel>
           )}
@@ -107,6 +140,27 @@ export const AccountsAlone: Story = {
   },
 }
 
+/**
+ * One the person turned off: its tab quieter in its place, saying so; its panel's switch off, a line on what that means,
+ * and its models quieter. The switch turns it on again, and off.
+ */
+export const TurnedOff: Story = {
+  render: () => <Agents value="opencode" off={['opencode']} />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByRole('tab', { name: 'OpenCode, off' })).toHaveAttribute('aria-selected', 'true')
+    const use = c.getByRole('switch', { name: 'Use OpenCode' })
+    await expect(use).toHaveAttribute('aria-checked', 'false')
+    await expect(c.getByText(/^No work goes to OpenCode/)).toBeVisible()
+    await userEvent.click(use)
+    await expect(use).toHaveAttribute('aria-checked', 'true')
+    await expect(c.queryByText(/^No work goes to OpenCode/)).toBeNull()
+    await expect(c.getByRole('tab', { name: 'OpenCode' })).toBeInTheDocument()
+    await userEvent.click(use)
+    await expect(use).toHaveAttribute('aria-checked', 'false')
+  },
+}
+
 /** Every agent Althar runs: those on this computer first; after a thin rule, quieter, the rest. */
 export const ManyAgents: Story = {
   render: () => (
@@ -115,13 +169,48 @@ export const ManyAgents: Story = {
       models={false}
       agents={[
         ...AGENT_TABS,
-        { id: 'copilot', name: 'GitHub Copilot', brand: Brand.GitHubCopilot, line: '1.0.98', away: true },
-        { id: 'antigravity', name: 'Google Antigravity', brand: Brand.Antigravity, line: 'Google', away: true },
+        {
+          id: 'copilot',
+          name: 'GitHub Copilot',
+          brand: Brand.GitHubCopilot,
+          line: '1.0.98',
+          away: true,
+        },
+        {
+          id: 'antigravity',
+          name: 'Google Antigravity',
+          brand: Brand.Antigravity,
+          line: 'Google',
+          away: true,
+        },
         { id: 'junie', name: 'Junie', brand: Brand.Junie, away: true },
-        { id: 'grok', name: 'Grok Build', brand: Brand.XAI, line: 'xAI', away: true },
-        { id: 'kimi', name: 'Kimi Code', brand: Brand.Moonshot, line: 'Moonshot AI', away: true },
-        { id: 'mistral-vibe', name: 'Mistral Vibe', brand: Brand.Mistral, line: 'Mistral AI', away: true },
-        { id: 'qwen-code', name: 'Qwen Code', brand: Brand.Alibaba, away: true },
+        {
+          id: 'grok',
+          name: 'Grok Build',
+          brand: Brand.XAI,
+          line: 'xAI',
+          away: true,
+        },
+        {
+          id: 'kimi',
+          name: 'Kimi Code',
+          brand: Brand.Moonshot,
+          line: 'Moonshot AI',
+          away: true,
+        },
+        {
+          id: 'mistral-vibe',
+          name: 'Mistral Vibe',
+          brand: Brand.Mistral,
+          line: 'Mistral AI',
+          away: true,
+        },
+        {
+          id: 'qwen-code',
+          name: 'Qwen Code',
+          brand: Brand.Alibaba,
+          away: true,
+        },
       ]}
     />
   ),
@@ -134,6 +223,53 @@ export const ManyAgents: Story = {
     await expect(c.getByRole('heading', { name: 'Google Antigravity', level: 3 })).toBeInTheDocument()
     await expect(c.getByText('Google')).toBeInTheDocument()
   },
+}
+
+/* The tabs and the chosen agent as Settings puts them: over the sheet, on the section's own. */
+function InSettingsPage({ value: start = 'codex' }: { value?: string }) {
+  const [value, setValue] = useState(start)
+  const chosen = AGENT_TABS.find((agent) => agent.id === value)
+  return (
+    <SettingsLayout
+      section="agents"
+      title="Agents"
+      side={
+        <SettingsNav
+          label="Settings"
+          groups={[
+            [
+              { id: 'general', title: 'General', icon: 'gear' },
+              { id: 'agents', title: 'Agents', icon: 'agents', yours: true },
+            ],
+          ]}
+          value="agents"
+          onChange={fn()}
+        />
+      }
+    >
+      <AgentTabs value={value} onValueChange={setValue}>
+        {/* The app's own spacing between the tabs and the sheet. */}
+        <div style={{ display: 'grid', gap: 16 }}>
+          <AgentTabList label="Agents" agents={AGENT_TABS} />
+          {chosen && (
+            <AgentTabPanel
+              agent={chosen}
+              headingLevel={2}
+              aside={<ModelSwitches agent={chosen.name} models={CODEX_MODELS} off={['gpt-5-mini']} onChange={fn()} />}
+            >
+              <Accounts agent={chosen.name} accounts={ACCOUNTS} onSignIn={fn()} onAdd={fn()} />
+            </AgentTabPanel>
+          )}
+        </div>
+      </AgentTabs>
+    </SettingsLayout>
+  )
+}
+
+/** Where the person meets it: on Settings' own sheet, the tabs over the chosen agent's. */
+export const InSettings: Story = {
+  parameters: { layout: 'fullscreen' },
+  render: () => <InSettingsPage />,
 }
 
 /** A value that names no agent shows the tabs alone. */
@@ -153,7 +289,11 @@ const tabs = (args: Pick<AgentTabsProps, 'value'>) => (
 
 /** Every state: a tab hovered, focused and pressed, and the sheet where there is little room, its models under its accounts. */
 export const AllStates: Story = {
-  parameters: statesOn({ hover: '[role=tab]:first-child', focus: '[role=tab]:first-child', pressed: '[role=tab]:first-child' }),
+  parameters: statesOn({
+    hover: '[role=tab]:first-child',
+    focus: '[role=tab]:first-child',
+    pressed: '[role=tab]:first-child',
+  }),
   render: () => (
     <States
       size="wide"

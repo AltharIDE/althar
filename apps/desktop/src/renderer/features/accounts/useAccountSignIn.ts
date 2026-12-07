@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AccountSignInState, AccountStatus, AgentStatus, FoundAccount } from '@althar/contracts'
-import { type AccountSignInStep, accountsText, SignInWay } from '@althar/ui'
+import { signInHost } from '@althar/contracts'
+import { SignInWay } from '@althar/ui/foundations'
+import { type AccountSignInStep, accountsText } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
-import { useServices } from '../../data/services'
-import { signInWordsOf } from '../../shared/agents'
+import { useServices } from '../../data/Services'
+import { signInWordsOf, waysFrom } from '../../shared/models/agents'
 import type { StartModel } from '../start/useStart'
 
 /*
@@ -41,6 +43,7 @@ export interface AccountSignInModel {
   /** Signs one of its accounts in again: its ways in, or Terminal at once where Althar has none. */
   readonly again: (agentId: string, accountId: string) => void
   readonly way: (way: SignInWay) => void
+  readonly enterprise: (host: string) => void
   /** Opens the one-time code's page, or the sign-in in Terminal again. */
   readonly reopen: () => void
   /** Asks the agent again whether it is signed in, after Terminal. */
@@ -65,6 +68,8 @@ export const newName = (n: number) => `Account ${n}`
 const POLL = 1_000
 
 interface Flow extends SigningIn {
+  /** Keep the selected enterprise address while recovering from a failed sign-in. */
+  readonly enterpriseHost?: string | null
   /** When the agents were read as Terminal opened: a later read that still finds the account signed out says so. */
   readonly since: number
   /** The runtime's sign-in under way, while Althar runs the agent's login. */
@@ -76,12 +81,29 @@ interface Flow extends SigningIn {
 /** Signed in, as the agent says: one that can't tell (OpenCode with no sign-in yet, or a check that failed) isn't. */
 const signedIn = (account: AccountStatus) => account.signIn === 'signed_in'
 
-/** A signed-in account, to name: what pays for it, when the agent says. */
-const naming = (account: AccountStatus): AccountSignInStep => ({
-  kind: 'named',
-  name: account.name,
-  ...(account.paidBy === 'plan' ? { paid: accountsText.plan } : account.paidBy === 'key' ? { paid: accountsText.key } : {}),
-})
+/** How a sign-in is paid for, as the account's line says it. */
+const paidWords = (pays: 'plan' | 'key') => (pays === 'plan' ? accountsText.plan : accountsText.key)
+
+/**
+ * A signed-in account, to name: what pays for it, when the agent says; for an agent with a sign-in per provider (OpenCode),
+ * each provider it can place, as Settings says them (OpenCode Go on a plan), not the account's one word.
+ */
+const naming = (account: AccountStatus): AccountSignInStep => {
+  const placed = (account.providers ?? []).flatMap((provider) =>
+    provider.pays === undefined ? [] : [`${provider.name} ${paidWords(provider.pays)}`],
+  )
+  return {
+    kind: 'named',
+    name: account.name,
+    ...(placed.length > 0
+      ? { paid: placed.join(' · ') }
+      : account.providers !== undefined
+        ? {}
+        : account.paidBy === 'plan' || account.paidBy === 'key'
+          ? { paid: paidWords(account.paidBy) }
+          : {}),
+  }
+}
 
 /** Terminal opening for the agent's sign-in, until the runtime says it has. */
 const opening: AccountSignInStep = { kind: 'terminal', line: '', opened: true }
@@ -112,7 +134,12 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
       const id = flow.again ?? flow.made
       const account = accountsOf(flow.agentId).find((one) => one.id === id)
       if (account !== undefined && signedIn(account)) setFlow(flow.again === null ? { ...flow, step: naming(account) } : null)
-      else if (account !== undefined && step.notYet !== true) setFlow({ ...flow, step: { ...step, notYet: true } })
+      else if (account !== undefined) {
+        // An agent that answered something Althar couldn't read isn't "not signed in yet": it says so.
+        const unclear = account.signIn === 'unknown'
+        if (step.notYet !== true || (step.unclear === true) !== unclear)
+          setFlow({ ...flow, step: { ...step, notYet: true, ...(unclear ? { unclear } : { unclear: undefined }) } })
+      }
     }
   }
 
@@ -123,8 +150,8 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
   /** Removes an account made for a sign-in that was left; one that can't be signed out is removed anyway. */
   const forget = (accountId: string) =>
     client
-      .removeAccount(accountId)
-      .catch(() => client.removeAccount(accountId, true))
+      .removeAccount({ accountId })
+      .catch(() => client.removeAccount({ accountId, anyway: true }))
       .catch(() => undefined)
       .then(() => start.recheck())
 
@@ -134,7 +161,7 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
   /** Stops what the sign-in under way began: the agent's login, and the account made for it. */
   const leave = () => {
     token.current += 1
-    if (flow?.flowId != null) void client.cancelAccountSignIn(flow.flowId).catch(() => undefined)
+    if (flow?.flowId != null) void client.cancelAccountSignIn({ flowId: flow.flowId }).catch(() => undefined)
     if (flow?.made != null && flow.made !== kept.current) void forget(flow.made)
     kept.current = null
     setFlow(null)
@@ -204,16 +231,16 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
         }
       })
     }
-    const ask = () => void client.getAccountSignIn(flowId).then(shown, () => undefined)
+    const ask = () => void client.getAccountSignIn({ flowId }).then(shown, () => undefined)
     ask()
     const timer = setInterval(ask, POLL)
     return () => clearInterval(timer)
   }, [client, flowId, agentId, recheck])
 
   /** Opens the account's sign-in in Terminal, or says the line to run where it can't. */
-  const terminal = async (accountId: string, mine: number) => {
+  const terminal = async (accountId: string, mine: number, host?: string) => {
     const since = start.checkedAt
-    const { line, opened } = await client.signInAccount(accountId)
+    const { line, opened } = await (host === undefined ? client.signInAccount({ accountId }) : client.signInAccount({ accountId, host }))
     if (mine === token.current) setFlow((now) => (now === null ? now : { ...now, step: { kind: 'terminal', line, opened }, since }))
   }
 
@@ -233,14 +260,23 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
   }
 
   /** Signs in by a way: the account made where it is new, then the agent's login, inside Althar or in Terminal. */
-  const signInBy = async (agentId: string, how: 'browser' | 'device' | 'terminal', grant: string | null, name: string, mine: number) => {
+  const signInBy = async (
+    agentId: string,
+    how: 'browser' | 'device' | 'terminal',
+    grant: string | null,
+    name: string,
+    mine: number,
+    host?: string,
+  ) => {
     try {
       const accountId = await accountFor(agentId, name, grant, mine)
       if (accountId === null) return
-      if (how === 'terminal') return await terminal(accountId, mine)
-      const started = await client.startAccountSignIn(accountId, how)
+      if (how === 'terminal') return await terminal(accountId, mine, host)
+      const started = await (host === undefined
+        ? client.startAccountSignIn({ accountId, way: how })
+        : client.startAccountSignIn({ accountId, way: how, host }))
       // Left while it started: what it started is stopped, so a sign-in the person left can't finish behind them.
-      if (mine !== token.current) return void client.cancelAccountSignIn(started.flowId).catch(() => undefined)
+      if (mine !== token.current) return void client.cancelAccountSignIn({ flowId: started.flowId }).catch(() => undefined)
       setFlow((now) => (now === null ? now : { ...now, flowId: started.flowId }))
     } catch (failure) {
       moveTo({ kind: 'failed', said: messageOf(failure) }, mine)
@@ -259,9 +295,22 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
 
   const again = (agentId: string, accountId: string) => {
     const mine = leave()
-    // Where Althar runs the agent's login, its ways; elsewhere, Terminal at once.
-    if ((agentOf(agentId)?.ways.length ?? 0) > 0)
-      return setFlow({ agentId, again: accountId, made: null, step: { kind: 'choose' }, since: 0, flowId: null })
+    // Where Althar runs the agent's login, its ways (from another computer's home, those that can finish from here); elsewhere,
+    // Terminal at once.
+    const agent = agentOf(agentId)
+    if (agentId === 'copilot' || (agent === undefined ? 0 : waysFrom(agent, client.connection !== undefined).length) > 0) {
+      const saved = agentId === 'copilot' ? agentOf(agentId)?.accounts.find((account) => account.id === accountId)?.signInHost : undefined
+      const enterpriseHost = saved === 'github.com' ? null : (saved ?? null)
+      return setFlow({
+        agentId,
+        again: accountId,
+        made: null,
+        enterpriseHost,
+        step: enterpriseHost === null ? { kind: 'choose' } : { kind: 'choose', enterprise: enterpriseHost },
+        since: 0,
+        flowId: null,
+      })
+    }
     setFlow({ agentId, again: accountId, made: null, step: opening, since: start.checkedAt, flowId: null })
     terminal(accountId, mine).catch((failure: unknown) => moveTo({ kind: 'failed', said: messageOf(failure) }, mine))
   }
@@ -270,9 +319,15 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
   const back = () => {
     if (flow === null) return
     token.current += 1
-    if (flow.flowId !== null) void client.cancelAccountSignIn(flow.flowId).catch(() => undefined)
+    if (flow.flowId !== null) void client.cancelAccountSignIn({ flowId: flow.flowId }).catch(() => undefined)
     if (flow.made !== null) void forget(flow.made)
-    setFlow({ ...flow, made: null, flowId: null, step: { kind: 'choose' }, since: 0 })
+    setFlow({
+      ...flow,
+      made: null,
+      flowId: null,
+      step: flow.enterpriseHost == null ? { kind: 'choose' } : { kind: 'choose', enterprise: flow.enterpriseHost },
+      since: 0,
+    })
   }
 
   return {
@@ -286,14 +341,18 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
       const name = fresh(flow.agentId)
       switch (way) {
         case SignInWay.Browser:
-          setFlow({ ...flow, step: { kind: 'browser', host: signInWordsOf(flow.agentId).host } })
+          setFlow({
+            ...flow,
+            enterpriseHost: null,
+            step: flow.agentId === 'copilot-direct' ? { kind: 'checking' } : { kind: 'browser', host: signInWordsOf(flow.agentId).host },
+          })
           return void signInBy(flow.agentId, 'browser', null, name, mine)
         case SignInWay.Code:
           setFlow({ ...flow, step: { kind: 'checking' } })
           return void signInBy(flow.agentId, 'device', null, name, mine)
         case SignInWay.Terminal:
-          setFlow({ ...flow, step: opening, since: start.checkedAt })
-          return void signInBy(flow.agentId, 'terminal', null, name, mine)
+          setFlow({ ...flow, enterpriseHost: null, step: opening, since: start.checkedAt })
+          return void signInBy(flow.agentId, 'terminal', null, name, mine, flow.agentId === 'copilot' ? 'github.com' : undefined)
         case SignInWay.Folder:
           return setFlow({ ...flow, step: { kind: 'folders' } })
         // Keys and the provider's console aren't offered here yet.
@@ -301,6 +360,27 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
         case SignInWay.Console:
           return
       }
+    },
+    enterprise: (input) => {
+      if (flow === null || (flow.agentId !== 'copilot-direct' && flow.agentId !== 'copilot')) return
+      const host = signInHost(input)
+      if (host === null) {
+        setFlow({
+          ...flow,
+          step: { kind: 'choose', enterprise: input, error: 'Enter your GitHub Enterprise hostname, such as company.ghe.com.' },
+        })
+        return
+      }
+      const cli = flow.agentId === 'copilot'
+      setFlow({ ...flow, enterpriseHost: host === 'github.com' ? null : host, step: cli ? opening : { kind: 'checking' } })
+      void signInBy(
+        flow.agentId,
+        cli ? 'terminal' : 'browser',
+        null,
+        fresh(flow.agentId),
+        token.current,
+        !cli && host === 'github.com' ? undefined : host,
+      )
     },
     reopen: () => {
       if (flow === null) return
@@ -315,9 +395,16 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
       const mine = token.current
       terminal(id, mine).catch((failure: unknown) => moveTo({ kind: 'failed', said: messageOf(failure) }, mine))
     },
-    check: () => void start.recheck(),
+    check: () => {
+      // It shows it is checking, so a read that finds the same answer still visibly happened.
+      const mine = token.current
+      const set = (checking: boolean) =>
+        setFlow((now) => (now?.step.kind !== 'terminal' || mine !== token.current ? now : { ...now, step: { ...now.step, checking } }))
+      set(true)
+      void start.recheck().finally(() => set(false))
+    },
     paste: (code) => {
-      if (flow?.flowId != null) void client.pasteAccountSignInCode(flow.flowId, code).catch(() => undefined)
+      if (flow?.flowId != null) void client.pasteAccountSignInCode({ flowId: flow.flowId, code }).catch(() => undefined)
     },
     adopt: (grant) => {
       const place = found.find((one) => one.grant === grant)
@@ -325,6 +412,7 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
       setFlow({ ...flow, step: { kind: 'checking' } })
       void signInBy(flow.agentId, 'terminal', grant, place.name, token.current)
     },
+    // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once.
     chooseFolder: () => {
       if (flow === null) return
       const mine = token.current
@@ -341,7 +429,7 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
       const mine = token.current
       kept.current = made
       setFlow({ ...flow, step: { ...named, saving: true } })
-      void (name === named.name ? Promise.resolve() : client.renameAccount(made, name))
+      void (name === named.name ? Promise.resolve() : client.renameAccount({ accountId: made, name }))
         .then(() => start.recheck())
         .then(
           () => mine === token.current && setFlow(null),

@@ -2,18 +2,18 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  ApiError,
   type ConnectGuide,
   type ConnectionCheck,
   type FoundServer,
   type Product,
   type ProductOption,
   type Service,
+  refusedAs,
 } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { type StepKind, tokenWay, type Way, waysOf } from './ways'
 
 /*
@@ -58,6 +58,8 @@ export interface SignIn {
   readonly code: string | null
   readonly expiresAt: string | null
   readonly ended: string | null
+  /** Where Althar's app is installed, where its absence is how the sign-in ended. */
+  readonly install?: string
 }
 
 export interface ConnectModel {
@@ -148,7 +150,7 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
   const [guideRead, setGuideRead] = useState(false)
   useEffect(() => {
     let live = true
-    client.getConnectGuide(service).then(
+    client.getConnectGuide({ service }).then(
       (read) => {
         if (!live) return
         setGuide(read)
@@ -241,7 +243,7 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
   const cancelFlow = useCallback(() => {
     const current = flow.current
     flow.current = null
-    if (current !== null) void client.cancelSignIn(current).catch(() => undefined)
+    if (current !== null) void client.cancelSignIn({ flowId: current }).catch(() => undefined)
   }, [client])
 
   /** Starts a way afresh: nothing of another way carries over. */
@@ -299,7 +301,7 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
     (typed: string) => {
       const ask = (asked.current += 1)
       setAddressState((was) => ({ ...was, finding: true }))
-      client.findServer(service, typed).then(
+      client.findServer({ service, webUrl: typed }).then(
         (answered) => {
           if (ask !== asked.current) return
           setAddressState((was) => ({ ...was, found: answered, finding: false }))
@@ -392,9 +394,9 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
           (failure: unknown) => {
             if (mine !== walk.current) return
             // A token the service didn't take is said on the check, where its account would be; the field is empty for the next.
-            if (failure instanceof ApiError && failure.reason === 'ConnectorFailed' && failure.why === 'unauthorized') {
+            if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) {
               setTokenState((was) => ({ ...was, value: '', saving: false }))
-              setRefused(failure.message)
+              setRefused(messageOf(failure))
               setCheck(null)
               goTo('check')
               return
@@ -461,7 +463,7 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
     if (way?.kind !== 'cli') return
     setCli({ busy: true, error: null })
     const mine = walk.current
-    client.connectCli(way.cli.product, way.cli.webUrl, again?.id).then(
+    client.connectCli({ product: way.cli.product, webUrl: way.cli.webUrl, ...(again === null ? {} : { connectionId: again.id }) }).then(
       (made) => {
         if (mine !== walk.current) return
         setCli({ busy: false, error: null })
@@ -486,9 +488,9 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
     if (!signingStep || signIn !== null || flow.current !== null || startedAt.current === starts.current) return
     if (wayProduct === null || wayUrl === null) return
     const start = (startedAt.current = starts.current)
-    client.startSignIn(wayProduct, wayUrl, renewing).then(
+    client.startSignIn({ product: wayProduct, webUrl: wayUrl, ...(renewing === undefined ? {} : { connectionId: renewing }) }).then(
       (started) => {
-        if (start !== starts.current) return void client.cancelSignIn(started.flowId).catch(() => undefined)
+        if (start !== starts.current) return void client.cancelSignIn({ flowId: started.flowId }).catch(() => undefined)
         flow.current = started.flowId
         const url = started.kind === 'device' ? started.verificationUri : started.url
         setSignIn(
@@ -509,11 +511,14 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
     const timer = setInterval(() => {
       const current = flow.current
       if (current === null) return
-      client.getSignIn(current).then(
+      client.getSignIn({ flowId: current }).then(
         (state) => {
           if (flow.current !== current || state.state === 'waiting') return
           flow.current = null
-          if (state.state === 'ended') return setSignIn((was) => (was === null ? was : { ...was, ended: state.message }))
+          if (state.state === 'ended')
+            return setSignIn((was) =>
+              was === null ? was : { ...was, ended: state.message, ...(state.install === undefined ? {} : { install: state.install }) },
+            )
           setConnection({ id: state.connectionId, login: '' })
           setCheck(null)
           setCheckError(null)
@@ -560,7 +565,7 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
       const mine = rounds.current
       askedRound.current = mine
       pending.current = true
-      client.checkConnection(id).then(
+      client.checkConnection({ connectionId: id }).then(
         (result) => {
           if (mine !== rounds.current) return
           pending.current = false

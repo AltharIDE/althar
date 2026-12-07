@@ -13,26 +13,29 @@
     "start": "node dist/althar.js",
     "check": "vp check",
     "fix": "vp check --fix",
-    "test": "vp test run",
-    "test:coverage": "vp test run --coverage",
+    "test": "bun run build && vp test run",
+    "test:coverage": "bun run build && vp test run --coverage",
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.88.0",
-    "@agentclientprotocol/codex-acp": "2.1.1",
-    "@althar/domain": "workspace:*",
+    "@agentclientprotocol/claude-agent-acp": "0.115.0",
+    "@agentclientprotocol/codex-acp": "2.13.0",
+    "@althar/contracts": "workspace:*",
     "@althar/provider-adapters": "workspace:*",
     "@althar/runtime": "workspace:*",
-    "effect": "4.0.0-rc.118"
+    "@althar/transport-node": "workspace:*",
+    "effect": "4.1.7",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.0-rc.118",
+    "@althar/testing": "workspace:*",
+    "@effect/vitest": "4.1.7",
     "@types/node": "^24.0.0",
-    "@vitest/coverage-v8": "5.0.1",
+    "@vitest/coverage-v8": "5.1.0",
     "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.0.0-rc.0",
-    "vite-plus": "1.0.0-rc.0",
-    "vitest": "5.0.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+    "vite-plus": "1.6.0",
+    "vitest": "5.1.0"
   },
   "engines": {
     "node": "^22.18.0 || ^24.11.0 || >=26.0.0"

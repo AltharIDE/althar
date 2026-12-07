@@ -6,7 +6,7 @@ import { ProjectTabs } from '../../chrome/ProjectTabs/ProjectTabs'
 import {
   DECISION,
   HALYARD,
-  MERIDIAN,
+  KESTREL,
   PROJECT_LIST,
   PROJECTS_QUIET,
   PUBLISH,
@@ -18,8 +18,8 @@ import {
   SINCE_QUIET,
   STUCK,
   TESSERA,
-} from '../../fixtures/home'
-import { MARKED, SEEDS } from '../../fixtures/marks'
+} from '../../fixtures/home/home'
+import { MARKED, SEEDS } from '../../fixtures/world/marks'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { NeedLine, type NeedLineProps } from '../../home/NeedLine/NeedLine'
@@ -51,12 +51,30 @@ type Story = StoryObj<typeof meta>
 
 /* ---- the window around the home: its one bar, as the app draws it ---- */
 
-function Window({ waiting, children }: { waiting: number; children: ReactNode }) {
+/* `open`: the projects whose tabs are open, when not all of them; `still`: nothing running in any of them. */
+function Window({
+  waiting,
+  open,
+  still = false,
+  children,
+}: {
+  waiting: number
+  open?: readonly string[]
+  still?: boolean
+  children: ReactNode
+}) {
   return (
     <div className={s.window}>
       <ProjectTabs
         lights="drawn"
-        tabs={MARKED.map((p) => ({ id: p.id, name: p.name, seed: p.id, ink: p.ink, running: p.running, yours: 0 }))}
+        tabs={MARKED.filter((p) => open === undefined || open.includes(p.id)).map((p) => ({
+          id: p.id,
+          name: p.name,
+          seed: p.id,
+          ink: p.ink,
+          running: p.running && !still,
+          yours: 0,
+        }))}
         current={null}
         yours={waiting}
         onSelect={fn()}
@@ -275,8 +293,8 @@ export const Quiet: Story = {
 /* Four tasks at work, the four this Mac runs at once, and two more waiting their turn in Halyard. */
 const AT_WORK: HomeRun[] = [
   { id: 't88', project: TESSERA, title: 'Tokens for the project inks' },
-  { id: 'm418', project: MERIDIAN, title: 'Repair token refresh on privilege change' },
-  { id: 'm424', project: MERIDIAN, title: 'Find a shape for webhook queue sharding' },
+  { id: 'm418', project: KESTREL, title: 'Repair token refresh on privilege change' },
+  { id: 'm424', project: KESTREL, title: 'Find a shape for webhook queue sharding' },
   { id: 'h207', project: HALYARD, title: 'Rate-limit the admin routes per token' },
   { id: 'h209', project: HALYARD, title: 'Retry failed upstream calls with backoff', status: TaskStatus.Queued },
   { id: 'h211', project: HALYARD, title: 'Log the retries', status: TaskStatus.Queued },
@@ -329,7 +347,7 @@ const MANY_PROJECTS: HomeProject[] = [
     note: i % 3 === 0 ? 'Last task last week' : 'Last task 11 days ago',
   })),
 ]
-/** Two tasks or so in most of the busy projects, a few held or stopped. */
+/** Two tasks or so in most of the busy projects, a few held or waiting for a free agent. */
 const MANY_RUNNING: HomeRun[] = MANY_PROJECTS.slice(0, 12).flatMap((p, i) =>
   Array.from({ length: (i % 3) + 1 }, (_, k) => {
     const base = RUNNING[(i + k) % RUNNING.length]!
@@ -338,7 +356,7 @@ const MANY_RUNNING: HomeRun[] = MANY_PROJECTS.slice(0, 12).flatMap((p, i) =>
       id: `${p.id}-${k}`,
       project: p.project,
       ...(i === 6 && k === 0 ? { status: TaskStatus.Paused } : {}),
-      ...(i === 9 && k === 1 ? { status: TaskStatus.Stopped } : {}),
+      ...(i === 9 && k === 1 ? { status: TaskStatus.Queued } : {}),
     }
   }),
 )
@@ -352,11 +370,16 @@ export const HeavyDay: Story = {
 /** Without a way to start a project, the projects' head has no button. */
 export const WithoutOpeningAFolder: Story = {
   args: { onNewProject: undefined, waiting: 0, running: RUNNING_QUIET, since: SINCE_QUIET, projects: PROJECTS_QUIET },
+  render: (args) => (
+    <Window waiting={0}>
+      <Home {...args} />
+    </Window>
+  ),
 }
 
 /* ---- at rest: nothing waits on you and nothing is in progress ---- */
 
-const fresh = (id: string, project: typeof MERIDIAN): HomeProject => ({
+const fresh = (id: string, project: typeof KESTREL): HomeProject => ({
   id,
   project,
   yours: 0,
@@ -366,7 +389,7 @@ const fresh = (id: string, project: typeof MERIDIAN): HomeProject => ({
 
 function Resting(args: HomeProps) {
   return (
-    <Window waiting={0}>
+    <Window waiting={0} open={args.projects.map((p) => p.id)} still>
       <Home {...args} waiting={0} running={[]} />
     </Window>
   )
@@ -374,18 +397,18 @@ function Resting(args: HomeProps) {
 
 /** One project, opened today, with no task yet: Althar's light at the foot, the mark over it, and the way to its coordinator. */
 export const AtRestNewProject: Story = {
-  args: { since: [], projects: [fresh('meridian', MERIDIAN)] },
+  args: { since: [], projects: [fresh('kestrel', KESTREL)] },
   render: (args) => <Resting {...args} />,
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
-    await userEvent.click(canvas.getByRole('button', { name: 'Talk to Meridian’s coordinator' }))
-    await expect(args.onTalk).toHaveBeenCalledWith('meridian')
+    await userEvent.click(canvas.getByRole('button', { name: 'Talk to Kestrel’s coordinator' }))
+    await expect(args.onTalk).toHaveBeenCalledWith('kestrel')
   },
 }
 
 /** Two projects, neither with a task yet: a way to each one's coordinator. */
 export const AtRestNewProjects: Story = {
-  args: { since: [], projects: [fresh('meridian', MERIDIAN), fresh('halyard', HALYARD)] },
+  args: { since: [], projects: [fresh('kestrel', KESTREL), fresh('halyard', HALYARD)] },
   render: (args) => <Resting {...args} />,
 }
 
@@ -402,7 +425,7 @@ export const AtRestAllQuiet: Story = {
 function WorkComing(args: HomeProps) {
   const [working, setWorking] = useState(false)
   return (
-    <Window waiting={0}>
+    <Window waiting={0} open={args.projects.map((p) => p.id)} still={!working}>
       <div className={s.toggle}>
         <Button size="small" onClick={() => setWorking((now) => !now)}>
           {working ? 'Settle the task' : 'Start a task'}
@@ -422,7 +445,7 @@ export const AtRestWorkComes: Story = {
 export const AllStates: Story = {
   render: (args) => (
     <States
-      size="wide"
+      size="thread"
       cells={[
         {
           state: 'busy',

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { threadDecorator } from '../../storybook/ThreadFrame'
-import { GPT_MINI, SONNET } from '../../fixtures/models'
+import { GPT_MINI, SONNET } from '../../fixtures/world/models'
 import { ToolKind, ToolState } from '../../foundations/vocabulary'
 import { Delta } from '../../primitives/FileChanges/FileChanges'
 import { Tool } from '../Tool/Tool'
@@ -48,6 +48,27 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const TwoAgents: Story = {}
+
+/** Where the agent doesn't say which model a sub-agent runs on, as Claude Code's Task: its kind stands in its place. */
+export const WithoutModel: Story = {
+  args: {
+    defaultOpen: 'explore',
+    list: [
+      {
+        id: 'explore',
+        label: 'Find the readers of the MCP servers',
+        state: ToolState.Done,
+        meta: 'Explore · 2 calls',
+        calls: (
+          <>
+            <Tool kind={ToolKind.Read} verb="Read" target="src/agentServers.ts" />
+            <Tool kind={ToolKind.Search} verb="Searched" target="readServers" />
+          </>
+        ),
+      },
+    ],
+  },
+}
 
 export const AllStates: Story = {
   parameters: statesOn({ hover: 'li:first-child button', focus: 'li:first-child button', pressed: 'li:first-child button' }),

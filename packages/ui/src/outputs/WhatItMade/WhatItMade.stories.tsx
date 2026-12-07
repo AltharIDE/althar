@@ -2,8 +2,9 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, userEvent, within } from 'storybook/test'
 
 import { EvidenceKind } from '../../foundations/vocabulary'
-import { SHOT_AFTER, SHOT_BEFORE, SHOT_RUN } from '../../fixtures/shots'
+import { SHOT_AFTER, SHOT_BEFORE, SHOT_RUN } from '../../fixtures/thread/shots'
 import { threadDecorator } from '../../storybook/ThreadFrame'
+import { PostScreenshots } from '../PostScreenshots/PostScreenshots'
 import type { GalleryShot } from '../../thread/Gallery/Gallery'
 import { WhatItMade } from './WhatItMade'
 
@@ -79,5 +80,45 @@ export const SeventySixPictures: Story = {
 }
 /** Nothing to look at: what it is, and what it checked. */
 export const NoPictures: Story = { args: { shots: [] } }
+
+export const AmendedFeature: Story = {
+  args: {
+    shots: [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        ...SHOTS[i % SHOTS.length]!,
+        id: `screen-${i}`,
+        caption: `Feature screen ${i + 1}`,
+        note: 'From an earlier update',
+      })),
+      ...Array.from({ length: 3 }, (_, i) => ({
+        ...SHOTS[0]!,
+        id: `detail-${i}`,
+        caption: ['The amended panel', 'Button focus', 'Button pressed'][i]!,
+      })),
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Show all 15' }))
+  },
+}
 /** Its lead said nothing of what it is: its pictures lead. */
 export const PicturesOnly: Story = { args: { story: null, checked: [], unverified: [] } }
+/** What can be done with the pictures, at the end of their heading's row: here, posting them to the pull request. */
+export const WithPostScreenshots: Story = {
+  args: {
+    shots: SHOTS.slice(0, 4),
+    looksAction: (
+      <PostScreenshots
+        standing="changed"
+        changed={2}
+        pullRequest="PR #142"
+        shots={SHOTS.slice(0, 4).map((shot) => ({ ...shot, key: shot.id }))}
+        leftOut={['state-1']}
+        destination="a comment on acme/web #142"
+        host="GitHub"
+        commentUrl="https://github.com/acme/web/pull/142#issuecomment-1"
+        onPost={() => {}}
+      />
+    ),
+  },
+}

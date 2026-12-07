@@ -1,8 +1,9 @@
 import type { ProjectSummary } from '@althar/contracts'
-import { type ProjectTab, Room } from '@althar/ui'
+import { type ProjectTab } from '@althar/ui/chrome'
+import { Room } from '@althar/ui/foundations'
 
 import { refOf } from '../home/glance'
-import { isSection, type Section } from '../settings/sections'
+import { sectionOf, type Section } from '../settings/setting/sections'
 
 /*
  * The window's tabs, worked out: which projects have one, where in each the
@@ -23,9 +24,15 @@ export type Where =
   | { readonly kind: 'settings'; readonly section: Section }
   | { readonly kind: 'project'; readonly projectId: string; readonly place: Place }
   | { readonly kind: 'thread'; readonly threadId: string }
+  /** A page in a tab of its own, by its owner (ADR-100). */
+  | { readonly kind: 'page'; readonly owner: string }
+  /** Althar's own page: what's new, and what's coming next. */
+  | { readonly kind: 'althar' }
 
 /** What a window keeps between launches: its projects' tabs in order, where in each it was, the view each was last on, and the settings' tab. */
 export interface Kept {
+  /** Home is visible unless explicitly dismissed. */
+  readonly home?: boolean
   readonly open: ReadonlyArray<string>
   readonly places: Readonly<Record<string, Place>>
   readonly rooms?: Readonly<Record<string, Room>>
@@ -40,17 +47,24 @@ export const whereOf = (pathname: string): Where => {
   const thread = /^\/threads\/([^/]+)\/?$/.exec(pathname)
   if (thread?.[1] !== undefined) return { kind: 'thread', threadId: decodeURIComponent(thread[1]) }
   if (/^\/new\/?$/.test(pathname)) return { kind: 'new' }
+  const page = /^\/pages\/([^/]+)\/?$/.exec(pathname)
+  if (page?.[1] !== undefined) return { kind: 'page', owner: decodeURIComponent(page[1]) }
+  if (/^\/althar\/?$/.test(pathname)) return { kind: 'althar' }
   // A section the settings don't have is their first.
   const settings = /^\/settings\/([^/]+)\/?$/.exec(pathname)
   if (settings?.[1] !== undefined) {
     const section = decodeURIComponent(settings[1])
-    return { kind: 'settings', section: isSection(section) ? section : 'agents' }
+    return { kind: 'settings', section: sectionOf(section) ?? 'agents' }
   }
   return { kind: 'home' }
 }
 
-/** What waits on the person in a project, as its board counts it: its calls, and its tasks ready for them. */
-export const yoursIn = (project: ProjectSummary): number => project.waiting + project.ready
+/**
+ * What the projects list says waits on the person there, for choosing the tabs
+ * a window opens with before the home is read. A tab's dot is the board's own
+ * count (`yoursByProject`), never this: it is a quick reading, not the rule.
+ */
+export const yoursIn = (project: ProjectSummary): number => project.yours
 
 /**
  * The tabs a window opens with before it has kept any: the projects where
@@ -73,23 +87,27 @@ export const afterClosing = (open: ReadonlyArray<string>, id: string): string | 
 }
 
 /** The tab ⌘ and a number goes to: 1 is the home, 2 to 8 the projects in order, 9 the last; undefined where there's none. */
-export const byNumber = (open: ReadonlyArray<string>, n: number): string | null | undefined => {
-  if (n === 1) return null
+export const byNumber = (open: ReadonlyArray<string>, n: number, home = true): string | null | undefined => {
+  if (home && n === 1) return null
   if (n === 9) return open.at(-1)
-  return open[n - 2]
+  return open[n - (home ? 2 : 1)]
 }
 
 /** The tab before or after the one with the window, round the ends, the home among them. */
-export const beside = (open: ReadonlyArray<string>, current: string | null, step: 1 | -1): string | null => {
-  const all = [null, ...open]
+export const beside = (open: ReadonlyArray<string>, current: string | null, step: 1 | -1, home = true): string | null => {
+  const all: ReadonlyArray<string | null> = home ? [null, ...open] : open
   const at = all.indexOf(current)
   return all[(at + step + all.length) % all.length] ?? null
 }
 
-/** A project as its tab shows it: its mark, its name, whether a task is under way, and what waits on the person. */
-export const tabOf = (project: ProjectSummary): ProjectTab => {
+/**
+ * A project as its tab shows it: its mark, its name, whether a task is under
+ * way, and what waits on the person there, as its board counts it
+ * (`yoursByProject`).
+ */
+export const tabOf = (project: ProjectSummary, yours: number): ProjectTab => {
   const { seed, ink, name } = refOf(project)
-  return { id: project.id, name, seed, ink, running: project.working > 0, yours: yoursIn(project) }
+  return { id: project.id, name, seed, ink, running: project.working > 0, yours }
 }
 
 const isRoom = (value: unknown): value is Room => Object.values(Room).some((room) => room === value)
@@ -114,8 +132,11 @@ export const keptFrom = (raw: string | null): Kept | null => {
     const rooms: Record<string, Room> = {}
     if ('rooms' in parsed && typeof parsed.rooms === 'object' && parsed.rooms !== null)
       for (const [id, room] of Object.entries(parsed.rooms)) if (isRoom(room)) rooms[id] = room
-    const settings = 'settings' in parsed && isSection(parsed.settings) ? { settings: parsed.settings } : {}
-    return { open, places, ...(Object.keys(rooms).length === 0 ? {} : { rooms }), ...settings }
+    // A section that was moved or merged (Plans and reviews, Reviews, Editor, Browser, Dictation) is kept as where its settings went.
+    const section = 'settings' in parsed ? sectionOf(parsed.settings) : undefined
+    const settings = section === undefined ? {} : { settings: section }
+    const home = 'home' in parsed && typeof parsed.home === 'boolean' ? { home: parsed.home } : {}
+    return { open, places, ...home, ...(Object.keys(rooms).length === 0 ? {} : { rooms }), ...settings }
   } catch {
     return null
   }

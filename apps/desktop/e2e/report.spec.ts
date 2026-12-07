@@ -71,13 +71,13 @@ test('keeps logs, and reports a problem from the menu with the window, what goes
   const logs = join(home, 'profile', 'logs')
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // The app's lifecycle and the runtime's are on disk, in the profile's own logs here.
     await expect.poll(() => readFileSync(join(logs, 'main.log'), 'utf8')).toContain('message="Runtime started"')
     await expect.poll(() => readFileSync(join(logs, 'runtime.log'), 'utf8')).toContain('message="Runtime ready"')
     // A page's error nobody caught goes to main's log.
-    await page.evaluate(() => setTimeout(() => Promise.reject(new Error('An error the window left'))))
+    await page.evaluate(() => queueMicrotask(() => void Promise.reject(new Error('An error the window left'))))
     await expect.poll(() => readFileSync(join(logs, 'main.log'), 'utf8')).toContain('An error the window left')
 
     // Help → Report a problem on a Mac; elsewhere the menu has no bar, and the quick settings' foot has it.
@@ -122,7 +122,7 @@ test('keeps logs, and reports a problem from the menu with the window, what goes
     expect(got?.logs).toContain('===== runtime.log')
     expect(got?.logs).toContain('message="Runtime ready"')
     expect(got?.logs).not.toContain(homedir())
-    expect(got?.logs).not.toMatch(/\bmeridian\b/)
+    expect(got?.logs).not.toMatch(/\bkestrel\b/)
     // The email is kept for the next report, asked for from the quick settings' foot.
     await fromQuickSettings(page)
     await expect(page.getByRole('textbox', { name: 'Email, if you’d like a reply' })).toHaveValue('dana@example.com')

@@ -1,13 +1,15 @@
 import { type ReactNode, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 
+import { device } from '../../foundations/device'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { ChangeTarget, HostReach, RepositoryRole, unreachable } from '../../foundations/vocabulary'
-import { repositoryRoleText } from '../../foundations/vocabularyText'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { safeHref } from '../../lib/safeHref'
+import { ChangeTarget, HostReach, type RepositoryRole, unreachable } from '../../foundations/vocabulary'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { safeHref } from '../../lib/dom/safeHref'
+import { Path } from '../../primitives/Path/Path'
+import { BranchSelect } from '../../primitives/BranchSelect/BranchSelect'
 import { Button } from '../../primitives/Button/Button'
 import { below, Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { IconButton } from '../../primitives/IconButton/IconButton'
@@ -22,7 +24,8 @@ import s from './RepositoryMap.module.css'
  * folders on this device on the left, the code hosts their remotes are on
  * on the right, and a hairline from each folder to its remote. A fork has
  * two: it pushes to the fork, and its pull requests open on the repository
- * it forks, or on the fork, as the person says. A host Althar isn't
+ * it forks, or on the fork, as the person says; or, where its host says they
+ * can push to the repository it forks, its branches go there too. A host Althar isn't
  * connected to sits apart, its wires dashed, with what connecting adds. A
  * folder being read waits on the left until its repositories are known.
  */
@@ -31,17 +34,27 @@ import s from './RepositoryMap.module.css'
 export interface MapRepository {
   id: string
   name: string
-  /** Where it is on this device, as the person reads it: ~/code/meridian-app. Without it, it isn't on this device. */
+  /** Where it is on this device, as the person reads it: ~/code/kestrel-app. Without it, it isn't on this device. */
   where?: string
-  /** The branch checked out there. */
+  /** The branch checked out there, said where `toward` isn't given. */
   branch?: string
-  role: RepositoryRole
+  /**
+   * The branch its new tasks start from and open their pull requests into: its
+   * default unless the person chose another, and the branches it could be.
+   */
+  toward?: { branch: string; defaultBranch: string; branches: readonly string[] }
+  /** What it is to the project, kept for agents' briefs; the map doesn't ask it. */
+  role?: RepositoryRole
   /** Tasks under way that change it: they keep it if it is left out. */
   tasks: number
   /** Where its work goes: the host, by its id among the hosts, its path there, and its page. Without it, the work stays here. */
   remote?: { host: string; path: string; href?: string }
-  /** The fork it is: the repository it forks, on the same host, by its path there, and where its pull requests open. */
-  fork?: { upstream: string; target: ChangeTarget }
+  /**
+   * The fork it is: the repository it forks, on the same host, by its path there, where its work goes, and whether its host
+   * says the person can push to the repository it forks. Without that, it hasn't said. `remote` is what its clone calls the
+   * repository it forks, null where none of its remotes is that repository; without it, unsaid.
+   */
+  fork?: { upstream: string; target: ChangeTarget; canPush?: boolean; remote?: string | null }
 }
 
 /** A code host the repositories' work goes to. */
@@ -67,10 +80,12 @@ export interface ReadingFolder {
 export interface RepositoryMapText {
   here: string
   there: string
-  roles: Record<RepositoryRole, string>
-  role: (name: string) => string
   /** Before the branch, for a screen reader. */
   branch: string
+  /** The branch picker's name: what the branch is for. */
+  toward: (name: string) => string
+  /** Under its list: what changing it does, and what it leaves. */
+  towardNote: string
   /** Where one is, when it isn't on this device. */
   elsewhere: string
   more: (name: string) => string
@@ -78,7 +93,6 @@ export interface RepositoryMapText {
   leaveOut: string
   /** What leaving one out keeps: its tasks under way keep it. */
   keeps: (tasks: number) => string
-  untouched: string
   reading: string
   /** Where tasks work; the folder comes as code. */
   worktrees: (folder: ReactNode) => ReactNode
@@ -98,33 +112,46 @@ export interface RepositoryMapText {
     signInAgain: string
     unknown: string
   }
-  what: Record<HostReach, string>
+  /** Who opens the pull requests, where it isn't Althar. */
+  what: Record<Exclude<HostReach, HostReach.Connected>, string>
   connect: (host: string) => string
   signInAgain: (host: string) => string
   /** The group for repositories with no remote. */
   nowhere: string
   stays: string
+  pushTo: string
+  putOn: (name: string) => string
+  newOn: (thing: string, host: string) => string
+  connectFor: (host: string) => string
   /** Where a repository's work goes, said on its card for a screen reader, as the wires draw it. */
   goes: (path: string, host: string) => string
   forkGoes: (fork: string, pullRequests: string, host: string) => string
   staysHere: string
+  /** The choice of a fork's branches going to the repository it forks, beside its pull requests. */
+  upstreamBranches: (upstream: string) => string
+  /** Where the host says the person can't push to the repository it forks. */
+  noPush: (upstream: string) => string
+  /** The repository it forks, where its clone calls it something other than `upstream`. */
+  upstreamAs: (remote: string) => string
+  /** Where none of its clone's remotes is the repository it forks. */
+  noRemote: string
+  addRemote: string
 }
 
 export const repositoryMapText: RepositoryMapText = {
-  here: 'On this computer',
+  here: `On ${device.this}`,
   there: 'Where the work goes',
-  roles: repositoryRoleText,
-  role: (name) => `Role of ${name}`,
   branch: 'Checked out:',
-  elsewhere: 'Not on this computer',
+  toward: (name) => `Branch new tasks in ${name} work toward`,
+  towardNote: 'New tasks start from this branch and open their pull requests into it. Tasks already made keep theirs.',
+  elsewhere: `Not on ${device.this}`,
   more: (name) => `More for ${name}`,
   open: (host) => `Open on ${host}`,
   leaveOut: 'Leave out of the project',
   keeps: (tasks) => (tasks === 1 ? 'The task using it keeps it' : `The ${tasks} tasks using it keep it`),
-  untouched: 'Nothing in its folder changes',
-  reading: 'Reading it. Nothing in it changes',
+  reading: 'Reading…',
   worktrees: (folder) => <>Tasks work in their own worktrees, in {folder}</>,
-  worktreesUnmade: 'Tasks work in their own worktrees, never in these folders',
+  worktreesUnmade: 'Tasks work in their own worktrees',
   pushes: 'pushes',
   pullRequests: 'pull requests',
   both: 'pushes, pull requests',
@@ -139,19 +166,26 @@ export const repositoryMapText: RepositoryMapText = {
     unknown: 'Not a host Althar connects to',
   },
   what: {
-    [HostReach.Connected]: 'Althar opens the pull requests here, and brings their checks and reviews back',
-    [HostReach.NotConnected]:
-      'Branches push with your own git; you open the pull request. Connected, Althar does, and brings its checks and reviews back',
-    [HostReach.SignInAgain]: 'Branches push with your own git until you sign in again',
-    [HostReach.Unknown]: 'Branches push with your own git; you open the pull request',
+    [HostReach.NotConnected]: 'You open the pull requests until it’s connected',
+    [HostReach.SignInAgain]: 'You open the pull requests until you sign in again',
+    [HostReach.Unknown]: 'You open the pull requests',
   },
   connect: (host) => `Connect ${host}`,
   signInAgain: (host) => `Sign in to ${host} again`,
   nowhere: 'No remote',
-  stays: 'Stays on this computer',
+  stays: `Stays on ${device.this}`,
+  pushTo: 'Push to…',
+  putOn: (name: string) => `Put ${name} on a host`,
+  newOn: (thing: string, host: string) => `A new ${thing} on ${host}`,
+  connectFor: (host: string) => `Connect ${host}…`,
   goes: (path, host) => `Its work goes to ${path} on ${host}.`,
   forkGoes: (fork, pullRequests, host) => `It pushes to ${fork} on ${host}, and its pull requests open on ${pullRequests}.`,
-  staysHere: 'Its work stays on this computer.',
+  staysHere: `Its work stays on ${device.this}.`,
+  upstreamBranches: (upstream) => `${upstream}, branches too`,
+  noPush: (upstream) => `You can’t push to ${upstream} yet. Its owners can give you access.`,
+  upstreamAs: (remote) => `The repository it forks, as ${remote}`,
+  noRemote: 'Your clone has no remote for it.',
+  addRemote: 'Add remote',
 }
 
 export type RepositoryMapProps = RootProps<
@@ -163,28 +197,40 @@ export type RepositoryMapProps = RootProps<
     reading?: readonly ReadingFolder[]
     /** Where tasks' worktrees are, as the person reads it; without it, the folder isn't made yet. */
     worktrees?: string
-    onRoleChange: (id: string, role: RepositoryRole) => void
+    /** Changes the branch a repository's new tasks work toward: null for its default. Without it, the branch is only said. */
+    onTowardChange?: (id: string, branch: string | null) => void
+    /** Makes a branch the repository doesn't have, from its default, and works toward it. */
+    onTowardCreate?: (id: string, branch: string) => void
     onTargetChange: (id: string, target: ChangeTarget) => void
+    /** Adds the repository a fork forks as a remote of its clone, where it has none. Without it, there is no way to here. */
+    onAddRemote?: (id: string) => void
     /** Leaves one out: offered in its menu, never for the last. */
     onLeaveOut?: (id: string) => void
     /** Opens a repository's page on its host. Without it, there is no way to. */
     onOpen?: (href: string) => void
     /** Connects a host, or signs in to it again. Without it, there is no way to here. */
     onConnect?: (host: string) => void
+    /**
+     * For a repository only on this computer: the code hosts it can be put
+     * on, connected or to connect first, offered beside it; and, once one is
+     * chosen, the form that puts it there, under it.
+     */
+    putOnHost?: {
+      readonly hosts: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly brand: Brand
+        readonly thing: string
+        readonly connected: boolean
+      }>
+      readonly onPut: (repository: string, host: string) => void
+      readonly putting: { readonly repository: string; readonly form: ReactNode } | null
+    }
     /** The rank of the columns' headings; the hosts' are one below. */
     headingLevel?: HeadingLevel
     text?: Partial<RepositoryMapText>
   }
 >
-
-const ROLES = [
-  RepositoryRole.Service,
-  RepositoryRole.Frontend,
-  RepositoryRole.Infrastructure,
-  RepositoryRole.Library,
-  RepositoryRole.Docs,
-  RepositoryRole.Other,
-] as const
 
 /** A hairline from a folder to where its work goes, by the folder and the remote it ends at. */
 interface Edge {
@@ -269,13 +315,20 @@ const reachWords = (host: MapHost, t: RepositoryMapText) => {
   }
 }
 
+/** Whether a fork's branches go to the repository it forks: chosen, and its host hasn't since said the person can't, which keeps them on the fork. */
+const branchesUpstream = (fork: NonNullable<MapRepository['fork']>) => fork.target === ChangeTarget.UpstreamBranch && fork.canPush !== false
+
 /** Where a repository's work goes, in words, for those who can't see the wires. */
 const goesWords = (repository: MapRepository, hostOf: (id: string) => MapHost | undefined, t: RepositoryMapText) => {
   const { remote, fork } = repository
   if (remote === undefined) return t.staysHere
   const host = hostOf(remote.host)?.name ?? remote.host
   if (fork === undefined) return t.goes(remote.path, host)
-  return t.forkGoes(remote.path, fork.target === ChangeTarget.Fork ? remote.path : fork.upstream, host)
+  return t.forkGoes(
+    branchesUpstream(fork) ? fork.upstream : remote.path,
+    fork.target === ChangeTarget.Fork ? remote.path : fork.upstream,
+    host,
+  )
 }
 
 /** What the host's button does: connect it, sign in to it again, or nothing for a host Althar doesn't connect to. */
@@ -298,11 +351,14 @@ export function RepositoryMap({
   hosts,
   reading = [],
   worktrees,
-  onRoleChange,
+  onTowardChange,
+  onTowardCreate,
   onTargetChange,
+  onAddRemote,
   onLeaveOut,
   onOpen,
   onConnect,
+  putOnHost,
   headingLevel = 2,
   text,
   className,
@@ -318,6 +374,12 @@ export function RepositoryMap({
   // The wires drawn once the map was first measured: any after it draws itself in.
   const known = useRef<Set<string> | null>(null)
   const [wires, setWires] = useState<Wire[]>([])
+  // The cards on the map, and those that weren't on it before they last changed: they arrive, as a clone or a folder added does.
+  const ids = [...repositories.map((one) => one.id), ...reading.map((one) => one.id)]
+  const drawnKey = ids.join('\n')
+  const [onMap, setOnMap] = useState(() => ({ key: drawnKey, ids: new Set(ids), arrived: new Set<string>() }))
+  if (onMap.key !== drawnKey) setOnMap({ key: drawnKey, ids: new Set(ids), arrived: new Set(ids.filter((id) => !onMap.ids.has(id))) })
+  const arrives = (id: string) => onMap.arrived.has(id)
 
   const hostOf = (id: string) => hosts.find((host) => host.id === id)
   const connected = (id: string) => hostOf(id)?.reach === HostReach.Connected
@@ -326,13 +388,16 @@ export function RepositoryMap({
     if (remote === undefined) return []
     const dashed = !connected(remote.host)
     if (repository.fork === undefined) return [{ id: repository.id, from: repository.id, to: repository.id, dashed }]
-    // A fork's pull requests open where the person said: on the repository it forks, or on the fork it pushes to.
+    // A fork's pull requests open where the person said: on the repository it forks, or on the fork it pushes to; its branches
+    // go to the repository it forks only where the person said that too, and can.
+    const upstream = { id: `${repository.id}:upstream`, from: repository.id, to: `${repository.id}:upstream`, dashed }
+    if (branchesUpstream(repository.fork)) return [{ ...upstream, label: t.both }]
     const fork = { id: `${repository.id}:fork`, from: repository.id, to: `${repository.id}:fork`, dashed }
     return repository.fork.target === ChangeTarget.Fork
       ? [{ ...fork, label: t.both }]
       : [
           { ...fork, label: t.pushes },
-          { id: `${repository.id}:upstream`, from: repository.id, to: `${repository.id}:upstream`, dashed, label: t.pullRequests },
+          { ...upstream, label: t.pullRequests },
         ]
   })
   // What moves a wire: which there are, how each is drawn, and anything that changes where the cards and remotes sit.
@@ -359,9 +424,13 @@ export function RepositoryMap({
     // And once the type has loaded, which moves everything a little.
     let on = true
     void document.fonts?.ready.then(() => on && measure())
+    // And as a card that arrives settles: its slide moves it without changing its size, so nothing above sees it.
+    const settled = () => measure()
+    root.addEventListener('animationend', settled)
     return () => {
       on = false
       watch.disconnect()
+      root.removeEventListener('animationend', settled)
     }
   }, [layout])
 
@@ -423,7 +492,7 @@ export function RepositoryMap({
         </Heading>
         <ul className={s.repositories} aria-labelledby={hereId}>
           {repositories.map((repository) => (
-            <li key={repository.id} ref={keep('card', repository.id)} className={s.repository}>
+            <li key={repository.id} ref={keep('card', repository.id)} className={cx(s.repository, arrives(repository.id) && s.arrives)}>
               <div className={s.top}>
                 <Icon name="folder" size={14} className={s.folder} />
                 <span className={s.name}>{repository.name}</span>
@@ -436,35 +505,46 @@ export function RepositoryMap({
                   {...(onLeaveOut === undefined ? {} : { onLeaveOut })}
                 />
               </div>
-              <span className={cx(s.where, repository.where === undefined && s.elsewhere)}>{repository.where ?? t.elsewhere}</span>
+              <span className={cx(s.where, repository.where === undefined && s.elsewhere)}>
+                {repository.where === undefined ? t.elsewhere : <Path path={repository.where} />}
+              </span>
               {/* What the wires draw, said: where its work goes. */}
               <VisuallyHidden>{goesWords(repository, hostOf, t)}</VisuallyHidden>
-              <div className={s.foot}>
-                {repository.branch !== undefined && (
-                  <span className={s.branch}>
-                    <Icon name="branch" size={11} />
-                    <VisuallyHidden>{t.branch} </VisuallyHidden>
-                    <code>{repository.branch}</code>
-                  </span>
-                )}
-                <Select
-                  label={t.role(repository.name)}
-                  variant="quiet"
-                  className={s.role}
-                  options={ROLES.map((role) => ({ value: role, label: t.roles[role] }))}
-                  value={repository.role}
-                  onChange={(role) => onRoleChange(repository.id, role)}
-                />
-              </div>
+              {repository.toward !== undefined && onTowardChange !== undefined ? (
+                <div className={s.foot}>
+                  <BranchSelect
+                    label={t.toward(repository.name)}
+                    value={repository.toward.branch}
+                    branches={repository.toward.branches}
+                    defaultBranch={repository.toward.defaultBranch}
+                    onChange={(branch) => onTowardChange(repository.id, branch === repository.toward?.defaultBranch ? null : branch)}
+                    {...(onTowardCreate === undefined ? {} : { onCreate: (branch: string) => onTowardCreate(repository.id, branch) })}
+                    note={t.towardNote}
+                    className={s.toward}
+                  />
+                </div>
+              ) : (
+                repository.branch !== undefined && (
+                  <div className={s.foot}>
+                    <span className={s.branch}>
+                      <Icon name="branch" size={11} />
+                      <VisuallyHidden>{t.branch} </VisuallyHidden>
+                      <code>{repository.branch}</code>
+                    </span>
+                  </div>
+                )
+              )}
             </li>
           ))}
           {reading.map((folder) => (
-            <li key={folder.id} className={cx(s.repository, s.reading)} aria-busy="true">
+            <li key={folder.id} className={cx(s.repository, s.reading, arrives(folder.id) && s.arrives)} aria-busy="true">
               <div className={s.top}>
                 <Spinner size="small" />
                 <span className={s.name}>{folder.name}</span>
               </div>
-              <span className={s.where}>{folder.where}</span>
+              <span className={s.where}>
+                <Path path={folder.where} />
+              </span>
               <span className={s.readingNote}>{t.reading}</span>
             </li>
           ))}
@@ -481,15 +561,25 @@ export function RepositoryMap({
           return (
             <HostGroup key={host.id} host={host} level={below(headingLevel)} t={t}>
               {theirs.map((repository) => (
-                <Remotes key={repository.id} repository={repository} keep={keep} t={t} onTargetChange={onTargetChange} />
+                <Remotes
+                  key={repository.id}
+                  repository={repository}
+                  keep={keep}
+                  t={t}
+                  onTargetChange={onTargetChange}
+                  {...(onAddRemote === undefined ? {} : { onAddRemote })}
+                />
               ))}
-              {host.reach === HostReach.Connected ? (
-                <p className={s.what}>{t.what[host.reach]}</p>
-              ) : (
+              {host.reach !== HostReach.Connected && (
                 <div className={s.off}>
                   <p className={s.what}>{t.what[host.reach]}</p>
                   {button !== null && (
-                    <Button size="small" onClick={() => onConnect?.(host.id)}>
+                    // Signing in again waits on the person, in violet, as it does everywhere; connecting one is theirs to choose.
+                    <Button
+                      size="small"
+                      variant={host.reach === HostReach.SignInAgain ? 'signal' : 'default'}
+                      onClick={() => onConnect?.(host.id)}
+                    >
                       {button}
                     </Button>
                   )}
@@ -506,12 +596,38 @@ export function RepositoryMap({
                 {t.nowhere}
               </Heading>
             </div>
-            {nowhere.map((repository) => (
-              <div key={repository.id} className={s.node}>
-                <code>{repository.name}</code>
-                <span className={s.nodeNote}>{t.stays}</span>
-              </div>
-            ))}
+            {nowhere.map((repository) =>
+              putOnHost?.putting?.repository === repository.id ? (
+                <div key={repository.id} className={s.putting}>
+                  {putOnHost.putting.form}
+                </div>
+              ) : (
+                <div key={repository.id} className={s.node}>
+                  <code>{repository.name}</code>
+                  <span className={s.nodeNote}>{t.stays}</span>
+                  {putOnHost !== undefined && putOnHost.hosts.length > 0 && (
+                    <Menu
+                      label={t.putOn(repository.name)}
+                      trigger={
+                        <Button size="small" trailingIcon="chevronD" className={s.putOn}>
+                          {t.pushTo}
+                        </Button>
+                      }
+                    >
+                      {putOnHost.hosts.map((host) => (
+                        <MenuItem
+                          key={host.id}
+                          lead={<BrandMark brand={host.brand} size={14} />}
+                          onSelect={() => putOnHost.onPut(repository.id, host.id)}
+                        >
+                          {host.connected ? t.newOn(host.thing, host.name) : t.connectFor(host.name)}
+                        </MenuItem>
+                      ))}
+                    </Menu>
+                  )}
+                </div>
+              ),
+            )}
           </section>
         )}
       </div>
@@ -534,7 +650,7 @@ function HostGroup({ host, level, t, children }: { host: MapHost; level: Heading
           {host.name}
         </Heading>
         {host.instance !== undefined && <span className={s.instance}>{host.instance}</span>}
-        <span className={s.reach}>{reachWords(host, t)}</span>
+        <span className={cx(s.reach, host.reach === HostReach.SignInAgain && s.yours)}>{reachWords(host, t)}</span>
       </div>
       {children}
     </section>
@@ -547,11 +663,13 @@ function Remotes({
   keep,
   t,
   onTargetChange,
+  onAddRemote,
 }: {
   repository: MapRepository
   keep: Keep
   t: RepositoryMapText
   onTargetChange: (id: string, target: ChangeTarget) => void
+  onAddRemote?: (id: string) => void
 }) {
   const { remote, fork } = repository
   if (remote === undefined) return null
@@ -569,8 +687,20 @@ function Remotes({
       </div>
       <div ref={keep('node', `${repository.id}:upstream`)} className={s.node}>
         <code>{fork.upstream}</code>
-        <span className={s.nodeNote}>{t.upstream}</span>
+        <span className={s.nodeNote}>
+          {typeof fork.remote === 'string' && fork.remote !== 'upstream' ? t.upstreamAs(fork.remote) : t.upstream}
+        </span>
       </div>
+      {fork.remote === null && (
+        <div className={s.noRemote}>
+          <p>{t.noRemote}</p>
+          {onAddRemote !== undefined && (
+            <Button size="small" onClick={() => onAddRemote(repository.id)}>
+              {t.addRemote}
+            </Button>
+          )}
+        </div>
+      )}
       <div className={s.target}>
         <span aria-hidden="true">{t.target}</span>
         <Select
@@ -580,11 +710,16 @@ function Remotes({
           options={[
             { value: ChangeTarget.Upstream, label: fork.upstream },
             { value: ChangeTarget.Fork, label: remote.path },
+            // Offered where its host says the person can push there; chosen before and no longer so, it shows what was chosen.
+            ...(fork.canPush === true || fork.target === ChangeTarget.UpstreamBranch
+              ? [{ value: ChangeTarget.UpstreamBranch, label: t.upstreamBranches(fork.upstream) }]
+              : []),
           ]}
           value={fork.target}
           onChange={(target) => onTargetChange(repository.id, target)}
         />
       </div>
+      {fork.canPush === false && <p className={s.noPush}>{t.noPush(fork.upstream)}</p>}
     </>
   )
 }
@@ -626,7 +761,7 @@ function RepositoryMenu({
         <MenuItem
           icon="close"
           tone="danger"
-          description={repository.tasks > 0 ? t.keeps(repository.tasks) : t.untouched}
+          {...(repository.tasks > 0 ? { description: t.keeps(repository.tasks) } : {})}
           onSelect={() => onLeaveOut(repository.id)}
         >
           {t.leaveOut}

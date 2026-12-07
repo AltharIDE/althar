@@ -1,0 +1,114 @@
+import { basename, dirname, join } from 'node:path'
+
+import {
+  type ProjectWorker,
+  type WorkerReadiness,
+  workerAgentUnfit,
+  workerName,
+  workerNameOf,
+  workerOffersModel,
+  workerUnfitWords,
+} from '@althar/contracts'
+import { WORKER_REPOSITORY_FOLDER, type WorkerSetup } from '@althar/worker-protocol/agent-runs'
+import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import type { Setups } from '../launches/setups'
+import { needsAcross, needsOn, toolsToInstall } from '../launches/toolNeeds'
+import { type AssignedRepository, type WorkerExecution, type WorkerExecutionPlatform, taskWorker } from '../../store/plans/workerExecution'
+
+/** A repository of a task, as its folder on the home has it. */
+export interface TaskRepository {
+  readonly name: string
+  readonly worktree: string
+  readonly within: string | null
+}
+
+/**
+ * How a task's folder opens on its worker, as its lead's start and a command the person runs both open it: its workspace,
+ * its repositories where it has several, the setup each runs there with the tools the worker installs first, and what
+ * keeps each setup's outcome. Fails with words to show, where it can't open there.
+ */
+export const workerOpeningOf = (input: {
+  readonly setups: Setups['Service']
+  readonly taskId: string
+  /** The task's own folder: the first repository's where it has several. */
+  readonly worktree: string
+  readonly repositories: ReadonlyArray<TaskRepository>
+  readonly readiness: WorkerReadiness | undefined
+  readonly worker: string
+}) =>
+  Effect.gen(function* () {
+    const { setups, taskId, worktree, repositories: all, worker } = input
+    const sql = yield* SqlClient.SqlClient
+    const rows = yield* sql<{
+      id: string
+      path: string
+    }>`SELECT id, path FROM workspaces WHERE task_id = ${taskId} AND access = 'write'`.pipe(Effect.orDie)
+    const workspace = rows.find((row) => row.path === worktree)
+    if (workspace === undefined) return yield* Effect.fail(`Its folder on ${worker} isn’t ready yet.`)
+    const grouped = all.length > 1
+    const root = grouped ? dirname(worktree) : worktree
+    const repositories: AssignedRepository[] = []
+    if (grouped) {
+      for (const repository of all) {
+        const bound = rows.find((row) => row.path === repository.worktree)
+        const directory = basename(repository.worktree)
+        if (bound === undefined || dirname(repository.worktree) !== root || !WORKER_REPOSITORY_FOLDER.test(directory))
+          return yield* Effect.fail(`Its repositories on ${worker} aren’t ready yet.`)
+        repositories.push({ workspaceId: bound.id, worktree: bound.path, directory })
+      }
+    }
+    const plans = yield* Effect.forEach(grouped ? repositories.map((entry) => entry.workspaceId) : [workspace.id], (workspaceId) =>
+      setups.workerPlan(taskId, workspaceId).pipe(Effect.map((plan) => ({ workspaceId, plan }))),
+    ).pipe(Effect.mapError(() => `Althar couldn’t work out the setup for its folder on ${worker}.`))
+    const layouts = plans.flatMap(({ workspaceId, plan }) => (plan?.spec === undefined ? [] : [{ workspaceId, ...plan.spec }]))
+    // What the task's files need that the worker lacks and installs itself, into its own folder, before the setup: read
+    // in each repository's folder, as its setup runs there.
+    const across = yield* Effect.promise(() =>
+      needsAcross(all.map((one) => ({ name: one.name, folder: one.within === null ? one.worktree : join(one.worktree, one.within) }))),
+    )
+    // Two repositories pinning versions of a tool that can't be one install: it doesn't go to a worker, which has one.
+    if ('conflict' in across) return yield* Effect.fail(across.conflict)
+    const tools = toolsToInstall(needsOn(across.needs, input.readiness))
+    const commands = grouped && layouts.length > 0 ? { repositories: layouts } : plans[0]?.plan?.spec
+    const setup: WorkerSetup | undefined = tools.length === 0 ? commands : { ...(commands ?? { directory: '', commands: [] }), tools }
+    return {
+      workspaceId: workspace.id,
+      root,
+      ...(setup === undefined ? {} : { setup }),
+      ...(grouped ? { repositories } : {}),
+      /** Keeps each setup's outcome, as opening the folder found it. */
+      record: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup'>) =>
+        Effect.forEach(
+          plans,
+          ({ workspaceId, plan }) =>
+            plan === undefined ? Effect.void : plan.record(grouped ? opened.repositorySetup?.[workspaceId] : opened.setup),
+          { discard: true },
+        ),
+    }
+  })
+
+/** Why a run cannot start on its assigned worker. */
+export const workerRefusal = (worker: ProjectWorker | undefined, workerId: string, agentId: string, model: string | null = null) => {
+  const reason = workerAgentUnfit(worker, agentId)
+  const name = worker === undefined ? workerNameOf(workerId) : workerName(worker)
+  if (reason !== undefined) return workerUnfitWords(reason, name)
+  return workerOffersModel(worker, agentId, model) ? undefined : `That model isn’t available on ${name}.`
+}
+
+/** A snapshot of what can start where this task is assigned. Undefined means the task runs on the home. */
+export const workerChoiceFor = (platform: WorkerExecutionPlatform | undefined, projectId: string, taskId: string) =>
+  Effect.gen(function* () {
+    if (platform === undefined) return undefined
+    const workerId = yield* taskWorker(taskId)
+    if (workerId === null) return undefined
+    const worker = platform.list(projectId).find((one) => one.workerId === workerId)
+    return {
+      connected: worker !== undefined && worker.offline !== true,
+      refuses: (choice: { readonly agentId: string; readonly model: string | null }) =>
+        workerRefusal(worker, workerId, choice.agentId, choice.model),
+      accepts: (choice: { readonly agentId: string; readonly model: string | null }) =>
+        workerRefusal(worker, workerId, choice.agentId, choice.model) === undefined,
+    }
+  })

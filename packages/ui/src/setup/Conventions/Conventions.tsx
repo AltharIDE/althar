@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useId, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { Field, FieldError } from '../../primitives/Field/Field'
 import s from './Conventions.module.css'
@@ -40,7 +40,7 @@ export const namingRuleText: NamingRuleText = {
   field: 'Pattern',
   example: (name) => `Makes ${name}`,
   found: (from, pattern) => `${from} says ${pattern}`,
-  none: (pattern) => `Its docs don’t say, so Althar’s own, ${pattern}`,
+  none: (pattern) => `Althar’s own, ${pattern}`,
   overridden: 'Yours is used instead.',
   clear: 'Follow the repository',
 }
@@ -138,7 +138,7 @@ export interface TemplateSourcesText {
 
 export const templateSourcesText: TemplateSourcesText = {
   found: (path) => `${path}, filled in by the lead`,
-  none: 'No template, so Althar’s own description',
+  none: 'Althar’s own description',
 }
 
 export type TemplateSourcesProps = RootProps<

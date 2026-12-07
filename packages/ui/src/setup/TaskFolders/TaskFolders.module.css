@@ -68,6 +68,21 @@
   gap: 6px;
 }
 
+/* with no folders yet: an empty key, the bar's own track in its outline, and the words wrapping under it on a narrow sheet */
+.none {
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.45;
+}
+.emptyKey {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-top: 5px;
+  box-shadow: inset 0 0 0 1px var(--line-3);
+}
+
 .key b {
   font-weight: 500;
   color: var(--t-2);
@@ -100,12 +115,6 @@
 
 .grow {
   flex: 1;
-}
-
-.error {
-  margin: 0;
-  font-size: 12px;
-  color: var(--danger);
 }
 
 /* ---- the list the legend opens: one line a folder ---- */
@@ -201,7 +210,7 @@
 }
 
 .merged {
-  color: var(--ok);
+  color: var(--ok-ink);
 }
 
 /* it needs a hand, but nothing is lost yet: warm, never red */
@@ -289,4 +298,54 @@
 .askWords {
   flex: 1;
   min-width: 0;
+}
+
+/* a total until each of its folders is measured, replaced in place by it */
+.pending {
+  font-weight: 400;
+  background: linear-gradient(90deg, var(--t-3) 0%, var(--t-3) 40%, var(--t-1) 50%, var(--t-3) 60%, var(--t-3) 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.2s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 125% 0;
+  }
+  to {
+    background-position: -125% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pending {
+    animation: none;
+    color: var(--t-3);
+    background: none;
+  }
+}
+
+/* sent here to free space: a well behind the row, at once, fading back */
+.lit {
+  position: relative;
+  isolation: isolate;
+}
+
+.lit::before {
+  position: absolute;
+  inset: 0 -10px;
+  z-index: -1;
+  border-radius: var(--r);
+  background: var(--well);
+  content: '';
+  opacity: 0;
+  transition: opacity 700ms var(--ease-out);
+}
+
+.glow::before {
+  opacity: 1;
+  transition: none;
 }

@@ -1,81 +1,175 @@
-/* The first screen: paper, Althar's light flooding up off the bottom with a
-   cobalt heart, and the words white inside it, in Inter's display cut. */
+/* The first screen, in daylight: as tall as the window, the words on the left, the orrery off the right edge, a foot along the bottom. */
 
 .hero {
   position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  min-height: clamp(720px, 100svh, 1040px);
-  background: var(--n-2);
-  color: #fff;
-}
-
-/* A little wider than the page and off its bottom, so its edges are never seen to end. Its scale, set by the script, is its height against the words. */
-.light, .grain { position: absolute; left: -8%; right: -8%; bottom: -4%; height: 100%; z-index: -1; pointer-events: none; }
-.light { transform-origin: 50% 100%; }
-/* A column's place lifts under the pointer, following slowly; its swell breathes with the name; the column rises and sways. All transforms, all on the compositor. */
-.place { position: absolute; bottom: 0; height: 100%; transform-origin: 50% 100%; transition: transform 1100ms cubic-bezier(0.22, 1, 0.36, 1); }
-.swell { position: absolute; inset: 0; transform-origin: 50% 100%; }
-.column { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleY(0); transform-origin: 50% 100%; will-change: transform; }
-/* Grain only where the light is: it stands up to the bar in the middle and lower at the sides, so the mask reaches the top there and falls away with the arch. */
-.grain {
-  opacity: 0; background-size: 128px 128px;
-  mask-image: radial-gradient(ellipse 62% 100% at 50% 100%, #000 40%, transparent 92%);
-}
-.mark { position: absolute; pointer-events: none; z-index: 2; }
-/* The words are white in a light the script draws: until the page has hydrated they wait, as the launch has them, rather than show white on paper. Crawlers read them in the HTML all the same. */
-@media (scripting: enabled) { .hero:not([data-ready]) .head { visibility: hidden; } }
-
-.head {
-  position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  max-width: var(--max);
+  min-height: calc(100svh - 76px);
+  overflow: hidden;
+  background: var(--n-2);
+  color: var(--t-1);
+}
+.inner {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: calc(var(--wrap) + 2 * var(--gut));
   margin: 0 auto;
-  padding: 30px var(--gut) 64px;
-  text-align: center;
+  padding: 0 var(--gut);
 }
-
-/* Inter at its display size, at its lightest; only the agent's name is heavy. */
-.h1 {
+.grid {
   position: relative;
-  max-width: 780px;
-  margin-top: 22px;
-  font-family: 'Inter Display', var(--display);
-  font-size: calc(clamp(54px, 8.9vw, 136px) * 1.06);
-  font-weight: 200;
-  line-height: 0.96;
-  letter-spacing: -0.05em;
-  text-wrap: balance;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
+  gap: 48px;
+  padding: 33px 0 36px;
 }
-.line { display: block; }
-.word { display: inline-block; }
-.pay { color: rgba(255, 255, 255, 0.74); }
-.who { margin: 0.02em 0; font-weight: 720; letter-spacing: -0.058em; }
-.name { white-space: nowrap; }
-.accent { font-style: italic; letter-spacing: -0.045em; padding-right: 0.03em; }
 
-.lead { max-width: 520px; margin-top: 32px; font-size: 18px; line-height: 1.5; letter-spacing: -0.01em; color: rgba(255, 255, 255, 0.9); }
-.short { display: none; }
-.ctas { margin-top: 26px; }
-.ctas > div { justify-content: center; }
-.fine { margin-top: 14px; font-size: 13px; color: rgba(255, 255, 255, 0.72); }
+.copy { position: relative; z-index: 2; display: flex; flex-direction: column; }
+.lead { max-width: 460px; margin-top: 30px; font-size: 16px; line-height: 1.55; letter-spacing: -0.01em; color: var(--t-2); }
+.h1 {
+  margin-top: auto;
+  padding-top: 50px;
+  font-family: var(--head);
+  font-size: clamp(40px, 4.8vw, 70px);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.04em;
+}
+.line { display: block; padding-bottom: 0.06em; white-space: nowrap; }
+.h1 b {
+  font-family: var(--beat);
+  font-size: 1.14em;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -0.015em;
+  color: var(--cobalt);
+  -webkit-text-stroke: 0.018em currentColor;
+}
 
-/* The nav turns to smoked glass from a little above the headline, where the light's cobalt is strong, to the first screen's foot. */
-.under { top: -40px; }
+.ctas { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.get,
+.star {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 24px;
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-decoration: none;
+}
+/* The download grows from its left edge as it is fed (hero/feed.ts), and the button beside it moves over. */
+.get {
+  position: relative;
+  isolation: isolate;
+  transform-origin: left center;
+  background: var(--cobalt);
+  color: #fff;
+  transition: background var(--fast) var(--ease);
+}
+.get svg { stroke: #b4bcff; transition: stroke var(--fast) var(--ease); }
+.get:hover { background: #1f35c8; }
+.hero[data-feeding] .get { background: #2433f0; }
+/* The ripples the dot leaves as the button takes it in: under the label, cut to the button (hero/feed.ts adds them). */
+.pool { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.pool i { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none; }
+.pool i[data-kind='glow'] { background: radial-gradient(circle closest-side, rgba(170, 180, 255, 0.95), rgba(140, 152, 255, 0.5) 45%, rgba(140, 152, 255, 0)); }
+.pool i[data-kind='ring'] { border: 2px solid rgba(255, 255, 255, 0.75); box-shadow: 0 0 10px rgba(180, 188, 255, 0.6), inset 0 0 10px rgba(180, 188, 255, 0.45); }
+.hero[data-feeding] .get svg { stroke: #fff; animation: down 1.5s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+@keyframes down {
+  0% { transform: translateY(-3px); opacity: 0; }
+  35% { opacity: 1; }
+  70% { transform: translateY(2px); opacity: 1; }
+  100% { transform: translateY(4px); opacity: 0; }
+}
+.star {
+  position: relative;
+  z-index: 1;
+  background: var(--n-2);
+  color: var(--t-1);
+  box-shadow: inset 0 0 0 1px rgba(20, 20, 23, 0.18);
+  transition: color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+.star:hover { color: var(--cobalt); box-shadow: inset 0 0 0 1px var(--cobalt); }
 
-@media (max-width: 640px) {
-  /* The words stand in the middle of the screen under the nav, not at its top over an empty foot of light. */
-  .hero { display: flex; flex-direction: column; min-height: 100svh; }
-  .head { flex: 1; justify-content: center; width: 100%; padding-top: 12px; padding-bottom: 56px; }
-  /* And the light stands a little taller, so the words in the middle are still inside it, its pale tops still showing. */
-  .light, .grain { left: -2%; right: -2%; height: 108%; }
-  .h1 { margin-top: 20px; font-size: 66px; }
-  .lead { max-width: 300px; margin-top: 24px; font-size: 17px; }
-  .long { display: none; }
-  .short { display: inline; }
-  .ctas { margin-top: 22px; }
-  .fine { display: none; }
+/* The orrery, 1400×760, from a little left of the middle, off the right edge; its left side fades into the words. */
+.art {
+  position: absolute;
+  left: calc(50% - 250px);
+  top: 50%;
+  z-index: 1;
+  width: 1400px;
+  height: 760px;
+  transform: translateY(-52%);
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, transparent 4%, #000 30%);
+}
+
+.foot {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  padding: 20px 0 26px;
+}
+.label { font: 500 13px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--t-3); }
+.runs { display: flex; align-items: center; gap: 28px; font-size: 15px; color: var(--t-2); }
+.system { display: flex; align-items: center; gap: 8px; }
+.system svg { color: var(--t-1); }
+.install {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 100%;
+  height: 52px;
+  padding: 0 12px 0 20px;
+  border-radius: 14px;
+  background: var(--chrome);
+}
+.install code { font: 14px var(--mono); color: var(--t-1); white-space: nowrap; }
+
+/* The pointer's dot, fixed to the window so it can go on below the first screen to the race's heading (hero/feed.ts); and the canvas the feeding is drawn on. */
+.dot {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--cobalt);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 350ms var(--ease);
+}
+.dot[data-in] { opacity: 1; }
+/* Taken in by the download: gone at once, into its ripple. */
+.dot[data-gone] { opacity: 0; transition-duration: 90ms; }
+.feed { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; }
+
+@media (max-width: 900px) {
+  .hero { min-height: 100svh; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  /* On a phone, larger than the screen and cropped at its sides, so the agents' names can be read. */
+  .art { position: relative; left: auto; top: auto; width: 190%; height: auto; margin-left: -45%; aspect-ratio: 1400 / 760; transform: none; mask-image: none; }
+  .foot { flex-direction: column; align-items: flex-start; }
+  .runs { flex-wrap: wrap; gap: 16px 24px; }
+  .h1 { font-size: clamp(30px, 8.6vw, 44px); }
+  .line { white-space: normal; text-wrap: balance; }
+  /* Install and the copy button on one line, the command under them across the whole box, sized to the screen so it isn't cut off. */
+  .install { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; width: 100%; height: auto; padding: 8px 8px 14px 14px; }
+  .install code { grid-row: 2; grid-column: 1 / -1; font-size: min(14px, calc((100vw - 76px) / 25.5)); overflow-x: auto; scrollbar-width: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot, .feed { display: none; }
 }

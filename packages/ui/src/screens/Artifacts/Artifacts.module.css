@@ -1,0 +1,598 @@
+/* A project's Artifacts view: one column down the middle of the project's ground; its artifacts as one table, filtered, searched and sorted. */
+
+.view {
+  container-type: inline-size;
+  height: 100%;
+  overflow: auto;
+}
+
+.column {
+  max-width: var(--page-width);
+  margin: 0 auto;
+  padding: 36px var(--page-inline) 96px;
+}
+
+.head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.headWords {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--t-1);
+}
+
+.line {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t-2);
+}
+
+.error {
+  margin: -8px 0 16px;
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
+/* ——— Search, and how many show ——— */
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.search {
+  flex: 1;
+  max-width: 300px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--t-3);
+  transition: box-shadow var(--fast) var(--ease);
+}
+
+.search:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--signal);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--t-1);
+}
+
+.search input::placeholder {
+  color: var(--t-3);
+}
+
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.toolsEnd {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ——— The table ——— */
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.table th {
+  padding: 0;
+  border-bottom: 1px solid var(--line-2);
+  text-align: left;
+  font-weight: inherit;
+  white-space: nowrap;
+}
+
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  padding: 0 10px 8px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--t-3);
+  cursor: pointer;
+}
+
+.sort:hover,
+.sorted {
+  color: var(--t-1);
+}
+
+/* the arrow keeps its room, so a header doesn't shift as the sort moves to it */
+.arrow {
+  display: inline-block;
+  width: 9px;
+}
+
+.num,
+.table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.num .sort {
+  flex-direction: row-reverse;
+}
+
+.table td {
+  height: 52px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--t-2);
+  white-space: nowrap;
+}
+
+.row {
+  cursor: pointer;
+}
+
+.row td {
+  transition: background var(--fast) var(--ease);
+}
+/* new to you: a violet dot on its glyph's corner, cut out of the row */
+.glyphFresh {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--signal);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+.row:hover td {
+  background: var(--n-1);
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.glyph {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--n-1);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--t-2);
+  transition: background var(--fast) var(--ease);
+}
+
+.row:hover .glyph {
+  background: var(--paper);
+}
+
+.words {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.open {
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--t-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.slug {
+  font: 11px var(--mono);
+  color: var(--t-3);
+}
+
+.by {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.when {
+  color: var(--t-3);
+}
+
+.zero {
+  color: var(--t-4);
+}
+
+.comments {
+  font-weight: 600;
+  color: var(--t-1);
+}
+
+.noMatch {
+  color: var(--t-3);
+  text-align: center;
+}
+
+/* narrow: what it is, its comments and when stay; the rest goes */
+@container (max-width: 640px) {
+  .wide {
+    display: none;
+  }
+  .head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* ——— None yet: a wall of faint drawings where the table will be, fading out, the words where it thins ——— */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* to the view's edges, past the column's padding, so the wall fades into them rather than stopping */
+  margin: 0 -40px;
+  overflow: hidden;
+}
+
+.wall {
+  display: grid;
+  grid-template-columns: repeat(6, 120px);
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+  padding-top: 8px;
+  mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.55) 45%, transparent 92%),
+    linear-gradient(to right, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  mask-composite: intersect;
+}
+
+.tile {
+  height: 84px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    var(--shadow);
+}
+
+.tile svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ink1 {
+  fill: var(--n-3);
+}
+
+.ink2 {
+  fill: var(--n-4);
+}
+
+.ink3 {
+  fill: color-mix(in oklab, var(--t-4) 55%, transparent);
+}
+
+.stroke {
+  fill: none;
+  stroke: var(--n-5);
+  stroke-width: 1.5;
+}
+
+.emptyWords {
+  max-width: 380px;
+  margin: -64px 0 0;
+  padding: 0 40px 40px;
+  box-sizing: content-box;
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--t-3);
+}
+
+.emptyTitle {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--t-1);
+}
+
+/* ——— One open: the panel in the view's place, its Close back to the table ——— */
+
+.opened {
+  display: flex;
+  flex-direction: column;
+}
+
+.opened > * {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ——— The cards ——— */
+
+.noMatchLine {
+  padding: 24px 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+
+/* every row as tall as the tallest, every card filling its place: one width, one height */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 18px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cardPlace {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    var(--lift);
+  text-align: left;
+  transition:
+    box-shadow var(--fast) var(--ease),
+    transform var(--fast) var(--ease);
+}
+.card:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--lift-card);
+}
+.card:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+/* a picture of it, filling the top at the screen's own shape; a drawing of its kind where there is none yet */
+.cardPicture {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--n-2);
+}
+.cardPicture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+.cardDrawing {
+  position: absolute;
+  inset: 18% 22%;
+  display: grid;
+  place-items: center;
+}
+.cardDrawing svg {
+  width: 100%;
+  height: 100%;
+}
+/* One its chat is still drawing: its kind's drawing, breathing, until its first version has a picture. */
+.cardDrawn .cardDrawing {
+  animation: drawn 1.8s ease-in-out infinite alternate;
+}
+@keyframes drawn {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 0.85;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cardDrawn .cardDrawing {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+.cardWords {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px 12px;
+  min-width: 0;
+}
+.cardTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--t-1);
+}
+.cardFacts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.cardKind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--t-2);
+}
+.cardWhen {
+  font-variant-numeric: tabular-nums;
+}
+/* one being drawn: cobalt, as the thread's picture says it */
+.cardLive {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--live);
+}
+/* its versions, or which is new to you: the two in one place, one showing, morphing between them */
+.cardVersions {
+  display: inline-grid;
+  min-width: 0;
+}
+.cardVersions > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--move) var(--ease-out),
+    transform var(--move) var(--ease-out);
+}
+.cardFresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--signal-ink);
+  font-weight: 500;
+  opacity: 0;
+  transform: translateY(-3px);
+}
+.cardFreshDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--signal);
+  transform: scale(0);
+  transition: transform var(--move) var(--ease-out);
+}
+.cardMarked .cardFresh {
+  opacity: 1;
+  transform: none;
+}
+.cardMarked .cardFreshDot {
+  transform: none;
+}
+.cardMarked .cardUsual {
+  opacity: 0;
+  transform: translateY(3px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cardVersions > *,
+  .cardFreshDot {
+    transition-property: opacity;
+    transform: none;
+  }
+}
+/* the row's end, quiet: open comments, in git, when */
+.cardEnd {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.cardComments {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--signal-ink);
+  font-variant-numeric: tabular-nums;
+}
+.cardGit {
+  display: inline-grid;
+  place-items: center;
+  color: var(--t-4);
+}
+.cardGitSaving {
+  opacity: 0.5;
+}
+.cardFailed {
+  color: var(--danger);
+}
+/* ⋯ over its picture's corner, while the card is pointed at or focused, or its menu is open */
+.cardMore {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift);
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+.cardPlace:hover .cardMore,
+.cardPlace:focus-within .cardMore,
+.cardMoreOpen {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cardMore {
+    opacity: 1;
+  }
+}
