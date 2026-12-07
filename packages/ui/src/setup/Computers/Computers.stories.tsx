@@ -161,18 +161,21 @@ export const TurnedAway: Story = {
       enabled: true,
       list: [
         { ...WORKER_OFFLINE, away: { line: 'Since Fri 09:41 · Update it to connect' } },
-        { ...WORKER_NEVER, away: { never: true, line: 'Update This Mac to connect' } },
+        { ...WORKER_NEVER, away: { never: true, line: 'Update Althar on This Mac to connect' } },
       ],
     },
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
     await expect(page.getByText('Since Fri 09:41 · Update it to connect')).toBeVisible()
-    await expect(page.getByText('Update This Mac to connect')).toBeVisible()
+    await expect(page.getByText('Update Althar on This Mac to connect')).toBeVisible()
   },
 }
 
-/** One opened out: what to update at the head of its view. */
+/**
+ * One opened out: what to update at the head of its view, said once. The window gives it no update of its own
+ * (workerUpdates.ts): it isn't connected to say its release, and its reach already says to update it.
+ */
 export const TurnedAwayOpened: Story = {
   args: {
     opened: WORKER_OFFLINE.id,
@@ -181,11 +184,12 @@ export const TurnedAwayOpened: Story = {
       list: [
         {
           ...WORKER_OFFLINE,
+          update: undefined,
           away: {
             line: 'Since Fri 09:41 · Update it to connect',
             reach: {
               title: 'Linux worker 0fc47e needs updating',
-              line: 'It runs an Althar too old for This Mac’s, so This Mac turns it away.',
+              line: 'It runs an older Althar than This Mac can talk to.',
               tone: 'failed',
               ways: [
                 {

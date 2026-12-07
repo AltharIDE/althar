@@ -307,12 +307,12 @@ export interface AwayFacts {
 
 /**
  * The facts the home gives of a worker that isn't connected: whether it ever has, since when it hasn't, and which of the
- * two to update where it turned the worker away for its release.
+ * two to update where it turned the worker away for its release, where it names one this window knows.
  */
 export const awayFactsOf = (worker: Pick<HomeWorker, 'seen' | 'behind'>): Pick<AwayFacts, 'never' | 'since' | 'behind'> => ({
   never: worker.seen === null,
   ...(worker.seen?.leftAt === undefined ? {} : { since: worker.seen.leftAt }),
-  ...(worker.behind === undefined ? {} : { behind: worker.behind }),
+  ...(worker.behind === undefined || worker.behind === 'unknown' ? {} : { behind: worker.behind }),
 })
 
 /** One its home turns away for the Althar it runs, by which of the two to update: what, and the update that lets it in. */
@@ -320,12 +320,12 @@ const behindViewOf = ({ name, home }: ReachWords, behind: 'worker' | 'home'): Wo
   behind === 'worker'
     ? {
         title: `${name} needs updating`,
-        line: `It runs an Althar too old for ${home}’s, so ${home} turns it away.`,
+        line: `It runs an older Althar than ${home} can talk to.`,
         tone: 'failed',
         ways: [{ title: `Update ${name}`, body: 'It updates itself within the hour, or the way it was set up, and connects once it has.' }],
       }
     : {
-        title: `${home} needs updating`,
+        title: `Althar on ${home} needs updating`,
         line: `${name} runs a newer Althar than ${home} can talk to.`,
         tone: 'failed',
         ways: [{ title: `Update Althar on ${home}`, body: `${name} connects once it has.` }],
@@ -335,7 +335,7 @@ const behindViewOf = ({ name, home }: ReachWords, behind: 'worker' | 'home'): Wo
 export const awayLineOf = (home: string, { never, since, found, behind }: AwayFacts, now: Date = new Date()): string | undefined => {
   if (found?.kind === 'elsewhere') return 'Added to another home'
   if (behind !== undefined) {
-    const update = behind === 'worker' ? 'Update it to connect' : `Update ${home} to connect`
+    const update = behind === 'worker' ? 'Update it to connect' : `Update Althar on ${home} to connect`
     return since === undefined ? update : `Since ${clock(since, now)} · ${update}`
   }
   const cant = found?.kind === 'reach' && !reaches(found.reach)
