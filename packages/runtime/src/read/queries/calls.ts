@@ -77,7 +77,10 @@ export const stuckOf = (payload: unknown): StuckStep => {
 const checkoutTitle = (payload: unknown) =>
   text(payload, 'holdup') === 'branch'
     ? `${text(payload, 'repository') || 'Local'} is on another branch`
-    : `${text(payload, 'repository') || 'Local'} has uncommitted changes`
+    : // A step of git's under way says so: nothing it tracks may have changed, and there is nothing to commit (DEV-322).
+      text(payload, 'midway') !== ''
+      ? `${text(payload, 'repository') || 'Local'} is in the middle of a ${text(payload, 'midway')}`
+      : `${text(payload, 'repository') || 'Local'} has uncommitted changes`
 
 /** Where a call that waited reached the person besides the window, and whether its lead was set aside to go on (docs/decisions/097). */
 const reachedOf = (payload: unknown) => {
