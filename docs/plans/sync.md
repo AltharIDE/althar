@@ -23,13 +23,17 @@ listed with the plan's weak points in [Review](#review).
    it current by pushing the objects themselves, in one order, over the one
    socket each client already has. Screens read the store, and never wait on
    the network to show what is known. This is Linear's read path.
-2. **There are two kinds of object.** The first is records people edit
+2. **Lists are collections.** A thread's items, a project's cards, its
+   settled tasks: each knows how much of itself the client holds. So a screen
+   tells empty from not yet read, loads the rest a page at a time, and catches
+   up by what changed. These are Linear's lazy collections, one level deep.
+3. **There are two kinds of object.** The first is records people edit
    together: a task's title and description, who is on it, a project's notes
    and rules. The second is views the home works out: a task's card, a
    thread's item, a call. Clients edit the first and only read the second.
    What the home works out from git, sessions and code hosts stays on the
    home, written once.
-3. **There are three kinds of write.**
+4. **There are three kinds of write.**
    - A field of a shared record shows at once and holds until confirmed. The
      home orders it, and the last writer wins. This is Linear's write path.
    - Text several people type in at once goes through Yjs.
@@ -37,13 +41,14 @@ listed with the plan's weak points in [Review](#review).
      answer, merge, ship) stays a command, as now. It carries its id and,
      where it decides on what was read, an expected revision. It is never
      queued to run later while offline.
-4. **One writer per home stays.** The protocol is the same whether the home
+5. **One writer per home stays.** The protocol is the same whether the home
    is a laptop's SQLite or, later, a cloud home on Postgres.
-5. **It builds on what is there.** That means the change feed's cursor and
+6. **It builds on what is there.** That means the change feed's cursor and
    checkpoint, `WatchFrom` and `SnapshotRequired`, command ids and their
    receipts, ids the window makes, held changes, the cards the home already
    keeps, and `@althar/access`.
-6. **No GraphQL.** One socket already carries every call at once. The
+7. **No GraphQL.** One socket already carries every call at once, and loads
+   of several collections go together in one call. The
    contract's checks (the wire check, open unions, a call's rules) are built
    on RPC.
 
@@ -61,7 +66,7 @@ flowchart LR
   end
   Fanout <-->|"WatchFrom: one socket, one order"| Store
   subgraph Client["Every client: desktop, phone, command line, later the web"]
-    Store["@althar/client-store<br/>objects by kind and id"] --> Screens["Screens read the store"]
+    Store["@althar/client-store<br/>objects by kind and id,<br/>collections by parent"] --> Screens["Screens read the store"]
     Pending["Pending edits<br/>held over the store"] --> Screens
     Store <--> Disk[("Kept on disk<br/>with its position")]
     Screens -->|"a press"| Pending
@@ -151,9 +156,11 @@ Most of what a Linear-style engine needs on the server is built:
 | An object worked out on the server and pushed | Partly: the card watcher keeps each task's card (`board_card_views`) and says `card` only where it came out different (`read/queries/cardWatcher.ts`) |
 | Only the latest of a fast-changing value | `Streaming` with `offset` deltas, and `newestOf` for what is sent whole |
 | Sync groups | `@althar/access`: roles, project access levels, `visibleProjects(index, actor, now)`, a signed access list the home enforces |
+| Lazy collections that know whether they are whole | Made by hand for each screen: a thread's earlier pages, merged and dropped when its conversation's version moves (the desktop's `useConversation`, the phone's `src/data/pages.ts`); a board's newest settled, `GetOlderSettled` and `settledTotal` |
 
 What is missing: the feed names what changed but never carries it, and
-clients keep reads by screen rather than objects by kind and id.
+clients keep reads by screen rather than objects by kind and id, in
+collections that know what they hold.
 
 ## What Linear does, and what we take
 
@@ -164,6 +171,13 @@ sent, and are sent as batched mutations. The server orders every change in a
 per-workspace log, and sends each action with the whole entity and the
 fields that changed. Clients apply actions in order, and re-apply their own
 unconfirmed edits on top, so the server's order decides, last writer wins.
+
+A model's to-many relation is a collection (`OneToMany`, which makes a
+`LazyReferenceCollection`). One loaded at bootstrap is there at once. A lazy
+one fills as it is first read: from memory, then IndexedDB, then partial
+indexes that say whether the disk holds all of it, then the server, through
+a batch loader that gathers requests over tens of milliseconds. Members carry
+their parent's key, so one that arrives joins its collection.
 
 Descriptions and documents are Yjs documents (since December 2023). Sync
 groups decide who receives what. Since 2026, "sync subscriptions narrow that
@@ -176,8 +190,9 @@ workspaces make close to a million actions a day.
 | The server pushes data, in one order | **Take.** Objects on the feed, ordered by `change_log`'s cursor |
 | Edits shown at once, kept on disk, re-applied over what arrives | **Take**, for fields of shared records |
 | Last writer wins per field; Yjs for long text | **Take** |
-| Sync groups and subscriptions | **Take**, as scopes (a project the person may see) and followed threads |
-| Full, partial and lazy loading | **Take**, as eager and lazy kinds per scope |
+| Sync groups and subscriptions | **Take**, as scopes (a project the person may see) and followed collections |
+| Full, partial and lazy loading | **Take**, as eager and lazy collections per scope |
+| Collections that know whether they are whole, filled from memory, disk, then the server, in batches | **Take**, one level deep: a parent and its members. Not Linear's nested partial indexes, and no query language on the client |
 | Clients work out every view from raw models | **Change.** The home keeps working out the views: cards, items, calls. Their inputs include git, sessions and code hosts, which no client holds. |
 | The log stores each action's entity | **Change.** The log stays identities. Objects are made as they are sent, once per revision, and only the newest of each goes. |
 | A schema hash forces a reload | **Change.** We can't make every client reload, since homes, desktops and phones ship apart. We use open unions, the wire check, and a projection number per kind instead. |
@@ -235,7 +250,8 @@ An **object** is what a screen is made of, of a kind the contract names:
 
 On the wire, all of this is additive within API version 1:
 
-- `WatchFrom` takes `objects`: the kinds it wants and the threads it follows.
+- `WatchFrom` takes `objects`: the kinds it wants and the collections it
+  follows (threads' items, to start with).
   So does `Watch`, which a window on its own computer's home uses.
 - `WatchFrom` takes `deltas`, as `Watch` does. Today a phone, and a window on
   a remote home, are sent an agent's message whole each time it grows.
@@ -282,7 +298,8 @@ holds every object a watch is sent to the read that would return it to that
 actor (`policy/permissions/callAccess.ts`).
 
 - **Join.** A grant added: the home says `ScopeJoined`. The client reads that
-  project (`GetScope`) and carries on from its position.
+  project's eager collections (`GetCollections`) and carries on from its
+  position.
 - **Leave.** A grant removed, a grant expired, or the project removed: the
   home says `ScopeLeft`, and the client deletes that project's objects, in
   memory and on disk. Grants have a time, and nothing is written when one
@@ -298,20 +315,109 @@ flowchart TB
   Access --> A["Project A"]
   Access --> B["Project B"]
   Own["The home's own<br/>projects as listed, plan usage, this device"] --> Eager
-  A --> Eager["Read at once<br/>the project, its open cards and calls,<br/>its members, recently settled"]
-  A --> Lazy["Read as opened<br/>a thread's pages, older settled,<br/>diffs, outputs, canvases"]
-  Lazy -->|"while it is open"| Follow["Followed threads<br/>their items pushed"]
+  A --> Eager["Eager collections, read at once<br/>open cards, calls, members,<br/>the newest settled"]
+  A --> Lazy["Lazy collections, read as opened<br/>a thread's items, older settled"]
+  Lazy -->|"while it is open"| Follow["Followed<br/>its members pushed"]
+  A --> Asked["Read when asked, as now<br/>diffs, outputs, canvases"]
 ```
 
-On a phone each kind has a bound, set in Phase 2 from Phase 0's measures:
-the last settled cards of each project, the last pages of the threads last
-opened, a total size and an age. Diffs and outputs are read when asked, as
-now.
+On a phone each collection has a bound, set in Phase 2 from Phase 0's
+measures: the newest settled cards of each project, the newest pages of the
+threads last opened, a total size and an age.
+
+### Collections: lists that know what they hold
+
+A **collection** is a parent and its members of one kind, in an order. Every
+list a screen shows is one, or a filter over one:
+
+| Collection | Members, in order | Eager or lazy | What puts a member in it |
+|---|---|---|---|
+| A project's open cards | Its tasks not settled, in the order the home gives | Eager | Where the card shows, which the home says |
+| A project's settled cards | Its settled tasks, newest first | The newest page eager, older pages lazy | Where the card shows |
+| A project's calls | Calls that wait on the person | Eager | The call's project |
+| A thread's items | Its items, by sequence | Lazy, newest page first | The item's thread |
+| A project's members | Its members (Phase 3) | Eager | The access list |
+| A project's notes | Its notes (Phase 4) | Lazy | The note's project |
+
+Home is a filter over every project's open cards and calls: a card shows
+there where the home says it does. The coordinator's cards are cards by id.
+
+- **Each collection knows its range:** which part of it the client holds, and
+  as of which position. That is either all of it, or from one member to the
+  newest. The feed sends every change in a scope, so a range that reaches the
+  newest stays whole as members arrive. Each older page read extends it.
+- **A list is empty only when its collection is whole.** Otherwise the screen
+  shows what is held and the place's outline for the rest. The window must
+  already never draw what it hasn't read as empty
+  ([How the window reads](../decisions/desktop-app.md#how-the-window-reads)),
+  and the range is how a store knows.
+- **One rule says where an object belongs** (`collectionsOf`, in the
+  contract): an item's thread and sequence, a card's project and where it
+  shows. A card that settles leaves the open cards and joins the settled ones
+  at their head, with no read.
+- **A collection the record can rewrite has a version.** A task's thread
+  moves its version when an undo rewrites it (`conversationVersion`). A
+  coordinator's moves when its view is cleared, opened on what came earlier,
+  restored or forgotten (`ConversationView.version`). Then the collection's range is dropped and
+  read again, as both clients do by hand now.
+- **It fills from the nearest place first:** memory, then disk, then the
+  home. Loads asked for within about 20 ms go in one `GetCollections` call,
+  naming several collections and the range each needs, and the home answers
+  on its readers. This is the batching Linear's loader does, without GraphQL.
+- **What is open is followed.** A collection a screen holds is followed by
+  the watch, so its members are pushed. One closed is let go after a short
+  wait, so going back and forth doesn't follow it again each time.
+- **A kept collection catches up by what changed.** The feed still names
+  changes to a thread no watch follows, with the thread, so the store marks
+  that collection out of date from that cursor. Opened again, it asks
+  `GetCollections` with `since`, and the home sends only the members changed
+  after it. That reads changes by thread (`change_log_of`'s `thread_id`),
+  which needs an index on the thread and the cursor, in a migration. Past a
+  bound, it reads the newest page again.
+- **Screens wait as they do now.** A route's loader awaits the range it shows
+  (`ensure`). That answers at once from memory or disk, and goes to the home
+  only for what isn't held.
+- **The phone lets whole collections go,** least recently opened first, with
+  their ranges.
+
+```mermaid
+flowchart LR
+  Open["A screen opens a thread"] --> Ensure{"Is the range it shows held?"}
+  Ensure -->|"in memory"| Show["Shown at once"]
+  Ensure -->|"on disk"| Disk[("Read from disk")]
+  Disk --> Show
+  Ensure -->|"partly, or out of date"| Gather["Gathered for 20 ms<br/>with other loads"]
+  Gather --> Get["GetCollections<br/>a range, or since a position"]
+  Get --> Home["The home, on its readers"]
+  Home --> Write["Members and range written<br/>with the position"]
+  Write --> Show
+  Show --> Follow["Followed while open:<br/>new members pushed"]
+```
+
+```mermaid
+stateDiagram-v2
+  state "Not read" as Unread
+  state "Newest pages held" as Newest
+  state "Whole" as Whole
+  state "Out of date" as Stale
+  [*] --> Unread
+  Unread --> Newest: newest page read
+  Newest --> Newest: a member arrives, or an older page is read
+  Newest --> Whole: an older page reaches the start
+  Whole --> Whole: a member arrives
+  Newest --> Stale: changed while not followed
+  Whole --> Stale: changed while not followed
+  Stale --> Newest: caught up since its position
+  Stale --> Unread: too far behind, or SnapshotRequired
+  Newest --> Unread: its version moved, or let go
+  Whole --> Unread: its version moved, or let go
+```
 
 ### Bootstrap, resume, and starting over
 
-- **`GetScope`** streams a scope's objects a page at a time. It takes the
-  position before its first read, as every read does today.
+- **A scope is read as its eager collections,** in one `GetCollections`
+  call, each a page at a time. It takes the position before its first read,
+  as every read does today.
 - **Objects and their position are written together,** in one transaction.
   A crash between the two leaves the store at the older position, never
   ahead of what it holds.
@@ -464,8 +570,9 @@ sequenceDiagram
   contract and Effect, so it runs in the renderer and on Hermes. The phone's
   Metro config would read it from `vendor/althar`, beside the contract.
 - **It holds:**
-  - objects by kind and id, with indexes: cards by project, items by thread
-    and place, calls by project;
+  - objects by kind and id;
+  - collections by parent, each with its order, range, version, and whether
+    it is followed;
   - the pending edits over them, and each scope's position;
   - subscriptions for screens (`useSyncExternalStore`).
 - **Where it keeps objects:**
@@ -473,11 +580,11 @@ sequenceDiagram
   - SQLite, on the phone, as `src/data/disk.ts` does now;
   - IndexedDB, for a desktop on a remote home.
 - **Screens are selectors over it:**
-  - Home: open cards and calls, across scopes;
-  - a board: a project's cards and calls;
+  - Home: a filter over every project's open cards and calls;
+  - a board: a project's open and settled cards, and its calls;
   - the coordinator's cards: cards by id;
-  - a thread: its items in order, with the thread's own read (its head and
-    session) until that is an object too.
+  - a thread: its items' collection, with the thread's own read (its head
+    and session) until that is an object too.
 - **What isn't synced stays as it is:** diffs, outputs, settings and
   connections stay with TanStack Query on the desktop and with
   `src/data/queries.ts` on the phone.
@@ -573,10 +680,11 @@ time per extra watching client stays flat.
 
 ### Phase 2: a store on every client
 
-- **2.1 `@althar/client-store` (M),** with memory and SQLite, tested against
-  a fake home (the phone's `tests/fakeHome.ts`).
-- **2.2 `GetScope` (M).** A scope's objects, a page at a time, with its
-  position, bounded.
+- **2.1 `@althar/client-store` (M):** objects and collections, with memory
+  and SQLite, tested against a fake home (the phone's `tests/fakeHome.ts`).
+- **2.2 `GetCollections` (M).** Several collections in one call, each by
+  range or since a position, with the position it read at. Its `since` needs
+  an index on `change_log_of` by thread and cursor, in a migration.
 - **2.3 The phone on the store (M).** Home, boards, the coordinator's cards
   and threads' items. It reads every project it holds offline, not only the
   screens it visited. Bounds are set from 0.1.
@@ -584,6 +692,10 @@ time per extra watching client stays flat.
   remote home and in memory on its own computer's.
 - **2.5 Hand-kept maps retire (S).** `feed.ts`'s sets shrink to what isn't
   synced, and a measure of them falls.
+- **2.6 Pages made by hand retire (S).** The phone's `useEarlier`
+  (`src/data/pages.ts`) and the merging of pages in the desktop's
+  `useConversation` give way to a thread's collection, and the board's settled
+  pages to its settled collection.
 
 Done when no screen made of synced kinds waits on the network to show what
 was known, and a cold phone shows every visible project's board.
@@ -652,16 +764,19 @@ looked at again. It is its own decision, not this plan's.
 | Screens a cold phone can show | Those visited, up to 80 reads | Every visible project's Home, board and coordinator cards |
 | Invalidation rules kept by hand | `feed.ts`'s sets and the phone's copy | Only what isn't synced |
 | Holds written per feature | `useAsideMoves`, `useGoneAtOnce` and others | One rule, by cause |
+| Opening a thread kept on disk | Its newest page read again whole | Only the items changed since its position |
+| Paging written by hand | A thread's pages in each client, a board's settled pages | None: collections page themselves |
 
 ## Risks
 
 | Risk | What holds it |
 |---|---|
 | An object differs from what its read would say | 1.6: every object pushed equals a read at the same cursor |
+| A collection says it is whole when it isn't, and a list shows empty | A test runs changes at random and holds every whole collection to a fresh read; `SnapshotRequired`, a version that moves, or a watch that ends with a gap drops ranges |
 | Something changes what an object says without a change | Only the ledger or a watcher that says so; `KEPT_FOR`; projection numbers for a migration |
 | An object goes where its read is refused (Linear, March 2026) | 3.1 holds every fan-out to the read's check, and gates members connecting |
 | Every client reads again at once (Linear, January 2024) | A random wait, scopes on the background lane, a projection number per kind rather than one for all |
-| A phone holds too much | Bounds per kind and scope, and only followed threads' items |
+| A phone holds too much | Bounds per collection, the least recently opened let go first, and only followed collections pushed |
 | A client and a home of other releases | Objects are additive; open union of kinds; reading again is the fallback |
 | Two ways to keep a screen current, for ever | Reading again is today's way, kept small; per kind, it goes once every supported client takes objects |
 | The home's thread under many watchers | Objects made on the readers, encoded once, sent off the writer (3.5) |
@@ -692,7 +807,18 @@ What the check found, and what changed:
 5. **A board's settled count would go stale once cards are patched in rather
    than read.** The `project` object carries the counts a board shows.
 6. **Two diagrams didn't parse,** as mermaid's sequence diagrams take `;` to
-   end a line. Both are fixed, and all eight draw.
+   end a line. Both are fixed, and every diagram draws.
+
+Raised after the plan was pushed:
+
+- **The plan had lists but no collections.** It named indexes (cards by
+  project, items by thread) and pages read as opened, but not how much of a
+  list a client holds. A store without that can't tell empty from not read,
+  which the window's own rule forbids drawing. And every screen would go on
+  making its pages by hand, as both clients do now (`useConversation`, the
+  phone's `pages.ts`, the board's settled pages). Collections are now part of
+  the design, Linear's lazy collections one level deep, with a range, a
+  version and catching up `since` a position (Collections, 2.2, 2.6).
 
 Choices it weighed, and kept:
 
@@ -753,6 +879,9 @@ Left open:
   objects, or stays read again on its few changes. Decide after 2.3, from
   how often it changes.
 - Whether what the loop did, on Home (`HomeEvent`), becomes an object kind.
+- Whether any collection needs a second level, such as a task's helpers or a
+  card's calls as their own collection. Linear nests up to three; one is
+  enough for every screen named here.
 - The phone's bounds, set from 0.1.
 - How presence says agents. Their cards say who leads already, so presence
   may need nothing for them.
