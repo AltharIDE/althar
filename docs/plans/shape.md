@@ -73,7 +73,7 @@ isn't, it says so.
 
 ```mermaid
 flowchart TB
-  Clients["Clients: desktop, phone, command line, web later<br/>each with one store and one connection"]
+  Clients["Clients: desktop, phone, command line, web later<br/>each with one store, and a connection per organization"]
   CP["Control plane: Rust and Postgres<br/>people, organizations, access lists, billing,<br/>audit, where each home runs, epochs"]
   subgraph Org["Althar Cloud"]
     Sync["Sync service: Rust, shared,<br/>each organization a partition of its own<br/>newest objects per project, fan-out by access,<br/>catching up, presence, the live lane,<br/>a person's Home across projects"]
@@ -243,7 +243,9 @@ index genuinely span projects. 0.4 counts every read and write of them.
   - field edits (the sync plan);
   - the live lane.
 
-  One connection carries every project a client may see.
+  One connection carries every project a client may see in one
+  organization. A person in two organizations has two connections, and a
+  person's own projects count as an organization of one.
 - **Who speaks it:** a home speaks it to its own clients (its window, and a
   phone through the relay); the sync service speaks it in the cloud. One
   conformance suite runs the same cases against both, so the two can't
@@ -298,6 +300,51 @@ runs its own servers can run it too.
 - **The web client talks to it.** A home on someone's own machine is
   reachable from the web only if the relay later carries an encrypted
   channel inside its connection. Browsers can't pin a home's own TLS key.
+
+#### Where it runs in the cloud
+
+- **There is one sync service for all of Althar Cloud, run as a few nodes
+  per region.** It isn't one per organization or one per project. Every node
+  runs the same Rust binary. To start there are two per region, and either
+  can carry the other's load.
+- **Each organization's partition lives on one node at a time.** The control
+  plane records which node, as it records where each home runs.
+- **Each client connects to the node that holds its organization.** The
+  connection comes through Cloudflare to the gateway. althar-cloud's
+  `docs/stack.md` already plans the gateway to route a connection to its
+  home; here it routes by organization, to the node that holds it.
+- **Each project home connects to the same node.** A home, in its microVM,
+  keeps one link to that node over the region's private network.
+- **When a node fails,** the control plane moves its partitions to another
+  node. Each reloads from object storage, and each home ships again what the
+  new node lacks, since the homes hold everything. Clients reconnect and
+  resume from their positions.
+- **It runs on ordinary servers, not microVMs.** It runs no agent and reads
+  no repository.
+- **A big organization** gets a node of its own. A very big one is sharded
+  by project across several.
+
+```mermaid
+flowchart LR
+  Clients["Clients"] --> Edge["Cloudflare,<br/>then the gateway"]
+  Edge -->|"by organization"| Sync
+  subgraph Sync["Sync service: one binary, a few nodes per region"]
+    N1["Node 1<br/>Acme, and hundreds<br/>of small organizations"]
+    N2["Node 2<br/>hundreds of<br/>small organizations"]
+    N3["Node 3<br/>Bigcorp alone"]
+  end
+  subgraph Hosts["Home hosts: bare metal, a microVM per project home"]
+    A1["Acme, project A<br/>awake"]
+    A2["Acme, project B<br/>asleep"]
+    B1["Bigcorp's<br/>project homes"]
+  end
+  N1 <-->|"a link per home"| A1
+  N1 -.->|"wakes it for a command"| A2
+  N3 <--> B1
+  CP["Control plane: which node holds each organization,<br/>where each home runs, the epochs"]
+  CP -.-> Sync
+  CP -.-> Hosts
+```
 
 ### Clients
 
@@ -661,7 +708,7 @@ The sync plan's Phase 4.
 | [ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md) | Locally, unchanged: one home and one file for many projects. In the cloud, a home per project |
 | [Doc 07, Cloud authority](../architecture/07-persistence-security-and-cloud.md#cloud-authority) | Its Postgres authority for multiplayer is replaced by homes per project and the sync service |
 | [The sync plan](sync.md) | Its "cloud home on Postgres" is replaced by this shape. Its positions become per project. Its fan-out runs in the home and the sync service |
-| althar-cloud's `docs/stack.md` | Hosted homes are per project. Adds the sync service, shared, with a partition per organization |
+| althar-cloud's `docs/stack.md` | Hosted homes are per project. Adds the sync service: a few nodes per region, shared, with a partition per organization. The gateway routes a client's connection by organization to its node, not to a home |
 | althar-cloud's `docs/plainly.md` | Consistent: a home per project, a continuous copy, and failover built in-house |
 | althar-cloud's `docs/relay.md` | Cloud projects no longer go through the relay. Homes on people's own machines still do |
 
