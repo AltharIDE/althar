@@ -50,6 +50,12 @@ From `apps/desktop`:
 | `bun run verify` | Check and coverage |
 | `bun run verify:all` | Check, coverage and the end-to-end tests, as CI runs them |
 
+### Feature flags
+
+Work already on main that isn't released yet sits behind a feature flag, off until it ships (`src/main/preferences/featureFlags.ts`). In a build from source, ⌘⌥⇧F (Ctrl+Alt+Shift+F off a Mac) opens the Feature flags menu, where each flag is a switch, kept in the profile's `desktop.json` across restarts and acted on at once. A packaged app has every flag off, reads none and has no menu. One flag for now:
+
+- **Accounts**: the person's Althar account, in Althar Cloud: the door before the welcome, Settings › Your account, and reaching this computer from anywhere through Althar's relay. Off, the runtime makes no call to Althar Cloud and never links to the relay; a sign-in kept from before stays, and is picked up when it's on again. An end-to-end spec turns it on with `withFeatures` (`e2e/support.ts`).
+
 On a Mac, the end-to-end tests run quietly, so you can keep working while they run: the app never takes focus and has no Dock icon, its window and the island are see-through, and no notifications reach the system. At most three runs go at once on the computer, and one per worktree (`ALTHAR_E2E_SLOTS` changes how many); a waiting run says which ones it waits for. To watch the app as the tests drive it, run them in the foreground:
 
 ```bash
