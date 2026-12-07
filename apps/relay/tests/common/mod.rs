@@ -274,6 +274,7 @@ impl World {
         config.timings.peer_request = Duration::from_secs(2);
         config.timings.peer_backoff = Duration::from_millis(200);
         config.timings.trust_fetch = Duration::from_secs(2);
+        config.trust.every = options.trust_every;
         if let Some(drain) = options.drain {
             config.drain = drain;
         }
@@ -389,6 +390,8 @@ pub struct NodeOptions {
     pub top: String,
     pub limits: String,
     pub trust_url: Option<(String, PathBuf)>,
+    /// How often the trust URL is fetched.
+    pub trust_every: Duration,
     pub ping: Duration,
     pub drain: Option<althar_relay::config::DrainSettings>,
     /// How long a link that was told why it ends is held open for its home to hear it.
@@ -408,6 +411,7 @@ impl NodeOptions {
             top: String::new(),
             limits: String::new(),
             trust_url: None,
+            trust_every: Duration::from_secs(1),
             ping: Duration::from_secs(1),
             drain: None,
             close_grace: Duration::from_millis(500),
