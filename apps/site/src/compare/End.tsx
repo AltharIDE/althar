@@ -1,47 +1,15 @@
-import { Logo } from '@althar/ui/foundations'
-
 import { checkedOn, type Comparison } from '../content/compare'
 import { INSTALL, LINKS } from '../content/facts'
 import { CLOSE } from '../content/home'
 import { cx } from '../lib/cx'
 import { useDownload } from '../lib/download'
-import s from './Compare.module.css'
-import { RivalMark } from './Names'
+import s from './parts.module.css'
+import { RivalMark } from './RivalMark'
 
 /*
- * What every direction ends on: who should pick which, bringing work over
- * from the other tool, the day its facts were checked, and the download.
+ * What a comparison ends on, and a guide too: bringing work over from the
+ * other tool, the day its facts were checked, and the download.
  */
-
-/** Who should pick which: the other tool first, said as plainly as Althar's. */
-export function Pick({ c, className }: { c: Comparison; className?: string }) {
-  return (
-    <div className={cx(s.pick, className)}>
-      <div>
-        <h3 className={s.pickName}>
-          <RivalMark c={c} size={22} />
-          <span>Pick {c.rival.name} if</span>
-        </h3>
-        <ul>
-          {c.pick.rival.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </div>
-      <div>
-        <h3 className={s.pickName}>
-          <Logo size={22} />
-          <span>Pick Althar if</span>
-        </h3>
-        <ul>
-          {c.pick.althar.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </div>
-    </div>
-  )
-}
 
 const Arrow = () => (
   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -90,11 +58,16 @@ export function Checked({ c, className }: { c: Comparison; className?: string })
       {c.sources.map((source, i) => (
         <span key={source.href}>
           {i > 0 && ' and '}
-          <a href={source.href}>{source.name}</a>
+          <a href={source.href} target="_blank" rel="noreferrer">
+            {source.name}
+          </a>
         </span>
       ))}
       . {c.rival.name} is its owner’s trademark; Althar isn’t affiliated with it. Got one wrong, or out of date?{' '}
-      <a href={LINKS.issues}>Tell us on GitHub</a>.
+      <a href={LINKS.issues} target="_blank" rel="noreferrer">
+        Tell us on GitHub
+      </a>
+      .
     </p>
   )
 }

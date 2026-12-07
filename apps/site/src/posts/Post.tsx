@@ -3,14 +3,17 @@ import '@fontsource/instrument-serif/400-italic.css'
 
 import { Brand, BrandMark, Logo } from '@althar/ui/foundations'
 import type { Token, Tokens } from 'marked'
+import { useContext } from 'react'
 
-import { COMPARISONS, type Entry, type Post as PostData, postBySlug, POSTS, type Section } from '../content/posts'
+import { type Entry, type Post as PostData, postAt, POSTS, type Section, VERSUS } from '../content/posts'
+import { pathOf } from '../content/pages'
 import { cx } from '../lib/cx'
+import { Pathname } from '../lib/pathname'
 import { SiteNav } from '../shared/Bar'
 import { Footer } from '../shared/footer/Footer'
 import { Night, night as n, Readout, Window } from '../shared/night/Night'
-import p from '../compare/Compare.module.css'
-import { End } from '../compare/Pick'
+import p from '../compare/parts.module.css'
+import { End } from '../compare/End'
 import t from '../thesis/Thesis.module.css'
 import { block, inline, plain } from '../thesis/prose'
 import s from './Post.module.css'
@@ -98,7 +101,7 @@ const isQuestions = (section: Section) => /question/i.test(section.title)
 const isSources = (section: Section) => /^sources$/i.test(section.title)
 
 function Tool({ entry }: { entry: Entry }) {
-  const versus = COMPARISONS[entry.title]
+  const versus = VERSUS[entry.title]
   return (
     <section id={entry.id} className={s.tool} aria-labelledby={`${entry.id}-h`}>
       <div className={s.toolHead}>
@@ -191,7 +194,7 @@ function Body({ post }: { post: PostData }) {
 /** The other comparisons and posts, as the page's way on. */
 function More({ post }: { post: PostData }) {
   const ways = [
-    ...Object.entries(COMPARISONS).map(([name, href]) => ({ href, name: `Althar vs ${name}`, note: 'Every fact, side by side' })),
+    ...Object.entries(VERSUS).map(([name, href]) => ({ href, name: `Althar vs ${name}`, note: 'Every fact, side by side' })),
     ...POSTS.filter((other) => other.slug !== post.slug).map((other) => ({
       href: `/compare/${other.slug}`,
       name: other.title,
@@ -218,8 +221,8 @@ function More({ post }: { post: PostData }) {
   )
 }
 
-export function Post({ slug }: { slug: string }) {
-  const post = postBySlug(slug)
+export function Post() {
+  const post = postAt(pathOf(useContext(Pathname)))
   if (!post) return null
   const tools = post.sections.find(isTools)?.entries.length
   return (
@@ -268,9 +271,4 @@ export function Post({ slug }: { slug: string }) {
       <Footer />
     </div>
   )
-}
-
-/** The post at /compare/conductor-alternatives. */
-export function ConductorAlternatives() {
-  return <Post slug="conductor-alternatives" />
 }

@@ -1,13 +1,11 @@
 import { Brand } from '@althar/ui/foundations'
 
 /*
- * Althar beside another tool, one page a tool. A page is a `Comparison`: what
- * the other tool is in its own words, the difference in a line, what is the
- * same, the few things that differ, every fact row by row, the same jobs done
- * in each, and who should pick which. The page says where the other tool is
- * the better pick, and the day its facts were checked against its own docs.
- *
- * A prototype (compare/): four ways to lay one out, of which one will stay.
+ * Althar beside another tool, one page a tool, at /compare/<slug>. A page is
+ * a `Comparison`: what the other tool is in its own words, the difference in
+ * a line, the few things that differ, every fact row by row, and who should
+ * pick which. The page says where the other tool is the better pick, and the
+ * day its facts were checked against its own docs.
  */
 
 /** Whether a tool does a thing: it does, in part or not yet for everyone, or it doesn't. */
@@ -40,19 +38,6 @@ export interface Difference {
   alt: string
 }
 
-/** A step of a job: yours to do, or the tool's. */
-export interface Step {
-  who: 'you' | 'it'
-  does: string
-}
-
-/** The same job, done in each. */
-export interface Job {
-  name: string
-  rival: readonly Step[]
-  althar: readonly Step[]
-}
-
 export interface Comparison {
   slug: string
   rival: {
@@ -69,12 +54,10 @@ export interface Comparison {
   claim: readonly [string, string]
   /** The short answer, under the claim. */
   short: string
-  same: readonly string[]
-  /** Two of those, as a label and a reading: what a window's instruments show beside the day checked. */
+  /** Two things both are, as a label and a reading: what a window's instruments show beside the day checked. */
   both: readonly [{ label: string; value: string }, { label: string; value: string }]
   differences: readonly Difference[]
   topics: readonly Topic[]
-  jobs: readonly Job[]
   pick: { rival: readonly string[]; althar: readonly string[] }
   /** Bringing work over from it, where Althar can. */
   move: { title: string; body: string } | null
@@ -98,16 +81,6 @@ export const T3_CODE: Comparison = {
   claim: ['T3 Code gives you threads to run.', 'Althar gives you work back, reviewed.'],
   short:
     'Both are free, open source, and run the agents you already pay for. In T3 Code, each thread is a chat you start, steer and check. Althar is built for design engineers, and made to be beautiful and uncluttered. Say what you want, and you get back a body of work: tasks on one board, each reviewed by another lab’s model, with screenshots of it working.',
-  same: [
-    'Open source',
-    'Free, on your own plans',
-    'macOS, Windows and Linux',
-    'A worktree for each piece of work',
-    'A browser beside the work, for you and its agent',
-    'Projects with several repositories',
-    'Merging through your host’s merge queue',
-    'Issues in, pull requests out',
-  ],
   both: [
     { label: 'Licence', value: 'Both open source' },
     { label: 'Price', value: 'Both free' },
@@ -275,60 +248,6 @@ export const T3_CODE: Comparison = {
       ],
     },
   ],
-  jobs: [
-    {
-      name: 'Ship a feature',
-      rival: [
-        { who: 'you', does: 'Open a thread, and pick its agent and model' },
-        { who: 'you', does: 'Split the work across threads, and keep up with each' },
-        { who: 'it', does: 'Each thread works in a worktree of its own' },
-      ],
-      althar: [
-        { who: 'you', does: 'Say what you want' },
-        { who: 'it', does: 'Plans it into tasks on the board, each with its agent' },
-        { who: 'it', does: 'Each task works in a worktree of its own' },
-      ],
-    },
-    {
-      name: 'Get it reviewed',
-      rival: [
-        { who: 'you', does: 'Read the diff, and comment on its lines' },
-        { who: 'you', does: 'For another model’s view, ask in another thread' },
-        { who: 'it', does: 'Writes a guide to the pull request, when asked (beta)' },
-      ],
-      althar: [
-        { who: 'it', does: 'A model from another lab reviews the work' },
-        { who: 'it', does: 'The lead fixes each finding, round after round' },
-        { who: 'you', does: 'See it working in its screenshots, and decide' },
-      ],
-    },
-    {
-      name: 'Try a design',
-      rival: [
-        { who: 'you', does: 'Ask in a thread for a mockup' },
-        { who: 'it', does: 'Renders it in its reply' },
-        { who: 'you', does: 'Ask again for the next one' },
-      ],
-      althar: [
-        { who: 'you', does: 'Ask for a design' },
-        { who: 'it', does: 'Draws boards side by side, each version kept' },
-        { who: 'you', does: 'Point at a part to change it' },
-      ],
-    },
-    {
-      name: 'A plan runs out mid-task',
-      rival: [
-        { who: 'it', does: 'The thread stops at the limit' },
-        { who: 'you', does: 'Move it to another provider, or wait' },
-        { who: 'it', does: 'Resumes when the limit resets' },
-      ],
-      althar: [
-        { who: 'it', does: 'Another account or agent carries on' },
-        { who: 'it', does: 'On the same thread and the same branch' },
-        { who: 'it', does: 'Keeps your model where another account has it' },
-      ],
-    },
-  ],
   pick: {
     rival: [
       'You’d rather start and steer each agent yourself.',
@@ -351,50 +270,11 @@ export const T3_CODE: Comparison = {
   ],
 }
 
-/**
- * The longest case, to see what wraps and what it pushes: a tool with a long
- * name and no mark, and twice the words in every place. Its words are
- * placeholders, about no real tool.
- */
-const longer = (text: string) => `${text}, and a good deal more to say about it than usual`
-const longSide = (side: Side): Side => ({ ...side, note: longer(side.note) })
-export const LONGEST: Comparison = {
-  ...T3_CODE,
-  slug: 'longest',
-  rival: { name: 'Northwind Agent Studio for Teams', site: 'https://example.com', says: longer('A placeholder tool with a long name') },
-  claim: ['Northwind Agent Studio for Teams gives you threads to run, and dials.', 'Althar gives you work back, reviewed.'],
-  short: `${T3_CODE.short} ${T3_CODE.short}`,
-  same: [...T3_CODE.same, 'Voice, transcribed on your computer', 'Diffs you comment on, line by line'],
-  differences: T3_CODE.differences.map((d) => ({
-    ...d,
-    title: `${d.title}, and when`,
-    althar: `${d.althar} ${d.althar}`,
-    rival: longer(d.rival),
-  })),
-  topics: T3_CODE.topics.map((topic) => ({
-    name: `${topic.name}, at length`,
-    rows: [...topic.rows, ...topic.rows].map((row, i) => ({
-      what: i % 2 ? longer(row.what) : row.what,
-      althar: i % 2 ? longSide(row.althar) : row.althar,
-      rival: i % 2 ? longSide(row.rival) : row.rival,
-    })),
-  })),
-  jobs: T3_CODE.jobs.map((job) => ({
-    name: `${job.name}, the long way round`,
-    rival: [...job.rival, ...job.rival].map((step, i) => (i % 2 ? { ...step, does: longer(step.does) } : step)),
-    althar: job.althar.map((step) => ({ ...step, does: longer(step.does) })),
-  })),
-  pick: { rival: [...T3_CODE.pick.rival, ...T3_CODE.pick.rival.map(longer)], althar: T3_CODE.pick.althar.map(longer) },
-  move: {
-    title: 'Bring your Northwind Agent Studio for Teams work with you.',
-    body: `${T3_CODE.move?.body ?? ''} ${T3_CODE.move?.body ?? ''}`,
-  },
-}
+/** Every comparison, as its page's address names it. */
+export const COMPARISONS: readonly Comparison[] = [T3_CODE]
 
-/** Which tool has more of a row: neither where both do as much. */
-const RANK = { no: 0, part: 1, yes: 2 } as const
-export const ahead = (row: Row): 'althar' | 'rival' | null =>
-  RANK[row.althar.has] === RANK[row.rival.has] ? null : RANK[row.althar.has] > RANK[row.rival.has] ? 'althar' : 'rival'
+/** The comparison at a path, /compare/<slug>, if there is one. */
+export const comparisonAt = (path: string) => COMPARISONS.find((c) => path === `/compare/${c.slug}`)
 
 /** The day checked, short, as an instrument reads it: 6 Dec 2026. */
 export const checkedShort = (c: Comparison) =>

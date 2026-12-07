@@ -11,9 +11,11 @@ import { Privacy } from '../privacy/Privacy'
 import { Shifts } from '../shifts/Shifts'
 import { Wallpaper } from '../wallpaper/Wallpaper'
 
-/* The thesis (with its Markdown compiler), the changelog (with its drawings) and the earlier enterprise page (with its 3D scene) load only on their own paths. */
+/* The thesis and the guides (with their Markdown compiler), the changelog (with its drawings), the comparisons and the earlier enterprise page (with its 3D scene) load only on their own paths. */
 const Changelog = lazy(() => import('../changelog/Changelog').then((m) => ({ default: m.Changelog })))
 const Thesis = lazy(() => import('../thesis/Thesis').then((m) => ({ default: m.Thesis })))
+const Compare = lazy(() => import('../compare/Compare').then((m) => ({ default: m.Compare })))
+const Post = lazy(() => import('../posts/Post').then((m) => ({ default: m.Post })))
 const EnterpriseHome = lazy(() => import('../enterprise/Home').then((m) => ({ default: m.EnterpriseHome })))
 
 const PAGES: Record<string, ComponentType> = {
@@ -31,18 +33,14 @@ const PAGES: Record<string, ComponentType> = {
   '/changelog': Changelog,
   '/office-hours': OfficeHours,
   '/privacy': Privacy,
+  /** Althar beside another tool (content/compare.ts), and the guides beside them (content/posts/). */
+  '/compare/t3-code': Compare,
+  '/compare/conductor-alternatives': Post,
   '/pair': Pair,
   /** The earlier, enterprise-facing page: kept for the company version, linked from nowhere. */
   '/enterprise': EnterpriseHome,
   /** The link previews, drawn for scripts/og.ts to screenshot: in development only, and not in the build. */
   ...(import.meta.env.DEV ? { '/og': lazy(() => import('../og/Og').then((m) => ({ default: m.Og }))) } : {}),
-  /** A prototype, four ways to set Althar beside another tool (compare/): in development, and in a build made to show it. */
-  ...(import.meta.env.DEV || import.meta.env.MODE === 'prototype'
-    ? {
-        '/compare/t3-code': lazy(() => import('../compare/Compare').then((m) => ({ default: m.Compare }))),
-        '/compare/conductor-alternatives': lazy(() => import('../posts/Post').then((m) => ({ default: m.ConductorAlternatives }))),
-      }
-    : {}),
 }
 
 /** The developer page at the root, and the other pages by path. Any other path is the page that isn't there. */

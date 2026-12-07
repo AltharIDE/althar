@@ -1,16 +1,17 @@
 import { Lexer, type Token, type Tokens } from 'marked'
 
 import { slug } from '../thesis/prose'
+import { COMPARISONS } from './compare'
 
 /*
- * The site's posts: guides written for a search someone makes ("Conductor
+ * The site's guides: each written for a search someone makes ("Conductor
  * alternatives", "run Claude Code and Codex together"), each a Markdown file
- * in posts/, a few lines of front matter over its body. A post's sections
- * are its ## headings; a section's ### headings are its entries (a tool in a
- * list of them, a question in its questions). The page (posts/Post.tsx) draws
- * the head, the contents, the download and the links to the rest.
- *
- * A prototype, beside the comparison pages (compare/): in development only.
+ * in posts/, a few lines of front matter over its body, at /compare/<slug>
+ * beside the comparisons. A post's sections are its ## headings; a section's
+ * ### headings are its entries (a tool in a list of them, a question in its
+ * questions). The page (posts/Post.tsx) draws the head, the contents, the
+ * download and the links to the rest. Its title and description are also
+ * its page's (content/pages.ts), which the tests hold to the same words.
  */
 
 export interface Entry {
@@ -103,7 +104,8 @@ const FILES = import.meta.glob<string>('./posts/*.md', { eager: true, query: '?r
 
 export const POSTS: readonly Post[] = Object.values(FILES).map(compilePost)
 
-export const postBySlug = (s: string) => POSTS.find((p) => p.slug === s)
+/** The post at a path, /compare/<slug>, if there is one. */
+export const postAt = (path: string) => POSTS.find((p) => path === `/compare/${p.slug}`)
 
 /** The comparison pages a post can send you to, by the tool's name as an entry is titled. */
-export const COMPARISONS: Record<string, string> = { 'T3 Code': '/compare/t3-code' }
+export const VERSUS: Readonly<Record<string, string>> = Object.fromEntries(COMPARISONS.map((c) => [c.rival.name, `/compare/${c.slug}`]))
