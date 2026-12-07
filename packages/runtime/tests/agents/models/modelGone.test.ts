@@ -245,7 +245,10 @@ describe('a step on a model its agent stops listing', () => {
       yield* catalogRead
       const { task: made } = yield* task()
       const failed = yield* Effect.flip(sessions.start({ threadId: made.threadId, agentId: 'codex', model: 'nowhere' }))
-      assert.deepInclude(failed, { summary: "The agent doesn't offer nowhere.", modelRefused: 'nowhere' })
+      assert.deepInclude(failed, {
+        summary: "It failed while setting the model and effort. The agent doesn't offer nowhere.",
+        modelRefused: 'nowhere',
+      })
       assert.notProperty(failed, 'modelGone')
     }).pipe(Effect.provide(withQueries())),
   )
@@ -347,7 +350,11 @@ describe('a step on a model its agent stops listing', () => {
       const task = yield* reviewedOnSol
       const thread = yield* reviewThread(task.taskId)
       const call = yield* stuckCall(task.taskId)
-      assert.deepInclude(call, { step: 'review', why: 'failed_to_start', detail: "The agent doesn't offer gpt-6.2-sol." })
+      assert.deepInclude(call, {
+        step: 'review',
+        why: 'failed_to_start',
+        detail: "It failed while setting the model and effort. The agent doesn't offer gpt-6.2-sol.",
+      })
       assert.notInclude((yield* titles(thread)).join('\n'), 'just now')
     }).pipe(Effect.provide(withQueries(':memory:', {}, { each: { 'codex@usual': { models: [LUNA] } } }))),
   )

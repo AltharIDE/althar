@@ -24,6 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
+import { serverStatusOf, type ServerStatus } from '../servers/serverStatus'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -359,6 +360,11 @@ export interface ConnectOptions {
    * question or Althar cancels the turn.
    */
   readonly onQuestion?: (question: Question) => Effect.Effect<QuestionAnswer>
+  /**
+   * Hears a server's status as an agent says it while a session opens (`session/new`), before the session has an id: which of
+   * the person's servers is up, or stopped by failing. Where an agent says it after, the session's own events carry it.
+   */
+  readonly onServerStatus?: (status: { readonly server: string; readonly status: ServerStatus }) => void
 }
 
 /** An error thrown by the SDK, before it is classified. */
@@ -696,6 +702,10 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
     const app = acp
       .client({ name: 'althar' })
       .onNotification(acp.methods.client.session.update, ({ params }) => {
+        if (starting > 0 && !sessions.has(params.sessionId)) {
+          const status = serverStatusOf(params.update._meta)
+          if (status !== undefined) options.onServerStatus?.(status)
+        }
         remember(params.sessionId, params.update)
         hear(params.sessionId, params.update)
         receive(params.sessionId, { _tag: 'Update', update: params.update })

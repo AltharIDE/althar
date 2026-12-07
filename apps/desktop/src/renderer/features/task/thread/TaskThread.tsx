@@ -535,7 +535,9 @@ export function TaskThread({
             model={modelOf(session?.agentId ?? null)}
             {...(shared.signed === undefined ? {} : { signed: shared.signed })}
           >
-            <Thinking {...(block.took === null ? {} : { took: block.took })} slow={block.slow} />
+            <Thinking {...(block.took === null ? {} : { took: block.took })} slow={block.slow}>
+              {block.starting}
+            </Thinking>
           </Round>
         )
       case 'relayed':

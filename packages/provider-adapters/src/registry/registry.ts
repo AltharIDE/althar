@@ -481,6 +481,11 @@ export interface AgentStrategy {
    * sessions run with (`Accounts.env`, empty for the usual account): Codex's `logs_2.sqlite`, in its home.
    */
   readonly sessionLog?: (env: Readonly<Record<string, string>>, turn: { readonly id: string; readonly since: number }) => Promise<string>
+  /**
+   * It says each of the person's MCP servers' progress as its session opens, in a notice (`servers/serverStatus.ts`): Claude Code's,
+   * so a start that waits on servers can name the last one. Without it, a start says only how many it loads.
+   */
+  readonly serverProgress?: true
 }
 
 /** A strategy with none of the ways an agent may have: as one the person connected, or the fake's under an id the registry hasn't. */
@@ -1352,6 +1357,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       // ccam and the like: ~/.claude-work beside ~/.claude; claude-code-router's folder only looks like one.
       switchers: (_env, homeDir) => [{ tool: '~/.claude-*', within: homeDir, prefix: '.claude-', not: ['.claude-code-router'] }],
       usualOnDevice: 'claude-usual',
+      serverProgress: true,
     },
   },
   codex: {

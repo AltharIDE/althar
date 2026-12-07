@@ -46,6 +46,7 @@ export * from './settings/settings'
 export * from './messages/lineComments'
 export * from './attention/standing'
 export * from './attention/waiting'
+export * from './words/startWords'
 export * from './words/toolWords'
 
 export * from './agents/signInHost'

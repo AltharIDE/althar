@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   type Block,
   blocksOf,
+  type StartingNow,
   type ThreadSource,
   planStateOf,
   type Streamed,
@@ -283,11 +284,34 @@ describe('the wait for a reply', () => {
     // Its time and what it said are the reply's own still, with nothing of it at work.
     expect(waited(1)[1]).toMatchObject({ live: false, took: '0s', doing: null, said: [{ kind: 'message', text: 'The index is missing.' }] })
     // Seconds once they are worth saying, then that it's longer than usual.
-    expect(waited(1).at(-1)).toEqual({ kind: 'waiting', id: 'waiting', took: null, slow: false })
+    expect(waited(1).at(-1)).toEqual({ kind: 'waiting', id: 'waiting', took: null, slow: false, starting: null })
     expect(waited(12).at(-1)).toMatchObject({ took: '12s', slow: false })
     expect(waited(34).at(-1)).toMatchObject({ took: '34s', slow: true })
     // Between turns, nothing is waited for.
     expect(kinds(blocksOf(source(thread), new Map(), at))).toEqual(['you', 'turn', 'you'])
+  })
+
+  it('names the step a slow start is on once it has gone on a few seconds, and says nothing of a quick one', () => {
+    const next = items.you('Next')
+    const starting = (step: StartingNow['step'], servers?: StartingNow['servers']): StartingNow => ({
+      step,
+      began: NOW,
+      agentName: 'Codex',
+      ...(servers === undefined ? {} : { servers }),
+    })
+    const line = (now: StartingNow | null, seconds: number) =>
+      blocksOf({ ...source([next], true), turnRunning: false, reading: true, starting: now }, new Map(), at, after(seconds)).at(-1)
+    // A quick start never shows its steps.
+    expect(line(starting('sign_in'), 2)).toMatchObject({ kind: 'waiting', starting: null })
+    expect(line(null, 20)).toMatchObject({ starting: null })
+    // Then the step it is on, in words, replaced as the start moves on.
+    expect(line(starting('agent'), 3)).toMatchObject({ starting: 'Starting Codex' })
+    expect(line(starting('sign_in'), 5)).toMatchObject({ starting: 'Signing in to Codex' })
+    expect(line(starting('servers', { total: 6 }), 6)).toMatchObject({ starting: 'Loading 6 MCP servers' })
+    expect(line(starting('servers', { total: 6, waiting: ['sentry'] }), 9)).toMatchObject({ starting: 'Waiting for the sentry MCP server' })
+    expect(line(starting('session'), 10)).toMatchObject({ starting: 'Opening the session' })
+    // A step a newer home names, which this client doesn't know, says only that the agent starts.
+    expect(line(starting('unknown'), 10)).toMatchObject({ starting: 'Starting Codex' })
   })
 
   it('gives its place to the first words, a thought or a call, whichever comes first', () => {

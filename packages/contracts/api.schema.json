@@ -22459,6 +22459,79 @@
             }
           ]
         },
+        "starting": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "began": {
+                  "type": "string"
+                },
+                "servers": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "properties": {
+                        "total": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "enum": ["Infinity", "-Infinity", "NaN"],
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "waiting": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": ["total"],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "step": {
+                  "anyOf": [
+                    {
+                      "enum": ["agent", "sign_in", "servers", "session", "model"],
+                      "type": "string"
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "not": {
+                            "enum": ["agent", "sign_in", "servers", "session", "model"]
+                          }
+                        }
+                      ],
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": ["step", "began"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "type": "string"
         },

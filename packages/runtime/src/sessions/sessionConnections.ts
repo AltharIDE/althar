@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, posix, relative, sep } from 'node:path'
-import { workerName, workerNameOf } from '@althar/contracts'
+import { type StartServers, type StartStepName, startFailedWords, workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import {
@@ -424,6 +424,27 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { definition } = entry
+      // The step its start is on, recorded as each begins (DEV-288): a fact beside the session, so a window that hears the
+      // change reads it, and a start that fails says which step it was on. Said only where the start goes on; never a reason
+      // for it to fail, so a write that fails is left out.
+      let reached: { readonly step: StartStepName; readonly servers?: StartServers } | undefined
+      // The person's servers the agent hasn't said are up yet, where it says (`strategy.serverProgress`).
+      const pendingServers = new Set<string>()
+      const reach = (step: StartStepName, servers?: StartServers) => {
+        reached = servers === undefined ? { step } : { step, servers }
+        const said = reached
+        return sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const revision = yield* change('provider_sessions', sessionId, {})
+              yield* sessionFact(thread, sessionId, revision, 'provider_session.start_step', {
+                step,
+                ...(said.servers === undefined ? {} : { servers: said.servers }),
+              })
+            }),
+          )
+          .pipe(Effect.ignore)
+      }
       // A review's lead only reads, as the coordinator and a reviewer do, and loads nothing of the repository's own settings,
       // hooks or plugins (the pull request's to write); offline, for a pull request from outside the project.
       const reads = onlyReads(thread)
@@ -436,7 +457,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         selectedWorker === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === selectedWorker)
       const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : Duration.minutes(15)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
-      if (selectedWorker === null) yield* accounts.prepare(account)
+      if (selectedWorker === null) {
+        yield* reach('sign_in')
+        yield* accounts.prepare(account)
+      }
       // The session's own scope, from here, so whatever it is given goes with it.
       const scope = yield* Scope.fork(sessionsScope, 'sequential')
       // Selected skills load in every ordinary role, on agents whose registry says how, in the session's own folder.
@@ -738,6 +762,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               message:
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
             })
+          yield* reach('agent')
           let agentCwd = cwdOf(thread)
           let homeWorktree: string | undefined
           if (selectedWorker !== null) {
@@ -828,6 +853,15 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ),
             permissions: definition.permissions,
             ...(definition.failsInText === undefined ? {} : { failsInText: definition.failsInText }),
+            // Where its agent says each of the person's servers' progress as its session opens, the start names the last one.
+            ...(definition.strategy.serverProgress !== true
+              ? {}
+              : {
+                  onServerStatus: ({ server, status }: { readonly server: string; readonly status: string }) => {
+                    if (status === 'pending' || !pendingServers.delete(server) || reached?.step !== 'servers') return
+                    void Effect.runPromise(run(reach('servers', { total: reached.servers?.total ?? 0, waiting: [...pendingServers] })))
+                  },
+                }),
             // The lead and the coordinator may ask the person; a reviewer is given no way to, and decides for itself.
             ...(thread.role === 'reviewer'
               ? {}
@@ -848,6 +882,13 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             !(thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'),
           ).pipe(Effect.provideService(RuntimeConfig, runtimeConfig), Effect.provideService(SqlClient.SqlClient, sessionsSql))
           const unavailableMcp: string[] = []
+          if (configured.length > 0) {
+            for (const server of configured) pendingServers.add(server.name)
+            yield* reach('servers', {
+              total: configured.length,
+              ...(definition.strategy.serverProgress === true ? { waiting: [...pendingServers] } : {}),
+            })
+          }
           const persons =
             activeWorker === undefined
               ? configured
@@ -878,6 +919,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           const effectiveSkills = activeWorker === undefined ? skills?.folder : activeWorker.skillsPath
           const { skills: _homeSkills, ...otherOptions } = sessionOptions
           const effectiveSessionOptions = { ...otherOptions, ...(effectiveSkills === undefined ? {} : { skills: effectiveSkills }) }
+          if (configured.length === 0) yield* reach('session')
           const agent = yield* connection.newSession({
             cwd: agentCwd,
             // The coordinator, a reviewer and a review's lead only read: in the agent's read-only mode where that still lets it call
@@ -894,6 +936,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ? {}
               : { meta: definition.sessionMeta(reads ? 'reader' : 'lead', effectiveSessionOptions) }),
           })
+          yield* reach('model')
           if (model !== undefined) yield* agent.setOption(definition.options.model, model)
           else
             yield* offSwitchedOff(
@@ -947,6 +990,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         // A folder gone from under it fails its start as a missing command would (ENOENT): said as the folder, never
         // that an agent that is there isn't installed.
         const folder = cwdOf(thread)
+        // The step it stopped on, once Althar had begun starting the agent: a program missing is found before any.
+        const stoppedOn = program === undefined && reached?.step !== 'sign_in' ? reached : undefined
         const signInEnded = existsSync(folder) && (yield* signedOutRefusal(started.cause, entry.definition, account))
         // Its own program missing, or of another version, as while an install of Althar is still under way: looked for again a
         // while, before anything is said.
@@ -975,14 +1020,18 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             ? signInEndedWords
             : gone?.last !== undefined
               ? modelGoneWords(gone.name, whileWords(gone.last))
-              : // Whose copy to put right: Althar's, unless this launch drives the person's own (Codex's `CODEX_PATH`).
-                summarize(started.cause, { bundled: definition.source === 'bundled' && !ownCopy })
+              : // Whose copy to put right: Althar's, unless this launch drives the person's own (Codex's `CODEX_PATH`). After the
+                // step it stopped on, so the cause DEV-285 gives reads as where it happened.
+                `${stoppedOn === undefined ? '' : `${startFailedWords(stoppedOn.step, definition.name, stoppedOn.servers)} `}${summarize(started.cause, { bundled: definition.source === 'bundled' && !ownCopy })}`
           : folderGoneWords(folder)
         yield* sql.withTransaction(
           Effect.gen(function* () {
             if (processId !== undefined) yield* change('processes', processId, { state: 'unknown', endedAt: yield* timestamp })
             const revision = yield* moveSession(sessionId, 'failed', { endedAt: yield* timestamp })
-            yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', { reason })
+            yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', {
+              reason,
+              ...(stoppedOn === undefined ? {} : { step: stoppedOn.step }),
+            })
           }),
         )
         // The thread says why nothing happened, as well as the call that asked.

@@ -194,6 +194,14 @@ People asked what a task cost. What they want to know is how much of each subscr
 - **The share of a week is an estimate.** Each time an account's week moves, the reading is kept (`plan_usage_weeks`). The rise between two readings is shared among the turns that ran between them, by their tokens. Only time the turns ran counts, where readings are far apart, and only a rise past the week's highest reading yet counts.
 - **Dollars are what the agent reported** (`reported_cost`). Where it reported nothing, Althar prices the tokens at the model's list prices, shown as an estimate ("~$1.24").
 
+## A start that goes on says which step it is on
+
+An agent's session starts in steps Althar already takes, and each is recorded beside the session as it begins (`provider_session.start_step`), in order: its account's sign-in made ready, the agent launched, the person's MCP servers loaded (how many, and, where the agent says it, which are still to come up), the session opened, and its model and effort set. The window reads the step with the session's other facts; it adds no work and nothing runs on the window's thread.
+
+- **A quick start shows nothing of it.** Only once a start has gone on about three seconds (as a wait for a first word is counted) does the line over the turn say the step: "Starting Claude Code", "Signing in to Codex", "Loading 6 MCP servers", "Waiting for the Sentry MCP server" once it is the last, "Opening the session", "Setting the model and effort". The words replace each other in the one line, which never wraps, so the thread doesn't shift.
+- **How an agent reports its servers' progress is its registry entry's** (`strategy.serverProgress`), never its id: Claude Code says it in notices as its session opens; an agent that says nothing shows how many servers it loads. Every agent gets the steps Althar takes itself, so one that reports nothing past launch shows "Starting" and then "Opening the session".
+- **A start that fails says which step it stopped on** ahead of its cause ("It failed while loading 6 MCP servers."), in the failed session's record, the thread's notice and the step's stuck card. A program Althar finds missing before it launches the agent names none.
+
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
@@ -203,3 +211,4 @@ People asked what a task cost. What they want to know is how much of each subscr
 
 - 13 Nov 2026: account selection is a choice of strategies in Settings and project rules. Model pickers show models and effort; account quota stays in Plan usage. Keep model records its next-turn choice immediately; a work headline excludes queue and startup time and never joins separate model turns across an idle gap.
 - 2 Dec 2026: an agent can be turned off as a whole, its work going to the next fallback and never to a sign-in; any account can be removed, the usual folder's too, with Undo.
+- 7 Dec 2026: a start that goes on about three seconds says the step it is on, and one that fails says which step it stopped on (DEV-288).

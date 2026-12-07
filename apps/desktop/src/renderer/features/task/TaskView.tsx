@@ -89,7 +89,7 @@ import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../..
 import type { Heard } from '../../shared/items/heard'
 import { Now } from '../../shared/words/Now'
 import { useEdge, usePinnedMerges } from '../../shared/merges/pinnedMerges'
-import type { Streamed } from '../../shared/thread/thread'
+import { startingOf, type Streamed } from '../../shared/thread/thread'
 import { usePrinted } from '../../shared/items/useOutputs'
 import { useStreaming } from '../../shared/items/useStreamed'
 import { type RoundBlock, roundsOf } from '../../shared/thread/rounds'
@@ -511,6 +511,7 @@ function LiveRounds({
           items: snapshot.items,
           turnRunning: session?.turnRunning ?? false,
           turnStarted: session?.turnStartedAt ?? null,
+          starting: startingOf(session),
           // What no agent is on its way to read isn't being read, unless the person just sent it again.
           reading:
             (pending || !snapshot.items.some((item) => item.kind === 'user_message' && item.input?.unsent === true)) &&

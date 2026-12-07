@@ -1,4 +1,4 @@
-import { plainTitle, toolWordsOf } from '@althar/contracts'
+import { plainTitle, startStepWords, toolWordsOf } from '@althar/contracts'
 import type {
   AllowedBy,
   AttachedFile,
@@ -7,6 +7,8 @@ import type {
   Picture,
   SentLineComment,
   ShownPicture,
+  StartServers,
+  StartStepName,
   ThreadItem,
   TurnTime,
   Unfurl,
@@ -283,7 +285,14 @@ export type Block =
    * anything yet: where its reply will start, held for it, with how long it
    * has been once that is worth saying, and whether that is longer than usual.
    */
-  | { readonly kind: 'waiting'; readonly id: string; readonly took: string | null; readonly slow: boolean }
+  | {
+      readonly kind: 'waiting'
+      readonly id: string
+      readonly took: string | null
+      readonly slow: boolean
+      /** Where the agent's start has gone on a few seconds, the step it is on in words ("Signing in to Codex"); null while it is quick. */
+      readonly starting: string | null
+    }
 
 /** A sub-agent the agent started, as its row says it, and the calls it made, under it. */
 export interface ToolSubAgent {
@@ -323,6 +332,29 @@ export const relayed = (content: { readonly title: string; readonly role?: strin
 
 /** How many seconds an agent's first word is waited for before the thread says how long it has been, and then that it's longer than usual. */
 export const WAIT = { counted: 3, slow: 30 }
+
+/** The agent's session start going on, as its home says it (`SessionSummary.starting`), with whose it is. */
+export interface StartingNow {
+  readonly step: StartStepName | 'unknown'
+  readonly began: string
+  readonly servers?: StartServers
+  readonly agentName: string
+}
+
+/** The start going on in a session as the window reads it, with whose it is; null where none is, or its home doesn't say. */
+export const startingOf = (
+  session: { readonly agentName: string; readonly starting?: Omit<StartingNow, 'agentName'> | undefined } | null | undefined,
+): StartingNow | null => (session?.starting === undefined ? null : { ...session.starting, agentName: session.agentName })
+
+/**
+ * What the line over a turn that waits says while the agent's start is slow: the step it is on, once the start has gone on
+ * about as long as a wait is counted, and nothing before, so a quick start never shows its steps (DEV-288). A step this
+ * client doesn't know says the start of the agent, which it knows of every start.
+ */
+export const startingLine = (starting: StartingNow | null | undefined, now: string): string | null =>
+  starting == null || (Date.parse(now) - Date.parse(starting.began)) / 1000 < WAIT.counted
+    ? null
+    : startStepWords(starting.step === 'unknown' ? 'agent' : starting.step, starting.agentName, starting.servers)
 
 export const toolKindOf = (kind: string): ToolKind => {
   switch (kind) {
@@ -642,6 +674,8 @@ export interface ThreadSource {
   readonly outputs?: ReadonlyMap<string, OutputSoFar>
   /** When the turn running started, by the runtime's clock: what the wait for its first word is counted from. */
   readonly turnStarted?: string | null
+  /** The agent's start going on, where its session is starting: what a slow start says it is on. */
+  readonly starting?: StartingNow | null
   /** When what opens the thread was asked, where it isn't one of its items, as a task's request: the agent's first turn answers it. */
   readonly openedAt?: string | null
   /**
@@ -1185,6 +1219,7 @@ export const blocksOf = (
       id: 'waiting',
       took: since !== null && waited >= WAIT.counted ? took(new Date(since).toISOString(), now) : null,
       slow: waited >= WAIT.slow,
+      starting: startingLine(source.starting, now),
     },
   ]
 }

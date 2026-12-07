@@ -876,7 +876,9 @@ export function ThreadBlocks({
       case 'waiting':
         return (
           <Turn key={block.id} {...speaker(session?.agentId ?? null)}>
-            <Thinking {...(block.took === null ? {} : { took: block.took })} slow={block.slow} />
+            <Thinking {...(block.took === null ? {} : { took: block.took })} slow={block.slow}>
+              {block.starting}
+            </Thinking>
           </Turn>
         )
       case 'turn': {

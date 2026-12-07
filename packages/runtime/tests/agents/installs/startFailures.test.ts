@@ -58,6 +58,9 @@ const starting = (agentId: string, throws: ReadonlyArray<string>) => {
   }).pipe(Effect.provide(app))
 }
 
+/** Where a start that failed in `session/new` says it stopped, ahead of its cause (DEV-288). */
+const opening = 'It failed while opening the session. '
+
 const summaryOf = (exit: Exit.Exit<unknown, unknown>) => {
   if (Exit.isSuccess(exit)) throw new Error('The start should have failed.')
   const failure = exit.cause.reasons.find(Cause.isFailReason)
@@ -80,9 +83,9 @@ describe('an agent whose start fails', () => {
     Effect.gen(function* () {
       const { exit, asked, notices } = yield* starting('opencode', ['', ''])
       assert.strictEqual(asked(), 2)
-      assert.strictEqual(summaryOf(exit), noReasonWords)
+      assert.strictEqual(summaryOf(exit), opening + noReasonWords)
       assert.strictEqual(notices.at(-1)?.content.title, "Fake opencode couldn't start.")
-      assert.strictEqual(notices.at(-1)?.content.description, noReasonWords)
+      assert.strictEqual(notices.at(-1)?.content.description, opening + noReasonWords)
     }),
   )
 
@@ -93,7 +96,7 @@ describe('an agent whose start fails', () => {
         'codex app-server terminated by signal SIGSEGV',
       ])
       assert.strictEqual(asked(), 2)
-      assert.strictEqual(summaryOf(exit), 'It stopped while starting: codex app-server terminated by signal SIGSEGV.')
+      assert.strictEqual(summaryOf(exit), opening + 'It stopped while starting: codex app-server terminated by signal SIGSEGV.')
     }),
   )
 
@@ -118,7 +121,7 @@ describe('an agent whose start fails', () => {
     Effect.gen(function* () {
       const { exit, asked, notices } = yield* starting(agentId, [thrown])
       assert.strictEqual(asked(), 1)
-      assert.strictEqual(summaryOf(exit), words)
+      assert.strictEqual(summaryOf(exit), opening + words)
       assert.notInclude(String(notices.at(-1)?.content.description), 'Internal error')
     }),
   )
@@ -127,7 +130,7 @@ describe('an agent whose start fails', () => {
     Effect.gen(function* () {
       const { exit, asked } = yield* starting('claude-code', ['Not logged in · Please run /login'])
       assert.strictEqual(asked(), 1)
-      assert.strictEqual(summaryOf(exit), signedOutWords)
+      assert.strictEqual(summaryOf(exit), opening + signedOutWords)
     }),
   )
 })
@@ -328,7 +331,7 @@ describe('whose copy is put right', () => {
       const exit = yield* Effect.exit(sessions.start({ threadId: created.threadId, agentId: 'codex' }))
       assert.strictEqual(
         summaryOf(exit),
-        "Its program and what drives it are different versions: error: unexpected argument '--acp' found. Update it, then try again.",
+        "It failed while launching Fake codex. Its program and what drives it are different versions: error: unexpected argument '--acp' found. Update it, then try again.",
       )
     }).pipe(Effect.provide(runtime(':memory:', {}, { agents: theirs })))
   })
