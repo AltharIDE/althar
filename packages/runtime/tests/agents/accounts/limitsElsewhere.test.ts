@@ -18,7 +18,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
-import { atReset, items, later, onTestClock, repository, runtime, until } from '../../support/support'
+import { atReset, items, later, onTestClock, repository, runtime, until, weeksAway } from '../../support/support'
 import { knownModels } from '../../support/knownModels'
 
 /*
@@ -28,8 +28,6 @@ import { knownModels } from '../../support/knownModels'
  * lead was out before it started, with nothing free to start instead; and a
  * call an earlier Althar made without the account that ran out, waited on.
  */
-
-const HOUR = 60 * 60 * 1000
 
 const withAgents = (each: Readonly<Record<string, FakeAgentOptions>>, signedOut: ReadonlyArray<string> = []) =>
   Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { each, signedOut })))
@@ -69,7 +67,7 @@ const replies = (threadId: string) =>
 
 describe('the coordinator out of usage', () => {
   it.live('carries on on its own agent’s next account where the project turns that on, with what the person said', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     const workFolder = join(mkdtempSync(join(tmpdir(), 'althar-home-')), 'work')
     mkdirSync(workFolder)
     return Effect.gen(function* () {

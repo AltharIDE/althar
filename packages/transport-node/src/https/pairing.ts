@@ -92,5 +92,6 @@ export const completeDevicePairing = (code: PairingCode, key: DeviceKey, name: s
       tlsCertificate: code.tlsCertificate,
       homeId: code.homeId,
       deviceId: result.device.deviceId,
+      ...(code.relays === undefined ? {} : { relays: code.relays }),
     }
   })

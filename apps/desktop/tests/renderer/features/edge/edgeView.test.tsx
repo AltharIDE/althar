@@ -327,6 +327,8 @@ describe('the edge’s reads', () => {
         listen: (listener) => (listeners.push(listener), () => {}),
         rewatched: () => () => {},
         remembered: () => 0,
+        now: () => 0,
+        missed: () => true,
         stop: () => {},
       }
       const cache = new QueryClient()
@@ -362,6 +364,8 @@ describe('the edge’s reads', () => {
         listen: (listener) => (listeners.push(listener), () => {}),
         rewatched: () => () => {},
         remembered: () => 0,
+        now: () => 0,
+        missed: () => true,
         stop: () => {},
       }
       const cache = new QueryClient()

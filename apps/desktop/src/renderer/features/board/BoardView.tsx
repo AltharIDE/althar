@@ -44,6 +44,7 @@ import { type ComponentProps, createContext, Fragment, type ReactNode, useContex
 
 import { pictureUrl } from '../../../main/places/pictureAddress'
 import { abandonedBlocker, blockerText, blockerWords } from '../../shared/tasks/blockers'
+import { opens } from '../../data/intent'
 import { MERGE_QUEUE_STEP, MERGING_STEP } from '../../data/merges'
 import { taskStatusOf } from '../../shared/tasks/taskStatus'
 import {
@@ -691,6 +692,7 @@ function Folded({
       into={into?.title ?? ''}
       {...(into === undefined ? {} : { onOpenInto: () => onOpen(into.threadId) })}
       {...(work.stopped?.at == null ? {} : { at: ago(work.stopped.at, new Date(now)) })}
+      {...opens(work.threadId)}
       onOpen={() => onOpen(work.threadId)}
       {...(sendBack === undefined
         ? {}
@@ -1412,6 +1414,7 @@ export function BoardView({
               : Wait.You
         }
         reason={after ?? reason}
+        {...opens(work.threadId)}
         onOpen={() => onOpen(work.threadId)}
         {...teamOf(work)}
         // Held back, it starts now as the person's own start, whatever is free: in its line's place, as Start is for a plan.
@@ -1598,6 +1601,7 @@ export function BoardView({
                 {...stoppedCardOf(work, now, actions)}
                 {...parentOf(work, onOpen)}
                 errands={work.errands}
+                {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
               />
             ))}
@@ -1649,6 +1653,7 @@ export function BoardView({
                 {...runningCardOf(work, now, name, actions)}
                 {...parentOf(work, onOpen)}
                 errands={work.errands}
+                {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}
               />
             ),
@@ -1686,6 +1691,7 @@ export function BoardView({
                 {...waitingCardOf(ask.waiting, name, onSignIn)}
                 {...parentOf(ask.waiting.task, onOpen)}
                 errands={ask.waiting.task.errands}
+                {...opens(ask.waiting.task.threadId)}
                 onOpen={() => onOpen(ask.waiting.task.threadId)}
               />
             ) : isAsk(ask.call) && projectId !== undefined && ask.call.taskId !== null ? (
@@ -1700,6 +1706,7 @@ export function BoardView({
                     taskId={ask.call.taskId}
                     data-move={ask.call.id}
                     {...permissionCardOf(ask.call)}
+                    {...opens(ask.call.threadId)}
                     onOpen={() => onOpen(ask.call.threadId)}
                   />
                 }
@@ -1710,6 +1717,7 @@ export function BoardView({
                 key={ask.call.id}
                 data-move={ask.call.id}
                 {...permissionCardOf(ask.call)}
+                {...opens(ask.call.threadId)}
                 onOpen={() => onOpen(ask.call.threadId)}
               />
             ) : (
@@ -1717,6 +1725,7 @@ export function BoardView({
                 key={ask.call.id}
                 data-move={ask.call.id}
                 {...callCardOf(ask.call, name, onSignIn)}
+                {...opens(ask.call.threadId)}
                 onOpen={() => onOpen(ask.call.threadId)}
               />
             ),
@@ -1730,6 +1739,7 @@ export function BoardView({
               {...issuesCardOf(work)}
               {...parentOf(work, onOpen)}
               errands={work.errands}
+              {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
           ))}
@@ -1742,6 +1752,7 @@ export function BoardView({
               {...abandonedCardOf(work)}
               {...parentOf(work, onOpen)}
               errands={work.errands}
+              {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
           ))}
@@ -1754,6 +1765,7 @@ export function BoardView({
               {...readyCardOf(work, actions)}
               {...parentOf(work, onOpen)}
               errands={work.errands}
+              {...opens(work.threadId)}
               onOpen={() => onOpen(work.threadId)}
             />
           ))}
@@ -1829,6 +1841,7 @@ export function BoardView({
                           }
                         : {})}
                       at={work.settledAt === null ? '' : ago(work.settledAt, new Date(now))}
+                      {...opens(work.threadId)}
                       onOpen={() => onOpen(work.threadId)}
                       text={{ task: unnamed }}
                     />
@@ -1876,6 +1889,7 @@ function Kept({ work, now, onOpen, actions }: { work: BoardTask; now: string; on
     <KeptRow
       taskId={work.taskId}
       data-move={work.taskId}
+      {...opens(work.threadId)}
       title={work.title}
       at={work.keptAt == null ? '' : text.keptAt(ago(work.keptAt, new Date(now)))}
       onOpen={onOpen}

@@ -3,7 +3,7 @@
 async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + Sync>> {
     use althar_worker::{
         agent::{
-            AgentConfig, SlotEnd, run_agent_unit, run_agent_unit_with_repository_setup,
+            AgentConfig, Route, SlotEnd, run_agent_unit, run_agent_unit_with_repository_setup,
             run_agent_unit_with_setup, watch_agent_slot,
         },
         agent_slots::{AgentSlots, serve_streams},
@@ -210,7 +210,12 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Se
                     async move {
                         tokio::time::sleep(delay).await;
                         let result = watch_agent_slot(
-                            address, enrollment, relay, config, journal, slots, &took,
+                            Route::Address(address, relay),
+                            enrollment,
+                            config,
+                            journal,
+                            slots,
+                            &took,
                         )
                         .await;
                         if took.get() {
@@ -281,21 +286,28 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Se
 /// - `agents.conf`, its agents for any project (`*`), and `signed-in`, those signed in, a provider ID a line;
 /// - `release`, the Althar release it runs; `journal`, where it keeps what it did.
 ///
-/// It tries each address in turn, and keeps to the one that answered until it stops answering; `reached` keeps it for
-/// the next start.
+/// It tries each address in turn, then each of the home's names at Althar's relay, which the home's heartbeats tell it
+/// and `relays` keeps; and keeps to the one that answered until it stops answering, which `reached` keeps for the next
+/// start. Through the relay, it tries its addresses again every two minutes, and goes back to the first that answers.
 #[cfg(target_os = "linux")]
 async fn serve(
     folder: &std::path::Path,
 ) -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + Sync>> {
     use althar_worker::{
-        agent::{AgentConfig, SlotEnd, watch_agent_slot},
+        agent::{AgentConfig, Route, SlotEnd, answers_at, watch_agent_slot},
         agent_slots::{AgentSlots, serve_streams},
+        althar_relay::RelayNames,
         cleanup::sweep,
         diagnostic::{DiagnosticJournal, read_credentials},
         grpc::WorkerEnrollment,
         uninstall,
     };
-    use std::{cell::Cell, fs, io, process::ExitCode, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        fs, io,
+        process::ExitCode,
+        time::Duration,
+    };
     use tokio::signal::unix::{SignalKind, signal};
 
     let bad = |what: &str| {
@@ -344,18 +356,34 @@ async fn serve(
     sweep(config.workspaces(), &journal).await;
     let mut stop = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    // The address that answered last time first: a restart doesn't wait on one that never answers.
+    // The home's names at Althar's relay, as it said them last: where none of its addresses answers, it is reached there.
+    let relays = RelayNames::open(folder.join("relays"), home_id);
+    // Its addresses, then its names at the relay, in order.
+    let routes = || {
+        addresses
+            .iter()
+            .cloned()
+            .chain(relays.names())
+            .collect::<Vec<_>>()
+    };
+    // The way that answered last time first: a restart doesn't wait on one that never answers. Through the relay too, so
+    // a worker away from the home's network goes on reaching it there, until one of its addresses answers again.
     let reached = folder.join("reached");
-    let at = Cell::new(
+    let kept = RefCell::new(
         fs::read_to_string(&reached)
-            .ok()
-            .and_then(|last| addresses.iter().position(|address| *address == last.trim()))
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+    );
+    let at = Cell::new(
+        routes()
+            .iter()
+            .position(|route| *route == *kept.borrow())
             .unwrap_or(0),
     );
-    let kept = Cell::new(at.get());
     let failures = Cell::new(0u32);
     // Its streams side by side, each run on one of its own, one waiting beside them for the next.
-    let slots = AgentSlots::default();
+    let slots = AgentSlots::hearing(relays.clone());
     let work = async {
         loop {
             let end = serve_streams(
@@ -363,30 +391,37 @@ async fn serve(
                 |delay, took| {
                     let (addresses, enrollment, config, journal, slots) =
                         (&addresses, &enrollment, &config, &journal, &slots);
-                    let (at, kept, failures, reached) = (&at, &kept, &failures, &reached);
+                    let (at, kept, failures, reached, routes) =
+                        (&at, &kept, &failures, &reached, &routes);
                     async move {
                         tokio::time::sleep(delay).await;
-                        let index = at.get() % addresses.len();
-                        let address = &addresses[index];
-                        let result = watch_agent_slot(
-                            address, enrollment, None, config, journal, slots, &took,
-                        )
-                        .await;
-                        // It answered: the address to try first next time.
+                        let routes = routes();
+                        let index = at.get() % routes.len();
+                        let way = &routes[index];
+                        let (route, place) = if index < addresses.len() {
+                            (Route::Address(way, None), format!("at {way}"))
+                        } else {
+                            (
+                                Route::Relayed(way),
+                                format!("through Althar's relay as {way}"),
+                            )
+                        };
+                        let result =
+                            watch_agent_slot(route, enrollment, config, journal, slots, &took)
+                                .await;
+                        // It answered: the way to try first next time.
                         if took.get() || result.is_ok() {
                             failures.set(0);
-                            if kept.get() != index {
-                                kept.set(index);
-                                let _ = fs::write(reached, address);
+                            if *kept.borrow() != *way {
+                                *kept.borrow_mut() = way.clone();
+                                let _ = fs::write(reached, way);
                             }
                         }
                         if let Err(error) = &result
                             && !took.get()
                             && failures.get() == 0
                         {
-                            eprintln!(
-                                "Couldn't reach the home at {address}: {error}. Trying again."
-                            );
+                            eprintln!("Couldn't reach the home {place}: {error}. Trying again.");
                         }
                         result
                     }
@@ -397,9 +432,11 @@ async fn serve(
                     }
                     failures.set(failures.get().saturating_add(1));
                     at.set(at.get().wrapping_add(1));
-                    // Each address once in a row; then wait, a little longer each round, up to 30 seconds.
-                    if at.get().is_multiple_of(addresses.len()) {
-                        let round = failures.get() / addresses.len() as u32;
+                    // Each address once in a row, then each name at the relay; then wait, a little longer each round, up
+                    // to 30 seconds.
+                    let count = routes().len();
+                    if at.get().is_multiple_of(count) {
+                        let round = failures.get() / count as u32;
                         Duration::from_secs(2u64.pow(round.min(5)).min(30))
                     } else {
                         Duration::ZERO
@@ -422,11 +459,39 @@ async fn serve(
             }
         }
     };
+    // Its home's own addresses first, always: through the relay, it asks each again now and then, in the time a stream
+    // has to connect, and the first that answers is its way again. The stream waiting through the relay ends for one to
+    // open there; a run's goes on through the relay until it ends.
+    let addresses_again = async {
+        const EVERY: Duration = Duration::from_secs(120);
+        let mut every = tokio::time::interval_at(tokio::time::Instant::now() + EVERY, EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            if !relays.names().contains(&*kept.borrow()) {
+                continue;
+            }
+            for (index, address) in addresses.iter().enumerate() {
+                if answers_at(address, &enrollment).await {
+                    eprintln!(
+                        "The home answers at {address} again: no longer through Althar's relay."
+                    );
+                    at.set(index);
+                    failures.set(0);
+                    *kept.borrow_mut() = address.clone();
+                    let _ = fs::write(&reached, address);
+                    slots.direct_again();
+                    break;
+                }
+            }
+        }
+    };
     tokio::select! {
         biased;
         _ = stop.recv() => {},
         _ = interrupt.recv() => {},
         _ = work => {},
+        _ = addresses_again => {},
     }
     Ok(ExitCode::SUCCESS)
 }

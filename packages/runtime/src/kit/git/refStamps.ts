@@ -83,43 +83,47 @@ const candidates = (dirs: Dirs, name: string) => {
 export const refStamp = async (cwd: string, revisions: ReadonlyArray<string>): Promise<string | undefined> => {
   const dirs = await dirsOf(cwd)
   if (dirs === undefined) return undefined
+  // Each step's files are looked at all at once, not one after another: each look waits on the disk, and a read asks
+  // for several worktrees' stamps on every read. The stamp lists them in the same order whatever answers first.
   // Refs kept in a reftable, or objects borrowed from elsewhere, aren't read from files Althar can stamp.
-  const [reftable, alternates] = await Promise.all([
+  const [reftable, alternates, packed] = await Promise.all([
     statOf(join(dirs.common, 'reftable')),
     statOf(join(dirs.common, 'objects/info/alternates')),
+    statOf(join(dirs.common, 'packed-refs')),
   ])
   if (reftable !== '-' || alternates !== '-') return undefined
-  const parts: Array<string> = [`git ${dirs.git} ${dirs.common}`, `packed ${await statOf(join(dirs.common, 'packed-refs'))}`]
+  const parts: Array<string> = [`git ${dirs.git} ${dirs.common}`, `packed ${packed}`]
   const seen = new Set<string>()
   const named: Array<string> = []
+  const ids: Array<string> = []
   for (const revision of revisions) {
     if (revision === '') continue
-    if (ID.test(revision)) {
-      // A commit by its id is there or not by the objects: a fetch brings a pack or loose objects, and changes these.
-      parts.push(
-        `id ${revision} ${await statOf(join(dirs.common, 'objects/pack'))} ${await statOf(join(dirs.common, 'objects', revision.slice(0, 2)))}`,
-      )
-      continue
-    }
-    if (!NAME.test(revision)) return undefined
-    named.push(revision)
+    if (ID.test(revision)) ids.push(revision)
+    else if (NAME.test(revision)) named.push(revision)
+    else return undefined
   }
+  // A commit by its id is there or not by the objects: a fetch brings a pack or loose objects, and changes these.
+  const pack = ids.length === 0 ? '' : await statOf(join(dirs.common, 'objects/pack'))
+  const loose = await Promise.all(ids.map((id) => statOf(join(dirs.common, 'objects', id.slice(0, 2)))))
+  ids.forEach((id, at) => parts.push(`id ${id} ${pack} ${loose[at]}`))
   // Each name's files, and where a symbolic ref among them points, followed a few steps.
   for (let depth = 0; named.length > 0 && depth < 5; depth += 1) {
-    const now = named.splice(0)
-    for (const name of now) {
-      if (seen.has(name)) continue
-      seen.add(name)
-      for (const path of candidates(dirs, name)) {
-        const found = await statOf(path)
-        parts.push(`${path} ${found}`)
-        if (found === '-') continue
-        const text = await textOf(path)
-        if (text === undefined) continue
-        parts.push(`= ${text.trim()}`)
-        const target = /^ref: (.+)$/.exec(text.trim())?.[1]
-        if (target !== undefined && NAME.test(target)) named.push(target)
-      }
+    const now = [...new Set(named.splice(0))].filter((name) => !seen.has(name))
+    now.forEach((name) => seen.add(name))
+    const files = await Promise.all(
+      now
+        .flatMap((name) => candidates(dirs, name))
+        .map(async (path) => {
+          const found = await statOf(path)
+          return { path, found, text: found === '-' ? undefined : await textOf(path) }
+        }),
+    )
+    for (const { path, found, text } of files) {
+      parts.push(`${path} ${found}`)
+      if (text === undefined) continue
+      parts.push(`= ${text.trim()}`)
+      const target = /^ref: (.+)$/.exec(text.trim())?.[1]
+      if (target !== undefined && NAME.test(target)) named.push(target)
     }
   }
   return named.length > 0 ? undefined : parts.join('\n')

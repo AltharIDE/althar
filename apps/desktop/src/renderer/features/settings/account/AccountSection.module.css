@@ -1,0 +1,23 @@
+/* What a removal waits on, under the ways in: proving it is them, and the ways to. */
+.proving {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--n-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.provingLine {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t-2);
+}
+.provingWays {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}

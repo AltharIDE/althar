@@ -124,6 +124,23 @@ describe('connection credentials', () => {
 })
 
 describe('paired home routing', () => {
+  it('keeps a paired home’s relay names as it says them, and changes nothing where they’re the same', async () => {
+    const store = homeStore(temporary())
+    const home = secureHome()
+    await store.save(home)
+    const names = [`h-${'1'.repeat(32)}.eu.althar-relay.net`, `h-${'1'.repeat(32)}.na.althar-relay.net`]
+    await store.relayed(home.id, names)
+    expect((await store.list())[0]?.https?.relays).toEqual(names)
+    await store.relayed(home.id, names)
+    expect((await store.list())[0]?.https?.relays).toEqual(names)
+    // Its relay off: none kept, so the window doesn't try a road that's gone.
+    await store.relayed(home.id, [])
+    expect((await store.list())[0]?.https).toEqual(home.https)
+    // A home reached over SSH has no relay names to keep.
+    await store.relayed(`remote_${'9'.repeat(32)}`, names)
+    expect(await store.list()).toHaveLength(1)
+  })
+
   it('reads old SSH settings, versions new settings and distinguishes device connections to the same home', async () => {
     const profile = temporary()
     const ssh = { id: `remote_${'8'.repeat(32)}`, name: 'SSH', homeId, ssh: { target: 'fixture' } }

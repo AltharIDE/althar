@@ -41,6 +41,8 @@ export type LiveEvent =
   | { readonly _tag: 'Drafting'; readonly threadId: string; readonly drafts: ReadonlyArray<Draft> }
   /** Every account's plan usage and the warnings not yet seen, whole each time either changes (agents/accounts/planUsage.ts). */
   | { readonly _tag: 'PlanUsage'; readonly usage: PlanUsageView }
+  /** This computer's Althar account changed: who is signed in, or why they aren't (connections/cloudAccount.ts). Nothing of it. */
+  | { readonly _tag: 'CloudAccount' }
   | {
       readonly _tag: 'SessionStarted'
       readonly threadId: string
@@ -133,6 +135,8 @@ export const watchedOf = (event: LiveEvent): Watched | undefined => {
       return { _tag: 'Terminals', projectId: event.projectId, terminals: event.terminals }
     case 'PlanUsage':
       return { _tag: 'PlanUsage', usage: event.usage }
+    case 'CloudAccount':
+      return { _tag: 'CloudAccount' }
     case 'Drafting':
       return { _tag: 'Drafting', threadId: event.threadId, drafts: event.drafts }
     default:
@@ -150,6 +154,7 @@ export const watchedKey = (event: Watched): string => {
     case 'Terminals':
       return `${event._tag}:${event.projectId}`
     case 'PlanUsage':
+    case 'CloudAccount':
       return event._tag
     default:
       return `${event._tag}:${event.threadId}`
