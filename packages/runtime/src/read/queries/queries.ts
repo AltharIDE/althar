@@ -9,6 +9,8 @@ import type {
   LineComment,
   OutputText,
   ProjectList,
+  TablePage,
+  TablePlace,
   TaskCard,
   TaskFindings,
   TaskLineComments,
@@ -23,7 +25,7 @@ import type { SqlError } from 'effect/sql'
 import type { CodeRoots } from '../../workspace/worktrees/code'
 import { Coordinator } from '../../coordinator/coordinator'
 import type { FileDiff } from '../../workspace/worktrees/diffs'
-import type { DocumentRefused, NotFound } from '../../kit/errors/errors'
+import type { DocumentRefused, NotFound, TableRefused } from '../../kit/errors/errors'
 import type { KeptLineComment } from '../../connections/codeHosts/lineComments'
 import { boardReads } from './board'
 import { cardReads } from './cards'
@@ -78,6 +80,10 @@ export class Queries extends Context.Service<
     output(threadId: string, itemId: string): Effect.Effect<OutputText, SqlError.SqlError | NotFound>
     /** A markdown document an agent in a thread wrote, as it is now in the task's worktrees. */
     document(threadId: string, path: string): Effect.Effect<DocumentText, SqlError.SqlError | NotFound | DocumentRefused>
+    /** A page of a CSV or TSV an agent in a thread handed back, as it is now: from its start, or from where the last page said the next starts. */
+    table(threadId: string, path: string, after?: TablePlace): Effect.Effect<TablePage, SqlError.SqlError | NotFound | TableRefused>
+    /** How many rows that table has past its head. */
+    tableRows(threadId: string, path: string): Effect.Effect<{ readonly rows: number }, SqlError.SqlError | NotFound | TableRefused>
     /** One file a task changed, as a diff from its base to its worktree; with `untouched`, one it left as it was, as a finding may name. */
     fileDiff(taskId: string, path: string, untouched?: boolean): Effect.Effect<FileDiff, unknown>
     /** What the reviews of a task's latest run found, each where it is in the change now and what became of it. */

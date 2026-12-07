@@ -1,0 +1,53 @@
+.path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px var(--mono);
+  color: var(--t-3);
+}
+/* how many rows it has: after its path, giving way last */
+.count {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+/* the table takes the whole body, edge to edge, and scrolls in it both ways */
+.tableBody {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.table {
+  flex: 1;
+  min-height: 0;
+}
+/* the rows it holds of more: a quiet line under them */
+.held {
+  flex: none;
+  margin: 0;
+  padding: 9px 18px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+/* the table, still being read */
+.reading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 620px;
+}
+/* it doesn't read as a table: said over its source */
+.problem {
+  margin-bottom: 16px;
+}
+/* what the file says of itself in its place: nothing in it */
+.said {
+  margin: 0;
+  font-size: 13px;
+  color: var(--t-3);
+}

@@ -9,7 +9,9 @@ import { CopyButton, type CopyButtonText } from '../../primitives/CopyButton/Cop
 import { Problem } from '../../primitives/Problem/Problem'
 import { Skeleton } from '../../primitives/Skeleton/Skeleton'
 import { Markdown } from '../Markdown/Markdown'
-import { useThreadShell } from '../Shell/Shell'
+import { useThreadShell, type TableRef } from '../Shell/Shell'
+import { columnsOf } from '../Table/columns'
+import { Table } from '../Table/Table'
 import s from './FileArtifact.module.css'
 
 export interface FileArtifactText {
@@ -18,6 +20,11 @@ export interface FileArtifactText {
   readMore: string
   /** A file with nothing in it. */
   empty: string
+  /** A table's rows and columns past those its preview shows. */
+  moreRows: (n: number) => string
+  moreColumns: (n: number) => string
+  /** The preview's table, for assistive technology. */
+  firstRows: string
   copy?: Partial<CopyButtonText>
 }
 
@@ -26,7 +33,14 @@ export const fileArtifactText: FileArtifactText = {
   open: 'Open in editor',
   readMore: 'Read in the panel',
   empty: 'Empty file',
+  moreRows: (n) => (n === 1 ? '1 more row' : `${n.toLocaleString('en')} more rows`),
+  moreColumns: (n) => (n === 1 ? '1 more column' : `${n.toLocaleString('en')} more columns`),
+  firstRows: 'First rows',
 }
+
+/** How much of a table its preview shows: its first rows, and its first columns. */
+const PREVIEW_ROWS = 5
+const PREVIEW_COLUMNS = 6
 
 export type FileArtifactProps = RootProps<
   'article',
@@ -40,6 +54,12 @@ export type FileArtifactProps = RootProps<
     lines?: number
     /** Its contents, as markdown: the preview, and what the panel shows. Without it, there is no preview. */
     body?: string
+    /**
+     * Its rows, for a CSV or TSV, as far as they were read: its first few show as a small table in place of a
+     * document's preview, with how many more there are, and the panel shows them all. Given with `error`, it is one
+     * that doesn't read as a table: what is wrong opens it in the panel, to its source.
+     */
+    table?: TableRef
     /** Its contents are still being read: the preview's place shows, without words. */
     loading?: boolean
     /** Its contents couldn't be read, in words: shown where the preview would be. */
@@ -65,6 +85,7 @@ export function FileArtifact({
   size,
   lines,
   body,
+  table,
   loading = false,
   error,
   preview = 4,
@@ -77,7 +98,10 @@ export function FileArtifact({
   const { openDoc } = useThreadShell()
   const titleId = useId()
   const name = path.split('/').pop() ?? path
-  const readable = body !== undefined && body.trim() !== '' && !loading && error === undefined
+  const tabled = table !== undefined && table.head.length > 0 && !loading && error === undefined
+  // A table that doesn't read as one opens all the same, to its source under what is wrong.
+  const unread = table !== undefined && !loading && error !== undefined
+  const readable = unread || ((tabled || (body !== undefined && body.trim() !== '')) && !loading && error === undefined)
   const facts = [kind, size, lines === undefined ? undefined : t.lines(lines)].filter((fact) => fact !== undefined)
   let more: ReactNode = null
   if (openDoc && readable)
@@ -86,7 +110,14 @@ export function FileArtifact({
         type="button"
         className={s.more}
         aria-describedby={titleId}
-        onClick={() => openDoc({ path, ...(source === undefined ? {} : { source }), body })}
+        onClick={() =>
+          openDoc({
+            path,
+            ...(source === undefined ? {} : { source }),
+            body: table === undefined ? (body ?? '') : '',
+            ...(table === undefined ? {} : { table }),
+          })
+        }
       >
         <span className={s.pill}>
           {t.readMore}
@@ -117,7 +148,7 @@ export function FileArtifact({
           </span>
         </span>
         <span className={s.actions}>
-          {readable && <CopyButton value={body} text={t.copy} />}
+          {readable && table === undefined && body !== undefined && <CopyButton value={body} text={t.copy} />}
           {onOpen && (
             <ActionButton icon="external" onClick={onOpen}>
               {t.open}
@@ -132,9 +163,27 @@ export function FileArtifact({
           <Skeleton width="86%" />
         </div>
       ) : error !== undefined ? (
-        <Problem size="small" className={s.failed}>
-          {error}
-        </Problem>
+        unread && openDoc ? (
+          <div className={cx(s.preview, s.tabled, s.opens)}>
+            <Problem size="small" className={s.failed}>
+              {error}
+            </Problem>
+            {more}
+          </div>
+        ) : (
+          <Problem size="small" className={s.failed}>
+            {error}
+          </Problem>
+        )
+      ) : table !== undefined ? (
+        tabled ? (
+          <div className={cx(s.preview, s.tabled, openDoc && s.opens)}>
+            <TablePreview table={table} text={t} />
+            {more}
+          </div>
+        ) : (
+          <p className={s.said}>{t.empty}</p>
+        )
       ) : body === undefined ? null : body.trim() === '' ? (
         <p className={s.said}>{t.empty}</p>
       ) : (
@@ -146,5 +195,35 @@ export function FileArtifact({
         </div>
       )}
     </article>
+  )
+}
+
+/** A table's first rows and columns, and a quiet line under them saying how many more there are, once they are counted. */
+function TablePreview({ table, text: t }: { table: TableRef; text: FileArtifactText }) {
+  const head = table.head.slice(0, PREVIEW_COLUMNS)
+  const rows = table.rows.slice(0, PREVIEW_ROWS).map((row) => row.slice(0, PREVIEW_COLUMNS))
+  const columns = columnsOf(head, rows, { least: 3, most: 24 })
+  const wide = Math.max(table.head.length, ...table.rows.slice(0, PREVIEW_ROWS).map((row) => row.length))
+  const left = [
+    table.total === undefined || table.total <= rows.length ? undefined : t.moreRows(table.total - rows.length),
+    wide <= head.length ? undefined : t.moreColumns(wide - head.length),
+  ].filter((fact) => fact !== undefined)
+  // Rows not yet counted keep the line's place, so nothing moves as the count comes.
+  const counting = table.total === undefined
+  return (
+    <>
+      <Table
+        head={head}
+        rows={rows}
+        rowHeaders={false}
+        widths={columns.widths}
+        align={columns.align}
+        fit
+        tabIndex={-1}
+        className={s.table}
+        text={{ label: t.firstRows }}
+      />
+      {(left.length > 0 || counting) && <p className={s.left}>{counting ? '\u00a0' : left.join(' · ')}</p>}
+    </>
   )
 }
