@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { AutomationCard, FromAutomation } from '../automations/automations'
+import { FromAutomation, HeardAutomationCard } from '../automations/automations'
 import { CanvasKind } from '../canvases/canvases'
 import { HeardCode } from '../versions/errorCodes'
 import { MESSAGE_FILES } from '../messages/files'
@@ -1119,6 +1119,22 @@ export const GalleryUpdate = Schema.Struct({
 export type GalleryUpdate = typeof GalleryUpdate.Type
 
 /**
+ * A file of the repository's own instructions for its reviewers that a review was given (docs/decisions/reviews.md,
+ * "The repository's review instructions"): `REVIEW.md` at its root, or `.althar/review.md`, read from its default branch,
+ * never from the change under review. `cut` where it was too long to give whole, and only its start was given.
+ */
+export const ReviewInstructions = Schema.Struct({
+  /** Its repository, by name. */
+  repository: Schema.String,
+  /** From the repository's root. */
+  path: Schema.String,
+  /** The branch it was read from: the repository's default. */
+  branch: Schema.String,
+  cut: Schema.Boolean,
+})
+export type ReviewInstructions = typeof ReviewInstructions.Type
+
+/**
  * What a step reported when it ended: the lead's summary of its work or of
  * settling a review, or the review's verdict and findings. The person reads
  * this rather than the work itself.
@@ -1152,6 +1168,8 @@ export const StepResultItem = Schema.Struct({
      * major findings, under Major only). Absent for any other.
      */
     afterMerge: Schema.optional(Schema.Struct({ url: Schema.String, words: Schema.String, kept: Schema.optional(Schema.Boolean) })),
+    /** For a review: the repository's own instructions its reviewer was given, in the order it read them. Absent where it has none. */
+    instructions: Schema.optional(Schema.Array(ReviewInstructions)),
     /** Who reported it, for a review. */
     agentId: Schema.NullOr(Schema.String),
     /**
@@ -2163,6 +2181,8 @@ export const ReviewDraftCard = Schema.Struct({
   automation: Schema.optional(Schema.NullOr(Schema.Struct({ ...FromAutomation.fields, postsReviews: Schema.Boolean }))),
   /** Which revision of the draft this is, which Post sends (`PostReviewDraft`); absent on a card written before it was said. */
   revision: Schema.optional(Schema.Int),
+  /** The repository's own instructions its lead was given as it drafted it. Absent where it has none. */
+  instructions: Schema.optional(Schema.Array(ReviewInstructions)),
 })
 export type ReviewDraftCard = typeof ReviewDraftCard.Type
 
@@ -2214,7 +2234,7 @@ export const SetupItem = Schema.Struct({
 export const AutomationItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('automation'),
-  content: AutomationCard,
+  content: HeardAutomationCard,
 })
 
 /**

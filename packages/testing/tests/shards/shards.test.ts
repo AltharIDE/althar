@@ -3,8 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vite-plus/test'
+import type { TestSpecification, Vitest } from 'vite-plus/test/node'
 
-import { balance, playwrightShard, shardNumber } from '../../src/shards/shards'
+import { removeTreeSync } from '../../src/setup/files'
+import DurationSequencer from '../../src/shards/sequencer'
+import { balance, durations, playwrightShard, shardNumber } from '../../src/shards/shards'
 
 const key = (file: string) => file
 
@@ -45,6 +48,40 @@ describe('test files assigned by duration', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('reads the durations for its platform, and none from a history that is damaged, so every file keeps its place', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-durations-'))
+    try {
+      const file = join(dir, 'durations.json')
+      writeFileSync(
+        file,
+        JSON.stringify({ platforms: { linux: { 'a.test.ts': 20, 'b.test.ts': -1, 'c.test.ts': '5' }, win32: { 'a.test.ts': 70 } } }),
+      )
+      expect(durations('linux', file)).toEqual({ 'a.test.ts': 20 })
+      expect(durations('win32', file)).toEqual({ 'a.test.ts': 70 })
+      expect(durations('darwin', file)).toEqual({})
+      writeFileSync(file, '{')
+      expect(durations('linux', file)).toEqual({})
+      expect(durations('linux', join(dir, 'missing.json'))).toEqual({})
+    } finally {
+      removeTreeSync(dir)
+    }
+    // The committed fallback has Linux's runtime tests.
+    expect(Object.keys(durations('linux')).some((file) => file.startsWith('packages/runtime/tests/'))).toBe(true)
+  })
+
+  it('gives each of Vitest’s shards its share of the files by duration, and every file to a run that isn’t sharded', async () => {
+    const root = join(import.meta.dirname, '../../../..')
+    // Vitest's specifications, as far as the sequencer reads them.
+    const files = ['a', 'b', 'c', 'd', 'e'].map((name) => ({
+      moduleId: join(root, `packages/runtime/tests/${name}.test.ts`),
+    })) as unknown as Array<TestSpecification>
+    const sequencer = (shard?: { index: number; count: number }) => new DurationSequencer({ config: { shard } } as unknown as Vitest)
+    expect(await sequencer().shard(files)).toBe(files)
+    const parts = await Promise.all([1, 2, 3].map((index) => sequencer({ index, count: 3 }).shard(files)))
+    expect(parts.every((part) => part.length > 0)).toBe(true)
+    expect(parts.flat().toSorted((a, b) => a.moduleId.localeCompare(b.moduleId))).toEqual(files)
   })
 
   it('assigns every desktop spec in this checkout exactly once across the four real shards', () => {

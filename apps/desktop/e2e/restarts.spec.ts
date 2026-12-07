@@ -89,6 +89,9 @@ const working = async (electronApp: ElectronApplication, page: Page, home: strin
   await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
   await startTask(page, TASK, '[lead:wait]')
   await page.getByRole('button', { name: /Open task/ }).click()
+  // Open once its own header is drawn, from what the runtime read: the card it was opened from says Implementing too, and
+  // stays in view until the task's view replaces it, which a runtime suspended before that read would never let it do.
+  await expect(page.getByRole('heading', { name: TASK, level: 1 })).toBeVisible()
   await expect(implementing(page)).toBeVisible()
 }
 

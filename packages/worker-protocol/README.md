@@ -120,10 +120,12 @@ cargo build --locked -p althar-worker --bins --examples
 cd packages/worker-protocol
 bun run generate
 bun run check
-bun run test --maxWorkers=1
+bun run test:coverage --maxWorkers=1
 bun run test:interop
 bun run test:execution
 ```
+
+`cargo llvm-cov --locked -p althar-worker` measures what the Rust's own tests reach: about 60% of its lines. The rest, its streams with the home and the units systemd runs, the integration tests here reach through the built binary, which that doesn't see; so CI runs `cargo test` for the worker and gates no coverage on it, as measuring it would build the worker a second time.
 
 The TypeScript is in folders under `src/` by what passes between home and worker, beside its entry, `index.ts` ([structure.js](structure.js) names them):
 
@@ -135,6 +137,6 @@ The TypeScript is in folders under `src/` by what passes between home and worker
 | `src/relay/` | The outbound relay: a route's path, the home's side (the `./relay` entry) and the gateway that pairs two peers, which `relay/main.ts` starts |
 | `src/gen/` | The bindings `buf generate` writes from `proto/` |
 
-`integration/` holds the interop and execution runs against the Rust worker, which `test:interop` and `test:execution` run with `node --test`.
+`tests/` holds the unit tests: the home's side of each stream against a fake of the worker's, in memory, and the relay on localhost with its own certificate (`tests/fixtures/tls`). `test:coverage` runs them with the package's gate, 90% of lines and branches outside `src/gen` ([vite.config.ts](vite.config.ts)), as `worker.yml` does. `integration/` holds the interop and execution runs against the Rust worker, which `test:interop` and `test:execution` run with `node --test`; they measure nothing.
 
 When you edit the schema under `proto`, regenerate the checked-in TypeScript bindings. Cargo generates the Rust bindings during the build. CI checks the generated files and compares the schema with the base revision for compatibility.

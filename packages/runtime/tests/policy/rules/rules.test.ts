@@ -4,11 +4,12 @@ import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 
 import type { PermissionRequest } from '@althar/provider-adapters'
+import { removeTreeSync } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 
 import { ALTHAR_TOOL, OFFLINE, decideReader } from '../../../src/policy/rules/readerRules'
 import { MVP_RULES, type ProjectRuleSet, RULES, type RuleContext, sayRules } from '../../../src/policy/rules/ruleContext'
-import { commandOf, pathsOf } from '../../../src/policy/rules/rulePaths'
+import { cdTarget, commandOf, pathsOf } from '../../../src/policy/rules/rulePaths'
 import { alwaysOf, decide, matchesPattern, refusesHostsUnder } from '../../../src/policy/rules/rules'
 import { parseCommandLine, shortCommand, withoutQuotedHeredocs } from '../../../src/policy/rules/shellCommands'
 import { essentials } from '../../../src/store/tools/toolCalls'
@@ -1986,6 +1987,17 @@ describe('what could lose work or a secret, after review of #216 (DEV-69)', () =
     assert.strictEqual(decide(runs(`cd ${home} && cat notes.txt`), rules(allow)).verdict, 'allow')
   })
 
+  it('refuses a line that starts where secrets are kept, though it names none there and leaves, and a key read after `||` a `cd`', () => {
+    const line = runs('ls && cd /')
+    assert.strictEqual(decideReader(line, { cwd: join(homedir(), '.ssh') }).verdict, 'deny')
+    assert.strictEqual(decideReader(line, { cwd: worktree }).verdict, 'allow')
+    // A `cd` to a folder that's there can't fail, and what follows `||` it is read from where the line could be all the same.
+    const home = mkdtempSync(join(tmpdir(), 'althar-home-'))
+    assert.strictEqual(decide(runs(`cd ${home} || cat .ssh/id_rsa`), rules(allow, { home })).verdict, 'deny')
+    assert.strictEqual(decide(runs(`cd ${home} || cat notes.txt`), rules(allow, { home })).verdict, 'allow')
+    removeTreeSync(home)
+  })
+
   it('reads where secrets are kept in any case where the disk does: on Windows and macOS', () => {
     const on = (platform: NodeJS.Platform, home: string) => rules(allow, { platform, home, realPath: (path) => path })
     for (const command of [
@@ -2168,6 +2180,18 @@ describe('what could lose work or a secret, after review of #216 (DEV-69)', () =
       'git status || true; rm -rf dist',
     ])
       assert.strictEqual(decide(runs(command), here).verdict, 'allow', command)
+    // What follows `||` a `cd` that can't fail is still read, from where the line could be.
+    assert.deepInclude(decide(runs(`cd ${named(there)} || rm -rf /Users/someone/code/app`), here), { verdict: 'ask', held: false })
+  })
+
+  it('reads where a `cd` goes past its options and redirects, and cmd’s `/d` only where a folder follows it', () => {
+    assert.strictEqual(cdTarget(['cd', '-P', '--', 'app']), 'app')
+    assert.strictEqual(cdTarget(['cd', '2>', 'log', 'app']), 'app')
+    assert.strictEqual(cdTarget(['cd', '/D', 'D:\\work']), 'D:\\work')
+    // Alone, it is the folder `/d`.
+    assert.strictEqual(cdTarget(['cd', '/d']), '/d')
+    // Home.
+    assert.strictEqual(cdTarget(['cd']), undefined)
   })
 
   it('refuses a secret by its bare name wherever a line could be when it reads it, as the rules follow a `cd`', () => {
@@ -2498,6 +2522,9 @@ describe('allowing everything trusts the agent with what the rules can’t read 
       'cd ../../.althar/scratch/runs && rm -rf shots',
       'cd ../.. && git checkout HEAD -- packages/ui/src',
       'rm -f ../../.evidence/[8-9]-log.txt ../../.evidence/*.png ../../.evidence/[!1-9]-log.txt',
+      // A wildcard in a folder that isn't there, or in a folder below one that isn't.
+      'rm -f ../../nowhere/*.log',
+      'rm -f ../../nowhere/*/sb.log',
     ])
       assert.strictEqual(decide(runs(command), here).verdict, 'allow', command)
     // A wildcard the rules can't read as the shell does, or braces, reads as naming what is there.
@@ -2510,10 +2537,20 @@ describe('allowing everything trusts the agent with what the rules can’t read 
       'rm -f ../../.evidence/[1]-[^A-K]og.txt',
       'rm -f ../../.evidence/{1,2}-log.txt',
       'rm -f ../../.evidence/<1-9>-log.txt',
+      'rm -f ../../.evidence/[1-log.txt',
     ])
       assert.deepInclude(decide(runs(command), here), { verdict: 'ask', held: false }, command)
-    // What it reaches that is there still asks, from the top as from anywhere, and so does what is named outright.
-    for (const command of ['rm -f ../../notes.md', 'cd ../.. && rm -f *.md', 'rm -rf ../../../..', `rm -rf ${join(root, 'gone')}/x`])
+    // What it reaches that is there still asks, from the top as from anywhere, and so does what is named outright: a
+    // wildcard in a folder below one that is there, at the root too, could match.
+    for (const command of [
+      'rm -f ../../notes.md',
+      'cd ../.. && rm -f *.md',
+      'rm -rf ../../../..',
+      `rm -rf ${join(root, 'gone')}/x`,
+      `rm -rf ${join(root, 'gone')}/*/x`,
+      'rm -f ../../.ev*/1-log.txt',
+      `rm -rf ${'../'.repeat(root.split(/[/\\]/).length + 2)}*/gone`,
+    ])
       assert.deepInclude(decide(runs(command), here), { verdict: 'ask', held: false }, command)
     assert.deepInclude(decide(runs('cd ../.. && git push origin main'), here), { verdict: 'ask', held: false })
   })

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
@@ -15,7 +15,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Reviews } from '../../../src/workflow/reviews/reviews'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, items, runtime, turns, until } from '../../support/support'
 
 /*
  * Any task can review a pull request (a task is a conversation plus parts,
@@ -44,6 +44,11 @@ const cards = (projectId: string) =>
 describe('a change reviewing a related pull request', () => {
   it.live('reviews it from a copy beside its worktree, drafts it, and stays open once the review posts', () => {
     const { working, bare } = hosted()
+    // The repository asks its reviewers for something of its own, on main as the host has it.
+    writeFileSync(join(working, 'REVIEW.md'), 'Every migration needs a down step.\n')
+    git(working, 'add', 'REVIEW.md')
+    git(working, 'commit', '-q', '-m', 'Review rules')
+    git(working, 'push', '-q', bare, 'main')
     const github = makeFakeService({ pushUrl: () => bare })
     github.addRepository(['meridian', 'api'])
     return Effect.gen(function* () {
@@ -99,10 +104,24 @@ describe('a change reviewing a related pull request', () => {
           (item) => item.kind === 'notice' && String(item.content.title).startsWith('Reviews dana’s PR #2'),
         ),
       )
+      // Its lead is told the repository's own instructions for its reviewers with it, as a review task's lead is.
+      const [told] = yield* until(
+        Effect.map(turns(card.threadId), (all) => all.filter((turn) => (turn.prompt ?? '').includes('also reviews dana’s PR #2'))),
+        (all) => all.length > 0,
+      )
+      assert.include(told?.prompt ?? '', "The repository's own instructions for its reviewers")
+      assert.include(told?.prompt ?? '', 'REVIEW.md on main:\n> Every migration needs a down step.')
 
       // Its lead drafts the review; posted, the review goes up and the task stays open, its own pull request still to merge.
       yield* callTool(access, 'draft_review', { verdict: 'comment', summary: 'The backoff matches the retry.' })
-      const [draft] = yield* sql<{ id: string }>`SELECT id FROM review_drafts WHERE task_id = ${card.taskId}`
+      const [draft] = yield* sql<{
+        id: string
+        instructions: string
+      }>`SELECT id, instructions FROM review_drafts WHERE task_id = ${card.taskId}`
+      // Its card names them, of the repository it fetched the pull request into, and no other.
+      assert.deepStrictEqual(JSON.parse(draft?.instructions ?? '[]'), [
+        { repository: basename(working), path: 'REVIEW.md', branch: 'main', cut: false },
+      ])
       yield* (yield* Reviews).post(draft?.id ?? '', instance.personId)
       const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${card.taskId}`
       assert.strictEqual(task?.state, 'open')

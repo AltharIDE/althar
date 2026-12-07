@@ -123,10 +123,12 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
   /** A clear the runtime answered without taking it off Scratch (something of it opened meanwhile) says so. */
   const checkCleared = async (task: Pick<BoardTask, 'taskId'>, title: string) => {
     // A read of the board's own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
+    // By its task's state, as the store has it: its card can still be the one worked out as it settled, its lead not yet stopped,
+    // until the board works it out again, which the move waits for.
     if (projectId !== null) {
       const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
       const now = after?.tasks.find((one) => one.taskId === task.taskId)
-      if (now !== undefined && now.scratch === true && now.phase !== 'settled') {
+      if (now !== undefined && now.scratch === true && now.state === 'open') {
         drop(task.taskId)
         setFailed(asidesText.clearFailed(title, asidesText.stillOpen))
         return
@@ -351,6 +353,11 @@ export function useAsides({
   const first = open.kind === 'new' ? open.taskId : sent !== null && !sentDone ? sent : null
   // Who leads the new one open: the person's pick for it, or else the coordinator's composer's.
   const own = open.kind === 'new' && picked?.taskId === open.taskId ? picked.lead : lead
+  // An aside as the board has it, which a pill and a move are of: on Scratch, or one that waits on the person, which is still
+  // an aside though the board lists it under Needs you. None until the board has read it.
+  const held = (taskId: string) =>
+    scratch.find((candidate) => candidate.taskId === taskId) ??
+    tasks.find((candidate) => candidate.taskId === taskId && opensInPlace(candidate))
 
   const start = (taskId: string, quote: string | null) => {
     if (projectId === null || lead === null) return
@@ -379,12 +386,8 @@ export function useAsides({
   /** A pill: the coordinator's conversation, by null, or an aside's. */
   const pick = (taskId: string | null) => {
     if (open.kind === 'new' && open.taskId === taskId) return
-    // One that waits on the person is still an aside, though the board lists it under Needs you: its card's Answer opens it here.
-    const one =
-      taskId === null
-        ? undefined
-        : (scratch.find((candidate) => candidate.taskId === taskId) ??
-          tasks.find((candidate) => candidate.taskId === taskId && opensInPlace(candidate)))
+    // One that waits on the person opens here too, as its card's Answer opens it.
+    const one = taskId === null ? undefined : held(taskId)
     if (one === undefined) return setOpened(COORDINATOR)
     setOpened(
       one.unsaid === true
@@ -482,7 +485,7 @@ export function useAsides({
     if (open.kind !== 'coordinator' && taskIds.includes(open.taskId)) setOpened(COORDINATOR)
     const saidHere = (taskId: string) => landing.current.has(taskId) || taskId === sent || taskId === said?.taskId
     const cleared = taskIds.flatMap((taskId) => {
-      const one = scratch.find((candidate) => candidate.taskId === taskId)
+      const one = held(taskId)
       if (!saidHere(taskId)) return one === undefined || one.unsaid === true ? [] : [one]
       const title = one !== undefined && one.title !== '' ? one.title : said?.taskId === taskId ? said.title : ''
       return [{ taskId, title }]
@@ -491,9 +494,12 @@ export function useAsides({
     moves.clear(cleared, landing.current)
   }
 
-  /** Make it a task: it flies to the board at once, as work, and the pane goes back to the coordinator. */
+  /**
+   * Make it a task: it flies to the board at once, as work, and the pane goes back to the coordinator. Offered on the one open
+   * once the board has it (`movable`): until then there is no card of it to put there.
+   */
   const makeTask = (taskId: string) => {
-    const one = scratch.find((candidate) => candidate.taskId === taskId)
+    const one = held(taskId)
     if (one === undefined) return
     if (open.kind !== 'coordinator' && open.taskId === taskId) setOpened(COORDINATOR)
     moves.makeTask(one)
@@ -515,6 +521,8 @@ export function useAsides({
     say,
     clear,
     makeTask,
+    /** Whether the aside open can be made a task now: the board has it, so the press puts its card there at once. */
+    movable: open.kind === 'aside' && held(open.taskId) !== undefined,
     back: () => setOpened(COORDINATOR),
     dropQuote: () => setOpened((current) => (current.kind === 'new' ? { ...current, quote: null } : current)),
   }
@@ -689,6 +697,7 @@ export function AsideConversation({
   onBack,
   onOpenTask,
   onMakeTask,
+  movable,
   failed,
 }: {
   threadId: string
@@ -696,6 +705,8 @@ export function AsideConversation({
   onOpenTask: (threadId: string) => void
   /** Make it a task: it leaves for the board at once (`useAsides`). */
   onMakeTask: (taskId: string) => void
+  /** Whether the board has it to make a task of (`useAsides`): its move is offered from then. */
+  movable: boolean
   /** Why the person's last move on an aside failed, over the composer; null for none. */
   failed: ReactNode
 }) {
@@ -713,7 +724,7 @@ export function AsideConversation({
       onOpenTask={onOpenTask}
       aside={{
         bar:
-          task === undefined || task.scratch !== true || task.phase === 'settled' ? null : (
+          task === undefined || task.scratch !== true || task.phase === 'settled' || !movable ? null : (
             <AsideMoves
               onMakeTask={() => onMakeTask(task.id)}
               {...(quoted ? { note: asidesText.quoting } : askedAt === null ? {} : { note: asidesText.asked(ago(askedAt)) })}
