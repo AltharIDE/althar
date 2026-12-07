@@ -1255,6 +1255,68 @@ describe('a lead merging its own task’s pull request, on the person’s word i
     }).pipe(Effect.provide(layer(service)))
   })
 
+  it.live('one the queue dropped goes back in on the person’s word in its lead’s thread, and on nothing else', () => {
+    const { service, pull, did } = leadsHost()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const coordinator = yield* opened(working)
+      const number = pull('Retry refunds')
+      const { lead } = yield* leadOf(coordinator, number)
+      service.mergeQueue()
+      // Put in the queue on the host, by the person's own press there, and dropped by it for a runner's hiccup.
+      did.enqueueByHand(number)
+      did.dequeue(number, 'other')
+      // News, the lead's own judgment or a check's words give no word: nothing goes in.
+      const heard = yield* turn(lead, 'news', 'The merge queue took PR #1 out.')
+      assert.match(yield* merge(lead, { head: `head-${number}`, message: heard }), /person's message in this turn/)
+      assert.match(yield* merge(lead, { head: `head-${number}` }), /Name the person’s message/)
+      assert.deepStrictEqual(did.merged, [])
+      // The person tells its lead, in its thread: it goes back in, through the host's queue, at the head the lead read.
+      const message = yield* turn(lead, 'person', 'Put it back in the queue')
+      assert.match(yield* merge(lead, { head: `head-${number}`, message }), /is in main’s merge queue at head-1/)
+      assert.deepStrictEqual(
+        did.merged.map((one) => [one.number, one.how, one.head]),
+        [[number, 'queue', 'head-1']],
+      )
+
+      // Queued on the lead's errand, and sent back by the queue's build: the line waits, and never puts it back by itself.
+      did.queueCommit(number, 'group-1')
+      did.dequeue(number, 'checks')
+      yield* sweep(coordinator)
+      yield* sweep(coordinator)
+      const first = (yield* errandsOf(lead)).get(number)?.id ?? ''
+      assert.include((yield* news(lead)).at(-1), 'it goes back in only on their fresh word, with merge_pull_request on their message')
+      assert.lengthOf(did.merged, 1)
+      // Their fresh word puts it back, as a new errand of its own, and the one it sent back gives way to it.
+      const again = yield* turn(lead, 'person', 'That was a flake, queue it again')
+      assert.match(yield* merge(lead, { head: `head-${number}`, message: again }), /is in main’s merge queue at head-1/)
+      assert.deepStrictEqual(
+        did.merged.map((one) => [one.number, one.how]),
+        [
+          [number, 'queue'],
+          [number, 'queue'],
+        ],
+      )
+      const second = (yield* errandsOf(lead)).get(number)?.id ?? ''
+      assert.notStrictEqual(second, first)
+      const sql = yield* SqlClient.SqlClient
+      const [gaveWay] = yield* sql<{ state: string; reason: string }>`SELECT state, reason FROM errands WHERE id = ${first}`
+      assert.deepStrictEqual(gaveWay, {
+        state: 'cancelled',
+        reason: 'Put back in main’s merge queue on the person’s word, which a new errand keeps.',
+      })
+      // It lands: the errand the person's fresh word kept is done, the lead woken for its step alone, and the coordinator for none.
+      service.mergeByHand(number)
+      yield* sweep(coordinator)
+      const landed = (yield* news(lead)).at(-1) ?? ''
+      assert.include(landed, `Errand ${second}, step merge`)
+      assert.notInclude(landed, first)
+      assert.match(yield* takeStep(lead, second), /is merged into main/)
+      assert.strictEqual((yield* errandsOf(lead)).get(number)?.state, 'done')
+      assert.deepStrictEqual(yield* news(coordinator), [])
+    }).pipe(Effect.provide(layer(service)))
+  })
+
   it.live('its task settled on the merge, the tag step starts its lead again, which takes it: the coordinator hears none of it', () => {
     const { service, pull, did } = leadsHost()
     const { working } = hosted(['meridian', 'api'])
