@@ -88,7 +88,7 @@ const warnings = (threadId: string) =>
   Effect.map(items(threadId), (rows) =>
     rows.flatMap((item) =>
       item.kind === 'notice' && item.content.severity === 'warning'
-        ? [{ title: String(item.content.title), details: String(item.content.details ?? '') }]
+        ? [{ title: String(item.content.title), details: typeof item.content.details === 'string' ? item.content.details : '' }]
         : [],
     ),
   )
