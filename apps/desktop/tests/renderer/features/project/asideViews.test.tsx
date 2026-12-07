@@ -1,12 +1,10 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardTask, type SearchDocument } from '@althar/contracts'
 
 import {
-  AskInAside,
   AsideConversation,
   AsideMoveFailed,
   AsideQuote,
@@ -304,84 +302,6 @@ describe('an aside’s own conversation', () => {
   })
 })
 
-describe('starting an aside from the coordinator’s words', () => {
-  function Conversation({ onAsk }: { onAsk: (quote: string) => void }) {
-    const root = useRef<HTMLDivElement>(null)
-    return (
-      <>
-        <div ref={root}>
-          <article>
-            <p>It retries in two places.</p>
-          </article>
-          <p>The person’s words.</p>
-        </div>
-        <article>Another conversation.</article>
-        <AskInAside within={root} onAsk={onAsk} />
-      </>
-    )
-  }
-
-  const select = (element: Element) => {
-    const range = document.createRange()
-    range.selectNodeContents(element)
-    range.getBoundingClientRect = () => new DOMRect(10, 20, 200, 30)
-    const selection = document.getSelection()
-    selection?.removeAllRanges()
-    selection?.addRange(range)
-    fireEvent.mouseUp(document)
-  }
-
-  it('quotes selected agent words and clears the selection once the aside takes them', async () => {
-    const onAsk = vi.fn()
-    render(<Conversation onAsk={onAsk} />)
-    select(screen.getByText('It retries in two places.'))
-    const ask = await screen.findByRole('button', { name: 'Ask in an aside' })
-    // Pressing it keeps the selection in place until the quote has been taken.
-    expect(fireEvent.mouseDown(ask)).toBe(false)
-    expect(document.getSelection()?.toString()).toBe('It retries in two places.')
-    await userEvent.click(ask)
-    expect(onAsk).toHaveBeenCalledExactlyOnceWith('It retries in two places.')
-    expect(document.getSelection()?.rangeCount).toBe(0)
-    expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull()
-  })
-
-  it('offers no aside for the person’s words or another conversation, and hides it on scroll or an empty selection', async () => {
-    render(<Conversation onAsk={vi.fn()} />)
-    select(screen.getByText('It retries in two places.'))
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    select(screen.getByText('The person’s words.'))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull())
-    select(screen.getByText('It retries in two places.'))
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    select(screen.getByText('Another conversation.'))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull())
-    select(screen.getByText('It retries in two places.'))
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    fireEvent.scroll(document)
-    expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull()
-    select(screen.getByText('It retries in two places.'))
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    document.getSelection()?.removeAllRanges()
-    fireEvent.keyUp(document)
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull())
-  })
-
-  it('caps a long quotation, and stops watching once the conversation closes', async () => {
-    const onAsk = vi.fn()
-    const view = render(<Conversation onAsk={onAsk} />)
-    const message = screen.getByText('It retries in two places.')
-    message.textContent = 'A'.repeat(700)
-    select(message)
-    await userEvent.click(await screen.findByRole('button', { name: 'Ask in an aside' }))
-    expect(onAsk).toHaveBeenCalledWith(`${'A'.repeat(600)}…`)
-    select(message)
-    await screen.findByRole('button', { name: 'Ask in an aside' })
-    view.unmount()
-    fireEvent.keyUp(document)
-    expect(screen.queryByRole('button', { name: 'Ask in an aside' })).toBeNull()
-  })
-})
-
 describe('an aside’s quote and a refused move', () => {
   it('shows the quotation with a way to drop it', async () => {
     const onDrop = vi.fn()
@@ -389,6 +309,11 @@ describe('an aside’s quote and a refused move', () => {
     expect(screen.getByText('The client waits.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Drop the quote' }))
     expect(onDrop).toHaveBeenCalledOnce()
+  })
+
+  it('shows a quote of code as its words, without the fences, backticks and quote marks its Markdown has', () => {
+    render(<AsideQuote quote={'Add the column to `retries`:\n\n> Twice.\n\n```\nalter table retries\n```'} onDrop={vi.fn()} />)
+    expect(screen.getByText('Add the column to retries: Twice. alter table retries')).toBeTruthy()
   })
 
   it('shows why starting failed and lets the person dismiss it', async () => {
