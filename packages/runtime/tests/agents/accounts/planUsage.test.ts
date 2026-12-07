@@ -102,6 +102,25 @@ const logged = () => {
   return { lines, layer: Logger.layer([logger]) }
 }
 
+describe('an agent turned off', () => {
+  it.effect('has no row and is never asked, whatever its accounts last said, until it is turned on again', () => {
+    let asked = 0
+    return Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const models = yield* Models
+      assert.isDefined(accountOf(yield* usage.now(true), 'codex'))
+      const before = asked
+      yield* models.setAgentOff({ agentId: 'codex', off: true })
+      const off = yield* usage.now(true)
+      assert.isUndefined(accountOf(off, 'codex'))
+      assert.isUndefined(accountOf(yield* usage.now(), 'codex'))
+      assert.strictEqual(asked, before)
+      yield* models.setAgentOff({ agentId: 'codex', off: false })
+      assert.isDefined(accountOf(yield* usage.now(true), 'codex'))
+    }).pipe(Effect.provide(withUsage({ readAgent: async () => ((asked += 1), read(used(40))) })))
+  })
+})
+
 describe('Codex’s plan, asked of its app-server', () => {
   it.effect('shows the windows it reports, by length, with where they came from', () =>
     Effect.gen(function* () {

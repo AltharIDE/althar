@@ -4,7 +4,7 @@ import { Stuck, type StuckAttempt, type StuckWay } from '@althar/ui/thread'
 import { type ReactNode, useMemo, useState } from 'react'
 
 import type { StuckAnswer } from '../../../data/client'
-import { useModels } from '../../../data/models'
+import { useAgentsOff, useModels } from '../../../data/models'
 import { canPick } from '../../../shared/models/agents'
 import { ModelsBrowser } from '../../../shared/models/ModelChoice'
 import { catalogOf, defaultPins, handOnChoice, handOnModels, infoOf, useModelPrefs, withoutModel } from '../../../shared/models/models'
@@ -326,6 +326,7 @@ function StuckCard({
   const asked = asking || stuck.cause?.askedAt !== undefined
   const providerName = useProviderNames()
   const { name: where } = useHomeName()
+  const off = useAgentsOff()
   const agent = agentName(stuck.agentId) || 'The agent'
   // A provider within the agent refused it: said by its name and the model's, and signed in to by its name.
   const provider =
@@ -368,7 +369,7 @@ function StuckCard({
   const offers = (way: StuckWay) => ways.includes(way)
   const out = stuck.why === 'usage_limit'
   const fixing =
-    fix === 'signIn' && stuck.agentId !== null && onSignIn !== undefined
+    fix === 'signIn' && stuck.agentId !== null && !off.has(stuck.agentId) && onSignIn !== undefined
       ? {
           fix: {
             label: provider === undefined ? text.fix.signIn : text.fix.provider(provider),
