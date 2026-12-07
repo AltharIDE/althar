@@ -31,6 +31,9 @@ import { repository, runtime, tick } from '../../support/support'
  */
 const BEFORE_0110 = [
   'DROP TABLE sandbox_places',
+  'DELETE FROM schema_migrations WHERE migration_id = 119',
+  'ALTER TABLE decisions DROP COLUMN sender_device_id',
+  'ALTER TABLE decisions DROP COLUMN sender_kind',
   'DELETE FROM schema_migrations WHERE migration_id = 118',
   'ALTER TABLE review_drafts DROP COLUMN instructions',
   'DELETE FROM schema_migrations WHERE migration_id = 117',
@@ -62,7 +65,7 @@ const BEFORE_0110 = [
 ]
 
 describe('a store the release before made', () => {
-  it.live('reads its task’s card, the question in the coordinator’s thread, the call waiting, its links and its feed', () =>
+  it.live('reads its task’s card, the questions in the coordinator’s thread, the call waiting, its links and its feed', () =>
     Effect.acquireUseRelease(
       Effect.sync(() => mkdtempSync(join(tmpdir(), 'althar-before-'))),
       (directory) =>
@@ -86,6 +89,7 @@ describe('a store the release before made', () => {
 
           // As the release before kept it: the card's task, and a question's call, thread and session, only in their JSON.
           const attentionId = `attn_${'a'.repeat(32)}`
+          const answeredId = `attn_${'e'.repeat(32)}`
           yield* Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             for (const statement of BEFORE_0110) yield* sql.unsafe(statement)
@@ -118,6 +122,44 @@ describe('a store the release before made', () => {
               }),
               state: 'open',
               createdAt,
+            })}`
+            // A question the person answered, whose decision kept no more than who answered it.
+            const [home] = yield* sql<{ personId: string }>`SELECT person_id FROM runtime_homes`
+            const answeredItem = `item_${'e'.repeat(32)}`
+            yield* sql`INSERT INTO thread_items ${sql.insert({
+              id: answeredItem,
+              projectId: made.projectId,
+              threadId: made.threadId,
+              sequence: (last?.sequence ?? 0) + 2,
+              kind: 'question',
+              content: JSON.stringify({ attentionId: answeredId, message: 'Which region did it run in?', toolCallId: null, fields }),
+              createdAt,
+            })}`
+            yield* sql`INSERT INTO attention_requests ${sql.insert({
+              id: answeredId,
+              projectId: made.projectId,
+              kind: 'question',
+              payload: JSON.stringify({
+                threadId: made.threadId,
+                sessionId: '',
+                itemId: answeredItem,
+                toolCallId: null,
+                message: 'Which region did it run in?',
+                fields,
+                answers: { region: { values: [], words: 'eu-west' } },
+              }),
+              state: 'answered',
+              createdAt,
+              answeredAt: createdAt,
+            })}`
+            yield* sql`INSERT INTO decisions ${sql.insert({
+              id: `dec_${'f'.repeat(32)}`,
+              projectId: made.projectId,
+              attentionRequestId: answeredId,
+              outcome: 'answer',
+              reason: 'eu-west',
+              decidedByActorId: home?.personId ?? '',
+              decidedAt: createdAt,
             })}`
             // Its task's lead's report, its step only in its JSON.
             const [own] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${made.taskId} AND kind = 'task'`
@@ -165,7 +207,15 @@ describe('a store the release before made', () => {
             assert.deepStrictEqual(shown, [
               { kind: 'task', taskId: made.taskId },
               { kind: 'question', state: 'open', message: 'Where should it run?', toolCallId: null },
+              { kind: 'question', state: 'answered', message: 'Which region did it run in?', toolCallId: null },
             ])
+            // The answer given before decisions kept where says nothing of where, and its decision keeps neither.
+            const answered = items.find((item) => item.kind === 'question' && item.content.attentionId === answeredId)
+            assert.notProperty(answered?.content ?? {}, 'answeredFrom')
+            assert.deepStrictEqual(
+              yield* sql`SELECT sender_kind, sender_device_id FROM decisions WHERE attention_request_id = ${answeredId}`,
+              [{ senderKind: null, senderDeviceId: null }],
+            )
             const { calls } = yield* queries.waiting
             assert.deepInclude(
               calls.map((call) => ({ id: call.id, threadId: call.threadId })),

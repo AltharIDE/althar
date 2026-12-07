@@ -421,6 +421,8 @@ export const runtime = (
     readonly setups?: SetupOptions
     /** How this computer's load is read. */
     readonly load?: LoadOptions
+    /** How often the search index looks for what changed, once it has caught up: every 300 milliseconds unless a test says. */
+    readonly finderEvery?: Duration.Duration
     /** How plan usage is read from each agent. */
     readonly usage?: PlanUsageOptions
     /** When a lead that ended its turn counts as done, and how long a round waits for one that isn't. */
@@ -504,6 +506,7 @@ export const runtime = (
     ...(more.editors === undefined ? {} : { editors: more.editors }),
     setups: { shell: '/bin/sh', ...more.setups },
     ...(more.load === undefined ? {} : { load: more.load }),
+    ...(more.finderEvery === undefined ? {} : { finderEvery: more.finderEvery }),
     // No test reads a real sign-in: a provider's usage endpoint answers that there is none, unless a test says.
     usage: { readEndpoint: () => Promise.resolve({ kind: 'none' as const }), ...more.usage },
     // A round waits a moment, not two seconds, for its lead to report what it left running after its turn: the fake

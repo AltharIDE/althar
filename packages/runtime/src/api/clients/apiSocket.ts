@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { API_VERSION, ApiError, ClientChallenge, ClientSignature, HomeId, clientChallengeMessage, codedError } from '@althar/contracts'
+import { cleanUp } from '@althar/provider-adapters'
 import { Cause, Effect, Layer, Option, Schema, type Scope } from 'effect'
 
 import { connection } from '../api'
 import { ClientIdentities } from './identities'
 import { Instance } from '../../store/instance/instance'
+import { senderOf } from '../../store/instance/clientContext'
 
 import {
   AUTH_FRAME_LIMIT,
@@ -57,9 +59,7 @@ const accept = (port: SocketPort, secret: string) =>
     yield* identities.check(identity)
     port.setFrameLimit(MAX_SOCKET_FRAME)
     port.post({ type: 'Authenticated', identity, apiVersion: API_VERSION })
-    const sender =
-      identity.role === 'paired_device' ? { kind: 'paired_device' as const, deviceId: identity.deviceId } : { kind: 'socket' as const }
-    yield* untilPortCloses(port, Layer.launch(connection(port, sender, identity)))
+    yield* untilPortCloses(port, Layer.launch(connection(port, senderOf(identity), identity)))
   })
 
 /** A fresh private socket per launch; the descriptor is published only after the server is listening. No network interface is opened. */
@@ -84,7 +84,7 @@ export const listenLocalApi = (
     })
     const socketDirectory = yield* Effect.acquireRelease(
       Effect.tryPromise({ try: () => fs.mkdtemp(join(tmpdir(), 'althar-api-')), catch: unavailable }),
-      (directory) => Effect.promise(() => fs.rm(directory, { recursive: true, force: true })).pipe(Effect.ignore),
+      (directory) => cleanUp(directory, "where the API's socket was"),
     )
     const address =
       process.platform === 'win32' ? `\\\\.\\pipe\\althar-${randomBytes(16).toString('hex')}` : join(socketDirectory, 'api.sock')
@@ -143,10 +143,11 @@ export const listenLocalApi = (
     const temporary = join(directory, `endpoint-${randomBytes(8).toString('hex')}.tmp`)
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
-        await fs.rm(temporary, { force: true })
+        // Files alone: the one written aside is usually renamed already.
+        await fs.unlink(temporary).catch(() => undefined)
         const current: unknown = JSON.parse(await fs.readFile(descriptor, 'utf8'))
         if (typeof current === 'object' && current !== null && 'address' in current && current.address === address)
-          await fs.rm(descriptor, { force: true })
+          await fs.unlink(descriptor).catch(() => undefined)
       }).pipe(Effect.ignore),
     )
     yield* Effect.tryPromise({

@@ -4,7 +4,7 @@ import type { PathStep, TokenLocation } from './credentialStore'
 import { childEnvironment } from '../processes/process'
 import { ASKED_AGAIN } from '../signIn/signIn'
 import type { AgentDefinition, AgentId } from '../registry/registry'
-import { isoSeconds, record, Unrecognized, type UsageRead, type UsageWindow, windowKind } from './usage'
+import { isoSeconds, record, Unrecognized, type UsageChannel, type UsageRead, type UsageWindow, windowKind } from './usage'
 
 /*
  * Where each (agent, provider) pair's plan usage comes from
@@ -19,7 +19,7 @@ import { isoSeconds, record, Unrecognized, type UsageRead, type UsageWindow, win
 export type PlainSource =
   | { readonly kind: 'acp' }
   | { readonly kind: 'acp_extension'; readonly via: string }
-  | { readonly kind: 'agent'; readonly channel: 'codex-app-server' | 'opencode-usage-limits' }
+  | { readonly kind: 'agent'; readonly channel: UsageChannel | 'opencode-usage-limits' }
 
 /** Where a usage read takes the account's token from. */
 export type TokenSource =
@@ -361,7 +361,11 @@ export const usagePairs: ReadonlyArray<UsagePair> = deepFreeze([
     provider: 'github',
     pays: 'plan',
     classification: 'none',
-    sources: [none('Copilot shows its premium requests in its own window and in your GitHub settings, not to other apps.')],
+    // The server its SDK drives, for its premium requests; where that can't answer, why it has no reading, as before it was asked.
+    sources: [
+      { kind: 'agent', channel: 'copilot-sdk-server' },
+      none('Copilot shows its premium requests in its own window and in your GitHub settings, not to other apps.'),
+    ],
   },
   {
     agent: 'junie',

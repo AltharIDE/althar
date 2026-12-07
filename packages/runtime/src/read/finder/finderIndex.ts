@@ -1,9 +1,10 @@
 import type { FinderQuery, SearchDocument, SearchDocuments } from '@althar/contracts'
 import { Database } from '@althar/persistence-sqlite'
-import { Cause, Effect, Layer } from 'effect'
+import { Cause, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from '../../kit/background/background'
+import { RuntimeConfig } from '../../store/instance/config'
 import { matchOf, phaseRead, phasesNow } from '../../workspace/tasks/search'
 
 const sources = {
@@ -87,6 +88,7 @@ export const updateFinder = Effect.fn('Finder.index')(function* () {
 export const finderIndex = Layer.effectDiscard(
   Effect.gen(function* () {
     const services = yield* Effect.context<SqlClient.SqlClient | Database.ReadLane>()
+    const every = (yield* RuntimeConfig).finderEvery ?? Duration.millis(300)
     yield* (yield* Background).run('Finder.index', (loop) =>
       Effect.andThen(
         loop.sleep('300 millis'),
@@ -99,7 +101,7 @@ export const finderIndex = Layer.effectDiscard(
                 ),
               ),
             )
-            yield* loop.sleep(more ? '20 millis' : '300 millis')
+            yield* loop.sleep(more ? '20 millis' : every)
           }),
         ).pipe(Effect.provideContext(services)),
       ),
