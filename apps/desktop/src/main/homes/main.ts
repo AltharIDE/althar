@@ -17,7 +17,7 @@ import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
 import { ADD, addTo, askDialog, ownSkillsIn, PRESSED_AGAIN, shownOf } from './servers'
 import { homePictures } from './pictures'
-import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
+import { connectHomeProcess, dialed, inspectHomeProcess, pairHomeProcess } from './process'
 import { homePartition, homeWindowAllows } from '../ipc/policy'
 import { findRelease, findWorkerRelease, HOST_RELEASE_KEYS, newestHostVersion, workerRelease } from './release'
 import { canSetUp, homeSetups, nativeSetupSystem, runProgram } from './setup'
@@ -58,7 +58,10 @@ export const startHomeConnections = ({
   usage,
   attention: told,
   thisComputer,
+  relayed,
 }: {
+  /** Whether a home is reached through Althar's relay too, where its own address doesn't answer: the Accounts flag (dialed). */
+  readonly relayed: () => boolean
   /** What each home with a window open says needs the person, for main's notifications and count (attention.ts). */
   readonly attention: Pick<HomeAttentionEvents, 'heard' | 'gone'>
   /**
@@ -399,7 +402,7 @@ export const startHomeConnections = ({
         }
         const connection = connectHomeProcess(
           fork,
-          home,
+          dialed(home, relayed()),
           port1,
           {
             connected: (identity) => {
@@ -446,7 +449,7 @@ export const startHomeConnections = ({
       try {
         const client = connectHomeProcess(
           fork,
-          home,
+          dialed(home, relayed()),
           port1,
           {
             connected: (value) => {

@@ -1,7 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 
 import { ALL_OFF, type FeatureFlag, type FeatureFlags, flagsIn } from '../../../main/preferences/featureFlags'
-import { useServices } from '../../data/Services'
+import { type Host, useServices } from '../../data/Services'
 
 /*
  * The feature flags, as main handed them to this window and as one changes in any window (main/preferences/featureFlags.ts):
@@ -15,8 +15,10 @@ const never = () => () => {}
  * Every flag, as it stands: all off where the window was handed none. What the preload hands over is copied each time it
  * is read, so the window holds it by what it says, never by the object.
  */
-export const useFeatures = (): FeatureFlags => {
-  const { host } = useServices()
+export const useFeatures = (): FeatureFlags => useFeaturesOf(useServices().host)
+
+/** As `useFeatures`, from a host given, where what draws them has no services around it, as the homes' dialogs. */
+export const useFeaturesOf = (host: Pick<Host, 'features'>): FeatureFlags => {
   const said = useSyncExternalStore(host.features?.onChange ?? never, () => JSON.stringify(host.features?.now() ?? ALL_OFF))
   return useMemo(() => flagsIn(JSON.parse(said)), [said])
 }

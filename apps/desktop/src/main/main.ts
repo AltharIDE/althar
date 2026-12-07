@@ -195,9 +195,14 @@ const preferences = holdPreferences({
   },
 })
 
-/* Feature flags: all off in a packaged app, always; in a build from source, as the Feature flags menu left them (preferences/heldFeatureFlags.ts). */
+/*
+ * Feature flags: all off in a packaged app, always; in a build from source, as the Feature flags menu left them
+ * (preferences/heldFeatureFlags.ts). The end-to-end tests run it as a packaged app's where they ask
+ * (ALTHAR_AS_PACKAGED), to show a release ignores flags a profile kept on. Packaged builds leave this out.
+ */
+const asPackaged = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_AS_PACKAGED === '1'
 const features = holdFeatureFlags({
-  dev: !app.isPackaged,
+  dev: !app.isPackaged && !asPackaged,
   profile: () => locations().profile,
   changed: (flags) => {
     runtime.accounts()
@@ -254,10 +259,11 @@ const windows = startWindows({
   lastClosed: () => quit.lastClosed(),
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
-  featuresArg: features.arg,
 })
 
 const homes = startHomeConnections({
+  // Through Althar's relay too only while the person's Althar account is on (its feature flag), as everything of it.
+  relayed: () => features.on('accounts'),
   // Each home a window is open on says what needs the person here, as this computer's runtime does.
   attention: { heard: attention.homeHeard, gone: attention.homeGone },
   // This computer's own servers and skills, for a window on another home to offer there (homes/servers.ts).

@@ -14,6 +14,17 @@ export interface HomeProcess {
 export type ForkHomeProcess = () => HomeProcess
 const closedProblem = 'The home connection closed. Check the host and reconnect.'
 
+/**
+ * A home as it is dialed: through Althar's relay too, by the relay names kept with it, only where `relayed`, the person's
+ * Althar account being on (its feature flag, main/preferences/featureFlags.ts). Off, it's reached at its own address
+ * alone, as before the relay; its names stay kept, for when it is on again.
+ */
+export const dialed = (home: RemoteHome, relayed: boolean): RemoteHome => {
+  if (relayed || home.https?.relays === undefined) return home
+  const { relays: _kept, ...https } = home.https
+  return { id: home.id, name: home.name, homeId: home.homeId, https }
+}
+
 /** One SSH process owner per window, independent of the local runtime's lifecycle. */
 export const connectHomeProcess = (
   fork: ForkHomeProcess,

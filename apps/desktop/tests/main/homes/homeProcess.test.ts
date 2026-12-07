@@ -5,7 +5,7 @@ import { TestClock } from 'effect/testing'
 import { it as effectIt } from '@effect/vitest'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { connectHomeProcess, inspectHomeProcess, type HomeProcess } from '../../../src/main/homes/process'
+import { connectHomeProcess, dialed, inspectHomeProcess, type HomeProcess } from '../../../src/main/homes/process'
 
 const home = { id: `remote_${'1'.repeat(32)}`, name: 'Fixture', homeId: `home_${'2'.repeat(32)}`, ssh: { target: 'fixture' } }
 const status = { homeId: home.homeId, hostDeviceId: `dev_${'3'.repeat(32)}`, version: 'fixture', apiVersion: 1 }
@@ -116,3 +116,15 @@ effectIt.effect('bounds tunnel shutdown and ignores late readiness once stopping
     }),
   ),
 )
+
+it('dials a home through Althar’s relay only while accounts are on, keeping its relay names either way', () => {
+  const own = { origin: 'https://my-vps.test:6769', homeId: home.homeId, deviceId: `dev_${'4'.repeat(32)}`, tlsKeyPin: 'pin' }
+  const https = { ...own, relays: ['h-1.eu.relay.althar.ai'] }
+  const relayed = { id: home.id, name: home.name, homeId: home.homeId, https }
+  // Off, as a release has it: its own address alone, as before the relay.
+  expect(dialed(relayed, false).https).toEqual(own)
+  expect(relayed.https.relays).toEqual(['h-1.eu.relay.althar.ai'])
+  // On, its names go with it; a home with none, or over SSH, is as it is.
+  expect(dialed(relayed, true)).toBe(relayed)
+  expect(dialed(home, false)).toBe(home)
+})

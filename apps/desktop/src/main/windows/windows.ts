@@ -50,8 +50,6 @@ export interface WindowsOptions {
   readonly opened: () => void
   /** Opens a worker's preview a window's link asks for; whether it was one. */
   readonly preview: (window: BrowserWindow, url: string) => boolean
-  /** The feature flags, as the argument a window is handed as it opens (preferences/featureFlags.ts). */
-  readonly featuresArg: () => string
 }
 
 /** A smaller copy of a picture, drawn by Chromium's own decoder: a JPEG stays one, anything else becomes a PNG, keeping its transparency. */
@@ -175,8 +173,7 @@ export const startWindows = (options: WindowsOptions) => {
         preload: join(here, '../preload/preload.cjs'),
         ...(partition === undefined ? {} : { partition }),
         // What the desktop says of the window's buttons, for its first frame (desktop.ts); changes come as althar:chrome.
-        // And the feature flags, so it shows only what is on from its first frame (preferences/featureFlags.ts).
-        additionalArguments: [...chromeArgs(), options.featuresArg()],
+        additionalArguments: chromeArgs(),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,

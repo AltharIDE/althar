@@ -21,7 +21,7 @@ import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBr
 import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
 import type { Viewport } from '../main/browser/devices'
 import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
-import { type FeatureFlag, type FeatureFlags, featuresFromArgs, flagsIn } from '../main/preferences/featureFlags'
+import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
 import type { QuitAnswer } from '../main/quit/quitWork'
 import type { ReportChoices, ReportContext } from '../main/report/bundle'
 import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
@@ -29,7 +29,7 @@ import type { SlowFrames } from '../renderer/shared/window/frames'
 import type { PageKey, PageMove, PagePin, PageRun, PageState } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../overlay/ground'
-import { ask, hear, say } from './ipc'
+import { ask, askNow, hear, say } from './ipc'
 
 /*
  * The window's bridge to the main process, and nothing more: the port to the
@@ -92,8 +92,18 @@ hear('althar:chrome', (_event, next: unknown) => {
   for (const listener of chromes) listener(next)
 })
 
-/* The feature flags, as main handed them to this window and then as one changes (main/preferences/featureFlags.ts). */
-const handedFeatures = featuresFromArgs(process.argv)
+/*
+ * The feature flags, as main holds them as this page loads, and then as one changes (main/preferences/featureFlags.ts):
+ * read at once, so the first frame shows only what is on now, a reload after a change included. All off, with no way to
+ * change them, where main can't say.
+ */
+const handedFeatures = (() => {
+  try {
+    return featuresIn(askNow('althar:features-now'))
+  } catch {
+    return featuresIn(null)
+  }
+})()
 let featureFlags = handedFeatures.flags
 const featureListeners = new Set<(flags: FeatureFlags) => void>()
 hear('althar:feature-flags', (_event, next: unknown) => {

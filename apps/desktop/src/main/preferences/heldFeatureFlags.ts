@@ -1,14 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { answer } from '../ipc/ipc'
+import { answer, answerNow } from '../ipc/ipc'
 import {
   ALL_OFF,
   FEATURE_FLAGS_KEY,
   type FeatureFlag,
   type FeatureFlags,
   type FeaturesHanded,
-  featuresArg,
   flagsIn,
   isFeatureFlag,
 } from './featureFlags'
@@ -18,7 +17,8 @@ import { writePreference } from './preferences'
  * The feature flags (featureFlags.ts) as this launch holds them. A packaged app holds them all off, reads nothing and
  * answers no change: there is no way to turn one on. A build from source reads them as the main process starts (a
  * few bytes of desktop.json, before the runtime or a window needs them, so the first frame shows only what is on), and
- * the Feature flags menu changes one: kept, then acted on at once, in the runtime and in every window.
+ * the Feature flags menu changes one: kept, then acted on at once, in the runtime and in every window. Each page reads
+ * them as it loads (`althar:features-now`), so a page loaded again after a change never starts from an older one.
  */
 
 export interface FeatureFlagsOptions {
@@ -42,6 +42,8 @@ const keptIn = (profile: string): unknown => {
 export const holdFeatureFlags = ({ dev, profile, changed }: FeatureFlagsOptions) => {
   let flags: FeatureFlags = dev ? flagsIn(keptIn(profile())) : ALL_OFF
 
+  // Each page reads them as it loads, whatever build this is: a packaged app's are all off, with no way to change them.
+  answerNow('althar:features-now', (): FeaturesHanded => ({ flags, dev }))
   if (dev)
     answer('althar:set-feature-flag', async (_event, flag, on) => {
       if (!isFeatureFlag(flag) || typeof on !== 'boolean') throw new Error(`Althar has no feature flag ${String(flag)}.`)
@@ -58,7 +60,5 @@ export const holdFeatureFlags = ({ dev, profile, changed }: FeatureFlagsOptions)
     now: (): FeatureFlags => flags,
     /** Whether one is on. */
     on: (flag: FeatureFlag): boolean => flags[flag],
-    /** What a window is handed as it opens, as its argument. */
-    arg: () => featuresArg({ flags, dev } satisfies FeaturesHanded),
   }
 }

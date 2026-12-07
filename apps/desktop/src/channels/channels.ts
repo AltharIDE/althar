@@ -4,7 +4,7 @@ import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBr
 import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from '../homes/homes'
 import type { HostReleaseNews, OwnSkill, PairingInfo, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../main/preferences/appPreferences'
-import type { FeatureFlag, FeatureFlags } from '../main/preferences/featureFlags'
+import type { FeatureFlag, FeatureFlags, FeaturesHanded } from '../main/preferences/featureFlags'
 import type { Rect, Viewport } from '../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
@@ -189,6 +189,15 @@ export interface Asks {
   'althar:canvas-find': (threadId: string, part: { page: string; board: string; selector: string }) => CanvasPointed | null
   'althar:canvas-picture': (manifest: string) => string | null
   'althar:canvas-download': (request: CanvasDownload) => CanvasDownloaded
+}
+
+/**
+ * What the preload reads of the main process at once as each page loads, before its first frame (`sendSync`, `on` with
+ * `returnValue`): only what that frame must have right, and main answers from what it holds, never waiting.
+ */
+export interface Reads {
+  /** The feature flags as they stand now, and whether this is a build from source, which may change them (featureFlags.ts). */
+  'althar:features-now': () => FeaturesHanded
 }
 
 /** What the window tells the main process, which answers nothing (`send`, `on`). */

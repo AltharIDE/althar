@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ALL_OFF, featuresArg, featuresFromArgs, flagsIn } from '../../../../src/main/preferences/featureFlags'
+import { ALL_OFF, featuresIn, flagsIn } from '../../../../src/main/preferences/featureFlags'
 import { FeatureFlagsMenu } from '../../../../src/renderer/features/featureFlags/FeatureFlagsMenu'
 import { useFeature } from '../../../../src/renderer/shared/window/features'
 import { fakeClient, fakeHost, featuresHost } from '../../../fixtures'
@@ -16,13 +16,14 @@ function Accounts() {
 const shortcut = () => userEvent.keyboard('{Meta>}{Alt>}{Shift>}F{/Shift}{/Alt}{/Meta}')
 
 describe('feature flags', () => {
-  it('reads each flag on only where it is kept as on, and a window handed none has them all off', () => {
+  it('reads each flag on only where it is kept as on, and a page handed nothing it can read has them all off', () => {
     expect(flagsIn(undefined)).toEqual(ALL_OFF)
     expect(flagsIn({ accounts: 'yes', other: true })).toEqual({ accounts: false })
     expect(flagsIn({ accounts: true })).toEqual({ accounts: true })
-    expect(featuresFromArgs(['--other'])).toEqual({ flags: ALL_OFF, dev: false })
-    expect(featuresFromArgs(['--althar-features=nonsense'])).toEqual({ flags: ALL_OFF, dev: false })
-    expect(featuresFromArgs([featuresArg({ flags: { accounts: true }, dev: true })])).toEqual({ flags: { accounts: true }, dev: true })
+    expect(featuresIn(undefined)).toEqual({ flags: ALL_OFF, dev: false })
+    expect(featuresIn('nonsense')).toEqual({ flags: ALL_OFF, dev: false })
+    expect(featuresIn({ flags: { accounts: true }, dev: 'yes' })).toEqual({ flags: { accounts: true }, dev: false })
+    expect(featuresIn({ flags: { accounts: true }, dev: true })).toEqual({ flags: { accounts: true }, dev: true })
   })
 
   it('opens a small menu by its shortcut in a build from source, where Accounts turns on at once and everywhere', async () => {

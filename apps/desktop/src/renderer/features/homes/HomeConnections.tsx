@@ -14,6 +14,7 @@ import { PhonesDialog } from '../phones/PhonesDialog'
 import { SetupChip } from './SetUp'
 import { homesUi, livenessOf, openedAgo, useHomeSetup, useHomesOverview, useHomeState, useHomesUi } from './useHomes'
 import { useWindowHome } from './windowHome'
+import { useFeaturesOf } from '../../shared/window/features'
 import s from './Homes.module.css'
 
 /*
@@ -255,6 +256,8 @@ export function HomeConnections({ host }: { host: Host; ready?: boolean }) {
   const { dialog } = useHomesUi()
   const here = useHomeState(host.homes)
   const overview = useHomesOverview(host.homes)
+  // Whether Connect a home says the relay: the person's Althar account on (its feature flag), followed as it changes.
+  const accounts = useFeaturesOf(host).accounts
   useEffect(() => {
     const show = () => {
       const { chips } = homesUi.get()
@@ -277,7 +280,7 @@ export function HomeConnections({ host }: { host: Host; ready?: boolean }) {
         first={overview !== null && overview.homes.length === 0}
         onClose={close}
         said={host}
-        accounts={host.features?.now().accounts === true}
+        accounts={accounts}
       />
     )
   if (dialog === 'manage')
