@@ -405,9 +405,12 @@ export function Composer({
 
   /* Where the caret goes once words taken back or done again are in the field. */
   const caret = useRef<{ start: number; end: number } | null>(null)
-  /* Undo or Redo, of the words or an attachment, as one history: the field's own never runs beside it. */
+  /*
+   * Undo or Redo, of the words or an attachment, as one history: the field's own never runs beside it. None while
+   * dictating, as the read-only field had none: the words said are written where the caret was.
+   */
   const step = (kind: 'undo' | 'redo') => {
-    if (history === undefined) return
+    if (history === undefined || dictating) return
     const put = (words: { text: string; start: number; end: number }) => {
       caret.current = { start: words.start, end: words.end }
       onChange(words.text)
@@ -477,9 +480,13 @@ export function Composer({
     onChange(words)
     caretToEnd()
   }
-  /* What is done is not sent: the field empties as it is done, and the screen puts the words back where it couldn't be. */
+  /*
+   * What is done is not sent: the field empties as it is done, and the screen puts the words back where it couldn't be.
+   * Done, it is as a message sent: Undo brings back nothing from before it, for it to be done twice.
+   */
   const run = (does: () => void) => {
     setDismissed(null)
+    history?.clear()
     onChange('')
     does()
   }
@@ -840,15 +847,22 @@ export function Composer({
             onScroll={(e) => {
               if (commandWords.current) commandWords.current.scrollTop = e.currentTarget.scrollTop
             }}
+            // A composition starts a step of its own, whatever was typed just before it.
+            onCompositionStart={() => history?.cut()}
             onChange={(e) => {
               setDismissed(null)
               if (history !== undefined) {
                 const kind = (e.nativeEvent as Partial<InputEvent>).inputType ?? ''
                 const at = selected.current ?? { start: value.length, end: value.length }
                 selected.current = null
-                // Letters typed, or deleted one by one, go on in a run; a paste, a cut or a drop is a step of its own.
-                const typing =
-                  kind === 'insertText' ? 'insert' : kind === 'deleteContentBackward' || kind === 'deleteContentForward' ? 'delete' : null
+                // Letters typed, or deleted one by one, go on in a run, and a composition to its end; a paste, a cut or a drop is a step of its own.
+                const typing = composing(kind)
+                  ? 'compose'
+                  : kind === 'insertText'
+                    ? 'insert'
+                    : kind === 'deleteContentBackward' || kind === 'deleteContentForward'
+                      ? 'delete'
+                      : null
                 const field = e.target
                 history.wrote({ text: value, ...at }, { text: field.value, start: field.selectionStart, end: field.selectionEnd }, typing)
               }
@@ -1025,6 +1039,9 @@ export function historyKey(e: {
   if (is('y') && !isMac && !e.shiftKey) return 'redo'
   return null
 }
+
+/** Whether a change to the field's words is a step of an input method's composition: Chrome's and Firefox's, and Safari's as it ends. */
+const composing = (kind: string) => kind === 'insertCompositionText' || kind === 'insertFromComposition' || kind === 'deleteCompositionText'
 
 function micLabel(d: Dictation, t: ComposerText): string {
   if (d.busy) return t.dictateBusy

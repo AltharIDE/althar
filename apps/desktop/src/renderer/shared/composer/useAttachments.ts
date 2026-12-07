@@ -14,7 +14,18 @@ import { useState } from 'react'
 
 import { pictureUrl } from '../../../main/places/pictureAddress'
 import type { Host } from '../../data/Services'
-import { draftHistory, draftOf, nextImageId as next, setDraftDictated, setDraftFiles, setDraftImages, useDraftAttached } from './drafts'
+import {
+  draftHistory,
+  draftOf,
+  draftSent,
+  nextImageId as next,
+  readEnded,
+  setDraftDictated,
+  setDraftFiles,
+  setDraftImages,
+  useDraftAttached,
+  whenRead,
+} from './drafts'
 import { type Attached, metaOf, refusedText, text as filesText } from '../items/files'
 import { pictureOf, previewOf, readImage, remember, type Shrink, sentOf, shrinkInWindow, text } from '../items/images'
 
@@ -162,18 +173,6 @@ const readyOf = (attached: Extract<Attached, { ok: true }>): NonNullable<Waiting
   },
 })
 
-/*
- * What was taken off each draft and may come back with Undo, by id, as it is now: one still being read when it went
- * is read on, and comes back as read; null where its reading failed since, so there is nothing to bring back.
- */
-const away = new Map<string, Map<string, Waiting | WaitingFile | null>>()
-
-/** One whose reading ended: as read, or null where it failed. Taken off meanwhile, it comes back so with Undo. */
-const settleAway = (key: string, id: string, one: Waiting | WaitingFile | null) => {
-  const taken = away.get(key)
-  if (taken?.has(id) === true) taken.set(id, one)
-}
-
 /** Takes one off a draft's list, as a step Undo puts back where it was, as it was (`draftHistory`). */
 const takeOff = <T extends Waiting | WaitingFile>(
   key: string,
@@ -183,25 +182,27 @@ const takeOff = <T extends Waiting | WaitingFile>(
 ) => {
   const now = list()
   const at = now.findIndex((one) => one.id === id)
-  const one = now[at]
-  if (one === undefined) return
+  if (at < 0) return
   // Those before it, for it to come back after, whatever else comes and goes meanwhile.
   const before = now.slice(0, at).map((x) => x.id)
-  const taken = away.get(key) ?? new Map<string, Waiting | WaitingFile | null>()
-  away.set(key, taken)
+  // What Undo puts back: as it went, or as read where it was read meanwhile; null where its reading failed since.
+  let held: T | null = null
   const off = () => {
     const there = list().find((x) => x.id === id)
     if (there === undefined) return false
-    taken.set(id, there)
+    held = there
+    if (there.ready === null)
+      whenRead<T>(id, (read) => {
+        held = read
+      })
     set((all) => all.filter((x) => x.id !== id))
     return true
   }
   off()
   draftHistory(key).push({
     undo: () => {
-      const back = taken.get(id) as T | null | undefined
-      taken.delete(id)
-      if (back === null || back === undefined) return false
+      const back = held
+      if (back === null) return false
       set((all) => putBack(all, back, before))
       return true
     },
@@ -230,7 +231,7 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
       void readImage(file, shrink).then((read) => {
         if (!read.ok) {
           setNote(read.note)
-          settleAway(key, id, null)
+          readEnded(id, null)
           return setWaiting((now) => now.filter((one) => one.id !== id))
         }
         const { image } = read
@@ -239,7 +240,7 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
           name: image.name,
           ready: { data: image.data, picture: { ...pictureOf(image), digest: image.digest }, src: image.src },
         }
-        settleAway(key, id, ready)
+        readEnded(id, ready)
         setWaiting((now) => now.map((one) => (one.id === id ? ready : one)))
       })
   }
@@ -258,11 +259,11 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
         .then((attached) => {
           if (attached === null || !attached.ok) {
             setNote(attached === null ? (unread ?? filesText.unreadable(name)) : refusedText(attached))
-            settleAway(key, id, null)
+            readEnded(id, null)
             return setFiles((now) => now.filter((one) => one.id !== id))
           }
           const ready: WaitingFile = { id, name: attached.name, ready: readyOf(attached) }
-          settleAway(key, id, ready)
+          readEnded(id, ready)
           setFiles((now) => now.map((one) => (one.id === id ? ready : one)))
         })
   }
@@ -370,8 +371,7 @@ export function useAttachments(key: string, host: Attacher, shrink: Shrink = shr
       setWaiting(() => [])
       setFiles(() => [])
       // Sent: what was taken off before can't come back into the next message.
-      draftHistory(key).clear()
-      away.delete(key)
+      draftSent(key)
     },
     giveBack: (outgoing) => {
       const given = outgoing.pictures.flatMap((picture, index): ReadonlyArray<Waiting> => {

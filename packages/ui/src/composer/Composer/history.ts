@@ -5,8 +5,10 @@
  * has, so it can't say whether the next one is older than an attachment taken
  * off; the composer keeps them here instead, beside the attachments', and the
  * field's own Undo and Redo are this history's. Words typed on in one run are
- * one step, as the field has them; words put in otherwise (dictated, a
- * suggestion taken, a message given back) are a step each.
+ * one step, as the field has them, and so is one composition of an input
+ * method (a word converted, a syllable put together, a dead key's accent),
+ * however long it takes; words put in otherwise (dictated, a suggestion
+ * taken, a message given back) are a step each.
  *
  * The steps hold what they put back (the words, and the image itself with its
  * bytes and its crop), in the window's memory only, for as long as its draft
@@ -28,8 +30,11 @@ export interface ComposerStep {
   readonly redo: () => boolean | void
 }
 
-/** How words were changed: typed or deleted in a run that is one step, or otherwise (null): a step of its own. */
-export type ComposerTyping = 'insert' | 'delete' | null
+/**
+ * How words were changed: typed or deleted in a run that is one step, composed through an input method (one step for
+ * the whole composition), or otherwise (null): a step of its own.
+ */
+export type ComposerTyping = 'insert' | 'delete' | 'compose' | null
 
 /** A composer's history of its words and attachments (`Composer`'s `history`). */
 export interface ComposerHistory {
@@ -37,6 +42,8 @@ export interface ComposerHistory {
   push: (step: ComposerStep) => void
   /** The words changed, from `before`: a step, or the last one gone on, where it is typing that goes on. */
   wrote: (before: ComposerWords, after: ComposerWords, typing?: ComposerTyping) => void
+  /** What is written next is a step of its own, not the last one gone on: as a composition starts. */
+  cut: () => void
   /** The words as this history last knew them; undefined where it knows none yet, as before its composer first shows, or once sent. */
   known: () => ComposerWords | undefined
   /** Takes back the last step: an attachment's itself, the words' by `put`. False where there was none. */
@@ -95,15 +102,14 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
       redoing.length = 0
       const top = undoing.at(-1)
       const at = now()
-      // Typing on, in the same run: one step, as the field has it. A new line starts another.
+      // Typing on, in the same run: one step, as the field has it. A new line or a pause starts another; a composition goes on to its end.
       const joins =
         joinable &&
         typing !== null &&
         top?.kind === 'words' &&
         top.typing === typing &&
         top.after.text === before.text &&
-        at - top.at < PAUSE &&
-        !after.text.slice(before.start, after.start).includes('\n')
+        (typing === 'compose' || (at - top.at < PAUSE && !after.text.slice(before.start, after.start).includes('\n')))
       joinable = typing !== null
       if (joins) {
         top.after = after
@@ -111,6 +117,9 @@ export const createComposerHistory = (now: () => number = Date.now): ComposerHis
         return
       }
       keep(undoing, { kind: 'words', before, after, typing, at })
+    },
+    cut: () => {
+      joinable = false
     },
     known: () => words,
     undo: (put) => move(undoing, redoing, true, put),

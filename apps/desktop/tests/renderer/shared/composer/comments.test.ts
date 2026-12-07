@@ -28,8 +28,8 @@ import {
   withComments,
 } from '../../../../src/renderer/shared/composer/comments'
 import { draftCrop } from '../../../../src/renderer/shared/composer/draftCrops'
-import { draftHistory, draftOf, setDraftText } from '../../../../src/renderer/shared/composer/drafts'
-import type { ReadImage } from '../../../../src/renderer/shared/items/images'
+import { draftHistory, draftOf, setDraftText, whenRead } from '../../../../src/renderer/shared/composer/drafts'
+import type { ReadImage, Shrink } from '../../../../src/renderer/shared/items/images'
 
 /*
  * Comments gathered for a conversation's agent (ADR-100): kept by the
@@ -216,18 +216,37 @@ describe('comments waiting in a draft', () => {
     const write = vi.spyOn(draftCrop, 'write').mockResolvedValue('kept')
     const on = { kind: 'page', picked, address: 'https://example.com/', viewport: 'fit' } as const
     const history = (key: string) => draftHistory(key)
+    /* A crop too large to send as it is, read once the test lets its making smaller end. */
+    const held = () => {
+      let done = () => {}
+      const read = new Promise<void>((resolve) => {
+        done = resolve
+      })
+      const shrink: Shrink = async () => {
+        await read
+        return { bytes: png(616, 80), type: 'image/png' }
+      }
+      return { shrink, done }
+    }
     try {
       // Back at once, while its crop is still read: the crop lands on it, and is kept.
-      savePageComment('thread:soon', null, 'Soon', on, dataUrl(png(616, 80)))
+      const soon = held()
+      savePageComment('thread:soon', null, 'Soon', on, dataUrl(png(4000, 520)), soon.shrink)
       takeOff('thread:soon', commentsOf('thread:soon')[0]?.id ?? '')
       expect(history('thread:soon').undo(() => undefined)).toBe(true)
+      expect(commentsOf('thread:soon')[0]?.crop).toBeNull()
+      soon.done()
       await waitFor(() => expect(commentsOf('thread:soon')[0]?.crop).toMatchObject({ width: 616, height: 80 }))
       expect(write).toHaveBeenCalled()
       // Back once the crop was read meanwhile: it comes back with it.
       write.mockClear()
-      savePageComment('thread:later', null, 'Later', on, dataUrl(png(616, 80)))
-      takeOff('thread:later', commentsOf('thread:later')[0]?.id ?? '')
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      const later = held()
+      savePageComment('thread:later', null, 'Later', on, dataUrl(png(4000, 520)), later.shrink)
+      const gone = commentsOf('thread:later')[0]
+      takeOff('thread:later', gone?.id ?? '')
+      const read = new Promise((resolve) => whenRead(gone?.cropId ?? '', resolve))
+      later.done()
+      await read
       expect(write).not.toHaveBeenCalled()
       expect(history('thread:later').undo(() => undefined)).toBe(true)
       expect(commentsOf('thread:later')[0]).toMatchObject({ note: 'Later', crop: { width: 616, height: 80 } })

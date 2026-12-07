@@ -33,7 +33,7 @@ import { useServices } from '../../data/Services'
 import { catalogRead } from '../finder/catalog'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, useSetDraft } from '../../shared/composer/drafts'
+import { draftKey, draftSent, useSetDraft } from '../../shared/composer/drafts'
 import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { pillOf, runIdOf } from '../../shared/tasks/running'
 import { queuedOf, queueShown, readingLocallyOf, readingNow } from '../../shared/items/items'
@@ -700,6 +700,7 @@ export function ProjectView({
   /** The person's first words in a new aside, sent to it, which opens; the words come back where they couldn't go. */
   const startAside = (body: string) => {
     if (body.trim() === '') return
+    draftSent(draftOf)
     setDraft('')
     void asides.say(body).then(
       (went) => {
@@ -731,6 +732,7 @@ export function ProjectView({
   const send = (body: string, now: boolean) => {
     // Asking to clear the chat is not said to the coordinator.
     if (clearing.command(body)) {
+      draftSent(draftOf)
       setDraft('')
       return
     }

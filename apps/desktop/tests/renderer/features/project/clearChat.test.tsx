@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { isMac } from '@althar/ui/foundations'
 import { ApiError, type ConversationView, type CoordinatorSnapshot, type ThreadItem } from '@althar/contracts'
 
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
@@ -85,6 +86,9 @@ describe('/clear in the composer', () => {
     await userEvent.keyboard('{Escape}')
     expect(client.clearView).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(composer)
+    // Done as a command, as a message sent: Undo doesn't bring it back to be done twice.
+    await userEvent.keyboard(isMac ? '{Meta>}z{/Meta}' : '{Control>}z{/Control}')
+    expect((composer as HTMLTextAreaElement).value).toBe('')
   })
 
   it('clears only the view once that is pressed', async () => {

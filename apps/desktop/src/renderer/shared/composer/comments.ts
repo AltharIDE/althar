@@ -10,7 +10,7 @@ import { shownAddress } from '../../../main/browser/addresses'
 import { elementLine, onLine, selectorLine, sized, sizeLine } from '../../../main/browser/elementWords'
 import { CanvasAnchor, LINE_COMMENTS, LineComment, type Picture, type SentCanvasComment, type SentImage } from '@althar/contracts'
 import { draftCrop } from './draftCrops'
-import { draftHistory } from './drafts'
+import { draftHistory, readEnded, whenRead } from './drafts'
 import { pictureOf, type ReadImage, readImage, remember, type Shrink, sentOf, shrinkInWindow } from '../items/images'
 
 /*
@@ -239,9 +239,6 @@ export const drop = (key: string, id: string) => {
   removeCrop(one.cropId)
 }
 
-/* Comments taken off a composer that may come back with Undo, by their crop: one whose crop was being read comes back with it read. */
-const away = new Map<string, GatheredComment>()
-
 /** Takes a comment off its composer, as a step Undo puts back where it was, its crop with it (`draftHistory`). */
 export const takeOff = (key: string, id: string) => {
   const thread = threadOf(key)
@@ -249,17 +246,21 @@ export const takeOff = (key: string, id: string) => {
   if (one === undefined) return
   // Those before it, for it to come back after, whatever else comes and goes meanwhile.
   const before = thread.all.slice(0, thread.all.indexOf(one)).map((comment) => comment.id)
+  // What Undo puts back: as it went, or with its crop where that was read meanwhile.
+  let held = one
   const off = (comment: GatheredComment) => {
-    if (comment.cropId !== undefined) away.set(comment.cropId, comment)
+    held = comment
+    if (comment.cropId !== undefined && threadOf(key).reading.has(comment.cropId))
+      whenRead<ReadImage>(comment.cropId, (crop) => {
+        held = { ...held, crop, cropLost: crop === null }
+      })
     drop(key, comment.id)
   }
   off(one)
-  let gone = one
   draftHistory(key).push({
     undo: () => {
       const now = threadOf(key)
-      const back = gone.cropId === undefined ? gone : (away.get(gone.cropId) ?? gone)
-      if (back.cropId !== undefined) away.delete(back.cropId)
+      const back = held
       change(key, now, putBack(now.all, back, before))
       // Its crop is kept again where it was, so the comment outlives a restart as it did before it went.
       if (back.crop !== null && back.cropId !== undefined) void draftCrop.write(back.cropId, back.crop).catch(() => undefined)
@@ -267,7 +268,6 @@ export const takeOff = (key: string, id: string) => {
     redo: () => {
       const there = threadOf(key).shown.find((comment) => comment.id === id)
       if (there === undefined) return false
-      gone = there
       off(there)
       return true
     },
@@ -360,7 +360,7 @@ const needsCrop = (one: GatheredComment): one is GatheredComment & { readonly cr
 /** A crop still loading holds Send just like an image being read. */
 export const readingCommentCrops = (key: string) => commentsOf(key).some(needsCrop)
 
-const loadCrop = async (key: string, thread: ThreadComments, one: GatheredComment, captured?: string) => {
+const loadCrop = async (key: string, thread: ThreadComments, one: GatheredComment, captured?: string, shrink?: Shrink) => {
   if (!needsCrop(one) || thread.reading.has(one.cropId)) return
   const id = one.cropId
   thread.reading.add(id)
@@ -368,23 +368,29 @@ const loadCrop = async (key: string, thread: ThreadComments, one: GatheredCommen
     captured === undefined
       ? await draftCrop.read(id).catch(() => null)
       : await Promise.resolve()
-          .then(() => cropOf(captured, thread.all.indexOf(one) + 1))
+          .then(() => cropOf(captured, thread.all.indexOf(one) + 1, shrink))
           .catch(() => null)
   // Keep the processed image before showing its thumbnail. A crop the window couldn't save can still go in this launch.
   if (captured !== undefined && crop !== null && thread.all.some((comment) => comment.cropId === id))
     await draftCrop.write(id, crop).catch(() => undefined)
   thread.reading.delete(id)
   // Taken off while it was read: it comes back read, with Undo.
-  const taken = away.get(id)
-  if (taken !== undefined) away.set(id, { ...taken, crop, cropLost: crop === null })
+  readEnded(id, crop)
   if (threads.get(key) !== thread || !thread.all.some((comment) => comment.cropId === id)) return
   // Crop availability is checked anew at launch, separately from the saved comment.
   thread.all = thread.all.map((comment) => (comment.cropId === id ? { ...comment, crop, cropLost: crop === null } : comment))
   publish(key, thread)
 }
 
-/** Gather the note immediately. Its crop follows when the picture can be read. */
-export const savePageComment = (key: string, id: string | null, note: string, on: PageSpot | CanvasSpot, captured: string | null) => {
+/** Gather the note immediately. Its crop follows when the picture can be read, made smaller by `shrink` where it is large. */
+export const savePageComment = (
+  key: string,
+  id: string | null,
+  note: string,
+  on: PageSpot | CanvasSpot,
+  captured: string | null,
+  shrink?: Shrink,
+) => {
   const thread = threadOf(key)
   const before = thread.shown.find((one) => one.id === id)
   if (id !== null && before === undefined) return
@@ -408,7 +414,7 @@ export const savePageComment = (key: string, id: string | null, note: string, on
     )
     removeCrop(before.cropId)
   }
-  if (captured !== null) void loadCrop(key, thread, comment, captured)
+  if (captured !== null) void loadCrop(key, thread, comment, captured, shrink)
 }
 
 /** A picture's bytes from its data address: decoded here, as the window's policy lets it fetch nothing, a data address included. */

@@ -13,8 +13,9 @@ import { type ComposerHistory, createComposerHistory } from '@althar/ui/composer
  * Sending clears it; a message Althar didn't take comes back to it.
  *
  * Beside it, what was taken off its composer (an image, a file, a comment),
- * for Undo to put back where it was (`draftHistory`): held in the window's
- * memory as the draft's images are, and forgotten as it is sent.
+ * for Undo to put back where it was (`draftHistory`): held by its step in the
+ * window's memory, as the draft's images are, and let go as the message goes,
+ * however it goes (`draftSent`).
  *
  * A draft also remembers whether any of its words were dictated, even if
  * the person edited them after: the message is sent marked, so the agent
@@ -235,6 +236,27 @@ export const draftHistory = (key: string): ComposerHistory => {
   return made
 }
 
+/** The draft's message went, or was done as a command: what was taken off it, or written, can't come back into the next. */
+export const draftSent = (key: string) => histories.get(key)?.clear()
+
+/* What to do with one taken off while it was read, by its id, once it is read: null where its reading failed. */
+const settling = new Map<string, Array<(read: unknown) => void>>()
+
+/**
+ * Hears, once, how the reading of one taken off a draft ends (an image, a file, a comment's crop), for its step to bring
+ * it back as read. Only while it is read: the step holds the rest itself.
+ */
+export const whenRead = <T>(id: string, then: (read: T | null) => void) => {
+  settling.set(id, [...(settling.get(id) ?? []), then as (read: unknown) => void])
+}
+
+/** The reading of the one under `id` ended: as read, or null where it failed. */
+export const readEnded = (id: string, read: unknown) => {
+  const hearing = settling.get(id) ?? []
+  settling.delete(id)
+  for (const then of hearing) then(read)
+}
+
 /* Each image's id, unique in the window, so ones kept in a draft from before never share one with ones added since. */
 let images = 0
 export const nextImageId = () => {
@@ -246,6 +268,7 @@ export const nextImageId = () => {
 export const forgetDrafts = () => {
   drafts.clear()
   histories.clear()
+  settling.clear()
   stored = null
   images = 0
   clearTimeout(writing)

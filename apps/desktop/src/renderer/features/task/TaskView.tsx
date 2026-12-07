@@ -63,7 +63,7 @@ import { useModels } from '../../data/models'
 import { contextMeter } from '../../shared/models/contextMeter'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, useSetDraft } from '../../shared/composer/drafts'
+import { draftKey, draftSent, useSetDraft } from '../../shared/composer/drafts'
 import { DraftComposer } from '../../shared/composer/DraftComposer'
 import { isGenerated } from '../../shared/tasks/generated'
 import { OpenIn, text as openInText, useEditors } from '../../shared/code/OpenIn'
@@ -1034,6 +1034,7 @@ export function TaskView({
     return now ? model.sendNow(body, outgoing) : model.send(body, undefined, outgoing)
   }
   const send = (body: string, now: boolean) => {
+    draftSent(kept)
     setDraft('')
     if (waiting !== null) who.keep()
     return deliver(body, now)
@@ -1062,10 +1063,12 @@ export function TaskView({
     if (goal.action === 'show') {
       if (snapshot.task.goal != null) {
         setGoalExpanded(true)
+        draftSent(kept)
         setDraft('')
       } else setDraft('/goal ')
       return true
     }
+    draftSent(kept)
     setDraft('')
     const starts = goal.action === 'set' || goal.action === 'resume'
     const lead = starts ? (waiting ?? (session?.held === true ? undefined : (chosen ?? undefined))) : undefined
