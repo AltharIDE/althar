@@ -100,7 +100,11 @@ describe('the app’s preferences kept in the profile', () => {
     const at = profile()
     writeFileSync(join(at, 'desktop.json'), '{"usageData": false, "commandLine": false, "keepAwa')
     expect(await readAppPreferences(at)).toEqual({ ...DEFAULT_PREFERENCES, usageData: false, crashReports: false, commandLine: false })
-    expect(JSON.parse(readFileSync(join(at, 'desktop.json'), 'utf8'))).toEqual({ usageData: false, crashReports: false, commandLine: false })
+    expect(JSON.parse(readFileSync(join(at, 'desktop.json'), 'utf8'))).toEqual({
+      usageData: false,
+      crashReports: false,
+      commandLine: false,
+    })
     writeFileSync(join(at, 'desktop.json'), '[1, 2]')
     expect(await readAppPreferences(at)).toMatchObject({ usageData: false, crashReports: false, commandLine: false })
     // None at all is a new profile: everything where it starts.
