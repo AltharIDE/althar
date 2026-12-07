@@ -1148,9 +1148,8 @@ describe('Agents at once, and what they left running', () => {
         )
         // The coordinator reads the same of it: where it stands, and what holds each place.
         const read = yield* callTool(coordinatorOf(coordinator), 'read_task', { task: 'second' })
-        assert.include(read, 'It is first in Up next, waiting for a free agent: this computer runs 2 at once, and 2 places are taken: by ')
-        assert.include(read, 'first (only by what it left running')
-        assert.match(read, /busy \(its lead, (in a turn|starting)\)/)
+        assert.include(read, 'It is first in Up next, waiting for a free agent: this computer runs 2 at a time. ')
+        assert.match(read, /busy's lead is (in a turn|starting) and first keeps a place only by what it left running \(.+\)\./)
         yield* sessions.stopBackground(first.threadId, first.serverId)
         yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'succeeded')
       }),

@@ -109,11 +109,14 @@ capacity adds up: this computer's number, plus each worker's own.
   server.
 - **What was left running counts only beside an agent at work.** With no
   agent starting or in a turn on this computer, the first task that waits has
-  a place, whatever was left running and whatever memory or the CPU says
-  (DEV-323). While host pressure lets fewer work than the number, what was
-  left running never takes the last place, which is an agent's (DEV-326). A
-  waiting task's card and `read_task` name what holds each place, and what a
-  task kept only by what it left running left there.
+  a place, whatever was left running and whatever memory or the CPU says, so
+  what was left running never takes the last place, which is an agent's
+  (DEV-323, DEV-326). A place so lent is no longer its task's: that task's
+  next work, a review or what Althar tells its lead, waits as work under way
+  for the next place to free, rather than going on beside what took it, so
+  no more agents work than the number. A waiting task's card and `read_task`
+  name what holds each place, and what a task kept only by what it left
+  running left there.
 
 ## What goes first
 
@@ -476,7 +479,7 @@ how it stands.
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
-- 7 Dec 2026: what was left running counts only beside an agent at work, so with none at work the first task in Up next starts, and under host pressure it never takes the last place; memory a Mac can't read as it counts it counts as normal, never as full (DEV-323, DEV-326).
+- 7 Dec 2026: what was left running counts only beside an agent at work, so with none at work the first task in Up next starts, and the place it kept is lent until its task's next work has one by its turn; memory a Mac can't read as it counts it is judged by the pressure macOS reports alone, and never counts as full (DEV-323, DEV-326).
 - 29 Nov 2026: cards, Up next and the load meter count the same agents at work, a waiting task's own included, and a task with an agent at work isn't said or counted to wait.
 - 23 Nov 2026: what host pressure holds back is said in Up next, on the held task's header and chip, and Start anyway starts one as the person's own start.
 - 16 Nov 2026: tasks wait for their blockers, plain ones the coordinator and leads set, and start by themselves once they have merged (DEV-228, DEV-230).
@@ -489,4 +492,4 @@ how it stands.
 
 ADR-106 gives each provider session a worker identity. Commands and ordinary child processes share that worker's CPU allocation where the platform supports it: delegated CPU groups on Linux, optional shared CPU-weight jobs on Windows, and background policy on macOS. Native tool calls from the same session share an identity. Background priority remains the fallback, so a new language needs no scheduler adapter or resource setup.
 
-Sustained contention or memory pressure temporarily paces additional autonomous work through the existing queue; recovery restores admission within the person's configured cap. Memory that can't be read as the system counts it, as on a Mac whose `vm_stat` doesn't answer, counts as normal: free pages alone would count the cache a Mac keeps on purpose as used (DEV-326). Existing builds keep running, the saved setting stays intact, and direct user actions retain their priority. Idle CPU remains available. External services can escape a worker's process family, so this is automatic best-effort scheduling rather than a hard memory or universal CPU guarantee. [ADR-106](proposed/106-builds-and-tests-share-a-host-resource-budget.md) describes the controls, failure handling and native validation.
+Sustained contention or memory pressure temporarily paces additional autonomous work through the existing queue; recovery restores admission within the person's configured cap. Memory in use that can't be read as the system counts it, as on a Mac whose `vm_stat` doesn't answer, is judged by the pressure the system reports alone, and counts as normal where that can't be read either: free pages alone would count the cache a Mac keeps on purpose as used (DEV-326). Existing builds keep running, the saved setting stays intact, and direct user actions retain their priority. Idle CPU remains available. External services can escape a worker's process family, so this is automatic best-effort scheduling rather than a hard memory or universal CPU guarantee. [ADR-106](proposed/106-builds-and-tests-share-a-host-resource-budget.md) describes the controls, failure handling and native validation.

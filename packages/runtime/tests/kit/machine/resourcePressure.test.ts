@@ -103,17 +103,22 @@ describe('pressure-aware admission', () => {
     assert.strictEqual(policy.capacity(4), 1)
   })
 
-  it('counts memory it cannot read as normal: a Mac whose vm_stat does not answer is never held as full (DEV-326)', () => {
-    const policy = new PressureAdmission()
+  it('counts memory in use it cannot read as normal, and judges it by the level the system says alone (DEV-326)', () => {
+    // A Mac whose vm_stat doesn't answer, nor its pressure level: never held as full, however long it stays unread.
+    const unread = new PressureAdmission()
     const read = samples()
-    assert.isTrue(policy.observe(read(0, { pressure: 'critical' }), 4, 0))
-    assert.strictEqual(policy.capacity(4), 1)
-    // Free pages alone say a Mac is all but full; read so, with no pressure level said, it would hold all but one place.
-    assert.isTrue(policy.observe({ ...read(1), memory: null }, 4, 0))
-    assert.strictEqual(policy.capacity(4), 4)
-    assert.isNull(policy.why(4))
-    for (const at of [2, PRESSURE_BACKOFF + 2, 2 * PRESSURE_BACKOFF + 2]) policy.observe({ ...read(at), memory: null }, 4, 0)
-    assert.strictEqual(policy.capacity(4), 4, 'however long it stays unread')
+    for (const at of [0, 1, PRESSURE_BACKOFF + 1, 2 * PRESSURE_BACKOFF + 1]) unread.observe({ ...read(at), memory: null }, 4, 0)
+    assert.strictEqual(unread.capacity(4), 4)
+    assert.isNull(unread.why(4))
+    // Its pressure level still said: critical leaves one place, as it does with the memory read.
+    const level = new PressureAdmission()
+    const again = samples()
+    assert.isTrue(level.observe({ ...again(0, { pressure: 'critical' }), memory: null }, 4, 0))
+    assert.strictEqual(level.capacity(4), 1)
+    assert.strictEqual(level.why(4), 'memory')
+    // Then neither said: a normal reading, and a place comes back as after any.
+    for (const at of [1, PRESSURE_RECOVERY / 2, PRESSURE_RECOVERY + 1]) level.observe({ ...again(at), memory: null }, 4, 0)
+    assert.strictEqual(level.capacity(4), 2)
   })
 
   it('falls back to CPU saturation among competing workers when runnable load is unavailable', () => {

@@ -4,7 +4,10 @@ import type { MemoryPressure, PlacesWhy } from '@althar/contracts'
 export interface PressureReading {
   readonly at: number
   readonly cores: { readonly busy: number; readonly total: number; readonly count: number }
-  /** Null where it can't be read as the system counts it, as on a Mac whose `vm_stat` doesn't answer: it counts as normal. */
+  /**
+   * Null where it can't be read as the system counts it, as on a Mac whose `vm_stat` doesn't answer: memory is judged by the
+   * pressure the system reports alone, and counts as normal where that can't be read either.
+   */
   readonly memory: { readonly used: number; readonly total: number } | null
   readonly pressure: MemoryPressure | null
   /** Runnable load per core; null on Windows, where Node does not report it. */
@@ -18,8 +21,9 @@ export const PRESSURE_STALE = 30_000
 /**
  * Pace new autonomous work; CPU groups handle work already running. A transient spike changes nothing. Persistent
  * contention backs off one place, while critical memory pressure leaves one place immediately. Recovery is slower.
- * The person's configured cap is never written. Missing/stale observations restore normal admission, not a deadlock:
- * memory that can't be read counts as normal, never as full (DEV-326).
+ * The person's configured cap is never written. Missing/stale observations restore normal admission, not a deadlock.
+ * Memory in use that can't be read leaves the system's own pressure level and the CPU to judge by, and never counts as
+ * full (DEV-326).
  * What last lowered it, memory or the CPU, is kept until it is back to the person's number, for the window to say.
  */
 export class PressureAdmission {
@@ -52,12 +56,14 @@ export class PressureAdmission {
     const before = this.capacity(configured)
     const { at, cores, memory, pressure, contention } = reading
     if (
-      memory === null ||
-      ![at, cores.busy, cores.total, cores.count, memory.used, memory.total].every(Number.isFinite) ||
+      ![at, cores.busy, cores.total, cores.count].every(Number.isFinite) ||
       cores.count < 1 ||
-      memory.total <= 0 ||
-      memory.used < 0 ||
-      memory.used > memory.total ||
+      (memory !== null &&
+        (!Number.isFinite(memory.used) ||
+          !Number.isFinite(memory.total) ||
+          memory.total <= 0 ||
+          memory.used < 0 ||
+          memory.used > memory.total)) ||
       (contention !== null && (!Number.isFinite(contention) || contention < 0))
     )
       return this.reset()
@@ -76,7 +82,8 @@ export class PressureAdmission {
       previous = undefined
     }
     this.previous = reading
-    const used = memory.used / memory.total
+    // Unread, memory in use says nothing: the system's own level judges it, and with none, it counts as normal.
+    const used = memory === null ? 0 : memory.used / memory.total
     const critical = pressure === 'critical' || (pressure === null && used >= 0.95)
     const memoryHigh = pressure === 'warning' || critical || (pressure === null && used >= 0.9)
     const delta = previous === undefined ? 0 : cores.total - previous.cores.total

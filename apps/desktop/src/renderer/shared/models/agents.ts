@@ -118,6 +118,10 @@ export const busyWords = ({ busy, atOnce, worker }: Queued, _where: string = dev
       ? `${busy} agents busy, ${atOnce} at a time`
       : `${busy} ${busy === 1 ? 'agent' : 'agents'} busy`
 
+/** What a task kept only by what it left running left there, by name: one or two, else how many commands. */
+const leftWords = (left: ReadonlyArray<string>) =>
+  left.length === 0 ? 'what it' : left.length <= 2 ? left.join(' and ') : `${left.length} commands`
+
 /**
  * Which tasks hold the agents, for a hover or a click on the wait line, a task kept only by what it left running with
  * what that is, as the chip over a composer says it (DEV-323): Fix checkout: bun run dev left running. None where Althar
@@ -133,7 +137,7 @@ export const holdersWords = ({ holders }: Queued): string | undefined => {
   }
   const names = [...tasks.values()].map((task) =>
     task.left !== undefined
-      ? `${task.title}: ${task.left.length === 1 ? task.left[0] : task.left.length === 0 ? 'what it' : task.left.length} left running`
+      ? `${task.title}: ${leftWords(task.left)} left running`
       : task.count > 1
         ? `${task.title} (${task.count})`
         : task.title,

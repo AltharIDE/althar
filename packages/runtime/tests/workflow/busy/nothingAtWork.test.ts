@@ -11,6 +11,7 @@ import { SqlClient } from 'effect/sql'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import { Busy } from '../../../src/workflow/busy/busy'
 import { Coordinator } from '../../../src/coordinator/coordinator'
+import { Instance } from '../../../src/store/instance/instance'
 import type { BusyOptions, RuntimeOptions } from '../../../src/store/instance/config'
 import type { WorkerExecution } from '../../../src/store/plans/workerExecution'
 import type { PressureReading } from '../../../src/kit/machine/resourcePressure'
@@ -19,13 +20,15 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
+import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { callTool, repository, runtime, until } from '../../support/support'
 
 /*
  * What a place is given by when no agent is at work on this computer (DEV-323, DEV-326, workflow/busy/busy.ts): the first
  * task in Up next starts, though what another task's agents left running still works and this computer's memory lets
  * fewer agents work than the number. What was left running counts beside an agent at work, and while memory lowers the
- * number it never takes the last place, which is an agent's.
+ * number it never takes the last place, which is an agent's. The place it kept is lent: its task's next work waits for
+ * the next to free.
  */
 
 const GB = 1024 ** 3
@@ -161,6 +164,25 @@ const coordinatorOf = (projectId: ProjectId) =>
     (threadId): ToolAccess => ({ role: 'coordinator', projectId, threadId, sessionId: 'none', taskId: null }),
   )
 
+/** Althar tells the thread's agent something, quietly, as it does a check that failed: a task's work under way, not the person's. */
+const tell = (threadId: string, body: string) =>
+  Effect.gen(function* () {
+    const envelope = yield* Runtime.envelope('thread.send', { threadId, body }, undefined, (yield* Instance).systemId)
+    yield* (yield* Sessions).send({ envelope, threadId, body, disposition: 'after_current', quiet: true })
+  })
+
+/** The turns asked of a thread's agent, oldest first. */
+const turnsOn = (threadId: string) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`)
+
+/** Since when a turn on the thread waits for a place; null where none waits. */
+const waitsOn = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ since: string | null }>`SELECT waits_for_place AS since FROM threads WHERE id = ${threadId}`
+    return row?.since ?? null
+  })
+
 /** What the task's card says it waits for. */
 const queuedOf = (projectId: ProjectId, taskId: string) =>
   Effect.gen(function* () {
@@ -214,6 +236,34 @@ describe('the first task in Up next, with no agent at work on this computer', ()
     }).pipe(Effect.provide(machine(1))),
   )
 
+  it.live('lends the place what was left running kept: its task’s next work waits for the next to free, never beside it (DEV-323)', () =>
+    Effect.gen(function* () {
+      const projectId = yield* opened
+      const busy = yield* Busy
+      const first = yield* leftRunning(projectId, 'First')
+      const second = yield* started(projectId, 'Second', 'Work on it. [lead:wait]')
+      assert.strictEqual(second.outcome, 'running')
+      yield* working(second.taskId)
+      // Althar tells the first's lead something: its place went to the second, so it waits as work under way, not a second
+      // agent at work at a number of one.
+      const turns = (yield* turnsOn(first.threadId)).length
+      yield* tell(first.threadId, 'The checks failed.')
+      yield* until(waitsOn(first.threadId), (since) => since !== null)
+      assert.lengthOf(yield* turnsOn(first.threadId), turns)
+      assert.deepStrictEqual(
+        (yield* busy.now).holders.filter((holder) => !holder.kept).map((holder) => holder.taskId),
+        [second.taskId],
+      )
+      // Up next has it first, ahead of new work: the place the second frees is its.
+      const third = yield* started(projectId, 'Third', 'Do it. [lead:finish]')
+      assert.strictEqual(third.outcome, 'waiting')
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: second.taskId })
+      yield* until(turnsOn(first.threadId), (rows) => rows.length === turns + 1)
+      yield* until(waitsOn(first.threadId), (since) => since === null)
+      assert.notStrictEqual((yield* attempts(third.taskId)).at(-1)?.state, 'running')
+    }).pipe(Effect.provide(machine(1))),
+  )
+
   it.live('starts under memory pressure, which neither it nor what was left running is held back by (DEV-323, DEV-326)', () =>
     Effect.gen(function* () {
       const projectId = yield* opened
@@ -237,10 +287,12 @@ describe('the first task in Up next, with no agent at work on this computer', ()
       )
       // The coordinator reads the same: where it stands, what holds it back, and what holds each place.
       const read = yield* callTool(yield* coordinatorOf(projectId), 'read_task', { task: 'third' })
-      assert.include(read, 'It is first in Up next, held back until memory frees up:')
-      assert.include(read, "this computer lets 1 work at once for now, of the person's 3, and 2 places are taken: by ")
-      assert.match(read, /second \(its lead, (in a turn|starting)\)/)
-      assert.include(read, 'first (only by what it left running')
+      assert.include(
+        read,
+        "It is first in Up next, held back until memory frees up: this computer lets 1 of the person's 3 at a time for now. ",
+      )
+      assert.match(read, /second's lead is (in a turn|starting) and first keeps a place only by what it left running \(.+\)\./)
+      assert.include(read, 'It starts as that frees up; start_anyway starts it now.')
     }).pipe(Effect.provide(machine(4, true))),
   )
 

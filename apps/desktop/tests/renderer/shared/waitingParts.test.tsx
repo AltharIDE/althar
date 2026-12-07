@@ -199,7 +199,11 @@ describe('what runs, and what waits', () => {
           { title: 'Add search', threadId: null, kept: false, running: [], taskId: 'b' },
         ],
       }),
-    ).toBe('Fix checkout: 2 left running\nAdd search')
+    ).toBe('Fix checkout: bun run dev and bun test --watch left running\nAdd search')
+    const three = [left('bun run dev'), left('bun test --watch'), left('tsc -w')]
+    expect(holdersWords({ busy: 1, atOnce: 1, holders: [{ ...holder, taskId: 'a', running: three }] })).toBe(
+      'Fix checkout: 3 commands left running',
+    )
   })
 
   it('merges here only the repositories whose branch could be read', () => {
