@@ -83,8 +83,12 @@ describe('a pull request, by the person and the lead', () => {
   for (const news of ['comment', 'review', 'queue', 'message', 'limited', 'noise', 'place'] as const) {
     it.live(`wakes a stopped lead with its ${news} news in hand`, () => {
       const { working, bare } = hosted()
+      // To the queue, its pull request isn't read again until the head to merge is taken: it is the one opening it said.
+      let held = news === 'queue'
+      const gate = Effect.runSync(Deferred.make<void>())
       // The queue's build fails a job the default branch passes: the send-back is the pull request's own, which wakes its lead.
       const github = makeFakeService({
+        waitsFor: (method) => (held && method === 'change' ? Deferred.await(gate) : Effect.void),
         pushUrl: () => bare,
         headOf: tipOf(bare),
         checksOn: (sha) =>
@@ -102,6 +106,9 @@ describe('a pull request, by the person and the lead', () => {
         const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change != null)
         const taskId = ready?.taskId ?? ''
         const threadId = ready?.threadId ?? ''
+        if (news === 'queue') assert.strictEqual(ready?.change?.head, tipOf(bare)())
+        held = false
+        yield* Deferred.succeed(gate, undefined)
         const sessions = yield* Sessions
         const changes = yield* Changes
         yield* until(sessions.busy(threadId), (busy) => !busy)
