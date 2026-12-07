@@ -28,10 +28,20 @@ const cloud = (options: { readonly polls?: ReadonlyArray<Poll>; readonly unreach
   const calls: Array<Call> = []
   const opened: Array<string> = []
   const polls = [...(options.polls ?? ['pending', 'tokens'])]
+  /** Calls the cloud holds, by path, until their promise settles: an answer that comes late. */
+  const holds = new Map<string, Promise<void>>()
+  /** What the cloud answers, which a test changes: the tokens it hands out, and who is signed in. */
+  const answers = {
+    accessToken: 'access-1',
+    refreshToken: 'refresh-1',
+    me: { id: 'per_1', name: 'Mara Okafor', handle: 'mara', email: 'mara@kestrel.dev', avatar: null as string | null },
+  }
   const fetch = async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null
     calls.push({ path, method: init?.method ?? 'GET', body, authorization: new Headers(init?.headers).get('authorization') })
+    await holds.get(path)
+    if (path.startsWith('/api/avatars/')) return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } })
     if (options.unreachable === true) throw new Error('getaddrinfo ENOTFOUND cloud.test')
     if (path === '/api/device/code')
       return Response.json({
@@ -46,8 +56,8 @@ const cloud = (options: { readonly polls?: ReadonlyArray<Poll>; readonly unreach
       const answer = polls.length > 1 ? polls.shift() : polls[0]
       if (answer === 'tokens')
         return Response.json({
-          accessToken: 'access-1',
-          refreshToken: 'refresh-1',
+          accessToken: answers.accessToken,
+          refreshToken: answers.refreshToken,
           expiresIn: 600,
           person: 'per_1',
           session: 'ses_1',
@@ -62,8 +72,7 @@ const cloud = (options: { readonly polls?: ReadonlyArray<Poll>; readonly unreach
       }[answer ?? 'pending']
       return Response.json({ reason }, { status: 403 })
     }
-    if (path === '/api/me')
-      return Response.json({ id: 'per_1', name: 'Mara Okafor', handle: 'mara', email: 'mara@kestrel.dev', avatar: null })
+    if (path === '/api/me') return Response.json(answers.me)
     if (path === '/api/sign-out') return new Response(null, { status: 204 })
     throw new Error(`Unexpected request: ${url}`)
   }
@@ -82,7 +91,7 @@ const cloud = (options: { readonly polls?: ReadonlyArray<Poll>; readonly unreach
       }),
     ),
   )
-  return { kept, calls, opened, layer }
+  return { kept, calls, opened, holds, answers, layer }
 }
 
 /** Lets the sign-in's fiber run as far as it can before the next tick of the clock. */
@@ -293,6 +302,75 @@ describe('this computer’s Althar account', () => {
         expect(yield* account.account).toMatchObject({ person: { id: 'per_1', name: 'Mara Okafor' } })
         expect(calls.slice(before).map((call) => call.path)).toEqual(['/api/token', '/api/me'])
         expect(calls.at(-2)?.body).toMatchObject({ grantType: 'refresh_token', refreshToken: 'refresh-1' })
+      }).pipe(Effect.provide(layer), onTestClock)
+    })
+
+    it.effect('keeps nothing of an answer that comes after it is turned off, and asks nothing more', () => {
+      const { calls, kept, holds, answers, layer } = cloud({ polls: ['tokens'] })
+      return Effect.gen(function* () {
+        const account = yield* CloudAccount
+        const { flowId } = yield* account.start
+        yield* settle
+        yield* after(5)
+        expect((yield* stateOf(flowId)).state).toBe('done')
+        // A quarter of an hour on, who is signed in is read again, its token renewed first: the cloud holds the read.
+        let answer = () => {}
+        holds.set('/api/me', new Promise<void>((resolve) => (answer = resolve)))
+        answers.me = { ...answers.me, name: 'Mara O.', avatar: 'av_2' }
+        yield* after(15 * 60)
+        expect(calls.at(-1)?.path).toBe('/api/me')
+        const was = new Map(kept)
+        const before = calls.length
+
+        // Turned off while the cloud answers: what it says isn't kept, and its picture isn't asked for.
+        yield* account.turn(false)
+        holds.clear()
+        answer()
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+        yield* settle
+        expect(kept).toEqual(was)
+        expect(calls.slice(before)).toEqual([])
+
+        // On again: read again, and kept.
+        yield* account.turn(true)
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+        yield* settle
+        expect(yield* account.account).toMatchObject({ person: { name: 'Mara O.' } })
+        expect(calls.slice(before).map((call) => call.path)).toEqual(['/api/me', '/api/avatars/av_2'])
+      }).pipe(Effect.provide(layer), onTestClock)
+    })
+
+    it.effect('keeps a renewal the cloud took as it was turned off, so the session works when it is on again', () => {
+      const { calls, kept, holds, answers, layer } = cloud({ polls: ['tokens'] })
+      return Effect.gen(function* () {
+        const account = yield* CloudAccount
+        const { flowId } = yield* account.start
+        yield* settle
+        yield* after(5)
+        expect((yield* stateOf(flowId)).state).toBe('done')
+        // The renewal a quarter of an hour on, held at the cloud, which rotates the refresh token.
+        let answer = () => {}
+        holds.set('/api/token', new Promise<void>((resolve) => (answer = resolve)))
+        answers.accessToken = 'access-2'
+        answers.refreshToken = 'refresh-2'
+        yield* after(15 * 60)
+        expect(calls.at(-1)?.body).toMatchObject({ grantType: 'refresh_token', refreshToken: 'refresh-1' })
+        const before = calls.length
+
+        yield* account.turn(false)
+        holds.clear()
+        answer()
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+        yield* settle
+        // The new tokens are kept, as the old refresh token works no more; nothing more is asked.
+        expect(JSON.parse(kept.get('cloud-session') ?? '{}')).toMatchObject({ accessToken: 'access-2', refreshToken: 'refresh-2' })
+        expect(calls.slice(before)).toEqual([])
+
+        // On again, the renewed session is the one used.
+        yield* account.turn(true)
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+        yield* settle
+        expect(calls.slice(before).map((call) => [call.path, call.authorization])).toEqual([['/api/me', 'Bearer access-2']])
       }).pipe(Effect.provide(layer), onTestClock)
     })
 

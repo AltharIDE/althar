@@ -329,8 +329,17 @@ export class CloudAccount extends Context.Service<
       const changed = listeners<void>()
       const told = Effect.andThen(live.publish({ _tag: 'CloudAccount' }), changed.tell(undefined))
 
-      /** A call to the cloud's API, with JSON both ways. */
-      const ask = (path: string, init: Ask) =>
+      /** Whether accounts are on now, read at the moment something would reach the cloud or what is kept. */
+      const isOn = () => on
+      /** What a call answers that never went, as accounts are off: as if the cloud couldn't be reached, so nothing is kept of it. */
+      const NOT_ASKED: Answer = { ok: false, reason: null, status: null }
+
+      /**
+       * A call to the cloud's API, with JSON both ways: none while accounts are off, checked as it would go, so work begun
+       * before they were turned off reaches nothing after.
+       */
+      const ask = (path: string, init: Ask) => Effect.suspend(() => (isOn() ? asked(path, init) : Effect.succeed(NOT_ASKED)))
+      const asked = (path: string, init: Ask) =>
         Effect.tryPromise(async (): Promise<Answer> => {
           const response = await fetch(`${origin}/api${path}`, {
             method: init.method ?? 'POST',
@@ -401,7 +410,7 @@ export class CloudAccount extends Context.Service<
 
       /** The picture behind an id, fetched once: the cloud serves it to anyone, as it is the person's public face. True where it is new. */
       const fetchPicture = (avatar: string | null | undefined) =>
-        avatar == null || pictures.has(avatar)
+        avatar == null || pictures.has(avatar) || !isOn()
           ? Effect.succeed(false)
           : Effect.tryPromise(async () => {
               const response = await fetch(`${origin}/api/avatars/${encodeURIComponent(avatar)}`)
@@ -415,17 +424,19 @@ export class CloudAccount extends Context.Service<
 
       /**
        * Signed out without choosing to: the session and the device key forgotten (the cloud may have removed this
-       * computer, whose key then signs in nothing), who it was kept, and the window told. Inside the lock.
+       * computer, whose key then signs in nothing), who it was kept, and the window told. Inside the lock. Not while
+       * accounts are off: what is kept stays as it was, and turning them on finds out again.
        */
       const endHere = (why: Ended['why'], person: Me) =>
         Effect.gen(function* () {
+          if (!isOn()) return
           const at = new Date(yield* Clock.currentTimeMillis).toISOString()
           era += 1
           changes += 1
           yield* secrets.set(ENDED, JSON.stringify({ why, person, at, aside: false } satisfies Ended))
           yield* secrets.remove(SESSION)
           yield* secrets.remove(DEVICE_KEY)
-        }).pipe(Effect.ignore, Effect.andThen(told))
+        }).pipe(Effect.ignore, Effect.andThen(Effect.suspend(() => (isOn() ? told : Effect.void))))
 
       /** Asks the cloud for a new pair of tokens for a session, by its refresh token signed with the device key. */
       const renew = (session: Kept, key: KeyObject) =>
@@ -498,6 +509,8 @@ export class CloudAccount extends Context.Service<
                   return 'ended' as const
                 }
                 if (renewed === null) return 'unreachable' as const
+                // Kept even where accounts were turned off as the cloud answered: it took the old refresh token, which works
+                // once, so this is the session from now on, for when they are on again.
                 yield* keep(renewed).pipe(Effect.catch(() => refused('refused')))
                 return renewed
               }),
@@ -575,6 +588,8 @@ export class CloudAccount extends Context.Service<
           Effect.gen(function* () {
             const session = yield* kept
             if (session === null) return yield* refused('signed_out')
+            // Accounts turned off while the cloud answered: what it said isn't kept.
+            if (!isOn()) return session.person
             if (on.era !== era || (since !== undefined && since !== changes)) return session.person
             const person = change(session.person)
             yield* keep({ ...session, person }).pipe(Effect.catch(() => refused('refused')))
@@ -664,6 +679,11 @@ export class CloudAccount extends Context.Service<
             const me = asked.ok ? Schema.decodeUnknownOption(Me)(asked.body) : null
             if (me === null || me._tag === 'None') {
               flow.state = { state: 'failed', message: UNREACHABLE }
+              return
+            }
+            // Accounts turned off as the browser confirmed it: nothing is kept, and what was kept before stays.
+            if (!isOn()) {
+              flow.state = { state: 'failed', message: OFF }
               return
             }
             const signedAt = yield* Clock.currentTimeMillis

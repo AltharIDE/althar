@@ -1,7 +1,8 @@
-import { API_CALLS, API_VERSION, socketCallsOf, type ApiHandlers } from '@althar/contracts'
+import { API_CALLS, API_VERSION, type ApiError, codedError, socketCallsOf, type ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { CloudAccount } from '../connections/cloudAccount'
 import { DevicePairings } from './clients/devicePairings'
 import { RelayReaches } from './clients/relayReach'
 import { RuntimeConfig } from '../store/instance/config'
@@ -20,6 +21,13 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
     const identities = yield* ClientIdentities
     const pairings = yield* DevicePairings
     const reaches = yield* RelayReaches
+    const cloud = yield* CloudAccount
+    /**
+     * The relay is the person's Althar account's, behind its feature flag: off, it reads as one that can't be switched
+     * from a window, and a switch is refused before anything of it is kept.
+     */
+    const whileAccounts = <A>(effect: Effect.Effect<A, ApiError>) =>
+      Effect.flatMap(cloud.on, (on) => (on ? effect : Effect.fail(codedError({ _tag: 'Forbidden', why: 'network' }))))
     const sql = yield* SqlClient.SqlClient
     const config = yield* RuntimeConfig
     return {
@@ -50,9 +58,10 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
       GetPairingStatus: ({ tokenHash }) => pairings.status(tokenHash),
       GetPhoneAccess: () => pairings.access(),
       SetPhoneAccess: ({ on }) => pairings.setAccess(on),
-      GetRelayReach: () => reaches.read(),
-      SetRelayReach: ({ on }) => reaches.set(on),
-      NewRelayKey: () => reaches.newKey(),
+      GetRelayReach: () =>
+        Effect.flatMap(cloud.on, (on) => (on ? reaches.read() : Effect.succeed({ switchable: false, on: false, state: 'off' as const }))),
+      SetRelayReach: ({ on }) => whileAccounts(reaches.set(on)),
+      NewRelayKey: () => whileAccounts(reaches.newKey()),
       ReportUnreached: ({ at }) => reaches.missed(identity.deviceId, at),
       RevokeConnectionDevice: ({ deviceId }) => pairings.revokeConnection(deviceId),
       ListClientDevices: (options) => identities.list(options),
