@@ -39,6 +39,7 @@ import {
 } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
+import { useAgentsOff } from '../../data/models'
 import { ArtifactInThread, NewestArtifacts, newestArtifacts } from '../../features/canvases/ArtifactInThread'
 import { CommandOutput } from './CommandOutput'
 import { holdsItem, stopOf } from './virtual'
@@ -339,6 +340,7 @@ function CallView({
   /** Where the person answered it, where that wasn't this window: after Denied, or beside what it says as it ran. */
   elsewhere: string | undefined
 }) {
+  const off = useAgentsOff()
   const [open, setOpen] = useState(part.state === ToolState.Running && part.ran !== null)
   /* once opened, what it printed stays, so it doesn't vanish as the call folds */
   const [seen, setSeen] = useState(open)
@@ -399,7 +401,7 @@ function CallView({
       {server !== undefined && (
         <AltharLine tone="warning">
           {text.server[server.down](AGENT_NAMES[server.agentId ?? ''] ?? 'The agent', serverName(server.name))}{' '}
-          {server.down === 'needs-auth' && server.agentId !== undefined && ways.onSignIn && (
+          {server.down === 'needs-auth' && server.agentId !== undefined && !off.has(server.agentId) && ways.onSignIn && (
             <LinkButton onClick={() => ways.onSignIn?.(server.agentId ?? '')}>{text.server.signIn}</LinkButton>
           )}
         </AltharLine>
@@ -753,6 +755,8 @@ export function ThreadBlocks({
   /** Has the thread's agent compact its context, where the last turn failed for it being full: Compact. Without it, none. */
   onCompact?: () => void
 }) {
+  // An agent turned off is never offered a sign-in, though its turn failed for want of one.
+  const off = useAgentsOff()
   const named = useModelNames()
   // What each document was last changed by, so it is read again after an edit.
   const versionOf = documentVersions(
@@ -785,7 +789,7 @@ export function ThreadBlocks({
   // Signing in again the agent whose turn it was: the thread's own, where the turn doesn't say.
   const signInAs = (agentId: string | null) => {
     const who = agentId ?? session?.agentId ?? null
-    return onSignIn === undefined || who === null ? undefined : () => onSignIn(who)
+    return onSignIn === undefined || who === null || off.has(who) ? undefined : () => onSignIn(who)
   }
   const draw = (block: Block) => {
     switch (block.kind) {

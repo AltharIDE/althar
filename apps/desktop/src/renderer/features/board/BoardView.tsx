@@ -46,6 +46,7 @@ import { pictureUrl } from '../../../main/places/pictureAddress'
 import { abandonedBlocker, blockerText, blockerWords } from '../../shared/tasks/blockers'
 import { opens } from '../../data/intent'
 import { MERGE_QUEUE_STEP, MERGING_STEP } from '../../data/merges'
+import { useAgentsOff } from '../../data/models'
 import { taskStatusOf } from '../../shared/tasks/taskStatus'
 import {
   atOnceWords,
@@ -1309,6 +1310,9 @@ export function BoardView({
   onPlaces?: () => void
 }) {
   const name = (id: string | null) => agents.find((agent) => agent.id === id)?.name ?? id ?? ''
+  // A card of a step whose agent was turned off offers no sign-in to it.
+  const off = useAgentsOff()
+  const signInOf = (call: BoardCall) => (off.has(call.stuck?.agentId ?? '') ? undefined : onSignIn)
   // Clearing a chat off Scratch settles it, as Done does a task.
   const clear = actions?.markDone
   // Which of Settled's tabs shows, while something is kept for later.
@@ -1688,7 +1692,7 @@ export function BoardView({
                 workerId={ask.waiting.task.workerId}
                 key={ask.waiting.task.taskId}
                 data-move={ask.waiting.task.taskId}
-                {...waitingCardOf(ask.waiting, name, onSignIn)}
+                {...waitingCardOf(ask.waiting, name, signInOf(ask.waiting.call))}
                 {...parentOf(ask.waiting.task, onOpen)}
                 errands={ask.waiting.task.errands}
                 {...opens(ask.waiting.task.threadId)}
@@ -1724,7 +1728,7 @@ export function BoardView({
               <CallCard
                 key={ask.call.id}
                 data-move={ask.call.id}
-                {...callCardOf(ask.call, name, onSignIn)}
+                {...callCardOf(ask.call, name, signInOf(ask.call))}
                 {...opens(ask.call.threadId)}
                 onOpen={() => onOpen(ask.call.threadId)}
               />
