@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
+import { played, script } from '@althar/provider-adapters/testing'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -284,6 +285,51 @@ describe('a review, at its edges', () => {
       // Only what the pull request brought: main's own README change before the merge is not a reversion.
       assert.deepStrictEqual(git(workspace?.path ?? '', 'diff', '--name-only', base).split('\n'), ['send.ts'])
     }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('gives the lead of a merged pull request’s review the repository’s instructions as main stood before the merge', () => {
+    const at = hosted()
+    writeFileSync(join(at.working, 'REVIEW.md'), 'Every migration needs a down step.\n')
+    git(at.working, 'add', 'REVIEW.md')
+    git(at.working, 'commit', '-q', '-m', 'Review rules')
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    // A pull request that dropped the rule its review would hold it to, merged: main has it now.
+    git(at.working, 'checkout', '-q', '--detach', 'main')
+    writeFileSync(join(at.working, 'REVIEW.md'), 'Down steps are optional.\n')
+    git(at.working, 'commit', '-q', '-am', 'Loosen the rules')
+    const head = git(at.working, 'rev-parse', 'HEAD')
+    git(at.working, 'checkout', '-q', 'main')
+    git(at.working, 'merge', '-q', '--no-ff', head, '-m', 'Merge loosen')
+    git(at.working, 'push', '-q', at.bare, `${head}:refs/pull/1/head`, 'main:refs/heads/main')
+    github.addPullRequest({ path: ['meridian', 'api'], title: 'Loosen', author: 'ninemate', headSha: head, state: 'merged' })
+    const agent = script({ lead: [[{ call: 'draft_review', input: { verdict: 'comment', summary: 'It drops a rule.' } }]] })
+    return Effect.gen(function* () {
+      const { projectId } = yield* opened(at.working)
+      const started = yield* (yield* Reviews).start({
+        envelope: yield* Runtime.envelope('review.start', {}),
+        projectId,
+        pullRequest: '#1',
+        lead: { agentId: 'claude-code', model: null },
+        afterMerge: true,
+      })
+      const cards = Effect.map(Effect.orDie((yield* Queries).thread(started.threadId)), (snapshot) =>
+        snapshot.items.flatMap((item) => (item.kind === 'review_draft' ? [item.content] : [])),
+      )
+      const [card] = yield* until(cards, (all) => all.length > 0)
+      played(agent)
+      const brief = agent.given[0]?.prompt ?? ''
+      assert.include(brief, 'REVIEW.md on main:\n> Every migration needs a down step.')
+      assert.notInclude(brief, 'Down steps are optional')
+      assert.deepStrictEqual(
+        card?.instructions?.map((file) => [file.path, file.branch, file.cut]),
+        [['REVIEW.md', 'main', false]],
+      )
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', { script: agent }, { connectors: fakeConnectors({ github }) }))),
+      ),
+    )
   })
 
   it.live('reads a fast-forwarded change from the host’s base before the merge', () => {
