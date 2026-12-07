@@ -155,9 +155,9 @@ export const PassedAfterFixes: Story = {
 export const MergedPassedEveryPush: Story = {
   args: { ...ONE_REPO, state: ChangeState.Merged, actions: undefined, went: { pushes: 2, fixes: 0 } },
 }
-/** No checks have run: nothing to say of how they went. */
+/** No checks have run: nothing to say of how they went, though Althar knows how its pushes went. */
 export const NoChecksToSayOf: Story = {
-  args: { ...ONE_REPO, checks: [] },
+  args: { ...ONE_REPO, checks: [], went: { pushes: 1, fixes: 0 } },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('No checks have run yet')).toBeVisible()

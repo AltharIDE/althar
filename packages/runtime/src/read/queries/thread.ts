@@ -28,7 +28,7 @@ import { beforeShipReviewStep, changedWords, smallChangeOf, smallChangeSkips } f
 import { afterMergeNow } from '../../workflow/reviews/afterMergeReview'
 import { reportsAndGallery } from '../../workflow/runs/evidenceGallery'
 import { graphOf, type RunRows, type StepRow } from './graph'
-import { checksWentOf, heardOf } from './checksWent'
+import { checksWentOf, heardOf, reviewAsked } from './checksWent'
 import { picturesOf } from '../../store/artifacts/handed'
 import { shipUnderWayOf, taskShipRoute } from '../../workflow/runs/shipRoute'
 import { changeOf, field, parse, text } from '../../connections/codeHosts/changeSnapshot'
@@ -643,34 +643,49 @@ export const threadReads = (
     })
 
   /**
-   * A task's pull requests, each with how its checks went (`read/queries/checksWent.ts`, DEV-200): what was heard of them
-   * finishing, in order, for each one Althar opened; one attached to the task it says nothing of.
+   * A task's pull requests, each with how it went (`read/queries/checksWent.ts`, DEV-200), for each one Althar opened: what
+   * was heard of it at each head, in order, and when its lead was asked for changes once it was open, by the person from
+   * their window or a paired device, or by a review step's findings. One attached to the task it says nothing of.
    */
-  const withChecksWent = <Change extends ChangeSummary>(taskId: string, changes: ReadonlyArray<Change>) =>
+  const withChecksWent = <Change extends ChangeSummary>(taskId: string, threadId: string, changes: ReadonlyArray<Change>) =>
     Effect.gen(function* () {
       if (changes.length === 0) return changes
       const sql = yield* SqlClient.SqlClient
-      const opened = (yield* sql<{ id: string; snapshot: string }>`
-        SELECT id, snapshot FROM external_links WHERE task_id = ${taskId} AND kind = 'change'`).flatMap((link) => {
+      const opened = (yield* sql<{ id: string; snapshot: string; createdAt: string }>`
+        SELECT id, snapshot, created_at FROM external_links WHERE task_id = ${taskId} AND kind = 'change'`).flatMap((link) => {
         const kept = parse(link.snapshot)
-        return field(kept, 'attached') === true ? [] : [{ id: link.id, url: text(kept, 'url') }]
+        return field(kept, 'attached') === true ? [] : [{ id: link.id, url: text(kept, 'url'), since: link.createdAt }]
       })
       if (opened.length === 0) return changes
-      const heard = yield* sql<{ subjectId: string; payload: string }>`
-        SELECT subject_id, payload FROM observations
-        WHERE subject_type = 'external_link' AND kind = 'checks' AND ${sql.in(
+      const heard = yield* sql<{ subjectId: string; kind: string; payload: string; observedAt: string }>`
+        SELECT subject_id, kind, payload, observed_at FROM observations
+        WHERE subject_type = 'external_link' AND kind IN ('checks', 'checks_running', 'pushed', 'review') AND ${sql.in(
           'subject_id',
           opened.map((link) => link.id),
         )}
         ORDER BY observed_at, rowid`
+      const since = opened.map((link) => link.since).reduce((a, b) => (a < b ? a : b))
+      const said = yield* sql<{ acceptedAt: string }>`
+        SELECT i.accepted_at FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+        WHERE i.thread_id = ${threadId} AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')
+          AND i.state IN ('queued', 'delivered') AND i.accepted_at >= ${since}`
+      const reviewed = yield* sql<{ content: string; createdAt: string }>`
+        SELECT content, created_at FROM thread_items
+        WHERE thread_id = ${threadId} AND kind = 'step_result' AND step = 'review' AND undone_at IS NULL AND created_at >= ${since}`
+      // Asked for changes: by the person, or by a review step of Althar's that found something for the lead to settle.
+      const asked = [...said.map((row) => row.acceptedAt), ...reviewed.flatMap((row) => (reviewAsked(row.content) ? [row.createdAt] : []))]
       return changes.map((change) => {
         const link = opened.find((one) => one.url === change.url)
         if (link === undefined) return change
         const its = heard.flatMap((row) => {
-          const one = row.subjectId === link.id ? heardOf(row.payload) : undefined
+          const one = row.subjectId === link.id ? heardOf(row.kind, row.payload, row.observedAt) : undefined
           return one === undefined ? [] : [one]
         })
-        const went = checksWentOf(its, change.head)
+        const went = checksWentOf(
+          its,
+          asked.filter((at) => at >= link.since),
+          change.head,
+        )
         return went === undefined ? change : { ...change, checksWent: went }
       })
     })
@@ -952,8 +967,8 @@ export const threadReads = (
           stepAt: onStep?.admittedAt ?? null,
           settledAt: head.settledAt,
           ...links,
-          // Its pull requests, each saying how its checks went: its Change card says it, nothing else does.
-          changes: yield* withChecksWent(head.taskId, links.changes),
+          // Its pull requests, each saying how it went: its Change card says it, nothing else does.
+          changes: yield* withChecksWent(head.taskId, head.threadId, links.changes),
           unshipped: card?.unshipped ?? null,
           ...(card?.held === undefined ? {} : { held: card.held }),
           ...(card?.replied === undefined ? {} : { replied: card.replied }),

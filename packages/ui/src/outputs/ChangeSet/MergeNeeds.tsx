@@ -59,8 +59,8 @@ export interface MergeNeed {
 }
 
 /**
- * How its checks went, as Althar heard them (DEV-200): `pushes`, its heads whose checks finished; `fixes`, those whose
- * checks failed and never passed there, so another push followed.
+ * How it went, as Althar saw it (DEV-200): `pushes`, its heads; `fixes`, the pushes after a head was sent back, as its
+ * checks failed there, a reviewer asked for changes there, or its lead was asked for changes while it stood.
  */
 export interface ChecksWent {
   readonly pushes: number

@@ -51,7 +51,7 @@ export interface TrackStop {
   target?: string
   /** Its host's checks; without them, no line for them. */
   checks?: readonly ChangeCheck[]
-  /** How its checks went, said on their line once it says they passed. */
+  /** How its checks went, said on their line once it says they passed, and once it merged. */
   went?: ChecksWent
   /** Its host says it conflicts with its target, so it can't merge until its branch is brought up to date. */
   conflicts?: boolean
@@ -315,17 +315,20 @@ function Name({ stop, w }: { stop: TrackStop; w: ChangeTrackText }) {
   )
 }
 
-/** Its one line: what stops it first, else how its checks stand, opening to them. */
+/** Its one line: what stops it first, else how its checks stand, opening to them; merged, how its checks went, where known. */
 function Line({ stop, before, target, w }: { stop: TrackStop; before: TrackStop | undefined; target: string; w: ChangeTrackText }) {
-  const said = (tone: string, mark: ReactNode, words: string) => (
+  const said = (tone: string, mark: ReactNode, words: string, how?: string) => (
     <p className={cx(s.line, t.sentence, tone)}>
       <span className={s.mark}>{mark}</span>
-      <span className={t.said}>{words}</span>
+      <span className={t.said}>
+        {words}
+        {how !== undefined && <span className={s.went}>{how}</span>}
+      </span>
     </p>
   )
   switch (stop.standing) {
     case 'merged':
-      return said(s.good, <Icon name="check" size={12} />, w.merged(target))
+      return said(s.good, <Icon name="check" size={12} />, w.merged(target), stop.went === undefined ? undefined : w.went(stop.went))
     case 'merging':
       return said(s.quiet, <Dash />, w.merging(target))
     case 'waiting':
