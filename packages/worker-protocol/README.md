@@ -123,6 +123,8 @@ bun run test:interop
 bun run test:execution
 ```
 
+`cargo llvm-cov --locked -p althar-worker` measures what the Rust's own tests reach: about 60% of its lines. The rest, its streams with the home and the units systemd runs, the integration tests here reach through the built binary, which that doesn't see; so CI runs `cargo test` for the worker and gates no coverage on it, as measuring it would build the worker a second time.
+
 The TypeScript is in folders under `src/` by what passes between home and worker, beside its entry, `index.ts` ([structure.js](structure.js) names them):
 
 | Folder | What it holds |
