@@ -1,6 +1,6 @@
 import { X509Certificate, createPrivateKey, createPublicKey } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { constants, existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -51,9 +51,11 @@ import {
  *   (adopted from a release here, or downloaded); then its own sign-in, as Althar runs it on a home, its steps said as
  *   JSON lines; a code pasted back comes in on stdin.
  * - `update`: its timer's, hourly: a newer signed worker release, from where the home's come from, verified, unpacked
- *   and switched to while the worker runs no task, and the worker started again on it; and its check again. One that
- *   knows it comes as its base, without the agents' own programs, and readies those of the agents signed in here by its
- *   own commands (`prepare`) before the worker moves to it.
+ *   and switched to while the worker runs no task and none can start, and the worker started again on it; and its check
+ *   again. One that knows it comes as its base, without the agents' own programs, and readies those of the agents signed
+ *   in here by its own commands (`prepare`) before the worker moves to it. A task that started while it got the release
+ *   keeps it from switching: the release stays unpacked, and a later update, once no task runs, switches to it without
+ *   getting it again.
  * - `prepare`: the programs of the agents signed in here, for this release: each adopted or downloaded.
  * - `check`: whether its agents' sandbox starts, its tools, and each signed-in agent started once, which says its
  *   models (worker/workerCheck.ts); kept where the worker reads it with its heartbeats. Setup ends with it, each start of the
@@ -233,6 +235,11 @@ export interface WorkerSystem {
   readonly bring: (id: AgentId, releases: ReadonlyArray<string>, progress?: Progress) => Promise<'adopted' | 'downloaded'>
   /** Readies a release just unpacked, by its own commands, before the worker moves to it (`prepare`); throws where it can't. */
   readonly prepare: (release: string) => Promise<void>
+  /**
+   * Runs `work` with no run starting here meanwhile (`holdingRuns`): what it said, or false, without running it, where a
+   * run holds the worker.
+   */
+  readonly alone: (work: () => Promise<boolean>) => Promise<boolean>
   /** How `reach` tries an address (worker/workerReach.ts), and this computer's own network. */
   readonly dial?: Dial
   readonly network?: () => OwnNetwork
@@ -247,6 +254,30 @@ export const prepareRelease = async (release: string) => {
   await run(join(release, 'node', 'bin', 'node'), [join(release, 'dist', 'althar-worker.js'), 'prepare'], { timeout: 60 * 60_000 })
 }
 
+/**
+ * Runs `work` holding `lock` exclusive, taken without waiting: the lock each of the worker's runs holds shared from the
+ * moment its home places it here to its end (apps/worker's `agent_reservation.rs`). A run its home places meanwhile can't
+ * take it, so the worker turns it away as busy and its home places it again. False, without running `work`, where a run
+ * holds it. Opened here as the worker opens it, private, so a worker that finds it made here still takes it; `flock`
+ * locks what's open here, and it's let go as it closes.
+ */
+export const holdingRuns = async (lock: string, work: () => Promise<boolean>) => {
+  const file = await fs.open(lock, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
+  try {
+    const taken = await new Promise<boolean>((resolve, reject) => {
+      const locking = spawn('/usr/bin/flock', ['--exclusive', '--nonblock', '3'], { stdio: ['ignore', 'ignore', 'ignore', file.fd] })
+      locking.on('error', reject)
+      locking.on('exit', (code) => resolve(code === 0))
+    })
+    return taken && (await work())
+  } finally {
+    await file.close()
+  }
+}
+
+/** Where the worker's runs hold it: the login's own runtime folder, as the worker finds it. */
+const RUNS_LOCK = join('/run/user', String(process.geteuid?.()), 'althar-worker-agent.lock')
+
 let system: WorkerSystem = {
   systemctl: async (args) => (await run('systemctl', ['--user', ...args], { timeout: 30_000 })).stdout,
   signedIn: async (agent) => signedInAs((await Effect.runPromise(signInCheck(agent, process.execPath))).status),
@@ -259,6 +290,7 @@ let system: WorkerSystem = {
     return bringProgram(folder, workerPath(folder, join(programFolder(), 'current')), id, releases, progress)
   },
   prepare: (release) => prepareRelease(release),
+  alone: (work) => holdingRuns(RUNS_LOCK, work),
 }
 /** For tests: the system it runs on, in part; puts it back when called. */
 export const withWorkerSystem = (given: Partial<WorkerSystem>) => {
@@ -824,7 +856,8 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
     if (!(await busy())) await check(out).catch(() => undefined)
     return
   }
-  if (await busy()) return say(out, { step: 'update', state: 'waiting', version: verified.manifest.version })
+  const waiting = () => say(out, { step: 'update', state: 'waiting', version: verified.manifest.version })
+  if (await busy()) return waiting()
   // A release that knows it comes as its base, without the agents' own programs: those of the agents signed in here are
   // readied by its own commands before the worker moves to it (`prepare`). One from before comes whole.
   const first = verified.manifest.base ?? {
@@ -833,40 +866,63 @@ export const update = async (out: (text: string) => void, fetcher: typeof fetch 
     unpackedBytes: verified.manifest.unpackedBytes,
   }
   const target = join(program, `bundle-${first.sha256}`)
-  const scratch = join(program, `.update-${process.pid}`)
-  await fs.rm(scratch, { recursive: true, force: true })
-  await privateDirectory(scratch, true)
-  try {
-    await downloadRelease(first, join(scratch, 'release.tar.gz'), fetcher)
-    await extractRelease(join(scratch, 'release.tar.gz'), join(scratch, 'release'), first)
-    await fs.rm(join(scratch, 'release.tar.gz'))
-    await fs.writeFile(join(scratch, 'release', '.manifest'), bytes, { mode: 0o600 })
-    await fs.writeFile(join(scratch, 'release', '.release-key'), `${keys[0]}\n`, { mode: 0o600 })
+  const readied = async (release: string) => {
     try {
-      await system.prepare(join(scratch, 'release'))
+      await system.prepare(release)
+      return true
     } catch {
       // Not moved to: the worker runs on as it was, and tries again at its next check.
-      return say(out, {
+      say(out, {
         step: 'update',
         state: 'failed',
         code: 'NotReady',
         version: verified.manifest.version,
         message: 'The agents signed in here couldn’t be readied for the new release. The worker runs on as it was.',
       })
+      return false
     }
-    await fs.rm(target, { recursive: true, force: true })
-    await fs.rename(join(scratch, 'release'), target)
-  } finally {
-    await fs.rm(scratch, { recursive: true, force: true })
   }
-  await pointAt(program, target)
-  await writePrivate(join(workerFolder(), 'release'), `${verified.manifest.version}\n`, true)
-  await writeAgents(workerFolder(), join(program, 'current'))
-  await linkAll(workerFolder(), join(program, 'current'))
-  // Its update runs from the release it's on: a worker's own runs its own entry.
-  await writeUnits(workerFolder(), program)
-  await systemctl('daemon-reload')
-  await systemctl('restart', SERVICE)
+  // Got and unpacked by an update a task kept from switching to it (below): it's there whole, as a release only comes to
+  // its folder once it is, and is readied again, for an agent signed in since.
+  const staged = await fs.stat(target).then(
+    (stat) => stat.isDirectory(),
+    () => false,
+  )
+  if (staged) {
+    if (!(await readied(target))) return
+  } else {
+    const scratch = join(program, `.update-${process.pid}`)
+    await fs.rm(scratch, { recursive: true, force: true })
+    await privateDirectory(scratch, true)
+    try {
+      await downloadRelease(first, join(scratch, 'release.tar.gz'), fetcher)
+      await extractRelease(join(scratch, 'release.tar.gz'), join(scratch, 'release'), first)
+      await fs.rm(join(scratch, 'release.tar.gz'))
+      await fs.writeFile(join(scratch, 'release', '.manifest'), bytes, { mode: 0o600 })
+      await fs.writeFile(join(scratch, 'release', '.release-key'), `${keys[0]}\n`, { mode: 0o600 })
+      if (!(await readied(join(scratch, 'release')))) return
+      await fs.rm(target, { recursive: true, force: true })
+      await fs.rename(join(scratch, 'release'), target)
+    } finally {
+      await fs.rm(scratch, { recursive: true, force: true })
+    }
+  }
+  // Getting it took a while, and its home may have started a task here meanwhile: the worker isn't started again under
+  // it, nor under one its home has placed and is still sending its checkout, which has no unit yet. Switched with no run
+  // starting until the worker is up again on it (`alone`). The release stays unpacked, for an update once the worker is free.
+  const switched = await system.alone(async () => {
+    if (await busy()) return false
+    await pointAt(program, target)
+    await writePrivate(join(workerFolder(), 'release'), `${verified.manifest.version}\n`, true)
+    await writeAgents(workerFolder(), join(program, 'current'))
+    await linkAll(workerFolder(), join(program, 'current'))
+    // Its update runs from the release it's on: a worker's own runs its own entry.
+    await writeUnits(workerFolder(), program)
+    await systemctl('daemon-reload')
+    await systemctl('restart', SERVICE)
+    return true
+  })
+  if (!switched) return waiting()
   // The release before it stays, for a step back; older ones go.
   // By name: `current` is a real path, which a folder reached through a link doesn't spell the same.
   for (const entry of await fs.readdir(program))
