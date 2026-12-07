@@ -10,7 +10,7 @@ import type { Artifacts } from '../../store/artifacts/artifacts'
 import { touchCard, touchTask } from '../../store/threads/cards'
 import { COMPACT, contextFull } from '../briefs/compact'
 import { Agents, type RuntimeConfig } from '../../store/instance/config'
-import { coordinatorFolder } from '../../workspace/worktrees/coordinatorFolder'
+import { type CoordinatorFolder, coordinatorFolder, type SignedIn } from '../../workspace/worktrees/coordinatorFolder'
 import { coordinatorNews, modelNamer } from '../briefs/coordinatorNews'
 import type { GitFailed, NoRoom, NoSession, NotFound, TaskRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
@@ -21,7 +21,7 @@ import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { Limits, Out } from '../../agents/accounts/limits'
 import { isAgentOff } from '../../agents/models/preferences'
 import type { Live } from '../../store/instance/live'
-import { timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
+import { localTimeWords, timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
 import { change, fact, timestamp } from '../../store/records/records'
 import { filesForTurn } from '../input/sentFiles'
 import {
@@ -49,6 +49,7 @@ import type { Setups } from '../../workspace/launches/setups'
 import { addItem, recorder } from '../../store/threads/threads'
 import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from '../threadGoals'
 import { toolClock } from './times'
+import type { BackgroundService } from '../../kit/background/background'
 import { checkpointAfterTurn, checkpointBeforeTurn } from './undo'
 
 /**
@@ -90,6 +91,8 @@ export interface SessionTurnsDependencies {
   readonly asideState: (
     taskId: string,
   ) => Effect.Effect<{ aside: boolean; brought: boolean; unsaid: boolean }, SqlError.SqlError, SqlClient.SqlClient>
+  /** The runtime's background work by name: the coordinator's copies made fresh as its turn ends. */
+  readonly background: BackgroundService
   readonly betweenAgents: Duration.Duration
   readonly compactionIdle: number
   readonly changeHeads: (
@@ -170,6 +173,8 @@ export interface SessionTurnsDependencies {
     next: { readonly model?: string; readonly effort?: string },
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly setups: Setups['Service']
+  /** Althar's own way to a remote of a repository, signed in, where a connection reaches its host: the coordinator's copies are fetched by it where the person's git can't reach the host. */
+  readonly signedIn: SignedIn
   readonly shownWhereRead: (
     running: Running,
     deliveryId: string,
@@ -196,6 +201,7 @@ export interface SessionTurnsDependencies {
 export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const {
     applyLead,
+    background,
     betweenAgents,
     compactionIdle,
     changeHeads,
@@ -217,39 +223,97 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     settleLead,
     setups,
     shownWhereRead,
+    signedIn,
     takeOver,
     threads,
     zoneOf,
   } = dependencies
 
   /*
-   * Each project's coordinator copies (workspace/worktrees/coordinatorFolder.ts), as a turn reads them: when they were last made fresh with no
-   * turn of the coordinator's since, which may have written in them (null where one may have), and the refresh under way as
-   * its last turn ended, which the next waits for rather than making its own. So a turn goes out at once where the person
-   * took longer to answer than the copies took to make, as they nearly always do; they are never older than COPIES_FRESH.
+   * Each project's coordinator copies (workspace/worktrees/coordinatorFolder.ts), as a turn reads them: when they were last
+   * made fresh with no turn of the coordinator's since, which may have written in them, nor a merge or a push Althar made
+   * or heard of on the project's code host (null where either may have); the refresh under way, which a turn waits for
+   * rather than making its own; how many times the host moved, so a refresh it moved during isn't taken for fresh; whether
+   * a turn reads them now, when nothing makes them again under it; how they were last made, and what the coordinator was
+   * last told of a host that didn't answer. So a turn goes out at once where the person took longer to answer than the copies took to
+   * make, as they nearly always do; they are never older than COPIES_FRESH, nor from before a merge or a push Althar
+   * recorded (DEV-324).
    */
-  const copiesOf = new Map<string, { at: number | null; under: Fiber.Fiber<void> | undefined }>()
+  const copiesOf = new Map<
+    string,
+    {
+      at: number | null
+      under: Fiber.Fiber<void> | undefined
+      refreshing: boolean
+      moved: number
+      reading: boolean
+      made: CoordinatorFolder | undefined
+      told: string | null
+    }
+  >()
 
   const copiesState = (projectId: string) => {
     const known = copiesOf.get(projectId)
     if (known !== undefined) return known
-    const made = { at: null, under: undefined }
+    const made = { at: null, under: undefined, refreshing: false, moved: 0, reading: false, made: undefined, told: null }
     copiesOf.set(projectId, made)
     return made
   }
 
-  /** The coordinator's copies made fresh, and known to be so. */
+  /** The coordinator's copies made fresh, and known to be so, unless the host moved as they were made: its fetch may be from before. */
   const freshCopies = (projectId: string) =>
     Effect.gen(function* () {
-      const folder = yield* coordinatorFolder(projectId)
-      copiesState(projectId).at = yield* Clock.currentTimeMillis
+      const state = copiesState(projectId)
+      const moved = state.moved
+      const folder = yield* coordinatorFolder(projectId, signedIn)
+      state.at = state.moved === moved ? yield* Clock.currentTimeMillis : null
+      state.made = folder
       return folder
+    })
+
+  /**
+   * The coordinator's copies made fresh in the background, while no turn reads them: again where the host moved as they
+   * were made, until it didn't or a turn begins, which makes them itself.
+   */
+  const refreshed = (projectId: string): Effect.Effect<void, never, Store> =>
+    Effect.gen(function* () {
+      const state = copiesState(projectId)
+      const moved = state.moved
+      yield* freshCopies(projectId).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)))
+      if (state.moved !== moved && !state.reading) yield* refreshed(projectId)
+    })
+
+  /** Starts making the copies fresh in the background, by name; a turn that comes before it is over waits for it. */
+  const refreshing = (projectId: string, name: string) =>
+    Effect.gen(function* () {
+      const state = copiesState(projectId)
+      state.refreshing = true
+      const done = Effect.sync(() => {
+        state.refreshing = false
+      })
+      state.under = yield* background.fork(name, Effect.ensuring(refreshed(projectId), done), sessionsScope)
+    })
+
+  /**
+   * The project's code host moved, as Althar saw: a merge or a push it made or heard of. The coordinator's copies may be from
+   * before it: made fresh again now, in the background, where its session is here and no turn of its reads them, and
+   * otherwise before its next turn. One under way is made again as it ends; a turn reading them is never written under.
+   */
+  const hostMoved = (projectId: string) =>
+    Effect.gen(function* () {
+      const state = copiesState(projectId)
+      state.moved += 1
+      state.at = null
+      const here = [...threads.values()].some((running) => running.thread.role === 'coordinator' && running.thread.projectId === projectId)
+      if (!here || state.reading || state.refreshing) return
+      yield* refreshing(projectId, 'Sessions.copiesMoved')
     })
 
   /** Before a coordinator's turn: its copies as its last turn's end made them, or made fresh now; this turn may write in them. */
   const copiesReady = (projectId: string) =>
     Effect.gen(function* () {
       const state = copiesState(projectId)
+      state.reading = true
       if (state.under !== undefined) yield* Fiber.await(state.under)
       const now = yield* Clock.currentTimeMillis
       if (state.at === null || now - state.at > COPIES_FRESH)
@@ -259,25 +323,37 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       state.at = null
     })
 
+  /**
+   * What a coordinator's turn is told of copies whose host didn't answer as they were made: that they may be out of date,
+   * and as of when. Null where every host answered.
+   */
+  const copiesSaid = (projectId: string, zone: string) => {
+    const stale = (copiesState(projectId).made?.repositories ?? []).filter((one) => one.hosted && one.fetched !== 'all')
+    if (stale.length === 0) return null
+    return stale
+      .map((one) => {
+        const since =
+          one.lastFetched === null
+            ? 'as this computer has them, which Althar never fetched'
+            : `as Althar last fetched them, on ${localTimeWords(one.lastFetched, zone)}`
+        return one.fetched === 'base'
+          ? `(${one.name}'s host didn't answer the person's git as its copy was made: the copy is at ${one.base} as the host has it now, fetched with Althar's own sign-in, but its remote's other branches are ${since}, and may be out of date.)`
+          : `(${one.name}'s host didn't answer as its copy was made: the copy and its remote's branches are ${since}, and may be out of date. read_pull_request reads the host as it is now.)`
+      })
+      .join('\n')
+  }
+
+  /** A turn of the coordinator's no longer reads its copies: one taken back before it went out, or a loop of them over. */
+  const copiesLeft = (projectId: string) =>
+    Effect.sync(() => {
+      copiesState(projectId).reading = false
+    })
+
   /** As a coordinator's turn ends: its copies made fresh again for the next, in the background. */
   const copiesAfter = (projectId: string) =>
     Effect.gen(function* () {
-      const state = copiesState(projectId)
-      const refresh = freshCopies(projectId).pipe(
-        Effect.asVoid,
-        Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)),
-      )
-      const under = yield* Effect.forkIn(refresh, sessionsScope)
-      state.under = under
-      yield* Effect.forkIn(
-        Effect.andThen(
-          Fiber.await(under),
-          Effect.sync(() => {
-            if (state.under === under) state.under = undefined
-          }),
-        ),
-        sessionsScope,
-      )
+      copiesState(projectId).reading = false
+      yield* refreshing(projectId, 'Sessions.copiesAfter')
     })
 
   /**
@@ -490,8 +566,15 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         knowsTime && brief === undefined && !compacting && timeAgain(timeBefore, running.turnEndedAt, timeNow, zone)
           ? timeAgainLine(timeNow, zone)
           : null
+      // Where a host didn't answer as its copies were made, the coordinator is told they may be out of date: as they become so,
+      // or as of another time, and again with its brief or after a compaction, rather than every turn they stay so.
+      const copiesNote = readsCopies ? copiesSaid(thread.projectId, zone) : null
+      const copiesNews =
+        copiesNote !== null && (copiesNote !== copiesState(thread.projectId).told || brief !== undefined || records !== null)
+          ? copiesNote
+          : null
       const withRecords = (...news: Array<string | null>) =>
-        [timeNews, records, ...news].filter((part) => part !== null).join('\n\n') || null
+        [timeNews, records, copiesNews, ...news].filter((part) => part !== null).join('\n\n') || null
       const added = [setUp, asked === null ? null : sentWithWords(asked), knowsTime ? timeLine(timeNow, zone) : null].filter(
         (said) => said !== null && said !== '',
       )
@@ -573,7 +656,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           }),
         )
         .pipe(Effect.catchTag('TakenBack', () => Effect.succeed(false)))
-      if (!claimed) return true
+      if (!claimed) {
+        if (readsCopies) yield* copiesLeft(thread.projectId)
+        return true
+      }
+      if (readsCopies) copiesState(thread.projectId).told = copiesNote
       running.goalRoundTurn = goalRound ? turnId : undefined
       // System-only plan turns before the person speaks have no chat message to undo.
       // Once chat undo is available, keep later system turns in the same restorable suffix.
@@ -1305,7 +1392,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                 // Each turn may leave more input queued, such as what arrived while it ran.
               }
               if (yield* compactWhileIdle(running)) yield* Queue.offer(running.wake, undefined)
-            }).pipe(contained('Sessions.deliver', () => undefined, running.entry.definition.id)),
+            }).pipe(
+              // However its turns ended, none reads the copies now: a move of the host makes them fresh at once.
+              Effect.ensuring(copiesLeft(thread.projectId)),
+              contained('Sessions.deliver', () => undefined, running.entry.definition.id),
+            ),
           )
         // A lead's or a reviewer's turns, one at a time, each waiting for a place among the agents at work here: what
         // is still queued after one wakes it again, and asks again.
@@ -1383,5 +1474,5 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }),
     )
 
-  return { deliveries, freshCopies, placement, undoing }
+  return { deliveries, freshCopies, hostMoved, placement, undoing }
 }
