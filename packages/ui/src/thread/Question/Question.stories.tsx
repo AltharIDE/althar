@@ -214,6 +214,24 @@ export const Answered: Story = { args: { defaultAnswer: { 'over-limit': { option
 /** Several answered: a line for each, several picks said as one phrase, words as they were written. */
 export const AnsweredSeveral: Story = { args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL } }
 
+/** Answered on the phone the person paired, not here: said quietly, under what was said. */
+export const AnsweredElsewhere: Story = {
+  args: { defaultAnswer: { 'over-limit': { optionIds: ['refuse'] } }, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Answered from iPhone')).toBeInTheDocument()
+  },
+}
+
+/** Several answered elsewhere: where, once, after them all, as it was for them all. */
+export const AnsweredSeveralElsewhere: Story = {
+  args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    const [line] = within(canvasElement).getAllByText('Answered from iPhone')
+    await expect(within(canvasElement).getAllByText('Answered from iPhone')).toHaveLength(1)
+    await expect(line?.nextElementSibling).toBeNull()
+  },
+}
+
 /** Withdrawn: the agent stopped asking. Not answered, quietly, and why. */
 export const Withdrawn: Story = {
   args: { withdrawn: 'the lead stopped asking' },
@@ -250,6 +268,24 @@ export const WithdrawnLongNarrow: Story = {
 export const AnsweredLongNarrow: Story = {
   args: { parts: [LONG_PART], defaultAnswer: { build: { optionIds: ['a'] } } },
   decorators: [(Story) => <div style={{ width: 260 }}>{Story()}</div>],
+}
+
+/* a computer paired by code is named by its hostname, which can run long */
+const LONG_DEVICE = 'Kestrel’s MacBook Pro (16-inch, 2024) in the studio upstairs'
+
+/** Answered on a device with a long name, at a narrow width: the name cut short, and whole on hover. */
+export const AnsweredElsewhereLongNarrow: Story = {
+  args: { ...AnsweredLongNarrow.args, answeredFrom: LONG_DEVICE },
+  decorators: AnsweredLongNarrow.decorators,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTitle(`Answered from ${LONG_DEVICE}`)).toBeInTheDocument()
+  },
+}
+
+/** Several answered on it, at a narrow width: once, after them all, cut short the same. */
+export const AnsweredSeveralElsewhereLongNarrow: Story = {
+  args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL, answeredFrom: LONG_DEVICE },
+  decorators: AnsweredLongNarrow.decorators,
 }
 
 /** Answered, then taken back: the question asks again, with what was picked. */
@@ -317,6 +353,7 @@ export const AllStates: Story = {
         { state: 'answer failed', node: <Question {...args} {...AnswerFailed.args} /> },
         { state: 'answered', node: <Question {...args} {...Answered.args} onUndo={() => {}} /> },
         { state: 'answered, several', node: <Question {...args} {...AnsweredSeveral.args} /> },
+        { state: 'answered elsewhere', node: <Question {...args} {...AnsweredElsewhere.args} /> },
         { state: 'answered, long words', node: <Question {...args} defaultAnswer={LONG_WORDS} /> },
         { state: 'withdrawn', node: <Question {...args} {...Withdrawn.args} /> },
         { state: 'withdrawn, several', node: <Question {...args} {...WithdrawnSeveral.args} /> },
