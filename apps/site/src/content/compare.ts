@@ -95,15 +95,17 @@ export const T3_CODE: Comparison = {
     says: 'The open-source control plane for coding agents.',
   },
   checked: '2026-12-06',
-  claim: ['T3 Code gives you the controls.', 'Althar gives you a coordinator.'],
+  claim: ['T3 Code gives you threads to run.', 'Althar gives you work back, reviewed.'],
   short:
-    'Both are free, open source, and run the agents you already pay for. In T3 Code you start each thread and steer it. In Althar you say what you want; a coordinator splits it into tasks, hands them out, and has another lab review them.',
+    'Both are free, open source, and run the agents you already pay for. In T3 Code, each thread is a chat you start, steer and check. In Althar, you hand over a body of work: it’s planned into tasks on one board, and each comes back reviewed by another lab’s model, with screenshots of it working.',
   same: [
     'Open source',
     'Free, on your own plans',
     'macOS, Windows and Linux',
     'A worktree for each piece of work',
-    'A terminal and a browser built in',
+    'A browser beside the work, for you and its agent',
+    'Projects with several repositories',
+    'Merging through your host’s merge queue',
     'Issues in, pull requests out',
   ],
   both: [
@@ -112,28 +114,30 @@ export const T3_CODE: Comparison = {
   ],
   differences: [
     {
-      title: 'Who hands out the work',
+      title: 'A board, not a sidebar of chats',
       althar:
-        'Tell the coordinator what you want. It splits the work into tasks, picks an agent and a model to lead each, and starts them unless you hold it.',
-      rival: 'You start each thread and pick its agent. An agent can hand part of its work to another.',
+        'Hand over a feature, and it’s planned into tasks, each with its own agent and worktree. One board shows them all: up next, running, needs you, settled.',
+      rival:
+        'Each thread is a chat you start and pick an agent for, in a sidebar by project. An agent can hand part of its work to another.',
       screen: 'project-home',
       alt: 'A project in Althar: asked for a fix, the coordinator answers with a plan, one agent implementing and another reviewing, beside the board',
     },
     {
-      title: 'Who reviews it',
+      title: 'Reviewed before it reaches you',
       althar:
-        'A model from another lab reviews each task’s work. The lead fixes each finding or sets it aside with its reason, round after round.',
-      rival: 'You read the diff and comment on its lines. Ask, and Claude or Codex writes a guide to a pull request (beta).',
+        'A model from another lab reviews each task, and its lead fixes what it finds, round after round. It comes back with screenshots of it working, and what it couldn’t check.',
+      rival:
+        'Agents can try their work in its browser. You read the diff; ask, and Claude or Codex writes a guide to a pull request (beta).',
       screen: 'review-code',
       alt: 'A review’s findings open over a task in Althar, each under the lines of code it is about',
     },
     {
-      title: 'Where finished work waits',
+      title: 'Designs you can compare',
       althar:
-        'On one board: up next, running, needs you, settled. Finished work waits in Needs you with its diff, its checks and screenshots of it working.',
-      rival: 'In a sidebar of threads, by project.',
-      screen: 'home',
-      alt: 'Althar’s home: what needs you across every project, each answered in place',
+        'Ask for a design, and its agent draws boards side by side. Point at a part to change it; every version is kept, and you can save it to your repository.',
+      rival: 'An agent renders a mockup or a diagram in its reply.',
+      screen: 'canvas',
+      alt: 'A sign-in page the lead drew on a canvas, beside the conversation that asked for it',
     },
   ],
   topics: [
@@ -141,14 +145,14 @@ export const T3_CODE: Comparison = {
       name: 'The work',
       rows: [
         {
-          what: 'Splits what you ask into tasks',
-          althar: yes('The coordinator, which picks who leads each'),
-          rival: part('An agent can hand work to another'),
-        },
-        {
-          what: 'One board of every task',
+          what: 'A board of every task',
           althar: yes('Up next, running, needs you, settled'),
           rival: no('A sidebar of threads'),
+        },
+        {
+          what: 'Plans a body of work into tasks',
+          althar: yes('Each with its own agent and worktree'),
+          rival: part('An agent can hand work to another'),
         },
         {
           what: 'Work that starts itself',
@@ -171,9 +175,14 @@ export const T3_CODE: Comparison = {
           rival: no('A guide to a pull request, on request (beta)'),
         },
         {
-          what: 'Comments on a diff’s lines',
-          althar: yes('Sent to the task’s agent'),
-          rival: yes('In its diff pane'),
+          what: 'The agent tries its work in the page',
+          althar: yes('And hands back screenshots of it'),
+          rival: yes('In its browser'),
+        },
+        {
+          what: 'Comments on the page',
+          althar: yes('Point at anything, and write'),
+          rival: yes('Pick an element or mark a region'),
         },
         {
           what: 'Someone else’s pull request',
@@ -183,11 +192,26 @@ export const T3_CODE: Comparison = {
       ],
     },
     {
+      name: 'Design',
+      rows: [
+        {
+          what: 'Mockups and diagrams',
+          althar: yes('Drawn on a canvas, beside the conversation'),
+          rival: yes('Rendered in an agent’s reply'),
+        },
+        {
+          what: 'Designs side by side, every version kept',
+          althar: yes('Boards you compare, and save to a repository'),
+          rival: no('Not in its docs'),
+        },
+      ],
+    },
+    {
       name: 'Agents and plans',
       rows: [
         {
           what: 'Agents built in',
-          althar: yes('Ten, and any from the ACP registry'),
+          althar: yes('Ten'),
           rival: yes('Nine, and any ACP agent'),
         },
         {
@@ -240,25 +264,20 @@ export const T3_CODE: Comparison = {
           althar: yes('Added once, for every agent'),
           rival: yes('MCP servers, and skills you can hide'),
         },
-        {
-          what: 'Canvases for mockups and diagrams',
-          althar: yes('Drawn by the lead, a version a comment'),
-          rival: no('Not in its docs'),
-        },
       ],
     },
   ],
   jobs: [
     {
-      name: 'Start a feature',
+      name: 'Ship a feature',
       rival: [
         { who: 'you', does: 'Open a thread, and pick its agent and model' },
-        { who: 'you', does: 'Split the work across threads' },
+        { who: 'you', does: 'Split the work across threads, and keep up with each' },
         { who: 'it', does: 'Each thread works in a worktree of its own' },
       ],
       althar: [
-        { who: 'you', does: 'Tell the coordinator what you want' },
-        { who: 'it', does: 'Splits it into tasks, and picks who leads each' },
+        { who: 'you', does: 'Say what you want' },
+        { who: 'it', does: 'Plans it into tasks on the board, each with its agent' },
         { who: 'it', does: 'Each task works in a worktree of its own' },
       ],
     },
@@ -272,7 +291,20 @@ export const T3_CODE: Comparison = {
       althar: [
         { who: 'it', does: 'A model from another lab reviews the work' },
         { who: 'it', does: 'The lead fixes each finding, round after round' },
-        { who: 'you', does: 'Decide what merges' },
+        { who: 'you', does: 'See it working in its screenshots, and decide' },
+      ],
+    },
+    {
+      name: 'Try a design',
+      rival: [
+        { who: 'you', does: 'Ask in a thread for a mockup' },
+        { who: 'it', does: 'Renders it in its reply' },
+        { who: 'you', does: 'Ask again for the next one' },
+      ],
+      althar: [
+        { who: 'you', does: 'Ask for a design' },
+        { who: 'it', does: 'Draws boards side by side, each version kept' },
+        { who: 'you', does: 'Point at a part to change it' },
       ],
     },
     {
@@ -288,19 +320,6 @@ export const T3_CODE: Comparison = {
         { who: 'it', does: 'Keeps your model where another account has it' },
       ],
     },
-    {
-      name: 'Step away',
-      rival: [
-        { who: 'it', does: 'Threads keep running on your machine' },
-        { who: 'you', does: 'Approve the next step from your phone' },
-        { who: 'you', does: 'Look through your threads when you’re back' },
-      ],
-      althar: [
-        { who: 'it', does: 'Tasks keep running, and ask only before what can’t be undone' },
-        { who: 'it', does: 'Finished work waits in Needs you, with its checks' },
-        { who: 'you', does: 'Answer from the notch, the menu bar or the tray' },
-      ],
-    },
   ],
   pick: {
     rival: [
@@ -309,9 +328,9 @@ export const T3_CODE: Comparison = {
       'You want to script your own pipelines in TypeScript.',
     ],
     althar: [
-      'You’d rather say what you want once, and have it handed out.',
-      'You want another lab’s model to review every change.',
-      'You have more than one plan, and want work to carry on when one runs out.',
+      'You’d rather hand over a body of work than keep a chat going for each agent.',
+      'You want each change reviewed by another lab’s model before you see it.',
+      'You design what you build, and want designs side by side.',
     ],
   },
   move: {
@@ -335,7 +354,7 @@ export const LONGEST: Comparison = {
   ...T3_CODE,
   slug: 'longest',
   rival: { name: 'Northwind Agent Studio for Teams', site: 'https://example.com', says: longer('A placeholder tool with a long name') },
-  claim: ['Northwind Agent Studio for Teams gives you the controls and the dials.', 'Althar gives you a coordinator.'],
+  claim: ['Northwind Agent Studio for Teams gives you threads to run, and dials.', 'Althar gives you work back, reviewed.'],
   short: `${T3_CODE.short} ${T3_CODE.short}`,
   same: [...T3_CODE.same, 'Voice, transcribed on your computer', 'Diffs you comment on, line by line'],
   differences: T3_CODE.differences.map((d) => ({

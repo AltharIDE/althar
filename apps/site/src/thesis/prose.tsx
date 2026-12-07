@@ -108,13 +108,13 @@ export function block(t: Token, key: string, depth = 0): ReactNode {
               l.items.map((it) => ({ text: itemPlain(it), nested: it.tokens.some((c) => c.type === 'list') })),
               l.ordered,
             )
-      const items = l.items.map((it, i) => (
-        <li key={`${key}-${i}`}>
-          {it.tokens.map((c, j) =>
-            c.type === 'text' ? inline((c as Tokens.Text).tokens ?? [c], `${key}-${i}-${j}`) : block(c, `${key}-${i}-${j}`, depth + 1),
-          )}
-        </li>
-      ))
+      const items = l.items.map((it, i) => {
+        const body = it.tokens.map((c, j) =>
+          c.type === 'text' ? inline((c as Tokens.Text).tokens ?? [c], `${key}-${i}-${j}`) : block(c, `${key}-${i}-${j}`, depth + 1),
+        )
+        /* A row is its mark and its words, two cells: words with bold or links in them stay one. */
+        return <li key={`${key}-${i}`}>{layout === 'rows' ? <div>{body}</div> : body}</li>
+      })
       const klass = [l.ordered ? s.ol : s.ul, layout === 'columns' ? s.cols : '', layout === 'rows' ? s.rows : ''].filter(Boolean).join(' ')
       return l.ordered ? (
         <ol key={key} className={klass} start={typeof l.start === 'number' ? l.start : undefined}>

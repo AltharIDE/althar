@@ -12,7 +12,7 @@ Conductor runs Claude Code, Codex and other agents side by side on a Mac, each i
 
 ## The short answer
 
-> **Paradev, Orca and T3 Code work most like Conductor, and are open source; Orca and T3 Code run on Windows and Linux too. Althar works differently: say what you want, and its coordinator splits it into tasks and has another lab’s model review each.**
+> **Paradev, Orca and T3 Code work most like Conductor; Orca and T3 Code also run on Windows and Linux. If you’re tired of keeping a chat going for every agent and checking each one’s work, try Althar: hand over a body of work, and it comes back reviewed by another lab’s model, on one board.**
 
 ## At a glance
 
@@ -34,13 +34,13 @@ Conductor has joined Meta. Its announcement says Conductor will keep working as 
 
 - It runs only on a Mac. Its docs say it isn’t available for Windows or Linux yet.
 - Its code isn’t open. Its terms call it proprietary.
-- They want more of the work done for them: split into tasks, reviewed, and brought back finished, rather than agents run side by side for them to watch.
+- They’re tired of being the go-between: keeping a chat going for each agent, telling one what another did, and checking every result themselves.
 
 ## The alternatives
 
 ### Althar
 
-Althar is a desktop app you tell what you want. Its coordinator splits the work into tasks, picks an agent and a model to lead each, and has a model from another lab review each task before it comes back to you. Each task works in a worktree of its own, and finished work waits on one board with its diff, its checks and screenshots of it working. When one plan runs out of usage, another account you’re signed in to carries on, on the same thread and the same branch.
+Althar is built for a body of work, not a pile of chats. Hand it a feature, and it’s planned into tasks across your repositories, on one board. Each task comes back reviewed by another lab’s model, with screenshots of it working, and they merge one at a time, in your order. Ask for a design, and you get boards side by side, a version for each comment. Every press answers at once.
 
 - **Runs on:** macOS, Windows and Linux; a phone app is in beta
 - **Price:** Free, on the plans you already pay for
@@ -48,7 +48,7 @@ Althar is a desktop app you tell what you want. Its coordinator splits the work 
 - **Licence:** Apache 2.0
 - **Site:** [althar.ai](https://althar.ai)
 
-**Pick it if** you’d rather say what you want once than start and steer each agent yourself.
+**Pick it if** you design what you build, and want work back reviewed rather than chats to keep up with.
 
 ### T3 Code
 
@@ -134,13 +134,14 @@ cmux is a terminal for macOS, built on Ghostty, with vertical tabs and notificat
 
 **Pick it if** you want a better terminal for your agents, and will keep their branches apart yourself.
 
-## How to choose
+## What to look for
 
-- **The work split up for you:** Althar’s coordinator splits each thing you ask into tasks. In Paradev, Orca and Nimbalyst, an agent can hand parts of its work to others.
-- **Each change reviewed by another model:** Althar has a model from another lab review every task. Paradev, Orca and Nimbalyst can have an agent review a pull request when you ask or when your review is requested.
-- **A plan that runs out mid-task:** Althar carries on with another account or agent, on the same branch.
-- **Cloud machines:** Paradev’s Team and Ultra plans, Emdash 2.0 and cmux’s paid plans; Orca on your own cloud account.
-- **The terminal, not an app:** Claude Squad, or cmux.
+- **A board, not a pile of chats.** Five agents in five chats leave you to keep up with each. Althar plans a body of work into tasks on one board. In the others, each agent works in a session of its own, a thread, a workspace or a terminal, though Orca can show your GitHub Projects board beside them.
+- **Work that comes back checked.** Otherwise you check every result yourself. Althar has a model from another lab review each task, and hands it back with screenshots of it working. Paradev, Orca and Nimbalyst can have an agent review a pull request when you ask or when your review is requested.
+- **Merging that keeps main working.** A dozen branches landing at once is where agent work breaks. Althar merges one at a time, in your order or through your host’s merge queue, and sends conflicts back to their lead. T3 Code merges stacks of pull requests through merge queues too.
+- **Work across repositories.** A feature often touches more than one. Althar and T3 Code both take projects with several repositories.
+- **Designs before code.** Althar draws designs as boards side by side, with a version for each comment. T3 Code’s agents render a mockup in their reply.
+- **A plan that runs out mid-task.** Althar carries on with another account or agent, on the same branch.
 
 ## Moving your work off Conductor
 
@@ -148,7 +149,7 @@ Conductor keeps each workspace as a git worktree, usually under `~/conductor/wor
 
 1. In Conductor, bring any cloud workspace to your computer: right-click it, then Transfer to local.
 2. Export an archive of your Conductor data, from Settings → Account → Export data.
-3. In Althar, bring in Conductor’s worktrees: Althar finds them on your computer, and each becomes a task, with its Claude Code or Codex conversation as its history. In the other tools, open the repository and check out each workspace’s branch.
+3. In Althar, bring in Conductor’s worktrees: Althar finds them on your computer, and each becomes a task, with its Claude Code or Codex conversation as its history. Paradev’s docs have a guide to bringing them into Paradev. In the other tools, open the repository and check out each workspace’s branch.
 
 ## Questions
 
@@ -174,9 +175,9 @@ Each tool’s facts are from its own pages, read on 7 December 2026.
 
 - Conductor: [announcement](https://conductor.build/announcement), [installation](https://conductor.build/docs/installation), [worktrees](https://conductor.build/docs/concepts/git-worktrees), [FAQ](https://conductor.build/docs/faq), [terms](https://conductor.build/terms)
 - Althar: [README](https://github.com/AltharIDE/althar)
-- T3 Code: [README](https://github.com/pingdotgg/t3code), [docs](https://github.com/pingdotgg/t3code/tree/main/docs/user)
-- Paradev: [site](https://paradev.com), [pricing](https://paradev.com/pricing), [install](https://docs.paradev.com/install), [orchestration](https://docs.paradev.com/orchestration), [Superset is now Paradev](https://paradev.com/blog/superset-is-now-paradev)
-- Orca: [README](https://github.com/stablyai/orca), [ways to run](https://orca.dev/docs/ways-to-run), [bots](https://orca.dev/docs/bots/use-cases)
+- T3 Code: [README](https://github.com/pingdotgg/t3code), [docs](https://github.com/pingdotgg/t3code/tree/main/docs/user), [browser](https://github.com/pingdotgg/t3code/blob/main/docs/user/browser.md), [visual replies](https://github.com/pingdotgg/t3code/blob/main/docs/user/html-renders.md), [source control](https://github.com/pingdotgg/t3code/blob/main/docs/user/source-control.md)
+- Paradev: [site](https://paradev.com), [pricing](https://paradev.com/pricing), [install](https://docs.paradev.com/install), [orchestration](https://docs.paradev.com/orchestration), [migrate from Conductor](https://docs.paradev.com/migrate-from-conductor), [Superset is now Paradev](https://paradev.com/blog/superset-is-now-paradev)
+- Orca: [README](https://github.com/stablyai/orca), [ways to run](https://orca.dev/docs/ways-to-run), [bots](https://orca.dev/docs/bots/use-cases), [GitHub](https://orca.dev/docs/review/github)
 - Emdash: [README](https://github.com/generalaction/emdash), [what’s next](https://emdash.com/blog/whats-next-for-emdash), [issues](https://emdash.com/docs/issues)
 - Nimbalyst: [download](https://nimbalyst.com/download/), [pricing](https://nimbalyst.com/pricing/), [agent teams](https://nimbalyst.com/docs/developer-features/agent-teams-and-super-loops/)
 - Claude Squad: [README](https://github.com/smtg-ai/claude-squad)
