@@ -68,6 +68,28 @@ describe('a window on another computer’s home', () => {
     expect(screen.queryByText(/stays? on runner-1 for now|Update runner-1/)).toBeNull()
   })
 
+  it('shows the person’s instructions for the project on the home as they stand, held', async () => {
+    projectAt('instructions')
+    expect((await screen.findAllByText('For this project')).length).toBeGreaterThan(0)
+    expect(await screen.findByText(CANT)).toBeTruthy()
+  })
+
+  it('shows the person’s instructions for every project on the home as they stand, held', async () => {
+    const fake = onHomeWindow()
+    function Page() {
+      return <SettingsPage start={useStart({ recheck: true })} section="instructions" onSection={() => {}} />
+    }
+    render(
+      <ServicesProvider value={servicesFor(fake.client, fakeHost({ homes: runner.homes }))}>
+        <Page />
+      </ServicesProvider>,
+    )
+    expect((await screen.findAllByText('For every project')).length).toBeGreaterThan(0)
+    expect(await screen.findByText(CANT)).toBeTruthy()
+    await settled()
+    expect(fake.client.getInstructions).toHaveBeenCalled()
+  })
+
   it('changes the project’s rules on the home, loosening them too, as this computer’s window does', async () => {
     const { client } = projectAt('rules')
     await settled()

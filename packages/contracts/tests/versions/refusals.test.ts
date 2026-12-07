@@ -247,6 +247,7 @@ const WORDED = new Set([
   'FileRefused',
   'NoteRefused',
   'TableRefused',
+  'InstructionsRefused',
   'ChangeRefused',
   'ServerRefused',
   'UndoRefused',

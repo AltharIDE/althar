@@ -406,6 +406,33 @@ Then **the lead decides what the failure is,** and is told to:
 since those checks came (what the lead commits may be for that), or the
 branch had commits the pull request didn't when the lead was told.
 
+**Another agent at work on it goes first** (DEV-206). Where, since the
+failure the lead hasn't started on (the run's first, or the first since the
+lead was last told them), a bot pushed a commit to the pull request, or the
+person or one of the repository's people asked a bot that fixes code on it
+by mentioning it, the lead doesn't start on the failure. A bot that fixes
+code is a coding agent its host's adapter names (`Hosting.codingAgents`:
+`@claude`, `@copilot`, `@codex`, `@cursor` on GitHub), or a bot that pushed
+to the pull request before; a review or triage bot asked (`@coderabbitai
+review`) only comments, and holds nothing. A head someone else pushed counts
+from when the lead was last told; an ask made while the lead was on them
+reached it with its next turn, and counts no more. It waits up to 20 minutes
+(`OTHERS_WAIT`) from the first time it held back in the run, and the thread
+says "Claude is at work on PR #1, so the lead waits up to 20 minutes before
+fixing the checks." The card stays Running. Checks that pass meanwhile end
+the wait with nothing for the lead to do; failing still at its end, the lead
+is told them, and the thread says "The checks on PR #1 still fail after 20
+minutes waiting for Claude, so the lead is fixing them now." The person
+speaking to the lead ends the wait at once: it is told them with what they
+said, and nothing more is said. Words that ask a bot are that bot's: the
+lead reads them with its next turn, and isn't started for them. A bot is
+recognised as asked where it is one Althar knows, spoke on the pull request
+in any look, or pushed to it. A bot's words, an outsider's, and a mention
+before the failure ask nothing. Each host's adapter says how it writes a
+mention (`Hosting.mentions`: `@claude` is `claude[bot]` on GitHub, a name
+may be quoted on Data Center) and who made a commit (`madeBy`: the account
+it links the author to, else its own bots' addresses), asked once a commit.
+
 **Limits, each of which hands the work to the person rather than refusing
 it:**
 
@@ -858,6 +885,11 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 7 Dec 2026: a lead holds back from failed checks while another agent is
+  at work on its pull request, a bot having pushed to it, or a bot that
+  fixes code having been asked on it, since the failure the lead hasn't
+  started on, for up to 20 minutes or until the person speaks to it, the
+  thread saying so as it waits and as it goes ahead (DEV-206).
 - 7 Dec 2026: a task whose pull request on its fork closed follows the one
   pull request open from the same branch into the repository the fork came
   from, as if attached; none or several, and the person attaches one

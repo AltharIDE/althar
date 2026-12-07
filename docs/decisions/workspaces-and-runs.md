@@ -259,9 +259,38 @@ first lead in a repository works it out, and Althar replays it.
   setup to record from it.
 - **Secret files are copied** like any other file the setup names, because
   the person asked for it. The lead can read the checkout already.
+- **A teardown is recorded beside it** where the setup starts something
+  outside the folder that would outlive it, such as a Compose stack and its
+  volumes: `record_setup`'s `teardown`, the commands that undo it
+  (`docker compose down --volumes`). Althar offers none of its own, whatever
+  the folder holds; a teardown is only what a lead or the person recorded.
+  It runs in each task's folder just before the folder goes: its finished
+  folder removed, a change of it joined or dropped, or the task moved to the
+  person's checkout. It runs as the setup does (the repository's folder,
+  the person's login shell, outside any sandbox, as Althar's own process),
+  with the teardown recorded then, for two minutes at most, and never holds
+  the folder up: one that fails, runs out of time or can't start is logged
+  and said in the task's thread ("kestrel-api's teardown failed with exit
+  code 1, so what its setup started may still be running."), what it printed
+  folded under it, and the folder goes all the same. One that went through
+  says nothing. Never in a folder nothing set up (an aside's), another
+  tool's, or the person's checkout; on a worker it is kept with the worker's
+  setup but not run yet, as a run's folder there is its own. A teardown
+  that reaches past this computer (`terraform destroy`, `kubectl delete`, a
+  publish) is refused as it is recorded: those always ask
+  ([what agents may do](what-agents-may-do.md)).
+- **Each task's folder names its own Compose stack.** Everything Althar
+  starts for a task's worktree (its setup and teardown, its runs, its
+  agents, a terminal there) has `COMPOSE_PROJECT_NAME` set to the project's
+  and the task's folder names (`kestrel-api-retry-checkout`), so two tasks of
+  one repository, and the person's own checkout, which Compose names after
+  its folder, never take each other's containers. A Local task, and a
+  worker's folder, which is named for its run, are left as they are.
 - **The person can see and change it** in the project's settings, under
-  Running: a tab per repository, its commands and the files copied, as
-  numbered lines typed in place. A change there replaces what the lead
+  Running, "Setup and teardown": a tab per repository, its commands, the
+  files copied and its teardown ("Teardown, as each task's folder goes",
+  "Nothing to undo." where there is none), as numbered lines typed in place.
+  A window that doesn't show the teardown leaves it as it is. A change there replaces what the lead
   recorded and is the person's: it is kept with no task id, and a lead's
   `record_setup` asks the person before replacing it, and never takes the
   lead's word that they agreed. Clearing it (after a confirm) keeps nothing, so the next lead records it again. Nothing has

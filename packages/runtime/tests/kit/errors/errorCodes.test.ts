@@ -125,6 +125,7 @@ const MADE = new Set([
   'AgentConnectionRefused',
   'GoalRefused',
   'PresetRefused',
+  'InstructionsRefused',
   'SkillRefused',
   'PlacementRefused',
   // Made by the account's handlers, of what Althar Cloud refused or couldn't be asked.

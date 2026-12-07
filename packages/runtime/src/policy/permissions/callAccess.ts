@@ -236,6 +236,10 @@ export const callAccess = {
   PickToolWay: personal,
   UndoToolSync: personal,
   SignInToolServer: personal,
+  // The person's instructions: a project's set is read by every lead in it, so it is the project's, as its notes are.
+  // Every project's set names no project, and a member is refused it, as a preset list with none named is.
+  GetInstructions: project('project.view'),
+  SetInstructions: project('notes.manage'),
   SetCoAuthor: personal,
   SetPostTeamReviews: personal,
   SetRunOutside: personal,

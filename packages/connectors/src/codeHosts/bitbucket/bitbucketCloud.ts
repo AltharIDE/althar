@@ -9,6 +9,7 @@ import { CloudParticipants, CloudRestrictions, cloudRulesOf } from './bitbucketR
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeBitbucketCloudReleases } from './bitbucketCloudReleases'
 import { postHostReview } from '../hostReviews'
+import { authorAsCommitted, authorFrom, botName, mentioned } from '../mentions'
 import type {
   Account,
   Activity,
@@ -64,6 +65,11 @@ const User = Schema.Struct({
   type: Schema.optional(Schema.String),
 })
 type User = typeof User.Type
+
+/** A commit as Bitbucket reads one: its author as git names them, and the account it links them to, where it does. */
+const CommitAnswer = Schema.Struct({
+  author: Schema.Struct({ raw: Schema.optional(Schema.String), user: Schema.optional(Schema.NullOr(User)) }),
+})
 
 const RepositoryAnswer = Schema.Struct({
   uuid: Schema.String,
@@ -379,6 +385,10 @@ export const BITBUCKET_CLOUD_HOSTING: Hosting = {
   mergesAtHead: false,
   autoMergesAtHead: false,
   rerunsWhole: true,
+  // A user is mentioned by their nickname, as typed; one picked from Bitbucket's list is by an account id, which isn't read.
+  mentions: (body, login) => mentioned(body, login),
+  // None it knows: a bot that pushed to the pull request is one all the same.
+  codingAgents: [],
   says: {
     queueButton: 'Add to merge queue',
     notRerun: 'only a Bitbucket pipeline runs again from Althar, and it isn’t one',
@@ -774,6 +784,14 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
         http.json(Schema.Struct({ target: Schema.Struct({ hash: Schema.String }) }), 'GET', branchOf(repository, branch)),
         (answer) => answer.target.hash,
       ),
+    // By the account Bitbucket links its author to, an app's user a bot; else as git names them.
+    madeBy: (repository, sha) =>
+      Effect.map(http.json(CommitAnswer, 'GET', `${repo(repository.path)}/commit/${encodeURIComponent(sha)}`), ({ author }) => {
+        if (author.user != null) return personOf(author.user)
+        if (author.raw === undefined) return null
+        const named = authorFrom(author.raw)
+        return authorAsCommitted(named, botName(named.name))
+      }),
     // The commit is in the branch where it is where the two meet.
     contains: (repository, change, sha) =>
       change.headSha === null

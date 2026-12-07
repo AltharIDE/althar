@@ -69,6 +69,7 @@ export const ProjectScreen = memo(function ProjectScreen({
         model: settings,
         ...(section === undefined ? {} : { section }),
         onConnections: ways.connections,
+        onInstructions: () => void navigate({ to: '/settings/$section', params: { section: 'instructions' } }),
       }}
     />
   )
