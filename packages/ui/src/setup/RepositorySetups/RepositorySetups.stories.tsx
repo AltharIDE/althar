@@ -15,19 +15,20 @@ const ALTHAR: SetupRepository = {
   },
 }
 
-const MERIDIAN: ReadonlyArray<SetupRepository> = [
+const KESTREL: ReadonlyArray<SetupRepository> = [
   {
     id: 'm1',
-    name: 'meridian-api',
-    checkout: '~/code/meridian-api',
+    name: 'kestrel-api',
+    checkout: '~/code/kestrel-api',
     setup: {
       by: 'agent',
       copy: ['.env', '.env.local', 'config/local.yml'],
-      commands: ['pnpm install --frozen-lockfile', 'pnpm prisma generate'],
+      commands: ['pnpm install --frozen-lockfile', 'docker compose up --detach --wait', 'pnpm prisma migrate deploy'],
+      teardown: ['docker compose down --volumes'],
     },
   },
-  { id: 'm2', name: 'meridian-web', checkout: '~/code/meridian-web', setup: null },
-  { id: 'm3', name: 'meridian-infra', checkout: null, setup: { by: 'person', copy: [], commands: [] } },
+  { id: 'm2', name: 'kestrel-web', checkout: '~/code/kestrel-web', setup: null },
+  { id: 'm3', name: 'kestrel-infra', checkout: null, setup: { by: 'person', copy: [], commands: [] } },
 ]
 
 /** Keeps what the person changes, as the settings do once the runtime says so. */
@@ -72,19 +73,19 @@ export const One: Story = {
 
 /** A tab each, the checkout of the one open at the end of the tabs; one not recorded yet, one that needs nothing, one with no checkout here. */
 export const Several: Story = {
-  args: { repositories: MERIDIAN },
+  args: { repositories: KESTREL },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(canvas.getByText('~/code/meridian-api')).toBeInTheDocument()
-    await userEvent.click(canvas.getByRole('tab', { name: 'meridian-web' }))
-    await expect(canvas.getByRole('textbox', { name: 'meridian-web: commands' })).toHaveAttribute(
+    await expect(canvas.getByText('~/code/kestrel-api')).toBeInTheDocument()
+    await userEvent.click(canvas.getByRole('tab', { name: 'kestrel-web' }))
+    await expect(canvas.getByRole('textbox', { name: 'kestrel-web: commands' })).toHaveAttribute(
       'placeholder',
       'None yet: the first task’s agent sets it.',
     )
     // The arrows move along the tabs.
     await userEvent.keyboard('{ArrowRight}')
-    await expect(canvas.getByRole('tab', { name: 'meridian-infra' })).toHaveFocus()
-    await expect(canvas.getByRole('textbox', { name: 'meridian-infra: commands' })).toHaveAttribute('placeholder', 'Needs nothing.')
+    await expect(canvas.getByRole('tab', { name: 'kestrel-infra' })).toHaveFocus()
+    await expect(canvas.getByRole('textbox', { name: 'kestrel-infra: commands' })).toHaveAttribute('placeholder', 'Needs nothing.')
     await expect(canvas.getByText('No checkout on this computer')).toBeInTheDocument()
   },
 }
@@ -102,11 +103,42 @@ export const Changed: Story = {
     await expect(args.onChange).toHaveBeenCalledWith('r1', {
       copy: ALTHAR.setup?.copy,
       commands: [...(ALTHAR.setup?.commands ?? []), 'make deps'],
+      teardown: [],
     })
     // Left as it was, nothing is kept.
     await userEvent.click(commands)
     await userEvent.tab()
     await expect(args.onChange).toHaveBeenCalledOnce()
+  },
+}
+
+/**
+ * What undoes what the commands started outside the folder, as a Compose stack: run in each task's folder just before it
+ * goes, as its lead or the person recorded it; none where there is nothing to undo.
+ */
+export const Teardown: Story = {
+  args: { repositories: KESTREL },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('textbox', { name: 'kestrel-api: teardown' })).toHaveValue('docker compose down --volumes')
+  },
+}
+
+/** Its teardown typed in place and kept as the person leaves it, with the rest as it stands. */
+export const TeardownChanged: Story = {
+  args: { repositories: KESTREL },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement)
+    const teardown = canvas.getByRole('textbox', { name: 'kestrel-api: teardown' })
+    await userEvent.click(teardown)
+    await userEvent.type(teardown, '{End}\ndocker network prune --force')
+    await userEvent.tab()
+    await expect(args.onChange).toHaveBeenCalledWith('m1', {
+      copy: KESTREL[0]?.setup?.copy,
+      commands: KESTREL[0]?.setup?.commands,
+      teardown: ['docker compose down --volumes', 'docker network prune --force'],
+    })
+    await userEvent.click(canvas.getByRole('tab', { name: 'kestrel-web' }))
+    await expect(canvas.getByRole('textbox', { name: 'kestrel-web: teardown' })).toHaveAttribute('placeholder', 'Nothing to undo.')
   },
 }
 
@@ -132,7 +164,7 @@ export const Refused: Story = {
 }
 
 const NONE: SetupRepository = { id: 'r0', name: 'althar', checkout: '~/Projects/althar', setup: null }
-const SAID = 'New tasks use this; existing worktrees keep theirs.'
+const SAID = 'New tasks use this; existing worktrees keep their setup.'
 
 /** Nothing kept yet: the first task's agent sets it. There is nothing to clear. */
 export const None: Story = {

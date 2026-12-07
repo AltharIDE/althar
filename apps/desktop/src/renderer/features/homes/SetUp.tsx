@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { device } from '../../shared/device'
-import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Icon, Problem, Snippet, Spinner } from '@althar/ui'
+import { HOMES_DOCS } from '../../shared/window/links'
+import { device } from '../../shared/words/device'
+import { Icon } from '@althar/ui/foundations'
+import { AskCard, Caret, Code, CopyButton, Disclosure, DisclosureTrigger, Fold, Problem, Spinner } from '@althar/ui/primitives'
+import { Snippet } from '@althar/ui/thread'
 
-import { SETUP_STEPS, type HomeSetup, type HomesHost, type SetupAction } from '../../../homes'
+import { SETUP_STEPS, type HomeSetup, type HomesHost, type SetupAction } from '../../../homes/homes'
 import { optionsOf, targetOf } from './ConnectHome'
 import type { Flow } from './useFlow'
 import { homeProblem, hostOf, useHomeSetup } from './useHomes'
@@ -15,7 +18,8 @@ import s from './SetUp.module.css'
  * Althar quits. Here: what each step did, where it stopped and what to do, and the buttons for where it stands.
  */
 
-export const HOST_README = 'https://github.com/AltharIDE/althar/blob/main/apps/host/README.md'
+/** Setting a home up on a server by hand, in the homes docs. */
+export const BY_HAND = `${HOMES_DOCS}#setting-up`
 
 export interface Trouble {
   /** What happened, in a line. */
@@ -108,7 +112,7 @@ export const troubleOf = (code: string, setup: HomeSetup): Trouble => {
         title: 'There’s no althar-host release to install yet.',
         body: (
           <>
-            <a className={s.link} href={HOST_README} target="_blank" rel="noreferrer">
+            <a className={s.link} href={BY_HAND} target="_blank" rel="noreferrer">
               Set it up on the server by hand
             </a>
             , then connect to it here, over SSH or with a pairing code.

@@ -1,4 +1,4 @@
-import { ApiError, FeedPosition, type ProjectList, type WatchEvent } from '@althar/contracts'
+import { ApiError, FeedPosition, type ProjectList, type WatchEvent, refusedAs } from '@althar/contracts'
 import { Effect, Schema, Stream } from 'effect'
 
 const snapshotRequired = () =>
@@ -46,12 +46,7 @@ export const checkedWatch = <E>(
             catch: (error) => (error instanceof ApiError ? error : snapshotRequired()),
           }),
       ).pipe(Effect.result)
-      if (
-        result._tag === 'Failure' &&
-        result.failure instanceof ApiError &&
-        result.failure.reason === 'SnapshotRequired' &&
-        !resnapshotted
-      ) {
+      if (result._tag === 'Failure' && refusedAs(result.failure, 'SnapshotRequired') && !resnapshotted) {
         resnapshotted = true
         const snapshot = yield* api.snapshot()
         position = yield* Effect.try({

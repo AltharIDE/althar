@@ -1,43 +1,35 @@
 import type { ChangeSummary, ChangedFile, TaskRepositoryMerged, ThreadSnapshot } from '@althar/contracts'
-import { doing, type Doing } from './actions'
+import { doing, type Doing } from './outputs/actions'
 import { Failure } from './Failure'
 import type { ErrorMore } from './useTask'
+import { BrandMark, type Brand, ChangeState, CheckState, modKey } from '@althar/ui/foundations'
 import {
-  BrandMark,
-  type Brand,
-  Button,
   ChangeSet,
-  ChangeState,
   ChangeTrack,
-  CheckState,
   type ChangeReview,
   Diverged,
-  Menu,
-  MenuItem,
-  MergeButton,
   type PullRequest,
-  SplitButton,
   type TrackStanding,
   type TrackStop,
   UsageCard,
   WhatItMade,
-  modKey,
-} from '@althar/ui'
+} from '@althar/ui/outputs'
+import { Button, Menu, MenuItem, MergeButton, mergeButtonText, SplitButton } from '@althar/ui/primitives'
 import type { ReactNode } from 'react'
 
-import { type NameModel, useModelNames, useProviderNames } from '../../shared/modelNames'
-import { usageLines, useUsageOpen } from '../../shared/usage'
-import { checkOf } from '../../shared/checks'
-import { hasOutcome, outcomeOf } from '../../shared/outcome'
-import { mergeHereLabel } from '../../shared/mergeHere'
+import { type NameModel, useModelNames, useProviderNames } from '../../shared/models/modelNames'
+import { usageLines, useUsageOpen } from '../../shared/models/usage'
+import { checkOf } from '../../shared/tasks/checks'
+import { hasOutcome, outcomeOf } from '../../shared/tasks/outcome'
+import { mergeHereLabel } from '../../shared/merges/mergeHere'
 import { type MergeStanding, shownQueued } from '../../data/merges'
-import { productBrand, productName } from '../../shared/products'
-import { personPushes } from '../../shared/standing'
-import { commitsToShip } from '../../shared/shipping'
+import { productBrand, productName } from '../../shared/words/products'
+import { offersMergeWhenGreen, personPushes } from '../../shared/tasks/standing'
+import { commitsToShip } from '../../shared/tasks/shipping'
 import s from './Task.module.css'
-import { device } from '../../shared/device'
-import { ScreenshotsOnPullRequest, screenshotsTarget } from './ScreenshotsOnPullRequest'
-import { type ShipModel, ShipControl } from './ShipControl'
+import { useHomeName } from '../../shared/words/homeName'
+import { ScreenshotsOnPullRequest, screenshotsTarget } from './outputs/ScreenshotsOnPullRequest'
+import { type ShipModel, ShipControl } from './outputs/ShipControl'
 
 /*
  * A task's outputs, as wide as the window: what it made on the left, what
@@ -106,25 +98,25 @@ export const text = {
   pushBranch: (remote: string) => `Push to ${remote}`,
   openOn: (host: string) => `Open on ${host}`,
   conflicts: (into: string, files: string) => `It conflicts with ${into} in ${fewOf(files.split(', '))}.`,
-  /** Merging here stays on this computer: the button says so, under what isn't pushed. */
-  mergeHere: (label: string) => `${label} on ${device.this}`,
+  /** Merging here stays on the computer the task is on (this Mac, or its home): the button says so, under what isn't pushed. */
+  mergeHere: (label: string, where: string) => `${label} on ${where}`,
   /** Merged and pushed, with nothing left between it and its base: said in a line. */
-  mergedAll: (merged: ReadonlyArray<TaskRepositoryMerged>) => {
+  mergedAll: (merged: ReadonlyArray<TaskRepositoryMerged>, where: string) => {
     const into = [...new Set(merged.map((one) => one.branch))].join(' and ')
     const remotes = [...new Set(merged.flatMap((one) => (one.remote === null ? [] : [one.remote.slice(0, one.remote.indexOf('/'))])))].join(
       ' and ',
     )
-    return remotes === '' ? `Merged into ${into} on ${device.this}.` : `Merged into ${into}, and pushed to ${remotes}.`
+    return remotes === '' ? `Merged into ${into} on ${where}.` : `Merged into ${into}, and pushed to ${remotes}.`
   },
   /** Merged here: whether its remote has it yet. */
-  merged: (merged: ReadonlyArray<TaskRepositoryMerged>) => {
+  merged: (merged: ReadonlyArray<TaskRepositoryMerged>, where: string) => {
     const into = [...new Set(merged.map((one) => one.branch))].join(' and ')
     const names = [...new Set(merged.flatMap((one) => (one.remote === null ? [] : [one.remote.slice(0, one.remote.indexOf('/'))])))]
     const remotes = names.join(' and ')
     if (merged.some((one) => one.ahead > 0))
-      return `Into ${into} on ${device.this}. ${remotes} ${names.length > 1 ? 'don’t' : 'doesn’t'} have it yet.`
+      return `Into ${into} on ${where}. ${remotes} ${names.length > 1 ? 'don’t' : 'doesn’t'} have it yet.`
     // Only on this computer, as the project is: merged is all there is to say.
-    if (merged.every((one) => one.remote === null)) return `Into ${into} on ${device.this}.`
+    if (merged.every((one) => one.remote === null)) return `Into ${into} on ${where}.`
     return `Into ${into}, and pushed to ${remotes}.`
   },
   pushHere: (merged: ReadonlyArray<TaskRepositoryMerged>) => {
@@ -167,7 +159,7 @@ const fewOf = (files: ReadonlyArray<string>) => {
   return names.length <= 2 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
 }
 
-/** A repository by its name alone: `web` for `meridian/web`. */
+/** A repository by its name alone: `web` for `kestrel/web`. */
 const nameOf = (repository: string) => repository.slice(repository.lastIndexOf('/') + 1)
 
 /** Names in a sentence: api, web and docs. */
@@ -216,6 +208,7 @@ export function Outputs({
   mergeRefused = null,
   mergeStanding,
   mergeAwaits,
+  whenGreen,
   onPostScreenshots,
   onOpenFile,
   conflict = null,
@@ -274,6 +267,17 @@ export function Outputs({
   mergeStanding?: (url: string) => MergeStanding | null
   /** Whether it merges later in a press under way, wherever pressed, once the one before it lands: waiting, nothing to press. */
   mergeAwaits?: (url: string) => boolean
+  /**
+   * Merge when checks pass, for its one pull request while only its checks, still running, stand in the way: pressed, it
+   * waits, and merges once they pass; Don't merge takes it out again. Without it, nothing is offered for it.
+   */
+  whenGreen?: {
+    readonly waiting: (change: ChangeSummary) => boolean
+    /** Why it came back without merging, or why the press was refused. */
+    readonly back: (change: ChangeSummary) => string | null
+    readonly onPress: (url: string, head: string) => void
+    readonly onLeave: (url: string) => void
+  }
   onMergeHere: () => void
   onOpenChange: () => void
   onPush: (head: string, url: string) => void
@@ -303,6 +307,8 @@ export function Outputs({
   const { task } = snapshot
   const named = useModelNames()
   const nameProvider = useProviderNames()
+  // Where a merge here lands: this Mac, or the home the window is on.
+  const { name: where } = useHomeName()
   // What it used of each account its agents ran on, closed until the person opens it, then open on every task (ADR-084).
   const usage = usageLines(snapshot.usage, named, nameProvider)
   const [usageOpen, setUsageOpen] = useUsageOpen()
@@ -398,9 +404,26 @@ export function Outputs({
           const checked = open.some((one) => one.checks != null)
           // What the lead committed since goes up first: accepting merges what the pull request has.
           // Unshipped commits belong to repositories without an open PR, so they don't hold a sibling's published PR back.
+          // Merge still waits on the task's phase (a lead at work, a task stopped), which tests hold; Merge when checks pass below
+          // goes by the pull request alone.
           const accepting = (ready || task.mergeable === true) && state === ChangeState.Ready && pushes.length === 0 && held === undefined
           const firstStanding = mergeStanding?.(first.url) ?? null
-          if (open.length > 1) return track(accepting)
+          if (open.length > 1) return track(accepting, state === ChangeState.Ready)
+          // Its checks still running, all that stands in the way: Merge when checks pass in Merge's place, and once pressed,
+          // where it stands, with Don't merge beside it (its queue's word, once in it, is the card's own).
+          const waitsGreen = whenGreen?.waiting(first) === true
+          // By the pull request's own standing, not the task's phase, as the parts menu does.
+          const offersGreen =
+            whenGreen !== undefined &&
+            !waitsGreen &&
+            state === ChangeState.Ready &&
+            offersMergeWhenGreen(first, {
+              merging: firstStanding,
+              awaits: mergeAwaits?.(first.url) === true,
+              held: held !== undefined,
+              waitsOnShip: pushes.length > 0,
+            })
+          const sentBack = whenGreen?.back(first) ?? null
           const actions: ReactNode[] = [
             ...(shipAction === null ? [] : [shipAction]),
             // Only those Althar held, where the project's rules push the lead's commits on their own (ADR-072); held for Ship, none.
@@ -416,26 +439,41 @@ export function Outputs({
                   {several ? text.pushTo(one.unpushed, nameOf(one.repository)) : text.push(one.unpushed)}
                 </Button>
               )),
-            ...(accepting && firstStanding === 'merging'
-              ? [<MergeButton key="accept" variant="signal" standing="merging" />]
-              : accepting
-                ? [
-                    <MergeButton
-                      key="accept"
-                      variant="signal"
-                      {...pressed(doing.accept)}
-                      // In order, each at the head shown, so one that moved on since isn't merged unseen; the rest wait on a refusal.
-                      onMerge={() =>
-                        onAccept(open.flatMap((one) => (one.state === 'open' ? [{ head: one.head ?? '', url: one.url }] : [])))
-                      }
-                      {...(first.canBypassQueue === true
-                        ? { onBypassQueue: () => onAccept([{ head: first.head ?? '', url: first.url, bypassQueue: true }]) }
-                        : {})}
-                    >
-                      {text.accept(open.filter((one) => one.state === 'open').length)}
-                    </MergeButton>,
-                  ]
+            ...(waitsGreen && whenGreen !== undefined
+              ? [
+                  first.queued === true ? (
+                    <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(first.url)}>
+                      {mergeButtonText.leave}
+                    </Button>
+                  ) : (
+                    <MergeButton key="green" whenGreen standing="waiting" onLeave={() => whenGreen.onLeave(first.url)} />
+                  ),
+                ]
+              : offersGreen
+                ? [<MergeButton key="green" whenGreen onMerge={() => whenGreen.onPress(first.url, first.head ?? '')} />]
                 : []),
+            ...(waitsGreen || offersGreen
+              ? []
+              : accepting && firstStanding === 'merging'
+                ? [<MergeButton key="accept" variant="signal" standing="merging" />]
+                : accepting
+                  ? [
+                      <MergeButton
+                        key="accept"
+                        variant="signal"
+                        {...pressed(doing.accept)}
+                        // In order, each at the head shown, so one that moved on since isn't merged unseen; the rest wait on a refusal.
+                        onMerge={() =>
+                          onAccept(open.flatMap((one) => (one.state === 'open' ? [{ head: one.head ?? '', url: one.url }] : [])))
+                        }
+                        {...(first.canBypassQueue === true
+                          ? { onBypassQueue: () => onAccept([{ head: first.head ?? '', url: first.url, bypassQueue: true }]) }
+                          : {})}
+                      >
+                        {text.accept(open.filter((one) => one.state === 'open').length)}
+                      </MergeButton>,
+                    ]
+                  : []),
             ...(first.queued === true && first.canBypassQueue === true && first.unpushed === 0 && held === undefined
               ? // Its bypass under way, wherever pressed: Merging in its place, not the bypass again.
                 firstStanding === 'merging'
@@ -465,13 +503,14 @@ export function Outputs({
               host={{ name: productName(first.product), ...(brand === undefined ? {} : { brand }) }}
               prs={prs}
               {...(checked ? { checks: open.flatMap((one) => (one.checks?.list ?? []).map(checkOf)) } : {})}
+              {...(first.checksWent === undefined ? {} : { went: first.checksWent })}
               {...(first.state === 'open' && first.needs !== undefined && first.needs.length > 0
                 ? { needs: first.needs, ...(first.target === undefined || first.target === null ? {} : { target: first.target }) }
                 : {})}
               {...(review === undefined ? {} : { review })}
               {...(actions.length === 0 ? {} : { actions })}
               {...files}
-              {...failure()}
+              {...(error === null && sentBack !== null ? { error: sentBack } : failure())}
               text={{
                 ...label,
                 pr: (n) => `${first.short} ${first.prefix}${n}`,
@@ -487,14 +526,16 @@ export function Outputs({
    * accepting merges them in. Each says where it stands and how its checks do; what can be done is one press for all of them,
    * each one's own a menu away.
    */
-  function track(accepting: boolean) {
+  function track(accepting: boolean, standing: boolean) {
     const left = open.filter((one) => one.state === 'open')
     const at = merging === null ? -1 : open.findIndex((one) => one.url === merging)
     const refusedAt = error === null ? null : mergeRefused
+    // Merge when checks pass that came back: why, on its own stop, until it is pressed again.
+    const backOf = (one: ChangeSummary) => (one.state === 'open' ? (whenGreen?.back(one) ?? null) : null)
     const standingOf = (one: ChangeSummary, i: number): TrackStanding =>
       one.state === 'merged'
         ? 'merged'
-        : refusedAt === one.url
+        : refusedAt === one.url || backOf(one) !== null
           ? 'refused'
           : // Going into its queue, it is in it once Merge has answered the press, not when the host has.
             mergeStanding?.(one.url) === 'queued'
@@ -520,8 +561,14 @@ export function Outputs({
         standing: standingOf(one, i),
         ...(one.target === undefined ? {} : { target: one.target }),
         ...(one.checks == null ? {} : { checks: one.checks.list.map(checkOf) }),
+        ...(one.checksWent === undefined ? {} : { went: one.checksWent }),
         ...(one.conflicts === true ? { conflicts: true } : {}),
-        ...(refusedAt === one.url && error !== null ? { refused: error } : {}),
+        ...(refusedAt === one.url && error !== null
+          ? { refused: error }
+          : backOf(one) !== null
+            ? // The track says Not merged itself.
+              { refused: (backOf(one) ?? '').replace(/^Not merged: /, '') }
+            : {}),
         files: filesIn(task.files, folder, true).map((file) => ({ ...file, path: file.path.slice(folder.length + 1) })),
         folder,
       }
@@ -529,9 +576,36 @@ export function Outputs({
     const [next] = left
     const merge = (changes: ReadonlyArray<ChangeSummary>) => onAccept(changes.map((one) => ({ head: one.head ?? '', url: one.url })))
     const bypass = () => (next === undefined ? undefined : onAccept([{ head: next.head ?? '', url: next.url, bypassQueue: true }]))
+    // The next to merge, its checks still running, is the one Merge when checks pass schedules, so they still merge in order;
+    // pressed, wherever, it waits there with Don't merge beside it, and the rest after it.
+    const green =
+      next === undefined || whenGreen === undefined ? null : whenGreen.waiting(next) ? (
+        next.queued === true ? (
+          <Button key="green" variant="quiet" onClick={() => whenGreen.onLeave(next.url)}>
+            {mergeButtonText.leave}
+          </Button>
+        ) : (
+          <MergeButton key="green" whenGreen standing="waiting" onLeave={() => whenGreen.onLeave(next.url)} />
+        )
+      ) : standing &&
+        offersMergeWhenGreen(next, {
+          merging: mergeStanding?.(next.url) ?? null,
+          awaits: mergeAwaits?.(next.url) === true,
+          held: held !== undefined,
+          waitsOnShip: pushes.length > 0,
+        }) ? (
+        <MergeButton
+          key="green"
+          whenGreen
+          aria-label={`${mergeButtonText.whenGreen}: ${labelOf(next)}`}
+          onMerge={() => whenGreen.onPress(next.url, next.head ?? '')}
+        />
+      ) : null
     // The next to merge still in its merge queue holds the rest: nothing to press until it has landed.
     const accept =
-      accepting && next !== undefined && next.queued !== true && mergeStanding?.(next.url) == null ? (
+      green !== null ? (
+        green
+      ) : accepting && next !== undefined && next.queued !== true && mergeStanding?.(next.url) == null ? (
         left.length === 1 ? (
           <MergeButton
             key="accept"
@@ -650,7 +724,7 @@ export function Outputs({
     settledHere && !done ? (
       <ChangeSet
         state={ChangeState.Merged}
-        note={text.merged(task.merged)}
+        note={text.merged(task.merged, where)}
         prs={task.merged.map((repo) => ({ repo: repo.name, files: filesIn(task.files, repo.repository, several) }))}
         {...(review === undefined ? {} : { review })}
         {...files}
@@ -699,6 +773,8 @@ export function Outputs({
           // Its one repository only on this computer: merged here, unless it's put on a host first, which the card offers quietly.
           const onlyHere = hostless && task.here.length === 1 && task.here[0]?.remote == null && putOnHost !== undefined
           if (onlyHere && putOnHost.putting !== null) return putOnHost.putting
+          // Ship, opening its pull request or connecting its host leads the card: merging here is then the quieter choice under it.
+          const led = (first === undefined && shipAction !== null) || opens || connects !== null
           const actions: ReactNode[] = [
             ...(onlyHere && putOnHost.hosts.length > 0
               ? [
@@ -736,13 +812,8 @@ export function Outputs({
                   : []),
             ...(merging
               ? [
-                  <Button
-                    key="here"
-                    variant={opens || connects !== null ? 'default' : 'signal'}
-                    {...pressed(doing.mergeHere)}
-                    onClick={onMergeHere}
-                  >
-                    {text.mergeHere(mergeHereLabel(task.here, first !== undefined))}
+                  <Button key="here" variant={led ? 'default' : 'signal'} {...pressed(doing.mergeHere)} onClick={onMergeHere}>
+                    {text.mergeHere(mergeHereLabel(task.here, first !== undefined), where)}
                   </Button>,
                 ]
               : []),
@@ -822,7 +893,7 @@ export function Outputs({
         />
       ))}
       {local}
-      {done && <p className={s.quiet}>{text.mergedAll(task.merged)}</p>}
+      {done && <p className={s.quiet}>{text.mergedAll(task.merged, where)}</p>}
       {here}
       {closed.map((one) => (
         <p key={one.url} className={s.quiet}>

@@ -1,24 +1,13 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import {
-  Button,
-  Dialog,
-  Icon,
-  IconButton,
-  LinkButton,
-  ListMotion,
-  LiveDot,
-  Menu,
-  MenuItem,
-  MenuSeparator,
-  Problem,
-  ProjectMark,
-  Spinner,
-} from '@althar/ui'
+import { Icon, ProjectMark } from '@althar/ui/foundations'
+import { ListMotion } from '@althar/ui/lib'
+import { Button, Dialog, IconButton, LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, Problem, Spinner } from '@althar/ui/primitives'
 
-import type { HomeProjects, HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes'
-import { kitInk } from '../../shared/inks'
+import type { HomeProjects, HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes/homes'
+import { kitInk } from '../../shared/words/inks'
 import { ConnectionFields, useEdit } from './EditConnection'
 import { Identity } from './ConnectHome'
+import { type ExperimentalStore, useExperimental } from './experimental'
 import { homeProblem, homesUi, keyOf, type Liveness, livenessOf, openedAgo } from './useHomes'
 import s from './ManageHomes.module.css'
 
@@ -27,8 +16,9 @@ import s from './ManageHomes.module.css'
  * shows its projects as the app shows projects everywhere, by their marks:
  * a cobalt arc where work runs and a violet dot where something waits on
  * the person, while a window on it is connected; quiet otherwise, as a window
- * on it last read them. Pressing a project opens it on its home. This
- * computer is the first home. What changes a home (its name, its
+ * on it last read them. Pressing a project opens it on its home, in this
+ * window's place (main/windows/windowPlaces.ts); a home's ⋯ menu opens it in a
+ * window of its own instead. This computer is the first home. What changes a home (its name, its
  * connection, Forget) is in its ⋯ menu, and acts in place; Forget at once,
  * with Undo, which main holds for a little while.
  */
@@ -45,6 +35,8 @@ export interface ManageProps {
   readonly here: HomeState | null
   readonly onClose: () => void
   readonly onConnect: () => void
+  /** Where Homes being experimental is kept as said, once for every window. Without it, it isn't said. */
+  readonly said?: ExperimentalStore | undefined
 }
 
 /**
@@ -165,12 +157,13 @@ const useSaved = (homes: HomesHost, overview: HomesOverview | null) => {
   }
 }
 
-export function ManageHomes({ homes, overview, here, onClose, onConnect }: ManageProps) {
+export function ManageHomes({ homes, overview, here, onClose, onConnect, said }: ManageProps) {
   const saved = useSaved(homes, overview)
   const [editing, setEditing] = useState<Editing>(null)
   const list = useRef<HTMLUListElement>(null)
   useQuietFocus(list)
   const ownKey = here !== null && here.current.kind !== 'local' ? here.current.home.homeId : 'local'
+  const experimental = useExperimental(said, s.experimental)
   const open = (id: string, projectId?: string) => {
     onClose()
     void saved
@@ -186,6 +179,14 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect }: Manag
       .then(() => homes.openNew(id))
       .catch(() => undefined)
   }
+  /** In a window of its own, beside this one, where the window can; in this one's place where it can't. */
+  const openApart = (id: string) => {
+    onClose()
+    void saved
+      .settled()
+      .then(() => (homes.openApart === undefined ? homes.open(id) : homes.openApart(id)))
+      .catch(() => undefined)
+  }
   return (
     <Dialog
       title="Homes"
@@ -199,6 +200,7 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect }: Manag
       }}
       actions={<Button onClick={onClose}>Done</Button>}
     >
+      {experimental}
       <ListMotion within={list} enter="grow">
         <ul className={s.homes} ref={list}>
           <li data-move="local" className={s.home}>
@@ -235,6 +237,7 @@ export function ManageHomes({ homes, overview, here, onClose, onConnect }: Manag
               onEdit={(what) => setEditing(what === null ? null : { id: home.id, what })}
               onRename={(name) => saved.rename(home, name)}
               onOpen={(projectId) => open(home.id, projectId)}
+              onOpenApart={() => openApart(home.id)}
               onNew={() => openNew(home.id)}
               onForget={() => {
                 setEditing(null)
@@ -291,6 +294,7 @@ function Home({
   onEdit,
   onRename,
   onOpen,
+  onOpenApart,
   onNew,
   onForget,
 }: {
@@ -301,7 +305,10 @@ function Home({
   editing: 'name' | 'connection' | null
   onEdit: (what: 'name' | 'connection' | null) => void
   onRename: (name: string) => void
+  /** In this window's place: on one of its projects, where one is given. */
   onOpen: (projectId?: string) => void
+  /** In a window of its own, beside this one. */
+  onOpenApart: () => void
   /** Its window, on New project. */
   onNew: () => void
   onForget: () => void
@@ -357,8 +364,13 @@ function Home({
           trigger={<IconButton icon="more" label={`${home.name}, more`} size="small" className={s.more} />}
         >
           {!own && (
-            <MenuItem icon="external" onSelect={() => onOpen()}>
+            <MenuItem icon="external" onSelect={(pick) => (pick.apart ? onOpenApart() : onOpen())}>
               Open
+            </MenuItem>
+          )}
+          {!own && (
+            <MenuItem icon="tab" onSelect={onOpenApart}>
+              Open in a new window
             </MenuItem>
           )}
           <MenuItem icon="pencil" onSelect={() => onEdit('name')}>
@@ -543,7 +555,15 @@ function Connection({ home, homes, onDone }: { home: RemoteHome; homes: HomesHos
   return <SshConnection home={home} homes={homes} onDone={onDone} />
 }
 
-function SshConnection({ home, homes, onDone }: { home: import('../../../homes').SshRemoteHome; homes: HomesHost; onDone: () => void }) {
+function SshConnection({
+  home,
+  homes,
+  onDone,
+}: {
+  home: import('../../../homes/homes').SshRemoteHome
+  homes: HomesHost
+  onDone: () => void
+}) {
   const edit = useEdit(homes, home)
   return (
     <div className={s.edit}>

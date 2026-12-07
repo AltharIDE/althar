@@ -87,3 +87,20 @@ export const Failed: Story = {
     },
   },
 }
+
+/** A pull request asked of a repository with no commits yet: what will work, with Settings beside it. */
+export const EmptyRepository: Story = {
+  args: {
+    saved: {
+      repositoryId: 'repo_kiln',
+      repository: 'kiln',
+      path: 'design/gift-a-class/',
+      version: null,
+      commit: null,
+      pullRequest: null,
+      state: 'failed',
+      problem:
+        'kiln has no commits yet, so there’s nothing for a pull request to go into. Choose “Straight to its default branch” in Settings to save this first version, then try again.',
+    },
+  },
+}

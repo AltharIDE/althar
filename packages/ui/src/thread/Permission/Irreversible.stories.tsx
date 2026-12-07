@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { OPUS } from '../../fixtures/models'
+import { OPUS } from '../../fixtures/world/models'
 import { Brand } from '../../foundations/brands/brands'
 import { Decision } from '../../foundations/vocabulary'
 import { threadDecorator } from '../../storybook/ThreadFrame'

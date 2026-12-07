@@ -1,8 +1,8 @@
-import { isRecord } from '../values'
+import { isRecord } from '../reports/values'
 
 /*
  * A stand-in for Linear's GraphQL API and its upload storage, for the tests
- * and for running the Worker locally (scripts/fake-linear.ts serves it on
+ * and for running the Worker locally (scripts/fakeLinear.ts serves it on
  * 127.0.0.1:8788). It answers the five calls the Worker makes with
  * plausible data, keeps the label it is asked to make, and records every
  * request, so a test, or a person watching the script, sees exactly what

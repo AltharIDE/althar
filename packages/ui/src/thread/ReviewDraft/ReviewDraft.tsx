@@ -4,11 +4,11 @@ import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
 import { Outside, ReviewDraftState, ReviewVerdict, unreachable } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
-import { useRefocus } from '../../lib/refocus'
-import { Rhythm } from '../../lib/rhythm'
-import { safeHref } from '../../lib/safeHref'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { useRefocus } from '../../lib/dom/refocus'
+import { Rhythm } from '../../lib/dom/rhythm'
+import { safeHref } from '../../lib/dom/safeHref'
 import { Button } from '../../primitives/Button/Button'
 import { FieldArea, FieldError } from '../../primitives/Field/Field'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
@@ -33,7 +33,7 @@ import s from './ReviewDraft.module.css'
  */
 
 export interface ReviewDraftText {
-  /** What it is and what it reviews: Review draft · GitHub · meridian/api #1212. */
+  /** What it is and what it reviews: Review draft · GitHub · kestrel/api #1212. */
   kicker: (source: string, repository: string, number: string) => string
   /** Who opened it, why it counts as from outside, and who drafted the review. */
   meta: (author: string, outside: string | null, drafter: string | null) => string
@@ -156,7 +156,7 @@ export type ReviewDraftProps = RootProps<
     /** The code host's mark and name: Brand.GitHub, 'GitHub'. */
     mark: Brand
     source: string
-    /** The pull request's repository, and its number as the host writes it: meridian/api, #1212. */
+    /** The pull request's repository, and its number as the host writes it: kestrel/api, #1212. */
     repository: string
     number: string
     title: string

@@ -63,9 +63,9 @@ export const Mcp: Story = {
       defaultOpen
       server="Linear"
       tool="get_issue"
-      args={'"MER-212"'}
+      args={'"KES-212"'}
       result={{
-        summary: 'MER-212 · In progress',
+        summary: 'KES-212 · In progress',
         fields: [
           ['Title', 'Partner limits for refunds'],
           ['Status', 'In progress'],
@@ -107,7 +107,7 @@ export const AllStates: Story = {
             <McpCall
               server="Linear"
               tool="get_issue"
-              args={'"MER-212"'}
+              args={'"KES-212"'}
               result={{ summary: 'In progress', fields: [['Status', 'In progress']] }}
             />
           ),

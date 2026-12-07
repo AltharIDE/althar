@@ -1,9 +1,10 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 
-import { DictationSetup, DictationTray } from '@althar/ui'
+import { DictationTray } from '@althar/ui/composer'
+import { DictationSetup } from '@althar/ui/foundations'
 
-import { draftKey, draftOf, setDraftDictated, setDraftText } from '../drafts'
+import { addToDraft, draftKey, draftOf, setDraftDictated, setDraftText } from '../composer/drafts'
 import s from './Carried.module.css'
 import { changeSession, type Destination } from './sessions'
 import { useDictation } from './useDictation'
@@ -36,7 +37,7 @@ export const placeLoose = (place: Place) => {
   const text = said.trim()
   if (text === '') return
   const key = place.kind === 'coordinator' ? draftKey.coordinator(place.projectId) : draftKey.task(place.threadId)
-  setDraftText(key, (now) => (now.trim() === '' ? text : `${now.trimEnd()}\n\n${text}`))
+  addToDraft(key, text)
   // The agent that reads it is told it was dictated.
   if (dictated) setDraftDictated(key, true)
   setDraftText(draftKey.loose, '')

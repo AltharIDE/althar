@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 
 import type { Draft, ThreadItem } from '@althar/contracts'
-import { type LaunchPhase, type LaunchStep, TaskLaunch } from '@althar/ui'
+import { type LaunchPhase, type LaunchStep, TaskLaunch } from '@althar/ui/coordinator'
 
-import { useEffortNames, useModelNames } from '../../shared/modelNames'
-import { stepText } from '../../shared/steps'
-import type { TaskCardContent } from '../../shared/thread'
+import { useModelNames, useStepEfforts } from '../../shared/models/modelNames'
+import { stepText } from '../../shared/tasks/steps'
+import type { TaskCardContent } from '../../shared/thread/thread'
 
 /*
  * A task's card while the coordinator drafts it (`useDrafts`): the plan
@@ -47,7 +47,7 @@ export function DraftingCard({
   onDiscard?: (taskId: string) => Promise<void>
 }) {
   const named = useModelNames()
-  const effortOf = useEffortNames()
+  const effortsOf = useStepEfforts()
   // Discarded from here shows at once, and as it was again where the runtime turns it down.
   const [discarding, setDiscarding] = useState(false)
   const discarded = draft.discarded === true || discarding
@@ -60,7 +60,7 @@ export function DraftingCard({
     id: key,
     label: stepText.label[key],
     agents: who === null ? [] : [named(who.agentId, who.model)],
-    ...(who === null ? {} : { effort: effortOf(who.agentId, who.model, who.effort) }),
+    ...(who === null ? {} : effortsOf(who.agentId, who.model, who.effort)),
   })
   // A plan made without a review has no row for one; until that is known, its seat waits.
   const steps = [step('implement', draft.lead), ...(draft.noReview ? [] : [step('review', draft.review)])]
@@ -97,6 +97,9 @@ type Anchor = { readonly id: string; readonly createdAt: string } | null
 /** The id of the stand-in for a draft's card, until its own is read. */
 const STAND_IN = 'drafting:'
 
+/** A card read as being drafted: no plan has come for it yet, and it wasn't discarded. */
+const beingDrafted = (card: TaskCardContent) => card.phase === 'drafting' && card.unplanned !== true && card.discarded !== true
+
 /**
  * A card read as being drafted, with no live draft to fill it (a window opened in the middle of the coordinator's turn,
  * before it hears the draft): it says it is being drafted, and holds as the live one does, by its task.
@@ -124,7 +127,8 @@ const draftOfCard = (card: TaskCardContent): Draft => ({
  * Until its card is read, a draft that is a task stands in the thread (`placed`)
  * after what was there when the window heard it became one, so what the person
  * says from then on comes after it, as it will once its card is in. Only one
- * not yet a task shows after the thread (`shown`). Hold goes to the runtime at once,
+ * not yet a task shows after the thread (`shown`), unless its card is read
+ * first, which it fills then. Hold goes to the runtime at once,
  * which makes the draft's plan held as it comes, whether this screen is still
  * open then or not; it shows held here at once, and stays so where the
  * runtime turns it down only until the draft says otherwise.
@@ -157,6 +161,19 @@ export function useDraftingCards(
     setHeard(next)
   }
   const standing = new Set(waiting.map((draft) => draft.taskId ?? ''))
+  // A card read as being drafted before the window hears which draft became its task (the runtime posts the card as it
+  // makes the task, and says so of the draft just after): the draft of its title still waiting for a task fills it, as the
+  // runtime matches them, rather than showing again after the thread.
+  const unheard = new Map<string, Draft>()
+  const filling = new Set<Draft>()
+  for (const item of items) {
+    if (item.kind !== 'task' || item.id.startsWith(STAND_IN) || !beingDrafted(item.content)) continue
+    if (drafts.some((draft) => draft.taskId === item.content.taskId)) continue
+    const draft = drafts.find((one) => one.taskId === null && one.title === item.content.title && !filling.has(one))
+    if (draft === undefined) continue
+    unheard.set(item.content.taskId, draft)
+    filling.add(draft)
+  }
   const placed = useMemo(() => {
     if (waiting.length === 0) return items
     const out = [...items]
@@ -188,14 +205,15 @@ export function useDraftingCards(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, drafts, heard])
   return {
-    shown: drafts.filter((draft) => draft.taskId === null),
+    shown: drafts.filter((draft) => draft.taskId === null && !filling.has(draft)),
     placed,
     // Its plan in, the card has it: the thread's card shows it from then on. Read as being drafted with nothing live to fill
     // it, it says so, rather than that no plan came.
     inPlace: (card) => {
       const live = drafts.find((draft) => draft.taskId === card.taskId)
       if (live !== undefined) return !live.planned || standing.has(card.taskId) ? live : undefined
-      return card.phase === 'drafting' && card.unplanned !== true && card.discarded !== true ? draftOfCard(card) : undefined
+      if (!beingDrafted(card)) return undefined
+      return unheard.get(card.taskId) ?? draftOfCard(card)
     },
     held: (draft) => draft.held || pressed.has(draft.key),
     hold: (draft) => {

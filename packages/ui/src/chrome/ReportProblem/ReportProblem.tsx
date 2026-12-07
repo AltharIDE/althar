@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { keys, modKey } from '../../foundations/keys'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
 import { Field, FieldArea, FieldError } from '../../primitives/Field/Field'

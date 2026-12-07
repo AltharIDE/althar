@@ -5,12 +5,12 @@ import { BrandMark } from '../../foundations/Marks/Marks'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import { Room, TaskStatus } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Menu, MenuGroup, MenuItem } from '../../primitives/Menu/Menu'
 import { ChromeButton } from '../ChromeButton/ChromeButton'
 import { PaneLayoutGroup, type PaneLayoutProps } from '../PaneLayout/PaneLayout'
-import { roomFace, roomOptions, type RoomSwitchText } from '../RoomSwitch/RoomSwitch'
+import { type ArtifactsNews, roomFace, roomOptions, type RoomSwitchText } from '../RoomSwitch/RoomSwitch'
 import { TaskHeader } from '../TaskHeader/TaskHeader'
 import { TitleBar, type TitleBarProps } from '../TitleBar/TitleBar'
 import { type WorkNeed, WorkStatus, workStatusText } from '../WorkStatus/WorkStatus'
@@ -27,11 +27,12 @@ import s from './ProjectHeader.module.css'
  * into the first of it (pointed at, what each is); blue while work runs, how
  * much; grey and checked when neither. Until the work is read, no chip.
  *
- * Its views are its home, its automations, its artifacts and its settings, a
- * violet dot on automations and settings where one paused itself or a
- * connection waits on you. The window's bar keeps only the tabs.
+ * Its views are Tasks and its artifacts side by side, then its automations
+ * and its settings: a violet dot on Artifacts where one finished something
+ * you haven't opened (a cobalt one while one is drawn), on Automations and
+ * Settings where one paused itself or a connection waits on you.
  *
- * At the end, what it runs (a RunButton), then ⋯: the home's layout (PaneLayout:
+ * At the end, what it runs (a RunButton), then ⋯: Tasks' layout (PaneLayout:
  * the conversation, the board, and their sides), then what it is made of: its
  * repositories, each with its host's mark, and the tracker its tasks name,
  * each opening where it lives. The project's colour is in its mark alone.
@@ -91,6 +92,8 @@ export interface ProjectHeaderProps {
   settingsNeedYou?: boolean
   /** One of its automations paused itself, and says why. */
   automationsNeedYou?: boolean
+  /** Its artifacts: one new to you, or one being drawn (RoomSwitch). */
+  artifacts?: ArtifactsNews
   /** What the project is made of, its repositories first; with none, no ⋯. */
   parts?: ReadonlyArray<ProjectPart>
   /** The home's panes, which show and which side each is on, laid out from ⋯; without it, ⋯ has no layout. */
@@ -117,6 +120,7 @@ export function ProjectHeader({
   news,
   settingsNeedYou,
   automationsNeedYou,
+  artifacts,
   parts = [],
   panes,
   run,
@@ -140,6 +144,7 @@ export function ProjectHeader({
             ...(news === undefined ? {} : { news }),
             ...(settingsNeedYou === undefined ? {} : { needsYou: settingsNeedYou }),
             ...(automationsNeedYou === undefined ? {} : { automationsNeedYou }),
+            ...(artifacts === undefined ? {} : { artifacts }),
             // The views have no shortcut of their own: ⌘ and a number belongs to the window's tabs.
             text: { key: () => '', ...t.rooms },
           })}

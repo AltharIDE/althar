@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CODEX, OPUS } from '../../fixtures/models'
+import { CODEX, OPUS } from '../../fixtures/world/models'
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskEnd } from '../../foundations/vocabulary'
 import { taskEndText } from '../../foundations/vocabularyText'
@@ -31,7 +31,7 @@ const PLAN = {
   steps: PLAN_PREVIEW_SAMPLE.steps.map((step) => ({ ...step, who: step.id === 'review' ? CODEX : OPUS })),
 }
 const glyph = (name: Parameters<typeof Icon>[0]['name']) => <Icon name={name} size={15} />
-const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly] as const
+const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly, TaskEnd.KeepHere] as const
 
 function AltharTasks() {
   const [countdown, setCountdown] = useState<Countdown>(25)

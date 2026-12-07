@@ -26,9 +26,11 @@ import {
   Edit,
   EditPencil,
   Expand,
+  Flask,
   Folder,
   Frame,
   InfoCircle,
+  Key,
   GitBranch,
   GitCommit,
   GitCompare,
@@ -43,7 +45,9 @@ import {
   LinkSlash,
   List,
   Lock,
+  LogOut,
   LongArrowDownLeft,
+  Mail,
   MediaImage,
   Microphone,
   NavArrowDown,
@@ -58,8 +62,10 @@ import {
   PagePlus,
   PageRight,
   Pause,
+  PauseSolid,
   Pin,
   Play,
+  PlaySolid,
   Plus,
   Prohibition,
   Quote,
@@ -79,6 +85,7 @@ import {
   Terminal,
   Tools,
   TriangleFlag,
+  User,
   ViewGrid,
   WarningCircle,
   WifiOff,
@@ -170,6 +177,14 @@ export const ICONS = {
   cloud: Cloud,
   /** A home's connection that dropped. */
   unlinked: LinkSlash,
+  /** The person, as their Althar account knows them: their profile. */
+  person: User,
+  /** A way to sign in to Althar: a passkey. */
+  key: Key,
+  /** An email address, and a code sent to it. */
+  mail: Mail,
+  /** Signs out of Althar on this computer. */
+  signOut: LogOut,
   agents: Community,
   copy: Copy,
   clip: Attachment,
@@ -202,6 +217,9 @@ export const ICONS = {
   /** Plays something once, to hear it. */
   play: Play,
   pause: Pause,
+  /** A moving picture's own pause and play, solid as a player's are (the outline pause reads as "00" small). */
+  stillPicture: PauseSolid,
+  playPicture: PlaySolid,
   /** Waits for something else to merge first. */
   after: GitMerge,
   external: OpenNewWindow,
@@ -244,6 +262,8 @@ export const ICONS = {
   commit: GitCommit,
   /** What something is, explained where it is pointed at. */
   info: InfoCircle,
+  /** Still experimental: what works, but may change or have rough edges, as homes. */
+  flask: Flask,
   /** Something failed: the mark before the words that say what, in the danger colour. */
   problem: WarningCircle,
   /** Althar's own news: its tab, with what's new in an update and what's coming next. */

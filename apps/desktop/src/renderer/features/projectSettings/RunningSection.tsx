@@ -1,7 +1,9 @@
 import type { ProjectRepository, Runnable, WorksIn } from '@althar/contracts'
-import { Button, Code, Icon, RepositorySetups, RunnableList, SettingGroup, SettingList, SettingRow } from '@althar/ui'
+import { Icon } from '@althar/ui/foundations'
+import { Button, Code } from '@althar/ui/primitives'
+import { RepositorySetups, RunnableList, SettingGroup, SettingList, SettingRow } from '@althar/ui/setup'
 
-import { shortFolder } from '../../shared/folders'
+import { shortFolder } from '../../shared/words/folders'
 import { listedOf, RunDialogs, useRunDialogs } from '../runs/Runs'
 import s from './ProjectSettings.module.css'
 import { HEADING } from './sections'
@@ -13,7 +15,8 @@ import { useSetups } from './useSetups'
  * and removed in place, and added to in the same dialogs as from Run. Then
  * how each new task's folder gets ready before its lead starts (ADR-080): a
  * tab for each repository, its commands and the files copied from the
- * person's checkout, as a lead recorded them, changed in place. Then
+ * person's checkout, and what undoes what they started as each task's folder
+ * goes, its teardown, as a lead recorded them, changed in place. Then
  * where its tasks' work goes: their worktrees on this computer, or the
  * person's own checkout, changed where new tasks are said to start, in the
  * project's Tasks, as how their branches are named and what a task ends with
@@ -24,7 +27,7 @@ export const text = {
   runs: 'What it runs',
   runsNote: 'Run starts the first. Drag to change the order.',
   add: 'Add something to run',
-  setups: 'Before each task starts',
+  setups: 'Setup and teardown',
   where: 'Where its work goes',
   worktrees: 'Worktrees',
   worktreesUnmade: 'Made with its first task',

@@ -11,8 +11,8 @@ import {
   LOAD_ONE_TASK,
   LOAD_SLOTS,
   LOAD_UNKNOWN_WORK,
-} from '../../fixtures/load'
-import { MARKED } from '../../fixtures/marks'
+} from '../../fixtures/home/load'
+import { MARKED } from '../../fixtures/world/marks'
 import { Room } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { ChromeButton } from '../ChromeButton/ChromeButton'

@@ -1,14 +1,14 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import { EdgeSheet, Island, ISLAND_HOVER, type NotchSize } from '@althar/ui'
+import { EdgeSheet, Island, ISLAND_HOVER, type NotchSize } from '@althar/ui/home'
 
-import { useServices } from '../../data/services'
+import { useServices } from '../../data/Services'
 import { homeGlanceOf } from '../home/glance'
 import { text as homeText } from '../home/HomeView'
 import { DEFAULT_ANSWER, needLineOf } from '../home/needs'
 import s from './Edge.module.css'
 import type { EdgeModel } from './useEdge'
-import { useModelNames } from '../../shared/modelNames'
+import { useModelNames } from '../../shared/models/modelNames'
 
 /*
  * Althar at the edge of the screen, while the person works in another app:

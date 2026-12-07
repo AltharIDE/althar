@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@althar/ui'
+import { Button } from '@althar/ui/primitives'
 import s from './one.module.css'
 
 interface Notice {

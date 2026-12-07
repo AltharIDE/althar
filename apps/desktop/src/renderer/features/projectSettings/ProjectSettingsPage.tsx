@@ -1,20 +1,24 @@
 import { useState } from 'react'
 
 import type { ConnectionList, ProjectRepository, Runnable } from '@althar/contracts'
-import { RemoveProject, SettingsLayout, SettingsNav } from '@althar/ui'
+import { RemoveProject } from '@althar/ui/chrome'
+import { SettingsLayout, SettingsNav } from '@althar/ui/setup'
 
+import { LAST_WITHOUT_INSTRUCTIONS } from '../../../homes/homes'
 import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
-import { shortFolder } from '../../shared/folders'
+import { useServices } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
 import { ConnectDialog, type Opening } from '../connections/ConnectDialog'
 import type { ConnectionsModel } from '../connections/useConnections'
 import type { Tracker } from '../project/front'
 import { RulesSection } from '../rules/RulesSection'
-import { ChangedBy } from '../settings/ChangedBy'
+import { ChangedBy } from '../settings/setting/ChangedBy'
 import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
 import { type RulesModel, useRules } from '../rules/useRules'
 import { CodeSection } from './CodeSection'
 import { GeneralSection } from './GeneralSection'
+import { InstructionsSection } from '../../shared/instructions/InstructionsSection'
+import { type InstructionsModel, useInstructions } from '../../shared/instructions/useInstructions'
 import { NotesSection } from './NotesSection'
 import { ProjectQuickCards } from './ProjectQuickCards'
 import { RunningSection } from './RunningSection'
@@ -54,6 +58,11 @@ export const unshown = {
     line: `${farText('them')} Its agents there still follow them.`,
   },
   running: { icon: 'play', title: (home: string) => `What this project runs stays on ${home} for now`, line: farText('it') },
+  instructions: {
+    icon: 'pencil',
+    title: (home: string) => `Your instructions for this project stay on ${home} for now`,
+    line: `${farText('them')} Its agents there still follow them.`,
+  },
   notes: {
     icon: 'quote',
     title: (home: string) => `The coordinator’s notes stay on ${home} for now`,
@@ -80,6 +89,8 @@ export interface ProjectSettingsPageProps {
   readonly runnables: ReadonlyArray<Runnable> | null
   /** Althar's own settings, at its code hosts and trackers, where connections are managed. */
   readonly onConnections: () => void
+  /** Althar's own settings, at the person's instructions for every project. */
+  readonly onInstructions?: () => void
 }
 
 export function ProjectSettingsPage({
@@ -93,11 +104,14 @@ export function ProjectSettingsPage({
   connectionsNeedYou,
   runnables,
   onConnections,
+  onInstructions,
 }: ProjectSettingsPageProps) {
   const [connecting, setConnecting] = useState<Opening | null>(null)
   const { client } = useServices()
   // Here, not in the rules' section, so a change on its way outlasts a look at another section.
   const rules = useRules(projectId)
+  // And what the person is writing of its instructions, unsaved.
+  const instructions = useInstructions(projectId)
   const open = projectSectionText[section]
   const project = model.project
   return (
@@ -142,6 +156,8 @@ export function ProjectSettingsPage({
           onSection={onSection}
           onConnect={setConnecting}
           onConnections={onConnections}
+          instructions={instructions}
+          {...(onInstructions === undefined ? {} : { onInstructions })}
         />
       </SettingsLayout>
       {connecting !== null && <ConnectDialog model={connections} opening={connecting} onClose={() => setConnecting(null)} />}
@@ -173,11 +189,14 @@ function SectionBody({
   onSection,
   onConnect,
   onConnections,
+  instructions,
+  onInstructions,
 }: Pick<
   ProjectSettingsPageProps,
-  'section' | 'projectId' | 'model' | 'trackers' | 'repositories' | 'runnables' | 'onSection' | 'onConnections'
+  'section' | 'projectId' | 'model' | 'trackers' | 'repositories' | 'runnables' | 'onSection' | 'onConnections' | 'onInstructions'
 > & {
   rules: RulesModel
+  instructions: InstructionsModel
   list: ConnectionList | null
   onConnect: (opening: Opening) => void
 }) {
@@ -213,6 +232,22 @@ function SectionBody({
             worktrees={model.project?.worktrees ?? null}
             {...(model.rules === null ? {} : { worksIn: model.rules.worksIn })}
             onWorksIn={() => onSection('tasks')}
+          />
+        </HomeHolds>
+      )
+    case 'instructions':
+      return (
+        <HomeHolds
+          reads={['GetInstructions']}
+          changes={['SetInstructions']}
+          unshown={unshown.instructions}
+          since={LAST_WITHOUT_INSTRUCTIONS}
+        >
+          <InstructionsSection
+            model={instructions}
+            project
+            headingLevel={HEADING.part}
+            {...(onInstructions === undefined ? {} : { onEverywhere: onInstructions })}
           />
         </HomeHolds>
       )

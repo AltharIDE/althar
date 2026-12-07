@@ -5,11 +5,11 @@ import { Agents } from '@althar/runtime'
 import { apiClient, openLocalConnection } from '@althar/transport-node'
 import { Effect, Layer, Logger } from 'effect'
 
-import { HostError } from '../../host/src/errors'
-import { configureNetwork } from '../../host/src/network'
-import { initializeHome, serveHome } from '../../host/src/home'
-import { parseOptions } from '../../host/src/options'
-import { issuePairing, listConnectionDevices, revokeConnectionDevice } from '../../host/src/pairing'
+import { HostError } from '../../host/src/config/errors'
+import { configureNetwork } from '../../host/src/network/network'
+import { initializeHome, serveHome } from '../../host/src/home/home'
+import { parseOptions } from '../../host/src/config/options'
+import { issuePairing, listConnectionDevices, revokeConnectionDevice } from '../../host/src/network/pairing'
 
 const action = process.argv[2]
 const root = process.argv[3] ?? ''

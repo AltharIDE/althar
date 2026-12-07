@@ -1,8 +1,8 @@
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
-import { ListMotion } from '../../lib/ListMotion'
-import { useReorder } from '../../lib/useReorder'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
+import { useReorder } from '../../lib/motion/useReorder'
 import { Menu, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import b from '../Board/Board.module.css'
 import s from './NextLine.module.css'

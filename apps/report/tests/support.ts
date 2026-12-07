@@ -1,5 +1,5 @@
 import { handle } from '../src/index'
-import type { Fetch, SetupCache } from '../src/linear'
+import type { Fetch, SetupCache } from '../src/linear/linear'
 import { FAKE_TEAM_ID, type FakeLinear, makeFakeLinear } from '../src/testing/fakeLinear'
 
 /*

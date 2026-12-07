@@ -297,28 +297,33 @@ flowchart LR
 ### Window close and application quit
 
 Closing a window is not the same as quitting the application. On a Mac,
-closing the last window leaves the runtime and its work running. Elsewhere it
-quits today (`main.ts`, `window-all-closed`), through the same question; where there is a tray, it will
-keep working there (DEV-122).
+closing the last window leaves the runtime and its work running. On Windows
+and Linux it does too where the system shows a tray (Windows' beside the
+clock; on Linux, a StatusNotifierWatcher on the session bus with a tray
+showing what it holds, `findTray` in `edge/edge.ts`): Althar stays there, and
+the first time a notification says so, once for the profile (`quit/quit.ts`).
+Where there is none, as on stock GNOME, closing the last window quits,
+through the same question.
 
 Quitting (`main.ts`, `before-quit`):
 
 1. every quit, from the menu, ⌘Q, the edge or a window closing, is held while
-   main asks the runtime what it would stop (`work`, `runtime/atWork.ts`):
+   main asks the runtime what it would stop (`work`, `Host.work` in `@althar/runtime/host`):
    the leads and reviews at work as Busy counts them, the project runs still
    going, and what agents left running. With nothing at work it goes on at
    once; a runtime that doesn't answer in time is not nothing: the question
    is asked as "may stop work";
 2. otherwise a window asks the person (`QuitWork` in the kit): quit anyway,
-   keep working in the background where the edge keeps Althar in reach (the
-   windows close, the runtime carries on, and closing the last window no
-   longer quits until one opens again), or cancel. An update that waits says
+   keep working in the background where the edge keeps Althar in reach,
+   round a notch or in a tray (the windows close, the runtime carries on,
+   and closing the last window no longer quits until one opens again), or
+   cancel. An update that waits says
    quitting installs it now. A second quit while the question is open is the
    person's yes;
 3. main posts `shutdown` to the runtime;
 4. the runtime closes its scope, which stops every session as Stop does: the
    turn ends, the agent's process group gets TERM, a grace period, then KILL,
-   and both are recorded (`Sessions.ts`, `stopProcessGroup` in
+   and both are recorded (`sessions/sessions.ts`, `stopProcessGroup` in
    `provider-adapters`);
 5. main waits for the runtime to exit, at most 20 seconds, then kills it.
 
@@ -388,7 +393,7 @@ task, holding its title; what the person asked of it, as they asked it and in
 their later messages to its lead; its lead's step summaries and what it said
 it built; its pull requests' numbers, its issue's key and its branches; and
 the files its agents changed, as their tool calls name them. The runtime
-writes a task's row in the transaction that changes one of those (`Search.ts`:
+writes a task's row in the transaction that changes one of those (`tasks/search.ts`:
 the task made or renamed, a message from the person, a step's report, a pull
 request, issue or new branch linked), so the files stand as of the lead's
 last report; tasks made before the index get their rows in the background as
@@ -422,13 +427,21 @@ longer use a separate untyped parent message. Main assigns the connection's
 authority. Ordinary RPC payloads cannot choose their actor or device.
 
 The runtime also exports `listenLocalApi`, `openApiSocket` and
-`authenticateApiClient`. The desktop enables its listener only with
-`ALTHAR_API_SOCKET=1`. It publishes `<profile>/api/endpoint.json`: protocol,
-home, API version, launch address and launch secret. The directory is private
-and the descriptor is owner-readable/writable (0700/0600 on POSIX); the Unix
-socket lives in a fresh short private temporary directory, or a random Windows
-named pipe. Shutdown removes that launch's descriptor and socket. No TCP
-interface is opened. The launch secret grants the restricted socket role.
+`authenticateApiClient`. The desktop listens while it is open, unless the
+person turned off Let the command line reach Althar in Settings › Work on this
+computer (the `commandLine` preference): main tells the runtime once it has
+read the preferences and again as the person switches it
+(`runtime/localSocket.ts`). Each opening publishes
+`<profile>/api/endpoint.json`: protocol, home, API version, address and a
+fresh secret. The directory is private and the descriptor is
+owner-readable/writable (0700/0600 on POSIX); the Unix socket lives in a fresh
+short private temporary directory, or a random Windows named pipe. Turning it
+off, or shutdown, closes its connections and removes that opening's descriptor
+and socket; shut, the runtime removes a descriptor a crashed launch left. No
+TCP interface is opened. The secret grants the restricted socket role, and the
+desktop's listener takes no call only the person's own clients may make
+(`admin`): pairing a device, adding a worker, phone access and the relay stay
+in the window. A home's service keeps them, for its operator.
 
 `socketPort` adapts Node sockets to `PortLike`: a four-byte big-endian length
 and a versioned portable value envelope (`wire.ts`), preserving bytes and
@@ -547,7 +560,7 @@ A provider may launch shells, tools, language servers, or tests. Those form a
 **process tree**. Stopping only the first process can leave descendants running.
 
 On Unix-like systems, Althar uses an owned process group. On Windows it uses
-a Job Object, through a keeper (`packages/provider-adapters/src/keeper.ts`):
+a Job Object, through a keeper (`packages/provider-adapters/src/processes/keeper.ts`):
 a small C# program, built at first use by the .NET Framework 4 compiler that
 comes with Windows, as Node can't make a job without a native module. Althar
 spawns the keeper with the command; the keeper starts it suspended, puts it in

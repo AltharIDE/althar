@@ -18,9 +18,9 @@ This starts a local runtime and a task in its own worktree. Type a message and p
 | Command | What it does |
 | --- | --- |
 | `/interrupt <text>` | Stop the current turn and send this message first |
-| `/model <id>` | Change the model and carry on with the session |
+| `/model <id>` | Change the model from the next turn and carry on with the session |
 | `/agent <id> [model]` | Hand the task and its conversation to another agent |
-| `/allow [reason]`, `/reject [reason]` | Answer a permission request in local mode |
+| `/allow [reason]`, `/reject [reason]` | Answer a permission request in local mode. Answer an agent's question or a stuck task in the Althar window |
 | `/stop` | Stop the session |
 | `/quit` or Ctrl-C | Leave the CLI and stop its local runtime |
 
@@ -31,7 +31,7 @@ This starts a local runtime and a task in its own worktree. Type a message and p
 | `--profile` | `~/Library/Application Support/Althar` on macOS, or the path you set in `$ALTHAR_PROFILE` |
 | `--worktrees` | `~/Althar`, or the path you set in `$ALTHAR_WORKTREES` |
 
-If you see `DatabaseInUse`, a runtime already has that profile open. Use `attach` to join a running home or choose another profile for a separate local session.
+If a command fails and says the log has the details, read `logs/cli.log` in the profile: it keeps the warnings and errors of the last week. If the Althar app already has that profile open, the CLI says so: use `inspect --profile` and `attach --profile` to join its work while it's open, or choose another profile for a separate local session.
 
 ## Attach to a running home
 
@@ -52,7 +52,7 @@ Use `attach` when the project and its agent are already on an Althar home. The h
    node dist/althar.js attach --ssh my-vps --home "$HOME_ID" --thread "$THREAD_ID"
    ```
 
-For a home on this machine, use `--profile /absolute/path/to/profile` in place of the SSH target. You can also supply `--home` to verify the local identity. `--ssh-config` and `--ssh-port` are available for a different OpenSSH setup. [Host guide](../host/README.md#ssh-clients)
+For a home on this machine, use `--profile /absolute/path/to/profile` in place of the SSH target. The Althar app listens for the CLI while it's open, unless you turned off **Let the command line reach Althar** in Settings › Work on this computer. You can also supply `--home` to verify the local identity. `--ssh-config` and `--ssh-port` are available for a different OpenSSH setup. [Host guide](../host/README.md#ssh-clients)
 
 In an attached session, `/quit`, Ctrl-C and a closed terminal disconnect your view and let the home's work continue. Rejoin with the printed thread ID. Use `/stop` to stop the agent's session. SSH connections have a restricted role, so use a trusted desktop window for permission answers.
 
@@ -67,8 +67,9 @@ for this home. Keep the worker and home private keys on their respective machine
 [Worker certificates and routes](../host/README.md#native-worker-diagnostic)
 
 Use the CLI under the same OS account and with the same profile and worktree
-paths as Desktop. Enable the private local API with `ALTHAR_API_SOCKET=1` when
-starting Desktop so the CLI can look up that home's identity and projects.
+paths as Desktop. Desktop lets the CLI look up that home's identity and
+projects while it's open, unless you turned off **Let the command line reach
+Althar** in Settings › Work on this computer.
 
 ```sh
 node dist/althar.js workers configure --address "$PRIVATE_IP" \

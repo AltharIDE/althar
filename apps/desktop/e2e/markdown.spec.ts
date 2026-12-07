@@ -63,7 +63,7 @@ const picture = (width: number, height: number, [red, green, blue]: readonly [nu
 test('a changed markdown file opens rendered from the change set and from the thread, its change marked, its source a key away', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  write(repo, 'README.md', '# meridian\n\nRefunds are paid by hand.\n')
+  write(repo, 'README.md', '# kestrel\n\nRefunds are paid by hand.\n')
   write(repo, 'docs/flow.png', picture(360, 70, [196, 214, 190]))
   write(repo, 'docs/guide.md', '# Guide\n')
   git(repo, 'add', '.')
@@ -82,7 +82,7 @@ test('a changed markdown file opens rendered from the change set and from the th
     write(
       worktree,
       'README.md',
-      '# meridian\n\nRefunds share the partner budget, see [the guide](docs/guide.md).\n\n![Refund flow](docs/flow.png)\n',
+      '# kestrel\n\nRefunds share the partner budget, see [the guide](docs/guide.md).\n\n![Refund flow](docs/flow.png)\n',
     )
     git(worktree, 'add', '.')
     git(worktree, 'commit', '-q', '-m', 'Document refunds')
@@ -99,7 +99,7 @@ test('a changed markdown file opens rendered from the change set and from the th
     await page.getByRole('button', { name: 'Open the diff of README.md' }).click()
     const changes = page.getByRole('dialog', { name: 'Changes' })
     await expect(changes.getByRole('radio', { name: /Changes/ })).toBeChecked()
-    await expect(changes.getByRole('heading', { name: 'meridian' })).toBeVisible()
+    await expect(changes.getByRole('heading', { name: 'kestrel' })).toBeVisible()
     await expect(changes.getByRole('group', { name: 'Added' }).first()).toContainText('partner budget')
     await expect(changes.getByRole('group', { name: 'Removed' })).toContainText('Refunds are paid by hand.')
     await expect(changes.getByRole('img', { name: 'Refund flow' })).toHaveAttribute('src', /^data:image\/png;base64,/)
@@ -108,7 +108,7 @@ test('a changed markdown file opens rendered from the change set and from the th
 
     // Rendered is the page as it is now, to read: nothing marked, nothing it took out.
     await changes.getByRole('radio', { name: /Rendered/ }).click()
-    await expect(changes.getByRole('heading', { name: 'meridian' })).toBeVisible()
+    await expect(changes.getByRole('heading', { name: 'kestrel' })).toBeVisible()
     await expect(changes.getByRole('group', { name: 'Added' })).toHaveCount(0)
     await expect(changes.getByRole('group', { name: 'Removed' })).toHaveCount(0)
     await still(page)
@@ -116,10 +116,10 @@ test('a changed markdown file opens rendered from the change set and from the th
 
     // Source is its diff, a click away; M goes on, back to the page.
     await changes.getByRole('radio', { name: /Source/ }).click()
-    await expect(changes.getByRole('heading', { name: 'meridian' })).toHaveCount(0)
+    await expect(changes.getByRole('heading', { name: 'kestrel' })).toHaveCount(0)
     await expect(changes.getByRole('group', { name: 'README.md' })).toBeVisible()
     await page.keyboard.press('m')
-    await expect(changes.getByRole('heading', { name: 'meridian' })).toBeVisible()
+    await expect(changes.getByRole('heading', { name: 'kestrel' })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(changes).toHaveCount(0)
 
@@ -137,7 +137,7 @@ test('a changed markdown file opens rendered from the change set and from the th
     await panel.focus()
     await page.keyboard.press('m')
     await expect(panel.getByRole('radio', { name: 'Source' })).toBeChecked()
-    await expect(panel.getByRole('heading', { name: 'meridian' })).toHaveCount(0)
+    await expect(panel.getByRole('heading', { name: 'kestrel' })).toHaveCount(0)
     // Source is what the task changed, as a diff: what it took out too.
     await expect(panel.getByRole('group', { name: 'README.md' })).toContainText('Refunds are paid by hand.')
   } finally {

@@ -1,7 +1,9 @@
 import type { ConnectionList } from '@althar/contracts'
-import { BrandMark, Button, ControlLine, EmptyState, LinkButton, SettingGroup, SettingList, SettingRow, TrackerBinding } from '@althar/ui'
+import { BrandMark } from '@althar/ui/foundations'
+import { Button, LinkButton } from '@althar/ui/primitives'
+import { ControlLine, EmptyState, SettingGroup, SettingList, SettingRow, TrackerBinding } from '@althar/ui/setup'
 
-import { productBrand, productName } from '../../shared/products'
+import { productBrand, productName } from '../../shared/words/products'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
 import { serviceOfProduct } from '../connections/ways'
 import { text as frontText, trackerIdOf, type Tracker } from '../project/front'
@@ -36,7 +38,7 @@ export const text = {
   issuesOnly: 'Only its issues are here; the bound workspace is above',
   none: 'No tracker yet',
   noneLine: 'Connect Linear, Jira, GitHub, Trello or ClickUp in Settings › Code hosts and trackers, and its issues can become tasks here.',
-  /** MER issues · Linear; a tracker whose issues share no key by its name alone: Trello cards. */
+  /** KES issues · Linear; a tracker whose issues share no key by its name alone: Trello cards. */
   issues: (tracker: Tracker) =>
     tracker.key === null ? frontText.issues(tracker) : `${frontText.issues(tracker)} · ${productName(tracker.product)}`,
   standing: {

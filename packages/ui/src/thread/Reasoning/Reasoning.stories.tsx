@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useEffect, useState } from 'react'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
-import { useFakeStream } from '../../fixtures/stream'
+import { useFakeStream } from '../../fixtures/thread/stream'
 import { States, statesParameters } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Reasoning, Thinking } from './Reasoning'

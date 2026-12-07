@@ -5,15 +5,16 @@ import { assert } from '@effect/vitest'
 import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { Coordinator } from '../../src/Coordinator'
-import { Queries } from '../../src/Queries'
-import * as Runtime from '../../src/Runtime'
-import { Sessions } from '../../src/Sessions'
-import { hosted, until } from '../support'
+import { Coordinator } from '../../src/coordinator/coordinator'
+import { Queries } from '../../src/read/queries/queries'
+import * as Runtime from '../../src/runtime'
+import { Sessions } from '../../src/sessions/sessions'
+import { hosted, until } from '../support/support'
+import { identify } from '@althar/testing'
 
 /*
  * How the responsiveness run (responsiveness.test.ts) and the nightly benches
- * (tests/responsiveness.bench.ts) make a store of the person's shape: tasks
+ * (tests/read/queries/responsiveness.bench.ts) make a store of the person's shape: tasks
  * led to a draft pull request on a fake GitHub, a thread as long as their
  * longest, a coordinator's thread of their length with its cards, tasks long
  * settled and the change feed's history, written straight into the store
@@ -33,8 +34,7 @@ export const onGitHub = (hostMs: () => number) => {
     waitsFor: () => (hostMs() > 0 ? Effect.sleep(Duration.millis(hostMs())) : Effect.void),
   })
   github.addRepository(['meridian', 'api'])
-  git(working, 'config', 'user.name', 'Fake')
-  git(working, 'config', 'user.email', 'fake@althar.test')
+  identify(working, 'Fake', 'fake@althar.test')
   return { working, bare, github }
 }
 
@@ -125,7 +125,7 @@ export const lengthen = (threadId: string, items: number, turns: number) =>
 
 /**
  * A coordinator's thread as long as the person's: its items copied to `items`, a task's card among them as often as the
- * coordinator made one in the thread so far, as it adds one for each task it plans (cards.ts), each of one of `tasks`
+ * coordinator made one in the thread so far, as it adds one for each task it plans (store/threads/cards.ts), each of one of `tasks`
  * in turn. How often, as one item in so many.
  */
 export const lengthenCoordinator = (projectId: string, items: number, tasks: ReadonlyArray<string>) =>
@@ -144,16 +144,18 @@ export const lengthenCoordinator = (projectId: string, items: number, tasks: Rea
         const said = yield* sql<{ id: string }>`
           SELECT id FROM thread_items WHERE thread_id = ${threadId} AND kind IN ('tool_call', 'agent_message', 'agent_thought')
           ORDER BY sequence`
+        const taskOf = (index: number) => tasks[Math.floor(index / cardEvery) % Math.max(1, tasks.length)] ?? ''
         for (let index = 0; index < items; index += 1) {
           const isCard = card !== undefined && tasks.length > 0 && index % cardEvery === 0
           const from = isCard ? card : said[index % Math.max(1, said.length)]
           yield* sql.unsafe(
-            `INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, delivery_id, provider_session_id, tool_call_id, content, created_at, revision)
+            `INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, delivery_id, provider_session_id, tool_call_id, content, subject_id, created_at, revision)
              SELECT 'item_' || lower(hex(randomblob(16))), project_id, thread_id, ?, kind, NULL, delivery_id, provider_session_id,
               CASE WHEN tool_call_id IS NULL THEN NULL ELSE tool_call_id || '-c' || ? END,
-              CASE WHEN kind = 'task' THEN json_set(content, '$.taskId', ?) ELSE content END, created_at, revision
+              CASE WHEN kind = 'task' THEN json_set(content, '$.taskId', ?) ELSE content END,
+              CASE WHEN kind = 'task' THEN ? ELSE subject_id END, created_at, revision
              FROM thread_items WHERE id = ?`,
-            [top + index + 1, index, tasks[Math.floor(index / cardEvery) % Math.max(1, tasks.length)] ?? '', from?.id ?? ''],
+            [top + index + 1, index, taskOf(index), taskOf(index), from?.id ?? ''],
           )
         }
       }),

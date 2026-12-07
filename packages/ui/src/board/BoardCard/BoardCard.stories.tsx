@@ -27,14 +27,14 @@ import {
   PLAIN_WORKING,
   REVIEW_DRAFTED,
   REVIEW_RUNNING,
-} from '../../fixtures/kinds'
-import { QUESTION_LONG } from '../../fixtures/home'
+} from '../../fixtures/work/kinds'
+import { QUESTION_LONG } from '../../fixtures/home/home'
 import { States, statesOn } from '../../storybook/States'
 import { cardStates, laneDecorator } from '../../storybook/lane'
 import { SettleWays } from '../SettleWays/SettleWays'
 import { BoardCard } from './BoardCard'
 import { BranchChip, Fact, FactLine, PullChip } from './Chips'
-import { GITHUB } from '../../fixtures/outputs'
+import { GITHUB } from '../../fixtures/work/outputs'
 import { NextStep } from '../../primitives/NextStep/NextStep'
 
 const resolveNow = fn()
@@ -84,7 +84,7 @@ export const ChangeRunning: Story = {
     // A change is the usual kind, so it isn't said.
     await expect(card.queryByText('Change')).toBeNull()
     await expect(card.getByRole('list', { name: 'Steps' })).toBeInTheDocument()
-    await expect(card.getByText('meridian/return-409-on-reused-idempotency-key')).toBeInTheDocument()
+    await expect(card.getByText('kestrel/return-409-on-reused-idempotency-key')).toBeInTheDocument()
     // Nothing on it is pressed but the card itself.
     await expect(card.getAllByRole('button')).toHaveLength(1)
   },
@@ -99,6 +99,47 @@ export const ChangeRunningLocal: Story = {
   },
 }
 export const ChangeRunningLocalDark: Story = { ...ChangeRunningLocal, globals: { theme: 'dark' } }
+/**
+ * On one of the home's workers (ADR-103): at rest it looks as one on the home does; hovered, a tag on its top edge names
+ * the worker. Shown hovered here; a screen reader hears where it runs either way.
+ */
+export const RunsOnAWorker: Story = {
+  args: { ...CHANGE_RUNNING, runsOn: { name: 'hermes-box' } },
+  decorators: [(Story) => <div style={{ paddingTop: 14 }}>{Story()}</div>],
+  parameters: { pseudo: { hover: ['article'] } },
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement)
+    await expect(card.getByText('Runs on hermes-box')).toBeInTheDocument()
+    await expect(card.queryByText('Offline')).toBeNull()
+    // The tag presses nothing: the card is still one button.
+    await expect(card.getAllByRole('button')).toHaveLength(1)
+  },
+}
+export const RunsOnAWorkerDark: Story = { ...RunsOnAWorker, globals: { theme: 'dark' } }
+/** Its worker gone offline: a warm glyph and the word, not red, since nothing of its work is lost. */
+export const RunsOnAWorkerOffline: Story = {
+  args: { ...CHANGE_RUNNING, runsOn: { name: 'hermes-box', offline: true } },
+  decorators: [(Story) => <div style={{ paddingTop: 14 }}>{Story()}</div>],
+  parameters: { pseudo: { hover: ['article'] } },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Runs on hermes-box, offline')).toBeInTheDocument()
+  },
+}
+/** A long worker name in a lane as narrow as beside the conversation: the tag stays inside the card's width, its name cut with "…". */
+export const RunsOnAWorkerNarrow: Story = {
+  args: { ...CHANGE_RUNNING, runsOn: { name: 'gpu-runner-frankfurt-02.internal.example', offline: true } },
+  decorators: [(Story) => <div style={{ width: 186, paddingTop: 14 }}>{Story()}</div>],
+  parameters: { pseudo: { hover: ['article'] } },
+  play: async ({ canvasElement }) => {
+    const tag = canvasElement.querySelector<HTMLElement>('article > p')!
+    const card = canvasElement.querySelector('article')!
+    // Cut on screen, said whole on hover.
+    await expect(tag.title).toBe('Runs on gpu-runner-frankfurt-02.internal.example, offline')
+    // Where there is layout to measure (a browser, not jsdom): inside the card's width.
+    if (card.getBoundingClientRect().width === 0) return
+    await expect(tag.getBoundingClientRect().right).toBeLessThanOrEqual(card.getBoundingClientRect().right)
+  },
+}
 /** Working toward a release branch rather than the default (ADR-093): the branch, quietly, at its foot. */
 export const ChangeTowardARelease: Story = {
   args: { ...CHANGE_RUNNING, toward: 'release/0.8.0' },
@@ -178,14 +219,15 @@ const readyFoot = (
   ),
 })
 /**
- * The follow-up pull request a fix opened after the first merged, its checks running: the card says so, as a first pull request's does,
- * not "Ready to accept". One row for the pull request, and none for the branch that holds the same lines.
+ * The follow-up pull request a fix opened after the first merged, its checks running: under way, as a first pull request's is,
+ * never in Needs you nor "Ready to accept" while they run. One row for the pull request, and none for the branch that holds
+ * the same lines.
  */
 const followUp = (running: boolean) => ({
   render: () => (
     <div style={{ width: 360 }}>
       <BoardCard
-        status={TaskStatus.Yours}
+        status={running ? TaskStatus.Running : TaskStatus.Yours}
         word={running ? 'Checks running' : 'Ready to accept'}
         kind={TaskKind.Change}
         at="2m"
@@ -225,6 +267,58 @@ export const FollowUpChecksRunning: Story = {
   },
 }
 export const FollowUpChecksRunningDark: Story = { ...FollowUpChecksRunning, globals: { theme: 'dark' } }
+/**
+ * Its merge asked for, Althar merges it once its checks pass: under way however long they run, its errand saying what it waits
+ * on, never in Needs you (#1381).
+ */
+export const MergesOnceChecksPass: Story = {
+  render: () => (
+    <div style={{ width: 360 }}>
+      <BoardCard
+        status={TaskStatus.Running}
+        word="Checks running"
+        kind={TaskKind.Change}
+        at="52m"
+        title="A worker run's preview opens beside, with its link"
+        object={<PullChip host={GITHUB} repo="althar" number={1381} add={927} del={81} />}
+        errands={['Merges once checks pass']}
+        foot={
+          <FactLine>
+            <Fact tone="live">Checks running, 41 of 43 passed</Fact>
+          </FactLine>
+        }
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement)
+    await expect(card.getByText('Merges once checks pass')).toBeInTheDocument()
+    await expect(card.queryByText('Ready to accept')).not.toBeInTheDocument()
+  },
+}
+/** Its checks ran too long for Althar to see them through, and no merge was asked for: the person's, asked to look at them. */
+export const ChecksRanTooLong: Story = {
+  render: () => (
+    <div style={{ width: 360 }}>
+      <BoardCard
+        status={TaskStatus.Yours}
+        word="Look at its checks"
+        kind={TaskKind.Change}
+        at="52m"
+        title="A worker run's preview opens beside, with its link"
+        object={<PullChip host={GITHUB} repo="althar" number={1381} add={927} del={81} />}
+        foot={
+          <FactLine>
+            <Fact tone="live">Checks running, 41 of 43 passed</Fact>
+          </FactLine>
+        }
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Look at its checks')).toBeInTheDocument()
+  },
+}
 export const FollowUpChecksPassed: Story = {
   ...followUp(false),
   play: async ({ canvasElement }) => {
@@ -297,7 +391,7 @@ export const ReadyAskTheLead: Story = {
         kind={TaskKind.Change}
         at="1h"
         title="Queue refunds that hit the rate limit"
-        object={<PullChip host={GITHUB} repo="meridian-api" number={1191} add={236} del={41} />}
+        object={<PullChip host={GITHUB} repo="kestrel-api" number={1191} add={236} del={41} />}
         foot={
           <FactLine>
             <Fact icon="close" tone="danger">
@@ -488,8 +582,8 @@ export const Permission: Story = {
   args: CHANGE_PERMISSION,
   play: async ({ canvasElement }) => {
     const card = within(canvasElement)
-    await expect(card.getByText(/staging database/)).toBeInTheDocument()
-    await expect(card.getByText(/backfill-idempotency/)).toBeInTheDocument()
+    // What it asks, in one line: the command it would run.
+    await expect(card.getByText(/backfill-idempotency/).closest('p')).toHaveTextContent('Wants to run bun run')
     // Answered in its task: no Allow here.
     await expect(card.queryByText('Allow')).not.toBeInTheDocument()
   },

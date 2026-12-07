@@ -1,7 +1,7 @@
 import { useId } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { FieldError } from '../../primitives/Field/Field'
 import { Switch } from '../../primitives/Switch/Switch'
 import s from './RepositoryFiles.module.css'

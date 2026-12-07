@@ -2,15 +2,16 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
-import type { ProjectTab } from '@althar/ui'
+import type { ProjectTab } from '@althar/ui/chrome'
 
 import { useMerging } from '../../data/merges'
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { kitInk } from '../../shared/inks'
+import { useServices } from '../../data/Services'
+import { kitInk } from '../../shared/words/inks'
 import { yoursByProject } from '../board/lanes'
 import { draftActions, draftsOf, inkOf } from '../newProject/draft'
-import { FIRST_SECTION, type Section } from '../settings/sections'
+import { FIRST_SECTION, type Section } from '../settings/setting/sections'
+import { originStoreOf } from '../task/origin'
 import { useWelcoming } from '../start/welcome'
 import { arrived, closed, moved, settingsClosed, settingsOn, tabsStoreOf } from './store'
 import { afterClosing, firstOpen, type Place, tabOf, whereOf } from './tabs'
@@ -78,6 +79,7 @@ export const useTabs = (): TabsModel => {
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const store = tabsStoreOf(client)
+  const origins = originStoreOf(client)
   const { kept, threads } = useSyncExternalStore(store.subscribe, store.get)
   const drafts = draftsOf(client)
   const draft = useSyncExternalStore(drafts.subscribe, drafts.get)
@@ -135,10 +137,12 @@ export const useTabs = (): TabsModel => {
         case 'project':
           return navigate({ to: '/projects/$projectId', params: { projectId: id } })
         case 'thread':
+          // The tab's place, not an opening of the task: back still goes where it was opened from.
+          origins.byTab(at.threadId)
           return navigate({ to: '/threads/$threadId', params: { threadId: at.threadId } })
       }
     },
-    [navigate],
+    [navigate, origins],
   )
 
   const byId = useMemo(() => new Map((projects ?? []).map((project) => [project.id, project])), [projects])

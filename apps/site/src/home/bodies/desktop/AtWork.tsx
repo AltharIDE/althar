@@ -1,24 +1,12 @@
-import {
-  AcceptCard,
-  type BoardFolds,
-  BoardLane,
-  ChromeButton,
-  NextRow,
-  Outcome,
-  Room,
-  RoomSwitch,
-  SettledRow,
-  TaskStatus,
-  Wait,
-  WorkCard,
-  WorkStatus,
-} from '@althar/ui'
+import { AcceptCard, type BoardFolds, NextRow, SettledRow, WorkCard } from '@althar/ui/board'
+import { ChromeButton, RoomSwitch, WorkStatus } from '@althar/ui/chrome'
+import { BoardLane, Outcome, Room, TaskStatus, Wait } from '@althar/ui/foundations'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { askedSecond, useStill } from '../../../lib/browser'
 import { cx } from '../../../lib/cx'
-import { BoardAtWork, type BoardStory, OUT_OF_USAGE, Tabs, type UsageOut } from '../kit/app'
-import { useNarrow } from '../kit/Narrow'
+import { BoardAtWork, type BoardStory, OUT_OF_USAGE, Tabs, type UsageOut } from '../kit/Tabs'
+import { useNarrow } from '../kit/narrow'
 import { type Aim, Pointer } from '../kit/Pointer'
 import { useInView, usePageShown } from '../kit/seen'
 import { PHONE_WINDOW, Shot } from '../kit/Shot'

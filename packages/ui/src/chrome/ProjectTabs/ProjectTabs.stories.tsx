@@ -2,11 +2,12 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type CSSProperties, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { LOAD_BUSY, LOAD_SLOTS } from '../../fixtures/load'
-import { MARKED } from '../../fixtures/marks'
-import { CLAUDE_PLENTY, CODEX_PLENTY } from '../../fixtures/plan'
+import { LOAD_BUSY, LOAD_SLOTS } from '../../fixtures/home/load'
+import { MARKED } from '../../fixtures/world/marks'
+import { CLAUDE_PLENTY, CODEX_PLENTY } from '../../fixtures/home/plan'
 import { States, statesOn } from '../../storybook/States'
 import { IconButton } from '../../primitives/IconButton/IconButton'
+import { ChromeButton } from '../ChromeButton/ChromeButton'
 import { LoadMeter } from '../LoadMeter/LoadMeter'
 import { Offline } from '../Offline/Offline'
 import { PlanGauge } from '../PlanGauge/PlanGauge'
@@ -15,7 +16,7 @@ import { UpdateReady } from '../UpdateReady/UpdateReady'
 import { type ProjectTab, ProjectTabs, type ProjectTabsProps } from './ProjectTabs'
 
 /* The projects on this Mac (marks.ts), with how many calls wait in each. */
-const YOURS: Readonly<Record<string, number>> = { meridian: 2, tessera: 1 }
+const YOURS: Readonly<Record<string, number>> = { kestrel: 2, tessera: 1 }
 const ALL: ProjectTab[] = MARKED.map((p) => ({
   id: p.id,
   name: p.name,
@@ -54,7 +55,7 @@ const TWENTY: ProjectTab[] = Array.from({ length: 20 }, (_, i) => {
  */
 function Window({
   initial,
-  current: start = 'meridian',
+  current: start = 'kestrel',
   withSettings = false,
   offline = false,
   notices = false,
@@ -151,7 +152,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** Three projects open, one with the window: work runs in Meridian and two calls wait there. */
+/** Three projects open, one with the window: work runs in Kestrel and two calls wait there. */
 export const InAProject: Story = {}
 /** The home has the window; its tab counts what waits across every project. */
 export const AtHome: Story = { args: { current: null } }
@@ -224,50 +225,50 @@ const order = (nav: ReturnType<typeof within>) =>
   nav
     .getAllByRole('button')
     .flatMap((button: HTMLElement) =>
-      (/^(Meridian|Halyard|Tessera|Ferrous)/.exec(button.getAttribute('aria-label') ?? button.textContent ?? '') ?? []).slice(1),
+      (/^(Kestrel|Halyard|Tessera|Ferrous)/.exec(button.getAttribute('aria-label') ?? button.textContent ?? '') ?? []).slice(1),
     )
 
 /** A project's tab is dragged along the bar and the others give way; let go, it lands there. A press that doesn't move still switches to it, and the home's tab stays first. */
 export const Reordering: Story = {
-  args: { initial: ALL.slice(0, 4), current: 'meridian' },
+  args: { initial: ALL.slice(0, 4), current: 'kestrel' },
   play: async ({ canvasElement }) => {
     const nav = within(within(canvasElement).getByRole('navigation', { name: 'Projects' }))
     const tab = (name: string) => nav.getByRole('button', { name: new RegExp(`^${name}`) })
-    await expect(order(nav)).toEqual(['Meridian', 'Halyard', 'Tessera', 'Ferrous'])
-    const from = tab('Meridian').getBoundingClientRect()
+    await expect(order(nav)).toEqual(['Kestrel', 'Halyard', 'Tessera', 'Ferrous'])
+    const from = tab('Kestrel').getBoundingClientRect()
     const to = tab('Ferrous').getBoundingClientRect()
     const y = from.top + 10
     await userEvent.pointer([
-      { keys: '[MouseLeft>]', target: tab('Meridian'), coords: { clientX: from.left + 20, clientY: y } },
+      { keys: '[MouseLeft>]', target: tab('Kestrel'), coords: { clientX: from.left + 20, clientY: y } },
       { coords: { clientX: from.left + 60, clientY: y } },
       { coords: { clientX: to.right - 10, clientY: y } },
       { keys: '[/MouseLeft]' },
     ])
-    await expect(order(nav)).toEqual(['Halyard', 'Tessera', 'Ferrous', 'Meridian'])
+    await expect(order(nav)).toEqual(['Halyard', 'Tessera', 'Ferrous', 'Kestrel'])
     // The home's tab is still first.
     await expect(nav.getAllByRole('button')[0]).toHaveAccessibleName(/^Home/)
     // By key: ⌥⇧← moves the focused tab one place back.
-    tab('Meridian').focus()
+    tab('Kestrel').focus()
     await userEvent.keyboard('{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}')
-    await expect(order(nav)).toEqual(['Halyard', 'Tessera', 'Meridian', 'Ferrous'])
+    await expect(order(nav)).toEqual(['Halyard', 'Tessera', 'Kestrel', 'Ferrous'])
   },
 }
 
 /** A press whose release went elsewhere (off the tab, over the page) leaves nothing behind: hovering the tabs after it moves none. */
 export const MissedRelease: Story = {
-  args: { initial: ALL.slice(0, 4), current: 'meridian' },
+  args: { initial: ALL.slice(0, 4), current: 'kestrel' },
   play: async ({ canvasElement }) => {
     const nav = within(within(canvasElement).getByRole('navigation', { name: 'Projects' }))
     const tab = (name: string) => nav.getByRole('button', { name: new RegExp(`^${name}`) })
-    const at = tab('Meridian').getBoundingClientRect()
+    const at = tab('Kestrel').getBoundingClientRect()
     const event = (type: string, buttons: number, clientX: number) =>
       new PointerEvent(type, { bubbles: true, pointerId: 7, isPrimary: true, button: 0, buttons, clientX, clientY: at.top + 10 })
-    tab('Meridian').dispatchEvent(event('pointerdown', 1, at.left + 20))
+    tab('Kestrel').dispatchEvent(event('pointerdown', 1, at.left + 20))
     // The release never arrives; the pointer comes back over a tab further along with no button down.
     const far = tab('Ferrous').getBoundingClientRect()
-    tab('Meridian').dispatchEvent(event('pointermove', 0, far.right - 10))
-    tab('Meridian').dispatchEvent(event('pointermove', 0, far.right - 5))
-    await expect(order(nav)).toEqual(['Meridian', 'Halyard', 'Tessera', 'Ferrous'])
+    tab('Kestrel').dispatchEvent(event('pointermove', 0, far.right - 10))
+    tab('Kestrel').dispatchEvent(event('pointermove', 0, far.right - 5))
+    await expect(order(nav)).toEqual(['Kestrel', 'Halyard', 'Tessera', 'Ferrous'])
     await expect(canvasElement.querySelectorAll('li[style*="transform"]')).toHaveLength(0)
   },
 }
@@ -319,6 +320,21 @@ export const WithAPage: Story = {
 }
 export const WithAPageDark: Story = { ...WithAPage, globals: { theme: 'dark' } }
 
+/** The window on one of several homes: the home leads the bar, before its tabs, as the desktop puts it there (`start`). */
+export const OnAHome: Story = {
+  args: {
+    start: <ChromeButton icon="home" label="studio" kbd="⌘⇧H" />,
+  },
+  play: async ({ canvasElement }) => {
+    const bar = within(canvasElement)
+    const home = bar.getByRole('button', { name: 'studio' })
+    const nav = bar.getByRole('navigation', { name: 'Projects' })
+    // Before the tabs, in reading order.
+    await expect(home.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  },
+}
+export const OnAHomeDark: Story = { ...OnAHome, globals: { theme: 'dark' } }
+
 /** With another project to open, New project is the + menu's last item; with none, the + starts one at once. */
 export const StartingANewProject: Story = {
   args: { onNewProject: fn() },
@@ -344,6 +360,30 @@ export const NewProjectAtOnce: Story = {
 /* The bar needs a window's width, not a thread's: each cell takes the whole row. */
 const WINDOW_WIDE = { '--measure': '100vw' } as CSSProperties
 
+/* Every kind of tab with a × and a dot: the home's and a project's with calls waiting, and Althar's with its news. */
+const DOTTED = <Window withAlthar onCloseHome={fn()} />
+
+/**
+ * A tab's dot and its × share one place at its end: the dot at rest, turning into the × when the tab is pointed at or
+ * the × is reached by keyboard, the name where it was. Here every tab is forced into each state at once.
+ */
+export const DotIntoClose: Story = {
+  render: () => (
+    <div style={WINDOW_WIDE}>
+      <States
+        size="thread"
+        cells={[
+          { state: 'at rest', node: DOTTED },
+          { state: 'hover', node: DOTTED },
+          { state: 'focus', node: DOTTED },
+        ]}
+      />
+    </div>
+  ),
+  parameters: statesOn({ hover: 'nav li', focus: 'nav li > button:last-child', pressed: 'nav li' }),
+}
+export const DotIntoCloseDark: Story = { ...DotIntoClose, globals: { theme: 'dark' } }
+
 export const AllStates: Story = {
   render: () => (
     <div style={WINDOW_WIDE}>
@@ -361,7 +401,7 @@ export const AllStates: Story = {
       />
     </div>
   ),
-  // On Halyard's tab, beside Meridian's, which has the window.
+  // On Halyard's tab, beside Kestrel's, which has the window.
   parameters: statesOn({
     hover: 'nav li:nth-child(3)',
     focus: 'nav li:nth-child(3) > button:first-child',

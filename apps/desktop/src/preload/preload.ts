@@ -1,4 +1,4 @@
-import { isStartupStage, type StartupStage } from '../startup'
+import { isStartupStage, type StartupStage } from '../startup/startup'
 import {
   isHomeSetup,
   isHomesOverview,
@@ -10,19 +10,26 @@ import {
   type HomesOverview,
   type HomeState,
   type SetupAction,
-} from '../homes'
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../workers'
+  type SshHomeTarget,
+} from '../homes/homes'
+import { contextBridge, webUtils } from 'electron'
+import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../homes/workers'
 
-import type { CanvasDownload, CanvasDownloaded } from '@althar/contracts'
+import type { CanvasDownload, CanvasDownloaded, DraftLink, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import { doNotTrack } from '../main/appPreferences'
-import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/desktop'
-import type { WelcomeMilestone, WindowAction } from '../renderer/data/services'
-import type { PageKey, PageState } from '../main/browser/page'
+import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/preferences/appPreferences'
+import type { Viewport } from '../main/browser/devices'
+import { chromeFromArgs, type DesktopChrome, isDesktopChrome } from '../main/windows/desktop'
+import { type FeatureFlag, type FeatureFlags, featuresIn, flagsIn } from '../main/preferences/featureFlags'
+import type { QuitAnswer } from '../main/quit/quitWork'
+import type { ReportChoices, ReportContext } from '../main/report/bundle'
+import type { Host, ProblemAbout, StoragePlace, StoreFailure, WelcomeMilestone, WindowAction } from '../renderer/data/Services'
+import type { SlowFrames } from '../renderer/shared/window/frames'
+import type { PageKey, PageMove, PagePin, PageRun, PageState } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { GroundChange, GroundPin } from '../overlay/ground'
+import { ask, askNow, hear, say } from './ipc'
 
 /*
  * The window's bridge to the main process, and nothing more: the port to the
@@ -42,16 +49,17 @@ import type { GroundChange, GroundPin } from '../overlay/ground'
  * keeps usage data off. And reporting a problem, and the page's own errors
  * and slow frames, for the log. And the pages beside the conversations (ADR-100): opening,
  * placing and pointing at one, as main holds it, and how each stands. The page never sees or sends a path. It gets no Node, no
- * file system, no shell.
+ * file system, no shell. Each channel it uses is one ../channels/channels.ts names, through its end of them (ipc.ts), and what it
+ * hands the page is the window's `Host`.
  */
 
-ipcRenderer.on('althar:port', (event) => {
+hear('althar:port', (event) => {
   window.postMessage('althar:port', '*', event.ports)
 })
 
 let startupStage: StartupStage = 'data'
 const startupStages = new Set<(stage: StartupStage) => void>()
-ipcRenderer.on('althar:startup-stage', (_event, stage: unknown) => {
+hear('althar:startup-stage', (_event, stage: unknown) => {
   if (!isStartupStage(stage)) return
   startupStage = stage
   for (const listener of startupStages) listener(stage)
@@ -59,44 +67,77 @@ ipcRenderer.on('althar:startup-stage', (_event, stage: unknown) => {
 
 /* Whether the pointer is on the island, as the main process watches it. */
 const pointing = new Set<(on: boolean) => void>()
-ipcRenderer.on('althar:edge-pointed', (_event, on: unknown) => {
+hear('althar:edge-pointed', (_event, on: unknown) => {
   if (typeof on === 'boolean') for (const listener of pointing) listener(on)
 })
 
 /* Report a problem, asked from the page or from Help in the app's menu: the page opens the dialog, with what it is about. */
-const reporting = new Set<(about: unknown) => void>()
-const reportAsked = (about: unknown) => {
+const reporting = new Set<(about: ProblemAbout) => void>()
+const reportAsked = (about: ProblemAbout) => {
   for (const listener of reporting) listener(about)
 }
-ipcRenderer.on('althar:report', () => reportAsked({ kind: 'asked', from: 'menu' }))
+hear('althar:report', () => reportAsked({ kind: 'asked', from: 'menu' }))
 /* Whether the window is maximized, on the window's own buttons' account. */
 const maximized = new Set<(maximized: boolean) => void>()
-ipcRenderer.on('althar:maximized', (_event, on: unknown) => {
+hear('althar:maximized', (_event, on: unknown) => {
   if (typeof on === 'boolean') for (const listener of maximized) listener(on)
 })
 
 /* The desktop the window sits on and what it says of the window's own buttons and accent: as main handed it, then as it changes. */
 let chrome = chromeFromArgs(process.argv)
 const chromes = new Set<(chrome: DesktopChrome) => void>()
-ipcRenderer.on('althar:chrome', (_event, next: unknown) => {
+hear('althar:chrome', (_event, next: unknown) => {
   if (!isDesktopChrome(next)) return
   chrome = next
   for (const listener of chromes) listener(next)
 })
 
+/*
+ * The feature flags, as main holds them as this page loads, and then as one changes (main/preferences/featureFlags.ts):
+ * read at once, so the first frame shows only what is on now, a reload after a change included. All off, with no way to
+ * change them, where main can't say.
+ */
+const handedFeatures = (() => {
+  try {
+    return featuresIn(askNow('althar:features-now'))
+  } catch {
+    return featuresIn(null)
+  }
+})()
+let featureFlags = handedFeatures.flags
+const featureListeners = new Set<(flags: FeatureFlags) => void>()
+hear('althar:feature-flags', (_event, next: unknown) => {
+  featureFlags = flagsIn(next)
+  for (const listener of featureListeners) listener(featureFlags)
+})
+
 /* A thread to open, because the person clicked its notification or because it raised a prompt itself (`asked`): held until the page listens, as a window that just opened doesn't yet. */
 let pending: { threadId: string; asked: boolean } | undefined
 const opening = new Set<(threadId: string, asked: boolean) => void>()
-ipcRenderer.on('althar:open', (_event, threadId: unknown, asked: unknown) => {
+hear('althar:open', (_event, threadId: unknown, asked: unknown) => {
   if (typeof threadId !== 'string') return
   if (opening.size === 0) pending = { threadId, asked: asked === true }
   for (const listener of opening) listener(threadId, asked === true)
 })
 
+/* A link that drafts a task in a project (althar://new), as main read it: held until the page listens, as a window just opened on one doesn't yet. */
+const linksHeld: Array<DraftLink> = []
+const linking = new Set<(link: DraftLink) => void>()
+const isDraftLink = (value: unknown): value is DraftLink => {
+  if (typeof value !== 'object' || value === null) return false
+  const link = value as Record<string, unknown>
+  return link.kind === 'draft' ? typeof link.project === 'string' && typeof link.text === 'string' : link.kind === 'refused'
+}
+hear('althar:draft-link', (_event, link: unknown) => {
+  if (!isDraftLink(link)) return
+  if (linking.size === 0) linksHeld.push(link)
+  for (const listener of linking) listener(link)
+})
+
 /* A store the runtime can't serve (an update that couldn't move it, a profile in use), as the main process says: held for a page that listens later. */
-let storeFailure: unknown
-const storeFailed = new Set<(failure: unknown) => void>()
-ipcRenderer.on('althar:store-failed', (_event, failure: unknown) => {
+let storeFailure: StoreFailure | undefined
+const storeFailed = new Set<(failure: StoreFailure) => void>()
+hear('althar:store-failed', (_event, failure) => {
   storeFailure = failure
   for (const listener of storeFailed) listener(failure)
 })
@@ -106,20 +147,20 @@ const SPEECH = new Set(['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64'
 
 /* How the speech model's download goes, as the main process says. */
 const dictating = new Set<(event: unknown) => void>()
-ipcRenderer.on('althar:dictation', (_event, message: unknown) => {
+hear('althar:dictation', (_event, message: unknown) => {
   for (const listener of dictating) listener(message)
 })
 
 /* An update ready to install, as the main process says it changes. */
 const updating = new Set<(glance: unknown) => void>()
-ipcRenderer.on('althar:update', (_event, glance: unknown) => {
+hear('althar:update', (_event, glance: unknown) => {
   for (const listener of updating) listener(glance)
 })
 
 /* Quit with work under way asks the person what to do (DEV-118): held for a page that listens later, and cleared when main says it is answered. */
 let quitQuestion: unknown = null
 const quitAsked = new Set<(question: unknown) => void>()
-ipcRenderer.on('althar:quit-ask', (_event, question: unknown) => {
+hear('althar:quit-ask', (_event, question: unknown) => {
   quitQuestion = question
   for (const listener of quitAsked) listener(question)
 })
@@ -127,63 +168,63 @@ ipcRenderer.on('althar:quit-ask', (_event, question: unknown) => {
 /* How each page beside a conversation stands, and what the person pressed in one that the window acts on, as main says. */
 const paging = new Set<(state: PageState) => void>()
 const computerStates = new Set<(state: ComputerState) => void>()
-ipcRenderer.on('althar:computer-state', (_event, state: ComputerState) => {
+hear('althar:computer-state', (_event, state: ComputerState) => {
   for (const listener of computerStates) listener(state)
 })
-ipcRenderer.on('althar:page', (_event, state: PageState) => {
+hear('althar:page', (_event, state: PageState) => {
   for (const listener of paging) listener(state)
 })
 const pageKeys = new Set<(owner: string, key: PageKey) => void>()
-ipcRenderer.on('althar:page-key', (_event, owner: string, key: PageKey) => {
+hear('althar:page-key', (_event, owner: string, key: PageKey) => {
   for (const listener of pageKeys) listener(owner, key)
 })
 const pagesClosed = new Set<(owner: string) => void>()
-ipcRenderer.on('althar:page-closed', (_event, owner: string) => {
+hear('althar:page-closed', (_event, owner: string) => {
   for (const listener of pagesClosed) listener(owner)
 })
 /* What a canvas of boards' ground said: how it stands, a part pointed at, a pin or a key pressed (ADR-104). */
 const canvasGround = new Set<(threadId: string, news: CanvasGroundNews) => void>()
-ipcRenderer.on('althar:canvas-ground', (_event, threadId: string, news: CanvasGroundNews) => {
+hear('althar:canvas-ground', (_event, threadId: string, news: CanvasGroundNews) => {
   for (const listener of canvasGround) listener(threadId, news)
 })
 /* A page a lead opened (or woke) that no window shows yet: the window places it beside the conversation. */
 const pagesOpened = new Set<(owner: string) => void>()
-ipcRenderer.on('althar:page-opened', (_event, owner: string) => {
+hear('althar:page-opened', (_event, owner: string) => {
   for (const listener of pagesOpened) listener(owner)
 })
 
 const homeStates = new Set<(state: HomeState) => void>()
 const homeDialogs = new Set<() => void>()
-ipcRenderer.on('althar:home-state', (_event, value: unknown) => {
+hear('althar:home-state', (_event, value: unknown) => {
   if (isHomeState(value)) for (const listener of homeStates) listener(value)
 })
-ipcRenderer.on('althar:homes-open', () => {
+hear('althar:homes-open', () => {
   for (const listener of homeDialogs) listener()
 })
 /* A home being set up over SSH, as it goes: for Connect a home and the chip. */
 const setups = new Set<(setup: HomeSetup | null) => void>()
-ipcRenderer.on('althar:home-setup', (_event, value: unknown) => {
+hear('althar:home-setup', (_event, value: unknown) => {
   if (isHomeSetup(value)) for (const listener of setups) listener(value)
 })
 /* A worker being added over SSH, as it goes, and an agent's sign-in on one: for Settings › Computers. */
 const workerSetupListeners = new Set<(setup: WorkerSetup | null) => void>()
-ipcRenderer.on('althar:worker-setup', (_event, value: unknown) => {
+hear('althar:worker-setup', (_event, value: unknown) => {
   if (isWorkerSetup(value)) for (const listener of workerSetupListeners) listener(value)
 })
 const workerSignIns = new Set<(event: WorkerSignInEvent) => void>()
-ipcRenderer.on('althar:worker-sign-in', (_event, value: unknown) => {
+hear('althar:worker-sign-in', (_event, value: unknown) => {
   if (typeof value === 'object' && value !== null && 'kind' in value)
     for (const listener of workerSignIns) listener(value as WorkerSignInEvent)
 })
 /* What main knows of every home, as it changes: for the chip's menu and Manage homes. */
 const overviews = new Set<(overview: HomesOverview) => void>()
-ipcRenderer.on('althar:homes-overview', (_event, value: unknown) => {
+hear('althar:homes-overview', (_event, value: unknown) => {
   if (isHomesOverview(value)) for (const listener of overviews) listener(value)
 })
 /* A project to show, from another window's Manage homes: held until the page listens, as a window that just opened doesn't yet. */
 let pendingProject: string | undefined
 const projectShown = new Set<(projectId: string) => void>()
-ipcRenderer.on('althar:homes-project', (_event, projectId: unknown) => {
+hear('althar:homes-project', (_event, projectId: unknown) => {
   if (typeof projectId !== 'string') return
   if (projectShown.size === 0) pendingProject = projectId
   for (const listener of projectShown) listener(projectId)
@@ -191,26 +232,28 @@ ipcRenderer.on('althar:homes-project', (_event, projectId: unknown) => {
 /* New project, asked from another window's Manage homes: held as a project to show is. */
 let pendingNew = false
 const newShown = new Set<() => void>()
-ipcRenderer.on('althar:homes-new-project', () => {
+hear('althar:homes-new-project', () => {
   if (newShown.size === 0) pendingNew = true
   for (const listener of newShown) listener()
 })
 
 contextBridge.exposeInMainWorld('althar', {
   workers: {
-    release: (fresh?: boolean) => ipcRenderer.invoke('althar:workers-release', fresh === true),
-    setup: () => ipcRenderer.invoke('althar:workers-setup'),
-    setUp: (target: unknown, here: boolean) => ipcRenderer.invoke('althar:workers-set-up', target, here),
-    act: (action: WorkerSetupAction) => ipcRenderer.invoke('althar:workers-setup-act', action),
+    release: (fresh?: boolean) => ask('althar:workers-release', fresh === true),
+    setup: () => ask('althar:workers-setup'),
+    setUp: (target: SshHomeTarget, here: boolean) => ask('althar:workers-set-up', target, here),
+    act: (action: WorkerSetupAction) => ask('althar:workers-setup-act', action),
     onSetup: (listener: (setup: WorkerSetup | null) => void) => {
       workerSetupListeners.add(listener)
       return () => {
         workerSetupListeners.delete(listener)
       }
     },
-    agents: (ssh: string) => ipcRenderer.invoke('althar:workers-agents', ssh),
-    signIn: (ssh: string, agent: string, way: 'browser' | 'device') => ipcRenderer.invoke('althar:workers-sign-in', ssh, agent, way),
-    signInAct: (action: unknown) => ipcRenderer.invoke('althar:workers-sign-in-act', action),
+    agents: (ssh: string) => ask('althar:workers-agents', ssh),
+    check: (ssh: string) => ask('althar:workers-check', ssh),
+    reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => ask('althar:workers-reach', ssh, workerId, addresses),
+    signIn: (ssh: string, agent: string, way: 'browser' | 'device') => ask('althar:workers-sign-in', ssh, agent, way),
+    signInAct: (action: { readonly paste: string } | { readonly cancel: true }) => ask('althar:workers-sign-in-act', action),
     onSignIn: (listener: (event: WorkerSignInEvent) => void) => {
       workerSignIns.add(listener)
       return () => {
@@ -219,38 +262,47 @@ contextBridge.exposeInMainWorld('althar', {
     },
   } satisfies WorkersHost,
   homes: {
-    state: () => ipcRenderer.invoke('althar:homes-state'),
-    list: () => ipcRenderer.invoke('althar:homes-list'),
-    pairingInfo: (code: string) => ipcRenderer.invoke('althar:homes-pairing-info', code),
-    pair: (code: string, name: string) => ipcRenderer.invoke('althar:homes-pair', code, name),
-    answerPermission: (answer: unknown) => ipcRenderer.invoke('althar:homes-answer-permission', answer),
-    enrollApprovalKey: () => ipcRenderer.invoke('althar:homes-enroll-approval-key'),
-    overview: () => ipcRenderer.invoke('althar:homes-overview'),
-    inspect: (target: unknown) => ipcRenderer.invoke('althar:homes-inspect', target),
-    connect: (checkId: string, name: string) => ipcRenderer.invoke('althar:homes-connect', checkId, name),
-    save: (checkId: string, name: string) => ipcRenderer.invoke('althar:homes-save', checkId, name),
-    open: (id: string, projectId?: string) => ipcRenderer.invoke('althar:homes-open', id, projectId),
-    openNew: (id: string) => ipcRenderer.invoke('althar:homes-open', id, undefined, true),
-    rename: (id: string, name: string) => ipcRenderer.invoke('althar:homes-rename', id, name),
-    change: (id: string, checkId: string) => ipcRenderer.invoke('althar:homes-change', id, checkId),
-    forget: (id: string) => ipcRenderer.invoke('althar:homes-forget', id),
-    restore: (id: string) => ipcRenderer.invoke('althar:homes-restore', id),
-    report: (projects: ReadonlyArray<HomeProject>): void => ipcRenderer.send('althar:homes-report', projects),
-    cancelCheck: () => ipcRenderer.invoke('althar:homes-cancel'),
-    setup: () => ipcRenderer.invoke('althar:homes-setup'),
+    state: () => ask('althar:homes-state'),
+    list: () => ask('althar:homes-list'),
+    pairingInfo: (code: string) => ask('althar:homes-pairing-info', code),
+    pair: (code: string, name: string) => ask('althar:homes-pair', code, name),
+    answerPermission: (answer: PermissionApproval) => ask('althar:homes-answer-permission', answer),
+    enrollApprovalKey: () => ask('althar:homes-enroll-approval-key'),
+    overview: () => ask('althar:homes-overview'),
+    inspect: (target: SshHomeTarget) => ask('althar:homes-inspect', target),
+    connect: (checkId: string, name: string) => ask('althar:homes-connect', checkId, name),
+    save: (checkId: string, name: string) => ask('althar:homes-save', checkId, name),
+    open: (id: string, projectId?: string) => ask('althar:homes-open', id, projectId),
+    openApart: (id: string) => ask('althar:homes-open', id, undefined, false, true),
+    openNew: (id: string) => ask('althar:homes-open', id, undefined, true),
+    rename: (id: string, name: string) => ask('althar:homes-rename', id, name),
+    relays: (names: ReadonlyArray<string>) => ask('althar:homes-relays', names),
+    change: (id: string, checkId: string) => ask('althar:homes-change', id, checkId),
+    forget: (id: string) => ask('althar:homes-forget', id),
+    restore: (id: string) => ask('althar:homes-restore', id),
+    report: (projects: ReadonlyArray<HomeProject>): void => say('althar:homes-report', projects),
+    thisComputerServers: () => ask('althar:homes-this-computer-servers'),
+    addThisComputerServers: (names: ReadonlyArray<string>, agents: ReadonlyArray<SyncedAgent>) =>
+      ask('althar:homes-add-this-computer-servers', names, agents),
+    thisComputerSkills: () => ask('althar:homes-this-computer-skills'),
+    editors: () => ask('althar:homes-editors'),
+    openInEditor: (editor: string, folder: string, file: string | null, line: number | null) =>
+      ask('althar:homes-open-in-editor', editor, folder, file, line),
+    cancelCheck: () => ask('althar:homes-cancel'),
+    setup: () => ask('althar:homes-setup'),
     // Not where this build can't set a home up (the Flatpak): the dialog offers setting it up by hand instead.
-    ...(process.argv.includes(NO_SETUP_ARG) ? {} : { setUp: (target: unknown) => ipcRenderer.invoke('althar:homes-set-up', target) }),
-    setupAct: (action: SetupAction) => ipcRenderer.invoke('althar:homes-setup-act', action),
+    ...(process.argv.includes(NO_SETUP_ARG) ? {} : { setUp: (target: SshHomeTarget) => ask('althar:homes-set-up', target) }),
+    setupAct: (action: SetupAction) => ask('althar:homes-setup-act', action),
     onSetup: (listener: (setup: HomeSetup | null) => void) => {
       setups.add(listener)
       return () => {
         setups.delete(listener)
       }
     },
-    reconnect: () => ipcRenderer.invoke('althar:homes-reconnect'),
-    update: (accept?: string) => ipcRenderer.invoke('althar:homes-update', accept),
-    updateCheck: () => ipcRenderer.invoke('althar:homes-update-check'),
-    release: (fresh?: boolean) => ipcRenderer.invoke('althar:homes-release', fresh === true),
+    reconnect: () => ask('althar:homes-reconnect'),
+    update: (accept?: string) => ask('althar:homes-update', accept),
+    updateCheck: () => ask('althar:homes-update-check'),
+    release: (fresh?: boolean) => ask('althar:homes-release', fresh === true),
     onState: (listener: (state: HomeState) => void) => {
       homeStates.add(listener)
       return () => {
@@ -294,8 +346,8 @@ contextBridge.exposeInMainWorld('althar', {
   platform: process.platform,
   // This app's version, as main handed it: what the window says of Althar itself, whichever home it's on.
   appVersion: appVersionFromArgs(process.argv),
-  startup: (stage: string, duration?: number): void => ipcRenderer.send('althar:startup', stage, duration),
-  welcomeUsage: (...milestone: WelcomeMilestone): void => ipcRenderer.send('althar:welcome-usage', ...milestone),
+  startup: (stage: string, duration?: number): void => say('althar:startup', stage, duration),
+  welcomeUsage: (...milestone: WelcomeMilestone): void => say('althar:welcome-usage', ...milestone),
   onStartupStage: (listener: (stage: StartupStage) => void): (() => void) => {
     startupStages.add(listener)
     listener(startupStage)
@@ -303,66 +355,79 @@ contextBridge.exposeInMainWorld('althar', {
   },
   // Usage data stays off while it is set, whatever its switch says; the switch shows so.
   doNotTrack: doNotTrack(process.env),
-  window: (action: WindowAction): void => ipcRenderer.send('althar:window', action),
+  // Work on main that isn't released yet, each off until it is; only a build from source can turn one on.
+  features: {
+    now: (): FeatureFlags => featureFlags,
+    onChange: (listener: (flags: FeatureFlags) => void): (() => void) => {
+      featureListeners.add(listener)
+      return () => void featureListeners.delete(listener)
+    },
+    ...(handedFeatures.dev ? { set: (flag: FeatureFlag, on: boolean) => ask('althar:set-feature-flag', flag, on) } : {}),
+  },
+  window: (action: WindowAction): void => say('althar:window', action),
   // Which desktop, and where its window buttons go, in its own manner (ADR-098); absent on an edge page, which draws none.
   chrome: (): DesktopChrome | undefined => chrome,
   onChrome: (listener: (chrome: DesktopChrome) => void): (() => void) => {
     chromes.add(listener)
     return () => void chromes.delete(listener)
   },
-  maximized: (): Promise<boolean> => ipcRenderer.invoke('althar:maximized'),
+  maximized: (): Promise<boolean> => ask('althar:maximized'),
   onMaximized: (listener: (maximized: boolean) => void): (() => void) => {
     maximized.add(listener)
     return () => void maximized.delete(listener)
   },
-  pickFolder: (purpose: 'project' | 'account' = 'project'): Promise<string | null> => ipcRenderer.invoke('althar:pick-folder', purpose),
-  pickFolders: (): Promise<ReadonlyArray<string>> => ipcRenderer.invoke('althar:pick-folders'),
-  pickPlace: (name: string): Promise<string | null> => ipcRenderer.invoke('althar:pick-place', name),
+  pickFolder: (purpose: 'project' | 'account' = 'project'): Promise<string | null> => ask('althar:pick-folder', purpose),
+  pickFolders: (): Promise<ReadonlyArray<string>> => ask('althar:pick-folders'),
+  pickPlace: (name: string): Promise<string | null> => ask('althar:pick-place', name),
   // Only a file the person dropped has a path; one the page made has none.
   grantDropped: (file: File): Promise<string | null> => {
     const path = webUtils.getPathForFile(file)
-    return path === '' ? Promise.resolve(null) : ipcRenderer.invoke('althar:grant-dropped', path)
+    return path === '' ? Promise.resolve(null) : ask('althar:grant-dropped', path)
   },
   // A file or folder added to a message: measured and granted by main; one the page made, as a pasted picture, has no path, and gets null.
-  attach: (file: File): Promise<unknown> => {
+  attach: (file: File) => {
     const path = webUtils.getPathForFile(file)
-    return path === '' ? Promise.resolve(null) : ipcRenderer.invoke('althar:attach', path)
+    return path === '' ? Promise.resolve(null) : ask('althar:attach', path)
   },
   // A dropped file's path on disk, which a terminal types; one the page made has none, and gets ''.
   pathOfFile: (file: File): string => webUtils.getPathForFile(file),
   // Pastes the clipboard where the window's focus is, as the Edit menu does: a terminal's own paste key. The page never reads the clipboard.
-  paste: (): void => ipcRenderer.send('althar:paste'),
+  paste: (): void => say('althar:paste'),
   // The files copied in the file manager, pasted into a message: as main reads them off the clipboard.
-  attachPasted: (): Promise<unknown> => ipcRenderer.invoke('althar:attach-pasted'),
-  appIcon: (): Promise<string | null> => ipcRenderer.invoke('althar:app-icon'),
-  setAppIcon: (icon: string): Promise<void> => ipcRenderer.invoke('althar:set-app-icon', icon),
-  preferences: (): Promise<unknown> => ipcRenderer.invoke('althar:preferences'),
-  setPreference: (key: string, value: unknown): Promise<unknown> => ipcRenderer.invoke('althar:set-preference', key, value),
-  sounds: (): Promise<ReadonlyArray<string>> => ipcRenderer.invoke('althar:sounds'),
+  attachPasted: () => ask('althar:attach-pasted'),
+  appIcon: (): Promise<string | null> => ask('althar:app-icon'),
+  setAppIcon: (icon: string): Promise<void> => ask('althar:set-app-icon', icon),
+  preferences: () => ask('althar:preferences'),
+  setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]): Promise<AppPreferences> =>
+    ask('althar:set-preference', key, value),
+  // Homes are still experimental: true for the one dialog in the profile that says it first.
+  claimHomesExperimental: (): Promise<boolean> => ask('althar:claim-homes-experimental'),
+  sounds: (): Promise<ReadonlyArray<string>> => ask('althar:sounds'),
   saveWorkerSnapshot: (request: { readonly projectId: string; readonly taskId: string }): Promise<void> =>
-    ipcRenderer.invoke('althar:save-worker-snapshot', request),
-  editorPicture: (id: string): Promise<string | null> => ipcRenderer.invoke('althar:editor-picture', id),
-  findRepositories: (): Promise<unknown> => ipcRenderer.invoke('althar:find-repositories'),
-  clonePlace: (): Promise<unknown> => ipcRenderer.invoke('althar:clone-place'),
-  openFolderAccess: (): Promise<boolean> => ipcRenderer.invoke('althar:open-folder-access'),
-  pickClonePlace: (): Promise<unknown> => ipcRenderer.invoke('althar:pick-clone-place'),
-  grantFound: (id: string): Promise<string | null> => ipcRenderer.invoke('althar:grant-found', id),
-  playSound: (name: string): Promise<void> => ipcRenderer.invoke('althar:play-sound', name),
-  edge: (): Promise<{ place: string; notch: boolean; platform: string; tray: boolean } | null> => ipcRenderer.invoke('althar:edge'),
-  setEdge: (place: string): Promise<void> => ipcRenderer.invoke('althar:set-edge', place),
-  edgeDrawn: (rect: { x: number; y: number; width: number; height: number }): void => ipcRenderer.send('althar:edge-drawn', rect),
+    ask('althar:save-worker-snapshot', request),
+  editorPicture: (id: string): Promise<string | null> => ask('althar:editor-picture', id),
+  savePicture: (address: string, name: string) => ask('althar:save-picture', address, name),
+  findRepositories: () => ask('althar:find-repositories'),
+  clonePlace: () => ask('althar:clone-place'),
+  openFolderAccess: (): Promise<boolean> => ask('althar:open-folder-access'),
+  pickClonePlace: () => ask('althar:pick-clone-place'),
+  grantFound: (id: string): Promise<string | null> => ask('althar:grant-found', id),
+  playSound: (name: string): Promise<void> => ask('althar:play-sound', name),
+  edge: (): Promise<{ place: string; notch: boolean; platform: string; tray: boolean } | null> => ask('althar:edge'),
+  setEdge: (place: string): Promise<void> => ask('althar:set-edge', place),
+  edgeDrawn: (rect: { x: number; y: number; width: number; height: number }): void => say('althar:edge-drawn', rect),
   onEdgePointed: (listener: (on: boolean) => void): (() => void) => {
     pointing.add(listener)
     return () => void pointing.delete(listener)
   },
-  edgeSize: (height: number): void => ipcRenderer.send('althar:edge-size', height),
-  openInWindow: (threadId?: string): void => ipcRenderer.send('althar:edge-open', threadId ?? null),
+  edgeSize: (height: number): void => say('althar:edge-size', height),
+  openInWindow: (threadId?: string): void => say('althar:edge-open', threadId ?? null),
   // Only text that looks like a token; anything else the person copied never reaches the page.
-  clipboardToken: (): Promise<string | null> => ipcRenderer.invoke('althar:clipboard-token'),
+  clipboardToken: (): Promise<string | null> => ask('althar:clipboard-token'),
   update: {
-    glance: (): Promise<unknown> => ipcRenderer.invoke('althar:update'),
-    restart: (): Promise<boolean> => ipcRenderer.invoke('althar:update-restart'),
-    check: (): Promise<void> => ipcRenderer.invoke('althar:update-check'),
+    glance: () => ask('althar:update'),
+    restart: (): Promise<boolean> => ask('althar:update-restart'),
+    check: (): Promise<void> => ask('althar:update-check'),
     onChange: (listener: (glance: unknown) => void): (() => void) => {
       updating.add(listener)
       return () => void updating.delete(listener)
@@ -371,15 +436,15 @@ contextBridge.exposeInMainWorld('althar', {
   ...(SPEECH.has(`${process.platform}-${process.arch}`)
     ? {
         dictation: {
-          state: (): Promise<unknown> => ipcRenderer.invoke('althar:dictation-state'),
-          allow: (): Promise<boolean> => ipcRenderer.invoke('althar:dictation-allow'),
-          download: (): Promise<void> => ipcRenderer.invoke('althar:dictation-download'),
-          cancel: (): Promise<void> => ipcRenderer.invoke('althar:dictation-cancel'),
-          remove: (): Promise<void> => ipcRenderer.invoke('althar:dictation-remove'),
-          prepare: (): Promise<void> => ipcRenderer.invoke('althar:dictation-prepare'),
+          state: () => ask('althar:dictation-state'),
+          allow: (): Promise<boolean> => ask('althar:dictation-allow'),
+          download: (): Promise<void> => ask('althar:dictation-download'),
+          cancel: (): Promise<void> => ask('althar:dictation-cancel'),
+          remove: (): Promise<void> => ask('althar:dictation-remove'),
+          prepare: (): Promise<void> => ask('althar:dictation-prepare'),
           transcribe: (samples: Float32Array, sampleRate: number): Promise<string> =>
-            ipcRenderer.invoke('althar:dictation-transcribe', samples, sampleRate),
-          openSettings: (pane: 'privacy' | 'sound'): Promise<boolean> => ipcRenderer.invoke('althar:dictation-settings', pane),
+            ask('althar:dictation-transcribe', samples, sampleRate),
+          openSettings: (pane: 'privacy' | 'sound'): Promise<boolean> => ask('althar:dictation-settings', pane),
           onEvent: (listener: (event: unknown) => void): (() => void) => {
             dictating.add(listener)
             return () => void dictating.delete(listener)
@@ -387,25 +452,32 @@ contextBridge.exposeInMainWorld('althar', {
         },
       }
     : {}),
-  onStoreFailed: (listener: (failure: unknown) => void): (() => void) => {
+  onStoreFailed: (listener: (failure: StoreFailure) => void): (() => void) => {
     storeFailed.add(listener)
     if (storeFailure !== undefined) listener(storeFailure)
     return () => void storeFailed.delete(listener)
   },
-  showBackup: (): Promise<void> => ipcRenderer.invoke('althar:show-backup'),
+  showBackup: (): Promise<void> => ask('althar:show-backup'),
   storage: {
-    places: (): Promise<Record<string, string>> => ipcRenderer.invoke('althar:storage-places'),
-    show: (place: string): Promise<void> => ipcRenderer.invoke('althar:storage-show', place),
+    places: (): Promise<Record<string, string>> => ask('althar:storage-places'),
+    show: (place: StoragePlace): Promise<void> => ask('althar:storage-show', place),
   },
-  tryAgain: (): Promise<void> => ipcRenderer.invoke('althar:try-again'),
+  // Where new tasks' folders go (DEV-145): read, another from the system's picker, back to the default, and shown in the file manager.
+  taskFolders: {
+    read: () => ask('althar:task-folders'),
+    choose: () => ask('althar:choose-task-folders'),
+    useDefault: () => ask('althar:default-task-folders'),
+    show: (): Promise<void> => ask('althar:show-task-folders'),
+  },
+  tryAgain: (): Promise<void> => ask('althar:try-again'),
   // Report a problem (DEV-61): the page's dialog opens, about what it was asked from; main takes the screenshot as it opens, gathers the rest, and sends or saves it.
-  reportProblem: (about: unknown): void => reportAsked(about),
+  reportProblem: (about: ProblemAbout): void => reportAsked(about),
   report: {
-    open: (context: unknown): Promise<unknown> => ipcRenderer.invoke('althar:report-open', context),
-    preview: (reportId: string): Promise<unknown> => ipcRenderer.invoke('althar:report-preview', reportId),
-    send: (reportId: string, choices: unknown): Promise<unknown> => ipcRenderer.invoke('althar:report-send', reportId, choices),
-    close: (reportId: string): void => ipcRenderer.send('althar:report-close', reportId),
-    onAsked: (listener: (about: unknown) => void): (() => void) => {
+    open: (context: ReportContext) => ask('althar:report-open', context),
+    preview: (reportId: string) => ask('althar:report-preview', reportId),
+    send: (reportId: string, choices: ReportChoices) => ask('althar:report-send', reportId, choices),
+    close: (reportId: string): void => say('althar:report-close', reportId),
+    onAsked: (listener: (about: ProblemAbout) => void): (() => void) => {
       reporting.add(listener)
       return () => void reporting.delete(listener)
     },
@@ -417,39 +489,38 @@ contextBridge.exposeInMainWorld('althar', {
       if (quitQuestion !== null) listener(quitQuestion)
       return () => void quitAsked.delete(listener)
     },
-    answer: (answer: string): void => ipcRenderer.send('althar:quit-answer', answer),
+    answer: (answer: QuitAnswer): void => say('althar:quit-answer', answer),
   },
   // The pages beside the conversations: each by its owner, a task's id or a project's (ADR-100).
   computer: {
-    states: (): Promise<ReadonlyArray<ComputerState>> => ipcRenderer.invoke('althar:computer-states'),
-    allow: (task: string, decision: ComputerDecision): Promise<boolean> => ipcRenderer.invoke('althar:computer-allow', task, decision),
-    control: (task: string, action: 'pause' | 'resume' | 'stop'): Promise<boolean> =>
-      ipcRenderer.invoke('althar:computer-control', task, action),
+    states: (): Promise<ReadonlyArray<ComputerState>> => ask('althar:computer-states'),
+    allow: (task: string, decision: ComputerDecision): Promise<boolean> => ask('althar:computer-allow', task, decision),
+    control: (task: string, action: 'pause' | 'resume' | 'stop'): Promise<boolean> => ask('althar:computer-control', task, action),
     subscribe: (listener: (state: ComputerState) => void): (() => void) => {
       computerStates.add(listener)
       return () => void computerStates.delete(listener)
     },
   },
   pages: {
-    open: (owner: string, address: string): Promise<unknown> => ipcRenderer.invoke('althar:page-open', owner, address),
-    states: (): Promise<unknown> => ipcRenderer.invoke('althar:pages-states'),
+    open: (owner: string, address: string, run?: Omit<PageRun, 'projectId'>) =>
+      run === undefined ? ask('althar:page-open', owner, address) : ask('althar:page-open', owner, address, run),
+    states: () => ask('althar:pages-states'),
     show: (owner: string, panel: { x: number; y: number; width: number; height: number } | null, where?: 'beside' | 'tab'): void =>
-      ipcRenderer.send('althar:page-show', owner, panel, where),
-    move: (owner: string, move: string): Promise<void> => ipcRenderer.invoke('althar:page-move', owner, move),
-    viewport: (owner: string, viewport: string): Promise<void> => ipcRenderer.invoke('althar:page-viewport', owner, viewport),
-    point: (owner: string): Promise<unknown> => ipcRenderer.invoke('althar:page-point', owner),
-    stopPointing: (owner: string): Promise<void> => ipcRenderer.invoke('althar:page-stop-pointing', owner),
-    pins: (owner: string, pins: unknown): Promise<{ address: string; found: ReadonlyArray<number> } | null> =>
-      ipcRenderer.invoke('althar:page-pins', owner, pins),
-    find: (owner: string, selector: string, address: string): Promise<unknown> =>
-      ipcRenderer.invoke('althar:page-find', owner, selector, address),
-    still: (owner: string): Promise<string | null> => ipcRenderer.invoke('althar:page-still', owner),
-    cover: (owner: string, covered: boolean): Promise<void> => ipcRenderer.invoke('althar:page-cover', owner, covered),
-    outside: (owner: string, what: 'page' | 'download'): Promise<void> => ipcRenderer.invoke('althar:page-outside', owner, what),
-    dismiss: (owner: string): Promise<void> => ipcRenderer.invoke('althar:page-dismiss', owner),
-    close: (owner: string): Promise<void> => ipcRenderer.invoke('althar:page-close', owner),
-    clear: (owner: string): Promise<void> => ipcRenderer.invoke('althar:page-clear', owner),
-    clearAll: (): Promise<void> => ipcRenderer.invoke('althar:pages-clear'),
+      say('althar:page-show', owner, panel, where),
+    move: (owner: string, move: PageMove): Promise<void> => ask('althar:page-move', owner, move),
+    viewport: (owner: string, viewport: Viewport): Promise<void> => ask('althar:page-viewport', owner, viewport),
+    point: (owner: string) => ask('althar:page-point', owner),
+    stopPointing: (owner: string): Promise<void> => ask('althar:page-stop-pointing', owner),
+    pins: (owner: string, pins: ReadonlyArray<PagePin>): Promise<{ address: string; found: ReadonlyArray<number> } | null> =>
+      ask('althar:page-pins', owner, pins),
+    find: (owner: string, selector: string, address: string) => ask('althar:page-find', owner, selector, address),
+    still: (owner: string): Promise<string | null> => ask('althar:page-still', owner),
+    cover: (owner: string, covered: boolean): Promise<void> => ask('althar:page-cover', owner, covered),
+    outside: (owner: string, what: 'page' | 'download'): Promise<void> => ask('althar:page-outside', owner, what),
+    dismiss: (owner: string): Promise<void> => ask('althar:page-dismiss', owner),
+    close: (owner: string): Promise<void> => ask('althar:page-close', owner),
+    clear: (owner: string): Promise<void> => ask('althar:page-clear', owner),
+    clearAll: (): Promise<void> => ask('althar:pages-clear'),
     onState: (listener: (state: PageState) => void): (() => void) => {
       paging.add(listener)
       return () => void paging.delete(listener)
@@ -473,31 +544,32 @@ contextBridge.exposeInMainWorld('althar', {
       threadId: string,
       target: { projectId: string; canvasId: string; version: number; manifest: string; boards?: boolean },
       panel: { x: number; y: number; width: number; height: number } | null,
-    ): void => ipcRenderer.send('althar:canvas-show', threadId, target, panel),
-    close: (threadId: string): void => ipcRenderer.send('althar:canvas-close', threadId),
-    reload: (threadId: string): void => ipcRenderer.send('althar:canvas-reload', threadId),
-    still: (threadId: string): Promise<string | null> => ipcRenderer.invoke('althar:canvas-still', threadId),
-    cover: (threadId: string, covered: boolean): Promise<void> => ipcRenderer.invoke('althar:canvas-cover', threadId, covered),
-    ground: (threadId: string, change: GroundChange): void => ipcRenderer.send('althar:canvas-ground', threadId, change),
+    ): void => say('althar:canvas-show', threadId, target, panel),
+    close: (threadId: string): void => say('althar:canvas-close', threadId),
+    reload: (threadId: string): void => say('althar:canvas-reload', threadId),
+    still: (threadId: string): Promise<string | null> => ask('althar:canvas-still', threadId),
+    cover: (threadId: string, covered: boolean): Promise<void> => ask('althar:canvas-cover', threadId, covered),
+    ground: (threadId: string, change: GroundChange): void => say('althar:canvas-ground', threadId, change),
     chip: (threadId: string, chip: { readonly title: string; readonly comment: boolean } | null): void =>
-      ipcRenderer.send('althar:canvas-chip', threadId, chip),
+      say('althar:canvas-chip', threadId, chip),
     pins: (threadId: string, pins: ReadonlyArray<GroundPin>): Promise<ReadonlyArray<number> | null> =>
-      ipcRenderer.invoke('althar:canvas-pins', threadId, pins),
+      ask('althar:canvas-pins', threadId, pins),
     find: (threadId: string, part: { page: string; board: string; selector: string }): Promise<CanvasPointed | null> =>
-      ipcRenderer.invoke('althar:canvas-find', threadId, part),
-    clear: (threadId: string): void => ipcRenderer.send('althar:canvas-clear', threadId),
-    picture: (manifest: string): Promise<string | null> => ipcRenderer.invoke('althar:canvas-picture', manifest),
+      ask('althar:canvas-find', threadId, part),
+    clear: (threadId: string): void => say('althar:canvas-clear', threadId),
+    picture: (manifest: string): Promise<string | null> => ask('althar:canvas-picture', manifest),
+    forget: (projectId: string, canvasId: string): void => say('althar:canvas-forget', projectId, canvasId),
     onGround: (listener: (threadId: string, news: CanvasGroundNews) => void): (() => void) => {
       canvasGround.add(listener)
       return () => void canvasGround.delete(listener)
     },
-    download: (request: CanvasDownload): Promise<CanvasDownloaded> => ipcRenderer.invoke('althar:canvas-download', request),
+    download: (request: CanvasDownload): Promise<CanvasDownloaded> => ask('althar:canvas-download', request),
   },
   // What the page couldn't handle, for main's log: its message and stack, nothing else.
   logError: (error: { kind: 'error' | 'rejection'; message: string; stack: string; source?: string }): void =>
-    ipcRenderer.send('althar:window-error', error),
+    say('althar:window-error', error),
   // What made the page slow, for main's log: its long frames and slow presses, by what they were on, never what it shows.
-  logFrames: (frames: unknown): void => ipcRenderer.send('althar:window-frames', frames),
+  logFrames: (frames: SlowFrames): void => say('althar:window-frames', frames),
   onOpen: (listener: (threadId: string, asked: boolean) => void): (() => void) => {
     opening.add(listener)
     if (pending !== undefined) {
@@ -506,4 +578,9 @@ contextBridge.exposeInMainWorld('althar', {
     }
     return () => void opening.delete(listener)
   },
-})
+  onDraftLink: (listener: (link: DraftLink) => void): (() => void) => {
+    linking.add(listener)
+    for (const link of linksHeld.splice(0)) listener(link)
+    return () => void linking.delete(listener)
+  },
+} satisfies Host)

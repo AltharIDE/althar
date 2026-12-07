@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, userEvent, within } from 'storybook/test'
 
 import { EvidenceKind } from '../../foundations/vocabulary'
-import { SHOT_AFTER, SHOT_BEFORE, SHOT_RUN } from '../../fixtures/shots'
+import { SHOT_AFTER, SHOT_BEFORE, SHOT_RUN } from '../../fixtures/thread/shots'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { PostScreenshots } from '../PostScreenshots/PostScreenshots'
 import type { GalleryShot } from '../../thread/Gallery/Gallery'

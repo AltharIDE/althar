@@ -1,8 +1,8 @@
 import { BORE, type Dot, PARTICLES, POINT_RADIUS } from '../../foundations/HalftoneMark/halftone'
 import { COLUMNS } from '../../foundations/Light/columns'
-import { spring } from '../../lib/spring'
+import { spring } from '../../lib/motion/spring'
 
-export { spring, springEasing } from '../../lib/spring'
+export { spring, springEasing } from '../../lib/motion/spring'
 
 /*
  * When each part of the launch moves, as pure functions of time, so the

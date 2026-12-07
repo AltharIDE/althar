@@ -4,9 +4,9 @@ import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/tes
 
 import { AutomationCard } from '../../coordinator/AutomationCard/AutomationCard'
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
-import { REVIEW_RUNS } from '../../fixtures/automations'
-import { PROJECT } from '../../fixtures/meridian'
-import { CODEX } from '../../fixtures/models'
+import { REVIEW_RUNS } from '../../fixtures/work/automations'
+import { PROJECT } from '../../fixtures/world/kestrel'
+import { CODEX } from '../../fixtures/world/models'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { type AutomationLimit, AutomationPage, type AutomationPageProps } from './AutomationPage'
@@ -98,8 +98,24 @@ export const NeedsAttention: Story = {
 function useLimits(review: boolean): readonly AutomationLimit[] {
   const [all, setAll] = useState(true)
   const [posts, setPosts] = useState(false)
+  const [scope, setScope] = useState('all')
   const [stops, setStops] = useState('45')
   return [
+    ...(review
+      ? [
+          {
+            id: 'reviewScope',
+            kind: 'select' as const,
+            title: 'Pull requests to review',
+            value: scope,
+            options: [
+              { value: 'all', label: 'Every pull request' },
+              { value: 'requested', label: 'Only those that ask for my review' },
+            ],
+            onChange: setScope,
+          },
+        ]
+      : []),
     {
       id: 'all',
       kind: 'switch',
@@ -173,7 +189,7 @@ function Page(props: Partial<AutomationPageProps> & { review?: boolean }) {
 /** A new one, as a consumer keeps it: its name and prompt typed in, and what it lacks said under its field. */
 function NewPage(props: Partial<AutomationPageProps> & { prompt?: string }) {
   const { prompt: start = '', ...rest } = props
-  const limits = useLimits(true)
+  const limits = useLimits(false)
   const [name, setName] = useState(rest.name ?? '')
   const [prompt, setPrompt] = useState(start)
   const [missing, setMissing] = useState(false)
@@ -270,6 +286,18 @@ export const On: Story = {
   },
 }
 
+export const ReviewScope: Story = {
+  render: () => <Page />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const field = c.getByRole('combobox', { name: 'Pull requests to review' })
+    await expect(field).toHaveTextContent('Every pull request')
+    await userEvent.click(field)
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'Only those that ask for my review' }))
+    await expect(field).toHaveTextContent('Only those that ask for my review')
+  },
+}
+
 /** Rename in place: Enter keeps it, Escape leaves it, and focus comes back to its name. */
 export const Renaming: Story = {
   render: () => <Page />,
@@ -331,6 +359,53 @@ export const PausedItself: Story = {
     await userEvent.click(c.getByRole('button', { name: 'Run it now' }))
     await expect(args.onRunNow).toHaveBeenCalled()
     await expect(c.getByText('No runs yet.')).toBeInTheDocument()
+  },
+}
+
+/**
+ * On a schedule of a kind a newer Althar has, which this one doesn't know: said so under When, and nothing of what it does
+ * changes here, as each change sends the whole of it. Why, and how, said under What it does. Its limits in words, its
+ * reviews posting themselves still a switch; run now, turn off and delete as any.
+ */
+export const ANewerKindOfSchedule: Story = {
+  args: { onRunNow: fn(), onSwitch: fn(), onDelete: fn() },
+  render: (args) => (
+    <AutomationPage
+      {...args}
+      name="Monthly changelog"
+      status="Runs next on 1 Jan at 9:00"
+      text={{ doesNote: 'Update this Althar to change it.' }}
+      card={
+        <AutomationCard
+          name="Monthly changelog"
+          project={PROJECT}
+          prompt="Write up what merged last month as a changelog entry, in our usual voice."
+          stage="kept"
+          when={[{ value: 'own', label: 'A newer kind of schedule' }]}
+          whenValue="own"
+          next="on 1 Jan at 9:00"
+          picker={() => 'Claude Opus 5'}
+          ends={ENDS}
+          endsValue="none"
+        />
+      }
+      limits={[
+        { id: 'all', kind: 'words', title: 'Allow everything', words: 'On. Never pushes to the default branch or merges.' },
+        { id: 'stops', kind: 'words', title: 'Stops after', words: '45 minutes' },
+        { id: 'asleep', kind: 'words', title: 'If the Mac is asleep', words: 'Run once when it’s back, if it’s not too late' },
+      ]}
+      runs={[{ id: 'm1', state: AutomationRunState.Made, at: '1 Dec 9:00', words: 'Changelog for November', opens: true }]}
+      onOpenRun={fn()}
+    />
+  ),
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('A newer kind of schedule')).toBeInTheDocument()
+    await expect(c.getByText('Update this Althar to change it.')).toBeInTheDocument()
+    await expect(c.queryByRole('button', { name: /A newer kind of schedule/ })).toBeNull()
+    await expect(c.queryByRole('button', { name: 'Edit' })).toBeNull()
+    await userEvent.click(c.getByRole('button', { name: 'Run now' }))
+    await expect(args.onRunNow).toHaveBeenCalled()
   },
 }
 

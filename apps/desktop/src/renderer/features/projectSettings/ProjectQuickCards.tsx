@@ -1,4 +1,5 @@
-import { ControlGrid, type ControlPlace, ControlToggle, Icon, type IconName } from '@althar/ui'
+import { Icon, type IconName } from '@althar/ui/foundations'
+import { ControlGrid, type ControlPlace, ControlToggle } from '@althar/ui/setup'
 
 import type { ProjectSettingsModel } from './useProjectSettings'
 

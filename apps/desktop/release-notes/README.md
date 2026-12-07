@@ -20,7 +20,7 @@ One file per version, `<version>.md`, covering everything merged since the last 
 Major and minor versions only; patch releases don't touch the site.
 
 - **Pick one theme** for the release: the feature people will be most excited by, not the biggest change or what people already expect to work. Its items lead New, in the notes and on the site.
-- **A grand headline** for that theme, as the release's lead highlight in `HIGHLIGHTS` (`apps/site/src/changelog/takes/LogData.ts`). It opens the page, large: "Reviews, supercharged", "Automations". Under it, a line or two on why it matters.
+- **A grand headline** for that theme, as the release's lead highlight in `HIGHLIGHTS` (`apps/site/src/changelog/takes/logData.ts`). It opens the page, large: "Reviews, supercharged", "Automations". Under it, a line or two on why it matters.
 - **The release's own title** in `changelog.ts` sits small above the headline, and is plainer: "Reviewed before you see it".
 - **The lines** in `changelog.ts` are the notes' lines, shorter still, in the same order.
 - **An animated picture** for the headline, in `LogPictures.tsx`: the app drawn as it looks, lit by the one cobalt light, playing the feature through on a loop. Text, marks and hairlines only, no pretend buttons or pills.
@@ -29,4 +29,4 @@ Major and minor versions only; patch releases don't touch the site.
 ## With each release
 
 - Raise `version` in `apps/desktop/package.json` and the matching line in `bun.lock`.
-- For a major or minor version, add it to the site as above, and its publish time to `PUBLISHED` in `LogData.ts` once it's published.
+- For a major or minor version, add it to the site as above, and its publish time to `PUBLISHED` in `logData.ts` once it's published.

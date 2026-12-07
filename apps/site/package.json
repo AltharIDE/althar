@@ -7,15 +7,16 @@
   "type": "module",
   "exports": {
     "./changelog": "./src/content/changelog.ts",
-    "./highlights": "./src/changelog/takes/LogData.ts"
+    "./highlights": "./src/changelog/takes/logData.ts"
   },
   "scripts": {
     "dev": "vp dev",
-    "build": "vp build && vp build --ssr src/entry-server.tsx --outDir .ssr && bun scripts/prerender.ts && bun scripts/test-built.ts",
+    "build": "vp build && vp build --ssr src/entryServer.tsx --outDir .ssr && bun scripts/prerender.ts && bun scripts/testBuilt.ts",
     "preview": "vp preview",
     "deploy": "bun run build && wrangler deploy",
     "check": "vp check",
     "test": "vp test run",
+    "test:coverage": "vp test run --coverage",
     "fix": "vp check --fix",
     "og": "bun scripts/og.ts",
     "screens": "bun scripts/screens.ts"
@@ -38,6 +39,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.2.1",
+    "@vitest/coverage-v8": "5.1.0",
     "sharp": "^0.35.5",
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",

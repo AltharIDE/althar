@@ -225,11 +225,11 @@ countdown running.
   sleep is overdue at wake, but whether it fires at once couldn't be
   confirmed. Keep each automation's next time as a UTC instant, and look
   again on wake, on unlock and on a minute's tick against the wall clock: the
-  plan countdown's loop with its wake queue (`Plans.ts:188-223`), plus a
+  plan countdown's loop with its wake queue (`plans/plans.ts:188-223`), plus a
   signal from main's `powerMonitor` `resume`, which Althar doesn't listen to
   yet.
 - **A precedent to settle:** a plan that came due while Althar was closed is
-  held, "rather than starting unannounced" (`Plans.ts:214`). An automation
+  held, "rather than starting unannounced" (`plans/plans.ts:214`). An automation
   is announced by being on, but a catch-up at launch is still a surprise.
   Call 2 decided against holding: it runs once, within its window, as
   Claude's desktop tasks and Orca do, and says so in its history.
@@ -253,6 +253,13 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   flight skips is missed, as any (call 14).
 - **Daylight saving:** a 2:30 that doesn't exist runs at 3:30 (Temporal's
   `compatible`); a 1:30 that happens twice runs once, the first time.
+- **A kind of schedule a newer Althar has:** a home sends and takes only the
+  kinds it knows, and a window of an older release reads a newer home's as
+  one it doesn't know (`HeardSchedule`), so a kind can be added. It says "A
+  newer kind of schedule", and to update it to change it, and changes
+  nothing of that automation, since each change sends the whole definition,
+  its schedule with it. Turning it on or off, running it,
+  deleting it and posting its reviews still work.
 - **The next slot comes from the last slot, not from now** (Superset
   advances from the previous `next_run_at`), so a late run doesn't drift the
   schedule.
@@ -378,7 +385,7 @@ and signs what it does. So:
   switch for a task, on from the start), and no permission ask stops a run
   at night. The automation's page has the switch, on by default; off, the
   project's rules apply, and an ask waits in Needs you, its place going
-  after the 5 minutes an asking agent already keeps it (`Busy.ts:186`).
+  after the 5 minutes an asking agent already keeps it (`busy.ts:186`).
 - **Pushing to the default branch is never allowed** in a run, whatever the
   switches say: the run's rules add it to what they never allow, which
   allow everything doesn't go past
@@ -410,7 +417,7 @@ and signs what it does. So:
   outside the team always waits, as it does today. The existing "Post
   reviews of my team's pull requests without asking" doesn't reach an
   automation, and posts from inside the drafting tool today
-  (`Reviews.ts:876`), so an automation's review needs its own check there.
+  (`reviews/reviews.ts:876`), so an automation's review needs its own check there.
 - **A review stays a reader,** whatever the switch: its lead only reads, in
   its read-only copy, as any review's does (`decideReader` in `rules.ts`).
 - **Try it once now runs it as it would run,** before it's on, so the
@@ -440,10 +447,10 @@ and signs what it does. So:
 
 - **Places:** a new order, `automation`, after `new`
   ([ADR-037](../decisions/scheduling.md#what-goes-first),
-  `Busy.ts:76-82`), so nothing of the person's waits behind an automation.
+  `busy.ts:76-82`), so nothing of the person's waits behind an automation.
   It holds for every step of the task, not only its first: today the step
   after another, a step carried on after a restart and one back from a
-  usage limit are all `underway` (`orderOf` in `Runs.ts`), ahead of the
+  usage limit are all `underway` (`orderOf` in `runs.ts`), ahead of the
   person's new work. The task carries its occurrence, so each of its steps
   waits as `automation`. One place for automations at most, by default; never
   over the number, which only the person's own work may go over. That is a
@@ -460,9 +467,9 @@ and signs what it does. So:
     fixes (up to three,
     [ADR-040](../decisions/code-hosts.md#checks-althar-sees-them-through)), since
     the stall watch starts its budget whole at each step (`fresh` in
-    `Stalls.ts`);
+    `stalls.ts`);
   - a turn budget lower than the stall watch's 6 hours and 40 turns
-    (`Stalls.ts:71-72`), counted the same way;
+    (`stalls.ts:71-72`), counted the same way;
   - runs a day, capped for each automation and for all of them together,
     Run now and catch-ups included;
   - on a usage limit, a run moves on as any task's work does, by the project's
@@ -507,7 +514,7 @@ and signs what it does. So:
   you. A query
   that found nothing makes no task and no notification. A lead that found
   nothing has a task, since a lead only runs in one, and a plan posts its
-  card in the conversation when proposed (`Plans.ts:168`). So a run's card
+  card in the conversation when proposed (`plans/plans.ts:168`). So a run's card
   goes on the automation's page instead, and a task that found nothing
   settles as done, stays in the automation's history, and never reaches the
   board.

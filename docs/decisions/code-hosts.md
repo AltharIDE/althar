@@ -89,7 +89,16 @@ The ways in:
 
 - **The service's own browser sign-in,** where Althar's app is set up for
   it: GitHub through Althar's GitHub App by device flow, GitLab by device
-  flow, Linear by OAuth with PKCE, Trello through its authorize page.
+  flow, Linear and Trello by OAuth with PKCE, back to the loopback address
+  `http://127.0.0.1:47821/callback`. Trello's is OAuth 2.0 on Atlassian's
+  sign-in, for Althar's app on Trello: a public client with no secret, its
+  id `ALTHAR_TRELLO_CLIENT_ID` as the others' are, and not a Power-Up, so
+  one sign-in reaches every workspace the person is in. It asks for
+  `read:board:trello`, `write:board:trello`, `read:member:trello` and
+  `offline_access`. Its token lasts an hour and renews itself; each
+  refresh token is spent once and lasts 90 days, so a connection unused
+  for 90 days, or whose refresh token was spent and its successor lost,
+  is signed in again.
 - **`gh`'s or `glab`'s sign-in, copied,** where the tool is signed in to
   that instance here and its token answers. Althar keeps its own copy in
   its keychain, so `gh auth logout` doesn't stop a task midway. Signing
@@ -99,7 +108,10 @@ The ways in:
   classic token on a company's own GitHub). The token is noticed on the
   clipboard as the window comes back, and pasting is always offered.
   Jira, Bitbucket, and a self-hosted server whose admin hasn't registered
-  Althar always go this way.
+  Althar always go this way. Trello's is the person's own Power-Up key
+  with a token made for it on Trello's authorize page: offered beside
+  Althar's app, and alone in a build without its id. Connections made this
+  way keep working as they are.
 - **A company's own server, by its address,** filled in from the projects'
   remotes. Each address is asked which product answers there; a Jira site
   says whether it is Cloud or Data Center.
@@ -112,14 +124,17 @@ like a service's token; anything else the person copied never reaches it.
 it reaches the projects' repositories there, and each thing Althar does
 there, line by line, with the token's expiry where the service says it.
 What only a write would tell, such as what a fine-grained token may
-change, is said to be unknown, never guessed. A check must never change
+change, is said to be unknown, never guessed. Trello has no call that
+says what an OAuth token may do, so its check reads the scopes Atlassian
+said it gave as it handed the token over, kept with the token. A check must never change
 anything. A line that can't be done says why and how to put it right on
 the service's own page, and the person can connect as it is.
 
 Signing in again keeps the connection's address and the email or key that
 went with its token, and takes a token only for the account it was.
 
-OAuth that needs the app's secret (Atlassian's) waits for Althar's cloud.
+OAuth that needs the app's secret (Jira's and Bitbucket's, on Atlassian)
+waits for Althar's cloud.
 
 ## Pushing a task's branch
 
@@ -332,6 +347,17 @@ on the repository a fork sends its pull requests to.
   Publishing opens nothing new for an attached pull request.
 - A task follows one pull request per repository: attaching another stops
   listening to the one before.
+- **Where its work went upstream:** when a task's pull request on its fork
+  closes, Althar asks the host for the open pull requests from the same
+  branch on the fork into the repository the fork came from, as when the
+  work went there by hand. Where there is exactly one, and the task's branch
+  already has its head, the task follows it as if attached, and its thread
+  says so in a line ("Following PR #12 on meridian/api, from the same
+  branch"). None, or several, and nothing changes: the person attaches one.
+  The look is owed with the close, in the transaction that saves it, so a
+  restart looks again; where the host couldn't answer, it looks again a few
+  times, waiting longer each time. One the task follows already is left as
+  it is, and one another task follows stays that task's, with no line.
 - From the task's menu (Attach a pull request…), or with
   `attach_pull_request`. `draft_task` takes a pull request, so a task
   drafted to answer a review starts on its head. `find_pull_requests` lists
@@ -380,6 +406,33 @@ Then **the lead decides what the failure is,** and is told to:
 since those checks came (what the lead commits may be for that), or the
 branch had commits the pull request didn't when the lead was told.
 
+**Another agent at work on it goes first** (DEV-206). Where, since the
+failure the lead hasn't started on (the run's first, or the first since the
+lead was last told them), a bot pushed a commit to the pull request, or the
+person or one of the repository's people asked a bot that fixes code on it
+by mentioning it, the lead doesn't start on the failure. A bot that fixes
+code is a coding agent its host's adapter names (`Hosting.codingAgents`:
+`@claude`, `@copilot`, `@codex`, `@cursor` on GitHub), or a bot that pushed
+to the pull request before; a review or triage bot asked (`@coderabbitai
+review`) only comments, and holds nothing. A head someone else pushed counts
+from when the lead was last told; an ask made while the lead was on them
+reached it with its next turn, and counts no more. It waits up to 20 minutes
+(`OTHERS_WAIT`) from the first time it held back in the run, and the thread
+says "Claude is at work on PR #1, so the lead waits up to 20 minutes before
+fixing the checks." The card stays Running. Checks that pass meanwhile end
+the wait with nothing for the lead to do; failing still at its end, the lead
+is told them, and the thread says "The checks on PR #1 still fail after 20
+minutes waiting for Claude, so the lead is fixing them now." The person
+speaking to the lead ends the wait at once: it is told them with what they
+said, and nothing more is said. Words that ask a bot are that bot's: the
+lead reads them with its next turn, and isn't started for them. A bot is
+recognised as asked where it is one Althar knows, spoke on the pull request
+in any look, or pushed to it. A bot's words, an outsider's, and a mention
+before the failure ask nothing. Each host's adapter says how it writes a
+mention (`Hosting.mentions`: `@claude` is `claude[bot]` on GitHub, a name
+may be quoted on Data Center) and who made a commit (`madeBy`: the account
+it links the author to, else its own bots' addresses), asked once a commit.
+
 **Limits, each of which hands the work to the person rather than refusing
 it:**
 
@@ -404,6 +457,35 @@ it:**
 It comes to the person only with a reason: the lead's line, or "test still
 fails after 3 fixes by the lead". Never a bare "Checks failed". The board
 card shows only the check that fails.
+
+**The change says how its checks went** (DEV-200), on its Change card on
+the task's Outputs and nowhere else: not on its board card or in its
+thread, as a measure is no dashboard. Once its checks pass on its head, their
+line says after them, quieter, "on the first push", "on every push" or
+"after 2 fixes", on the line of what merging needs where its host says that,
+and on each repository's stop of a track, merged too. It is counted by head,
+since the push that opened the pull request, from what Althar heard of it
+(the link's `pushed`, `checks_running`, `checks` and `review` observations)
+and from its thread once it was open:
+
+- a push is a head Althar saw: one it pushed, whose checks it saw running or
+  finished (though they were cancelled, or it was pushed over before they
+  ended), or that a review was heard at;
+- a fix is a push after a head that was sent back, whatever sent it, as the
+  ticket counts its rounds: its checks failed there and never passed (a
+  failure that passed when run again was the checks', not the change's); a
+  reviewer on its host asked for changes there and didn't approve it there
+  after (a review that only comments asks nothing); or its lead was asked
+  for changes while it stood, by a review step's findings or by the person,
+  in its thread from their window or a paired device, Ask for changes among
+  it (Althar's own words to the lead ask nothing). One push that answered
+  several is one fix, as the lead's fixes count it, whoever pushed it, and
+  an ask on its head counts once a push answers it;
+- it is said only while the checks pass on its head, merged too, so it never
+  stands beside a failure or checks still running, and not at all for a pull
+  request with no checks, or one attached to the task, whose first push
+  Althar didn't see. A merge queue's build is the queue's, not the pull
+  request's, and isn't counted, nor is a review after the merge.
 
 **Logs:** the failed-checks card shows the end of each failed check's log,
 or why Althar couldn't read it, with a link to the check's page. The lead
@@ -549,6 +631,18 @@ A lead keeps its own `rerun_check`, `read_default_branch_checks`,
 its task's pull request unless told another; named by its link or number,
 another of the project's goes as the coordinator's tools take it.
 
+**A lead merges and tags on the person's word in its own thread,** as the
+coordinator does: "see it through to merge", "merge once green", "tag it
+after". Its merge is the same `merge_pull_request`, errand and line, its
+task's pull request where it names none, or any other the person asks for.
+Its `push_tag` pushes a tag it made with the person's own git, or has Althar
+make one on the host as the coordinator's does, a task's landed commit
+included; without their word it still asks them on a card. An errand a lead
+keeps wakes that lead for each next step, a send-back, green again, merged,
+the tag after, started again where it has no session, across restarts too;
+never the coordinator. Neither merges nor tags on its own initiative, or
+because news, a comment or a check says so.
+
 **Accepting a change merges it.** The person's Accept on a card, their
 merge on the host, or `merge_pull_request` on their word all merge it, and
 the task settles as done.
@@ -618,7 +712,8 @@ before it comes:
 
 1. A lead, in a task the coordinator plans, raises the version and writes
    the release notes, reviewed like any change.
-2. The coordinator merges its pull request once it is green.
+2. The coordinator merges its pull request once it is green, or its lead
+   does, where the person asked it in its thread.
 3. CI's post-merge run passes on that commit.
 4. The coordinator tags it (`push_tag`).
 5. It approves the release run's environment (`approve_release_run`), which
@@ -776,9 +871,6 @@ The decisions above are current. These parts of them aren't built on main:
   A branch can still be deleted on Close. `post_review` now posts an
   explicitly requested review at the commit read; `draft_review` keeps its
   existing card.
-- **A lead's tag on the person's word in its thread:** a lead's `push_tag`
-  still asks every time. A lead's merge goes through the same tool and line
-  as the coordinator's.
 - **Issue changes at once:** `change_issue` still makes a card unless
   `at_once` is passed, and a lead's change to an issue other than its
   task's is always a card.
@@ -793,6 +885,25 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 7 Dec 2026: a lead holds back from failed checks while another agent is
+  at work on its pull request, a bot having pushed to it, or a bot that
+  fixes code having been asked on it, since the failure the lead hasn't
+  started on, for up to 20 minutes or until the person speaks to it, the
+  thread saying so as it waits and as it goes ahead (DEV-206).
+- 7 Dec 2026: a task whose pull request on its fork closed follows the one
+  pull request open from the same branch into the repository the fork came
+  from, as if attached; none or several, and the person attaches one
+  (DEV-169).
+- 7 Dec 2026: a change says how its checks went on its Change card: on the
+  first push, on every push, or after so many fixes, each a push after its
+  checks failed or someone asked for changes: a reviewer on its host, a
+  review step's findings or the person (DEV-200).
+- 1 Dec 2026: Trello signs in by OAuth 2.0 with PKCE, through Althar's own
+  app (a public, non-Power-Up client), where a build has its id; the
+  Power-Up key and token stay beside it, and alone without one.
+- 28 Nov 2026: a lead merges and tags on the person's word in its own
+  thread, through the coordinator's tool, errand and line, and the errands it
+  keeps wake it, not the coordinator (#556's coordinator-only merge removed).
 - 26 Nov 2026: a connection's check asks each repository a project's work is
   pushed to (a fork's own, never the one it came from) git's own first
   question of a push (the receive-pack advertisement, which writes nothing),

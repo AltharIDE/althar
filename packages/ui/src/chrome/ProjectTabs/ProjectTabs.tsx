@@ -5,9 +5,9 @@ import { modKey } from '../../foundations/keys'
 import { Logo } from '../../foundations/Logo/Logo'
 import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import type { ProjectInk } from '../../foundations/ProjectMark/drawing'
-import { cx } from '../../lib/cx'
-import { ListMotion } from '../../lib/ListMotion'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import { ListMotion } from '../../lib/motion/ListMotion'
+import type { RootProps } from '../../lib/dom/props'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Menu, MenuGroup, MenuItem, MenuSeparator } from '../../primitives/Menu/Menu'
@@ -15,7 +15,7 @@ import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { ChromeButton } from '../ChromeButton/ChromeButton'
 import { dotControls, type WindowControls, WindowButtons } from '../WindowButtons/WindowButtons'
 import s from './ProjectTabs.module.css'
-import { type Dragging, useReorder } from '../../lib/useReorder'
+import { type Dragging, useReorder } from '../../lib/motion/useReorder'
 
 /*
  * The top of the window, and its one bar: a tab for the home, then one for
@@ -25,7 +25,8 @@ import { type Dragging, useReorder } from '../../lib/useReorder'
  * with the running arc while work runs there, and a violet dot after its
  * name while anything there waits on you; the home's has the dot while
  * anything waits in any project. How many is read out, not shown. Each tab
- * is as wide as its name; the × shows on the one pointed at. The + opens one
+ * is as wide as its name; the × shows on the one pointed at, where its dot
+ * was, the dot turning into it. The + opens one
  * of the other projects, or a new project in a tab of its own; with no other
  * project to open, it opens the new one at once. However many are open,
  * the home's tab stays put; the others give way together, down to their
@@ -39,7 +40,8 @@ import { type Dragging, useReorder } from '../../lib/useReorder'
  * at, closed by its × until the next. On macOS the system draws the traffic
  * lights over its start, so it keeps their space; where the system draws
  * none, the same three dots are the window's own buttons (close, minimize,
- * maximize), and the app behind them does what they ask.
+ * maximize), and the app behind them does what they ask. Before the tabs,
+ * the window may put what they belong to: the home it's on (`start`).
  */
 
 /** A project as its tab shows it. */
@@ -170,6 +172,8 @@ export type ProjectTabsProps = RootProps<
     onOpen?: (id: string) => void
     /** Starts a new project, in a tab of its own. Without it or any others to open, there is no +. */
     onNewProject?: () => void
+    /** Before the tabs, after the window's buttons: what they belong to, such as the home the window is on. */
+    start?: ReactNode
     /** At the far end: what the screen under the tabs puts in the bar. */
     end?: ReactNode
     /** space: leave room for the system's lights. drawn: draw the window's own buttons. none: no room. */
@@ -228,6 +232,7 @@ export function ProjectTabs({
   pages,
   onOpen,
   onNewProject,
+  start,
   end,
   lights = 'space',
   onCloseWindow,
@@ -318,6 +323,7 @@ export function ProjectTabs({
               <i />
             </span>
           )}
+      {start !== undefined && <div className={s.start}>{start}</div>}
       <nav className={s.nav} aria-label={t.label}>
         <ul className={s.pinned}>
           {home && (

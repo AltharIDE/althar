@@ -18,13 +18,13 @@ import { chooseFolder, launch, openFirstProject, still } from './support'
 
 test('starts away from any composer, and is placed in another project', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const halyard = repository(home, 'halyard')
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_SPEECH: '1' })
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // Another project, in a tab of its own.
     await page.keyboard.press('ControlOrMeta+n')
     await page.getByRole('textbox', { name: 'Name' }).fill('halyard')
@@ -63,7 +63,7 @@ test('starts away from any composer, and is placed in another project', async ()
     const search = page.getByRole('dialog', { name: 'Search' })
     // The projects to choose from, and nothing to ask or start.
     await expect(search.getByRole('option', { name: /^halyard/ })).toBeVisible()
-    await expect(search.getByRole('option', { name: /^meridian/ })).toBeVisible()
+    await expect(search.getByRole('option', { name: /^kestrel/ })).toBeVisible()
     await still(page)
     await page.screenshot({ path: 'test-results/loose-dictation-place.png', animations: 'disabled', scale: 'css' })
     await search.getByRole('combobox').fill('halyard')

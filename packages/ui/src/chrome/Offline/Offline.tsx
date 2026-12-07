@@ -1,5 +1,5 @@
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Icon } from '../../foundations/Icon/Icon'
 import s from './Offline.module.css'
 

@@ -1,18 +1,18 @@
 import { type ReactNode, useId } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { Heading, type HeadingLevel, below } from '../../primitives/Heading/Heading'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import { Menu, MenuItem } from '../../primitives/Menu/Menu'
-import { AutomationChip, type AutomationRunMark, type AutomationTone, RunMarks } from './marks'
+import { AutomationChip, type AutomationRunMark, type AutomationTone, RunMarks } from './Marks'
 import s from './Automations.module.css'
 
-export type { AutomationRunMark, AutomationTone } from './marks'
+export type { AutomationRunMark, AutomationTone } from './Marks'
 
 /*
  * A project's Automations tab, a view of its own beside the board: work

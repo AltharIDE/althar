@@ -1,7 +1,8 @@
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { ImageView } from '../Lightbox/Lightbox'
+import { SavePicture } from '../Lightbox/SavePicture'
 import { useThreadShell, type ImageRef } from '../Shell/Shell'
 import s from './Gallery.module.css'
 
@@ -27,8 +28,12 @@ export interface GalleryShot extends ImageRef {
   readonly note?: string
 }
 
-/** "A1 · One quiet line: the first message lands", or "T1 Today: …": the picture's name, A1, where its caption starts with one. */
-const NAMED = /^([A-Z])(\d*)\s*[·:]\s*(.+)$|^([A-Z])(\d+)\s+(.+)$/s
+/**
+ * "A1 · One quiet line: the first message lands", or "T1 Today: …": the
+ * picture's name, A1, where its caption starts with one. What follows the
+ * name starts where its spaces end, so no two parts take the same spaces.
+ */
+const NAMED = /^([A-Z])(\d*)\s*[·:]\s*(\S.*)$|^([A-Z])(\d+)\s+(\S.*)$/s
 
 const named = (caption: string) => {
   const found = NAMED.exec(caption)
@@ -130,6 +135,7 @@ export function Gallery({ shots, retaken = [], text, className, ...rest }: Galle
                         <Picture shot={shot} />
                       </span>
                     )}
+                    <SavePicture image={shot} />
                     <figcaption className={s.caption}>
                       {caption}
                       {shot.note !== undefined && <span className={s.note}>{shot.note}</span>}

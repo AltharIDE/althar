@@ -1,11 +1,16 @@
+import contextlib
 import importlib.util
+import io
 import os
+import runpy
 import shutil
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-spec = importlib.util.spec_from_file_location('numbers', '.github/scripts/numbers.py')
+SCRIPT = os.path.abspath('.github/scripts/numbers.py')
+spec = importlib.util.spec_from_file_location('numbers', SCRIPT)
 numbers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(numbers)
 
@@ -19,6 +24,14 @@ def tearDownModule():
 
 MAIN_MIGRATIONS = ['0001_initial', '0002_threads', '0003_tags']
 MAIN_ROWS = '| 001 | First | [x](x.md) |\n| 002 | Second | [y](y.md) |\n| [003](proposed/003-pools.md) | Pools | Proposed |\n'
+# 0001 in parts, as the store's is, with a helper later migrations import too.
+COLUMNS = "export const at = (name: string) => `${name} TEXT NOT NULL`\n"
+INITIAL = "import { at } from './0001_initial/columns'\n\nexport const statements = [`CREATE TABLE devices (${at('created_at')}) STRICT`]\n"
+LOADER = "export const migrations = import.meta.glob('./[0-9][0-9][0-9][0-9]_*.ts', { eager: true })\n"
+
+
+def migration(key):
+    return f"export const statements = ['CREATE TABLE {key[5:]} (id TEXT) STRICT']\n"
 
 
 class Tree:
@@ -27,29 +40,32 @@ class Tree:
     def __init__(self):
         self.root = tempfile.mkdtemp()
         FOLDERS.append(self.root)
-        self.keys = list(MAIN_MIGRATIONS)
+        self.files = {'index.ts': LOADER, '0001_initial.ts': INITIAL, '0001_initial/columns.ts': COLUMNS}
+        self.files.update({f'{key}.ts': migration(key) for key in MAIN_MIGRATIONS[1:]})
+        self.main = {path: numbers.blob_id(text.encode()) for path, text in self.files.items()}
         self.rows = MAIN_ROWS
         self.proposals = ['003-pools.md']
 
-    def add_migration(self, key, listed=True, checksum=True):
-        self.keys.append((key, listed, checksum))
+    @property
+    def keys(self):
+        return [path[:-3] for path in self.files if numbers.MIGRATION.match(path)]
+
+    @keys.setter
+    def keys(self, keys):
+        # Main's migrations under other numbers, or none: the loader and 0001's parts stay.
+        self.files = {path: text for path, text in self.files.items() if not numbers.MIGRATION.match(path)}
+        self.files.update({f'{key}.ts': INITIAL if key.endswith('_initial') else migration(key) for key in keys})
+
+    def add_migration(self, key, text=None):
+        self.files[f'{key}.ts'] = migration(key) if text is None else text
         return self
 
     def write(self):
         folder = os.path.join(self.root, numbers.MIGRATIONS)
-        os.makedirs(folder)
-        os.makedirs(os.path.join(folder, '0001_initial'))
-        entries = [entry if isinstance(entry, tuple) else (entry, True, True) for entry in self.keys]
-        for key, _, _ in entries:
-            open(os.path.join(folder, f'{key}.ts'), 'w').close()
-        with open(os.path.join(folder, 'index.ts'), 'w') as index:
-            index.write('export const migrations = [\n')
-            index.writelines(f"  {{ key: '{key}', statements: s }},\n" for key, listed, _ in entries if listed)
-            index.write(']\n')
-        with open(os.path.join(folder, 'checksums.ts'), 'w') as checksums:
-            checksums.write('export const checksums = {\n')
-            checksums.writelines(f"  '{key}': 'abc',\n" for key, _, checksum in entries if checksum)
-            checksums.write('}\n')
+        for path, text in self.files.items():
+            os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
+            with open(os.path.join(folder, path), 'w') as file:
+                file.write(text)
         proposed = os.path.join(self.root, numbers.PROPOSED)
         os.makedirs(proposed)
         for name in self.proposals:
@@ -59,7 +75,7 @@ class Tree:
         return numbers.WorkingTree(self.root)
 
     def check(self):
-        return numbers.check(self.write(), [f'{key}.ts' for key in MAIN_MIGRATIONS] + ['index.ts', 'checksums.ts'], ['003-pools.md'])
+        return numbers.check(self.write(), self.main, ['003-pools.md'])
 
 
 class Migrations(unittest.TestCase):
@@ -77,7 +93,7 @@ class Migrations(unittest.TestCase):
         self.assertEqual(problems, [numbers.Problem(
             f'{numbers.MIGRATIONS}/0003_labels.ts',
             'Migration 0003 is taken: main already has 0003_tags. Renumber 0003_labels to 0004: '
-            'rename the file, its key in index.ts and its line in checksums.ts.',
+            'rename the file, and its folder if it has one.',
         )])
 
     def test_two_pull_requests_with_one_number_are_refused_together(self):
@@ -85,8 +101,8 @@ class Migrations(unittest.TestCase):
         messages = self.messages(Tree().add_migration('0004_labels').add_migration('0004_colours'))
         self.assertEqual(messages, [
             'Migration 0004 is claimed by 0004_colours and 0004_labels, none of them on main yet: two pull requests took the '
-            'same number. Only one keeps it; the one queued later renumbers to 0005: rename the file, its key in index.ts '
-            'and its line in checksums.ts.',
+            'same number. Only one keeps it; the one queued later renumbers to 0005: rename the file, and its folder if it '
+            'has one.',
         ])
 
     def test_a_migration_main_has_cannot_move_to_another_number(self):
@@ -130,11 +146,55 @@ class Migrations(unittest.TestCase):
         self.assertEqual(len(messages), 1)
         self.assertIn('skip 0004', messages[0])
 
-    def test_a_migration_left_out_of_the_list_or_its_checksums_is_refused(self):
-        messages = self.messages(Tree().add_migration('0004_labels', listed=False, checksum=False))
-        self.assertEqual(len(messages), 2)
-        self.assertIn('0004_labels.ts is not in the migrations list', messages[0])
-        self.assertIn('0004_labels has no checksum', messages[1])
+    def test_a_migration_main_has_cannot_change(self):
+        # A store that ran 0002 never runs it again: only a new store would have the column.
+        tree = Tree()
+        tree.files['0002_threads.ts'] = migration('0002_threads').replace('(id TEXT)', '(id TEXT, title TEXT)')
+        self.assertEqual(tree.check(), [numbers.Problem(
+            f'{numbers.MIGRATIONS}/0002_threads.ts',
+            "0002_threads.ts is main's, changed here. A store runs a migration once, so one that ran main's keeps what it made, "
+            'and only a new store would have this. Put it back as main has it, and make the change in a new migration, 0004.',
+        )])
+
+    def test_what_a_migration_main_has_imports_cannot_change_or_go(self):
+        tree = Tree()
+        tree.files['0001_initial/columns.ts'] = COLUMNS.replace('NOT NULL', 'NOT NULL DEFAULT ""')
+        # A file main hasn't is a new migration's to use.
+        tree.files['0001_initial/more.ts'] = COLUMNS
+        messages = self.messages(tree)
+        self.assertEqual(len(messages), 1)
+        self.assertIn("0001_initial/columns.ts is main's, changed here.", messages[0])
+
+        tree = Tree()
+        del tree.files['0001_initial/columns.ts']
+        messages = self.messages(tree)
+        self.assertEqual(len(messages), 1)
+        self.assertIn("0001_initial/columns.ts is part of main's migrations, gone here.", messages[0])
+
+    def test_the_loader_may_change(self):
+        tree = Tree()
+        tree.files['index.ts'] = LOADER + '// Sorted by number.\n'
+        self.assertEqual(tree.check(), [])
+
+    def test_what_sat_beside_main_s_migrations_may_go(self):
+        # Main still lists its migrations and their checksums; this change finds them by name instead.
+        tree = Tree()
+        tree.main['checksums.ts'] = numbers.blob_id(b"export const checksums = { '0001_initial': 'abc' }\n")
+        self.assertEqual(tree.check(), [])
+
+    def test_a_migration_imports_only_from_the_migrations(self):
+        # What it imports could change under it, unseen: types alone, and the SQL's own `from`, are no import.
+        text = (
+            "import { at } from './0001_initial/columns'\n"
+            "import type { Word } from '@althar/domain'\n"
+            "import { WORDS } from '@althar/domain'\n"
+            "export { more } from '../maintenance'\n"
+            "export const statements = [`ALTER TABLE devices ADD COLUMN ${at('seen_at')}`, 'SELECT 1 from x']\n"
+        )
+        messages = self.messages(Tree().add_migration('0004_labels', text))
+        self.assertEqual([message.split(',')[0] for message in messages], [
+            '0004_labels.ts imports @althar/domain', '0004_labels.ts imports ../maintenance',
+        ])
 
     def test_a_file_named_otherwise_is_refused(self):
         tree = Tree()
@@ -143,6 +203,20 @@ class Migrations(unittest.TestCase):
         problems = numbers.check(numbers.WorkingTree(root))
         self.assertEqual(len(problems), 1)
         self.assertIn('96_labels.ts is not named as a migration', problems[0].message)
+
+    def test_what_sits_beside_main_s_migrations_may_stay(self):
+        tree = Tree()
+        tree.files['checksums.ts'] = "export const checksums = { '0001_initial': 'abc' }\n"
+        tree.main['checksums.ts'] = numbers.blob_id(tree.files['checksums.ts'].encode())
+        self.assertEqual(tree.check(), [])
+
+    def test_checksums_come_back_is_refused(self):
+        # The hand-kept list of checksums is gone: this check compares the migrations with main's instead.
+        tree = Tree()
+        tree.files['checksums.ts'] = "export const checksums = { '0001_initial': 'abc' }\n"
+        messages = self.messages(tree)
+        self.assertEqual(len(messages), 1)
+        self.assertIn('checksums.ts is not named as a migration', messages[0])
 
 
 class Proposals(unittest.TestCase):
@@ -172,6 +246,11 @@ class Proposals(unittest.TestCase):
         messages = [problem.message for problem in tree.check()]
         self.assertEqual(messages, ['ADR-004 has 2 rows in the table. One is the ADR main has; renumber the other to ADR-005.'])
 
+    def test_no_adr_yet_is_nothing_to_check(self):
+        tree = Tree()
+        tree.rows, tree.proposals = '', []
+        self.assertEqual(tree.check(), [])
+
     def test_a_proposal_needs_its_row(self):
         tree = Tree()
         tree.proposals.append('004-canvases.md')
@@ -198,6 +277,84 @@ class OpenPullRequests(unittest.TestCase):
     def test_a_change_that_adds_no_number_asks_nothing(self):
         with patch.object(numbers, 'gh', side_effect=AssertionError('no call')):
             self.assertEqual(numbers.shared_with_open_pulls('owner/repo', 1, ['README.md'], None), [])
+
+    def test_reads_what_each_adds_from_gh(self):
+        answered = subprocess.CompletedProcess([], 0, 'packages/a.ts\npackages/b.ts\n', '')
+        with patch.object(numbers.subprocess, 'run', return_value=answered) as run:
+            self.assertEqual(numbers.files_added_by('owner/repo', 8), ['packages/a.ts', 'packages/b.ts'])
+        self.assertEqual(run.call_args.args[0], [
+            'gh', 'api', '--paginate', 'repos/owner/repo/pulls/8/files?per_page=100',
+            '--jq', '.[] | select(.status == "added" or .status == "renamed") | .filename',
+        ])
+
+
+class Run(unittest.TestCase):
+    """The script as CI runs it, in a repository whose main is the tree as Tree makes it."""
+
+    def setUp(self):
+        self.root = Tree().write().root
+        for args in (['init', '--quiet'], ['add', '.'], ['commit', '--quiet', '-m', 'main']):
+            subprocess.run(['git', '-c', 'user.name=CI', '-c', 'user.email=ci@example.com', *args], cwd=self.root, check=True,
+                           capture_output=True)
+
+    def add(self, key):
+        with open(os.path.join(self.root, numbers.MIGRATIONS, f'{key}.ts'), 'w') as file:
+            file.write(migration(key))
+
+    def main(self, *args, actions='true', gh=None):
+        """What it prints and says on stderr, and the code it returns; `gh` answers what it asks of GitHub."""
+        with contextlib.chdir(self.root), patch.dict('os.environ', GITHUB_ACTIONS=actions, GH_REPO='owner/repo'), \
+                patch.object(numbers, 'gh', gh or Mock(side_effect=AssertionError('no call'))), \
+                contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()) as said:
+            code = numbers.main(list(args))
+        return printed.getvalue(), said.getvalue(), code
+
+    def test_passes_main_as_it_is(self):
+        with contextlib.chdir(self.root), patch('sys.argv', ['numbers.py', '--base', 'HEAD']), \
+                contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as exited:
+            runpy.run_path(SCRIPT, run_name='__main__')
+        self.assertEqual(exited.exception.code, 0)
+        self.assertEqual(printed.getvalue(), "Migration and ADR numbers: each taken once, and main's migrations as main has them.\n")
+
+    def test_refuses_a_number_main_has_as_an_annotation_in_ci(self):
+        self.add('0003_labels')
+        printed, said, code = self.main('--base', 'HEAD')
+        self.assertEqual(code, 1)
+        self.assertEqual(printed, f'::error file={numbers.MIGRATIONS}/0003_labels.ts::Migration 0003 is taken: main already has '
+                                  '0003_tags. Renumber 0003_labels to 0004: rename the file, and its folder if it has one.\n')
+        self.assertEqual(said, '1 number problem(s): see above.\n')
+        # And plainly elsewhere.
+        printed, _, _ = self.main('--base', 'HEAD', actions='')
+        self.assertTrue(printed.startswith(f'error: {numbers.MIGRATIONS}/0003_labels.ts: Migration 0003 is taken'), printed)
+
+    def test_without_main_the_tree_alone_is_checked(self):
+        self.add('0003_labels')
+        printed, _, code = self.main()
+        self.assertEqual(code, 1)
+        self.assertIn('Migration 0003 is claimed by 0003_labels and 0003_tags', printed)
+
+    def test_warns_of_an_open_pull_request_that_adds_the_same_number(self):
+        self.add('0004_labels')
+        answers = {
+            ('--paginate', 'repos/owner/repo/pulls?state=open&per_page=100', '--jq', '.[].number'): ['7', '8'],
+            ('--paginate', 'repos/owner/repo/pulls/8/files?per_page=100', '--jq',
+             '.[] | select(.status == "added" or .status == "renamed") | .filename'): [f'{numbers.MIGRATIONS}/0004_colours.ts'],
+        }
+        printed, _, code = self.main('--base', 'HEAD', '--pr', '7', gh=lambda *args: answers[args])
+        self.assertEqual(code, 0)
+        self.assertTrue(printed.startswith(f'::warning file={numbers.MIGRATIONS}/0004_labels.ts::#8 adds migration 0004 too '
+                                           '(0004_colours.ts).'), printed)
+
+    def test_open_pull_requests_it_cannot_read_are_a_notice(self):
+        self.add('0004_labels')
+        failed = Mock(side_effect=subprocess.CalledProcessError(1, ['gh', 'api']))
+        printed, _, code = self.main('--base', 'HEAD', '--pr', '7', gh=failed)
+        self.assertEqual(code, 0)
+        self.assertTrue(printed.startswith('::notice::Could not read the other open pull requests'), printed)
+
+    def test_a_main_without_the_folders_has_none_of_their_files(self):
+        with contextlib.chdir(self.root):
+            self.assertEqual((numbers.names_at('HEAD', 'nowhere'), numbers.files_at('HEAD', 'nowhere')), ([], {}))
 
 
 if __name__ == '__main__':

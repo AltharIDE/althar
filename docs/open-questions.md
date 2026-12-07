@@ -63,8 +63,8 @@ was decided. These are what they leave open.
 - [ ] **Deleting a branch as a tool.** `delete_branch` on the person's word,
   and declining on Bitbucket Cloud. `post_review` is built, bound to the
   commit actually read and refusing self-approval.
-- [ ] **A lead's tags.** Should a lead's `push_tag` go ahead on the person's
-  word in its thread, rather than asking every time?
+- [x] **A lead's tags.** Built on 28 November: a lead's `push_tag` goes
+  ahead on the person's word in its thread, and a lead merges on it too.
 - [x] **A contributor's fork.** Attaching a fork's pull request, and pushing
   to it where its author lets maintainers edit (DEV-170).
 - [ ] **The coordinator on the web.** Should it read the web under the
@@ -87,9 +87,9 @@ was decided. These are what they leave open.
 
 **Foundations and agents**
 
-- [ ] **The local socket and Open at login.** Should the socket listen, and
-  Open at login be on, by default? ADR-048 leaned off; the listener isn't
-  built ([foundations](decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)).
+- [ ] **Open at login.** Should it be on by default? ADR-048 leaned off. The
+  local socket listens by default since 7 Dec 2026, unless the person turns it
+  off ([foundations](decisions/foundations.md#where-the-runtime-runs-and-who-may-reach-it)).
 - [ ] **A headless host's sign-ins** (DEV-119): share the desktop's sealed
   sign-ins or keep its own. [ADR-103](decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md)
   holds it now.
@@ -182,7 +182,7 @@ page.
   a task's pull requests says of one it can't read why ("web#3: Althar
   couldn't read it (…)") and reads the others. The plans' countdown and the
   usage-limit holds read each row on its own, give an item that fails a
-  backoff (`backoff` in `Failures.ts`: 10 seconds, doubling, at most 10
+  backoff (`backoff` in `instance/failures.ts`: 10 seconds, doubling, at most 10
   minutes), and start again after a round that fails whole (`keptGoing`).
   One waiting conflict round that can't be read is left out, and the rest
   still wait (ADR-047).
@@ -361,9 +361,10 @@ page.
   prototype suggests the repository it came from. Leaning: suggest it once
   the host can say the person can't push there.
 - [ ] **Removing for good.** Removing a project hides it and keeps its
-  record; nothing can bring it back in the app yet, and nothing deletes its
-  worktrees. Is there an undo, a list of removed projects, or a way to
-  delete what Althar made for it?
+  record, and adding its folder again brings it back as it was
+  ([desktop app § A new project](decisions/desktop-app.md#a-new-project)).
+  Nothing deletes its worktrees. Is there a list of removed projects, or a
+  way to delete what Althar made for it?
 
 ## Screens that don't flicker, 7 October
 
@@ -966,11 +967,19 @@ never under running work.
 
 ## Memory and where things live
 
-- [ ] **Where memory lives, including review instructions.** Everything in
-  the repo (`.althar/review.md`, rules) is reviewable, diffable and travels
-  with the code, but it is crude, and not everything belongs in git. The
-  alternative is Althar's own project store. Maybe a mix: instructions in
-  the repo, learned context in the store. This needs its own conversation.
+- [x] **Where memory lives, including review instructions.** Settled on 6
+  December 2026 as a mix. A team's instructions live in the repository:
+  `REVIEW.md` and `.althar/review.md`, read from its default branch, go to
+  every reviewer
+  ([reviews](decisions/reviews.md#the-repositorys-review-instructions)).
+  What Althar learns from the person lives in its store, as the project's
+  notes ([the coordinator](decisions/coordinator.md#the-projects-notes)).
+- [x] **The person's own instructions.** Settled on 7 December 2026: one set
+  for every project and one for each, which the person writes in Settings and
+  in the project's settings, given to the coordinator and every lead, never a
+  reviewer ([the person's setup](decisions/the-persons-setup.md#the-persons-instructions)).
+- [ ] **Instructions for a preset.** A third set, by the preset's id, which
+  the storage leaves room for. Wanted once presets are renamed?
 - [ ] **When a dismissal reaches `review.md`.** At dismissal, or once the
   knowledge candidate is accepted? Leaning: once accepted, with the line shown
   as pending until then.

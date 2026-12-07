@@ -48,7 +48,7 @@ test('a task asks once to use the computer, transfers a note between two apps an
   })
   try {
     if (native === 'portable') {
-      const app = join(import.meta.dirname, 'fixtures', 'computer-app', 'main.cjs')
+      const app = join(import.meta.dirname, 'fixtures', 'computerApp', 'main.cjs')
       for (const kind of ['Writer', 'Reader']) {
         const fixture = await electron.launch({
           args: [app, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches],

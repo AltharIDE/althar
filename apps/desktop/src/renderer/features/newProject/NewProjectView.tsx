@@ -1,18 +1,20 @@
 import { useState } from 'react'
 
-import { keys, LinkButton, modKey, OtherTools, RepositoryPick } from '@althar/ui'
+import { keys, modKey } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
+import { OtherTools, RepositoryPick } from '@althar/ui/setup'
 import { homeWelcomeText, NewProject, olderLine, UpdateHome } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'
-import { useServices } from '../../data/services'
-import { device, platform } from '../../shared/device'
-import { codeHostOf } from '../../shared/remotes'
+import { useServices } from '../../data/Services'
+import { device, platform } from '../../shared/words/device'
+import { codeHostOf } from '../../shared/repositories/remotes'
 import { ConnectDialog, type Opening, openingFor } from '../connections/ConnectDialog'
 import type { ConnectionsModel } from '../connections/useConnections'
 import { words as elsewhereWords } from '../elsewhere/tiles'
 import { useElsewhere } from '../elsewhere/useElsewhere'
 import { useHomeName, useHomeUpdating } from '../homes/useHomes'
-import { factsOf, useFound } from '../../shared/found'
+import { factsOf, useFound } from '../../shared/repositories/found'
 import type { DraftError } from './draft'
 import s from './NewProject.module.css'
 import { SetupSide } from './SetupSide'
@@ -46,6 +48,8 @@ export const text = {
   lookFailed: (home: string) => `Couldn’t look on ${home} just now.`,
   lookAgain: 'Look again',
   open: (name: string) => `Open ${name}`,
+  /** Create, where the folders chosen were a project removed from Althar: it comes back, whatever the tab named it. */
+  bringBack: (name: string) => `Bring back ${name}`,
   signIn: 'Sign in',
 }
 
@@ -136,6 +140,8 @@ export function NewProjectView({
     )
   if (draft === null || setup === null) return null
   const go = elsewhere.go
+  // Create, where it brings back a project removed from Althar: said before it is pressed.
+  const back = setup.back === null ? null : text.bringBack(setup.back.name)
   // On another computer's home there's no picker and nothing dropped is there: its folders are those it found.
   const chooseFolder = () => void (home.remote ? undefined : model.choose())
   const pickedOnHome = draft.folders.flatMap((folder) => (folder.came === undefined && folder.found != null ? [folder.found] : []))
@@ -251,7 +257,7 @@ export function NewProjectView({
                 <ErrorLine error={draft.error} onAccess={() => void host.openFolderAccess()} onChoose={chooseFolder} onOpen={onOpen} />
               ),
             })}
-        text={text.page(home.name)}
+        text={back === null ? text.page(home.name) : { ...text.page(home.name), create: () => back, createUnnamed: back }}
       />
       {opening !== null && connections !== undefined && (
         <ConnectDialog model={connections} opening={opening} onClose={() => setOpening(null)} />

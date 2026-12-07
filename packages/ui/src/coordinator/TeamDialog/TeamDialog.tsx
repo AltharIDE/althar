@@ -77,7 +77,7 @@ export interface TeamDialogProps {
   text?: Partial<TeamDialogText>
 }
 
-const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly] as const
+const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly, TaskEnd.KeepHere] as const
 
 export function TeamDialog({ task, steps, end, onSave, onStart, onClose, busy = null, error, settled, text }: TeamDialogProps) {
   const t = { ...teamDialogText, ...text }

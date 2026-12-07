@@ -13,6 +13,11 @@
     box-shadow var(--fast) var(--ease);
 }
 
+/* It takes the focus as an attachment is taken off, for Undo; the field shows where typing goes, the composer needs no ring of its own. */
+.composer:focus {
+  outline: none;
+}
+
 .composer:focus-within {
   border-color: var(--line-3);
   box-shadow: var(--lift-2);
@@ -326,6 +331,10 @@
   pointer-events: none;
   /* what floats there narrows as the composer does; its width is the composer's, whatever floats in it */
   container: composer-edge / inline-size;
+}
+/* a slot with nothing in it takes no room, or its gap: what floats is measured, and the end of the thread kept clear of it */
+.floats > :empty {
+  display: none;
 }
 .above,
 .notice,

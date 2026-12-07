@@ -15,6 +15,7 @@ import {
   projectSettings,
   startTask,
   still,
+  toConversation,
   toFirstProject,
 } from './support'
 
@@ -48,7 +49,7 @@ const way = (page: Page, name: RegExp) => page.getByRole('radiogroup', { name: '
 
 test('sets up a project from folders that aren’t repositories yet, and refuses one that is a project already', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   const tidepool = join(home, 'code', 'tidepool')
   mkdirSync(join(tidepool, 'src'), { recursive: true })
   writeFileSync(join(tidepool, 'README.md'), '# Tidepool\n')
@@ -58,8 +59,8 @@ test('sets up a project from folders that aren’t repositories yet, and refuses
   mkdirSync(empty)
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await openFirstProject(electronApp, page, kestrel)
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // Nothing connected: Clone offers the hosts to connect, in place.
     await newProject(page, 'Tidepool')
@@ -120,10 +121,10 @@ test('sets up a project from folders that aren’t repositories yet, and refuses
 
 test('clones a repository from GitHub, and puts a new one on GitHub as it is made', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
-  // GitHub's meridian/api, and the empty repository a new one on GitHub is pushed to.
+  const kestrel = repository(home, 'kestrel')
+  // GitHub's kestrel/api, and the empty repository a new one on GitHub is pushed to.
   const api = join(home, 'remotes', 'api.git')
-  git(home, 'clone', '--quiet', '--bare', meridian, api)
+  git(home, 'clone', '--quiet', '--bare', kestrel, api)
   const fresh = join(home, 'remotes', 'harbour.git')
   git(home, 'init', '--quiet', '--bare', fresh)
   const harbour = join(home, 'code', 'harbour')
@@ -131,7 +132,7 @@ test('clones a repository from GitHub, and puts a new one on GitHub as it is mad
   writeFileSync(join(harbour, 'index.html'), '<p>Harbour</p>\n')
   const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_API: api, ALTHAR_FAKE_REMOTE_HARBOUR: fresh })
   try {
-    await openFirstProject(electronApp, page, meridian)
+    await openFirstProject(electronApp, page, kestrel)
 
     // GitHub connected in place, from Clone, where its repositories would be; then they're there.
     await newProject(page, 'Api')
@@ -146,10 +147,10 @@ test('clones a repository from GitHub, and puts a new one on GitHub as it is mad
     await page.getByRole('button', { name: 'Check' }).click()
     await expect(page.getByRole('heading', { name: 'Connected as you' })).toBeVisible()
     await page.getByRole('button', { name: 'Done' }).click()
-    await expect(page.getByRole('button', { name: 'Clone meridian/api' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Clone kestrel/api' })).toBeVisible()
     await shoot(page, '07-clone-listed')
-    await page.getByRole('button', { name: 'Clone meridian/api' }).click()
-    await expect(page.getByText('On GitHub, at meridian/api. Tasks open pull requests there.')).toBeVisible()
+    await page.getByRole('button', { name: 'Clone kestrel/api' }).click()
+    await expect(page.getByText('On GitHub, at kestrel/api. Tasks open pull requests there.')).toBeVisible()
     await shoot(page, '08-clone-chosen')
     // Into where the person keeps code, ~/code here, said under the list, and changed there.
     await expect(page.getByText('Into ~/code')).toBeVisible()
@@ -181,12 +182,12 @@ test('clones a repository from GitHub, and puts a new one on GitHub as it is mad
 
 test('clones several repositories from GitHub at once into one project, and says its token reaches only some', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
-  // GitHub's meridian/api and meridian/web.
+  const kestrel = repository(home, 'kestrel')
+  // GitHub's kestrel/api and kestrel/web.
   const api = join(home, 'remotes', 'api.git')
-  git(home, 'clone', '--quiet', '--bare', meridian, api)
+  git(home, 'clone', '--quiet', '--bare', kestrel, api)
   const web = join(home, 'remotes', 'web.git')
-  git(home, 'clone', '--quiet', '--bare', meridian, web)
+  git(home, 'clone', '--quiet', '--bare', kestrel, web)
   // Where the person keeps code, which each is cloned into.
   mkdirSync(join(home, 'code'))
   const { electronApp, page } = await launch(home, {
@@ -195,8 +196,8 @@ test('clones several repositories from GitHub at once into one project, and says
     ALTHAR_FAKE_LIMITED: '1',
   })
   try {
-    await openFirstProject(electronApp, page, meridian)
-    await newProject(page, 'Meridian')
+    await openFirstProject(electronApp, page, kestrel)
+    await newProject(page, 'Kestrel')
     await page.getByRole('button', { name: 'Connect GitHub' }).click()
     await page
       .getByRole('group', { name: 'Ways to connect GitHub' })
@@ -206,19 +207,19 @@ test('clones several repositories from GitHub at once into one project, and says
     await page.getByLabel('Paste it').fill('github_pat_e2e')
     await page.getByRole('button', { name: 'Check' }).click()
     await page.getByRole('button', { name: 'Done' }).click()
-    await page.getByRole('button', { name: 'Clone meridian/api' }).click()
-    await page.getByRole('button', { name: 'Clone meridian/web' }).click()
+    await page.getByRole('button', { name: 'Clone kestrel/api' }).click()
+    await page.getByRole('button', { name: 'Clone kestrel/web' }).click()
     await shoot(page, '13-clone-several-chosen')
     await page.emulateMedia({ colorScheme: 'dark' })
     await shoot(page, '13-clone-several-chosen-dark')
     await page.emulateMedia({ colorScheme: 'light' })
-    await expect(page.getByRole('button', { name: 'Chosen meridian/api' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Chosen meridian/web' })).toBeVisible()
-    await expect(page.getByText('Create clones meridian/api and meridian/web.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Chosen kestrel/api' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Chosen kestrel/web' })).toBeVisible()
+    await expect(page.getByText('Create clones kestrel/api and kestrel/web.')).toBeVisible()
     await expect(page.getByText('Only the repositories your GitHub token was given are listed.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Give it more' })).toBeVisible()
-    await page.getByRole('button', { name: /^Create Meridian/ }).click()
-    await expect(page.getByRole('heading', { name: 'Meridian', level: 1 })).toBeVisible()
+    await page.getByRole('button', { name: /^Create Kestrel/ }).click()
+    await expect(page.getByRole('heading', { name: 'Kestrel', level: 1 })).toBeVisible()
     expect(git(join(home, 'code', 'api'), 'remote', 'get-url', 'origin')).toBe(api)
     expect(git(join(home, 'code', 'web'), 'remote', 'get-url', 'origin')).toBe(web)
     await shoot(page, '14-clone-several-made')
@@ -229,16 +230,16 @@ test('clones several repositories from GitHub at once into one project, and says
 
 test('a task finished in a project only on this computer merges here, or puts the project on GitHub from its card', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const meridian = repository(home, 'meridian')
+  const kestrel = repository(home, 'kestrel')
   // The empty repository the project goes to on GitHub: at its address there, which git pushes to a bare repository of the
   // test's, as the person's git would to GitHub; its address stays GitHub's, as the project's remote.
-  const remote = join(home, 'remotes', 'meridian.git')
+  const remote = join(home, 'remotes', 'kestrel.git')
   git(home, 'init', '--quiet', '--bare', remote)
-  const address = 'https://github.test/you/meridian.git'
+  const address = 'https://github.test/you/kestrel.git'
   writeFileSync(join(home, '.gitconfig'), `[url "${remote}"]\n\tpushInsteadOf = ${address}\n`, { flag: 'a' })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_MERIDIAN: address })
+  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_KESTREL: address })
   try {
-    await openFirstProject(electronApp, page, meridian)
+    await openFirstProject(electronApp, page, kestrel)
     // GitHub connected in place, from a new project's Clone, then that tab closed: nothing made.
     await newProject(page, 'Scratch')
     await page.getByRole('button', { name: 'Connect GitHub' }).click()
@@ -253,10 +254,13 @@ test('a task finished in a project only on this computer merges here, or puts th
     // The walk ended, focus is back on the way chosen: the page still has the keyboard, and Escape closes it.
     await expect(way(page, /^Clone/)).toBeFocused()
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     await startTask(page, 'Add a station picker', '[lead:edit] [lead:finish]')
     await page.getByRole('button', { name: /Open task/ }).click()
+    // Its conversation, where the notice is: a task already ready when it opens opens on its Outputs instead, as the lead
+    // that edits and finishes at once often is by then.
+    await toConversation(page)
     await expect(page.getByText('The task ends on its branch.')).toBeVisible()
     await page
       .getByRole('radiogroup', { name: 'Face' })
@@ -284,8 +288,8 @@ test('a task finished in a project only on this computer merges here, or puts th
     await page.getByRole('button', { name: 'Create and push' }).click()
     await expect(page.getByRole('button', { name: 'Open a draft pull request' })).toBeVisible()
     await expect(card.getByRole('button', { name: 'Push to…' })).toHaveCount(0)
-    expect(git(remote, 'rev-parse', 'main')).toBe(git(meridian, 'rev-parse', 'main'))
-    expect(git(meridian, 'config', 'remote.origin.url')).toBe(address)
+    expect(git(remote, 'rev-parse', 'main')).toBe(git(kestrel, 'rev-parse', 'main'))
+    expect(git(kestrel, 'config', 'remote.origin.url')).toBe(address)
     await still(page)
     await page.screenshot({ path: 'test-results/setup-12-task-on-github.png', scale: 'css' })
   } finally {
@@ -353,7 +357,7 @@ test('the first run starts empty: named first, placed, and made a repository wit
 
 test('the first run clones an empty repository from GitHub, gives it a first commit, skips the code step, and a task starts in it', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  // GitHub's meridian/api, with nothing pushed to it yet.
+  // GitHub's kestrel/api, with nothing pushed to it yet.
   const api = join(home, 'remotes', 'api.git')
   mkdirSync(api, { recursive: true })
   git(api, 'init', '--quiet', '--bare', '--initial-branch=main')
@@ -372,8 +376,8 @@ test('the first run clones an empty repository from GitHub, gives it a first com
     await page.getByLabel('Paste it').fill('github_pat_e2e')
     await page.getByRole('button', { name: 'Check' }).click()
     await page.getByRole('button', { name: 'Done' }).click()
-    await page.getByRole('button', { name: 'Clone meridian/api' }).click()
-    await expect(page.getByRole('button', { name: 'Chosen meridian/api' })).toBeVisible()
+    await page.getByRole('button', { name: 'Clone kestrel/api' }).click()
+    await expect(page.getByRole('button', { name: 'Chosen kestrel/api' })).toBeVisible()
     await expect(page.getByText('Into ~/code')).toBeVisible()
     await shoot(page, '16-first-run-clone-chosen')
     await page.emulateMedia({ colorScheme: 'dark' })

@@ -1,15 +1,10 @@
 import type { ReactNode } from 'react'
 
 import type { Service } from '@althar/contracts'
+import { BrandMark, Icon } from '@althar/ui/foundations'
+import { Button, LinkButton, Menu, MenuItem, Select } from '@althar/ui/primitives'
 import {
-  BrandMark,
-  Button,
-  Icon,
-  LinkButton,
-  Menu,
-  MenuItem,
   NewRepositoryFields,
-  Select,
   SetupConnectRow,
   SetupDrop,
   SetupFixed,
@@ -20,9 +15,9 @@ import {
   SetupSource,
   SetupWays,
   SetupZone,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
-import { device } from '../../shared/device'
+import { device } from '../../shared/words/device'
 import { ConnectFlow } from '../connections/ConnectFlow'
 import { useConnect } from '../connections/useConnect'
 import { cloneFolders, type Draft, type DraftFolder } from './draft'
@@ -62,6 +57,7 @@ export const text = {
     unborn: 'Git, with no commits yet. What’s in it becomes the first, on its branch.',
     ready: (remote: string | null) => (remote === null ? `Git, with no remote: finished work merges here.` : null),
     project: (name: string) => `It’s ${name} already.`,
+    back: (name: string) => `${name} was removed from Althar. It comes back as it was, with its own name, colour and settings.`,
     open: (name: string) => `Open ${name}`,
   },
   fresh: 'A new repository, on main',
@@ -104,32 +100,37 @@ function FolderCard({
   onRemove,
   onOpen,
   several,
+  back,
 }: {
   folder: DraftFolder
   onRemove: () => void
   onOpen: (projectId: string) => void
   several: boolean
+  /** The project removed from Althar that Create brings back, whose folder this is. */
+  back: { readonly name: string } | null
 }) {
   const project = folder.project
-  const line: { tone: 'fine' | 'bad'; icon: 'branch' | 'lock' | 'folder'; said: ReactNode } | undefined =
-    project !== null
-      ? {
-          tone: 'bad',
-          icon: 'folder',
-          said: (
-            <>
-              {text.folder.project(project.name)}{' '}
-              <LinkButton onClick={() => onOpen(project.id)}>{text.folder.open(project.name)}</LinkButton>
-            </>
-          ),
-        }
-      : folder.git === 'none'
-        ? { tone: 'fine', icon: 'branch', said: folder.empty ? text.folder.empty : text.folder.none }
-        : folder.git === 'unborn'
-          ? { tone: 'fine', icon: 'branch', said: text.folder.unborn }
-          : !several && folder.remote === null
-            ? { tone: 'fine', icon: 'branch', said: text.folder.ready(null) }
-            : undefined
+  const line: { tone: 'fine' | 'bad'; icon: 'branch' | 'lock' | 'folder' | 'reload'; said: ReactNode } | undefined =
+    back !== null
+      ? { tone: 'fine', icon: 'reload', said: text.folder.back(back.name) }
+      : project !== null
+        ? {
+            tone: 'bad',
+            icon: 'folder',
+            said: (
+              <>
+                {text.folder.project(project.name)}{' '}
+                <LinkButton onClick={() => onOpen(project.id)}>{text.folder.open(project.name)}</LinkButton>
+              </>
+            ),
+          }
+        : folder.git === 'none'
+          ? { tone: 'fine', icon: 'branch', said: folder.empty ? text.folder.empty : text.folder.none }
+          : folder.git === 'unborn'
+            ? { tone: 'fine', icon: 'branch', said: text.folder.unborn }
+            : !several && folder.remote === null
+              ? { tone: 'fine', icon: 'branch', said: text.folder.ready(null) }
+              : undefined
   return (
     <SetupSource
       mark={<Icon name="folder" size={18} />}
@@ -296,6 +297,7 @@ export function SetupSide({
               key={folder.path}
               folder={folder}
               several={folders.length > 1}
+              back={setup.back}
               onRemove={() => (folders.length > 1 ? onLeaveOut(folder.path) : onReplace(folder.path))}
               onOpen={onOpenProject}
             />
@@ -321,6 +323,8 @@ export function SetupSide({
 
   const home = setup.home
   const issues = setup.issues
+  // Where its code lives and its issues, as steps of their own: not for a project removed from Althar, which comes back as it was.
+  const rest = only === undefined && setup.back === null
   return (
     <fieldset className={s.fieldset} disabled={creating}>
       <div className={s.stack}>
@@ -334,7 +338,7 @@ export function SetupSide({
         >
           {body}
         </SetupWays>
-        {only === undefined && home.kind !== 'none' && !(home.kind === 'picks' && home.connected.length + home.away.length === 0) && (
+        {rest && home.kind !== 'none' && !(home.kind === 'picks' && home.connected.length + home.away.length === 0) && (
           <SetupSection title={text.code} status={setup.statuses.home}>
             {home.kind === 'fixed' ? (
               <SetupFixed mark={home.brand === null ? <Icon name="download" size={14} /> : <BrandMark brand={home.brand} size={14} />}>
@@ -398,7 +402,7 @@ export function SetupSide({
             )}
           </SetupSection>
         )}
-        {only === undefined && (issues.host !== null || issues.trackers.length + issues.away.length > 0) && (
+        {rest && (issues.host !== null || issues.trackers.length + issues.away.length > 0) && (
           <SetupSection title={text.issues} status={setup.statuses.issues}>
             {setup.connecting !== null && issues.away.some((one) => one.service === setup.connecting) ? (
               <ConnectInPlace service={setup.connecting} onDone={setup.endConnect} />

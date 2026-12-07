@@ -330,6 +330,60 @@ fn append_tail(tail: &mut Vec<u8>, data: &[u8]) {
 /// Installs the tools a run needs with the release's own installer (`althar-host worker tools`), into the worker's
 /// folder, without root: each folder it says (`path\t<folder>`) goes first on the run's PATH; what else it says is kept
 /// as the setup's output, so a failure reaches the home with its words.
+/// The tools a unit is given (`TOOLS_VARIABLE`), where it runs no setup: installed already by its run's setup, they are only
+/// found, quickly, and put first on its PATH; one that can't be is said on its output, and it runs without it.
+pub(crate) async fn install_given_tools() {
+    let given = env::var(TOOLS_VARIABLE).unwrap_or_default();
+    let tools: Vec<&str> = given.split_whitespace().collect();
+    if tools.is_empty() {
+        return;
+    }
+    let installed = install_tools(&tools, LIMIT).await;
+    if installed.exit_code != 0 {
+        eprintln!(
+            "Couldn't find the tools its setup installed: {}",
+            String::from_utf8_lossy(&installed.output_tail).trim()
+        );
+    }
+}
+
+/// Install the home's known agent programs and run the same readiness check as Settings.
+pub(crate) async fn check_agents(agents: &[String]) -> io::Result<bool> {
+    let program = env::current_exe()?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| io::Error::other("Althar could not find its own release"))?;
+    let worker = program.join("dist/althar-worker.js");
+    let mut command = Command::new(program.join("node/bin/node"));
+    worker_environment(&mut command);
+    // The check launches its sandbox probe through this user's systemd.
+    for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+        if let Some(value) = env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    if worker.is_file() {
+        command.arg(worker);
+    } else {
+        command
+            .arg(program.join("dist/althar-host.js"))
+            .arg("worker");
+    }
+    let status = timeout(
+        Duration::from_secs(30 * 60),
+        command
+            .args(["check", "--agents"])
+            .args(agents)
+            .current_dir(env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await??;
+    Ok(status.success())
+}
+
 async fn install_tools(tools: &[&str], duration: Duration) -> AgentWorkspaceSetupResult {
     let mut output_tail = Vec::with_capacity(OUTPUT_BYTES);
     let Some(program) = env::current_exe()
@@ -559,6 +613,100 @@ mod tests {
             WorkspaceSetup::from_wire(fixture.path(), &AgentWorkspaceSetup::default()).is_err(),
             "no tools and no commands is no setup"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_sets_setup_goes_to_its_agent_unit_as_arguments_and_is_read_back_the_same() -> io::Result<()>
+    {
+        use crate::{
+            agent_workspace_set::WorkspaceSet,
+            wire::{AgentRepositorySetup, AgentWorkspaceRepository, AgentWorkspaceSource},
+        };
+        let fixture = tempfile::tempdir()?;
+        let project = fixture.path().canonicalize()?.join("project");
+        let app = "ws_0123456789abcdef0123456789abcdef";
+        let lib = "ws_fedcba9876543210fedcba9876543210";
+        let repository = |workspace_id: &str, directory: &str| AgentWorkspaceRepository {
+            workspace_id: workspace_id.into(),
+            directory: directory.into(),
+            source: Some(AgentWorkspaceSource::default()),
+        };
+        let workspaces = WorkspaceSet::new(
+            project.join("run"),
+            "run",
+            app,
+            &[repository(app, "app"), repository(lib, "lib")],
+        )?
+        .publish()?;
+        fs::create_dir_all(workspaces.root.join("app/web"))?;
+        fs::create_dir(workspaces.root.join("lib"))?;
+        let setup = |workspace_id: &str, directory: &str, commands: &[&str]| AgentRepositorySetup {
+            workspace_id: workspace_id.into(),
+            directory: directory.into(),
+            commands: commands.iter().map(|command| (*command).into()).collect(),
+        };
+        let given = AgentWorkspaceSetup {
+            repositories: vec![
+                setup(app, "web", &["bun install", "bun run build"]),
+                setup(lib, "", &["uv sync"]),
+            ],
+            ..Default::default()
+        };
+        let plan = SetupPlan::from_wire(&workspaces, &given)?;
+        let mut args = plan.guardian_args();
+        let root = workspaces.root.as_os_str();
+        let folder = |path: &str| Path::new(root).join(path).into_os_string();
+        assert_eq!(
+            args,
+            [
+                "--agent-unit-with-repository-setup".into(),
+                "2".into(),
+                app.into(),
+                folder("app/web"),
+                "2".into(),
+                "bun install".into(),
+                "bun run build".into(),
+                lib.into(),
+                folder("lib"),
+                "1".into(),
+                "uv sync".into(),
+            ]
+        );
+        args.extend(["claude".into(), "--print".into()]);
+        let (read, executable, rest) = SetupPlan::repository_args(&workspaces.root, &args[1..])?;
+        assert_eq!(read.guardian_args(), plan.guardian_args());
+        assert_eq!(executable, "claude");
+        assert_eq!(rest, ["--print"]);
+        // Arguments cut short or miscounted, as nothing the worker writes is.
+        for cut in [1, 2, 3, 4, 5, args.len() - 2] {
+            assert!(
+                SetupPlan::repository_args(&workspaces.root, &args[1..cut]).is_err(),
+                "{cut}"
+            );
+        }
+        let mut miscounted = args.clone();
+        miscounted[1] = "9".into();
+        assert!(SetupPlan::repository_args(&workspaces.root, &miscounted[1..]).is_err());
+        miscounted[1] = "2".into();
+        miscounted[2] = "ws_x".into();
+        assert!(SetupPlan::repository_args(&workspaces.root, &miscounted[1..]).is_err());
+        // A repository the run hasn't, one twice, or a project's own setup beside the repositories', is refused.
+        for repositories in [
+            vec![setup("ws_ffffffffffffffffffffffffffffffff", "", &["true"])],
+            vec![setup(app, "", &["true"]), setup(app, "web", &["true"])],
+        ] {
+            let given = AgentWorkspaceSetup {
+                repositories,
+                ..Default::default()
+            };
+            assert!(SetupPlan::from_wire(&workspaces, &given).is_err());
+        }
+        let beside = AgentWorkspaceSetup {
+            commands: vec!["true".into()],
+            ..given
+        };
+        assert!(SetupPlan::from_wire(&workspaces, &beside).is_err());
         Ok(())
     }
 

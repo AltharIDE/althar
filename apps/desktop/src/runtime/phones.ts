@@ -2,11 +2,11 @@ import { execFile } from 'node:child_process'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 
-import { ApiError } from '@althar/contracts'
-import { DevicePairings, listenNetworkApi } from '@althar/runtime'
+import { type ApiError, codedError, type CodeOf } from '@althar/contracts'
+import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { selfSignedCertificate } from '@althar/transport-node'
-import { Clock, Context, Effect, Exit, Scope } from 'effect'
+import { Clock, Effect, Exit, Scope } from 'effect'
 
 /*
  * Letting phones in to This Mac's home (Settings › Computers, Pair a phone):
@@ -51,7 +51,9 @@ export const localName = (name = hostname()) => {
   return `${bare === '' ? 'althar' : bare}.local`.toLowerCase()
 }
 
-const failed = (message: string) => new ApiError({ reason: 'PhonesCantReach', message })
+/** Phones not let in or shut out as asked, by why, by the reason a client released before codes knows it by. */
+const failed = (why: Exclude<CodeOf<'PhonesRefused'>['why'], 'unknown'>, said?: string): ApiError =>
+  codedError({ _tag: 'PhonesRefused', why }, { reason: 'PhonesCantReach', ...(said === undefined ? {} : { said }) })
 
 const readJson = (path: string) =>
   Effect.promise(async () => {
@@ -76,7 +78,7 @@ export const keepSetting = (profile: string, on: boolean) =>
     try: async () => {
       if (!(await writePrivate(join(profile, SETTING), JSON.stringify({ on }), true))) throw new Error('not written')
     },
-    catch: () => failed('Althar couldn’t save whether phones are let in. Check the profile’s folder and try again.'),
+    catch: () => failed('unsaved'),
   })
 
 /** The kept key and certificate, made the first time; the certificate is made again for a new name, the key kept. */
@@ -92,18 +94,20 @@ export const tlsFor = (profile: string, name: string) =>
     const next = { name, ...made }
     yield* Effect.tryPromise({
       try: () => writePrivate(join(profile, TLS), JSON.stringify(next), true),
-      catch: () => failed('Althar couldn’t keep the certificate phones check. Check the profile’s folder and try again.'),
+      catch: () => failed('certificate'),
     })
     return next
   })
+
+/** The certificate and key phones pinned, at this Mac's name now: the relayed door answers with them too. */
+export const tlsHere = (profile: string) => Effect.flatMap(hostHere, (name) => tlsFor(profile, name))
 
 /**
  * Lets a window switch phones in and out of the runtime's home, and opens the
  * listener at once where the person had let them in before.
  */
-export const phonesIn = (profile: string, context: Context.Context<never>) =>
+export const phonesIn = (profile: string, host: Host) =>
   Effect.gen(function* () {
-    const pairings = Context.get(context as Context.Context<DevicePairings>, DevicePairings)
     let open: Scope.Closeable | undefined
     const close = Effect.suspend(() => {
       const was = open
@@ -116,21 +120,25 @@ export const phonesIn = (profile: string, context: Context.Context<never>) =>
       const port = portHere()
       const tls = yield* tlsFor(profile, name)
       const scope = yield* Scope.make()
-      yield* listenNetworkApi({
-        origin: `https://${name}:${port}`,
-        address: '0.0.0.0',
-        port,
-        certificate: Buffer.from(tls.certificate),
-        key: Buffer.from(tls.key),
-        version: process.env.ALTHAR_APP_VERSION ?? '0.0.0',
-      }).pipe(
-        Effect.provideContext(context as never),
-        Scope.provide(scope),
-        Effect.tapError(() => Scope.close(scope, Exit.void)),
-        Effect.mapError(() =>
-          failed(`Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`),
-        ),
-      )
+      yield* host
+        .listenNetwork({
+          origin: `https://${name}:${port}`,
+          address: '0.0.0.0',
+          port,
+          certificate: Buffer.from(tls.certificate),
+          key: Buffer.from(tls.key),
+          version: process.env.ALTHAR_APP_VERSION ?? '0.0.0',
+        })
+        .pipe(
+          Scope.provide(scope),
+          Effect.tapError(() => Scope.close(scope, Exit.void)),
+          Effect.mapError(() =>
+            failed(
+              'port_taken',
+              `Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`,
+            ),
+          ),
+        )
       open = scope
     })
     const change = (on: boolean) =>
@@ -141,12 +149,10 @@ export const phonesIn = (profile: string, context: Context.Context<never>) =>
           )
         : close.pipe(
             Effect.andThen(keepSetting(profile, false)),
-            Effect.mapError(() =>
-              failed('Phones are shut out now, but Althar couldn’t save that, so they’d be let in again when it restarts. Try again.'),
-            ),
+            Effect.mapError(() => failed('shut_unsaved')),
           )
     const wasOn = yield* savedSetting(profile)
-    yield* pairings.switchable(change, wasOn)
+    yield* host.phones(change, wasOn)
     if (wasOn) yield* start.pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', error.message)))
     yield* Effect.addFinalizer(() => close)
   })

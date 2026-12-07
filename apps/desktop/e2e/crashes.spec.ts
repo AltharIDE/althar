@@ -85,7 +85,7 @@ test('sends crash reports, masked, while their switch is on, a native crash on t
     // The window's own error, with a path under the home folder in it, and a rejection nobody handled in main.
     await page.evaluate((where) => {
       queueMicrotask(() => {
-        throw new TypeError(`Couldn’t read ${where}/Projects/meridian/app.ts`)
+        throw new TypeError(`Couldn’t read ${where}/Projects/kestrel/app.ts`)
       })
     }, home)
     await electronApp.evaluate(() => {
@@ -120,14 +120,14 @@ test('sends crash reports, masked, while their switch is on, a native crash on t
     await toFirstProject(page)
     await page
       .getByRole('list', { name: 'Repositories for the project' })
-      .getByRole('checkbox', { name: /meridian/ })
+      .getByRole('checkbox', { name: /kestrel/ })
       .click()
     await page.getByRole('button', { name: /Make the project/ }).click()
     await openMadeProject(page)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.evaluate(() => {
       queueMicrotask(() => {
-        throw new SyntaxError('meridian’s settings didn’t parse')
+        throw new SyntaxError('kestrel’s settings didn’t parse')
       })
     })
     await expect.poll(() => crashes(fake.events)).toContain('window SyntaxError')

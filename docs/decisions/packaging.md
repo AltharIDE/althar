@@ -50,6 +50,15 @@ and the update feed without a server of Althar's own.
   `latest.yml` for the updater.
 - ARM Linux and ARM Windows have no build of their own. ARM Windows runs the
   x64 build emulated.
+- **Each says it opens `althar://` links**
+  ([A link drafts a task](desktop-app.md#a-link-drafts-a-task)): the Mac
+  app's Info.plist and the deb's and rpm's desktop file name the scheme
+  (`protocols`), and so does the Flatpak's (`MimeType`). The NSIS installer
+  names none of itself, so `resources/installer.nsh` writes it for the
+  person as Althar installs and deletes it as Althar uninstalls, not as it
+  updates, and the packaged app says it too as it starts on Windows. An
+  AppImage reaches the system's menu, and the scheme, only where something
+  integrates it.
 
 ### Signing on a Mac
 
@@ -90,7 +99,7 @@ download.
   the Apple silicon runner; nothing is compiled there, only fetched and
   signed.
 - **Every Mach-O file is checked for its processor** (`scripts/archs.ts`), and
-  one without the build's slice fails the build. `scripts/mac-smoke.ts
+  one without the build's slice fails the build. `scripts/macSmoke.ts
   --arch=x64` opens the Intel build under Rosetta until its first screen
   finds the agents. Rosetta is close to an Intel Mac, not the same.
 - **Names carry the processor** (`Althar-<version>-arm64.dmg`,
@@ -111,8 +120,8 @@ update.
 
 - **When:** a packaged app checks ten seconds after it starts, then every
   four hours, and from the app menu's Check for Updates…. A newer version
-  downloads in the background. One quiet line in the window's bar and in
-  Settings' foot says when it's ready.
+  downloads in the background. Settings' foot says when it's ready, and so
+  does the window's bar, under its one Updates glyph (below).
 - **How:** on a Mac, Squirrel takes the zip only if it is signed as the
   running app is. On Windows, the installer runs silently as Althar quits. On
   Linux, the AppImage is replaced.
@@ -129,6 +138,31 @@ update.
 
 Not built yet: a beta channel, and adapters that update without an app
 release.
+
+### Every update under one glyph
+
+The window's bar gathers every update under one glyph, left of CPU and MEM,
+in place of a line each: a dot while something can update, turning while
+something does, the problem mark where something didn't, and nothing at all
+while everything runs its newest. It opens to a row each, the most urgent
+first:
+
+- **Althar on this computer:** ready with Restart, or installing as Althar
+  quits while work runs; restarting; or why a restart didn't happen, with
+  Try again.
+- **The window's home,** where it's another computer and a newer host
+  release is out: updated from here as its Settings updates it, asking first
+  where its restart would stop its tasks.
+- **The home's workers,** each against the newest worker release: the home
+  asks a worker that can be asked to update now (`UpdateWorker`), between its
+  runs, after its task, or once it connects. The worker runs its own updater
+  in a unit of its own and says how it ended; on success it comes back on its
+  new release. One that can't be asked (an older worker, or one set up by
+  hand) updates on its own within the hour, and the row gives the command to
+  run there now. Settings › Computers says the same, worker by worker.
+
+Each row is put aside until its next release, kept by the window; with none
+left, the bar says for a moment where they still are.
 
 ## Off a Mac: windows and the keyring
 
@@ -212,7 +246,7 @@ settled, a fetch over SSH waited for good on a host-key question nobody could
 see.
 
 - **Althar's own git never waits on a question, on any platform.** Each git
-  command Althar runs (`packages/runtime/src/git.ts`) starts in a session of
+  command Althar runs (`packages/runtime/src/kit/git/git.ts`) starts in a session of
   its own with no terminal, without askpass, and with
   `SSH_ASKPASS_REQUIRE=never`, `GIT_TERMINAL_PROMPT=0` and
   `GCM_INTERACTIVE=never`. When its time is up, the whole process group ends.
@@ -230,7 +264,7 @@ see.
   (`flatpak/known_hosts`) as its known hosts. It covers github.com,
   gitlab.com, bitbucket.org, codeberg.org and ssh.dev.azure.com, and their
   port-443 names. Each key comes from the vendor's page and is checked by
-  `apps/desktop/tests/knownHosts.test.ts`, and nothing scans at build time.
+  `apps/desktop/tests/flatpak/knownHosts.test.ts`, and nothing scans at build time.
   It has no agent, so an agent's SSH fetch is refused at sign-in, in under a
   second.
 - **An unknown host fails at once, saying what to do:** check the key and
@@ -242,10 +276,10 @@ see.
 ## Usage data
 
 Anonymous counts of how people get through setting up, starting tasks and
-coming back, from the main process alone (`main/usageData.ts`), to PostHog's
+coming back, from the main process alone (`main/diagnostics/usageData.ts`), to PostHog's
 US cloud over Electron's own network.
 
-- **Named events and fields only.** The schema is in `main/usageData.ts`.
+- **Named events and fields only.** The schema is in `main/diagnostics/usageData.ts`.
   Each event carries the app's version, system and processor, and a random
   install id kept in `desktop.json`. Agent kinds and model families come from
   fixed lists. Custom agents count as `other`. Person profiles and GeoIP stay off.
@@ -316,7 +350,7 @@ explain it.
 ## Crash reports
 
 Errors and crashes reach the team without anyone writing in, through PostHog's
-error tracking, from the main process alone (`main/crashReports.ts`).
+error tracking, from the main process alone (`main/diagnostics/crashReports.ts`).
 
 - **What is reported:** uncaught errors in the window and the runtime, a
   process that stops other than cleanly, the runtime stopping too often to
@@ -344,3 +378,5 @@ its minified stacks read by name.
 
 - 8 Nov 2026: written from the ADRs under Replaces.
 - 8 Nov 2026: the limits sweep (#696) made the device bridge an ordinary command.
+- 28 Nov 2026: every update under one glyph in the window's bar, Althar's own with its home's and its workers', in place of Althar's own line; a home asks its workers to update now ([Every update under one glyph](#every-update-under-one-glyph)).
+- 7 Dec 2026: every package says it opens `althar://` links: `protocols` in the Mac app's and the Linux packages' build, `MimeType` in the Flatpak's desktop file, and on Windows the installer, which takes it away again on uninstall, and the app itself (DEV-287).

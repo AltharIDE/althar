@@ -54,6 +54,9 @@ import { keys } from './reads'
 /** How long changes are gathered before what they touched is read again. */
 export const GATHER = 60
 
+/** How many threads and projects the feed remembers the last word of before it starts again (`missed`): more than a window holds. */
+export const SAID_KEPT = 10_000
+
 /**
  * What changes what a board shows: a task's card, which the runtime works
  * out again as anything of the task changes and says changed only where it
@@ -80,8 +83,11 @@ export const CONNECTIONS = new Set(['connection', 'project'])
 /** What changes the skills as listed: a skill installed, updated, rolled back, switched or removed, from any window. */
 export const SKILLS = new Set(['skill'])
 
-/** The reads a setting an agent changed may end (ADR-097): who changed what, and the screens a project's settings are on. */
-const SETTING_READS = new Set(['settingChanges', 'rules', 'repositories', 'projectTracker'])
+/**
+ * The reads a setting an agent changed may end (ADR-097): who changed what, and the screens a project's settings are on;
+ * and the person's instructions, which only they change, from another window.
+ */
+const SETTING_READS = new Set(['settingChanges', 'rules', 'repositories', 'projectTracker', 'instructions'])
 
 /** Changes elsewhere in a project that move what a card in its coordinator's thread shows: a task's card, and what moves its head. */
 export const CARDS = new Set(['card', 'provider_session', 'attention_request', 'task_plan', 'run', 'task', 'workspace'])
@@ -104,6 +110,14 @@ export interface Feed {
   readonly rewatched: (listener: () => void) => () => void
   /** How many reads it remembers changes and beginnings for: only those the cache still holds. */
   readonly remembered: () => number
+  /** Where the feed stands: what `missed` is asked from, by a screen that stops listening now. */
+  readonly now: () => number
+  /**
+   * Whether anything was said since `since` (from `now`) of a thread, or of its project as each of its threads holds it:
+   * what a screen that stopped listening then may have missed. Anything, where the watch broke or the history was
+   * restored meanwhile, as what came between is unknown.
+   */
+  readonly missed: (since: number, of: { readonly threadId: string; readonly projectId: string }) => boolean
   readonly stop: () => void
 }
 
@@ -188,6 +202,10 @@ const wholeReads = (cache: QueryClient, event: Changed): ReadonlyArray<Due> => [
         { key: keys.canvases(event.projectId), offScreen: false },
       ]
     : []),
+  // Whether a drawing chat is at work follows its sessions and what it asks, not only the task.
+  ...(event.projectId !== null && CARDS.has(event.aggregateType)
+    ? [{ key: keys.artifactsDrawing(event.projectId), offScreen: false }]
+    : []),
   // Finished tasks' folders, which go and come back with their worktrees and with tasks settling, only while they show (ADR-056).
   ...(event.aggregateType === 'workspace' || event.aggregateType === 'task' ? [{ key: keys.folders, offScreen: false }] : []),
 ]
@@ -264,6 +282,32 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
   /** Which reads a change touched are read again off screen too, by their keys' hashes: a read under way is read once more there as well. */
   const readsOffScreen = new Map<string, boolean>()
 
+  /*
+   * What a screen that stopped listening may have missed (`missed`): how many things the feed had said by the last it said
+   * of each thread, anything on it, and of each project, what each of its threads holds of it: its name, its rules, what
+   * Althar runs of it. A screen kept hidden hears nothing, and shown again reads itself again only where something of its
+   * own came meanwhile. Forgotten whole, past a size no window reaches, as the watch breaks, where what streams only to
+   * those listening may have gone by, and as the history is restored: every screen shown again then reads itself again.
+   */
+  let said = 0
+  let forgotten = 0
+  const lastSaid = new Map<string, number>()
+  const forget = () => {
+    said += 1
+    forgotten = said
+    lastSaid.clear()
+  }
+  const saying = (event: WatchEvent) => {
+    said += 1
+    if (lastSaid.size >= SAID_KEPT) forget()
+    if ('threadId' in event && event.threadId !== null) lastSaid.set(`thread:${event.threadId}`, said)
+    if (
+      event._tag === 'Launches' ||
+      (event._tag === 'Changed' && event.projectId !== null && (event.aggregateType === 'project' || event.aggregateType === 'policy'))
+    )
+      lastSaid.set(`project:${event.projectId}`, said)
+  }
+
   // A read under way when a change touched it is read once more; one begun after the change holds it. A read the cache let go is forgotten.
   const unsubscribe = cache.getQueryCache().subscribe((event) => {
     if (event.type === 'removed') {
@@ -289,6 +333,7 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
   })
 
   const heard = (event: WatchEvent) => {
+    saying(event)
     if (event._tag === 'Changed' || event._tag === 'Launches') {
       heardSoFar += 1
       // A run starting or ending changes whether a finished task's folder can be cleaned up.
@@ -317,6 +362,12 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
     }
     // Plan usage comes whole each time, so it is the cache's as it is, not read again.
     if (event._tag === 'PlanUsage') cache.setQueryData(keys.planUsage, event.usage)
+    // The Althar account changed: the person's own window reads it again; nothing of it comes on the feed.
+    if (event._tag === 'CloudAccount') {
+      void cache.invalidateQueries({ queryKey: keys.cloudAccount, exact: true })
+      void cache.invalidateQueries({ queryKey: keys.cloudSignInWays, exact: true })
+      void cache.invalidateQueries({ queryKey: keys.cloudPlaces, exact: true })
+    }
     for (const listener of listeners) listener(event)
   }
 
@@ -327,8 +378,10 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
     () => {
       // A watch that broke may have missed a plan usage, which only the feed says changed: read again if it shows.
       if (watched) {
+        forget()
         void cache.invalidateQueries({ queryKey: keys.planUsage, exact: true })
         void cache.invalidateQueries({ queryKey: keys.folders, exact: true })
+        void cache.invalidateQueries({ queryKey: keys.cloudAccount, exact: true })
       }
       watched = true
       for (const listener of rewatching) listener()
@@ -339,6 +392,7 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
       touched.clear()
       begun.clear()
       due.clear()
+      forget()
       for (const listener of rewatching) listener()
     },
   )
@@ -352,6 +406,9 @@ export const follow = (client: Client, cache: QueryClient, since?: number | Feed
       return () => void rewatching.delete(listener)
     },
     remembered: () => new Set([...touched.keys(), ...begun.keys()]).size,
+    now: () => said,
+    missed: (since, { threadId, projectId }) =>
+      since < forgotten || (lastSaid.get(`thread:${threadId}`) ?? 0) > since || (lastSaid.get(`project:${projectId}`) ?? 0) > since,
     stop: () => {
       unwatch()
       unsubscribe()

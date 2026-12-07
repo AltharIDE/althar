@@ -1,18 +1,22 @@
 import { type DragEvent, useEffect, useState } from 'react'
 
 import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
-import { type IconName, modKey, PermissionAnswers, type ProjectRef, Problem, RemoveProject } from '@althar/ui'
+import { RemoveProject } from '@althar/ui/chrome'
+import { type IconName, modKey } from '@althar/ui/foundations'
+import { OtherHomes, type ProjectRef } from '@althar/ui/home'
+import { Problem } from '@althar/ui/primitives'
+import { PermissionAnswers } from '@althar/ui/thread'
 import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type HomeRun } from '@althar/ui/screens'
 
-import { messageOf } from '../../data/client'
+import { canCall, messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { shortFolder } from '../../shared/folders'
-import { taskStatusOf } from '../../shared/taskStatus'
-import { queuedOfWords } from '../../shared/agents'
-import { permissionOf, type Reply, replyOf } from '../../shared/permissions'
-import type { DoneHere } from '../../shared/standing'
-import { ago, clock, MINUTE, useNow } from '../../shared/time'
+import { useServices } from '../../data/Services'
+import { shortFolder } from '../../shared/words/folders'
+import { taskStatusOf } from '../../shared/tasks/taskStatus'
+import { queuedCountWords, queuedOfWords } from '../../shared/models/agents'
+import { permissionOf, type Reply, replyOf } from '../../shared/calls/permissions'
+import type { DoneHere } from '../../shared/tasks/standing'
+import { ago, clock, MINUTE, useNow } from '../../shared/words/time'
 import { useNewTab } from '../tabs/TabsFrame'
 import type { StartModel } from '../start/useStart'
 import { yoursByProject } from '../board/lanes'
@@ -20,7 +24,8 @@ import { homeGlanceOf, refOf } from './glance'
 import s from './Home.module.css'
 import type { HomeModel } from './useHome'
 import { type AnsweredCall, needLineOf, needText } from './needs'
-import { useModelNames } from '../../shared/modelNames'
+import { useModelNames } from '../../shared/models/modelNames'
+import { useOtherHomes } from '../../shared/computers/otherHomes'
 
 /*
  * The window you come back to, once there are projects: the kit's Home.
@@ -122,7 +127,8 @@ export function HomeView({
   /** Opens Settings at an agent's sign-in, started: a stuck step's line whose agent is signed out offers it. */
   onSignIn?: (agentId: string) => void
 }) {
-  const { client, cache } = useServices()
+  const { client, cache, host } = useServices()
+  const elsewhere = useOtherHomes(host.homes)
   // The project whose removal is being asked; those removed here, gone from the home until it is read without them.
   const [asking, setAsking] = useState<string | null>(null)
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
@@ -211,8 +217,18 @@ export function HomeView({
     const status = taskStatusOf(task)
     return project === undefined ? [] : [{ id: task.taskId, project, title: task.title, status }]
   })
-  // What waiting tasks wait for is this computer's, the same for each: its project says it, with how many wait there.
-  const queued = working.find((task) => task.queued !== null)?.queued ?? null
+  // What a project's waiting tasks wait for, as its row says it with how many: this computer's places, the same for each, or
+  // the worker a task's plan placed it on. Where they wait for different things, only how many.
+  const queuedOf = new Map(working.flatMap((task) => (task.queued === null ? [] : [[task.taskId, task.queued] as const])))
+  const queuedWordsOf = (n: number, ids: ReadonlyArray<string>) => {
+    const theirs = ids.flatMap((id) => {
+      const queued = queuedOf.get(id)
+      return queued === undefined ? [] : [queued]
+    })
+    const [first] = theirs
+    const said = new Set(theirs.map((queued) => queued.worker ?? ''))
+    return first === undefined || said.size > 1 ? queuedCountWords(n) : queuedOfWords(n, first)
+  }
 
   const lines: ReadonlyArray<HomeLine> = (home?.events ?? []).flatMap((event) => {
     const line = lineOf(event, refs, new Date(now))
@@ -245,7 +261,7 @@ export function HomeView({
     setRemoveFailed(null)
     setRemoved((now) => new Set([...now, projectId]))
     void client
-      .removeProject(projectId)
+      .removeProject({ projectId })
       .then(() =>
         Promise.all([cache.refetchQueries({ queryKey: keys.projects }), cache.refetchQueries({ queryKey: keys.home, exact: true })]),
       )
@@ -275,7 +291,7 @@ export function HomeView({
               projects: {
                 // The shortcut as this system writes it.
                 newProjectKbd: modKey('N'),
-                ...(queued === null ? {} : { queued: (n: number) => queuedOfWords(n, queued) }),
+                ...(queuedOf.size === 0 ? {} : { queued: queuedWordsOf }),
               },
             }}
             onOpenEvent={(id) => {
@@ -286,8 +302,24 @@ export function HomeView({
             onOpenProject={onProject}
             onTalk={onTalk}
             onNewProject={() => newTab.start()}
+            // What waits on the person in their other homes, each a press away, in this window's place (features/homes).
+            elsewhere={
+              <OtherHomes
+                homes={elsewhere.others.map((other) => ({
+                  id: other.id,
+                  name: other.name,
+                  icon: other.local ? 'computer' : 'home',
+                  yours: other.yours,
+                }))}
+                onOpen={(id) => {
+                  const other = elsewhere.others.find((one) => one.id === id)
+                  if (other !== undefined) elsewhere.go(other)
+                }}
+              />
+            }
             {...(onSettings === undefined ? {} : { onProjectSettings: onSettings })}
-            onRemoveProject={setAsking}
+            // Removed only where the home lets this window, as in the project's settings: another computer's home keeps it.
+            {...(canCall(client, 'RemoveProject') ? { onRemoveProject: setAsking } : {})}
           />
         )}
       </div>

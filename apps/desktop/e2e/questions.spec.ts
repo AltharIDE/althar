@@ -26,7 +26,7 @@ test('asks the person a question on the home, keeps it across a restart, and car
   const { electronApp, page } = await launch(home)
   try {
     await openFirstProject(electronApp, page, repo)
-    await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // A task whose lead asks first, and commits something, so that it is ready to accept and not a change that built nothing.
     await startTask(page, 'Cache the rates', '[lead:ask] [lead:commit] [lead:finish]')

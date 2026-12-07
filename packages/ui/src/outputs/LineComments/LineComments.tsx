@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import type { DiffLine, DiffPick } from '../../thread/Diff/Diff'

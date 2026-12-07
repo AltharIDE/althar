@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
-import { Afterimage } from '../../lib/Afterimage'
-import { cx } from '../../lib/cx'
-import { useDragOver } from '../../lib/dragOver'
-import type { RootProps } from '../../lib/props'
+import { Afterimage } from '../../lib/motion/Afterimage'
+import { cx } from '../../lib/dom/cx'
+import { useDragOver } from '../../lib/dom/dragOver'
+import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { Disclosure, Fold } from '../../primitives/Fold/Fold'
 import { below, type HeadingLevel } from '../../primitives/Heading/Heading'
@@ -162,7 +162,8 @@ export function ProjectRepositories({
         {/* Always there where one can be cloned, so it opens as everything does, rather than appearing. */}
         {onClone !== undefined && (
           <Disclosure open={open}>
-            <Fold bleed={false}>
+            {/* Bled, so the outer borders of what is in it aren't cut off at its sides. */}
+            <Fold>
               {/* Put away, it stops at once; what folds away is only a picture of it. */}
               <Afterimage open={open} lasts={FOLDED}>
                 {cloning}

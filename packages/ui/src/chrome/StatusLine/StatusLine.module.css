@@ -247,3 +247,10 @@
     transition: none;
   }
 }
+
+/* Nothing runs: the one way on, in words, where the items would be. */
+.start {
+  flex: none;
+  margin-right: auto;
+  height: 22px;
+}

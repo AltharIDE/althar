@@ -4,7 +4,23 @@
 
 ## Ownership and flow
 
-`options.ts` validates command input. `commands.ts` executes commands through an injectable output/service interface. `main.ts` captures delivered credential paths, strips supervisor-only environment capabilities, routes structured runtime logs to stderr and owns signal interruption. `home.ts` builds `services` with durable per-profile paths and the host's `Secrets` layer. The default runtime startup has no desktop first-screen gate, GUI callbacks or desktop telemetry dependencies.
+`src/` holds the two entries, `main.ts` (the home's release) and `worker.ts` (a worker's), and the code in folders ([structure.js](structure.js) names them), from the bottom up:
+
+| Folder | What it holds |
+| --- | --- |
+| `config/` | What the host is told and keeps: its options, its configured paths, files only this account reads, the release it is, and how it fails |
+| `worker/` | What a worker does for itself: checks itself, reaches its home, installs a project's tools, and runs its agents |
+| `service/` | The home as a system service: its systemd user unit, its vault's keys, and its status |
+| `network/` | Reaching the home: its listener and certificates, pairing a device, approval keys, phones through Althar's relay, and the stdio bridge an SSH account comes in by |
+| `updates/` | A release staged, checked, published, run and kept |
+| `workerPort/` | The home's side of its workers: opening its worker port, and its ledger |
+| `home/` | Serving the home: started with what it is given, its agents' stderr in its journal, how its agents run, and its terminals' environment |
+| `setup/` | Setting another computer up: a home over SSH, and a worker from a signed release, published beside the home's |
+| `commands/` | The command line: each command and what it runs |
+
+`service/` and `network/` read `config/`; `updates/` reads `config/`, `service/` and `worker/`; `workerPort/` reads `updates/`; `home/` reads `workerPort/`, `network/` and `service/`; `setup/` reads `updates/`, `worker/` and `home/`; `commands/` reads them all.
+
+`config/options.ts` validates command input. `commands/commands.ts` executes commands through an injectable output/service interface. `main.ts` captures delivered credential paths, strips supervisor-only environment capabilities, routes structured runtime logs to stderr and owns signal interruption. Serving, it first takes its account's login shell's environment (`home/loginEnvironment.ts`: asked once, asynchronously and bounded to ten seconds, keeping the service's identity, systemd's handles, Althar's own controls and Node's options), so agents and the MCP servers they start find what a terminal there finds; agents' stderr goes to the journal (`home/agentLog.ts`). `home/home.ts` starts the runtime through its Host port (`startHost` in `@althar/runtime/host`) with durable per-profile paths and the host's `Secrets` layer, and opens projects and listens through the `Host` it gets, never a service inside. The default runtime startup has no desktop first-screen gate, GUI callbacks or desktop telemetry dependencies.
 
 ```mermaid
 flowchart LR
@@ -25,7 +41,7 @@ The home keeps task and approval authority. An operator grants an enrolled worke
 
 A separate mutual TLS stream carries the workspace, agent session and execution lease. The home reserves the worker and workspace in its private ledger before sending a start. The worker records the systemd control group before letting the provider run. After a disconnect, the same worker journal must confirm that group has stopped before the home releases the reservation.
 
-The home sends a Git bundle of an isolated task worktree. Before a turn finishes or an Althar tool acts, the home checks its current Git tree and receives the worker’s new commits and working files. The tool bridge reaches the session’s loopback MCP endpoint using its existing role token. A checkout that needs recovery stays on the worker.
+The home sends a Git bundle of an isolated task worktree, leaving out the history the worker’s copy of the project already holds (`apps/worker/src/agent_history.rs`). Before a turn finishes or an Althar tool acts, the home checks its current Git tree and receives the worker’s new commits and working files. The tool bridge reaches the session’s loopback MCP endpoint using its existing role token. A checkout that needs recovery stays on the worker.
 
 The standalone service and the Desktop utility process use the same worker
 listener, enrollment ledger and execution adapter in the runtime. Each
@@ -37,15 +53,15 @@ and project list before writing an enrollment grant.
 
 ## Storage and secrets
 
-`configuration.ts` stores version 1 configuration and refuses automatic worktree relocation or replacement of missing storage. `vault.ts` stores version 1 metadata, a key fingerprint, a random vault id and AES-256-GCM envelopes. Each secret uses a fresh 96-bit nonce; additional authenticated data binds format version, vault and secret name. Secret plaintext is limited to 1 MiB. Invalid/tampered ciphertext is unreadable, not silently absent. Initialization can create a random 32-byte key only before vault metadata exists. A missing/wrong key, desktop ciphertext without host metadata, unsafe ownership or permission modes fail closed. Changes to persisted formats need explicit versioned migration and recovery.
+`config/configuration.ts` stores version 1 configuration and refuses automatic worktree relocation or replacement of missing storage. `service/vault.ts` stores version 1 metadata, a key fingerprint, a random vault id and AES-256-GCM envelopes. Each secret uses a fresh 96-bit nonce; additional authenticated data binds format version, vault and secret name. Secret plaintext is limited to 1 MiB. Invalid/tampered ciphertext is unreadable, not silently absent. Initialization can create a random 32-byte key only before vault metadata exists. A missing/wrong key, desktop ciphertext without host metadata, unsafe ownership or permission modes fail closed. Changes to persisted formats need explicit versioned migration and recovery.
 
-`privateFiles.ts` reads bounded regular files without following final symlinks, rejects multiply linked master keys, and publishes private temporary files only after fsync. Initial creation is atomic and cannot overwrite an existing key. Replacements rename atomically and fsync the containing directory. Retried creation/deletion repeats the directory barrier even when the earlier change is already visible, so a failed fsync cannot be mistaken for durable success. Vault operations serialize through a semaphore and complete their bounded filesystem work before scope cleanup zeroes the key; an escaped service reference refuses use after its scope closes. JavaScript strings and provider SDK copies cannot be reliably erased; key buffers and intermediate plaintext buffers are erased where owned.
+`config/privateFiles.ts` reads bounded regular files without following final symlinks, rejects multiply linked master keys, and publishes private temporary files only after fsync. Initial creation is atomic and cannot overwrite an existing key. Replacements rename atomically and fsync the containing directory. Retried creation/deletion repeats the directory barrier even when the earlier change is already visible, so a failed fsync cannot be mistaken for durable success. Vault operations serialize through a semaphore and complete their bounded filesystem work before scope cleanup zeroes the key; an escaped service reference refuses use after its scope closes. JavaScript strings and provider SDK copies cannot be reliably erased; key buffers and intermediate plaintext buffers are erased where owned.
 
 The master key is outside the profile/backups/worktree roots, including canonicalized aliases. Operators must also keep it outside original source repositories, images and other exported folders. User input supplies paths, never raw secret values on command lines. Error messages do not echo unknown exceptions or sealed contents. Connector secrets use this vault; provider login stores remain the provider tools' own responsibility. Copying both key and ciphertext defeats this protection.
 
 ## Trust and lifecycle
 
-A fresh private socket launch secret grants `socket` authority. SSH access is not person authority. The host does not create a window connection, protected paired-client key or an approval bypass. Signed owner keys, version negotiation, revocation, durable admission and feed positions use the shared API's existing contracts. A public/private-network TLS listener is optional and separate from the private socket; no relay or remote filesystem is added. API health authenticates and reads connection information rather than probing agents; it is bounded to 10 seconds, or 30 seconds with readiness retry. Disk/crypto work uses asynchronous filesystem operations; no blocking subprocess runs on the host thread. Parsing is bounded by private-file size limits.
+A fresh private socket launch secret grants `socket` authority. SSH access is not person authority. The host does not create a window connection, protected paired-client key or an approval bypass. Signed owner keys, version negotiation, revocation, durable admission and feed positions use the shared API's existing contracts. A public/private-network TLS listener is optional and separate from the private socket, as is a link to Althar's relay; no remote filesystem is added. API health authenticates and reads connection information rather than probing agents; it is bounded to 10 seconds, or 30 seconds with readiness retry. Disk/crypto work uses asynchronous filesystem operations; no blocking subprocess runs on the host thread. Parsing is bounded by private-file size limits.
 
 The systemd unit delivers a private or OS-sealed credential, announces actual API readiness, rate-limits restart loops and terminates the full cgroup on shutdown. Helper arguments are passed without shell interpolation; unit paths escape systemd quoting/specifiers and suppress environment expansion in ExecStart. A small generated shell launcher uses fixed, quoted arguments and selects one immutable release for both Node and JavaScript. Installer writes only marked managed user units, reloads, and starts the home only when asked. It never changes lingering policy.
 
@@ -55,7 +71,7 @@ This is a trusted personal OS-user boundary. Same-user agents can access the use
 
 `updates/release.ts` authenticates bounded Ed25519 envelopes before using payload fields. The operator pins keys independently; HTTPS adds transport protection, not signing authority. Metadata binds semver, monotonically increasing sequence, expiry, Linux architecture, updater protocol, API/storage fingerprint, digest, compressed/unpacked size and file count. Previously installed authentic code can boot offline after expiry; activation checks freshness and anti-rollback again. The local bootstrap is explicitly trusted local code, with its entry digest recorded. Signing never changes runtime/client permission authority.
 
-`bundle.ts` captures bundled Node and its license plus the actual installed/locked, patched ACP dependency graph, preserving nested resolution. The build emits the application license and the notices of the third-party modules included in its JavaScript; both are required release assets. Releases target native Linux glibc x64/arm64. `preflight.ts` checks exact adapter versions and probes native binaries in an empty home with a minimal environment. `network.ts` streams bounded HTTPS downloads with timeouts, constrained redirects and digest verification. `archive.ts` validates the complete tar before extraction: no links, traversal, duplicates, special modes or path/type collisions; bounded inventory, decompression and metadata; private files and fsync before publication. `publish.ts` signs with a protected release-CI key held in memory and emits immutable archive/manifest assets. It never passes that key to provider subprocesses.
+`bundle.ts` captures bundled Node and its license plus the actual installed/locked, patched ACP dependency graph, preserving nested resolution. The build emits the application license and the notices of the third-party modules included in its JavaScript; both are required release assets. Releases target native Linux glibc x64/arm64. `preflight.ts` checks exact adapter versions and probes native binaries in an empty home with a minimal environment. `network/network.ts` streams bounded HTTPS downloads with timeouts, constrained redirects and digest verification. `archive.ts` validates the complete tar before extraction: no links, traversal, duplicates, special modes or path/type collisions; bounded inventory, decompression and metadata; private files and fsync before publication. `publish.ts` signs with a protected release-CI key held in memory and emits immutable archive/manifest assets. It never passes that key to provider subprocesses.
 
 ```mermaid
 flowchart TD
@@ -91,7 +107,7 @@ There is no graphical interface in this app. Help, safe actionable errors, JSON 
 
 ## Direct ingress and operator pairing
 
-`network.ts` persists explicit origin, IP bind address, port and private TLS
+`network/network.ts` persists explicit origin, IP bind address, port and private TLS
 file paths in versioned `network.json`. It validates the certificate/key pair
 and canonical key location outside profile/worktree storage. The host reads
 this configuration independently of service/update launcher flags. It starts
@@ -101,7 +117,7 @@ changes require an explicit restart; key rotation requires re-pairing clients.
 
 The shared runtime's `DevicePairings` stores at most 32 invitation hashes for
 five minutes, serialized claims and durable socket-authority registrations.
-`pairing.ts` is the local operator API client for issuing codes, paged device
+`network/pairing.ts` is the local operator API client for issuing codes, paged device
 listing and revocation. The local OS-user boundary may issue connection-only
 keys; it cannot mint person authority through this path. Both the invitation
 and WSS proof bind the home, with one-use authentication nonces. Network
@@ -115,3 +131,20 @@ WebSocket upgrade, disables compression, owns keepalive/teardown and reuses
 the shared RPC's admission, receipts, history and authorization. Device
 revocation closes live connections and every call rechecks credentials.
 Desktop/host updates remain independent; existing updater recovery rules hold.
+
+## Phones through Althar's relay
+
+`network/relay.ts` reads the private file `configure-network --relay` names, strictly:
+a version, the pass and relay key paths, and optionally the relay's domain
+and a certificate authority, nothing else. Each file is the host user's own,
+mode 0600, one link, outside project storage, and the 32-byte relay key
+outside the profile too, as the worker relay's files are. Configuring refuses
+a pass that isn't one, is for another relay key, or has ended; the starting
+home refuses one for another home, and waits for a renewal of one that has
+ended since. The home serves the runtime's relayed door and link
+(`serveRelay`) with the network listener's certificate and key, so a phone
+pins the same key either way, and reads the pass file again for each
+renewal. `pair` puts the running home's relay names, from its connection
+information, in each code. The link and the door are bounded and described
+in [transport-node](../../packages/transport-node/ARCHITECTURE.md#the-relay-link);
+the relay's own contract is [PROTOCOL.md](../relay/PROTOCOL.md).

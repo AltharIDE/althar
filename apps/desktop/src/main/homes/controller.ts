@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 
-import { API_VERSION, ClientDeviceId, ClientIdentity, HomeId, PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
+import { API_VERSION, ClientDeviceId, ClientIdentity, HomeId, homeVersionWords, PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
 import { Schema } from 'effect'
 
-import type { CheckedHome, HomeProjects, HomeState, HomesOverview, RemoteHome, SshHomeTarget, WindowHome } from '../../homes'
+import type { CheckedHome, HomeProjects, HomeState, HomesOverview, RemoteHome, SshHomeTarget, WindowHome } from '../../homes/homes'
 import { type HomeGlances, reportedProjects } from './glances'
 import { homeName, homeTarget, type homeStore } from './store'
 
@@ -41,8 +41,11 @@ export interface HomeControllerOptions {
   readonly store: ReturnType<typeof homeStore>
   readonly pair?: (code: string, name: string, signal: AbortSignal) => Promise<RemoteHome>
   readonly inspect: (target: SshHomeTarget, signal: AbortSignal) => Promise<HostStatus>
-  /** Its window, opened or brought forward: on a project where one is given, or on New project where `fresh`. */
-  readonly open: (home: WindowHome, projectId?: string, fresh?: boolean) => void
+  /**
+   * Its window, in the place of the window that asked (`from`, its web contents' id) or `apart` in one of its own: on a
+   * project where one is given, or on New project where `fresh` (windows/windows.ts, `openHome`).
+   */
+  readonly open: (home: WindowHome, projectId: string | undefined, fresh: boolean, from: number, apart: boolean) => void
   readonly changed: (owner: number, state: HomeState) => void
   /** What the chip's menu and Manage homes show changed: the saved homes, a window and how it stands, or a home's projects. */
   readonly overviewChanged?: () => void
@@ -178,7 +181,8 @@ export const homeController = ({
         await store.save(home)
         paired = true
         overviewChanged()
-        if (accepting && !stop.signal.aborted && windows.get(owner)?.page === page) open({ kind: 'https', home })
+        if (accepting && !stop.signal.aborted && windows.get(owner)?.page === page)
+          open({ kind: 'https', home }, undefined, false, owner, false)
       } finally {
         activeInspections.delete(stop)
         if (inspecting.get(owner) === stop) inspecting.delete(owner)
@@ -199,8 +203,8 @@ export const homeController = ({
       try {
         const status = Schema.decodeUnknownSync(statusSchema)(await inspect(target, stop.signal))
         if (stop.signal.aborted || !windows.has(owner)) throw notAvailable()
-        if (status.apiVersion !== API_VERSION)
-          throw new Error(`This host uses API ${status.apiVersion}; this app uses API ${API_VERSION}. Update them before connecting.`)
+        // A home of another major version says which of the two to update.
+        if (status.apiVersion !== API_VERSION) throw new Error(homeVersionWords(status.apiVersion))
         const checkId = randomUUID()
         checks.set(checkId, { owner, target, status, expires: now() + 5 * 60_000 })
         verified = true
@@ -226,7 +230,7 @@ export const homeController = ({
       // Saving settings may outlive its window, but cannot open a replacement window after the caller closed.
       if (accepting && windows.get(owner)?.page === page) {
         opening(home)
-        open({ kind: home.https === undefined ? 'ssh' : 'https', home })
+        open({ kind: home.https === undefined ? 'ssh' : 'https', home }, undefined, false, owner, false)
       }
     },
     /** A checked home saved beside the others, as Manage homes offers for a host with another home on it: no window opens. */
@@ -242,20 +246,21 @@ export const homeController = ({
       })
       overviewChanged()
     },
-    open: async (owner: number, id: unknown, project?: unknown, fresh?: unknown) => {
+    /** A home, from a window: in its place, or `apart` in a window of its own. */
+    open: async (owner: number, id: unknown, project?: unknown, fresh?: unknown, apart?: unknown) => {
       available()
       if (!windows.has(owner)) throw new Error('This window is no longer open.')
       const projectId = projectIdOf(project)
       const page = windows.get(owner)?.page
       if (id === 'local') {
-        open({ kind: 'local' }, projectId, fresh === true)
+        open({ kind: 'local' }, projectId, fresh === true, owner, apart === true)
         return
       }
       const home = (await store.list()).find((one) => one.id === id)
       if (home === undefined) throw new Error('This saved home was forgotten. Check its host to connect again.')
       if (accepting && windows.get(owner)?.page === page) {
         opening(home)
-        open({ kind: home.https === undefined ? 'ssh' : 'https', home }, projectId, fresh === true)
+        open({ kind: home.https === undefined ? 'ssh' : 'https', home }, projectId, fresh === true, owner, apart === true)
       }
     },
     rename: async (owner: number, id: unknown, name: unknown) => {

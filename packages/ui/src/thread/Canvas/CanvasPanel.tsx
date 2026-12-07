@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 import { type ReactNode, type Ref, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -342,10 +342,10 @@ export function CanvasPanel({
 }
 
 /** A picture on a canvas, an SVG's or a picture's: at its own size, or the panel's where that is smaller, on the page's ground. */
-export function CanvasPicture({ src, alt }: { src: string; alt: string }) {
+export function CanvasPicture({ src, alt, onLoad }: { src: string; alt: string; onLoad?: () => void }) {
   return (
     <div className={s.picture}>
-      <img src={src} alt={alt} />
+      <img src={src} alt={alt} onLoad={onLoad} />
     </div>
   )
 }

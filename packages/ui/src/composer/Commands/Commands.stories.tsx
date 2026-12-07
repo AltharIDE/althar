@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { MODEL_LIST, model } from '../../fixtures/models'
+import { MODEL_LIST, model } from '../../fixtures/world/models'
 import { Composer } from '../Composer/Composer'
 import { ModelPick } from '../ModelPick/ModelPick'
 import type { CommandDetail, CommandOption, ComposerCommand } from './commands'
