@@ -16,7 +16,9 @@ import { launch, openFirstProject, shownWindows, still, windowIdOf } from './sup
  * window on it last read them), and changes a home's connection in place.
  * Then going to the saved home in place: its window takes this one's place,
  * this computer's parked behind it, and Go back, its own menu, or Open in a
- * new window from Manage homes. Its screenshots are the chip's evidence
+ * new window from Manage homes. Then picks made faster than a home's window
+ * draws, which only the latest takes the place for. Its screenshots are the
+ * chip's evidence
  * (test-results/homes-manage-*.png, homes-in-place-*.png).
  */
 
@@ -160,6 +162,56 @@ test('leads the bar with this computer once a home is saved, and Manage homes by
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
     await page.getByRole('menuitem', { name: 'Open in a new window' }).click()
     await expect.poll(() => shownWindows(electronApp)).toEqual([local, away].toSorted((a, b) => a - b))
+  } finally {
+    await electronApp.close()
+  }
+})
+
+test('takes the place for the person’s latest pick, however quickly they pick before a home’s window has drawn', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const projects = join(home, 'Projects')
+  mkdirSync(projects)
+  const profile = join(home, 'profile')
+  mkdirSync(profile, { mode: 0o700 })
+  const studio = {
+    id: `remote_${'c3'.repeat(16)}`,
+    name: 'studio',
+    homeId: `home_${'d4'.repeat(16)}`,
+    ssh: { target: 'me@studio.invalid' },
+  }
+  writeFileSync(join(profile, 'homes.json'), JSON.stringify({ version: 1, homes: [saved, studio] }), { mode: 0o600 })
+  const { electronApp, page } = await launch(home)
+  try {
+    await openFirstProject(electronApp, page, repository(projects))
+    const local = await windowIdOf(electronApp, page)
+    // Picks made from this computer's window one after another, each before the window the first opens has drawn.
+    const pick = (...ids: string[]) =>
+      page.evaluate((all) => {
+        for (const id of all) void window.althar.homes!.open(id)
+      }, ids)
+    const renderers = () => electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))
+
+    // The same home twice: one window, which takes the place once drawn, and Go back gives it back.
+    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
+    await pick(saved.id, saved.id)
+    const hetzner = await opened
+    const away = await windowIdOf(electronApp, hetzner)
+    await expect(hetzner.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
+    await expect.poll(() => shownWindows(electronApp)).toEqual([away])
+    expect(renderers()).toHaveLength(2)
+    await hetzner.getByRole('button', { name: 'Go back', exact: true }).click()
+    await expect.poll(() => shownWindows(electronApp)).toEqual([local])
+
+    // Another home, then the first again at once: the first takes the place now, and the other, drawn after, waits
+    // behind it; going back goes where the person was, never to the home they didn't stay on.
+    const next = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page && candidate !== hetzner })
+    await pick(studio.id, saved.id)
+    const overtaken = await next
+    await expect(overtaken.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
+    await expect.poll(() => shownWindows(electronApp)).toEqual([away])
+    expect(renderers()).toHaveLength(3)
+    await hetzner.getByRole('button', { name: 'Go back', exact: true }).click()
+    await expect.poll(() => shownWindows(electronApp)).toEqual([local])
   } finally {
     await electronApp.close()
   }

@@ -810,9 +810,14 @@ Home.
   connection and cache apart, as before; one page holding every home would
   have had to give that up. Closing the window closes every home parked
   behind it; a home's window that can't connect offers Go back instead, which
-  gives the place back to the window it came from. On macOS, a window taking a full-screen window's place goes full
-  screen, and the one it replaced leaves full screen before it hides, as a
-  hidden window can't leave its own space.
+  gives the place back to the window it came from. A home's new window takes
+  the place once it has drawn, so the place never shows an empty page, and
+  only while it's still the person's latest pick there: one overtaken by a
+  quicker pick waits parked, drawn, and Go back returns to where the person
+  was, never to a home they didn't stay on. On macOS, a window taking a
+  full-screen window's place goes full screen, and the one it replaced leaves
+  full screen before it hides, as a hidden window can't leave its own space,
+  unless the person has come back to it by then.
 - **Two side by side is still a press away.** Picked with ⌘, Ctrl or Shift
   held, or with Open in a new window in Manage homes, a home opens in a window
   of its own beside this one.

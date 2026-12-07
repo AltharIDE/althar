@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import { type Placed, takePlace, windowPlaces } from '../../../src/main/windows/windowPlaces'
 
-/** A window as taking a place sees it: where it is, how it stands, and what was done to it, in order. */
+/**
+ * A window as taking a place sees it: where it is, how it stands, and what was done to it, in order. Full screen takes
+ * a moment, as the system's transition does: asked for, it is only had once `entered` or `left` says so.
+ */
 const windowAt = (
   name: string,
   at: Electron.Rectangle,
@@ -10,11 +13,16 @@ const windowAt = (
 ) => {
   const done: string[] = []
   let bounds = at
-  let leaving: (() => void) | undefined
-  const window: Placed & { done: string[]; leave: () => void; bounds: () => Electron.Rectangle } = {
+  const listeners = { 'enter-full-screen': [] as (() => void)[], 'leave-full-screen': [] as (() => void)[] }
+  const transition = (into: boolean, event: keyof typeof listeners) => () => {
+    full = into
+    for (const listener of listeners[event].splice(0)) listener()
+  }
+  const window: Placed & { done: string[]; entered: () => void; left: () => void; bounds: () => Electron.Rectangle } = {
     done,
     bounds: () => bounds,
-    leave: () => leaving?.(),
+    entered: transition(true, 'enter-full-screen'),
+    left: transition(false, 'leave-full-screen'),
     getBounds: () => bounds,
     getNormalBounds: () => (maximized || full ? { x: 40, y: 30, width: 1100, height: 760 } : bounds),
     setBounds: (next) => {
@@ -36,16 +44,13 @@ const windowAt = (
       done.push(`${name}:restore`)
     },
     isFullScreen: () => full,
-    setFullScreen: (on) => {
-      full = on
-      done.push(`${name}:full ${on ? 'on' : 'off'}`)
-    },
+    setFullScreen: (on) => done.push(`${name}:full ${on ? 'on' : 'off'}`),
     show: () => done.push(`${name}:show`),
     showInactive: () => done.push(`${name}:show inactive`),
     focus: () => done.push(`${name}:focus`),
     hide: () => done.push(`${name}:hide`),
-    once: (_event, listener) => {
-      leaving = listener
+    once: (event: keyof typeof listeners, listener: () => void) => {
+      listeners[event].push(listener)
     },
   }
   return window
@@ -82,8 +87,32 @@ describe('a home’s window taking another’s place', () => {
     takePlace(local, studio, false)
     expect(studio.done).toEqual(['studio:bounds 40,30 1100×760', 'studio:show', 'studio:focus', 'studio:full on'])
     expect(local.done).toEqual(['local:full off'])
-    local.leave()
+    local.left()
     expect(local.done).toEqual(['local:full off', 'local:hide'])
+  })
+
+  it('stays shown where the person came back to it before it had left full screen, which it takes back from the other', () => {
+    const local = windowAt('local', AT, { full: true })
+    const studio = windowAt('studio', AT)
+    const away = new Set(['local'])
+    takePlace(local, studio, false, () => away.has('local'))
+    // Back to This Mac at once: studio is still entering full screen, and This Mac still leaving it.
+    away.delete('local')
+    away.add('studio')
+    takePlace(studio, local, false, () => away.has('studio'))
+    local.left()
+    local.entered()
+    studio.entered()
+    studio.left()
+    expect(local.done).toEqual(['local:full off', 'local:bounds 40,30 1100×760', 'local:show', 'local:focus', 'local:full on'])
+    expect(studio.done).toEqual([
+      'studio:bounds 40,30 1100×760',
+      'studio:show',
+      'studio:focus',
+      'studio:full on',
+      'studio:full off',
+      'studio:hide',
+    ])
   })
 
   it('takes no focus in a quiet run', () => {
@@ -95,18 +124,111 @@ describe('a home’s window taking another’s place', () => {
 })
 
 describe('which windows share a place', () => {
-  it('parks a window opened beside another until it takes the place, and the other after', () => {
+  it('has a window opened beside another coming, neither shown nor parked, until it has drawn and takes the place', () => {
     const places = windowPlaces<string>()
     places.add('local')
     places.add('studio', 'local')
-    expect(places.isParked('studio')).toBe(true)
-    expect(places.isParked('local')).toBe(false)
-    expect(places.shownBy('studio')).toBe('local')
-    places.shown('studio', 'local')
+    expect(places.isComing('studio')).toBe(true)
     expect(places.isParked('studio')).toBe(false)
+    expect(places.isShown('studio')).toBe(false)
+    expect(places.isShown('local')).toBe(true)
+    expect(places.shownBy('studio')).toBe('local')
+    expect(places.behind('local')).toBeUndefined()
+    expect(places.ready('studio')).toBe('local')
+    places.shown('studio', 'local')
+    expect(places.isShown('studio')).toBe(true)
     expect(places.isParked('local')).toBe(true)
     expect(places.shownBy('local')).toBe('studio')
     expect(places.together('local', 'studio')).toBe(true)
+  })
+
+  it('still has a window picked again as it draws take the place once drawn', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('studio', 'local')
+    places.ask('studio', 'local')
+    expect(places.isComing('studio')).toBe(true)
+    expect(places.ready('studio')).toBe('local')
+  })
+
+  it('parks a window still drawing once drawn where a later pick overtook it, the later taking the place', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('studio', 'local')
+    places.add('cloud', 'local')
+    expect(places.ready('studio')).toBeUndefined()
+    expect(places.isParked('studio')).toBe(true)
+    expect(places.ready('cloud')).toBe('local')
+    places.shown('cloud', 'local')
+    // Back from the cloud goes to This Mac, where the person was, not studio, which they never saw.
+    expect(places.behind('cloud')).toBe('local')
+  })
+
+  it('parks a window overtaken that draws after the later pick has taken the place', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('studio', 'local')
+    places.add('cloud', 'local')
+    expect(places.ready('cloud')).toBe('local')
+    places.shown('cloud', 'local')
+    expect(places.ready('studio')).toBeUndefined()
+    expect(places.isParked('studio')).toBe(true)
+    expect(places.shownBy('studio')).toBe('cloud')
+    expect(places.behind('cloud')).toBe('local')
+  })
+
+  it('parks a window still drawing once drawn where the person went to a parked one first', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('cloud', 'local')
+    places.ready('cloud')
+    places.shown('cloud', 'local')
+    places.shown('local', 'cloud')
+    places.add('studio', 'local')
+    places.shown('cloud', 'local')
+    expect(places.ready('studio')).toBeUndefined()
+    expect(places.isParked('studio')).toBe(true)
+    expect(places.shownBy('studio')).toBe('cloud')
+  })
+
+  it('has a window still drawing that was asked for apart show on its own once drawn', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('studio', 'local')
+    places.apart('studio')
+    expect(places.isComing('studio')).toBe(false)
+    expect(places.ready('studio')).toBeUndefined()
+    expect(places.isShown('studio')).toBe(true)
+    expect(places.together('local', 'studio')).toBe(false)
+  })
+
+  it('has a window still drawing asked for from another window take that one’s place instead', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('studio', 'local')
+    places.add('apart')
+    places.ask('studio', 'apart')
+    expect(places.together('studio', 'local')).toBe(false)
+    expect(places.ready('studio')).toBe('apart')
+  })
+
+  it('closes a window still drawing with the window shown in its place', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('studio', 'local')
+    expect(places.gone('studio')).toEqual([])
+    places.add('studio', 'local')
+    expect(places.gone('local')).toEqual(['studio'])
+  })
+
+  it('asks nothing of a window that isn’t coming', () => {
+    const places = windowPlaces<string>()
+    places.add('local')
+    places.add('apart')
+    places.ask('apart', 'local')
+    expect(places.together('apart', 'local')).toBe(false)
+    expect(places.ready('apart')).toBeUndefined()
+    expect(places.isShown('apart')).toBe(true)
   })
 
   it('moves a window parked in one place to another it’s asked into', () => {

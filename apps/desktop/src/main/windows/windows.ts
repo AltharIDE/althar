@@ -170,7 +170,8 @@ export const startWindows = (options: WindowsOptions) => {
   const swap = (from: BrowserWindow, to: BrowserWindow) => {
     const shown = places.isParked(from) ? (places.shownBy(from) ?? from) : from
     places.shown(to, shown)
-    takePlace(shown, to, quiet)
+    // Leaving full screen, it hides once it has, unless the person has come back to it by then.
+    takePlace(shown, to, quiet, () => standing(shown) && places.isParked(shown))
     focusedLast(windows, to)
   }
 
@@ -184,8 +185,16 @@ export const startWindows = (options: WindowsOptions) => {
     window.setBounds({ x: x + 28, y: y + 28, width, height })
   }
 
-  /** Brings a window forward; where it's parked, it takes its place back from the window shown there. */
+  /**
+   * Brings a window forward; where it's parked, it takes its place back from the window shown there, and where it's
+   * coming, it's the latest pick there, to take the place once it has drawn.
+   */
   const reveal = (window: BrowserWindow) => {
+    if (places.isComing(window)) {
+      places.ask(window)
+      if (!quiet) app.focus({ steal: true })
+      return { window, fresh: false }
+    }
     const shown = places.isParked(window) ? places.shownBy(window) : undefined
     if (shown === undefined || !standing(shown)) {
       places.apart(window)
@@ -201,7 +210,7 @@ export const startWindows = (options: WindowsOptions) => {
     return { window, fresh: false }
   }
 
-  /** Opens a window on a home, this computer's where none is said; `beside` a window, parked behind it until it takes its place. */
+  /** Opens a window on a home, this computer's where none is said; `beside` a window, coming in its place until it has drawn. */
   const open = (home: WindowHome = { kind: 'local' }, beside?: BrowserWindow) => {
     const partition = homePartition(home)
     const window = new BrowserWindow({
@@ -250,10 +259,16 @@ export const startWindows = (options: WindowsOptions) => {
     window.webContents.on('dom-ready', () => options.connect(window))
     // A document of the window's gone, as it reloads when the runtime restarts, takes with it what said where its pages show: they hide until the new one says.
     window.webContents.on('did-navigate', () => options.hidePages(window))
-    // Opened beside a window, it takes that window's place once it has drawn, so the place never shows an empty page.
+    // Opened beside a window, it takes the place once it has drawn, so the place never shows an empty page: where it's still
+    // the person's latest pick there. Overtaken by a later one, it waits parked behind, drawn; apart, it shows on its own.
     window.once('ready-to-show', () => {
-      if (beside !== undefined && standing(beside) && places.isParked(window)) return swap(beside, window)
-      places.apart(window)
+      if (!standing(window)) return
+      const from = places.ready(window)
+      if (from !== undefined) {
+        if (standing(from)) swap(from, window)
+        return
+      }
+      if (places.isParked(window)) return
       if (quiet) window.showInactive()
       else window.show()
     })
@@ -285,7 +300,7 @@ export const startWindows = (options: WindowsOptions) => {
    */
   const forwardLocal = () => {
     const available = [...availableWindows(local(), closingWindows)]
-    const window = available.findLast((one) => !places.isParked(one)) ?? available.at(-1)
+    const window = available.findLast(places.isShown) ?? available.at(-1)
     if (window === undefined)
       return bringForward(
         new Set<BrowserWindow>(),
@@ -298,7 +313,7 @@ export const startWindows = (options: WindowsOptions) => {
 
   /** Brings Althar's window forward as it is, on whatever home it's on, from wherever the person is: this computer's where none shows. */
   const forward = () => {
-    const shown = new Set([...availableWindows(windows, closingWindows)].filter((window) => !places.isParked(window)))
+    const shown = new Set([...availableWindows(windows, closingWindows)].filter(places.isShown))
     return shown.size > 0
       ? bringForward(
           shown,
@@ -374,6 +389,15 @@ export const startWindows = (options: WindowsOptions) => {
       }
       if (existing !== undefined) {
         if (existing === asking) return tellIt(existing, false)
+        // Still drawing: picked again, it's the latest pick where it was asked from, to take that place once drawn; apart,
+        // it shows on its own once drawn.
+        if (places.isComing(existing)) {
+          if (apart) {
+            places.apart(existing)
+            beside(existing, asking)
+          } else places.ask(existing, asking)
+          return tellIt(existing, existing.webContents.isLoading())
+        }
         if (asking !== undefined && !apart && places.isParked(existing)) swap(asking, existing)
         else if (apart && places.isParked(existing)) {
           places.apart(existing)
@@ -427,10 +451,12 @@ export const startWindows = (options: WindowsOptions) => {
         const current = options.homeOf(one.webContents.id)
         return current.kind !== 'local' && current.home.homeId === homeId
       })
-      const window = on.findLast((one) => !places.isParked(one)) ?? on.at(-1)
+      const window = on.findLast(places.isShown) ?? on.at(-1)
       if (window === undefined) return
       reveal(window)
-      tell(window.webContents, 'althar:open', threadId, false)
+      const send = () => tell(window.webContents, 'althar:open', threadId, false)
+      if (window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
+      else send()
     },
     /** Opens Manage homes in the window in front, or in Althar's window brought forward. */
     showHomes: () => {

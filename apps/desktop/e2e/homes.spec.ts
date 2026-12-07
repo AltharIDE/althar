@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { budget } from '@althar/testing/budget'
 import { expect, test } from '@playwright/test'
 import { launch, openFirstProject, say, shownWindows, startTask, still, windowIdOf } from './support'
 import { repository } from '../tests/repository'
@@ -170,6 +171,9 @@ test('checks an SSH home, isolates its window and local services, and reconnects
     await manage.getByLabel('Name', { exact: true }).press('Enter')
     await manage.getByRole('button', { name: 'Done', exact: true }).click()
     await expect(remote.getByRole('button', { name: 'Fixture VPS, over SSH. Computers', exact: true })).toBeVisible()
+    // Something half said in the home's window, which waits there while the window is parked.
+    const draft = 'Keep this while I look at this computer'
+    await remote.getByRole('textbox', { name: /^Tell .* something/ }).fill(draft)
     // Back to this computer from the home's menu: its window takes the place back, as it was, its task still running.
     await remote.getByRole('button', { name: 'Fixture VPS, over SSH. Computers', exact: true }).click()
     await remote.getByRole('menuitem', { name: /^This (Mac|PC|computer)/ }).click()
@@ -181,6 +185,28 @@ test('checks an SSH home, isolates its window and local services, and reconnects
     expect(await page.evaluate(() => window.althar.homes!.list())).toHaveLength(1)
     // The home's window parked behind it is still on its home, connected.
     expect(await remote.evaluate(async () => (await window.althar.homes!.state()).connection)).toBe('connected')
+    // A task there comes to ask the person while its window is parked: this computer's Home says so, read live from
+    // the parked window, and going there brings the window back as it was, on its project, the draft in its composer.
+    await startTask(page, 'Ask over SSH', '[lead:ask]')
+    await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
+    const waiting = page
+      .getByRole('navigation', { name: 'In your other homes' })
+      .getByRole('button', { name: /^Fixture VPS, (1 thing needs|\d+ things need) you there$/ })
+    await expect(waiting).toBeVisible()
+    await still(page)
+    await page.screenshot({ path: 'test-results/homes-flow-06-elsewhere.png', scale: 'css' })
+    await waiting.click()
+    await expect.poll(() => shownWindows(electronApp)).toEqual([await windowIdOf(electronApp, remote)])
+    await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
+    await expect(remote.getByRole('textbox', { name: /^Tell .* something/ })).toHaveValue(draft)
+    await expect(remote.getByRole('region', { name: 'Needs you', exact: true }).getByText('Ask over SSH').first()).toBeVisible()
+    // Its chip names its own home again, no longer going to this computer: at once where the window hid or lost focus,
+    // which a quiet run's never do, so here once going has waited its longest.
+    await expect(remote.getByRole('button', { name: 'Fixture VPS, over SSH. Computers', exact: true })).toBeVisible({
+      timeout: budget.medium,
+    })
+    await still(remote)
+    await remote.screenshot({ path: 'test-results/homes-flow-07-back-to-home.png', scale: 'css' })
   } finally {
     await electronApp.close()
     daemon.kill('SIGTERM')
