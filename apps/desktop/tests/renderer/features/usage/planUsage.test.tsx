@@ -235,6 +235,22 @@ describe('what the window says of a plan', () => {
     expect(planOf(planUsage([copilot]), NOW).agents).toEqual([])
   })
 
+  it('shows Copilot CLI’s premium requests as its month, under its mark, and no row where they couldn’t be read, as before', () => {
+    const month = usageAccount({
+      ...copilot,
+      agentName: 'GitHub Copilot CLI',
+      source: 'agent',
+      observedAt: '2026-10-15T10:00:00.000Z',
+      noReading: null,
+      windows: [{ kind: 'monthly', label: null, usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z' }],
+    })
+    const [row] = planOf(planUsage([month, claudeBoth]), NOW).agents.toReversed()
+    expect(row).toMatchObject({ id: 'copilot', name: 'GitHub Copilot CLI', brand: 'github-copilot', left: 60, limit: 'monthly limit' })
+    expect(row?.accounts[0]?.windows).toMatchObject([{ id: 'monthly', label: 'Month', left: 60 }])
+    // Its server couldn't say: it says nothing in the bar, as before Althar asked it.
+    expect(planOf(planUsage([copilot, claudeBoth]), NOW).agents.map((agent) => agent.id)).toEqual(['claude-code'])
+  })
+
   it('shows OpenCode Go connected where an old account’s key was refused and a new account’s works, and where its first read failed', () => {
     const goWindows = [{ kind: 'weekly' as const, label: null, usedPercent: 42, resetsAt: WEEK }]
     const again = { kind: 'sign_in_again' as const, message: 'OpenCode Go needs signing in again.' }

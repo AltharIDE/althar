@@ -20,7 +20,7 @@ import { Agents, RuntimeConfig } from '../../store/instance/config'
 import { isAgentOff } from '../../agents/models/preferences'
 import { NotConnected } from '../../connections/connections'
 import { Connectivity } from '../../connections/connectivity'
-import { envelope } from '../../store/records/envelope'
+import { type DecisionSender, envelope } from '../../store/records/envelope'
 import { NoChangeToOpen, NotFound, PushRefused, SessionFailed, ShipRefused } from '../../kit/errors/errors'
 import { evidenceForReview } from '../../store/artifacts/evidence'
 import { externalWaitOf } from './externalWaits'
@@ -139,6 +139,8 @@ export class Runs extends Context.Service<
       readonly sender?: MessageSender | undefined
       /** Given again after a restart: one this command answered, whose step Althar stopped before carrying on, goes on. */
       readonly afterRestart?: boolean
+      /** Where its decision keeps it came from, where that isn't `sender`: the command line, whose messages are a window's. */
+      readonly from?: DecisionSender
     }): Effect.Effect<void, unknown>
     /**
      * Carries on the run a task's stop suspended, from the step it was on:
@@ -156,6 +158,7 @@ export class Runs extends Context.Service<
      */
     answer(input: {
       readonly envelope: CommandEnvelope
+      readonly sender?: DecisionSender
       readonly attentionId: string
       readonly answers: Readonly<Record<string, FieldAnswer>>
     }): Effect.Effect<void, unknown>

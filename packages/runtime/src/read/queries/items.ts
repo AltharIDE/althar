@@ -3,6 +3,7 @@ import { isAbsolute, sep } from 'node:path'
 
 import {
   AllowedBy,
+  AnsweredFrom,
   AttachedFile,
   AutomationCard,
   CheckLogShown,
@@ -147,6 +148,8 @@ export interface ItemRow {
   /** For a refused tool call: why it was, and who decided: Althar's rules, the lead or the person. */
   readonly reason?: string | null
   readonly decidedBy?: 'rules' | 'coordinator' | 'person' | null
+  /** For a tool call that asked, or a question: where the person answered it, as JSON; null where Althar did, or it wasn't kept. */
+  readonly answeredFrom?: string | null
   /** For a question: its call's state and payload, where its answer is. */
   readonly questionState?: string | null
   readonly questionPayload?: string | null
@@ -159,6 +162,15 @@ export interface ItemRow {
 
 const decodeAnswers = Schema.decodeUnknownOption(Schema.Record(Schema.String, FieldAnswer))
 const decodeAllowedBy = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(AllowedBy)))
+
+const decodeAnsweredFrom = Schema.decodeUnknownOption(Schema.fromJsonString(AnsweredFrom))
+
+/** Where the person answered a call or a question, where their decision kept it. */
+const answeredFromOf = (row: ItemRow) =>
+  Option.match(row.answeredFrom == null ? Option.none() : decodeAnsweredFrom(row.answeredFrom), {
+    onNone: () => ({}),
+    onSome: (answeredFrom) => ({ answeredFrom }),
+  })
 
 /** The first of the allow rules a decision keeps, or none where it keeps none. */
 const allowedByOf = (rule: string | null | undefined) =>
@@ -262,6 +274,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           declined: row.decision === 'reject',
           ...(row.decision === 'reject' && row.decidedBy ? { declinedBy: row.decidedBy } : {}),
           ...(row.decision === 'reject' && row.reason ? { declinedWhy: row.reason } : {}),
+          ...answeredFromOf(row),
           ...(row.asks === 1 ? { asks: true } : {}),
           ...(allowedBy === undefined ? {} : { allowedBy }),
           ...skillOf(content.skill),
@@ -427,6 +440,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           toolCallId: toolCallId === '' ? null : toolCallId,
           state,
           answers: state === 'answered' ? Option.getOrNull(decodeAnswers(field(payload, 'answers'))) : null,
+          ...(state === 'answered' ? answeredFromOf(row) : {}),
           withdrawn: state === 'withdrawn' ? (text(payload, 'withdrawn') === 'turn' ? 'turn' : 'task') : null,
         },
       }
