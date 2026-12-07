@@ -311,6 +311,11 @@ describe('an aside’s quote and a refused move', () => {
     expect(onDrop).toHaveBeenCalledOnce()
   })
 
+  it('shows a quote of code as its words, without the fences, backticks and quote marks its Markdown has', () => {
+    render(<AsideQuote quote={'Add the column to `retries`:\n\n> Twice.\n\n```\nalter table retries\n```'} onDrop={vi.fn()} />)
+    expect(screen.getByText('Add the column to retries: Twice. alter table retries')).toBeTruthy()
+  })
+
   it('shows why starting failed and lets the person dismiss it', async () => {
     const { client } = fakeClient()
     const { result } = renderHook(() => useAsideMoves(client, null))

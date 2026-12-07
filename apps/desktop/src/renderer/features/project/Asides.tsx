@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, us
 import type { QueryClient } from '@tanstack/react-query'
 
 import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
+import { asQuote } from '@althar/ui/composer'
 import { Icon } from '@althar/ui/foundations'
 import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
 import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
@@ -250,14 +251,8 @@ export const asideTitle = (words: string) => {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), TITLE / 2)).trimEnd()}…`
 }
 
-/** The person's words to start an aside with, under what they quoted of the coordinator. */
-export const asideWords = (words: string, quote: string | null) =>
-  quote === null
-    ? words
-    : `${quote
-        .split('\n')
-        .map((line) => `> ${line}`)
-        .join('\n')}\n\n${words}`
+/** The person's words to start an aside with, under what they quoted of the coordinator, quoted as a composer quotes it. */
+export const asideWords = (words: string, quote: string | null) => (quote === null ? words : `${asQuote(quote)}\n\n${words}`)
 
 /** Whether two leads are the same agent, model and effort. */
 const sameLead = (a: PlanStep, b: PlanStep) => a.agentId === b.agentId && a.model === b.model && (a.effort ?? null) === (b.effort ?? null)
@@ -675,12 +670,21 @@ export function AsideConversation({
   )
 }
 
+/** A quote's words as its few lines over the composer read them: its code's fences, its backticks and its quote marks left out. */
+const glimpseOf = (quote: string) =>
+  quote
+    .split('\n')
+    .filter((line) => !/^`{3,}\s*$/.test(line))
+    .map((line) => line.replace(/^(?:>\s?)+/, ''))
+    .join('\n')
+    .replace(/`+/g, '')
+
 /** What a new aside quotes of the coordinator, over the composer, with a way to drop it. */
 export function AsideQuote({ quote, onDrop }: { quote: string; onDrop: () => void }) {
   return (
     <div className={s.quote}>
       <Icon name="quote" size={12} />
-      <span className={s.quoteText}>{quote}</span>
+      <span className={s.quoteText}>{glimpseOf(quote)}</span>
       <IconButton icon="close" size="small" label={asidesText.dropQuote} onClick={onDrop} />
     </div>
   )

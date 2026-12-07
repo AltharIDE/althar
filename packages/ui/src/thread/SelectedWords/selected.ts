@@ -7,7 +7,8 @@
  * several of its messages, or several turns, holds each one's words, a blank
  * line apart. A block of code stays one, fenced; code in a line keeps its
  * backticks; a list's items and a table's rows keep a line each. What is
- * there only for a screen reader (where a link opens) isn't said.
+ * there only for a screen reader (where a link opens) isn't said, nor what is
+ * folded away (thinking, or a round's work, opened once and folded again).
  */
 
 /** How much of what is selected is kept: past it, the words are cut, with an ellipsis. */
@@ -47,9 +48,13 @@ const joined = (pieces: ReadonlyArray<Piece>): Piece => {
   return { text, apart }
 }
 
-/** Text there only for a screen reader, or for no one: a visually hidden note, or what is hidden from both. */
+/** What is folded away, kept on the page as it folded: no one sees it, though a selection over it holds it. */
+const FOLDED = '[inert], [hidden]'
+
+/** Text there only for a screen reader, or for no one: a visually hidden note, what is hidden from both, or folded away. */
 const unread = (element: Element) =>
   element.getAttribute('aria-hidden') === 'true' ||
+  element.matches(FOLDED) ||
   (element instanceof HTMLElement && element.style.position === 'absolute' && element.style.clip.startsWith('rect(0'))
 
 /** The text of `node` the range holds, as it stands: code's own lines. */
@@ -112,7 +117,11 @@ const said = (node: Node, range: Range): Piece => {
   const inside = joined([...node.childNodes].map((child) => said(child, range)))
   // An item or a quote the words are all inside is no item or quote of theirs: only one they reach past is marked.
   const marked = inside.text !== '' && !node.contains(range.commonAncestorContainer)
-  if (tag === 'LI') return { text: marked ? prefixed(inside.text, marker(node), '  ') : inside.text, apart: 1 }
+  if (tag === 'LI') {
+    // What is under an item's first line stands as far in as its marker is wide, as Markdown nests it.
+    const first = marker(node)
+    return { text: marked ? prefixed(inside.text, first, ' '.repeat(first.length)) : inside.text, apart: 1 }
+  }
   if (tag === 'BLOCKQUOTE') return { text: marked ? prefixed(inside.text, '> ', '> ') : inside.text, apart: 2 }
   // A list inside a list's item stands a line under it.
   if ((tag === 'UL' || tag === 'OL') && node.parentElement?.tagName === 'LI') return { text: inside.text, apart: 1 }
@@ -129,15 +138,22 @@ const cut = (words: string) => {
   return fences.length % 2 === 1 ? `${kept}\n${fences.at(-1)}` : kept
 }
 
-/** The messages of an agent's turns in `within` that a range holds, outermost: a message inside another is in its words. */
+/**
+ * The messages of an agent's turns in `within` that a range holds, outermost: a message inside another is in its words.
+ * One folded away isn't.
+ */
 const messagesIn = (range: Range, within: Element): Element[] => {
   const common = range.commonAncestorContainer
   const around = (common instanceof Element ? common : common.parentElement)?.closest(WORDS)
   const turn = around?.closest(TURN)
-  if (around != null && turn != null && within.contains(turn)) return [around]
+  if (around != null && turn != null && within.contains(turn)) return around.closest(FOLDED) === null ? [around] : []
   const scope = common instanceof Element ? common : (common.parentElement ?? within)
   return [...scope.querySelectorAll(`${TURN} ${WORDS}`)].filter(
-    (words) => within.contains(words) && range.intersectsNode(words) && words.parentElement?.closest(WORDS) == null,
+    (words) =>
+      within.contains(words) &&
+      range.intersectsNode(words) &&
+      words.parentElement?.closest(WORDS) == null &&
+      words.closest(FOLDED) === null,
   )
 }
 

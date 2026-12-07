@@ -9,7 +9,9 @@ import { OPUS } from '../../fixtures/world/models'
 import { HalftoneMark } from '../../foundations/HalftoneMark/HalftoneMark'
 import { isMac } from '../../foundations/keys'
 import { ThreadFrame } from '../../storybook/ThreadFrame'
+import { AsideTabs } from '../Asides/Asides'
 import { Markdown } from '../Markdown/Markdown'
+import { TaskFace } from '../TaskFace/TaskFace'
 import { Thread } from '../Thread/Thread'
 import { Turn } from '../Turn/Turn'
 import { You } from '../You/You'
@@ -50,9 +52,10 @@ function Conversation({
     onQuote?.(words)
     const put = quoteInto(history, value, words)
     setValue(put.text)
+    // The caret first, then the focus, which brings it into view, as a screen's composer takes it (DraftComposer).
     requestAnimationFrame(() => {
-      field.current?.focus()
       field.current?.setSelectionRange(put.start, put.end)
+      field.current?.focus()
     })
   }
   return (
@@ -87,6 +90,46 @@ function Conversation({
         {...(onAsk === undefined ? {} : { onAsk })}
       />
     </ThreadFrame>
+  )
+}
+
+/** What the agent said next, under the person's next words: enough that the thread scrolls in a short pane. */
+const LATER = `The worker restarts often enough that its tries would start again each time, so the queue would need to keep its count.
+
+Keeping it in the client is the smaller change, and the SDK already backs off.`
+
+/**
+ * An aside, drawn as a task's conversation is: its thread in a box that scrolls it under the conversation bar, and the
+ * thread taller than the box, so what is selected is measured by what shows of it, not by the thread.
+ */
+function UnderTheBar({ onQuote }: { onQuote?: (words: string) => void }) {
+  const thread = useRef<HTMLElement>(null)
+  return (
+    <div style={{ height: 420, display: 'flex', flexDirection: 'column', background: 'var(--paper)' }}>
+      <AsideTabs
+        mark={<HalftoneMark size={15} rise={false} />}
+        asides={[{ id: 'a1', title: 'Retry back-off', ago: '2m ago' }]}
+        older={[]}
+        current="a1"
+        onPick={() => {}}
+        onNew={() => {}}
+      />
+      <div style={{ flex: 1, minHeight: 0 }}>
+        <TaskFace under composer={<Composer value="" onChange={() => {}} onSubmit={() => {}} placeholder="Tell the lead" />}>
+          <Thread ref={thread} label="Conversation">
+            <You at="2m ago">Which way would you keep the retries apart?</You>
+            <Turn model={OPUS} at="2m ago">
+              <Markdown source={SAID} />
+            </Turn>
+            <You at="1m ago">Why not the worker?</You>
+            <Turn model={OPUS} at="1m ago">
+              <Markdown source={LATER} />
+            </Turn>
+          </Thread>
+        </TaskFace>
+      </div>
+      <SelectedWords within={thread} {...(onQuote === undefined ? {} : { onQuote })} />
+    </div>
   )
 }
 
@@ -185,3 +228,41 @@ export const UndoTakesItBack: Story = {
     await expect(field).toHaveValue('')
   },
 }
+
+/** The box that scrolls a thread drawn by TaskFace: the one inside it that has more than it shows. */
+const scrollerIn = (canvasElement: HTMLElement) => {
+  const box = [...canvasElement.querySelectorAll<HTMLElement>('[data-floats-host] *')].find(
+    (el) => getComputedStyle(el).overflowY === 'auto' && el.scrollHeight > el.clientHeight,
+  )
+  if (box === undefined) throw new Error('No box scrolls the thread')
+  return box
+}
+
+/**
+ * Words selected in an aside, its thread scrolled until they start above what shows of it: the sheet stays under the
+ * top of what shows, clear of the conversation bar, though the thread runs on above. Scrolled past them, it goes, and
+ * comes back with them. Needs layout, so it is in BROWSER_ONLY (tests/stories.ts).
+ */
+export const ScrolledUnderTheBar: Story = {
+  render: (args) => <UnderTheBar {...(args.onQuote === undefined ? {} : { onQuote: args.onQuote })} />,
+  play: async ({ canvasElement }) => {
+    const box = scrollerIn(canvasElement)
+    const words = third(canvasElement)
+    const top = box.getBoundingClientRect().top
+    // Scrolls the thread until the words' line starts `above` over the top of what shows of it.
+    const scrollTo = (above: number) => {
+      box.scrollTop += words.getBoundingClientRect().top - top + above
+    }
+    scrollTo(-120)
+    await select(words)
+    await screen.findByRole('button', { name: 'Quote' })
+    // All of them above what shows: the sheet goes.
+    scrollTo(words.getBoundingClientRect().height + 4)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Quote' })).toBeNull())
+    // Half above: it is back, under the top of what shows, not up with the thread's.
+    scrollTo(words.getBoundingClientRect().height / 2)
+    const sheet = (await screen.findByRole('button', { name: 'Quote' })).parentElement!
+    await waitFor(() => expect(Number.parseFloat(sheet.style.top)).toBe(top + 40))
+  },
+}
+export const ScrolledUnderTheBarDark: Story = { ...ScrolledUnderTheBar, globals: { theme: 'dark' } }

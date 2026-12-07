@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { OPUS } from '../../../src/fixtures/world/models'
 import { Markdown } from '../../../src/thread/Markdown/Markdown'
+import { Reasoning } from '../../../src/thread/Reasoning/Reasoning'
 import { SelectedWords, type SelectedWordsProps } from '../../../src/thread/SelectedWords/SelectedWords'
 import { SELECTED_LENGTH, wordsSelected } from '../../../src/thread/SelectedWords/selected'
 import { Prose, Turn } from '../../../src/thread/Turn/Turn'
@@ -123,8 +124,9 @@ describe('what an agent said, as it is selected', () => {
         />
       </Turn>,
     )
+    // What is under a numbered item stands as far in as its number, so Markdown nests it there again.
     expect(wordsSelected(selectFrom(textOf('Back off.'), 0, textOf('from the worker'), 15), root)).toBe(
-      '3. Back off.\n4. Queue it:\n  - from the worker',
+      '3. Back off.\n4. Queue it:\n   - from the worker',
     )
     expect(wordsSelected(selectAll(textOf('Neither.')), root)).toBe('Neither.')
     expect(wordsSelected(selectFrom(textOf('Neither.'), 0, textOf('Client'), 6), root)).toBe('- Neither.\n\nWay | Tries\nClient')
@@ -139,6 +141,26 @@ describe('what an agent said, as it is selected', () => {
     expect(wordsSelected(selectFrom(textOf('The docs say'), 0, textOf(' for more.'), 9), root)).toBe(
       '> The docs say twice.\n> At most.\n\nSee the docs for more',
     )
+  })
+
+  it('leaves out thinking folded away, though it was opened once and a selection over it holds it', async () => {
+    const { root } = conversation(
+      <Turn model={OPUS}>
+        <Markdown source="It retries in two places." />
+        <Reasoning took="4s" summary="Retries" source="Maybe the queue retries as well, so twice." />
+        <Markdown source="The client backs off." />
+      </Turn>,
+    )
+    const thought = screen.getByRole('button', { name: /Thought for 4s/ })
+    await userEvent.click(thought)
+    const across = () => selectFrom(textOf('It retries'), 0, textOf('The client backs off.'), 21)
+    expect(wordsSelected(across(), root)).toBe(
+      'It retries in two places.\n\nMaybe the queue retries as well, so twice.\n\nThe client backs off.',
+    )
+    await userEvent.click(thought)
+    expect(textOf('Maybe the queue').parentElement?.closest('[inert]')).not.toBeNull()
+    expect(wordsSelected(across(), root)).toBe('It retries in two places.\n\nThe client backs off.')
+    expect(wordsSelected(selectAll(textOf('Maybe the queue')), root)).toBeNull()
   })
 
   it('is nothing where nothing is selected, or the selection reaches out of the conversation', () => {
@@ -171,17 +193,26 @@ describe('what an agent said, as it is selected', () => {
   })
 })
 
-/** A conversation with the buttons over what is selected in it. */
-function Selecting(props: Omit<SelectedWordsProps, 'within'>) {
+/** A conversation with the buttons over what is selected in it; `scrolled`, its thread in a box that scrolls it, as a task's is. */
+function Selecting({ scrolled = false, ...props }: Omit<SelectedWordsProps, 'within'> & { scrolled?: boolean }) {
   const within = useRef<HTMLDivElement>(null)
+  const thread = (
+    <div ref={within} data-testid="conversation">
+      <Turn model={OPUS}>
+        <Prose>It retries in two places.</Prose>
+      </Turn>
+      <textarea aria-label="Tell the lead" />
+    </div>
+  )
   return (
     <>
-      <div ref={within} data-testid="conversation">
-        <Turn model={OPUS}>
-          <Prose>It retries in two places.</Prose>
-        </Turn>
-        <textarea aria-label="Tell the lead" />
-      </div>
+      {scrolled ? (
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          {thread}
+        </div>
+      ) : (
+        thread
+      )}
       <SelectedWords within={within} {...props} />
     </>
   )
@@ -211,10 +242,27 @@ describe('what can be done with words selected', () => {
 
   it('quotes them with Q, but not while the person types, with a modifier, or with nothing of an agent’s selected', async () => {
     const onQuote = vi.fn()
-    render(<Selecting onQuote={onQuote} />)
+    render(
+      <>
+        <Selecting onQuote={onQuote} />
+        <div role="dialog" aria-label="Rename">
+          <button type="button">Keep</button>
+        </div>
+        <div role="menu" aria-label="More">
+          <div role="menuitem" tabIndex={-1}>
+            Copy
+          </div>
+        </div>
+      </>,
+    )
     letGo()
     await screen.findByRole('button', { name: 'Quote' })
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'q' })
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'q', isComposing: true })
+    fireEvent.keyDown(window, { key: 'q', isComposing: true })
+    // A dialog or a menu open over the thread has the key, though words behind it are still selected.
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Keep' }), { key: 'q' })
+    fireEvent.keyDown(screen.getByRole('menuitem'), { key: 'q' })
     fireEvent.keyDown(window, { key: 'q', metaKey: true })
     fireEvent.keyDown(window, { key: 'q', repeat: true })
     expect(onQuote).not.toHaveBeenCalled()
@@ -269,6 +317,61 @@ describe('what can be done with words selected', () => {
     } finally {
       measure.mockRestore()
     }
+  })
+
+  it('follows them within what shows of a thread scrolled in a box smaller than it, as a task’s is', async () => {
+    render(<Selecting scrolled onQuote={vi.fn()} />)
+    const scroller = screen.getByTestId('scroller')
+    // The thread is as tall as all it holds; the box scrolls it, and shows from 100 to 500.
+    screen.getByTestId('conversation').getBoundingClientRect = () => new DOMRect(0, -2000, 600, 4000)
+    scroller.getBoundingClientRect = () => new DOMRect(0, 100, 600, 400)
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 4000 })
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
+    const measure = vi.spyOn(Range.prototype, 'getBoundingClientRect')
+    const at = (top: number, height = 20) => measure.mockReturnValue(new DOMRect(50, top, 100, height))
+    const sheet = () => screen.queryByRole('button', { name: 'Quote' })?.parentElement ?? null
+    try {
+      at(300)
+      letGo()
+      await waitFor(() => expect(sheet()).toHaveStyle({ left: '100px', top: '300px' }))
+      // Started above the box's top, the words keep the sheet under it, not under the thread's.
+      at(60, 80)
+      fireEvent.scroll(scroller)
+      await waitFor(() => expect(sheet()).toHaveStyle({ top: '140px' }))
+      // Scrolled up past it, or down under it, they are out of sight, and so is the sheet; back in sight, it is back.
+      at(40)
+      fireEvent.scroll(scroller)
+      await waitFor(() => expect(sheet()).toBeNull())
+      at(300)
+      fireEvent.scroll(scroller)
+      await waitFor(() => expect(sheet()).toHaveStyle({ top: '300px' }))
+      at(520)
+      fireEvent.scroll(scroller)
+      await waitFor(() => expect(sheet()).toBeNull())
+    } finally {
+      measure.mockRestore()
+    }
+  })
+
+  it('reads the words as the selection settles, and a scroll only moves the sheet', async () => {
+    const onQuote = vi.fn()
+    render(<Selecting onQuote={onQuote} />)
+    letGo()
+    const quote = await screen.findByRole('button', { name: 'Quote' })
+    // Reading the words walks what the selection holds; measuring it doesn't.
+    const read = vi.spyOn(Range.prototype, 'intersectsNode')
+    const measure = vi.spyOn(Range.prototype, 'getBoundingClientRect')
+    try {
+      fireEvent.scroll(screen.getByTestId('conversation'))
+      await waitFor(() => expect(measure).toHaveBeenCalled())
+      expect(read).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Quote' })).toBe(quote)
+    } finally {
+      read.mockRestore()
+      measure.mockRestore()
+    }
+    await userEvent.click(quote)
+    expect(onQuote).toHaveBeenCalledExactlyOnceWith('It retries in two places.')
   })
 
   it('stops watching once its conversation goes', async () => {

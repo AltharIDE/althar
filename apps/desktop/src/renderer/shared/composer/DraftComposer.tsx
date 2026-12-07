@@ -26,8 +26,11 @@ export function DraftComposer({ draft, ...props }: Omit<ComposerProps, 'value' |
       const seen = field !== null && (typeof field.checkVisibility !== 'function' || field.checkVisibility())
       const at = seen ? takeDraftFocus(draft) : undefined
       if (!seen || at === undefined) return
+      // The caret first, then the focus, which scrolls the field to it: one focused already is left first, so the focus comes again.
+      const caret = at ?? field.value.length
+      if (document.activeElement === field) field.blur()
+      field.setSelectionRange(caret, caret)
       field.focus()
-      field.setSelectionRange(at ?? field.value.length, at ?? field.value.length)
       if (at === null) field.scrollTop = field.scrollHeight
     })
   }, [draft, ref])
