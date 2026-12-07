@@ -421,10 +421,34 @@ export type ThreadSnapshot = typeof ThreadSnapshot.Type
 export const DocumentText = Schema.Struct({ path: Schema.String, body: Schema.String, bytes: Schema.Number, lines: Schema.Number })
 export type DocumentText = typeof DocumentText.Type
 
+/** The most rows a page of a table holds (`ReadTable`); fewer where they are long, and the rest are a page away. */
+export const TABLE_PAGE = 200
+
+/** Where a row of a table starts: its byte in the file, and the line it is on, from 1. */
+export const TablePlace = Schema.Struct({
+  byte: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+})
+export type TablePlace = typeof TablePlace.Type
+
+/**
+ * A page of a CSV or TSV file an agent handed back, read from where it is now: its path as asked and its size; its head,
+ * the file's first row, which names its columns; up to TABLE_PAGE rows, each its cells as written; and where the next
+ * page starts, or null where this one reached the file's end.
+ */
+export const TablePage = Schema.Struct({
+  path: Schema.String,
+  bytes: Schema.Number,
+  head: Schema.Array(Schema.String),
+  rows: Schema.Array(Schema.Array(Schema.String)),
+  next: Schema.NullOr(TablePlace),
+})
+export type TablePage = typeof TablePage.Type
+
 export const Disposition = Schema.Literals(['after_current', 'interrupt_and_continue'])
 
 /**
- * A thread's items and what they hold: pages of items, one or several items, a command's output, a document.
+ * A thread's items and what they hold: pages of items, one or several items, a command's output, a document, a table.
  * Saying something to a thread, taking it back, its goal; clearing its view and showing what came earlier.
  */
 export const ThreadsApi = RpcGroup.make(
@@ -469,6 +493,17 @@ export const ThreadsApi = RpcGroup.make(
    * file inside one of the task's worktrees, and not too large to read.
    */
   call('ReadDocument', { threadId: Schema.String, path: Schema.String }, DocumentText, { socket: true }),
+  /**
+   * A page of a CSV or TSV file an agent in a thread handed back, as it is
+   * now in the task's worktree, by the path the thread names it by: from the
+   * start, or from where the last page said the next starts (`after`). It
+   * reads only as far as its page, so a long file is never read whole for
+   * one. Only a CSV or TSV inside one of the task's worktrees, not too
+   * large, and one that reads as a table.
+   */
+  call('ReadTable', { threadId: Schema.String, path: Schema.String, after: Schema.optional(TablePlace) }, TablePage, { socket: true }),
+  /** How many rows a table `ReadTable` reads has past its head: it is read to its end, a piece at a time, for it. */
+  call('CountTableRows', { threadId: Schema.String, path: Schema.String }, Schema.Struct({ rows: Schema.Number }), { socket: true }),
   /**
    * Clears the view of a project's coordinator thread: it starts here, with
    * what is still open carried in. Nothing is forgotten: the coordinator keeps
