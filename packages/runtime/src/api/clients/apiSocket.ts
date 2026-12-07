@@ -148,7 +148,7 @@ export const listenLocalApi = (
         await fs.unlink(temporary).catch(() => undefined)
         const current: unknown = JSON.parse(await fs.readFile(descriptor, 'utf8'))
         if (typeof current === 'object' && current !== null && 'address' in current && current.address === address)
-          await fs.unlink(descriptor)
+          await fs.unlink(descriptor).catch(() => undefined)
       }).pipe(Effect.ignore),
     )
     yield* Effect.tryPromise({
