@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
+import { useFeature } from '../window/features'
 
 /*
  * Reach this computer from anywhere, as the window shows it (Settings › Your account, the head of Computers, Pair a
@@ -55,15 +56,18 @@ export function useRelay() {
   const { client } = useServices()
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
+  // Behind the person's Althar account's feature flag, off until accounts ship: off, nothing of it is read or shown.
+  const accountsOn = useFeature('accounts')
   const reach = useQuery({
     queryKey: RELAY,
     queryFn: () => client.getRelayReach(),
+    enabled: accountsOn,
     staleTime: 0,
     retry: false,
     refetchInterval: (query) => (query.state.data?.state === 'connecting' ? CONNECTING_EVERY : RESTING_EVERY),
   })
   // Signing in turns it on, and signing out stops it: read again as either happens, not at the next round.
-  const signedIn = useQuery(reads(client).cloudAccount()).data?.person != null
+  const signedIn = useQuery({ ...reads(client).cloudAccount(), enabled: accountsOn }).data?.person != null
   useEffect(() => {
     void queries.invalidateQueries({ queryKey: RELAY })
   }, [signedIn, queries])
@@ -94,7 +98,7 @@ export function useRelay() {
   })
   const data = reach.data
   const view: RelayView | null =
-    data === undefined || !data.switchable
+    !accountsOn || data === undefined || !data.switchable
       ? null
       : {
           stage: stageOf(data),

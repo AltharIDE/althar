@@ -95,6 +95,11 @@ export interface Host {
   readonly online: (online: boolean) => Effect.Effect<void>
   /** Whether the load meter is on, as the host keeps it: only then does the runtime read the computer on its own. */
   readonly meter: (on: boolean) => Effect.Effect<void>
+  /**
+   * Whether the person's Althar account is on, as the host's feature flag says (off until accounts ship): off, nothing
+   * reaches Althar Cloud, and a session kept from before stays for when it is on again.
+   */
+  readonly accounts: (on: boolean) => Effect.Effect<void>
   /** What usage data says happened, as it happens (ADR-036), for the host to send while the person allows it. */
   readonly usage: UsageData['Service']['events']
   /** What the runtime kept to what it belonged to and carried on past (ADR-047), for a handled crash report. */
@@ -173,6 +178,7 @@ export const startHost = (options: HostOptions) =>
       allowFolder: (path) => Context.get(context, Folders).allow(path),
       online: (online) => Context.get(context, Connectivity).set(online),
       meter: (on) => Context.get(context, MachineLoad).meter(on),
+      accounts: (on) => Context.get(context, CloudAccount).turn(on),
       usage: Context.get(context, UsageData).events,
       failures: Context.get(context, Failures).events,
       settling: settling.pipe(Stream.provideContext(context)),

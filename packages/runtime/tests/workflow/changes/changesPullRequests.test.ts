@@ -207,7 +207,7 @@ describe('a pull request, by the person and the lead', () => {
               .some(
                 (row) =>
                   row.prompt?.includes(
-                    "call update_branch for it, or leave putting it back in the queue to the person: don't redo the plan's steps",
+                    "call update_branch for it: don't redo the plan's steps. It goes back in the queue only on the person's word",
                   ) === true,
               ),
           )

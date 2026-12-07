@@ -1,7 +1,7 @@
 # The person's setup
 
 What of the person's own setup an agent Althar starts gets: their MCP
-servers, their skills, and their code host sign-in. Althar ships no skills
+servers, their skills, their code host sign-in, and their own instructions. Althar ships no skills
 of its own. What these may then do, and what asks, is in
 [what agents may do](what-agents-may-do.md).
 
@@ -368,6 +368,57 @@ environment crosses.
 - Passing the SSH agent's socket and the `gh` and `glab` config folders to
   agents in the Flatpak's sandbox.
 
+## The person's instructions
+
+The person writes standing instructions in their own words: one set for
+every project, in Settings under Instructions, and one for each project, in
+its settings under Instructions. A set is at most 4,000 characters, and the
+field says so under it, then how many are left as it nears that.
+
+**Who follows them.** The coordinator and every task's lead (an aside's, an
+artifact chat's and a review's lead too), from their brief: those for every
+project first, then the project's, which have the last word where the two
+differ. They stand in a section of their own, each set quoted, under a line
+that says whose they are and how they hold, as a repository's `REVIEW.md` is
+given its reviewers ([reviews](reviews.md#the-repositorys-review-instructions)):
+before what the repositories' own files say, after what the person says in the
+conversation; they change nothing of what the agent may do, and never stand
+for the yes a tool asks of the person.
+
+**From the next turn.** Each agent reads them again as its turn is made. Where
+they changed since it was last given them, its next turn starts with them
+whole, or with their being taken away, once. A brief made before they changed
+(the coordinator's waits for the person's first words) is followed by them as
+they stand, and after a compaction the records it is given carry them.
+
+**Who doesn't.** A reviewer, and a lead's helper. A reviewer works from the
+change, the repository's own instructions for its reviewers and what its lead
+asks: it is often another maker's model, chosen to look at the change from
+outside, and how the person likes agents to work with them is no measure of
+the change. What a review should check belongs in `REVIEW.md`. A helper works
+only from what its lead asked, and its lead has them.
+
+**The person changes them,** from the home's own window. A window on another
+computer's home shows them, held, under its one line on what it can't change
+yet. A socket's right to a call can never be taken back once a release gives
+it, and a project's set is read by every lead in the project, so the right
+waits until who may change it is settled. No agent's tool
+changes them: agents read them in `read_settings`
+(`althar/instructions`, `project/instructions`), and `change_settings` has
+no way to them.
+
+**Where they are kept.** The `instructions` table, a row a set, by its scope
+and which of it: `everywhere` with nothing, `project` with the project's id.
+The table lists no scopes, and a brief gives the layers in the order `LAYERS`
+has them (the runtime's `policy/instructions.ts`).
+
+**A layer to come: a preset's.** Instructions for a preset would be rows of a
+scope of their own, `preset`, by the preset's id (not its name, which may
+change); a place in `LAYERS`; what picks a session's preset in
+`InstructedFor`; and an optional `presetId` on `GetInstructions` and
+`SetInstructions`, with `preset` a member of the open `InstructionsScope`.
+Nothing kept now moves.
+
 ## Claude Code's own memory
 
 **Not built yet:** Claude Code's auto-memory is still turned off for every
@@ -385,3 +436,4 @@ goes on is open.
 - 8 Nov 2026: skills have role and project holdings. Every skill the person has is one list, and a session holds back, in its agent, each one its role or project doesn't get.
 - 8 Nov 2026: where the build of direction A went another way than the prototype's README. Dictation, which had a section of its own for a day, is part of This Mac, and its old address opens there. The servers in a repository's own `.mcp.json` start off in every role and go only to that project's own sessions, never to the review of an outside author's pull request, whose repository never loads its MCP config. How a server stands is read from each agent's own list command and kept, with what a Claude Code session says of one as it starts, rather than asked of every server one by one; a tool count is read only where Althar's own check can start the server and sign in, and is left out where it can't. A skill's one on-off switch is gone: each role's switch takes its place, and the person's skills are held back per agent only where that agent has a way to hold one back. A project's Finished sentence stays one sentence in its Tasks, not a row of its own.
 - 7 Dec 2026: when part of the person's own setup doesn't load (DEV-269, first made as #1092). Claude Code and Codex are asked what they load, in the copies their sessions run, without a turn, a hook or a server, and only as Settings opens, and Althar reads the rest itself. Settings marks each part under its agent's accounts, and a skill on its tile.
+- 7 Dec 2026: the person's instructions (DEV-271): a set for every project and one for each, in the coordinator's and every lead's brief, every project's first, and from their next turn once changed; not a reviewer's or a helper's, and changed by the person alone, from the home's own window (a window on another computer shows them, held). Kept by scope, so a preset's set can be added later without moving them.

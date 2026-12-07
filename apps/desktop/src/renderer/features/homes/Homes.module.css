@@ -44,6 +44,54 @@
   flex: none;
   color: var(--t-3);
 }
+/* leading the bar, before the tabs: the home the window is on, outlined as the one thing there, with its menu's chevron */
+.leading {
+  position: relative;
+  padding-right: 7px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-weight: 500;
+}
+.chev {
+  flex: none;
+}
+.chip .chev {
+  color: var(--t-3);
+}
+/* something waits on the person in another home: the violet dot, on the chip's corner */
+.elsewhere {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--signal);
+  box-shadow: 0 0 0 2px var(--chrome);
+}
+/* what waits on the person in a home, after its name in the menu */
+.yours {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-2);
+}
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--signal);
+}
+/* why the window couldn't go to a home, at the menu's top */
+.menuProblem {
+  max-width: 280px;
+  margin: 0;
+  padding: 6px 10px 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--danger);
+}
 
 .target {
   min-width: 0;

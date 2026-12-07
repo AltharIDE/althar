@@ -182,6 +182,10 @@ export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionF
   get said() {
     return [this.stoppedOn, this.summary].filter((part) => part !== undefined && part !== '').join(' ')
   }
+  /** The sentence a person reads, so a log of this, as a review's lead's that couldn't start, says why. */
+  override get message() {
+    return this.said
+  }
 }
 
 /** The agent didn't take the effort it was asked for, or offers none; it carries on as it was. */

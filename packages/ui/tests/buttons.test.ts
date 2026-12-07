@@ -27,6 +27,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/Canvas/ArtifactPicture.tsx': 'an artifact’s picture, which opens it; folded, its title and version in a line, which do the same',
   'thread/Markdown/Markdown.tsx': 'a link in a document to a file, set in its prose as a link, which opens that file',
   'thread/StartedTask/StartedTask.tsx': 'a started task’s chip, the whole of which opens that task',
+  'home/OtherHomes/OtherHomes.tsx': 'another home’s chip on Home, its glyph, name and violet count, the whole of which goes there',
   'thread/Canvas/CanvasLine.tsx': 'a canvas’s title and version in its line, which opens it beside the conversation',
   'thread/Canvas/CanvasChip.tsx': 'a canvas’s chip, its mark and title, the whole of which opens it',
   'screens/Artifacts/Artifacts.tsx': 'an artifact’s row, the whole of which opens it',

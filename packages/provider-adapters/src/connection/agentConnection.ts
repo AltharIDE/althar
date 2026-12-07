@@ -761,7 +761,12 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               : undefined
             : yield* Effect.map(exited.pipe(Effect.timeoutOption(Duration.millis(250))), (option) => Option.getOrUndefined(option))
         if (exit !== undefined) {
-          return yield* new AgentExited({ code: exit.code, signal: exit.signal, stderr: owned?.stderrTail() ?? '' })
+          return yield* new AgentExited({
+            code: exit.code,
+            signal: exit.signal,
+            stderr: owned?.stderrTail() ?? '',
+            ...('reason' in exit && exit.reason !== undefined ? { reason: exit.reason } : {}),
+          })
         }
         const classified = classify(cause, yield* DateTime.nowAsDate)
         const raw = rawOf(cause)

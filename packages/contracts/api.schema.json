@@ -10537,6 +10537,47 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["InstructionsRefused"],
+              "type": "string"
+            },
+            "most": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["long"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["long"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["PresetRefused"],
               "type": "string"
             },
@@ -11751,6 +11792,7 @@
                       "AgentConnectionRefused",
                       "GoalRefused",
                       "CloudRefused",
+                      "InstructionsRefused",
                       "PresetRefused",
                       "ChangeRefused",
                       "MergeReviewRefused",
@@ -16240,6 +16282,47 @@
         "canRollBack"
       ],
       "type": "object"
+    },
+    "Instructions": {
+      "additionalProperties": true,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "changedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/InstructionsScope"
+        }
+      },
+      "required": ["scope", "body", "changedAt"],
+      "type": "object"
+    },
+    "InstructionsScope": {
+      "anyOf": [
+        {
+          "enum": ["everywhere", "project"],
+          "type": "string"
+        },
+        {
+          "allOf": [
+            {
+              "not": {
+                "enum": ["everywhere", "project"]
+              }
+            }
+          ],
+          "type": "string"
+        }
+      ]
     },
     "Irreversible": {
       "additionalProperties": true,
@@ -33175,6 +33258,37 @@
         "$ref": "#/$defs/HomeSnapshot"
       }
     },
+    "GetInstructions": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "items": {
+          "$ref": "#/$defs/Instructions"
+        },
+        "type": "array"
+      }
+    },
     "GetLineComments": {
       "admin": false,
       "error": {
@@ -38794,6 +38908,41 @@
         "type": "object"
       },
       "socket": true,
+      "success": {
+        "type": "null"
+      }
+    },
+    "SetInstructions": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["commandId", "body"],
+        "type": "object"
+      },
+      "socket": false,
       "success": {
         "type": "null"
       }

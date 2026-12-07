@@ -395,6 +395,10 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return agentConnectionRefused[code.why]
     case 'GoalRefused':
       return goalRefused[code.why]
+    case 'InstructionsRefused':
+      return code.why === 'long' && code.most !== undefined
+        ? `Instructions are at most ${code.most.toLocaleString('en')} characters.`
+        : undefined
     case 'PresetRefused':
       return presetRefused(code)
     case 'CloudRefused':
