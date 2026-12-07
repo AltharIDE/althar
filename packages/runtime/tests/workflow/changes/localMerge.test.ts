@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
+import { vi } from 'vitest'
 import { Effect, Layer, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -18,6 +19,24 @@ import * as Runtime from '../../../src/runtime'
 import { words } from '../../../src/store/words/words'
 import { notices, repository, runtime } from '../../support/support'
 import { identify } from '@althar/testing'
+
+/**
+ * What happens between a merge's plan and its moves, where a test says: as the person writing in a checkout meanwhile. Every
+ * other merge goes straight on, as localMerge.ts does it.
+ */
+const meanwhile: { before: (() => void) | null } = { before: null }
+vi.mock(import('../../../src/workflow/changes/localMerge'), async (original) => {
+  const real = await original()
+  return {
+    ...real,
+    applyMerges: ((moves) =>
+      Effect.suspend(() => {
+        meanwhile.before?.()
+        meanwhile.before = null
+        return real.applyMerges(moves)
+      })) as typeof real.applyMerges,
+  }
+})
 
 /** Windows, where what some tests stand on isn't (each says what). */
 const windows = process.platform === 'win32'
@@ -496,6 +515,28 @@ describe('merging a task here', () => {
       assert.notStrictEqual(git(remotes[0] ?? '', 'rev-parse', 'main'), head)
       assert.notStrictEqual(git(remotes[1] ?? '', 'rev-parse', 'main'), theirs)
     }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('names the repository whose checkout changed after the plan, as the last look before anything moves finds it', () =>
+    Effect.gen(function* () {
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), 'althar-folder-')))
+      const roots = ['api', 'web'].map((name) => {
+        const root = join(folder, name)
+        mkdirSync(root)
+        git(root, 'init', '-q', '-b', 'main')
+        commit(root, 'README.md', `# ${name}\n`)
+        return root
+      })
+      const { task, worktrees } = yield* taskIn(roots, folder)
+      const heads = worktrees.map((one) => ({ repository: one.slug, head: commit(one.path, 'retry.ts', `retry ${one.slug}\n`) }))
+      // Planned with nothing in the way; then the person writes the file the merge brings in web's own checkout.
+      meanwhile.before = () => writeFileSync(join(roots[1] ?? '', 'retry.ts'), 'mine\n')
+      const refused = yield* Effect.flip(mergeHere(task.taskId, heads))
+      assert.deepInclude(refused, { _tag: 'CantMerge', why: 'busy', repository: worktrees[1]?.slug })
+      // Nothing moved, in either repository.
+      assert.isFalse(git(roots[0] ?? '', 'ls-tree', '--name-only', 'main').includes('retry.ts'))
+      assert.strictEqual(readFileSync(join(roots[1] ?? '', 'retry.ts'), 'utf8'), 'mine\n')
+    }).pipe(Effect.provide(runtime())),
   )
 
   it.live('makes a merge commit where the default branch moved on, and moves the branch alone where nothing has it checked out', () =>

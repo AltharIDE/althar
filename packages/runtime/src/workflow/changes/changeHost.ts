@@ -1319,6 +1319,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           : cant('busy', refused.plan.checkout, {
               into: into(refused.repository),
               files: refused.problem?.kind === 'busy' ? refused.problem.files : [],
+              repository: refused.repository.slug,
             })
       const moved = plans.filter(({ plan }) => plan.kind === 'move')
       for (const { settle } of moved) yield* settle
