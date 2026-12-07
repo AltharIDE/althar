@@ -176,6 +176,14 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       sql`c.id, c.project_id, c.task_id, t.id AS thread_id, c.pull_request_url AS url, c.conflicts, c.attempt, c.state,
             c.failure, c.ended, c.pushed_head, c.asked_sequence, c.updated_at, c.waiting`
 
+    /**
+     * The rounds whose lead's work on its worker hasn't come home, by task: why, as the worker said. The branch here isn't
+     * what the lead did, so nothing is settled on it, and asking the lead again changes nothing, its work being done there:
+     * each waits, said once, and is looked at again as Althar next looks at its pull request, or once the lead's next turn
+     * ends. Kept here alone: a restart takes each up again as a round its lead was at (`resumeRound`).
+     */
+    const awaitingHome = new Map<string, { readonly roundId: string; readonly why: string }>()
+
     /** The task's round under way, resolving or waiting for its checks: one at most. */
     const underWay = (taskId: string) =>
       Effect.flatMap(
@@ -269,7 +277,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         }>`
             SELECT id, pull_request_url AS url, state, conflicts, ended, failure FROM conflict_resolutions WHERE task_id = ${taskId}
             ORDER BY created_at DESC, rowid DESC LIMIT 1`
-        if (latest?.state === 'resolving') return 'resolving'
+        // Under way; one that waits for its lead's work to come home is looked at again (`lookHomeAgain`).
+        if (latest?.state === 'resolving') return yield* Effect.as(lookHomeAgain(taskId), 'resolving' as const)
         // Waiting on the checks of the merge it pushed, the round is under way, unless what that merge brought in has moved
         // on and conflicts again (`targets`): then it is a new conflict, the lead's at once. Not yet known, it is looked for.
         if (latest?.state === 'checking') {
@@ -351,7 +360,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         const [latest] = yield* sql<{ id: string }>`
             SELECT id FROM conflict_resolutions WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1`
         const round = latest === undefined ? undefined : yield* roundOf({ id: latest.id })
-        if (round?.state === 'resolving') return { state: 'resolving', checks: round.pushedHead !== null }
+        if (round?.state === 'resolving') {
+          // Its lead's work not home yet, nobody is resolving it: why, beside Look again.
+          const home = awaitingHome.get(taskId)
+          if (home?.roundId === round.id) return { state: 'unchecked', why: home.why }
+          return { state: 'resolving', checks: round.pushedHead !== null }
+        }
         const said = unsent.get(taskId)
         if (said !== undefined) return { state: said.checked ? 'unsent' : 'unchecked', why: said.why }
         // Waiting on the checks of the merge it pushed: under way, as checks Althar sees through are.
@@ -475,7 +489,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if (workerId === null || checkpoint === undefined) return null
         for (const worktree of worktrees.values()) {
           const came = yield* Effect.result(checkpoint({ workerId, projectId: round.projectId, worktree }))
-          if (Result.isFailure(came)) return `What the lead did on its worker didn't come home to be looked at: ${came.failure.message}`
+          if (Result.isFailure(came)) return came.failure.message
         }
         return null
       })
@@ -692,6 +706,38 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
      * for the person; not, the lead is asked once more with why, unless it
      * was stopped or has been asked enough, and then it is the person's.
      */
+    /** A round whose lead's work hasn't come home waits for it: said in the thread once, for as long as the reason stays. */
+    const awaitHome = (round: RoundRow, conflicts: ReadonlyArray<Conflict>, why: string) =>
+      Effect.gen(function* () {
+        const was = awaitingHome.get(round.taskId)
+        awaitingHome.set(round.taskId, { roundId: round.id, why: `What the lead did on its worker hasn’t come home yet. ${why}` })
+        yield* touchCard(round.taskId)
+        if (was?.roundId === round.id && was.why.endsWith(why)) return
+        yield* addItem({ projectId: round.projectId, threadId: round.threadId }, 'notice', {
+          source: 'runtime',
+          severity: 'warning',
+          title: 'What the lead did on its worker hasn’t come home yet.',
+          description: `${why} Althar looks at the conflict with ${whereLine(conflicts)} again once it has, without asking the lead again.`,
+        })
+      })
+
+    /** A round that waited for its lead's work, looked at again: settled once it has come home, or the task left its worker. */
+    const lookHomeAgain = (taskId: string) =>
+      Effect.suspend(() => {
+        const waits = awaitingHome.get(taskId)
+        if (waits === undefined || lookingHome.has(taskId)) return Effect.void
+        lookingHome.add(taskId)
+        // Apart, one at a time: what looks at its pull request holds the task's lock already.
+        return Effect.asVoid(
+          Effect.forkIn(
+            provide(locked(taskId)(settleRound(waits.roundId))).pipe(Effect.ensuring(Effect.sync(() => lookingHome.delete(taskId)))),
+            scope,
+          ),
+        )
+      })
+    /** The tasks whose round waiting for home is being looked at again now. */
+    const lookingHome = new Set<string>()
+
     /** The tries of each round whose lead went on its own and was asked again, by round and attempt: once for each. */
     const lostOn = new Set<string>()
 
@@ -705,6 +751,9 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
         const away = yield* workHome(round, worktrees)
+        // Not home, the branch here isn't what the lead did: the round waits for its work, unless the person stopped the lead.
+        if (away !== null && how.stopped !== true) return yield* awaitHome(round, conflicts, away)
+        awaitingHome.delete(round.taskId)
         const several = conflicts.length > 1
         const failures: Array<string> = []
         // Where all that is left is to commit the merge.
@@ -726,7 +775,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           if (left.uncommitted) uncommitted.push(conflict)
         }
         // The home's copy may be behind the worker's, which is the branch as it is: nothing is settled, or pushed, on it.
-        if (away !== null) failures.unshift(away)
+        if (away !== null) failures.unshift(`What the lead did on its worker didn't come home to be looked at: ${away}`)
         const ended = yield* endedOf(round.taskId, conflicts)
         // Asked to fix the checks on what Althar pushed: what it pushed is where a fix goes on top.
         const fixing = round.pushedHead
@@ -1432,7 +1481,9 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
             : unresolved(worktree, conflict).pipe(Effect.orElseSucceed(() => 'gone' as const))
         })
         if (left.includes('gone')) return yield* settleRound(id, { why: stopped })
-        if (away === null && left.every((one) => one === null)) return yield* settleRound(id)
+        // Its lead's work on its worker not home yet, what is here says nothing of how far it got: it waits for that.
+        if (away !== null) return yield* awaitHome(round, conflicts, away)
+        if (left.every((one) => one === null)) return yield* settleRound(id)
         const place = yield* placeOf(round.taskId, round.url)
         const waiting: RoundWaiting = {
           attempt: round.attempt,
