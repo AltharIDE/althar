@@ -206,6 +206,8 @@ const features = holdFeatureFlags({
   profile: () => locations().profile,
   changed: (flags) => {
     runtime.accounts()
+    // Off, homes reached through Althar's relay are dialed again at their own address alone.
+    if (!flags.accounts) homes.relaysOff()
     for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:feature-flags', flags)
   },
 })

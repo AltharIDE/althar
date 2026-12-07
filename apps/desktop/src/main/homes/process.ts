@@ -25,6 +25,28 @@ export const dialed = (home: RemoteHome, relayed: boolean): RemoteHome => {
   return { id: home.id, name: home.name, homeId: home.homeId, https }
 }
 
+/**
+ * The windows whose home was last dialed through Althar's relay too, by their web contents' id: those to dial again,
+ * at the home's own address alone, as Accounts go off, so neither a connection under way nor one made through the relay
+ * goes on reaching it.
+ */
+export const relayedDials = () => {
+  const ids = new Set<number>()
+  return {
+    /** A window's home dialed as given: through the relay too where it went with relay names. */
+    dialed: (id: number, home: RemoteHome) => {
+      if ((home.https?.relays?.length ?? 0) > 0) ids.add(id)
+      else ids.delete(id)
+    },
+    /** Every window dialed through the relay too, each once: they're dialed again. */
+    take: (): ReadonlyArray<number> => {
+      const all = [...ids]
+      ids.clear()
+      return all
+    },
+  }
+}
+
 /** One SSH process owner per window, independent of the local runtime's lifecycle. */
 export const connectHomeProcess = (
   fork: ForkHomeProcess,
