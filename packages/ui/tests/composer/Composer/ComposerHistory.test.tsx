@@ -121,6 +121,25 @@ describe('the history, in the order things happened', () => {
     expect(history.redo(() => {})).toBe(false)
   })
 
+  it('keeps the oldest step where a composition given up came with the hundred full', () => {
+    const history = createComposerHistory()
+    history.wrote(at(''), at(''))
+    const undo = vi.fn()
+    history.push({ undo, redo: () => {} })
+    let words = ''
+    for (let i = 0; i < 99; i += 1) {
+      history.wrote(at(words), at(`${words}${i}`))
+      words = `${words}${i}`
+    }
+    // A composition started and given up, with a hundred steps kept already.
+    history.composing()
+    history.wrote(at(words), at(`${words}k`), 'compose')
+    history.wrote(at(`${words}k`), at(words), 'compose')
+    for (let i = 0; i < 99; i += 1) expect(history.undo(() => {})).toBe(true)
+    expect(history.undo(() => {})).toBe(true)
+    expect(undo).toHaveBeenCalledTimes(1)
+  })
+
   it('starts a new step where the caret moved before the next letter, though within the second', () => {
     const history = createComposerHistory(() => 0)
     history.wrote(at(''), at('hello'))
