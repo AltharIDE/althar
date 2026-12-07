@@ -12,10 +12,15 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { recordedOf } from '../../../src/workspace/launches/recordedSetup'
 import type { SetUp } from '../../../src/workspace/launches/setups'
+import { tornWords } from '../../../src/workspace/launches/teardowns'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { FolderCleanup } from '../../../src/workflow/tasks/folderCleanup'
+import { Runs } from '../../../src/workflow/runs/runs'
+import { Instance } from '../../../src/store/instance/instance'
+import { Launches } from '../../../src/workspace/launches/launches'
+import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, items, repository, runtime, until } from '../../support/support'
+import { callTool, items, lastSession, repository, runtime, until } from '../../support/support'
 
 /*
  * A teardown beside a repository's setup (ADR-023): what undoes what the
@@ -32,6 +37,18 @@ const git = (cwd: string, ...args: Array<string>) =>
 /** A command that writes, to `file` outside the task's folder, the folder it runs in and the stack it is given. */
 const noted = (file: string) =>
   `node -e "require('fs').writeFileSync(${JSON.stringify(file).replaceAll('"', "'")}, process.cwd() + '\\n' + (process.env.${COMPOSE} ?? ''))"`
+
+/** A command that adds a line to `file`, outside the task's folder: the folder it runs in and the stack it is given. */
+const tallied = (file: string) =>
+  `node -e "require('fs').appendFileSync(${JSON.stringify(file).replaceAll('"', "'")}, process.cwd() + ' ' + (process.env.${COMPOSE} ?? '') + '\\n')"`
+
+/** The lines `tallied` left, none where it never ran. */
+const tally = (file: string) =>
+  existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line !== '')
+    : []
 
 /** Where a test's commands leave what they saw, outside every task's folder. */
 const outside = () => realpathSync(mkdtempSync(join(tmpdir(), 'althar-teardown-')))
@@ -73,6 +90,25 @@ const finish = (taskId: string) =>
     yield* sql`UPDATE workspaces SET branched_at = ${at} WHERE task_id = ${taskId}`
     yield* sql`UPDATE tasks SET state = 'done', settled_at = ${at} WHERE id = ${taskId}`
     yield* (yield* FolderCleanup).sweep
+  })
+
+/** The task's worktrees, its first and each change's, in the order they were made. */
+const worktreesOf = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    return yield* sql<{ id: string; name: string | null; path: string; kind: string | null; state: string }>`
+      SELECT id, name, path, kind, state FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at, rowid`
+  })
+
+/** The person moves the task, or one change of it, between a worktree and Local. */
+const move = (taskId: string, to: 'worktree' | 'checkout', change?: string) =>
+  Effect.gen(function* () {
+    return yield* (yield* Runs).move({
+      envelope: yield* Runtime.envelope('task.move', { taskId, to }),
+      taskId,
+      to,
+      ...(change === undefined ? {} : { change }),
+    })
   })
 
 const recordedIn = (projectId: string) =>
@@ -160,6 +196,118 @@ describe('a task’s folder going', () => {
         `${basename(path)}’s teardown ran out of time and was stopped, so what its setup started may still be running.`,
       )
     }).pipe(Effect.provide(withCleanup({ setups: { teardownWithin: Duration.millis(500) } }))),
+  )
+})
+
+describe('a teardown that didn’t go through', () => {
+  it('is said as it ended: one Althar couldn’t start apart from one stopped as it ran', () => {
+    const said = (ran: { code: number | null; timedOut: boolean; started: boolean }) => tornWords('kestrel-api', ran)
+    assert.strictEqual(
+      said({ code: null, timedOut: false, started: false }),
+      'kestrel-api’s teardown couldn’t start, so what its setup started may still be running.',
+    )
+    assert.strictEqual(
+      said({ code: null, timedOut: false, started: true }),
+      'kestrel-api’s teardown didn’t finish, so what its setup started may still be running.',
+    )
+  })
+})
+
+describe('a stack the task’s other changes still work beside', () => {
+  it.live('stays as one change is kept together with another or dropped, and goes with the last of them', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const file = join(notes, 'teardown')
+      const { task, lead } = yield* taskWith({ copy: [], commands: [], teardown: [tallied(file)] })
+      yield* callTool(lead, 'start_change', { name: 'Lane heights' })
+      yield* callTool(lead, 'start_change', { name: 'Docs' })
+      yield* setUpOf(task.taskId)
+      const seen = `${realpathSync(task.worktree)} ${composeOf(dirname(task.worktree))}`
+      const [first, heights, docs] = yield* worktreesOf(task.taskId)
+      // All three side by side in the task's folder, so one stack.
+      assert.strictEqual(dirname(heights?.path ?? ''), dirname(task.worktree))
+      assert.strictEqual(dirname(docs?.path ?? ''), dirname(task.worktree))
+
+      assert.include(yield* callTool(lead, 'join_changes', { change: 'Lane heights' }), 'Kept “Lane heights” together')
+      assert.isFalse(existsSync(heights?.path ?? ''))
+      assert.deepStrictEqual(tally(file), [])
+      assert.include(yield* callTool(lead, 'remove_part', { part: 'workspace', name: 'Docs', why: 'Not needed.' }), 'Dropped “Docs”')
+      assert.isFalse(existsSync(docs?.path ?? ''))
+      assert.deepStrictEqual(tally(file), [])
+
+      // The last goes as the task's folder is removed: the stack goes with it, once.
+      yield* finish(task.taskId)
+      assert.isFalse(existsSync(first?.path ?? ''))
+      assert.deepStrictEqual(tally(file), [seen])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('stays as one change moves to Local, and the checkout it works in is never torn down', () =>
+    Effect.gen(function* () {
+      const file = join(outside(), 'teardown')
+      const { task, lead } = yield* taskWith({ copy: [], commands: [], teardown: [tallied(file)] })
+      yield* callTool(lead, 'start_change', { name: 'Lane heights' })
+      yield* setUpOf(task.taskId)
+      const seen = `${realpathSync(task.worktree)} ${composeOf(dirname(task.worktree))}`
+      assert.deepStrictEqual(yield* move(task.taskId, 'checkout', 'Lane heights'), { kind: 'moved' })
+      const [, heights] = yield* worktreesOf(task.taskId)
+      assert.strictEqual(heights?.kind, 'checkout')
+      assert.deepStrictEqual(tally(file), [])
+      // The task's folder removed: its worktree's teardown runs, and none in the person's checkout.
+      yield* finish(task.taskId)
+      assert.deepStrictEqual(tally(file), [seen])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('goes as the task’s only worktree moves to Local, and nothing more as the task finishes there', () =>
+    Effect.gen(function* () {
+      const file = join(outside(), 'teardown')
+      const { task } = yield* taskWith({ copy: [], commands: [], teardown: [tallied(file)] })
+      const seen = `${realpathSync(task.worktree)} ${composeOf(dirname(task.worktree))}`
+      assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
+      assert.isFalse(existsSync(task.worktree))
+      assert.deepStrictEqual(tally(file), [seen])
+      yield* finish(task.taskId)
+      assert.deepStrictEqual(tally(file), [seen])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+})
+
+describe('the stack a task’s worktree names', () => {
+  it.live('reaches what runs there, its terminal and its lead, and not a run of the default branch', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const { project, task } = yield* taskWith({ copy: [], commands: [] })
+      const stack = composeOf(dirname(task.worktree))
+      const launches = yield* Launches
+      const instance = yield* Instance
+      yield* launches.keep({
+        projectId: project.projectId,
+        run: { command: noted(join(notes, 'run')), setup: null },
+        actorId: instance.personId,
+      })
+      yield* launches.start({ projectId: project.projectId, taskId: task.taskId, threadId: task.threadId })
+      yield* until(
+        Effect.sync(() => existsSync(join(notes, 'run'))),
+        (there) => there,
+      )
+      assert.strictEqual(readFileSync(join(notes, 'run'), 'utf8'), `${realpathSync(task.worktree)}\n${stack}`)
+      // The default branch runs in a copy of its own, under Compose's own name.
+      yield* launches.start({ projectId: project.projectId, taskId: null, threadId: null })
+      yield* until(
+        Effect.sync(() => readFileSync(join(notes, 'run'), 'utf8')),
+        (seen) => !seen.startsWith(realpathSync(task.worktree)),
+      )
+      assert.strictEqual(readFileSync(join(notes, 'run'), 'utf8').split('\n')[1], '')
+
+      const terminal = yield* launches.terminalFolder({ projectId: project.projectId, taskId: task.taskId })
+      assert.deepStrictEqual(terminal.env, { [COMPOSE]: stack })
+      assert.deepStrictEqual((yield* launches.terminalFolder({ projectId: project.projectId, taskId: null })).env ?? {}, {})
+
+      yield* (yield* Sessions).start({ threadId: task.threadId, agentId: 'codex' })
+      assert.strictEqual(lastSession()?.cwd, task.worktree)
+      assert.strictEqual(lastSession()?.env[COMPOSE], stack)
+    }).pipe(Effect.provide(withCleanup())),
   )
 })
 

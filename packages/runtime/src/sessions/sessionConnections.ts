@@ -559,10 +559,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         ...(skills === undefined ? {} : { skills: skills.folder }),
         ...heldSkills,
       }
-      // A task's own folder names its Compose stack, as its setup, its runs and its teardown have it; the person's checkout,
-      // Local, and someone else's pull request keep Compose's own name.
+      // A task's own folder names its Compose stack, as its setup, its runs and its teardown have it, a review's that runs the
+      // pull request's code too; the person's checkout, Local, keeps Compose's own name.
       const stack =
-        selectedWorker === null && thread.role === 'task' && thread.review === null
+        selectedWorker === null && thread.role === 'task'
           ? thread.repositories.find((repository) => repository.local === 0)?.worktree
           : undefined
       const transport = entry.transport(

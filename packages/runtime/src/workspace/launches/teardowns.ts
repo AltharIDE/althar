@@ -30,7 +30,10 @@ import { lineOf, runLine } from './setups'
  * starts in it (`composeOf`), so it acts on that task's stack alone. It
  * carries no task's mark, as settling stops what does. It runs the teardown
  * recorded now, whatever the folder was set up with: what undoes a setup is
- * best known last. Never where nothing set the folder up (an aside's), in
+ * best known last. A stack the task's other changes in the repository
+ * still work beside is left to the last of them to go: joining one change
+ * to another, dropping one or moving one to Local undoes nothing they use.
+ * Never where nothing set the folder up (an aside's), in
  * another tool's folder, nor in the person's own checkout, Local; nor yet on
  * a worker, which keeps one with its setup (`worker_setup`) but whose
  * folders, a run's own there, close without one.
@@ -44,8 +47,8 @@ import { lineOf, runLine } from './setups'
 const WITHIN = Duration.minutes(2)
 
 /** What the thread says of a teardown that didn't go through: the folder goes all the same. */
-export const tornWords = (name: string, ran: { readonly code: number | null; readonly timedOut: boolean }) =>
-  `${name}’s teardown ${ran.timedOut ? 'ran out of time and was stopped' : ran.code === null ? 'didn’t finish' : `failed with exit code ${ran.code}`}, so what its setup started may still be running.`
+export const tornWords = (name: string, ran: { readonly code: number | null; readonly timedOut: boolean; readonly started: boolean }) =>
+  `${name}’s teardown ${ran.timedOut ? 'ran out of time and was stopped' : !ran.started ? 'couldn’t start' : ran.code === null ? 'didn’t finish' : `failed with exit code ${ran.code}`}, so what its setup started may still be running.`
 
 /**
  * Runs the teardown recorded for a worktree's repository in it, before it goes; nothing where there is none, or it
@@ -60,13 +63,14 @@ export const tearDown = (workspaceId: string) =>
     const [one] = yield* sql<{
       projectId: ProjectId
       taskId: string
+      bindingId: string
       worktree: string
       within: string | null
       name: string
       recorded: string | null
       threadId: string | null
     }>`
-      SELECT w.project_id, w.task_id, w.path AS worktree, b.folder AS within, b.display_name AS name, b.recorded_setup AS recorded,
+      SELECT w.project_id, w.task_id, w.binding_id, w.path AS worktree, b.folder AS within, b.display_name AS name, b.recorded_setup AS recorded,
         (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
       FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.id = ${workspaceId} AND w.device_id = ${instance.deviceId} AND w.kind IS NULL AND w.made_by IS NULL
@@ -75,6 +79,13 @@ export const tearDown = (workspaceId: string) =>
     if (one === undefined || teardown.length === 0) return
     // On a worker, its setup ran there, and nothing of it is in the home's copy to undo.
     if ((yield* taskWorker(one.taskId)) !== null) return
+    // The task's other changes in this repository, beside it in the task's folder, share its stack: it is undone only as
+    // the last of them goes, which would tear it down itself.
+    const sharing = yield* sql<{ path: string }>`
+      SELECT path FROM workspaces
+      WHERE task_id = ${one.taskId} AND binding_id = ${one.bindingId} AND device_id = ${instance.deviceId} AND id != ${workspaceId}
+        AND state = 'ready' AND kind IS NULL AND made_by IS NULL AND (access = 'write' OR trust = 'full') AND setup IS NOT NULL`
+    if (sharing.some(({ path }) => dirname(path) === dirname(one.worktree))) return
     const folder = one.within === null ? one.worktree : join(one.worktree, one.within)
     // Gone already, as one deleted by hand: there is nowhere to run it.
     if (!existsSync(folder)) return
