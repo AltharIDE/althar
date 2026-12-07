@@ -239,6 +239,23 @@ describe('what a code host does its own way', () => {
     assert.isTrue(hostingOf('bitbucket_dc').mentions('@"ci.fixer" take this', 'ci.fixer'))
     assert.isFalse(hostingOf('github').mentions('@"ci.fixer" take this', 'ci.fixer'))
   })
+
+  it('names the coding agents a mention puts to work there, never a review or triage bot', () => {
+    const asked = (product: HostProduct, body: string) => {
+      const { codingAgents, mentions } = hostingOf(product)
+      return codingAgents.find((login) => mentions(body, login)) ?? null
+    }
+    assert.strictEqual(asked('github', '@claude fix the failing test'), 'claude[bot]')
+    assert.strictEqual(asked('github', 'Over to @copilot.'), 'Copilot')
+    assert.strictEqual(asked('github', '@codex fix the lint'), 'codex')
+    assert.strictEqual(asked('github', '@cursor take this'), 'cursor[bot]')
+    assert.isNull(asked('github', '@coderabbitai review'))
+    assert.isNull(asked('github', '@gemini-code-assist review'))
+    assert.strictEqual(asked('gitlab', '@claude fix the failing test'), 'claude')
+    // Bitbucket has none Althar knows: a bot that pushed to the pull request is one there.
+    assert.isNull(asked('bitbucket_cloud', '@claude fix the failing test'))
+    assert.isNull(asked('bitbucket_dc', '@claude fix the failing test'))
+  })
 })
 
 describe('the calls a host takes past the model', () => {

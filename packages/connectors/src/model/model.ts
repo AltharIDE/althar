@@ -666,6 +666,12 @@ export interface Hosting {
    * `claude[bot]`), and on Data Center may be quoted (`@"name"`). Never in code, nor in a line quoted from someone else.
    */
   readonly mentions: (body: string, login: string) => boolean
+  /**
+   * The coding agents that answer a mention on this host with a push, by their logins as it gives them (`Person.login`):
+   * asked on a pull request, one is at work on its failed checks. Review and triage bots aren't: asked, they comment. A bot
+   * that already pushed to the pull request is one wherever it is, without being named here.
+   */
+  readonly codingAgents: ReadonlyArray<string>
   /** Its words for its own things, and for what it can't do. */
   readonly says: HostWords
   /** The calls Althar makes of its API past the model. */

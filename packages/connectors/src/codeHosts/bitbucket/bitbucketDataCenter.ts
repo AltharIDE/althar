@@ -361,6 +361,8 @@ export const BITBUCKET_DC_HOSTING: Hosting = {
   rerunsWhole: false,
   // A user is mentioned by their name, quoted where it has more than a handle's letters: `@jane` or `@"jane.doe"`.
   mentions: (body, login) => mentioned(body, login) || mentionedQuoted(body, login),
+  // None it knows: a bot that pushed to the pull request is one all the same.
+  codingAgents: [],
   says: { queueButton: 'Add to merge queue', notRerun: null, tokenWrites: null },
   calls: {
     change: (repository, number) =>

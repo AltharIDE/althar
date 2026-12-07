@@ -5,7 +5,9 @@ import { Duration, Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { Queries } from '../../../src/read/queries/queries'
-import { askedIn } from '../../../src/workflow/changes/othersAtWork'
+import { askedIn, fixesCode } from '../../../src/workflow/changes/othersAtWork'
+import { Sessions } from '../../../src/sessions/sessions'
+import * as Runtime from '../../../src/runtime'
 import { fakeConnectors, HOST, hosted, items, onTestClock, runtime, until } from '../../support/support'
 
 import { runtimeWith, connect, ask, cards, tipOf, arrivals } from '../../support/changesSupport'
@@ -30,6 +32,13 @@ const fixes: Turn = [
   { call: 'finish_step', input: { summary: 'Fixed the failing check, and pushed it.', built: BUILT_FIXED } },
   { say: 'Fixed the failing check, and pushed it.' },
 ]
+/** Told they fail again, it commits another fix and pushes that. */
+const fixesAgain: Turn = [
+  { commit: 'fixed-2.txt', message: 'Fix the failing check again' },
+  { call: 'push_to_pull_request' },
+  { call: 'finish_step', input: { summary: 'Fixed the failing check again, and pushed it.', built: BUILT_FIXED } },
+  { say: 'Fixed the failing check again, and pushed it.' },
+]
 /** What each of the lead's scripted turns was given, in order. */
 const toldLead = (agent: Script) => agent.given.flatMap((one) => (one.role === 'lead' ? [one.prompt] : []))
 
@@ -40,29 +49,35 @@ const AGAIN = 'Running a failed check on PR #1 again.'
 const FIXED_BY_BOT = 'claude-fix'
 
 const failing = { name: 'test', state: 'failed' as const, log: 'FAIL limit.test.ts' }
-const passing = { name: 'test', state: 'passed' as const }
 
 const notices = (threadId: string) =>
   Effect.map(items(threadId), (all) => all.flatMap((item) => (item.kind === 'notice' ? [String(item.content.title)] : [])))
 
+type State = 'running' | 'failed' | 'passed'
+
 /**
- * A pull request whose first head's checks run, then fail as `state` says, and pass on any other the lead pushes; a bot's
- * head, once the test pushes one, has the checks `botChecks` says.
+ * A pull request whose first head's checks run, then fail as `state` says; on the first fix the lead pushes they are as
+ * `fixChecks` says, passing unless a test says, and on any after they pass. A bot's head, once the test pushes one, has
+ * the checks `botChecks` says.
  */
 const pullRequest = (bare: string) => {
-  const at: { state: 'running' | 'failed'; botHead: string | null; botChecks: 'failed' | 'passed' } = {
+  const at: { state: 'running' | 'failed'; botHead: string | null; botChecks: State; fixChecks: State } = {
     state: 'running',
     botHead: null,
     botChecks: 'failed',
+    fixChecks: 'passed',
   }
   const first: Array<string> = []
+  const fixed: Array<string> = []
   const github: FakeService = makeFakeService({
     pushUrl: () => bare,
     headOf: () => at.botHead ?? tipOf(bare)(),
     checksFor: (_, sha) => {
       if (first.length === 0) first.push(sha)
-      if (sha === FIXED_BY_BOT) return [at.botChecks === 'passed' ? passing : failing]
-      return sha === first[0] ? [{ ...failing, state: at.state }] : [passing]
+      if (sha === FIXED_BY_BOT) return [{ ...failing, state: at.botChecks }]
+      if (sha === first[0]) return [{ ...failing, state: at.state }]
+      if (!fixed.includes(sha)) fixed.push(sha)
+      return [{ ...failing, state: sha === fixed[0] ? at.fixChecks : 'passed' }]
     },
   })
   github.addRepository(['meridian', 'api'])
@@ -83,11 +98,18 @@ const failedOnce = (projectId: string, at: { state: 'running' | 'failed' }) =>
     return threadId
   })
 
-/** Someone asks Claude on the pull request, as the person would; heard in the thread before what follows. */
-const askClaude = (github: FakeService, threadId: string) =>
+/** Someone asks a bot on the pull request, as the person would, Claude unless `body` says; heard in the thread before what follows. */
+const askClaude = (github: FakeService, threadId: string, body = '@claude the test fails, can you fix it?') =>
   Effect.gen(function* () {
-    github.commentAs(1, 'dana', '@claude the test fails, can you fix it?')
-    yield* until(arrivals(threadId), (all) => all.some((one) => one.kind === 'comment' && one.from === 'dana'))
+    github.commentAs(1, 'dana', body)
+    yield* until(arrivals(threadId), (all) => all.some((one) => one.kind === 'comment' && one.from === 'dana' && one.text === body))
+  })
+
+/** What the person says to the lead in the task's thread. */
+const say = (threadId: string, body: string) =>
+  Effect.gen(function* () {
+    const sessions = yield* Sessions
+    yield* sessions.send({ envelope: yield* Runtime.envelope('thread.send', { threadId, body }), threadId, body })
   })
 
 describe('checks that fail while another agent is at work on the pull request', () => {
@@ -97,7 +119,7 @@ describe('checks that fail while another agent is at work on the pull request', 
     const fixer = { id: '2', login: 'fixer-bot', name: 'Fixer', bot: true }
     const person = { id: '3', login: 'dana', name: 'Dana', bot: false }
     assert.deepStrictEqual(askedIn(GITHUB_HOSTING, '@claude fix the lint, please', []), { login: 'claude[bot]', name: 'Claude' })
-    assert.deepStrictEqual(askedIn(GITHUB_HOSTING, 'Over to @copilot.', []), { login: 'copilot', name: 'Copilot' })
+    assert.deepStrictEqual(askedIn(GITHUB_HOSTING, 'Over to @copilot.', []), { login: 'Copilot', name: 'Copilot' })
     assert.deepStrictEqual(askedIn(GITHUB_HOSTING, '@coderabbitai review', [coderabbit]), {
       login: 'coderabbitai[bot]',
       name: 'CodeRabbit',
@@ -107,6 +129,17 @@ describe('checks that fail while another agent is at work on the pull request', 
     assert.isNull(askedIn(GITHUB_HOSTING, '@dana could you look?', [person]))
     assert.isNull(askedIn(GITHUB_HOSTING, '> @claude fix it\n\nNo need, I did.', []))
     assert.isNull(askedIn(GITHUB_HOSTING, 'Comment `@claude` to ask it.', []))
+  })
+
+  it('has a bot asked fix code where its host names it a coding agent, or it pushed to the pull request: never a reviewer', () => {
+    const GITHUB_HOSTING = makeFakeService().hosting
+    const claude = askedIn(GITHUB_HOSTING, '@claude fix the lint, please', [])
+    const coderabbit = askedIn(GITHUB_HOSTING, '@coderabbitai review', [])
+    const fixer = { login: 'fixer[bot]', name: 'fixer' }
+    assert.isTrue(claude !== null && fixesCode(GITHUB_HOSTING, claude, []))
+    assert.isTrue(coderabbit !== null && !fixesCode(GITHUB_HOSTING, coderabbit, []))
+    assert.isFalse(fixesCode(GITHUB_HOSTING, fixer, []))
+    assert.isTrue(fixesCode(GITHUB_HOSTING, fixer, ['Fixer[bot]']))
   })
 
   it.live('holds its lead back for a bot someone asked since they failed, and leaves it out once the bot’s fix passes', () => {
@@ -224,5 +257,106 @@ describe('checks that fail while another agent is at work on the pull request', 
         ),
       ),
     )
+  })
+
+  it.live('holds nothing for a review bot asked since they failed: its lead fixes them at once, and reads what asked it', () => {
+    const { working, bare } = hosted()
+    const { github, at } = pullRequest(bare)
+    const agent = script({ lead: [did, fixes] })
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+      const threadId = yield* failedOnce(projectId, at)
+      yield* askClaude(github, threadId, '@coderabbitai review')
+      at.state = 'failed'
+      yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.checks?.outcome === 'passed')
+      played(agent)
+      const [, failed] = toldLead(agent)
+      assert.include(failed, 'Checks failed on PR #1')
+      assert.include(failed, '@coderabbitai review')
+      assert.notInclude((yield* notices(threadId)).join('\n'), 'is at work on PR #1')
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
+  })
+
+  it.live('holds its lead back for a bot asked that pushed to the pull request before, though its host names it no coding agent', () => {
+    const { working, bare } = hosted()
+    const { github, at } = pullRequest(bare)
+    const agent = script({ lead: [did] })
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+      const [running] = yield* until(cards(projectId), (all) => all[0]?.step === 'checks_running')
+      const threadId = running?.threadId ?? ''
+      // A bot of the team's own pushes to it, and its checks fail there; Althar runs them again.
+      github.madeAs(FIXED_BY_BOT, 'fixer[bot]', { bot: true })
+      at.botHead = FIXED_BY_BOT
+      yield* until(notices(threadId), (said) => said.includes(AGAIN))
+      at.botChecks = 'running'
+      yield* askClaude(github, threadId, '@fixer the test fails, can you fix it?')
+      at.botChecks = 'failed'
+      yield* until(notices(threadId), (said) =>
+        said.includes('fixer is at work on PR #1, so the lead waits up to 20 minutes before fixing the checks.'),
+      )
+      played(agent)
+      assert.lengthOf(toldLead(agent), 1)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
+  })
+
+  it.live('tells its lead of its own fix failing where a bot was asked only once it had been told them', () => {
+    const { working, bare } = hosted()
+    const { github, at } = pullRequest(bare)
+    const agent = script({ lead: [did, fixes, fixesAgain] })
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      at.fixChecks = 'running'
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+      const threadId = yield* failedOnce(projectId, at)
+      at.state = 'failed'
+      // Told at once, as nobody asked a bot: its lead pushes a fix, whose checks run a while.
+      yield* until(
+        Effect.sync(() => toldLead(agent)),
+        (all) => all.length === 2,
+      )
+      // Claude asked while the lead is on them: what it reads with its next turn.
+      yield* askClaude(github, threadId)
+      at.fixChecks = 'failed'
+      const [, , again] = yield* until(
+        Effect.sync(() => toldLead(agent)),
+        (all) => all.length === 3,
+      )
+      assert.include(again, 'Checks failed on PR #1')
+      assert.include(again, '@claude the test fails, can you fix it?')
+      assert.notInclude(yield* notices(threadId), WAITING)
+      yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.checks?.outcome === 'passed')
+      played(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
+  })
+
+  it.live('has its lead take them as soon as the person speaks to it while it holds back', () => {
+    const { working, bare } = hosted()
+    const { github, at } = pullRequest(bare)
+    // What the person said and that the checks failed come to it together, or one turn after the other, as the session
+    // takes them: its first turn after commits a fix, and a second, where there is one, has nothing left to do.
+    const agent = script({ lead: [did, fixes, [{ say: 'Fixed them already.' }]] })
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
+      const threadId = yield* failedOnce(projectId, at)
+      yield* askClaude(github, threadId)
+      at.state = 'failed'
+      yield* until(notices(threadId), (said) => said.includes(WAITING))
+      // The person tells the lead to take them: it is told they failed, with no wait left, and fixes them. Its fix, made in
+      // a turn the person started, waits for their push (ADR-072).
+      yield* say(threadId, 'Go ahead and fix the checks yourself.')
+      yield* until(
+        Effect.sync(() => toldLead(agent).slice(1).join('\n')),
+        (said) => said.includes('Checks failed on PR #1'),
+      )
+      yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.unpushed === 1)
+      const [, spoken, ...after] = toldLead(agent)
+      assert.include(spoken, 'Go ahead and fix the checks yourself.')
+      assert.include([spoken, ...after].join('\n'), 'Checks failed on PR #1')
+      assert.notInclude(yield* notices(threadId), WENT_AHEAD)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 })

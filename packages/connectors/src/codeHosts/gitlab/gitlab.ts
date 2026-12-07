@@ -611,6 +611,8 @@ export const GITLAB_HOSTING: Hosting = {
   rerunsWhole: false,
   // A user, a bot's too, is mentioned by its username.
   mentions: (body, login) => mentioned(body, login),
+  // Claude in a project's pipeline answers `@claude` on a merge request with a push.
+  codingAgents: ['claude'],
   says: {
     queueButton: 'Set to auto-merge',
     notRerun: "only a pipeline's job runs again from Althar, and it isn't one",

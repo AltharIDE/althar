@@ -655,6 +655,17 @@ export const GITHUB_HOSTING: Hosting = {
   rerunsWhole: false,
   // An app is mentioned by its name, its login without `[bot]`: `@claude` asks `claude[bot]`.
   mentions: (body, login) => mentioned(body, login.replace(/\[bot\]$/i, '')),
+  // Asked by `@claude`, `@copilot`, `@codex`, `@cursor` and the like on a pull request, these push a fix to it.
+  codingAgents: [
+    'claude[bot]',
+    'Copilot',
+    'copilot-swe-agent[bot]',
+    'codex',
+    'chatgpt-codex-connector[bot]',
+    'cursor[bot]',
+    'devin-ai-integration[bot]',
+    'google-labs-jules[bot]',
+  ],
   says: {
     queueButton: 'Merge when ready',
     notRerun: 'only a GitHub Actions job runs again from Althar, and it comes from another service',
