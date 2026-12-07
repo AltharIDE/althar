@@ -113,6 +113,16 @@ export const DeclinedByRules: Story = {
   },
 }
 
+/** Allowed on another device than this one, such as the person's phone: the row says which, quietly. */
+export const AllowedElsewhere: Story = {
+  args: { kind: ToolKind.Run, verb: 'Ran', target: 'fly deploy --app kestrel-staging', meta: 'Allowed from iPhone', took: '41s' },
+}
+
+/** Said no to on another device: the row says which, after "Denied". */
+export const DeclinedElsewhere: Story = {
+  args: { ...Declined.args, why: 'from iPhone' },
+}
+
 /** A command written over several lines, such as a script fed in with a heredoc: the row shows its first line and says there is more. */
 export const LongCommand: Story = {
   args: {
@@ -229,6 +239,8 @@ export const AllStates: Story = {
         { state: 'failed', node: <Tool {...args} {...Failed.args} /> },
         { state: 'declined by you', node: <Tool {...args} {...Declined.args} /> },
         { state: 'declined by rules', node: <Tool {...args} {...DeclinedByRules.args} /> },
+        { state: 'allowed elsewhere', node: <Tool {...args} {...AllowedElsewhere.args} /> },
+        { state: 'declined elsewhere', node: <Tool {...args} {...DeclinedElsewhere.args} /> },
         { state: 'cancelled', node: <Tool {...args} {...Cancelled.args} /> },
         { state: 'long command', node: <Tool {...args} {...LongCommand.args} /> },
         { state: 'live', node: <Tool {...args} {...Live.args} /> },

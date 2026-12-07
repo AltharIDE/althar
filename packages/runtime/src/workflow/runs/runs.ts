@@ -153,6 +153,7 @@ export class Runs extends Context.Service<
      */
     answer(input: {
       readonly envelope: CommandEnvelope
+      readonly sender?: MessageSender
       readonly attentionId: string
       readonly answers: Readonly<Record<string, FieldAnswer>>
     }): Effect.Effect<void, unknown>

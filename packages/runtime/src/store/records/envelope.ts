@@ -1,3 +1,4 @@
+import type { MessageSender } from '@althar/contracts'
 import { ActorId, CommandEnvelope, CommandId, DeviceId, Ids, newId, now } from '@althar/domain'
 import { Effect, Schema } from 'effect'
 
@@ -25,3 +26,13 @@ export const envelope = (commandType: string, payload: unknown, commandId?: stri
       payload,
     })
   })
+
+/**
+ * Where an answer came from, as its decision keeps it: the kind of client it came over, and the device that sent it, as
+ * its envelope says. Without a sender, Althar gave it itself, from no device.
+ */
+export const decidedFrom = (sender: MessageSender | undefined, said?: CommandEnvelope) =>
+  sender === undefined || sender.kind === 'internal' || said === undefined
+    ? { senderKind: 'internal' as const, senderDeviceId: null }
+    : { senderKind: sender.kind, senderDeviceId: said.deviceId }
+export type DecidedFrom = ReturnType<typeof decidedFrom>

@@ -78,6 +78,8 @@ export interface QuestionText {
   join: (said: readonly string[]) => string
   /** A question withdrawn before it was answered. */
   notAnswered: string
+  /** Under what was said, where it was said elsewhere than here: on a phone the person paired, say. */
+  answeredFrom: (device: string) => string
   undo: string
 }
 
@@ -96,6 +98,7 @@ export const questionText: QuestionText = {
   missingWords: 'Write your answer',
   join: (said) => (said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said[said.length - 1] ?? ''}`),
   notAnswered: 'Not answered',
+  answeredFrom: (device) => `Answered from ${device}`,
   undo: 'Undo',
 }
 
@@ -109,6 +112,8 @@ export type QuestionProps = RootProps<
     answer?: QuestionAnswer | null
     /** Start already answered, when the component holds the answer: from history. */
     defaultAnswer?: QuestionAnswer | null
+    /** Answered elsewhere than here: the device it was answered on, by its name, said quietly under the first answer. */
+    answeredFrom?: string
     /** Answered: every question has a pick or words. Called at once. */
     onAnswer?: (answer: QuestionAnswer) => void
     /** The answer is on its way: Answer shows it and ignores presses, and the questions can't be changed. */
@@ -187,13 +192,15 @@ const keyOf = (i: number) => (i < 9 ? String(i + 1) : undefined)
  * One to four questions from an agent, answerable in place, with one Answer
  * for all of them. Violet, because it waits on you. Keys 1 to 9 pick within
  * the question that has focus. Once answered it folds to a line for each
- * question; withdrawn, to a quiet line for each, saying why.
+ * question, and says where it was answered where that was elsewhere;
+ * withdrawn, to a quiet line for each, saying why.
  */
 export function Question({
   title,
   parts,
   answer: answerProp,
   defaultAnswer = null,
+  answeredFrom,
   onAnswer,
   answering = false,
   error,
@@ -261,6 +268,7 @@ export function Question({
                     {part.question}
                   </span>
                   <span className={said ? s.saidLine : s.quiet}>{said || t.notAnswered}</span>
+                  {i === 0 && answeredFrom !== undefined && <span className={s.quiet}>{t.answeredFrom(answeredFrom)}</span>}
                 </span>
               }
               focusOnMount={focusLine && i === 0}

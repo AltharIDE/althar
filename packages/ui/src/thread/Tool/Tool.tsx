@@ -99,7 +99,7 @@ export interface ToolProps extends Disclosable {
   /** For a failed call: the exit code, shown in red. */
   exit?: number
   state?: ToolState
-  /** For a declined call: who refused it and why, in a few words, after "Denied". Absent where the person refused it. */
+  /** For a declined call: who refused it and why, in a few words, after "Denied". Where the person refused it, only where: the device, if not here. */
   why?: string
   took?: string
   /** For a command: what Copy puts on the clipboard. */

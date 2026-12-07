@@ -156,10 +156,10 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
                       // starts is the record of that answer, and takes the call back; "Leave it" answers it.
                       if (on.state !== 'open') return
                       if (answers.next?.values.includes('run') === true) return yield* automations.runNow(on.automationId, actorId)
-                      yield* questions.answer({ envelope: said, attentionId, answers })
+                      yield* questions.answer({ envelope: said, sender, attentionId, answers })
                       return
                     }
-                    const answered = yield* questions.answer({ envelope: said, attentionId, answers })
+                    const answered = yield* questions.answer({ envelope: said, sender, attentionId, answers })
                     if (answered.told) return
                     // The coordinator that asked has gone: the answer is told to the one on its thread next.
                     yield* coordinator.say({
@@ -173,7 +173,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
                       quiet: true,
                     })
                   })
-                : runs.answer({ envelope: said, attentionId, answers })
+                : runs.answer({ envelope: said, sender, attentionId, answers })
             // A task's question is answered in the task's turn: stopping it comes first, and the question is withdrawn, or
             // after, and the agent the answer started stops.
             const [asked] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM attention_requests WHERE id = ${attentionId}`
@@ -185,6 +185,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
           Effect.gen(function* () {
             yield* permissions.answer({
               envelope: yield* envelope('attention.answer', { attentionId, decision, reason, always }, commandId),
+              sender,
               attentionId,
               decision,
               ...(reason === undefined ? {} : { reason }),

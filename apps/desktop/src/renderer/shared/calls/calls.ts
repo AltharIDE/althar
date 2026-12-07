@@ -1,4 +1,4 @@
-import { kindWords, type Reviewing, isAnswered, isUndrafted } from '@althar/contracts'
+import { type AnsweredFrom, type ClientIdentity, kindWords, type Reviewing, isAnswered, isUndrafted } from '@althar/contracts'
 
 /*
  * What waits on the person, by kind, in the words every place uses for it:
@@ -22,6 +22,17 @@ export const callKindOf = (call: { readonly kind: string; readonly stuck: { read
           : call.stuck.why === 'waiting_on_person'
             ? kindWords.waiting
             : kindWords.stuck
+
+/**
+ * Where the person answered a call or a question, where it wasn't in this window: the device they answered on, by the
+ * name it was paired by. This window is the home's own (`here` none), or one on another computer's home, its connection
+ * that device's; nothing for an answer given here, or from before Althar kept where.
+ */
+export const answeredElsewhere = (from: AnsweredFrom | undefined, here: ClientIdentity | undefined): string | undefined => {
+  if (from === undefined) return undefined
+  const mine = here === undefined ? from.kind === 'window' : from.kind === here.role && from.deviceId === here.deviceId
+  return mine ? undefined : from.device
+}
 
 /** Where a call waits, in words: its task, or the conversation with the coordinator, for a question the coordinator asks. */
 export const whereOf = (call: { readonly taskTitle: string | null }): string => call.taskTitle ?? 'Coordinator'

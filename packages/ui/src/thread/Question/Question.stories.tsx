@@ -214,6 +214,22 @@ export const Answered: Story = { args: { defaultAnswer: { 'over-limit': { option
 /** Several answered: a line for each, several picks said as one phrase, words as they were written. */
 export const AnsweredSeveral: Story = { args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL } }
 
+/** Answered on the phone the person paired, not here: said quietly, under what was said. */
+export const AnsweredElsewhere: Story = {
+  args: { defaultAnswer: { 'over-limit': { optionIds: ['refuse'] } }, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Answered from iPhone')).toBeInTheDocument()
+  },
+}
+
+/** Several answered elsewhere: where, once, under the first. */
+export const AnsweredSeveralElsewhere: Story = {
+  args: { ...SEVERAL, defaultAnswer: SAID_SEVERAL, answeredFrom: 'iPhone' },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getAllByText('Answered from iPhone')).toHaveLength(1)
+  },
+}
+
 /** Withdrawn: the agent stopped asking. Not answered, quietly, and why. */
 export const Withdrawn: Story = {
   args: { withdrawn: 'the lead stopped asking' },
@@ -317,6 +333,7 @@ export const AllStates: Story = {
         { state: 'answer failed', node: <Question {...args} {...AnswerFailed.args} /> },
         { state: 'answered', node: <Question {...args} {...Answered.args} onUndo={() => {}} /> },
         { state: 'answered, several', node: <Question {...args} {...AnsweredSeveral.args} /> },
+        { state: 'answered elsewhere', node: <Question {...args} {...AnsweredElsewhere.args} /> },
         { state: 'answered, long words', node: <Question {...args} defaultAnswer={LONG_WORDS} /> },
         { state: 'withdrawn', node: <Question {...args} {...Withdrawn.args} /> },
         { state: 'withdrawn, several', node: <Question {...args} {...WithdrawnSeveral.args} /> },
