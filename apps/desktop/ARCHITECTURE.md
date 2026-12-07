@@ -107,7 +107,7 @@ Beside `main.ts`, `src/main/` holds only `boot.ts`, where Electron starts it. Ev
 | Folder | What it holds |
 | --- | --- |
 | `ipc/` | Main's end of the channels to the window (`ipc.ts`), and what a window on another computer's home may reach (`policy.ts`) |
-| `windows/` | Althar's own windows: opened on their home, locked down, dressed by platform and desktop, light or dark, brought forward, links handed to the browser, the menu |
+| `windows/` | Althar's own windows: opened on their home, locked down, dressed by platform and desktop, light or dark, brought forward, links handed to the browser, `althar://` links that draft a task (`appLinks.ts`), the menu |
 | `edge/` | The edge of the screen: where Althar shows, and drawing it |
 | `preferences/` | The app's own preferences, typed, kept in `desktop.json` and held for this launch; a note said once, crash reports' consent, opening at login |
 | `attention/` | What the runtime says needs the person: notifications and the Dock's count, and the Mac kept awake |

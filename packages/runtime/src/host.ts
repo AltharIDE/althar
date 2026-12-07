@@ -52,10 +52,11 @@ export interface Host {
   readonly toolPort: number
   /**
    * The API over one client's port, until the port closes: a window's, or the
-   * command line's own as a window's, with the person's word; or the app's
-   * main process's own (`internal`).
+   * command line's own (`command_line`), with a window's powers and the
+   * person's word, whose answers keep that they were given there; or the
+   * app's main process's own (`internal`).
    */
-  readonly serve: (port: PortLike, role: 'window' | 'internal') => Effect.Effect<never>
+  readonly serve: (port: PortLike, role: 'window' | 'command_line' | 'internal') => Effect.Effect<never>
   /** The private local API, on the profile's socket, for clients on this computer with the socket's restricted role. */
   readonly listenLocal: (profile: string, options?: LocalApiOptions) => Effect.Effect<LocalApiEndpoint, ApiError, Scope.Scope>
   /** The HTTPS listener paired devices reach the home on, until its scope closes. */

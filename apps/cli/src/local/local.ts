@@ -48,7 +48,7 @@ export const startFailure = (cause: Cause.Cause<unknown>, profile: string) => {
     : messageOf(cause)
 }
 
-/** The runtime started for this process, and the API served to it over a port, as a window has it. */
+/** The runtime started for this process, and the API served to it over a port, as a window has it, saying it is the command line. */
 export const startLocal = (options: HostOptions) =>
   Effect.gen(function* () {
     const host = yield* startHost(options)
@@ -62,7 +62,7 @@ export const startLocal = (options: HostOptions) =>
     yield* Effect.forkScoped(
       host.serve(
         emitterPort(channel.port1, (data) => data),
-        'window',
+        'command_line',
       ),
     )
     const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))

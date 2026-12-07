@@ -789,6 +789,18 @@ export const AgentTextItem = Schema.Struct({
 })
 
 /**
+ * Where the person gave an answer: over which kind of client (their window, a device they paired, the home's socket, as
+ * a window on another computer reaches it, or the command line's own task), and from which device, by its id and the
+ * name it was paired by. A client says where only of an answer given elsewhere than itself.
+ */
+export const AnsweredFrom = Schema.Struct({
+  kind: OpenLiterals(['window', 'paired_device', 'socket', 'command_line'], 'unknown'),
+  deviceId: Schema.String,
+  device: Schema.String,
+})
+export type AnsweredFrom = typeof AnsweredFrom.Type
+
+/**
  * A tool call: what it is, how it stands, the command it runs and the files
  * it touches, without its raw input and output; and what it handed back:
  * pictures, files it wrote whole or pointed at, and, for a command that
@@ -812,6 +824,11 @@ export const ToolCallItem = Schema.Struct({
     /** For a refused call: who refused it, and the reason they gave where they gave one. */
     declinedBy: Schema.optional(Schema.Literals(['rules', 'coordinator', 'person'])),
     declinedWhy: Schema.optional(Schema.String),
+    /**
+     * For a call that asked the person: where they answered it. Absent where Althar's rules or the lead did, and from
+     * homes before 7 Dec 2026, or for a call answered before then, which said nothing of where.
+     */
+    answeredFrom: Schema.optional(AnsweredFrom),
     /** The agent asking the person something: its question stands in the thread in its place. */
     asks: Schema.optional(Schema.Boolean),
     /**
@@ -927,6 +944,11 @@ export const QuestionItem = Schema.Struct({
     fields: Schema.Array(QuestionField),
     state: Schema.Literals(['open', 'answered', 'withdrawn']),
     answers: Schema.NullOr(Schema.Record(Schema.String, FieldAnswer)),
+    /**
+     * Answered: where the person answered it. Absent where Althar did, and from homes before 7 Dec 2026, or for a question
+     * answered before then, which said nothing of where.
+     */
+    answeredFrom: Schema.optional(AnsweredFrom),
     withdrawn: Schema.NullOr(Schema.Literals(['turn', 'task'])),
   }),
 })

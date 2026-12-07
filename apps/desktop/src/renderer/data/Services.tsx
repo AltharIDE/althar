@@ -4,7 +4,7 @@ import type { WorkersHost } from '../../homes/workers'
 import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useEffectEvent } from 'react'
 
-import type { CanvasDownload, CanvasDownloaded, WatchEvent } from '@althar/contracts'
+import type { CanvasDownload, CanvasDownloaded, DraftLink, WatchEvent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../../main/preferences/appPreferences'
@@ -294,6 +294,12 @@ export interface Host {
    * where the thread raised a prompt itself, rather than the person clicking.
    */
   readonly onOpen: (listener: (threadId: string, asked: boolean) => void) => () => void
+  /**
+   * Calls `listener` with each link that drafts a task in a project (althar://new), as main read it, or why it can't be
+   * followed, until the returned function is called: one that came before, as the window opened on it, too. Left out where
+   * no link reaches the window, as on the edge's pages and in a test's.
+   */
+  readonly onDraftLink?: (listener: (link: DraftLink) => void) => () => void
   /**
    * Where Althar shows while the person is in another app (`shared/edge`): the place chosen, whether a screen has a notch to
    * choose the island by, the system, and whether it has a tray to put the mark in; null before the main process knows.
