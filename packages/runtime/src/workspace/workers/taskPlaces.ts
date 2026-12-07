@@ -246,7 +246,9 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           ? 'this home'
           : (() => {
               const worker = workers.find((one) => one.workerId === place)
-              return worker === undefined ? workerNameOf(place) : workerName(worker)
+              if (worker !== undefined) return workerName(worker)
+              // Not connected now, it is still called as the person named it.
+              return config.workers?.enrolled?.()?.find((one) => one.workerId === place)?.name ?? workerNameOf(place)
             })()
       // Back where it is: a move that waited is called off.
       if (from === input.to) {
@@ -437,7 +439,7 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       const said =
         `Moved to ${nameOf(input.to)}: its lead carries on there.` +
         (behind
-          ? ` Its work came along as its last turn on ${nameOf(from)} brought it home, as asked. What it did there after that stays on ${nameOf(from)}, and is let go once it’s back.`
+          ? ` Its work came along as its last turn on ${nameOf(from)} brought it home, as asked. What it did there after that stays on ${nameOf(from)}.`
           : '') +
         (stoppedThere === 0 ? '' : ` What it ran on ${nameOf(from)} stopped with the move: run it again where it is now.`)
       yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
