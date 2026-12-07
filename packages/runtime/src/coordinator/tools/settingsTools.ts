@@ -1596,7 +1596,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   renameProject: 'project/general.name',
   setProjectInk: 'project/general.ink',
   createBranch: 'person: makes a branch on the code host, for Work toward; workToward names one that is there',
-  removeProject: "person: removing the project can't be undone",
+  removeProject: 'person: removing the project stops its agents, and only adding its folder again brings it back',
   // project/code
   setProjectTracker: 'project/code.tracker',
   setRepository: 'project/code.repositories',
@@ -1669,6 +1669,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   keepAwake: 'window: kept in the window on this computer',
   awakeOnBattery: 'window: kept in the window on this computer',
   openAtLogin: 'window: kept in the window on this computer',
+  commandLine: 'window: kept in the window on this computer, and what reaches it over its socket is the person’s',
   showLoad: 'window: kept in the window on this computer',
   // althar/tasks, althar/pull-requests
   setPlansAndReviews: 'althar/tasks.countdown',

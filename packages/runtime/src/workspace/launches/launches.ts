@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import type { Duplex } from 'node:stream'
 
 import {
@@ -32,7 +32,7 @@ import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { NotFound } from '../../kit/errors/errors'
 import { endingLine, printedMore, readable, servingAt, uncoloured } from './leftRunning'
-import { RUN, WORK, workOf } from '../../kit/machine/machine'
+import { composeEnvOf, RUN, WORK, workOf } from '../../kit/machine/machine'
 import { addItem, updateItem } from '../../store/threads/threads'
 import { Live } from '../../store/instance/live'
 import { change, fact, timestamp } from '../../store/records/records'
@@ -279,6 +279,8 @@ export class Launches extends Context.Service<
       {
         readonly path: string
         readonly where: string
+        /** What its shell is told beside what it inherits: in a task's own worktree, the stack its folder names. */
+        readonly env?: Readonly<Record<string, string>>
         /** The task works on a worker: its terminal opens in its folder there, opened for it where nothing holds it. */
         readonly worker?: Omit<AssignedTerminal, 'cols' | 'rows' | 'output' | 'front'>
       },
@@ -748,6 +750,22 @@ export class Launches extends Context.Service<
         })
 
       /**
+       * What starts in a folder of a task's own worktree is told the Compose stack the task's folder names, as its setup,
+       * its agents and its teardown are (kit/machine/machine.ts); nothing in the person's checkout, Local, or another
+       * tool's folder.
+       */
+      const stackIn = (taskId: string | null, folder: string) =>
+        Effect.gen(function* () {
+          if (taskId === null) return {}
+          const sql = yield* SqlClient.SqlClient
+          const own = yield* sql<{ path: string }>`
+            SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND kind IS NULL
+              AND made_by IS NULL AND state = 'ready'`
+          const found = own.find(({ path }) => folder === path || folder.startsWith(path + sep))
+          return found === undefined ? {} : composeEnvOf(dirname(found.path))
+        })
+
+      /**
        * Starts a run in a folder, Althar's own process: recorded before it is
        * spawned, its card in the thread it was asked for in, what it prints
        * read for where it answers; a copy of its own goes as it does.
@@ -790,10 +808,15 @@ export class Launches extends Context.Service<
             const copy = input.copy
             const copyDirectory = copy === null || copy === folder ? directory : yield* Effect.tryPromise(() => stat(copy))
             const line = lineOf(run)
-            // Whose work it is, in its environment, so all it starts is counted as that work's however it runs (read/usage/machineLoad.ts).
+            // Whose work it is, in its environment, so all it starts is counted as that work's however it runs (read/usage/machineLoad.ts);
+            // in a task's own worktree, the stack its folder names; not in a copy of a branch.
             const spec = runSpec(
               line,
-              { [RUN]: id, [WORK]: workOf({ kind: 'run', projectId: input.projectId, taskId: input.taskId }) },
+              {
+                [RUN]: id,
+                [WORK]: workOf({ kind: 'run', projectId: input.projectId, taskId: input.taskId }),
+                ...(worker !== undefined || copy !== null ? {} : yield* stackIn(input.taskId, folder)),
+              },
               worker === undefined ? process.platform : 'linux',
             )
             // Recorded before it is spawned, so a crash in between leaves a trace to reconcile.
@@ -1904,7 +1927,7 @@ export class Launches extends Context.Service<
               if (launch?.workerId != null && ofTask === null)
                 return yield* launchRefused({ why: 'worker_no_task', worker: workerNameOf(launch.workerId) })
               if (launch !== undefined && launch.workerId == null && existsSync(launch.folder))
-                return { path: launch.folder, where: launch.where }
+                return { path: launch.folder, where: launch.where, env: yield* stackIn(launch.taskId, launch.folder) }
               const onWorker = ofTask === null ? null : yield* taskWorker(ofTask)
               if (onWorker !== null && ofTask !== null) {
                 const places = yield* placesOf(projectId, ofTask, undefined)
@@ -1945,10 +1968,8 @@ export class Launches extends Context.Service<
               const sql = yield* SqlClient.SqlClient
               const [task] = taskId === null ? [] : yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${taskId}`
               // A finished task's folder that was removed opens in its repository's own folder, as its runs say (ADR-056).
-              return {
-                path: within(place.binding, existsSync(place.root) ? place.root : place.binding.repository),
-                where: task?.title ?? place.binding.name,
-              }
+              const path = within(place.binding, existsSync(place.root) ? place.root : place.binding.repository)
+              return { path, where: task?.title ?? place.binding.name, env: yield* stackIn(taskId, path) }
             }),
           ),
         processes: () =>

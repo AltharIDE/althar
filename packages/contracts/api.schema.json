@@ -9293,6 +9293,47 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["TableRefused"],
+              "type": "string"
+            },
+            "line": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["not_table", "outside", "too_large", "broken"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["not_table", "outside", "too_large", "broken"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["ImageRefused"],
               "type": "string"
             },
@@ -11666,6 +11707,7 @@
                       "ProjectRefused",
                       "UnknownAgent",
                       "DocumentRefused",
+                      "TableRefused",
                       "ImageRefused",
                       "FileRefused",
                       "NoteRefused",
@@ -12248,6 +12290,26 @@
           ]
         },
         "project": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
           "anyOf": [
             {
               "additionalProperties": true,
@@ -16821,6 +16883,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "teardown": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["copy", "commands", "by"],
@@ -21284,6 +21359,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "teardown": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["copy", "commands"],
@@ -24809,6 +24897,69 @@
     "SyncedAgent": {
       "enum": ["claude", "codex", "opencode"],
       "type": "string"
+    },
+    "TablePage": {
+      "additionalProperties": true,
+      "properties": {
+        "bytes": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": ["Infinity", "-Infinity", "NaN"],
+              "type": "string"
+            }
+          ]
+        },
+        "head": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TablePlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["path", "bytes", "head", "rows", "next"],
+      "type": "object"
+    },
+    "TablePlace": {
+      "additionalProperties": true,
+      "properties": {
+        "byte": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["byte", "line"],
+      "type": "object"
     },
     "TallyKind": {
       "enum": [
@@ -31546,6 +31697,46 @@
         "$ref": "#/$defs/ConnectionSummary"
       }
     },
+    "CountTableRows": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "rows": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "enum": ["Infinity", "-Infinity", "NaN"],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": ["rows"],
+        "type": "object"
+      }
+    },
     "CreateBranch": {
       "admin": false,
       "error": {
@@ -35644,6 +35835,16 @@
       "payload": {
         "additionalProperties": true,
         "properties": {
+          "bringBack": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "commandId": {
             "$ref": "#/$defs/CommandId"
           },
@@ -36731,6 +36932,41 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/PictureBytes"
+      }
+    },
+    "ReadTable": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TablePlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId", "path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/TablePage"
       }
     },
     "ReadWorkerFile": {

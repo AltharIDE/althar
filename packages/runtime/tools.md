@@ -172,6 +172,7 @@ Written by `tests/agents/tools/toolListing.test.ts`; `bunx vitest run tests/agen
 - comment_on_issue
 - draft_review
 - run_it
+- ask_helper
 - read_pull_request (2)
 - read_checks (2)
 - read_check_log (2)
@@ -634,6 +635,30 @@ Approves what a run on a tag waits on, on the person's word: GitHub's environmen
   },
   "required": [
     "tag"
+  ]
+}
+```
+
+### ask_helper
+
+Asks one of your helpers that has ended more, by its name: why it did something, or more of the same ("now the other table"). It goes on from what it read and did, where it worked (its change’s worktree, or its copy as it left it), so say only what is new. Its answer comes to you as a new turn, as its result did; don’t wait or poll for it. A helper that ended is kept until this task settles or stop_helper lets it go, even one that couldn’t answer what you asked; one stopped, or that couldn’t go on, can’t be asked: start another. Each ask is at work as a helper is, among the four at once and the ten at work or waiting, for an hour.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "helper": {
+      "type": "string",
+      "description": "Its name, as you started it."
+    },
+    "message": {
+      "type": "string",
+      "description": "What to ask or tell it, whole."
+    }
+  },
+  "required": [
+    "helper",
+    "message"
   ]
 }
 ```
@@ -5637,7 +5662,7 @@ Read this live turn’s origin, byPerson, the ids of its messages from the perso
 
 ### record_setup
 
-Records how your repository's folder gets ready to work in, for Althar to do the same in every later task's folder before its lead starts: copy, the ignored files and folders to copy from the person's checkout (such as `.env`, a local config), from the repository's root; and commands, what installs what it needs, one after another from the repository's folder, each a line as you ran it (`bun install --frozen-lockfile`, `bunx playwright install chromium`). Althar runs the commands itself, outside any agent's sandbox, and stops at the first that fails. Record only what worked here, the whole of it: it replaces the setup recorded before, and the person sees it in the project's settings. Where the person edited the setup themselves, it is theirs: Althar asks them whether to replace it, and this call waits for their answer; if they keep theirs, nothing is recorded. Where the folder needs nothing, record that, with no commands and no files. Althar copies the files into your folder now, so you have them. In a task of several repositories, repository names the one.
+Records how your repository's folder gets ready to work in, for Althar to do the same in every later task's folder before its lead starts: copy, the ignored files and folders to copy from the person's checkout (such as `.env`, a local config), from the repository's root; commands, what installs what it needs, one after another from the repository's folder, each a line as you ran it (`bun install --frozen-lockfile`, `bunx playwright install chromium`); and teardown, where they start something outside the folder that outlives it (a container, a database), what undoes it, such as `docker compose down --volumes`, which Althar runs in each task's folder just before the folder goes. Each task's folder names its own Compose stack (COMPOSE_PROJECT_NAME), so a teardown acts on that task's alone, though tasks' stacks still share this computer's ports: publish no fixed host port, or take it from the environment. Leave teardown out where nothing needs undoing, and never put in it what reaches past this computer, such as `terraform destroy`, which always asks. Althar runs the commands itself, outside any agent's sandbox, and stops at the first that fails. Record only what worked here, the whole of it: it replaces the setup recorded before, and the person sees it in the project's settings. Where the person edited the setup themselves, it is theirs: Althar asks them whether to replace it, and this call waits for their answer; if they keep theirs, nothing is recorded. Where the folder needs nothing, record that, with no commands and no files. Althar copies the files into your folder now, so you have them. In a task of several repositories, repository names the one.
 
 ```json
 {
@@ -5650,6 +5675,12 @@ Records how your repository's folder gets ready to work in, for Althar to do the
       }
     },
     "commands": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "teardown": {
       "type": "array",
       "items": {
         "type": "string"
@@ -6942,7 +6973,7 @@ Stops a task following one of its pull requests, by its link, as its card does: 
 
 ### stop_helper
 
-Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again.
+Stops one of your helpers, by its name: nothing of it comes back, and its change is yours to write in again. One that ended, kept to be asked more, is let go: its agent and its copy go, and it can’t be asked any more.
 
 ```json
 {

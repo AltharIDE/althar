@@ -307,6 +307,11 @@ export interface FakeControls {
   branchHeadOf(branch: string, path?: ReadonlyArray<string>): string
   /** Someone pushes to a change's branch: its new head. */
   pushTo(number: number): string
+  /**
+   * Who made a commit, as the host reads its author (`madeBy`): an account by its login, a bot where `bot` says. A commit
+   * none was said for is the account's, as Althar pushes as the account.
+   */
+  madeAs(sha: string, author: string, options?: { readonly bot?: boolean }): void
   /** Every merge Althar asked for, in order: plain, auto-merge turned on, or into the queue or train, in the way asked and at the head it named. */
   readonly merged: ReadonlyArray<{
     readonly number: number
@@ -461,6 +466,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const logs = new Map<string, string | ConnectorFailed | null>()
   const reran: Array<string> = []
   const starting = new Set<string>()
+  /** Who made each commit a test said, by the commit. */
+  const makers = new Map<string, Person>()
   /** Checks that don't run again when asked, by id: false, or the host's refusal. */
   const fixed = new Map<string, false | ConnectorFailed>()
   const issues = new Map<string, Issue>()
@@ -952,6 +959,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       }),
     branchHead: (repository, branch) =>
       Effect.andThen(called('branchHead'), () => Effect.succeed(historyOf(repository.id, branch).at(-1) ?? `${branch}-0`)),
+    madeBy: (_repository, sha) => Effect.andThen(called('madeBy'), () => Effect.succeed(makers.get(sha) ?? me)),
     contains: (repository, change, sha) =>
       Effect.andThen(called('contains'), () => {
         const history = historyOf(repository.id, change.target)
@@ -1505,6 +1513,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       update(number, { headSha: head })
       return head
     },
+    madeAs: (sha, author, made = {}) => void makers.set(sha, person(author, made.bot === true)),
     get merged() {
       return [...mergesAsked]
     },

@@ -14,7 +14,7 @@ export interface RemoveProjectText {
   title: (project: string) => string
   /** Its tasks under way, by how many, which stop. */
   working: (tasks: number) => string
-  /** What goes, and what stays: with its tasks' worktrees, or with none. */
+  /** What goes until its folder is added again, which brings it back, and what stays: with its tasks' worktrees, or with none. */
   kept: string
   keptFolders: string
   remove: string
@@ -24,8 +24,8 @@ export interface RemoveProjectText {
 export const removeProjectText: RemoveProjectText = {
   title: (project) => `Remove ${project} from Althar?`,
   working: (tasks) => (tasks === 1 ? 'Its task under way stops.' : `Its ${tasks} tasks under way stop.`),
-  kept: 'Its conversation and tasks go. Its folders, worktrees and branches stay.',
-  keptFolders: 'Its conversation and tasks go. Its folders stay.',
+  kept: 'Its conversation and tasks go until you add its folder again. Its folders, worktrees and branches stay.',
+  keptFolders: 'Its conversation and tasks go until you add its folder again. Its folders stay.',
   remove: 'Remove project',
   cancel: 'Cancel',
 }

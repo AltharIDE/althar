@@ -29,6 +29,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 
 import { moveAttention } from '../../store/records/attentionRequests'
 import { postCard } from '../../store/threads/cards'
+import { addItem } from '../../store/threads/threads'
 import { RuntimeConfig } from '../../store/instance/config'
 import { branchFor, conventionsOnBase, ruleOf } from '../../policy/conventions'
 import {
@@ -107,6 +108,8 @@ export interface Reading {
   readonly name: string
   readonly repositories: ReadonlyArray<Found>
   readonly project: { readonly id: string; readonly name: string } | null
+  /** A project removed from Althar there, where no other has it now: what opening it brings back (`open`). */
+  readonly removed?: { readonly id: string; readonly name: string }
   /** A folder that isn't a repository: whether it has nothing in it but what is hidden. */
   readonly empty?: boolean
   /** A folder that isn't a repository: where it is. */
@@ -118,12 +121,17 @@ export interface Reading {
  * repository's root: on Windows by the native call, the one that expands a
  * short name (`RUNNER~1`) to the whole one git gives.
  */
-/** A repository's recorded setup as its settings show it: its files and commands; null for none. */
+/** A repository's recorded setup as its settings show it: its files, its commands and its teardown; null for none. */
 const setupShown = (json: string | null) => {
   const recorded = recordedOf(json)
   return recorded === null
     ? null
-    : { copy: recorded.copy, commands: recorded.commands, by: recorded.taskId === null ? ('person' as const) : ('agent' as const) }
+    : {
+        copy: recorded.copy,
+        commands: recorded.commands,
+        teardown: recorded.teardown ?? [],
+        by: recorded.taskId === null ? ('person' as const) : ('agent' as const),
+      }
 }
 
 const real = (path: string) => {
@@ -263,6 +271,8 @@ export interface ProjectRepository {
   readonly setup: {
     readonly copy: ReadonlyArray<string>
     readonly commands: ReadonlyArray<string>
+    /** What undoes what it started, run in a task's folder just before it goes; none for nothing to undo. */
+    readonly teardown: ReadonlyArray<string>
     /** Who has it as it is: the lead that recorded it, or the person who edited it. */
     readonly by: 'agent' | 'person'
   } | null
@@ -423,6 +433,9 @@ export interface StartedChange {
 }
 type Failure = SqlError.SqlError | Schema.SchemaError | CommandIdReused | RowNotFound | RevisionConflict
 
+/** What a project's conversation says as it comes back, its folder added again after it was removed from Althar (DEV-108). */
+export const broughtBackWords = 'Back in Althar: you added its folder again.'
+
 /** A repository's own way to run, last in its project's list of what it runs (ADR-044), as the repository is bound. */
 const ownRunnable = (projectId: string, bindingId: string, createdAt: string) =>
   Effect.gen(function* () {
@@ -446,7 +459,10 @@ export class Projects extends Context.Service<
      * Opens a folder as a project, or finds the project it already is: the
      * repository it is or is in, or the repositories directly inside it, all
      * of them unless `repositories` names the roots the person kept (which
-     * may include ones they added from elsewhere).
+     * may include ones they added from elsewhere). A folder that was a
+     * project removed from Althar, and is no other's now, brings that project
+     * back as it was, whatever the person named or chose for it, and its
+     * conversation says so; one made on purpose, only with `bringBack`.
      */
     open(input: {
       readonly envelope: CommandEnvelope
@@ -456,9 +472,17 @@ export class Projects extends Context.Service<
       /**
        * The id the window made for a project made on purpose, so the mark it
        * drew is the mark it gets: refused where it is taken. Such a project is
-       * made even where its folder is another project's already.
+       * made even where its folder is another project's already; one removed
+       * there comes back under its own id instead, with `bringBack`.
        */
       readonly projectId?: string
+      /**
+       * With `projectId`, that a project removed from Althar at the folder
+       * comes back instead, under its own id: as a window that follows one
+       * says. Without it, as an older window's, the project is made, as it
+       * always was, so the window never gets another id than the one it gave.
+       */
+      readonly bringBack?: boolean
       /** The ink the person chose; without it, the runtime's pick. */
       readonly ink?: ProjectInk
     }): Effect.Effect<OpenedProject, NotARepository | FolderRefused | GitFailed | ProjectRefused | Failure>
@@ -579,7 +603,11 @@ export class Projects extends Context.Service<
       readonly role?: string
       readonly changeTarget?: string
       readonly notNow?: boolean
-      readonly setup?: { readonly copy: ReadonlyArray<string>; readonly commands: ReadonlyArray<string> } | null
+      readonly setup?: {
+        readonly copy: ReadonlyArray<string>
+        readonly commands: ReadonlyArray<string>
+        readonly teardown?: ReadonlyArray<string> | undefined
+      } | null
       readonly workToward?: string | null
       readonly commandId?: CommandId
     }): Effect.Effect<void, NotFound | ProjectRefused | BranchNotFound | GitFailed | Failure>
@@ -596,9 +624,10 @@ export class Projects extends Context.Service<
     /**
      * Removes a project from Althar: it leaves the window, its plans stop
      * counting down, its runs end and its calls are withdrawn. Its folders,
-     * its tasks' worktrees and their branches stay as they are; opening the
-     * folder again makes a new project. The agents still on it are the
-     * caller's to stop: the threads they are on come back.
+     * its tasks' worktrees and their branches stay as they are, and so does
+     * its record: opening its folder again brings it back (`open`). The
+     * agents still on it are the caller's to stop: the threads they are on
+     * come back.
      */
     remove(projectId: string, commandId?: CommandId): Effect.Effect<ReadonlyArray<string>, NotFound | Failure>
   }
@@ -611,22 +640,28 @@ export class Projects extends Context.Service<
       const config = yield* RuntimeConfig
       const run = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
 
-      /** The project already opened at a folder on this device. One opened before folders were kept is known by its repository's root. */
-      const knownAt = (path: string, kind: Reading['kind']) =>
+      /**
+       * The project already opened at a folder on this device; with `removed`, one removed from Althar there, which adding
+       * the folder again brings back: the one with the folder, else the one known by its root removed last. One opened before
+       * folders were kept is known by its repository's root.
+       */
+      const knownAt = (path: string, kind: Reading['kind'], removed = false) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
+          const where = removed ? sql`p.archived_at IS NOT NULL` : sql`p.archived_at IS NULL`
           const [byFolder] = yield* sql<{ projectId: ProjectId; slug: string; name: string; threadId: ThreadId }>`
             SELECT p.id AS project_id, p.slug, p.name, t.id AS thread_id FROM project_folders f
             JOIN projects p ON p.id = f.project_id
             JOIN threads t ON t.project_id = p.id AND t.kind = 'coordinator' AND t.owner_actor_id = ${instance.personId}
-            WHERE f.path = ${path} AND f.device_id = ${instance.deviceId} AND p.archived_at IS NULL`
+            WHERE f.path = ${path} AND f.device_id = ${instance.deviceId} AND ${where}`
           if (byFolder !== undefined || kind !== 'repository') return byFolder
           const [byRoot] = yield* sql<{ projectId: ProjectId; slug: string; name: string; threadId: ThreadId }>`
             SELECT p.id AS project_id, p.slug, p.name, t.id AS thread_id FROM repository_locations l
             JOIN projects p ON p.id = l.project_id
             JOIN threads t ON t.project_id = p.id AND t.kind = 'coordinator' AND t.owner_actor_id = ${instance.personId}
-            WHERE l.path = ${path} AND l.device_id = ${instance.deviceId} AND p.archived_at IS NULL
-              AND NOT EXISTS (SELECT 1 FROM project_folders f WHERE f.project_id = p.id)`
+            WHERE l.path = ${path} AND l.device_id = ${instance.deviceId} AND ${where}
+              AND NOT EXISTS (SELECT 1 FROM project_folders f WHERE f.project_id = p.id)
+            ${removed ? sql`ORDER BY p.archived_at DESC, p.rowid DESC` : sql``}`
           return byRoot
         })
 
@@ -634,7 +669,13 @@ export class Projects extends Context.Service<
         Effect.gen(function* () {
           const reading = yield* readFolder(opened)
           const known = yield* knownAt(real(opened), reading.kind)
-          return { ...reading, project: known === undefined ? null : { id: known.projectId, name: known.name } } satisfies Reading
+          // Said before it is opened, so the window can say it comes back rather than make a new one.
+          const removed = known === undefined ? yield* knownAt(real(opened), reading.kind, true) : undefined
+          return {
+            ...reading,
+            project: known === undefined ? null : { id: known.projectId, name: known.name },
+            ...(removed === undefined ? {} : { removed: { id: removed.projectId, name: removed.name } }),
+          } satisfies Reading
         })
 
       const open = (input: {
@@ -643,6 +684,7 @@ export class Projects extends Context.Service<
         readonly name?: string
         readonly repositories?: ReadonlyArray<string>
         readonly projectId?: string
+        readonly bringBack?: boolean
         readonly ink?: ProjectInk
       }) =>
         Effect.gen(function* () {
@@ -652,10 +694,53 @@ export class Projects extends Context.Service<
           const path = real(input.path)
           const reading = yield* readFolder(path)
           // A project made on purpose is new, wherever its folder is; opening a folder finds the project it is already.
-          const known = input.projectId === undefined ? yield* knownAt(path, reading.kind) : undefined
-          if (known !== undefined) {
+          const known = yield* knownAt(path, reading.kind)
+          if (known !== undefined && input.projectId === undefined) {
             return { projectId: known.projectId, slug: known.slug, name: known.name, repository: path, coordinatorThreadId: known.threadId }
           }
+          // A folder that was a project removed from Althar, and is no other's now, brings that project back as it was: its
+          // tasks, their threads and worktrees, and its settings, under its own id and name (DEV-108). Made on purpose, only where
+          // the window follows it there (`bringBack`): an older window's gets the new project it asked for.
+          const bringsBack = known === undefined && (input.projectId === undefined || input.bringBack === true)
+          const removed = bringsBack ? yield* knownAt(path, reading.kind, true) : undefined
+          if (removed !== undefined)
+            return yield* commands.execute({
+              envelope,
+              result: OpenedProject,
+              handle: Effect.gen(function* () {
+                // Read again where it is written: brought back meanwhile, by another open at the same moment, it is as it is,
+                // and said once.
+                const [still] = yield* sql<{ removed: number }>`
+                  SELECT archived_at IS NOT NULL AS removed FROM projects WHERE id = ${removed.projectId}`
+                if (still?.removed === 1) {
+                  const revision = yield* change('projects', removed.projectId, { archivedAt: null })
+                  yield* fact({
+                    projectId: removed.projectId,
+                    aggregateType: 'project',
+                    aggregateId: removed.projectId,
+                    revision,
+                    type: 'project.brought_back',
+                    payload: { folder: path },
+                    actorId: envelope.actorId,
+                    commandId: envelope.commandId,
+                  })
+                  // Its conversation says so where it picks up, as a line across it.
+                  yield* addItem({ projectId: removed.projectId, threadId: removed.threadId }, 'notice', {
+                    source: 'runtime',
+                    severity: 'info',
+                    title: broughtBackWords,
+                    description: null,
+                  })
+                }
+                return {
+                  projectId: removed.projectId,
+                  slug: removed.slug,
+                  name: removed.name,
+                  repository: path,
+                  coordinatorThreadId: removed.threadId,
+                }
+              }),
+            })
           // The ones the person kept, as read here, or roots they added from elsewhere; each must still be a repository's root.
           const chosen: Array<Found> = []
           for (const root of input.repositories ?? reading.repositories.map((found) => found.path)) {
@@ -701,7 +786,8 @@ export class Projects extends Context.Service<
                   inks.map((row) => row.ink),
                 )
               yield* sql`INSERT INTO projects ${sql.insert({ id: projectId, name, slug, ink, createdByActorId: envelope.actorId, createdAt })}`
-              // An archived project lets go of its folder, so the folder can be opened afresh.
+              // A project removed from Althar that isn't brought back here, as where an older window makes one on purpose at its
+              // folder, lets go of the folder for this one: it is known by its repositories' roots from then on.
               yield* sql`DELETE FROM project_folders WHERE device_id = ${instance.deviceId} AND path = ${path}
                 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NOT NULL)`
               // One another project has stays that project's, which opening it finds; this one is known by its repositories.
@@ -1492,7 +1578,12 @@ export class Projects extends Context.Service<
         readonly changeTarget?: string
         readonly notNow?: boolean
         /** Its setup as the person changed it in the project's settings (ADR-080). */
-        readonly setup?: { readonly copy: ReadonlyArray<string>; readonly commands: ReadonlyArray<string> } | null
+        readonly setup?: {
+          readonly copy: ReadonlyArray<string>
+          readonly commands: ReadonlyArray<string>
+          /** Absent from a window that doesn't show it: the teardown kept stays. */
+          readonly teardown?: ReadonlyArray<string> | undefined
+        } | null
         readonly workToward?: string | null
         readonly commandId?: CommandId
       }) =>
@@ -1535,7 +1626,15 @@ export class Projects extends Context.Service<
               }),
             )
           } else if (input.setup !== undefined) {
-            const tidy = setupOf(input.setup)
+            // A window too old to show the teardown sends none: the one kept stays as it is.
+            const [bound] =
+              input.setup.teardown === undefined
+                ? yield* sql<{
+                    recorded: string | null
+                  }>`SELECT recorded_setup AS recorded FROM repository_bindings WHERE id = ${binding.id}`
+                : []
+            const teardown = input.setup.teardown ?? recordedOf(bound?.recorded ?? null)?.teardown ?? []
+            const tidy = setupOf({ ...input.setup, teardown })
             if ('refused' in tidy) return yield* new ProjectRefused({ reason: 'bad_setup' })
             // The person's: no task's lead recorded it (taskId null), so a lead asks before replacing it.
             const recorded = JSON.stringify({ ...tidy, at: yield* timestamp, taskId: null })
