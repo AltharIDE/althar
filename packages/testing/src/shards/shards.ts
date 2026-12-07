@@ -6,10 +6,13 @@ export type Durations = Readonly<Record<string, number>>
 const root = fileURLToPath(new URL('../../../..', import.meta.url))
 export const fromRepository = (file: string) => relative(root, file).replaceAll('\\', '/')
 
+/** The durations CI measured on main, by platform, which a workflow's parts download over this (.github/actions/durations). */
+export const DURATIONS = new URL('../../durations.json', import.meta.url)
+
 /** Timing history affects placement only. A missing or damaged history never excludes a file. */
-export const durations = (platform = process.platform): Durations => {
+export const durations = (platform = process.platform, file: URL | string = DURATIONS): Durations => {
   try {
-    const saved = JSON.parse(readFileSync(new URL('../../durations.json', import.meta.url), 'utf8')) as {
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as {
       readonly platforms?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
     }
     return Object.fromEntries(
