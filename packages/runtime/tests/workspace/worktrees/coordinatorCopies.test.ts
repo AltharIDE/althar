@@ -251,11 +251,66 @@ describe("the coordinator's copies", () => {
       git(copy, 'fetch', '-q')
       assert.strictEqual(git(copy, 'log', '-1', '--format=%s', 'origin/feature/retry'), 'Retry')
       assert.deepStrictEqual(git(copy, 'tag', '-l').split('\n'), ['v0.1.0', 'v0.2.0'])
-      // A branch the person makes after shows at the next turn.
-      git(person, 'branch', 'later')
+      // A branch the host has after shows at the next turn.
+      const seed = join(home, 'seed')
+      git(seed, 'switch', '-qc', 'later')
+      git(seed, 'push', '-q', 'origin', 'later')
       yield* freshCopy(person, copy, 'main', mirror)
       git(copy, 'fetch', '-q')
       assert.include(git(copy, 'branch', '--list', 'later'), 'later')
+    }),
+  )
+
+  it.effect('show the code host’s branches as their remote’s, never the person’s own, behind it or only here (DEV-324)', () =>
+    Effect.gen(function* () {
+      const { home, remote, person, copy } = place()
+      const mirror = join(home, 'worktrees', 'meridian', '.coordinator-mirrors', 'meridian.git')
+      // The host's main moves on, as a merge moves it, while the person's own main stays behind, with a commit and a branch
+      // of theirs the host never had.
+      const seed = join(home, 'seed')
+      git(seed, 'switch', '-q', 'main')
+      git(seed, 'commit', '-q', '--allow-empty', '-m', 'Merge pull request #15')
+      git(seed, 'push', '-q', 'origin', 'main')
+      git(person, 'commit', '-q', '--allow-empty', '-m', 'Mine')
+      git(person, 'branch', 'mine')
+      const merged = git(remote, 'rev-parse', 'main')
+      yield* freshCopy(person, copy, 'main', mirror)
+      assert.strictEqual(git(copy, 'rev-parse', 'HEAD'), merged)
+      // Its remote's main, as listed and as fetched, and its own, are the host's.
+      assert.strictEqual(git(copy, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0], merged)
+      git(copy, 'fetch', '-q')
+      assert.strictEqual(git(copy, 'rev-parse', 'main'), merged)
+      assert.strictEqual(git(copy, 'rev-parse', 'origin/main'), merged)
+      assert.strictEqual(git(copy, 'log', '-1', '--format=%s', 'feature/retry'), 'Retry')
+      // Nothing of the person's own, nor a branch named for their remote's HEAD.
+      assert.strictEqual(git(copy, 'branch', '--list', 'mine'), '')
+      assert.strictEqual(git(copy, 'ls-remote', 'origin', 'refs/heads/mine', 'refs/heads/HEAD'), '')
+      assert.notInclude(git(copy, 'log', '--format=%s', '--all'), 'Mine')
+    }),
+  )
+
+  it.effect('are made from the host’s branch as last fetched where it doesn’t answer, not from the person’s own', () =>
+    Effect.gen(function* () {
+      const { home, person, copy } = place()
+      const mirror = join(home, 'worktrees', 'meridian', '.coordinator-mirrors', 'meridian.git')
+      const fetched = git(person, 'rev-parse', 'origin/main')
+      git(person, 'commit', '-q', '--allow-empty', '-m', 'Mine')
+      git(person, 'remote', 'set-url', 'origin', join(home, 'gone.git'))
+      yield* freshCopy(person, copy, 'main', mirror)
+      assert.strictEqual(git(copy, 'rev-parse', 'HEAD'), fetched)
+    }),
+  )
+
+  it.effect('show the person’s own branches where the repository has no remote: there is no host to show', () =>
+    Effect.gen(function* () {
+      const { home, person, copy } = place()
+      const mirror = join(home, 'worktrees', 'meridian', '.coordinator-mirrors', 'meridian.git')
+      git(person, 'remote', 'remove', 'origin')
+      git(person, 'branch', 'mine')
+      yield* freshCopy(person, copy, 'main', mirror)
+      assert.strictEqual(git(copy, 'rev-parse', 'HEAD'), git(person, 'rev-parse', 'main'))
+      git(copy, 'fetch', '-q')
+      assert.include(git(copy, 'branch', '--list', 'mine'), 'mine')
     }),
   )
 

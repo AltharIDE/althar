@@ -486,6 +486,11 @@ export class Sessions extends Context.Service<
      * folder, handed the work so far. Nothing where no session is: the next starts there anyway.
      */
     moved(threadId: string, lead?: { readonly model?: string; readonly effort?: string }): Effect.Effect<void>
+    /**
+     * The project's code host moved, as Althar saw: a merge or a push it made or heard of. The coordinator's copies of its
+     * repositories are fetched again before its next turn, rather than read as its last turn ended (DEV-324).
+     */
+    hostMoved(projectId: string): Effect.Effect<void>
   }
 >()('@althar/runtime/Sessions') {
   static readonly layer: Layer.Layer<Sessions, never, Store> = Layer.effect(
@@ -1512,7 +1517,7 @@ export class Sessions extends Context.Service<
           Effect.catchCause((cause) => Effect.logWarning('Could not say a lead stayed as it was', cause)),
           Effect.asVoid,
         )
-      const { deliveries, freshCopies, placement, undoing } = makeSessionTurns({
+      const { deliveries, freshCopies, hostMoved, placement, undoing } = makeSessionTurns({
         get accountLimited(): SessionTurnsDependencies['accountLimited'] {
           return accountLimited
         },
@@ -1520,6 +1525,7 @@ export class Sessions extends Context.Service<
         get asideState(): SessionTurnsDependencies['asideState'] {
           return asideState
         },
+        background: yield* Background,
         betweenAgents,
         changeHeads,
         compactionIdle,
@@ -3796,6 +3802,7 @@ export class Sessions extends Context.Service<
           ),
         switchAgent: (input) => run(switchAgent(input)),
         leaveAgent: (agentId) => run(leaveAgent(agentId)),
+        hostMoved,
         moved: (threadId, lead) =>
           Effect.sync(() => {
             const running = threads.get(threadId)

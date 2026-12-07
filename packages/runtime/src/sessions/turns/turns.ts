@@ -49,6 +49,7 @@ import type { Setups } from '../../workspace/launches/setups'
 import { addItem, recorder } from '../../store/threads/threads'
 import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from '../threadGoals'
 import { toolClock } from './times'
+import type { BackgroundService } from '../../kit/background/background'
 import { checkpointAfterTurn, checkpointBeforeTurn } from './undo'
 
 /**
@@ -90,6 +91,8 @@ export interface SessionTurnsDependencies {
   readonly asideState: (
     taskId: string,
   ) => Effect.Effect<{ aside: boolean; brought: boolean; unsaid: boolean }, SqlError.SqlError, SqlClient.SqlClient>
+  /** The runtime's background work by name: the coordinator's copies made fresh as its turn ends. */
+  readonly background: BackgroundService
   readonly betweenAgents: Duration.Duration
   readonly compactionIdle: number
   readonly changeHeads: (
@@ -196,6 +199,7 @@ export interface SessionTurnsDependencies {
 export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const {
     applyLead,
+    background,
     betweenAgents,
     compactionIdle,
     changeHeads,
@@ -224,26 +228,41 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
 
   /*
    * Each project's coordinator copies (workspace/worktrees/coordinatorFolder.ts), as a turn reads them: when they were last made fresh with no
-   * turn of the coordinator's since, which may have written in them (null where one may have), and the refresh under way as
-   * its last turn ended, which the next waits for rather than making its own. So a turn goes out at once where the person
-   * took longer to answer than the copies took to make, as they nearly always do; they are never older than COPIES_FRESH.
+   * turn of the coordinator's since, which may have written in them, nor a merge or a push Althar made or heard of on the
+   * project's code host (null where either may have), the refresh under way as its last turn ended, which the next waits
+   * for rather than making its own, and how many times the host moved, so a refresh it moved during isn't taken for fresh.
+   * So a turn goes out at once where the person took longer to answer than the copies took to make, as they nearly always
+   * do; they are never older than COPIES_FRESH, nor from before a merge or a push Althar recorded (DEV-324).
    */
-  const copiesOf = new Map<string, { at: number | null; under: Fiber.Fiber<void> | undefined }>()
+  const copiesOf = new Map<string, { at: number | null; under: Fiber.Fiber<void> | undefined; moved: number }>()
 
   const copiesState = (projectId: string) => {
     const known = copiesOf.get(projectId)
     if (known !== undefined) return known
-    const made = { at: null, under: undefined }
+    const made = { at: null, under: undefined, moved: 0 }
     copiesOf.set(projectId, made)
     return made
   }
 
-  /** The coordinator's copies made fresh, and known to be so. */
+  /** The coordinator's copies made fresh, and known to be so, unless the host moved as they were made: its fetch may be from before. */
   const freshCopies = (projectId: string) =>
     Effect.gen(function* () {
+      const state = copiesState(projectId)
+      const moved = state.moved
       const folder = yield* coordinatorFolder(projectId)
-      copiesState(projectId).at = yield* Clock.currentTimeMillis
+      state.at = state.moved === moved ? yield* Clock.currentTimeMillis : null
       return folder
+    })
+
+  /**
+   * The project's code host moved, as Althar saw: a merge or a push it made or heard of. The coordinator's copies are made
+   * fresh again before its next turn, however lately they were: they may be from before it. No fetch until then.
+   */
+  const hostMoved = (projectId: string) =>
+    Effect.sync(() => {
+      const state = copiesState(projectId)
+      state.moved += 1
+      state.at = null
     })
 
   /** Before a coordinator's turn: its copies as its last turn's end made them, or made fresh now; this turn may write in them. */
@@ -267,17 +286,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         Effect.asVoid,
         Effect.catchCause((cause) => Effect.logWarning('Could not refresh the coordinator folder', cause)),
       )
-      const under = yield* Effect.forkIn(refresh, sessionsScope)
-      state.under = under
-      yield* Effect.forkIn(
-        Effect.andThen(
-          Fiber.await(under),
-          Effect.sync(() => {
-            if (state.under === under) state.under = undefined
-          }),
-        ),
-        sessionsScope,
-      )
+      // A turn that comes before it is over waits for it; one after finds it over.
+      state.under = yield* background.fork('Sessions.copiesAfter', refresh, sessionsScope)
     })
 
   /**
@@ -1383,5 +1393,5 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }),
     )
 
-  return { deliveries, freshCopies, placement, undoing }
+  return { deliveries, freshCopies, hostMoved, placement, undoing }
 }
