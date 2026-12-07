@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 
 import type { CloudSignInState } from '@althar/contracts'
 import { describe, expect, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Fiber, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { CloudAccount } from '../../src/connections/cloudAccount'
@@ -371,6 +371,38 @@ describe('this computer’s Althar account', () => {
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
         yield* settle
         expect(calls.slice(before).map((call) => [call.path, call.authorization])).toEqual([['/api/me', 'Bearer access-2']])
+      }).pipe(Effect.provide(layer), onTestClock)
+    })
+
+    it.effect('keeps a renewal the cloud took for the relay’s call, though the relay stopped waiting as it was turned off', () => {
+      const { calls, kept, holds, answers, layer } = cloud({ polls: ['tokens'] })
+      return Effect.gen(function* () {
+        const account = yield* CloudAccount
+        const { flowId } = yield* account.start
+        yield* settle
+        yield* after(5)
+        expect((yield* stateOf(flowId)).state).toBe('done')
+        // Eleven minutes on, the access token has run out: the relay's call for its pass renews it first, held at the cloud.
+        yield* TestClock.adjust(Duration.minutes(11))
+        let answer = () => {}
+        holds.set('/api/token', new Promise<void>((resolve) => (answer = resolve)))
+        answers.accessToken = 'access-2'
+        answers.refreshToken = 'refresh-2'
+        const asking = yield* Effect.forkChild(account.authorized('/me/computers/home_1/relay-pass', { method: 'POST' }))
+        yield* settle
+        expect(calls.at(-1)?.body).toMatchObject({ grantType: 'refresh_token', refreshToken: 'refresh-1' })
+        const before = calls.length
+
+        // Accounts go off, and the relay stops waiting for its pass.
+        yield* account.turn(false)
+        yield* Fiber.interrupt(asking)
+        holds.clear()
+        answer()
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+        yield* settle
+        // The cloud rotated the refresh token: the new pair is kept, and the pass isn't asked for.
+        expect(JSON.parse(kept.get('cloud-session') ?? '{}')).toMatchObject({ accessToken: 'access-2', refreshToken: 'refresh-2' })
+        expect(calls.slice(before)).toEqual([])
       }).pipe(Effect.provide(layer), onTestClock)
     })
 

@@ -472,6 +472,11 @@ export class CloudAccount extends Context.Service<
        * while the cloud answered, it is dropped.
        */
       const fresh = (force: boolean, on?: Held): Effect.Effect<Held, CloudRefusal> =>
+        // On a fiber of the account's own, holding the renewal's turn until it settles: whoever asked may stop waiting (the
+        // relay closing its attempt as accounts go off, say), but a renewal already sent is kept, as the cloud has taken
+        // the refresh token it used, which works only once.
+        Effect.flatMap(background.fork('CloudAccount.fresh', freshHere(force, on), scope), Fiber.join)
+      const freshHere = (force: boolean, on?: Held): Effect.Effect<Held, CloudRefusal> =>
         renewing.withPermits(1)(
           Effect.gen(function* () {
             const { session, current } = yield* lock.withPermits(1)(Effect.map(kept, (found) => ({ session: found, current: era })))

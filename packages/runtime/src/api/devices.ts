@@ -1,4 +1,4 @@
-import { API_CALLS, API_VERSION, type ApiError, codedError, socketCallsOf, type ApiHandlers } from '@althar/contracts'
+import { API_CALLS, API_VERSION, socketCallsOf, type ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -22,12 +22,10 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
     const pairings = yield* DevicePairings
     const reaches = yield* RelayReaches
     const cloud = yield* CloudAccount
-    /**
+    /*
      * The relay is the person's Althar account's, behind its feature flag: off, it reads as one that can't be switched
-     * from a window, and a switch is refused before anything of it is kept.
+     * from a window, and a switch is refused before anything of it is kept, the flag asked again as its turn comes.
      */
-    const whileAccounts = <A>(effect: Effect.Effect<A, ApiError>) =>
-      Effect.flatMap(cloud.on, (on) => (on ? effect : Effect.fail(codedError({ _tag: 'Forbidden', why: 'network' }))))
     const sql = yield* SqlClient.SqlClient
     const config = yield* RuntimeConfig
     return {
@@ -60,8 +58,8 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
       SetPhoneAccess: ({ on }) => pairings.setAccess(on),
       GetRelayReach: () =>
         Effect.flatMap(cloud.on, (on) => (on ? reaches.read() : Effect.succeed({ switchable: false, on: false, state: 'off' as const }))),
-      SetRelayReach: ({ on }) => whileAccounts(reaches.set(on)),
-      NewRelayKey: () => whileAccounts(reaches.newKey()),
+      SetRelayReach: ({ on }) => reaches.set(on, cloud.on),
+      NewRelayKey: () => reaches.newKey(cloud.on),
       ReportUnreached: ({ at }) => reaches.missed(identity.deviceId, at),
       RevokeConnectionDevice: ({ deviceId }) => pairings.revokeConnection(deviceId),
       ListClientDevices: (options) => identities.list(options),
