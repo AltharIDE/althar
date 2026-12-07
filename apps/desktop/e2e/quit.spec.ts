@@ -32,6 +32,18 @@ const quitAnyway = async (electronApp: ElectronApplication, child: ChildProcess)
   await exited
 }
 
+/**
+ * Closes the window as the person does, by its close button, and waits until it is gone. Playwright's own close ends the
+ * page under the window, which never hears that it is closing: whether an activation or a Quit just after finds it gone,
+ * and opens another, hangs on how far its teardown got, and one that finds it still there opens none. Closed as a person
+ * closes it, it is closing from the first.
+ */
+const closeWindow = async (electronApp: ElectronApplication, page: Page) => {
+  const closed = page.waitForEvent('close')
+  await (await electronApp.browserWindow(page)).evaluate((window) => window.close())
+  await closed
+}
+
 /** Waits for the lead to be at work, including delivery of the turn that Quit must interrupt. */
 const workingLead = async (page: Page, home: string) => {
   await startTask(page, 'Keep the session alive', '[lead:wait]')
@@ -172,7 +184,7 @@ test('Keep working in the background closes the windows and leaves the lead work
     await expect(again.getByText('1 task moving in 1 project.')).toBeVisible()
     await expect(again.getByRole('dialog')).toHaveCount(0)
     // Reopening doesn't forget the choice: close again, then return to work with no extra Quit question.
-    await again.close()
+    await closeWindow(electronApp, again)
     expect(child.exitCode).toBeNull()
     await electronApp.evaluate(({ app }) => app.emit('activate'))
     const reopened = await mainWindow(electronApp)
@@ -253,13 +265,13 @@ test('remembers background closing across launch and reopening, while an explici
   try {
     await openFirstProject(electronApp, page, repository(home))
     await workingLead(page, home)
-    await page.close()
+    await closeWindow(electronApp, page)
     expect(child.exitCode).toBeNull()
     await electronApp.evaluate(({ app }) => app.emit('activate'))
     const again = await mainWindow(electronApp)
     await expect(again.getByRole('navigation', { name: 'Projects' })).toBeVisible()
     await expect(again.getByRole('dialog')).toHaveCount(0)
-    await again.close()
+    await closeWindow(electronApp, again)
     expect(child.exitCode).toBeNull()
     await electronApp.evaluate(({ app }) => app.quit())
     const asking = await mainWindow(electronApp)
