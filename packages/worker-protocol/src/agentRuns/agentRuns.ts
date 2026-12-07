@@ -1517,7 +1517,9 @@ export const makeAgentWorkerPool = (
                   }),
                 })
               }
-              void Promise.resolve(home).then(ask, () =>
+              // Known at once, as where the home kept nothing of it: asked at once.
+              if (!(home instanceof Promise)) return ask(home)
+              void home.then(ask, () =>
                 fail(
                   status.UNAVAILABLE,
                   'The home couldn’t read what it has of the task’s folder: it asks again as the worker comes back.',
