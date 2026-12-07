@@ -30,6 +30,7 @@ import { defineTool } from '../../store/tools/toolDefinition'
 import type { ToolAccess, ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { words } from '../../store/words/words'
+import { workHomeNow } from '../../store/plans/workerExecution'
 
 interface ChangeLeadToolsDependencies {
   readonly agents: Agents['Service']
@@ -830,6 +831,10 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
                     .join(
                       ' and ',
                     )} stays as it is and your commits wait on the branch here. Once the person picks a direction, change_part with preset Change (or ending draft or ready) takes it back to its pull request, and Ship reviews and sends what waits.`
+                // On a worker, what the lead did there comes home first: where it can't, the branch here isn't what it committed.
+                const away = yield* workHomeNow(taskId)
+                if (away !== null)
+                  return `Nothing pushed: what you did on your worker hasn't come home yet, so the branch here isn't what you committed. ${away} Call push_to_pull_request again in a moment.`
                 // In a turn the person's words began, what it committed so far is held now, before its end would hold it.
                 yield* holdBeforePush(taskId)
                 const several = seen.length > 1

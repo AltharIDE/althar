@@ -10,7 +10,7 @@ import type {
   WorkerSkillFile,
   WorkerTerminalProcess,
 } from '@althar/worker-protocol/agent-runs'
-import { Effect, type Scope } from 'effect'
+import { Cause, Effect, Option, type Scope } from 'effect'
 import type { WorkerTaken } from './workerWait'
 import { SqlClient } from 'effect/sql'
 import { RuntimeConfig } from '../instance/config'
@@ -24,6 +24,29 @@ export const taskWorker = (taskId: string) =>
     WHERE state = 'accepted' AND task_id = ${taskId}
     ORDER BY decided_at DESC, rowid DESC LIMIT 1`
     return plan?.workerId ?? null
+  })
+
+/**
+ * Brings what a task's lead did on its worker home now, in each of its folders: null where it came, or the task works here;
+ * else why not, as the worker said. What reads or pushes the branch reads it first, so it never goes on the home's older copy.
+ */
+export const workHomeNow = (taskId: string) =>
+  Effect.gen(function* () {
+    const workerId = yield* taskWorker(taskId)
+    const checkpoint = (yield* RuntimeConfig).workers?.checkpointWorktree
+    if (workerId === null || checkpoint === undefined) return null
+    const sql = yield* SqlClient.SqlClient
+    const folders = yield* sql<{ path: string; projectId: string }>`
+      SELECT w.path, k.project_id FROM workspaces w JOIN tasks k ON k.id = w.task_id
+      WHERE w.task_id = ${taskId} AND w.access = 'write' AND w.state <> 'cleaned'`
+    for (const folder of folders) {
+      const came = yield* Effect.exit(checkpoint({ workerId, projectId: folder.projectId, worktree: folder.path }))
+      if (came._tag === 'Failure') {
+        const why = Cause.findErrorOption(came.cause)
+        return Option.isSome(why) ? why.value.message : 'The worker didn’t answer.'
+      }
+    }
+    return null
   })
 
 /**
