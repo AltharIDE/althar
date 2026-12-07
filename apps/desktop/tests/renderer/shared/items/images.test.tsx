@@ -293,24 +293,31 @@ describe('the images waiting in a composer', () => {
   }
 
   it('brings back as read an image taken off while it was read, whether Undo comes before its reading ends or after', async () => {
-    const { result } = renderHook(() => useAttachments('thread:reading', noFiles, asIs))
-    const first = later('first.png')
-    const second = later('second.png')
-    act(() => result.current.props(claude).onAddFiles([first.file, second.file]))
-    act(() => result.current.props(claude).onRemoveImage('image-1'))
-    act(() => result.current.props(claude).onRemoveImage('image-2'))
-    expect(result.current.props(claude).images).toEqual([])
-    const history = draftHistory('thread:reading')
-    // Read while it was away: it comes back read.
-    await act(async () => first.give())
-    act(() => void history.undo(put))
-    act(() => void history.undo(put))
-    expect(result.current.props(claude).images.map((one) => one.name)).toEqual(['first.png', 'second.png'])
-    expect(result.current.props(claude).images[0]?.src).toMatch(/^data:image\/png/)
-    // Back before its reading ended: it ends in place.
-    expect(result.current.props(claude).images[1]?.reading).toBe(true)
-    await act(async () => second.give())
-    await waitFor(() => expect(result.current.props(claude).images[1]?.src).toMatch(/^data:image\/png/))
+    // Its reading ends once its bytes are hashed, which the window hands off: the test waits for that, not for a while.
+    const hashed = vi.spyOn(crypto.subtle, 'digest')
+    try {
+      const { result } = renderHook(() => useAttachments('thread:reading', noFiles, asIs))
+      const first = later('first.png')
+      const second = later('second.png')
+      act(() => result.current.props(claude).onAddFiles([first.file, second.file]))
+      act(() => result.current.props(claude).onRemoveImage('image-1'))
+      act(() => result.current.props(claude).onRemoveImage('image-2'))
+      expect(result.current.props(claude).images).toEqual([])
+      const history = draftHistory('thread:reading')
+      // Read while it was away: it comes back read.
+      await act(async () => first.give())
+      await waitFor(() => expect(hashed).toHaveResolvedTimes(1))
+      act(() => void history.undo(put))
+      act(() => void history.undo(put))
+      expect(result.current.props(claude).images.map((one) => one.name)).toEqual(['first.png', 'second.png'])
+      expect(result.current.props(claude).images[0]?.src).toMatch(/^data:image\/png/)
+      // Back before its reading ended: it ends in place.
+      expect(result.current.props(claude).images[1]?.reading).toBe(true)
+      await act(async () => second.give())
+      await waitFor(() => expect(result.current.props(claude).images[1]?.src).toMatch(/^data:image\/png/))
+    } finally {
+      hashed.mockRestore()
+    }
   })
 
   it('brings one back after those before it that are still there, where one before it failed to read since', async () => {
