@@ -9,6 +9,7 @@ import type { Rect, Viewport } from '../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { CanvasTarget } from '../main/canvases/views'
+import type { PictureSaved } from '../main/places/savePicture'
 import type { DesktopChrome } from '../main/windows/desktop'
 import type { SpeechMessage } from '../main/system/dictation'
 import type { QuitAnswer, QuitQuestion } from '../main/quit/quitWork'
@@ -111,6 +112,8 @@ export interface Asks {
   'althar:clone-place': () => { readonly grant: string; readonly where: string } | null
   'althar:pick-clone-place': () => { readonly grant: string; readonly where: string } | null
   'althar:open-folder-access': () => boolean
+  /** A picture in a thread, its full-size original by its address (`althar-picture://`, or its own bytes as `data:image/…`), saved where the person chooses, on a name made from `name` (places/savePicture.ts). */
+  'althar:save-picture': (address: string, name: string) => PictureSaved
 
   // A store the runtime can't serve, and where Althar keeps its data and new tasks' folders.
   'althar:try-again': () => void
