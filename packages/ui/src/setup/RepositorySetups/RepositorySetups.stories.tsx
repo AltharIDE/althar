@@ -118,10 +118,17 @@ export const Changed: Story = {
  */
 export const Teardown: Story = {
   args: { repositories: KESTREL },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('textbox', { name: 'kestrel-api: teardown' })).toHaveValue('docker compose down --volumes')
+  },
+}
+
+/** Its teardown typed in place and kept as the person leaves it, with the rest as it stands. */
+export const TeardownChanged: Story = {
+  args: { repositories: KESTREL },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement)
     const teardown = canvas.getByRole('textbox', { name: 'kestrel-api: teardown' })
-    await expect(teardown).toHaveValue('docker compose down --volumes')
     await userEvent.click(teardown)
     await userEvent.type(teardown, '{End}\ndocker network prune --force')
     await userEvent.tab()
@@ -157,7 +164,7 @@ export const Refused: Story = {
 }
 
 const NONE: SetupRepository = { id: 'r0', name: 'althar', checkout: '~/Projects/althar', setup: null }
-const SAID = 'New tasks use this; existing worktrees keep theirs.'
+const SAID = 'New tasks use this; existing worktrees keep their setup.'
 
 /** Nothing kept yet: the first task's agent sets it. There is nothing to clear. */
 export const None: Story = {

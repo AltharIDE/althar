@@ -17,7 +17,8 @@ import s from './RepositorySetups.module.css'
  * Escape puts them back. Until a lead records a repository's setup, its lines
  * are empty and say so. Under them: who has it as it is, an agent or the
  * person (an agent asks before replacing the person's), that new tasks use
- * it while worktrees made already keep theirs, and a button that clears it
+ * it while worktrees made already keep their setup (a teardown is the one
+ * kept as a folder goes, whenever it was made), and a button that clears it
  * so an agent sets it again.
  */
 
@@ -27,7 +28,7 @@ export const repositorySetupsText = {
   unrecorded: 'None yet: the first task’s agent sets it.',
   byAgent: 'Set by an agent.',
   byPerson: 'Edited by you; an agent asks before replacing it.',
-  newTasks: 'New tasks use this; existing worktrees keep theirs.',
+  newTasks: 'New tasks use this; existing worktrees keep their setup.',
   clear: 'Clear',
   sure: 'Clear this setup? The next task’s agent sets it again.',
   cancel: 'Cancel',

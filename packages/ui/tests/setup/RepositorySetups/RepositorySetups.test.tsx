@@ -115,7 +115,7 @@ describe('the repositories’ setups', () => {
         error="Couldn’t save the setup."
       />,
     )
-    expect(screen.getByText('New tasks use this; existing worktrees keep theirs.')).toBeTruthy()
+    expect(screen.getByText('New tasks use this; existing worktrees keep their setup.')).toBeTruthy()
     expect(screen.getByText('Couldn’t save the setup.')).toBeTruthy()
   })
 
