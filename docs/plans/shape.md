@@ -45,9 +45,10 @@ isn't, it says so.
 
    A home speaks it to its own clients. In the cloud, a sync service speaks
    it on the homes' behalf.
-5. **In the cloud, a Rust sync service per organization serves every
-   reader.** Load grows with people there, so each home has one subscriber
-   instead of hundreds.
+5. **In the cloud, a Rust sync service serves every reader.** Load grows
+   with people there, so each home has one subscriber instead of hundreds.
+   - Organizations share it. Each is a partition of its own inside it, as
+     each Linear workspace has its own log.
    - It follows each project home's log and keeps the newest objects.
    - It serves bootstrap, catching up, fan-out checked against access,
      presence and the live lane.
@@ -74,8 +75,8 @@ isn't, it says so.
 flowchart TB
   Clients["Clients: desktop, phone, command line, web later<br/>each with one store and one connection"]
   CP["Control plane: Rust and Postgres<br/>people, organizations, access lists, billing,<br/>audit, where each home runs, epochs"]
-  subgraph Org["One organization in Althar Cloud"]
-    Sync["Sync service: Rust, one process<br/>newest objects per project, fan-out by access,<br/>catching up, presence, the live lane,<br/>a person's Home across projects"]
+  subgraph Org["Althar Cloud"]
+    Sync["Sync service: Rust, shared,<br/>each organization a partition of its own<br/>newest objects per project, fan-out by access,<br/>catching up, presence, the live lane,<br/>a person's Home across projects"]
     Kept[("Each project's entries and changes,<br/>kept and acknowledged")]
     subgraph Homes["Project homes: TypeScript, one microVM each, asleep when idle"]
       H1["Home of project A<br/>the only writer: record and work"]
@@ -123,8 +124,8 @@ a single person on a laptop relies on.
 - **A project's log:** the project's changes in order, with their positions
   and checkpoints.
 - **Object:** what a screen shows, by kind, id and revision (the sync plan).
-- **Sync service:** in the cloud, one Rust process per organization, which
-  serves every client on its homes' behalf.
+- **Sync service:** in the cloud, a Rust service that serves every client on
+  its homes' behalf. Organizations share it, each in a partition of its own.
 - **Live lane:** streaming agent output and presence. It is never written
   to a log.
 - **Epoch:** a number that says which home may write a project now. The
@@ -255,9 +256,23 @@ index genuinely span projects. 0.4 counts every read and write of them.
 A Rust service in `althar`, beside the relay, so that an organization that
 runs its own servers can run it too.
 
-- **One process per organization.** A bug in it stays inside one
-  organization, and each organization's data is held under its own key. The
-  cloud's wall between customers holds.
+- **Shared, with each organization a partition of its own.**
+  - An organization's state is one unit in the service: its projects'
+    objects, positions and index, under its own key. No code path reaches
+    from one organization's unit into another's.
+  - A connection is bound to one organization when it is made, and its
+    subscriptions resolve only inside that organization.
+  - Tests try to cross, and fail: a connection of one organization asks for
+    another's projects, by every route the protocol has.
+  - **How organizations are packed is configuration, not code.** Many share
+    a process to start. An organization gets a process of its own when it is
+    big, noisy, or its contract asks for that wall. Figma runs a Rust
+    process per document, because Rust "used so little memory", so a
+    process per organization stays affordable whenever it is wanted.
+  - **A small organization costs memory, not a machine.** It holds its
+    loaded projects' objects and its connections while someone is
+    connected, and only its disk when no one is. 0.5 measures the memory a
+    project takes.
 - **It follows each home's log** and keeps three things:
   - the entries and their changes, for restoring a home;
   - the newest objects per project;
@@ -275,8 +290,8 @@ runs its own servers can run it too.
   - messages between project homes;
   - limits per person and per pair, such as how often a teammate's agents
     may wake yours.
-- **A big organization** is sharded by project once one process isn't
-  enough. 0.5 and 0.6 say when.
+- **A big organization** gets a process of its own, then is sharded by
+  project once one process isn't enough. 0.5 and 0.6 say when.
 - **It serves hosted homes only.** A home on someone's own computer or
   server isn't served through it, so the cloud never holds that project's
   content.
@@ -304,7 +319,7 @@ flowchart LR
     SH <--> SW["Workers"]
   end
   subgraph Cloud["In Althar Cloud"]
-    P3["Every client"] <--> SS["Sync service<br/>one per organization"]
+    P3["Every client"] <--> SS["Sync service<br/>shared, a partition<br/>per organization"]
     SS <--> CH["A home per project"]
     CH <--> CW["Workers"]
   end
@@ -424,16 +439,17 @@ sequenceDiagram
 | Grows with | Lands on | Scales by |
 |---|---|---|
 | Agents at work | A project's home | A home per project; for a hot project, moving streams and git off the writer, then a Rust writer |
-| People watching | The sync service | Rust, one process per organization, sharded by project when measured |
+| People watching | The sync service | Rust, shared. A big organization gets a process of its own, then shards by project |
 | Projects | Homes, mostly asleep | Sleeping costs almost nothing; waking is measured (0.8) |
-| Organizations | Sync services and the control plane | One sync service each; the control plane on Postgres |
+| Organizations | Partitions of the sync service, and the control plane | A partition each; the control plane on Postgres |
 
 **What 20 and 2,000 people look like:**
-- **20 people:** a few project homes awake, and one sync service process
-  fanning out to some dozens of clients.
+- **20 people:** a few project homes awake, and a partition of the sync
+  service fanning out to some dozens of clients, sharing a process with
+  other organizations.
 - **2,000 people:** hundreds of project homes, most of them asleep, behind
-  one sync service, or a few sharded by project. The control plane is
-  unchanged.
+  a sync service process of their own, or a few sharded by project. The
+  control plane is unchanged.
 
 **What decides the limit isn't the commit rate.** SQLite with the home's
 settings took about 12,000 small commits a second on a 4-core container
@@ -470,7 +486,7 @@ what changed:
 | A record/work split follows no seam in the runtime and turns one serializable process into a distributed system | No split. The home stays the writer of its record and does its work |
 | "A screen is the log alone" moves the problem: cards read session memory, time, the device, git and other projects | A screen is the log, the live lane, the viewer and the time. The home makes objects. `KEPT_FOR` stays. Objects carry their deadlines |
 | A project is a leaky partition, and keepers had no way to talk to each other | Owners for what spans projects. The coordinator's chat stays in its project. An outbox and an inbox between projects. A person's index in the sync service |
-| Keepers of every customer in one process contradict the cloud's wall between customers | The sync service is one process per organization. Homes are one microVM per project |
+| Keepers of every customer in one process contradict the cloud's wall between customers | Keepers are gone. The sync service runs no agent and reads no repository, and keeps each organization a partition of its own, with a process of its own when that wall is wanted. Homes are one microVM per project |
 | Porting to Rust is large, and rule 4 would live in two languages for good | Nothing is ported. A Rust writer comes later, by measurement, written straight in Rust and thin on rules |
 | Reliability was consensus built by hand, and a standby can't be fed filtered objects | One writer per project and one fence, the epoch. Changesets are kept, not objects. A home acts only on what is kept |
 | The case against Postgres compared unlike numbers, and the 20 and 2,000 people arithmetic used different loads per person | Both numbers are now given. The partition is argued from fan-out, memory, how far a bug reaches and hot projects. That arithmetic is dropped |
@@ -491,6 +507,11 @@ the measurements decide whether a Rust writer is needed.
   home.
 - **A Postgres database per customer.** The same rewrite, plus thousands of
   databases to run (`plainly.md`).
+- **A sync service process per organization** (the review's proposal).
+  It is a strong wall, but every small organization would pay for a
+  process and its supervision from day one. A partition per organization
+  keeps the same unit in the code, so the process can come later, for those
+  who want it.
 - **Durable Objects as the sync service's host.** They give one instance
   per id, a reply held until its write is durable, and hibernating sockets.
   But they run only on Cloudflare: an organization's own servers couldn't
@@ -624,7 +645,8 @@ The sync plan's Phase 4.
 | Risk | What holds it |
 |---|---|
 | A TypeScript home can't hold a hot project | 0.7 gates hosted homes. Streams go to the live lane and git off the writer. A Rust writer follows if needed |
-| A bug in the sync service crosses projects | One process per organization. Fan-out is held to the read's check, by random tests (sync plan, 3.1) |
+| A bug in the sync service crosses organizations | Each organization is a partition of its own, and a connection is bound to one. Tests try to cross. A process of its own for an organization that needs the wall |
+| A bug in the sync service crosses projects within an organization, as Linear's did in March 2026 | Fan-out is held to the read's check, by random tests (sync plan, 3.1) |
 | The two servers of one protocol drift | One conformance suite, in CI, against both |
 | Changesets don't restore a home exactly | The restore drill, in CI, row for row (5.3) |
 | Acting only on kept entries delays what a home does outside Althar | Keeping an entry takes milliseconds in the region. 0.7 measures it |
@@ -639,7 +661,7 @@ The sync plan's Phase 4.
 | [ADR-103](../decisions/proposed/103-projects-live-locally-or-on-a-host-and-place-work-in-pools.md) | Locally, unchanged: one home and one file for many projects. In the cloud, a home per project |
 | [Doc 07, Cloud authority](../architecture/07-persistence-security-and-cloud.md#cloud-authority) | Its Postgres authority for multiplayer is replaced by homes per project and the sync service |
 | [The sync plan](sync.md) | Its "cloud home on Postgres" is replaced by this shape. Its positions become per project. Its fan-out runs in the home and the sync service |
-| althar-cloud's `docs/stack.md` | Hosted homes are per project. Adds the sync service, one per organization |
+| althar-cloud's `docs/stack.md` | Hosted homes are per project. Adds the sync service, shared, with a partition per organization |
 | althar-cloud's `docs/plainly.md` | Consistent: a home per project, a continuous copy, and failover built in-house |
 | althar-cloud's `docs/relay.md` | Cloud projects no longer go through the relay. Homes on people's own machines still do |
 
@@ -669,4 +691,7 @@ start now; it needs none of this.
   `docs/multiplayer.md` and `docs/relay.md`.
 - SQLite, [the session extension](https://sqlite.org/sessionintro.html), and
   Node's [`node:sqlite`](https://nodejs.org/api/sqlite.html).
+- Linear, [Rebuilding the delta sync read path](https://linear.app/now/rebuilding-delta-sync-read-path) (2026): "Each workspace has its own immutable ordered sync action log", and a search namespace per workspace "keeping tenant data and query work isolated". It doesn't say how its sync servers are deployed.
+- Linear, [Incident on 24 March 2026](https://linear.app/now/linear-incident-on-mar-24th-2026): private teams' data reached other members of the same workspace. "No data was exposed to anyone outside each workspace."
+- Figma, [How Figma's multiplayer technology works](https://www.figma.com/blog/how-figmas-multiplayer-technology-works/) (2019) and [Rust in production at Figma](https://www.figma.com/blog/rust-in-production-at-figma/) (2018): "a separate process for each multiplayer document", practical because the Rust process "used so little memory".
 - The sources of [the sync plan](sync.md#sources).
