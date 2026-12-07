@@ -6,7 +6,7 @@ import { EmptyState } from '@althar/ui/setup'
 import { LAST_WITHOUT_PROJECT_SETTINGS } from '../../../homes/homes'
 import { canCall, homeLacksCall } from '../../data/client'
 import { useServices } from '../../data/Services'
-import { behindText, HomeBehind } from './HomeBehind'
+import { type Behind, behindText, HomeBehind } from './HomeBehind'
 import s from './Homes.module.css'
 import { useHomeName } from './useHomes'
 
@@ -70,6 +70,8 @@ export function HomeHolds({
   reads = [],
   changes = [],
   unshown,
+  since = LAST_WITHOUT_PROJECT_SETTINGS,
+  behind = behindText.shown,
   children,
 }: {
   /** The calls the part reads what it shows with: without any of them, it isn't shown. */
@@ -77,6 +79,10 @@ export function HomeHolds({
   /** The calls its changes make: without any of them, it is shown as it stands. */
   changes?: ReadonlyArray<string>
   unshown: Unshown
+  /** The newest host release without the part's calls: a home on it, or older, is offered its update once one is past it. */
+  since?: string
+  /** What its update brings, where an older home doesn't show the part. */
+  behind?: Behind
   children: ReactNode
 }) {
   const { client } = useServices()
@@ -85,7 +91,7 @@ export function HomeHolds({
   const older = (tags: ReadonlyArray<string>) => tags.some((tag) => homeLacksCall(client, tag))
   if (reads.some((tag) => !canCall(client, tag)))
     return older(reads) ? (
-      <HomeBehind line={behindText.shown} since={LAST_WITHOUT_PROJECT_SETTINGS} />
+      <HomeBehind line={behind} since={since} />
     ) : (
       <EmptyState variant="flush" icon={unshown.icon} title={unshown.title(name)} line={unshown.line} />
     )
@@ -93,7 +99,7 @@ export function HomeHolds({
   return (
     <div className={s.holds}>
       {older(changes) ? (
-        <HomeBehind line={behindText.settings} since={LAST_WITHOUT_PROJECT_SETTINGS} />
+        <HomeBehind line={behindText.settings} since={since} />
       ) : (
         <p className={s.holdsLine}>
           <Icon name="lock" size={13} className={s.holdsIcon} />

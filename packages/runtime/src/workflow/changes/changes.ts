@@ -980,6 +980,7 @@ export class Changes extends Context.Service<
         handsOf,
         heard,
         leadRanAgain,
+        othersFirst,
         poll,
         publishing,
         ranAgain,
@@ -1182,7 +1183,9 @@ export class Changes extends Context.Service<
        * the lead, and ended before it did, so the next look heard nothing new
        * and the lead was never told, nor the person. Its lead is told now,
        * started again if it must be; where that fails, they are the
-       * person's, with a line saying so. Never neither.
+       * person's, with a line saying so. Never neither. Another agent at
+       * work on the pull request since they failed, its lead holds back a
+       * while first, as it would have as it heard them (`othersFirst`).
        */
       const tellUntold = (link: LinkRow, name: string, host: CodeHost, repository: Repository, base: string) =>
         Effect.gen(function* () {
@@ -1195,6 +1198,7 @@ export class Changes extends Context.Service<
           const snapshot = yield* decodeSnapshot(row.snapshot)
           const sum = snapshot.checks
           if (sum == null || sum.sha !== snapshot.headSha || sum.outcome !== 'failed') return
+          if (yield* othersFirst(link, host, repository, name, sum.sha)) return
           const told = yield* Effect.gen(function* () {
             // Told already, its message waiting for a lead whose session never started, or went: started again for it, not told twice.
             const waiting = (yield* checksSent(link.id)).find((one) => one.state === 'queued')

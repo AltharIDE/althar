@@ -10,7 +10,7 @@ import type { Accepting } from './input/admission'
 import { syncIo } from '../agents/tools/agentTools'
 import { Artifacts } from '../store/artifacts/artifacts'
 import { Background } from '../kit/background/background'
-import { bringBackFor } from '../workspace/worktrees/bringBack'
+import { foldersBackFor } from '../workspace/worktrees/local'
 import { keepComments } from '../store/threads/canvasComments'
 import { touchTask } from '../store/threads/cards'
 import { coordinatorRow, forgetItems } from '../store/threads/chatView'
@@ -964,9 +964,10 @@ export class Sessions extends Context.Service<
           // A helper works in the worktree of the change it was handed, not a reviewer's copy.
           const helped = kind?.kind === 'step' ? yield* helperThreadOf(threadId) : undefined
           if (helped !== undefined) return helped
-          // A finished task's folder that was removed comes back before an agent starts in it, and is set up again (ADR-056).
+          // A finished task's folder that was removed comes back before an agent starts in it, and is set up again (ADR-056); so
+          // does a Local task's, of a project brought back, whose checkout went back as the project was removed (DEV-108).
           if (restoreFolders && kind !== undefined && kind.kind !== 'coordinator') {
-            const back = yield* bringBackFor(threadId, instance.systemId)
+            const back = yield* foldersBackFor(threadId, instance.systemId)
             if (back !== null) yield* setups.begin(back)
           }
           if (kind?.kind === 'coordinator')

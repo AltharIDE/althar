@@ -91,6 +91,7 @@ import { startOf } from '../../workspace/projects/startsFrom'
 import { TITLE_LENGTH } from '../../store/threads/taskTitle'
 import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
+import { tearDown } from '../../workspace/launches/teardowns'
 import { removeWorktree } from '../../workspace/worktrees/removal'
 
 export interface ChangePublishingDependencies {
@@ -1808,6 +1809,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               /\/\.git$/,
               '',
             )
+            // What its setup started outside it is undone first, in it, as its repository's teardown says.
+            yield* tearDown(from.id)
             yield* removeWorktree(root === '' ? into.path : root, from.path)
           }
           yield* goneRow(from, 'workspace.joined', { into: into.id, commits: own.length }, actorId)
@@ -1878,6 +1881,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               /\/\.git$/,
               '',
             )
+            yield* tearDown(row.id)
             yield* removeWorktree(root, row.path)
           }
           yield* goneRow(row, 'workspace.dropped', { committed }, actorId)

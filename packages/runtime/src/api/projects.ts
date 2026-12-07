@@ -412,7 +412,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
             return published
           }),
         ),
-      OpenProject: ({ commandId, grant, name, repositories, projectId, ink }) =>
+      OpenProject: ({ commandId, grant, name, repositories, projectId, bringBack, ink }) =>
         api(
           Effect.gen(function* () {
             const path = yield* folders.path(grant)
@@ -427,6 +427,7 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
               ...(name === undefined ? {} : { name }),
               ...(roots === undefined ? {} : { repositories: roots }),
               ...(projectId === undefined ? {} : { projectId }),
+              ...(bringBack === undefined ? {} : { bringBack }),
               ...(ink === undefined ? {} : { ink }),
             })
             const { projects: all } = yield* queries.projects
