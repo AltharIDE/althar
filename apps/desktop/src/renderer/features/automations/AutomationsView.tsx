@@ -142,12 +142,13 @@ const limitsOf = (
 
 /**
  * Its limits where none of them can be changed here, on a schedule this window doesn't know: each said as the card's
- * foldout says it, and its reviews posting themselves, which still can.
+ * foldout says it, and its reviews posting themselves, which still can, right after Allow everything as above.
  */
-const limitsSaid = (definition: HeardAutomationDefinition, posts: Posts): ReadonlyArray<AutomationLimit> => [
-  ...limitWords(definition).map(([title, said]): AutomationLimit => ({ id: title, kind: 'words', title, words: said })),
-  ...(definition.work.kind === 'review' ? [postsLimit(posts)] : []),
-]
+const limitsSaid = (definition: HeardAutomationDefinition, posts: Posts): ReadonlyArray<AutomationLimit> =>
+  limitWords(definition).flatMap(([title, said]): ReadonlyArray<AutomationLimit> => [
+    { id: title, kind: 'words', title, words: said },
+    ...(title === words.allowEverything && definition.work.kind === 'review' ? [postsLimit(posts)] : []),
+  ])
 
 /** The tab: its automations as cards, the one that paused itself first; pausing them all; where they run. */
 function Tab({ model, onOpen, onNew }: { model: AutomationsModel; onOpen: (id: string) => void; onNew: (starter?: string) => void }) {

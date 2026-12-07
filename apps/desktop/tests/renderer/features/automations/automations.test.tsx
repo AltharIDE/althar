@@ -344,6 +344,11 @@ describe('an automation’s page', () => {
     expect(screen.queryByRole('switch', { name: 'Allow everything' })).toBeNull()
     expect(screen.getByText(`On. ${words.allowEverythingNote}`)).toBeTruthy()
     expect(screen.getByText('45 minutes')).toBeTruthy()
+    // Its reviews posting themselves stand where they do when it can be changed: right after Allow everything.
+    const posts = screen.getByRole('switch', { name: 'Post its reviews without asking' })
+    const before = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    expect(before(screen.getByText(`On. ${words.allowEverythingNote}`), posts)).toBe(true)
+    expect(before(posts, screen.getByText('45 minutes'))).toBe(true)
     await userEvent.click(screen.getByRole('button', { name: 'More' }))
     expect(await screen.findByRole('menuitem', { name: 'Delete…' })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: 'Rename' })).toBeNull()
