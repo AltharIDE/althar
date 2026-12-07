@@ -257,8 +257,21 @@ project again.
   its agents stopping; then every agent on it stops. Nothing starts in it
   after: no plan, no agent, and nothing said to one. Its folders, its tasks'
   worktrees and their branches stay where they are (ADR-006; finished
-  tasks' folders in a removed project are never cleaned up, ADR-056), and
-  opening its folder again makes a new project.
+  tasks' folders in a removed project are never cleaned up, ADR-056).
+  Opening its folder again, where no other project has it now, brings it
+  back: `archived_at` is cleared in the command that opens it, with a
+  `project.brought_back` fact and a line in its coordinator's thread, so its
+  tasks, threads, worktrees and rules are its again under its own id, name
+  and slug. What removing ended stays ended: its declined plans, withdrawn
+  calls and cancelled runs; a task stopped by it is stopped, and carries on
+  when the person tells its lead to. A Local task whose checkout went back
+  as it was removed is placed again as its lead starts: in a worktree of
+  its own on its branch, or in the checkout where that is still on its
+  branch (`placeBroughtBack`). What was held back only while `archived_at`
+  was set starts again: its automations that were on run, and its finished
+  tasks' folders go on the person's wait. An open made on purpose (with a
+  `projectId`) brings it back only with `bringBack`, which an older window
+  doesn't send.
 
 ### Existing working copies
 

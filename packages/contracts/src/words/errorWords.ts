@@ -38,6 +38,7 @@ import {
   publishRefused,
   repositoriesNeeded,
   repositoryRefused,
+  tableRefused,
 } from './projectWords'
 import {
   attachRefused,
@@ -295,6 +296,8 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return `Althar has no agent called ${code.agentId}.`
     case 'DocumentRefused':
       return documentRefused[code.why]
+    case 'TableRefused':
+      return tableRefused(code)
     case 'ImageRefused':
       return imageRefused(code)
     case 'FileRefused':
@@ -392,6 +395,10 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return agentConnectionRefused[code.why]
     case 'GoalRefused':
       return goalRefused[code.why]
+    case 'InstructionsRefused':
+      return code.why === 'long' && code.most !== undefined
+        ? `Instructions are at most ${code.most.toLocaleString('en')} characters.`
+        : undefined
     case 'PresetRefused':
       return presetRefused(code)
     case 'CloudRefused':

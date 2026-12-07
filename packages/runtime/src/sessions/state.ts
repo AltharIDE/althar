@@ -442,6 +442,11 @@ export interface Running {
    */
   timeTold?: TimeTold | undefined
   /**
+   * A lead's or the coordinator's: the person's own instructions as it was last given them (policy/instructions.ts), null
+   * where there were none; undefined before its brief, or since a compaction, which may have left them out.
+   */
+  instructionsTold?: string | null | undefined
+  /**
    * Who leads it from its next turn, where the person or a tool changed that while it worked or waited (`changeLead`): taken up
    * between turns, as what is said to it next is delivered, never in one.
    */
@@ -526,6 +531,7 @@ export const markCompacted = (running: Running) => {
   if (thread.role === 'coordinator' || (thread.role === 'task' && thread.review === null && thread.helper === undefined))
     running.compacted = Symbol()
   running.timeTold = undefined
+  running.instructionsTold = undefined
 }
 
 /** Keeps what the agent last said of its context, including compaction it initiated itself. */

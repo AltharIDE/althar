@@ -1,4 +1,4 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import { memo, useCallback } from 'react'
 
 import { Room } from '@althar/ui/foundations'
@@ -26,6 +26,7 @@ export const ProjectScreen = memo(function ProjectScreen({
   visit: number
 }) {
   const navigate = useNavigate()
+  const router = useRouter()
   const ways = useSettingsWays()
   /** The address, changed in place: what a reload opens on. */
   const address = useCallback(
@@ -65,10 +66,15 @@ export const ProjectScreen = memo(function ProjectScreen({
       board={useBoard(projectId)}
       connections={useConnections()}
       onTask={(threadId) => void navigate({ to: '/threads/$threadId', params: { threadId } })}
+      onTaskRefused={(threadId) => {
+        if (router.history.location.pathname === `/threads/${threadId}`)
+          void navigate({ to: '/projects/$projectId', params: { projectId }, search: {} })
+      }}
       settings={{
         model: settings,
         ...(section === undefined ? {} : { section }),
         onConnections: ways.connections,
+        onInstructions: () => void navigate({ to: '/settings/$section', params: { section: 'instructions' } }),
       }}
     />
   )

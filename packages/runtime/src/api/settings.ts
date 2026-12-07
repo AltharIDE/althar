@@ -1,5 +1,6 @@
-import { type ApiHandlers, codedError } from '@althar/contracts'
-import type { Ledger } from '@althar/persistence-sqlite'
+import { type ApiHandlers, codedError, INSTRUCTIONS_LENGTH } from '@althar/contracts'
+import type { ProjectId } from '@althar/domain'
+import type { Commands, Ledger } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
@@ -31,18 +32,28 @@ import { Plans } from '../workflow/plans/plans'
 import { presetModels } from '../agents/models/presetModels'
 import { usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
+import { instructionsFor, instructionsOf, instructionsSaid, setInstructions } from '../policy/instructions'
+import { NotFound } from '../kit/errors/errors'
 import type { ApiKit } from './kit'
 
 /**
  * The person's settings for every project: the settings read, each switch, presets and applying one.
  * The setting changes an agent asks for or made, answered and undone.
  */
-export const settingsHandlers = ({ actorId, api }: ApiKit) =>
+export const settingsHandlers = ({ actorId, api, envelope }: ApiKit) =>
   Effect.gen(function* () {
     const plans = yield* Plans
     const sql = yield* SqlClient.SqlClient
     // What bringing a task's removed folder back needs (ADR-056).
     const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
+    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
+    /** A project the person's instructions are of: there, or not found. */
+    const projectThere = (projectId: string) =>
+      Effect.gen(function* () {
+        const [project] = yield* sql<{ id: ProjectId }>`SELECT id FROM projects WHERE id = ${projectId}`
+        if (project === undefined) return yield* new NotFound({ kind: 'project', id: projectId })
+        return project.id
+      })
     const cleanup = yield* FolderCleanup
     const pullRequests = yield* Changes
     const busy = yield* Busy
@@ -72,6 +83,24 @@ export const settingsHandlers = ({ actorId, api }: ApiKit) =>
                 machine: { count: atOnce.machine.count, cores: atOnce.machine.cores, memory: atOnce.machine.memory },
               },
             }
+          }),
+        ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      GetInstructions: ({ projectId }) =>
+        api(
+          Effect.gen(function* () {
+            if (projectId === undefined) return [yield* instructionsOf(null)]
+            return yield* instructionsFor({ projectId: yield* projectThere(projectId) })
+          }),
+        ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      SetInstructions: ({ commandId, projectId, body }) =>
+        api(
+          Effect.gen(function* () {
+            // As long as a brief holds: the window stops there, so only a client of its own gets this far.
+            if (instructionsSaid(body).length > INSTRUCTIONS_LENGTH)
+              return yield* codedError({ _tag: 'InstructionsRefused', why: 'long', most: INSTRUCTIONS_LENGTH })
+            const of = projectId === undefined ? null : yield* projectThere(projectId)
+            const said = yield* envelope('settings.instructions', { projectId: of, body }, commandId)
+            yield* Effect.provideContext(setInstructions({ envelope: said, projectId: of, body }), store)
           }),
         ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       SetCoAuthor: ({ on }) => api(setCoAuthor(on)).pipe(Effect.provideService(SqlClient.SqlClient, sql)),

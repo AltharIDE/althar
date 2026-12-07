@@ -293,6 +293,15 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('UnknownAgent'), agentId: Schema.String }),
     /** A document the window asked for that isn't shown: not markdown, outside the task's worktrees, or too large. */
     Schema.Struct({ _tag: Schema.Literal('DocumentRefused'), why: OpenLiterals(['not_markdown', 'outside', 'too_large'], 'unknown') }),
+    /**
+     * A table the window asked for that isn't shown: not a CSV or TSV, outside the task's worktrees, too large, or one
+     * that doesn't read as a table, from the line its row starts on (`line`).
+     */
+    Schema.Struct({
+      _tag: Schema.Literal('TableRefused'),
+      why: OpenLiterals(['not_table', 'outside', 'too_large', 'broken'], 'unknown'),
+      line: Schema.optional(Schema.Int),
+    }),
     /** An image sent with a message that isn't sent: why, and its name, where it had one. */
     Schema.Struct({ _tag: Schema.Literal('ImageRefused'), why: ImageRefusal, name: Schema.optional(Schema.String) }),
     /** A file or folder sent with a message that isn't sent: why, and its name, where Althar knows it. */
@@ -504,6 +513,12 @@ export const ErrorCode = OpenUnion(
         'unknown',
       ),
       handle: Schema.optional(Schema.String),
+    }),
+    /** The person's instructions not kept: longer than a set of them may be; `most` is the home's limit. */
+    Schema.Struct({
+      _tag: Schema.Literal('InstructionsRefused'),
+      why: OpenLiterals(['long'], 'unknown'),
+      most: Schema.optional(Schema.Int),
     }),
     /** A preset not kept: no task or parts said to keep, or another preset has its name. */
     Schema.Struct({

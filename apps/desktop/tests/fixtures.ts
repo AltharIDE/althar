@@ -21,6 +21,7 @@ import type {
   HeardAutomationView,
   HomeSnapshot,
   InstalledSkill,
+  Instructions,
   Load,
   PlanUsage,
   Picture,
@@ -1195,6 +1196,18 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       bytes: 42,
       lines: 3,
     })),
+    // A small table, read whole in its first page.
+    readTable: vi.fn(async ({ path }: { path: string }) => ({
+      path,
+      bytes: 2048,
+      head: ['day', 'refunds'],
+      rows: [
+        ['2026-11-02', '14'],
+        ['2026-11-03', '9'],
+      ],
+      next: null,
+    })),
+    countTableRows: vi.fn(async () => ({ rows: 2 })),
     listCanvases: vi.fn(async () => []),
     listArtifactsDrawing: vi.fn(async () => []),
     seeCanvas: vi.fn(async () => {}),
@@ -1341,6 +1354,11 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     createBranch: vi.fn(async ({ branch }: { readonly branch: string }) => branch.trim()),
     getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({ ...projectRules, projectId })),
     getProjectNotes: vi.fn(async (): Promise<ReadonlyArray<ProjectNote>> => []),
+    // The person's instructions: none, for every project and the project.
+    getInstructions: vi.fn(async ({ projectId }: { readonly projectId?: string } = {}): Promise<ReadonlyArray<Instructions>> => [
+      { scope: 'everywhere', body: '', changedAt: null },
+      ...(projectId === undefined ? [] : [{ scope: 'project' as const, body: '', changedAt: null }]),
+    ]),
     getVocabulary: vi.fn(async () => ['RefundLedger', 'useEffect']),
     setProjectRules: vi.fn(async ({ projectId, ...change }: ProjectRulesChange) => ({
       ...withChange(projectRules, change),

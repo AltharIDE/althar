@@ -27,7 +27,7 @@ import { Instance } from '../store/instance/instance'
 import { answeredIn, keepWaitsIn, quickIn } from '../workspace/tasks/kinds'
 import { MergeReviews } from '../workflow/reviews/mergeReviews'
 import { Reviews } from '../workflow/reviews/reviews'
-import { shelve } from '../workspace/tasks/scratch'
+import { Shelves } from '../workflow/tasks/shelves'
 import { taskShipRoute } from '../workflow/runs/shipRoute'
 import { branchOnFirstWrite } from '../workspace/worktrees/firstWrite'
 import { Projects } from '../workspace/projects/projects'
@@ -295,7 +295,7 @@ export class TaskActions extends Context.Service<
     shape(taskId: string, preset: string, actorId: ActorId, word: boolean): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/TaskActions') {
-  static readonly layer: Layer.Layer<TaskActions, never, Store | ToolServer | Agents | RuntimeConfig> = Layer.effect(
+  static readonly layer: Layer.Layer<TaskActions, never, Store | Shelves | ToolServer | Agents | RuntimeConfig> = Layer.effect(
     TaskActions,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
@@ -305,6 +305,7 @@ export class TaskActions extends Context.Service<
       const changes = yield* Changes
       const sessions = yield* Sessions
       const runs = yield* Runs
+      const shelves = yield* Shelves
       const mergeReviews = yield* MergeReviews
       const reviews = yield* Reviews
       const projects = yield* Projects
@@ -1484,7 +1485,14 @@ export class TaskActions extends Context.Service<
           const shelf = preset.parts.shelf === 'scratch' ? 'scratch' : null
           const [sits] = yield* (yield* SqlClient.SqlClient)<{ shelf: string | null }>`SELECT shelf FROM tasks WHERE id = ${task.id}`
           if ((sits?.shelf ?? null) !== shelf) {
-            yield* plainly(shelve(task.id, shelf, actorId), task.slug)
+            yield* plainly(
+              shelves.shelve({
+                taskId: task.id,
+                shelf,
+                envelope: yield* envelope('task.shelve', { taskId: task.id, shelf }, undefined, actorId),
+              }),
+              task.slug,
+            )
             said.push(shelf === 'scratch' ? 'on Scratch' : 'on the board')
           }
           return { name: preset.name, said }
@@ -1719,7 +1727,14 @@ export class TaskActions extends Context.Service<
             }
             case 'shelf': {
               const shelf = asked.shelf === 'scratch' ? 'scratch' : null
-              yield* plainly(shelve(task.id, shelf, actorOf(access)), task.slug)
+              yield* plainly(
+                shelves.shelve({
+                  taskId: task.id,
+                  shelf,
+                  envelope: yield* envelope('task.shelve', { taskId: task.id, shelf }, undefined, actorOf(access)),
+                }),
+                task.slug,
+              )
               return shelf === 'scratch' ? `${task.slug} is on Scratch now.` : `${task.slug} is on the board now.`
             }
             case 'checked_by':
