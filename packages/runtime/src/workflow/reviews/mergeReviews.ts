@@ -26,6 +26,7 @@ import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { toolRefusalOf } from '../../store/tools/toolRefusal'
 import { DESCRIPTION_SHAPE } from '../../connections/codeHosts/pullRequestWords'
+import { mergedReviewInstructions, reviewInstructionsFollowed } from '../../policy/reviewInstructions'
 import { summarize } from '../../store/words/words'
 
 /*
@@ -780,6 +781,9 @@ export class MergeReviews extends Context.Service<
           const kept = report.verdict === 'changes_requested' && !found && report.findings.length > 0
           const [reviewer] = yield* sql<{ agentId: string }>`SELECT agent_id FROM provider_sessions WHERE id = ${access.sessionId}`
           const threadId = yield* taskThreadOf(row.taskId)
+          // The repository's own instructions its brief gave it, read as it read them: the merged change's repository's, as its
+          // default branch stood before the change. Where git can't read them the report fails as where the store can't.
+          const instructions = reviewInstructionsFollowed(yield* mergedReviewInstructions(row.taskId, row.url, instance.deviceId))
           // Its state and its report in the task's thread together: where the report can't be kept, the review still waits for
           // it, and the reviewer's Try again is taken.
           yield* sql.withTransaction(
@@ -798,6 +802,7 @@ export class MergeReviews extends Context.Service<
                   verdict: report.verdict,
                   summary: report.summary,
                   findings: report.findings,
+                  ...(instructions.length === 0 ? {} : { instructions }),
                   agentId: reviewer?.agentId ?? null,
                   ...(report.model === null ? {} : { model: report.model }),
                   afterMerge: { url: row.url, words: wordsOf(row), ...(kept ? { kept: true } : {}) },

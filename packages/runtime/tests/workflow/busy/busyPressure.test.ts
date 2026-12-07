@@ -147,6 +147,12 @@ describe('pressure and the real admission queue', () => {
         yield* queued(task.taskId)
         yield* until(busy.waitsForWorker, (now) => now.get(task.taskId) === workerId)
         assert.deepStrictEqual(opened, [])
+        // Its lead reads why: the worker runs one task at a time, and says it is busy with none of this home's.
+        const lead: ToolAccess = { role: 'lead', projectId, threadId: task.threadId, sessionId: 'none', taskId: task.taskId }
+        assert.include(
+          yield* callTool(lead, 'read_task', { task: task.taskId }),
+          "waiting for build-box, an older release that runs one task at a time: it says it is busy, though with none of this home's tasks.",
+        )
         workspaceId = 'unrecognised-workspace'
         yield* busy.set(2)
         yield* TestClock.adjust(Duration.seconds(2))

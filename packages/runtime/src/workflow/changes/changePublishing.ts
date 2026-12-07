@@ -7,6 +7,7 @@ import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { findBasesAgain } from '../../workspace/worktrees/baseAgain'
 import { withFolder } from '../../workspace/worktrees/bringBack'
+import { leftIn } from '../../workspace/worktrees/local'
 import { offScratch, touchCard } from '../../store/threads/cards'
 import { withContributorGit } from './changeHost'
 import {
@@ -16,6 +17,7 @@ import {
   type Host,
   type IssueLinkRow,
   type LinkRow,
+  type LookAgain,
   type PublishInput,
   type PublishRow,
   type Published,
@@ -35,6 +37,7 @@ import { type Committer, committerIdentity } from '../../kit/git/commitIdentity'
 import { withoutAgentCredit } from '../../connections/codeHosts/credit'
 import { envelope } from '../../store/records/envelope'
 import { type Carried, saidOf } from '../../kit/errors/errorCodes'
+import { type ChangeClosed, FollowUps, type Owed } from '../../store/records/followUps'
 import {
   AttachRefused,
   BranchNotFound,
@@ -264,10 +267,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             yield* sql`UPDATE runs SET parameters = json_set(parameters, ${`$.ships.rebranching."${id}".recoveryBranch`}, ${recoveryBranch}), revision = revision + 1 WHERE id = ${input.runId}`
           }
           // Nothing uncommitted, conflicted or deliberately moved elsewhere is discarded to return to the source branch.
-          if (
-            (on !== intent.branch && on !== intent.fromBranch && on !== recoveryBranch) ||
-            (yield* uncommittedFiles(workspace.path)).length > 0
-          )
+          if ((on !== intent.branch && on !== intent.fromBranch && on !== recoveryBranch) || (yield* leftIn(id, workspace.path)).length > 0)
             return yield* new NoChangeToOpen({ taskId: input.taskId, why: 'working' })
           for (const under of ['CHERRY_PICK_HEAD', 'MERGE_HEAD', 'REVERT_HEAD'])
             if ((yield* gitOutcome(workspace.path, 'rev-parse', '--verify', '-q', under)).code === 0)
@@ -787,8 +787,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           input.runId,
         )
       // Althar pushes what the lead committed, never what it left lying in the worktree; a screenshot it handed as evidence isn't left.
+      // Local, the files the person has in their checkout that git doesn't track were never the lead's to commit (DEV-322).
       const pictures = yield* evidencePaths(input.taskId)
-      const left = (yield* uncommittedFiles(task.path)).filter((file) => !pictures(task.path, file))
+      const left = (yield* leftIn(task.workspaceId, task.path)).filter((file) => !pictures(task.path, file))
       const base = task.baseCommit ?? task.baseRef ?? own.defaultBranch
       // Nothing of its own to propose: not ahead of where it started, or wholly in the branch it goes into already (a branch
       // that took main in without a commit of its own is behind it, not ahead of it).
@@ -1099,7 +1100,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     Effect.gen(function* () {
       const { link, snapshot } = attached
       const pictures = yield* evidencePaths(input.taskId)
-      const left = (yield* uncommittedFiles(task.path)).filter((file) => !pictures(task.path, file))
+      const left = (yield* leftIn(task.workspaceId, task.path)).filter((file) => !pictures(task.path, file))
       const onto = sourceOf(snapshot, task.branch)
       const tip = yield* dependencies.tipBeforePush(input.taskId, snapshot, task.path, pushTarget, onto, destination)
       const { head, settle } = yield* credited(task.path, task.branch, task.acceptedHead ?? (yield* commitOf(task.path, 'HEAD')), [
@@ -1298,7 +1299,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         if (input.start !== true) return { kind: 'start', name, source: pull.source, head: tip, own: mine.length } satisfies Attached
         if (leftover) return yield* refuseLeftover()
         if (Option.isSome(yield* sessions.running(task.threadId))) return yield* refuse({ why: 'lead_working', name })
-        const left = yield* uncommittedFiles(row.path)
+        const left = yield* leftIn(row.workspaceId, row.path)
         if (left.length > 0) return yield* refuse({ why: 'uncommitted', name, files: left })
         const before = yield* commitOf(row.path, 'HEAD')
         // Kept, so what it was on is never lost.
@@ -1431,10 +1432,12 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         }),
       )
       const where = places.length > 1 ? ` in ${row.name}` : ''
+      // Found where its pull request on the fork closed: the line says where this one is, and why it is this one.
+      const wentTo = input.upstream === true ? ` on ${path.join('/')}, from the same branch` : ''
       yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
         source: 'runtime',
         severity: 'info',
-        title: `Following ${name}${where}: ${pull.title}`,
+        title: `Following ${name}${where}${wentTo}: ${pull.title}`,
       })
       const [link] = (yield* linksOf(input.taskId)).filter((one) => one.id === linkId)
       // News for its lead, read with its next turn: it needs nothing done now.
@@ -1459,6 +1462,74 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         kept,
       } satisfies Attached
     })
+
+  /**
+   * Where a task's pull request on its fork closed, and its work went on
+   * from the same branch into the repository the fork came from, by hand or
+   * after the project said to send it there: the one pull request open
+   * there from that branch is followed as if attached, which says so in the
+   * thread. None, or several, and nothing changes: the person attaches one.
+   * Nor where the task's branch has moved off its head: attaching it starts
+   * from that head only on the person's word. What follows from listening
+   * hearing it close (`saveClosed`), so given again after a restart: one the
+   * task follows already is left as it is. Where its host couldn't say, it
+   * is to look again (`LookAgain`).
+   */
+  const followUpstream = (closed: ChangeClosed): Effect.Effect<LookAgain | undefined, unknown, Store> =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      // A task done, or abandoned, follows nothing more: its host isn't asked.
+      const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${closed.taskId}`
+      if (task?.state !== 'open' && task?.state !== 'draft') return undefined
+      const link = (yield* linksOf(closed.taskId)).find((one) => one.id === closed.linkId)
+      if (link?.connectionId == null) return undefined
+      const seen = yield* decodeSnapshot(link.snapshot)
+      // Reopened since, and followed again.
+      if (seen.state !== 'closed') return undefined
+      const [worktree] = yield* sql<{ path: string; branch: string }>`
+            SELECT w.path, w.branch FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+            WHERE c.pull_request_url = ${seen.url} AND w.task_id = ${closed.taskId} AND w.device_id = ${instance.deviceId}
+            ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1`
+      if (worktree === undefined || !existsSync(worktree.path)) return undefined
+      const fork = forkOf(yield* namedRemotes(worktree.path).pipe(Effect.orElseSucceed(() => [])))
+      // On the fork, from a branch of the fork's own: one into the repository it came from already went where it goes.
+      if (fork === null || !samePath(seen.repository, fork.fork.path)) return undefined
+      if (seen.head != null && !samePath(seen.head, fork.fork.path)) return undefined
+      const { host } = yield* connections.adapters(link.connectionId)
+      if (host === undefined) return undefined
+      const upstream = yield* host.repository(fork.upstream.path)
+      const open = yield* host.findChanges(upstream, sourceOf(seen, worktree.branch), yield* host.repository(seen.repository))
+      const [only] = open
+      if (only === undefined || open.length > 1) return undefined
+      // Followed already: by the person, or by a look given before a restart that stopped before it was done.
+      const [followed] = yield* sql<{ id: string }>`
+            SELECT id FROM external_links WHERE task_id = ${closed.taskId} AND kind = 'change' AND url = ${only.url} LIMIT 1`
+      if (followed !== undefined) return undefined
+      yield* attach({ taskId: closed.taskId, pullRequest: only.url, actorId: instance.systemId, upstream: true })
+      return undefined
+    }).pipe(
+      Effect.catch((error) => {
+        if (error instanceof ConnectorFailed && (error.reason === 'unreachable' || error.reason === 'rate_limited'))
+          return Effect.as(
+            Effect.logInfo('Could not look for the pull request a fork’s branch went to: it is looked for again').pipe(
+              Effect.annotateLogs({ task: closed.taskId, reason: error.reason }),
+            ),
+            { retryAt: error.retryAt },
+          )
+        if (!(error instanceof AttachRefused)) return Effect.fail(error)
+        const { why } = error.code
+        // Another task's, or this one over: nothing is said in the thread, and the log says why. The rest are said as a
+        // warning, as something to look into; what the host or git couldn't do now is tried again.
+        const theirs = why === 'followed' || why === 'sent_to' || why === 'task_closed'
+        const again = why === 'unfetched' || why === 'host_said' || why === 'not_there'
+        return Effect.as(
+          (theirs ? Effect.logInfo : Effect.logWarning)(`Not following the pull request a fork’s branch went to: ${error.message}`).pipe(
+            Effect.annotateLogs({ task: closed.taskId, refused: why }),
+          ),
+          again ? {} : undefined,
+        )
+      }),
+    )
 
   const stopListening = (taskId: string, url: string) =>
     Effect.gen(function* () {
@@ -1485,28 +1556,60 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       for (const one of under) yield* dependencies.unfollowed(one.id)
     })
 
+  /** A pull request as its host has it now, kept, in the caller's transaction. */
+  const keepSeen = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const at = yield* timestamp
+      const revision = yield* keepSnapshot(link.id, { snapshot, set: { updatedAt: at, ...set }, by })
+      yield* fact({
+        projectId: link.projectId,
+        aggregateType: 'external_link',
+        aggregateId: link.id,
+        revision,
+        type: 'external_link.seen',
+        payload: { state: snapshot.state, draft: snapshot.draft, checks: snapshot.checks?.outcome ?? null },
+        actorId: instance.systemId,
+      })
+      const pullRequestState = snapshot.state === 'open' ? (snapshot.draft ? 'draft' : 'ready') : snapshot.state
+      yield* sql`UPDATE repository_changes SET pull_request_state = ${pullRequestState}, updated_at = ${at}, revision = revision + 1
+            WHERE pull_request_url = ${snapshot.url} AND project_id = ${link.projectId}`
+    })
+
   /** Saves what was seen of a change, and tells the card. */
   const saveSnapshot = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>> = {}) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const at = yield* timestamp
-          const revision = yield* keepSnapshot(link.id, { snapshot, set: { updatedAt: at, ...set }, by })
-          yield* fact({
-            projectId: link.projectId,
-            aggregateType: 'external_link',
-            aggregateId: link.id,
-            revision,
-            type: 'external_link.seen',
-            payload: { state: snapshot.state, draft: snapshot.draft, checks: snapshot.checks?.outcome ?? null },
-            actorId: instance.systemId,
-          })
-          const pullRequestState = snapshot.state === 'open' ? (snapshot.draft ? 'draft' : 'ready') : snapshot.state
-          yield* sql`UPDATE repository_changes SET pull_request_state = ${pullRequestState}, updated_at = ${at}, revision = revision + 1
-                WHERE pull_request_url = ${snapshot.url} AND project_id = ${link.projectId}`
-        }),
-      )
+      yield* sql.withTransaction(keepSeen(link, snapshot, by, set))
+      yield* touchCard(link.taskId)
+    })
+
+  /**
+   * As `saveSnapshot`, for a pull request listening heard close on its host:
+   * what follows is owed in the same transaction (`followUpstream`), so a
+   * restart, or a look its host couldn't answer, doesn't lose it.
+   */
+  const saveClosed = (link: LinkRow, snapshot: Snapshot, by: string, set: Readonly<Record<string, unknown>> = {}) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const followUps = yield* FollowUps
+      let owed: Owed | undefined
+      yield* Effect.gen(function* () {
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* keepSeen(link, snapshot, by, set)
+            const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${link.taskId} AND kind = 'task'`
+            if (thread !== undefined)
+              owed = yield* followUps.owe(link.projectId, {
+                _tag: 'ChangeClosed',
+                threadId: thread.id,
+                taskId: link.taskId,
+                linkId: link.id,
+              })
+          }),
+        )
+        if (owed !== undefined) yield* followUps.release(owed)
+      }).pipe(Effect.ensuring(Effect.suspend(() => (owed === undefined ? Effect.void : followUps.drop(owed)))))
       yield* touchCard(link.taskId)
     })
 
@@ -1679,7 +1782,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             message: `${changeWords(one)} has a pull request already: changes go together only before either ships.`,
           })
       for (const one of [from, into]) {
-        const left = yield* uncommittedFiles(one.path)
+        const left = yield* leftIn(one.id, one.path)
         if (left.length > 0)
           return yield* new ToolRefused({ message: `Commit what's changed in ${changeWords(one)} first (${filesWord(left)}).` })
       }
@@ -1871,7 +1974,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         if (toward === row.toward) continue
         const { remote, base } = yield* startOf({ ...row, toward })
         if (!(yield* hasBranch(row.repository, base, remote))) return yield* new BranchNotFound({ branch: base, repository: row.name })
-        const left = yield* uncommittedFiles(row.path)
+        const left = yield* leftIn(row.id, row.path)
         if (left.length > 0)
           return yield* new ToolRefused({ message: `Commit what's changed in ${row.name} first (${filesWord(left)}): then it moves.` })
         const { baseRef, baseCommit } = yield* startCommitOf(row.repository, base, remote)
@@ -1974,6 +2077,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
   return {
     attach,
     dropChange,
+    followUpstream,
     heldBelow,
     issuesChanged,
     joinChanges,
@@ -1982,6 +2086,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     lineIn,
     publish,
     retarget,
+    saveClosed,
     saveSnapshot,
     stopListening,
   }

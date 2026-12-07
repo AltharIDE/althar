@@ -2,9 +2,10 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type BoardSnapshot, type BoardTask, isAside, type PlanStep } from '@althar/contracts'
+import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask, isAside, type PlanStep } from '@althar/contracts'
 
 import type { Client } from '../../../../src/renderer/data/client'
+import { lanesOf } from '../../../../src/renderer/features/board/lanes'
 import { asidesOf, asideTitle, asideWords, useAsideMoves, useAsides, withOpenAside } from '../../../../src/renderer/features/project/Asides'
 import { fakeClient } from '../../../fixtures'
 import { makeQueryClient } from '../../../../src/renderer/data/reads'
@@ -226,6 +227,40 @@ describe('moves on asides', () => {
     expect(result.current.pills).toEqual([])
     await act(async () => reads[0]?.(settled))
     expect(result.current.pills).toEqual([])
+    expect(result.current.moves.failed).toBeNull()
+  })
+
+  it('holds one cleared before it began, waiting for its checkout, at once: Up next, its card gone, as the runtime holds it', async () => {
+    const { client } = fakeClient()
+    // One waits for a file git won't switch over; the other's card asks the person about its checkout.
+    const waits = boardTask({
+      taskId: 'a1',
+      title: 'Fix the login',
+      phase: 'running',
+      waitsForCheckout: { why: 'changes', repository: 'app', overwrites: ['README.md'] },
+    })
+    const asks = boardTask({ taskId: 'a2', title: 'Retry', phase: 'waiting' })
+    const card = { id: 'c2', kind: 'checkout', taskId: 'a2' } as BoardCall
+    const board: BoardSnapshot = { ...boardOf([waits, asks]), calls: [card] }
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board },
+    })
+    act(() => result.current.asides.clear(['a1', 'a2']))
+    // Pressed: off the pills, held Up next, and the card that asked is gone with it, in the same frame.
+    expect(result.current.pills).toEqual([])
+    const over = result.current.moves.over as BoardSnapshot
+    expect(over.calls).toEqual([])
+    const lanes = lanesOf(over)
+    expect(lanes.next.map((task) => task.taskId)).toEqual(['a1', 'a2'])
+    expect(lanes.next.map((task) => task.phase)).toEqual(['held', 'held'])
+    expect(lanes.next.every((task) => task.waitsForCheckout == null)).toBe(true)
+    expect(lanes.paused).toBe(0)
+    expect(lanes.calls).toEqual([])
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a1' })
+    // The board says so: held and off Scratch, the board's again.
+    await act(async () => rerender({ board: boardOf([waits, asks].map((task) => ({ ...task, scratch: false, phase: 'held' as const }))) }))
+    expect(result.current.moves.moving.size).toBe(0)
+    expect(lanesOf(result.current.moves.over as BoardSnapshot).next.map((task) => task.taskId)).toEqual(['a1', 'a2'])
     expect(result.current.moves.failed).toBeNull()
   })
 

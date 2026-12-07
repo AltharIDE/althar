@@ -788,8 +788,9 @@ describe('a task’s course', () => {
       const plans = yield* Plans
       const tasks = yield* Tasks
       const sql = yield* SqlClient.SqlClient
-      // The lead's report waits on the runtime's look at what isn't committed: the task is stopped and resumed meanwhile.
-      const gate = yield* gitGate('core.quotePath=false diff --name-only HEAD')
+      // The lead's report waits on the runtime's look at what isn't committed, at its listing of what git doesn't track, which no
+      // read of the worktree's diff runs as it does: the task is stopped and resumed meanwhile.
+      const gate = yield* gitGate('ls-files -z --others --exclude-standard')
       const { task, planId, actor } = yield* planned('Retry checkout [lead:finish] [review:wait]', [implement(), reviewBy()], {
         end: 'none',
       })

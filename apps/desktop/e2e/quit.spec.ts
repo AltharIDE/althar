@@ -1,13 +1,12 @@
-import type { ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { type ElectronApplication, expect, type Page, test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, mainWindow, openFirstProject, pastTheTour, still, startTask } from './support'
+import { closeWindow, launch, mainWindow, openFirstProject, pastTheTour, quitAnyway, still, workingLead } from './support'
 
 /** Quit asks, as it does for a person: the other specs' apps quit without asking (support.ts). */
 const ASKS = { ALTHAR_QUIT_WITHOUT_ASKING: '0' }
@@ -20,50 +19,6 @@ const ASKS = { ALTHAR_QUIT_WITHOUT_ASKING: '0' }
  * it is stopped (`[lead:wait]`). The screenshots are this change's own
  * evidence (test-results/quit-*.png).
  */
-
-/** Quits with work running, as a second Quit does: it says yes to the question the first asks. */
-const quitAnyway = async (electronApp: ElectronApplication, child: ChildProcess) => {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-  // Teardown may reach an app already quitting; either Quit can close the transport before its evaluation answers.
-  await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
-  if (child.exitCode === null && child.signalCode === null) await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
-  // An evaluation failing is not enough: the process must actually exit.
-  await exited
-}
-
-/**
- * Closes the window as the person does, by its close button, and waits until it is gone. Playwright's own close ends the
- * page under the window, which never hears that it is closing: whether an activation or a Quit just after finds it gone,
- * and opens another, hangs on how far its teardown got, and one that finds it still there opens none. Closed as a person
- * closes it, it is closing from the first.
- */
-const closeWindow = async (electronApp: ElectronApplication, page: Page) => {
-  const closed = page.waitForEvent('close')
-  await (await electronApp.browserWindow(page)).evaluate((window) => window.close())
-  await closed
-}
-
-/** Waits for the lead to be at work, including delivery of the turn that Quit must interrupt. */
-const workingLead = async (page: Page, home: string) => {
-  await startTask(page, 'Keep the session alive', '[lead:wait]')
-  await expect
-    .poll(() => {
-      const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
-      try {
-        return (
-          store
-            .prepare(`SELECT t.id FROM turn_deliveries d
-          JOIN threads t ON t.id = d.thread_id JOIN tasks k ON k.id = t.task_id
-          WHERE k.title = 'Keep the session alive' AND d.state = 'delivered' LIMIT 1`)
-            .get() !== undefined
-        )
-      } finally {
-        store.close()
-      }
-    })
-    .toBe(true)
-}
 
 test('Quit with a lead at work asks first; Cancel keeps it working, Quit anyway stops it and records it', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -158,7 +113,7 @@ test('Quit asks even when the runtime has not said what is at work, and says it 
 test('Keep working in the background closes the windows and leaves the lead working', async () => {
   test.skip(
     process.platform !== 'darwin',
-    'closing the last window quits elsewhere unless it is chosen; run on the Mac, where the menu bar or the island is always there',
+    'off a Mac the specs’ desktop has no tray (support.ts), where it isn’t offered; run on the Mac, where the menu bar or the island is always there, and inTray.spec.ts has a tray',
   )
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { electronApp, page, child } = await launch(home, ASKS)
@@ -196,7 +151,7 @@ test('Keep working in the background closes the windows and leaves the lead work
 })
 
 test('Closing the last window with work running asks once, and quits only when the person says so', async () => {
-  test.skip(process.platform === 'darwin', 'closing the last window quits only off a Mac')
+  test.skip(process.platform === 'darwin', 'on a Mac closing the last window never quits; off one, only where there is no tray, as here')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { electronApp, page, child } = await launch(home, ASKS)
   try {
@@ -208,6 +163,9 @@ test('Closing the last window with work running asks once, and quits only when t
     const asked = await mainWindow(electronApp)
     const dialog = asked.getByRole('dialog', { name: 'Quit Althar?' })
     await expect(dialog).toContainText('Quitting stops 1 lead at work.')
+    // The specs' desktop has no tray (support.ts): with nothing to keep Althar in reach, keeping it working isn't offered.
+    await expect(dialog.getByRole('button', { name: 'Quit anyway' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Keep working in the background' })).toHaveCount(0)
     // The window closing asks to quit twice over (it closing, and none being left), both before the runtime answers what is at
     // work: had either counted as the person's yes, Althar would be gone, not asking.
     expect(child.exitCode).toBeNull()
