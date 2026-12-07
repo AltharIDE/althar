@@ -28,6 +28,7 @@ import type { ModelFactsOptions } from '../../agents/models/modelFacts'
 import type { PageAnswer, PageCall } from '../../kit/bridges/pageBridge'
 import type { ComputerAnswer, ComputerCall, ComputerOwner } from '../../kit/bridges/computerBridge'
 import type { SkillsConfig } from '../../agents/tools/skills'
+import type { Converse } from '../../agents/tools/setupHealth'
 import type { WorkerExecutionPlatform } from '../plans/workerExecution'
 import type { WorkerWait } from '../plans/workerWait'
 
@@ -178,6 +179,8 @@ export interface AgentsConfig {
     readonly env?: Readonly<Record<string, string | undefined>>
     /** Runs one of the person's agents' own commands, as sync writes through them; the agents' own on this computer without it. */
     readonly run?: (command: string, args: ReadonlyArray<string>) => Promise<{ readonly code: number; readonly output: string }>
+    /** Talks to one of their agents' own commands, as a setup check asks what it loads (`setupHealth.ts`); the agents' own without it. */
+    readonly converse?: Converse
   }
   /** Where what is known of models comes from (`agents/models/modelFacts.ts`); without it, nothing is fetched and nothing is known. */
   readonly modelFacts?: ModelFactsOptions
