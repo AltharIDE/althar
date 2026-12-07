@@ -724,6 +724,8 @@ export class PlanUsage extends Context.Service<
                     // because another read may have started while the idle and limit checks were in flight.
                     const last = asked.get(account.id)
                     if (!afterLimit && last !== undefined && now - last < Duration.toMillis(options.kept ?? (force ? LEAST : KEPT))) return
+                    // Asked again here: an agent may have been turned off while those before it were still being read.
+                    if ((yield* turnedOff).includes(account.agentId)) return
                     asked.set(account.id, now)
                     yield* readAccount(account, only !== undefined, afterLimit, force && !afterLimit)
                   }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read plan usage', cause))),

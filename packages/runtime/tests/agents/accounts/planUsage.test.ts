@@ -121,6 +121,38 @@ describe('an agent turned off', () => {
   })
 })
 
+describe('an agent turned off while a read is under way', () => {
+  it.effect('is not started once the agents before it have answered', () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let began!: () => void
+    const begun = new Promise<void>((resolve) => (began = resolve))
+    let endpoints: string[] = []
+    return Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const reading = yield* Effect.forkChild(usage.now(true))
+      yield* Effect.promise(() => begun)
+      // Claude Code is read before Codex, and is still answering.
+      yield* (yield* Models).setAgentOff({ agentId: 'codex', off: true })
+      release()
+      yield* Fiber.join(reading)
+      assert.deepStrictEqual(endpoints, ['claude'])
+    }).pipe(
+      Effect.provide(
+        withUsage({
+          readEndpoint: async () => {
+            endpoints.push('claude')
+            began()
+            await held
+            return { kind: 'none' }
+          },
+          readAgent: async () => (endpoints.push('codex'), read(used(40))),
+        }),
+      ),
+    )
+  })
+})
+
 describe('Codex’s plan, asked of its app-server', () => {
   it.effect('shows the windows it reports, by length, with where they came from', () =>
     Effect.gen(function* () {

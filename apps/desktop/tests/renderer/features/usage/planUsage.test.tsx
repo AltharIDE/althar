@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useSearch } from '@tanstack/react-router'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,7 +8,8 @@ import type { ModelRoom, PlanUsage, Status } from '@althar/contracts'
 
 import { PlanGauge } from '@althar/ui/chrome'
 
-import type { Host } from '../../../../src/renderer/data/Services'
+import { useSetAgentOff } from '../../../../src/renderer/data/models'
+import { type Host, ServicesProvider } from '../../../../src/renderer/data/Services'
 import { SettingsPage } from '../../../../src/renderer/features/settings/SettingsPage'
 import { useStart } from '../../../../src/renderer/features/start/useStart'
 import { TabsFrame } from '../../../../src/renderer/features/tabs/TabsFrame'
@@ -17,7 +18,7 @@ import { waitsWords } from '../../../../src/renderer/shared/models/agents'
 import { ModelChoice } from '../../../../src/renderer/shared/models/ModelChoice'
 import { clock } from '../../../../src/renderer/shared/words/time'
 import { agents, fakeClient, fakeHost, planUsage, project, usageAccount, usual } from '../../../fixtures'
-import { withServices } from '../../../render'
+import { servicesFor, withServices } from '../../../render'
 
 /*
  * Plan usage in the window: the gauge after CPU and memory, and its peek, opened by a
@@ -879,5 +880,36 @@ describe('a sign-in that ends soon, in the bar (DEV-196)', () => {
     // Its date is days off: the check already said signed out, and the bar says what the row does.
     windowAt('/', { ...planUsage([claude]), endings: [{ ...ending, stage: 'ended' as const }] })
     expect(await screen.findByText('Claude Code’s sign-in has ended')).toBeTruthy()
+  })
+})
+
+describe('an agent turned off, as the window has plan usage', () => {
+  it('goes from the bar at once, before the runtime answers, and stays gone over an older view', async () => {
+    const older = {
+      ...planUsage([codexWork, claude]),
+      endings: [
+        {
+          agentId: 'claude-code',
+          agentName: 'Claude Code',
+          accountId: 'acc_claude',
+          accountName: 'personal',
+          several: false,
+          endsAt: '2026-10-18T09:00:00.000Z',
+          stage: 'soon' as const,
+        },
+      ],
+    }
+    // The runtime never answers the switch.
+    const fake = windowAt('/', older, fakeHost(), { setAgentOff: vi.fn(() => new Promise<never>(() => {})) })
+    await screen.findByText(/Claude Code’s sign-in ends/)
+    const { result } = renderHook(() => useSetAgentOff(), {
+      wrapper: ({ children }) => <ServicesProvider value={servicesFor(fake.client)}>{children}</ServicesProvider>,
+    })
+    act(() => result.current({ agentId: 'claude-code', off: true }))
+    expect(screen.queryByText(/sign-in ends/)).toBeNull()
+    expect((await gauge()).getAttribute('aria-label')).toContain('Codex')
+    act(() => fake.emit({ _tag: 'PlanUsage', usage: older }))
+    expect(screen.queryByText(/sign-in ends/)).toBeNull()
+    expect((await gauge()).getAttribute('aria-label')).toContain('Codex')
   })
 })

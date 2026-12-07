@@ -208,6 +208,14 @@ export const LongNames: Story = {
     agents: [
       { ...CODEX_PLENTY, name: 'Codex for Enterprise Teams (Europe, shared)' },
       { ...CLAUDE_UNREAD, id: 'copilot', name: 'GitHub Copilot CLI for Business and Enterprise', brand: Brand.GitHubCopilot },
+      {
+        ...CLAUDE_UNREAD,
+        id: 'grok',
+        name: 'Grok Build for Business and Enterprise',
+        unread: undefined,
+        stopped: 'Signed out',
+        signIn: true,
+      },
       { ...CLAUDE_UNREAD, id: 'opencode', name: 'AnUnbrokenAgentNameLongEnoughToFillTheWholeRowByItself', unread: 'Connected' },
     ],
     defaultOpen: true,
@@ -217,6 +225,7 @@ export const LongNames: Story = {
     const page = within(document.body)
     await expect(page.getByText('GitHub Copilot CLI for Business and Enterprise')).toBeInTheDocument()
     await expect(page.getByText('Reset since last check')).toBeInTheDocument()
+    await expect(page.getByRole('button', { name: 'Sign in again' })).toBeInTheDocument()
   },
 }
 
