@@ -207,6 +207,11 @@ export const LAST_WITHOUT_HOME_SETTINGS = '0.2.1'
  * is out.
  */
 export const LAST_WITHOUT_PROJECT_SETTINGS = '0.3.3'
+/**
+ * The newest host release without the person's instructions: a home on it, or older, is offered its update for them
+ * once a release past it is out.
+ */
+export const LAST_WITHOUT_INSTRUCTIONS = '0.3.4'
 
 /** Whether release `left` is newer than `right`, by their major, minor and patch. */
 export const newer = (left: string, right: string) => {

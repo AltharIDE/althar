@@ -13,6 +13,7 @@ export const SETTINGS_SECTIONS = [
   'agents',
   'mcp-servers',
   'skills',
+  'instructions',
   'code-hosts',
   'tasks',
   'pull-requests',
@@ -25,7 +26,7 @@ export const SETTINGS_SECTIONS = [
 ] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
-export const PROJECT_SETTINGS_SECTIONS = ['general', 'code', 'tasks', 'rules', 'running', 'notes'] as const
+export const PROJECT_SETTINGS_SECTIONS = ['general', 'code', 'tasks', 'rules', 'running', 'instructions', 'notes'] as const
 export type ProjectSettingsSection = (typeof PROJECT_SETTINGS_SECTIONS)[number]
 
 /**
