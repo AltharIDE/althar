@@ -1,10 +1,9 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { QueryClient } from '@tanstack/react-query'
 
 import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import { Icon } from '@althar/ui/foundations'
-import { Button, IconButton, LinkButton, Problem } from '@althar/ui/primitives'
+import { IconButton, LinkButton, Problem } from '@althar/ui/primitives'
 import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
 
 import { type Client, messageOf, newTaskId } from '../../data/client'
@@ -29,7 +28,8 @@ import s from './Asides.module.css'
  * lead get ready while the person writes and its one pill is keyed by that id
  * from the first frame; the coordinator's composer sends its first words to
  * it, which name it.
- * Words the coordinator said, selected, start one about them. One that leaves
+ * Words the coordinator said, selected, start one about them, its Ask in an
+ * aside beside Quote (shared/conversation/QuoteSelected). One that leaves
  * Scratch for the board, by its agent's work or the person's word, flies to
  * its card there, and the coordinator's conversation keeps a line of it.
  */
@@ -38,7 +38,6 @@ export const asidesText = {
   newPlaceholder: 'Ask on the side',
   quotePlaceholder: 'Ask about this, on the side',
   dropQuote: 'Drop the quote',
-  askAside: 'Ask in an aside',
   quoting: 'Quoting the coordinator',
   asked: (when: string) => `Asked ${when}`,
   clearFailed: (title: string, why: string) => `Couldn’t clear ${title}. ${why}`,
@@ -656,55 +655,5 @@ export function AsideQuote({ quote, onDrop }: { quote: string; onDrop: () => voi
       <span className={s.quoteText}>{quote}</span>
       <IconButton icon="close" size="small" label={asidesText.dropQuote} onClick={onDrop} />
     </div>
-  )
-}
-
-/** Words the coordinator said, selected in its conversation: a button over them that starts an aside about them. */
-export function AskInAside({ within, onAsk }: { within: RefObject<HTMLElement | null>; onAsk: (quote: string) => void }) {
-  const [at, setAt] = useState<{ x: number; y: number; text: string } | null>(null)
-  useEffect(() => {
-    const look = () => {
-      const selection = document.getSelection()
-      const text = selection?.toString().trim() ?? ''
-      const root = within.current
-      if (selection === null || selection.rangeCount === 0 || text === '' || root === null) return setAt(null)
-      const range = selection.getRangeAt(0)
-      const node = range.commonAncestorContainer
-      const element = node instanceof Element ? node : node.parentElement
-      // Only what an agent said: a turn, in the coordinator's conversation.
-      const turn = element?.closest('article')
-      if (turn == null || !root.contains(turn)) return setAt(null)
-      const rect = range.getBoundingClientRect()
-      setAt({ x: rect.left + rect.width / 2, y: rect.top, text })
-    }
-    const later = () => setTimeout(look, 0)
-    const gone = () => setAt(null)
-    document.addEventListener('mouseup', later)
-    document.addEventListener('keyup', later)
-    document.addEventListener('scroll', gone, true)
-    return () => {
-      document.removeEventListener('mouseup', later)
-      document.removeEventListener('keyup', later)
-      document.removeEventListener('scroll', gone, true)
-    }
-  }, [within])
-  if (at === null) return null
-  return createPortal(
-    <div className={s.ask} style={{ left: at.x, top: at.y }}>
-      <Button
-        size="small"
-        icon="quote"
-        // Pressed, the selection stays until the aside takes it.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          onAsk(at.text.length > 600 ? `${at.text.slice(0, 600)}…` : at.text)
-          document.getSelection()?.removeAllRanges()
-          setAt(null)
-        }}
-      >
-        {asidesText.askAside}
-      </Button>
-    </div>,
-    document.body,
   )
 }

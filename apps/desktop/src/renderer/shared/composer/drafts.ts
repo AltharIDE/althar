@@ -265,20 +265,31 @@ export const forgetDrafts = () => {
   focusing.clear()
 }
 
-/** The threads whose composer is to take the focus as it next shows: words were put in it for the person to go on with. */
-const focusing = new Set<string>()
+/**
+ * The threads whose composer is to take the focus as it next shows, with where its caret goes in the words (null: after
+ * them): words were put in it for the person to go on with.
+ */
+const focusing = new Map<string, number | null>()
 
-/** Asks a thread's composer to take the focus, its caret after the words, as it next shows (`DraftComposer`). */
-export const focusDraft = (key: string) => {
-  focusing.add(key)
+/** Asks a thread's composer to take the focus as it next shows (`DraftComposer`), its caret at `at` in its words, or after them. */
+export const focusDraft = (key: string, at: number | null = null) => {
+  focusing.set(key, at)
   listeners.get(key)?.forEach((listener) => listener())
 }
 
 /** Whether a thread's composer is asked to take the focus, not yet taken. */
 export const wantsDraftFocus = (key: string) => focusing.has(key)
 
-/** Whether a thread's composer was asked to take the focus: asked once, taken once. */
-export const takeDraftFocus = (key: string) => focusing.delete(key)
+/**
+ * A thread's composer's ask to take the focus, taken: asked once, taken once. Where its caret goes, null for after the
+ * words; undefined where none was asked.
+ */
+export const takeDraftFocus = (key: string): number | null | undefined => {
+  if (!focusing.has(key)) return undefined
+  const at = focusing.get(key) ?? null
+  focusing.delete(key)
+  return at
+}
 
 /** The key of the coordinator's draft in a project, and of a task's. */
 export const draftKey = {

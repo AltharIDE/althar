@@ -35,10 +35,11 @@ export type RoundProps = RootProps<
  * said last, each a breath apart, so the work sits back between the words. A
  * picture set it shows stands wider than the words. Copy, where there is
  * something to copy, waits for the round to be hovered or reached by keyboard.
+ * Words selected in what it said can be quoted (SelectedWords).
  */
 export function Round({ model, signed, at, part, children, copy, text, className, ...rest }: RoundProps) {
   return (
-    <article className={cx(s.round, className)} aria-label={signed?.voice ?? model.name} data-arrivals="" {...rest}>
+    <article className={cx(s.round, className)} aria-label={signed?.voice ?? model.name} data-arrivals="" data-turn="" {...rest}>
       <header className={s.head}>
         {signed === undefined ? (
           <Model model={model} strong />
