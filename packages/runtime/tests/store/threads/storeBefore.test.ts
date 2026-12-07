@@ -33,6 +33,8 @@ const BEFORE_0110 = [
   'ALTER TABLE helpers DROP COLUMN let_go_at',
   'ALTER TABLE helpers DROP COLUMN asked_at',
   'ALTER TABLE helpers DROP COLUMN asks',
+  'DELETE FROM schema_migrations WHERE migration_id = 118',
+  'ALTER TABLE review_drafts DROP COLUMN instructions',
   'DELETE FROM schema_migrations WHERE migration_id = 117',
   'DROP INDEX thread_items_merge_lines',
   'DELETE FROM schema_migrations WHERE migration_id = 116',

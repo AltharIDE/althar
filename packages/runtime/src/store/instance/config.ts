@@ -325,6 +325,11 @@ export interface ReadConfig {
   readonly keptFor?: Duration.Duration
   /** How this computer's load is read, and how often at most (`read/usage/machineLoad.ts`). */
   readonly load?: LoadOptions
+  /**
+   * How often the search index looks for what changed, once it has caught up (`read/finder/finderIndex.ts`): every 300
+   * milliseconds unless a test says otherwise.
+   */
+  readonly finderEvery?: Duration.Duration
 }
 
 /**

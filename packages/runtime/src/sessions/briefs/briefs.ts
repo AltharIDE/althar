@@ -16,6 +16,12 @@ import { LAST_MESSAGE_COORDINATOR, LAST_MESSAGE_LEAD, LAST_MESSAGE_REVIEWER } fr
 import { notesOf } from '../../store/threads/notes'
 import { PAGE_VIEW_BRIEF } from '../../kit/bridges/pageBridge'
 import { type Policies, worksInOf } from '../../policy/policies'
+import {
+  changeReviewInstructions,
+  mergedReviewInstructions,
+  pullRequestReviewInstructions,
+  reviewInstructionsInBrief,
+} from '../../policy/reviewInstructions'
 import { LEAD_PLANS_FROM_PRESETS, PARTS_CHANGE, PLAN_FROM_PRESETS } from '../../agents/models/presetBrief'
 import { evidenceFolderOf } from '../../workspace/worktrees/reviewCopy'
 import { type Reviewed, reviewOf, reviewBrief as reviewingBrief } from '../../connections/codeHosts/reviewing'
@@ -147,20 +153,39 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       ].join('\n\n'),
     )
 
-  /** A review task's lead's brief: someone else's pull request, where its copy is, what it may do, and how it drafts. */
+  /**
+   * A review task's lead's brief: someone else's pull request, where its copy is, what it may do, the repository's own
+   * instructions for its reviewers, and how it drafts.
+   */
   const reviewTaskBrief = (thread: TaskThread, review: Reviewed) =>
     Effect.gen(function* () {
+      // From its default branch; from where its change started where it had merged already, as that branch has the change now.
+      const instructions = yield* reviewInstructionsInBrief(
+        pullRequestReviewInstructions(
+          thread.taskId,
+          { url: review.url, mergedFrom: review.merged === true ? review.baseCommit : null },
+          instance.deviceId,
+        ),
+      )
       return [
-        ...reviewingBrief({ cwd: thread.cwd, review, trust: thread.trust }),
+        ...reviewingBrief({ cwd: thread.cwd, review, trust: thread.trust, instructions }),
         ...askedFor(thread),
         ...(yield* threadSoFar(thread.threadId)),
       ].join('\n\n')
     })
 
-  /** A reviewer's brief: the task, how to see the change, what it may do, and how to report. */
+  /** A reviewer's brief: the task, how to see the change, what it may do, the repository's own instructions, and how to report. */
   const reviewBrief = (thread: ReviewThread) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      // The repository's own instructions for its reviewers, from its default branch: never the change's, which may rewrite
+      // them; after a merge, as that branch stood before the change, which it has now. Its report names them read alike.
+      const instructions = yield* reviewInstructionsInBrief(
+        thread.merged === undefined
+          ? changeReviewInstructions(thread.taskId, instance.deviceId)
+          : mergedReviewInstructions(thread.taskId, thread.merged.url, instance.deviceId),
+      )
+      const instructed = instructions === null ? [] : [instructions]
       const [lead] = yield* sql<{ content: string }>`
             SELECT i.content FROM thread_items i JOIN threads t ON t.id = i.thread_id
             WHERE t.task_id = ${thread.taskId} AND t.kind = 'task' AND i.kind = 'step_result'
@@ -187,6 +212,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
                 "Only blocking and major findings come back to the person: those put the task in front of them, to have its lead fix them or leave them. Minor findings and nits stay in the task's thread, where they can read them, and ask for nothing. So report what really matters, rate each honestly, and don't pad the review with small things to make it look thorough.",
               ]
             : []),
+          ...instructed,
           "Look for what would make the change wrong or unsafe: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
           LAST_MESSAGE_REVIEWER,
           ...(yield* threadSoFar(thread.threadId)),
@@ -201,6 +227,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
           : `The change spans several repositories, each copied as the lead's work stood when this round began, side by side in ${thread.cwd}; Althar throws them away after, and nothing you do there reaches the lead. See each one's change with git diff there; new files are in it:\n${thread.repositories.map((repository) => `- ${repository.name}: ${repository.worktree}, \`git diff ${repository.baseCommit ?? 'HEAD~1'}\``).join('\n')}`,
         ...(summary === '' ? [] : [`The lead says:\n${summary}`]),
         ...(shown === '' ? [] : [shown]),
+        ...instructed,
         "Look for what would make the change wrong or unsafe to merge: bugs, missed cases, broken behaviour, security, tests that don't test it. Not style the project doesn't ask for. Where the lead's evidence leaves out something important the change should be seen doing, say so as a minor finding; that alone doesn't fail a review. Then call Althar's report_review tool once: a verdict (pass, or changes_requested), a summary of a few lines, and your findings, each with its severity (blocking, major, minor or nit), a title saying what is wrong in one short line, where it is (the file and line), and what is wrong in full. With no findings worth fixing, the verdict is pass.",
         LAST_MESSAGE_REVIEWER,
         ...(yield* threadSoFar(thread.threadId)),
@@ -538,6 +565,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
   /** The coordinator's role: what it does, where it reads the project's repositories, its tools, and how it picks models for work. */
   const coordinatorRole = (thread: CoordinatorThread, worksIn: WorksIn, towards: ReadonlyArray<Toward> = []) => {
     const repositories = thread.folder.repositories
+    // Those with no remote, whose copies show this computer's own branches: there is no host to show (DEV-324).
+    const unhosted = repositories.filter((repository) => !repository.hosted)
     // What the project works toward where it isn't the default branch (ADR-093): new tasks start there, and go into it.
     const working = towards.filter((one) => one.toward !== null)
     const towardLine =
@@ -563,7 +592,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
             )
             .join(
               '\n',
-            )}\nRead and search them to answer questions and to plan. Commands that only look run there, such as git log, git tag and git grep, with $(…) too. Each copy's only remote is the person's repository, which Althar fetched since your last turn: \`git fetch\` brings its branches and tags, the remote's as of then. Where your sandbox holds your commands to your working folder, anything that stays inside it runs, loops, \`$(…)\` and scripts included, such as a git tag or one unit test file that needs nothing installed (the copies have no packages installed); the network is open. With or without the sandbox, only a command that visibly writes outside your folder is refused, and anything that can't be undone asks the person. Anything you write there is thrown away. To build or run tests in a copy, set it up first with install_dependencies, which Althar runs outside your sandbox; to run the project, use run_project. You don't change code: a change is a task, for tidiness rather than safety, as a change in a copy has no branch, no review and no record.`,
+            )}\nRead and search them to answer questions and to plan. Commands that only look run there, such as git log, git tag and git grep, with $(…) too. Each copy's only remote is a mirror of the code host's branches, as Althar last fetched them: as your last turn ended, and again after any merge or push Althar made or heard of since. \`git fetch\` brings them, never the person's own local branches; what reached the host after that only the host has, and read_pull_request reads it as it is now. Where the host didn't answer, your turn says so, once. Its tags are this computer's, some perhaps never pushed: read_release reads the host's.${unhosted.length === 0 ? '' : unhosted.length === 1 ? ` ${unhosted[0]?.name} has no remote, so no host: its copy's remote shows this computer's branches.` : ` ${unhosted.map((repository) => repository.name).join(', ')} have no remote, so no host: their copies' remotes show this computer's branches.`} Where your sandbox holds your commands to your working folder, anything that stays inside it runs, loops, \`$(…)\` and scripts included, such as a git tag or one unit test file that needs nothing installed (the copies have no packages installed); the network is open. With or without the sandbox, only a command that visibly writes outside your folder is refused, and anything that can't be undone asks the person. Anything you write there is thrown away. To build or run tests in a copy, set it up first with install_dependencies, which Althar runs outside your sandbox; to run the project, use run_project. You don't change code: a change is a task, for tidiness rather than safety, as a change in a copy has no branch, no review and no record.`,
       [
         "To get a change made, use Althar's tools:",
         `- draft_task, with a title that says what should change in a few words, at most 60 characters, and a description with what the lead needs: the context, where to look, constraints, and what done looks like.${repositories.length > 1 ? ' Name the repositories it changes, as repositories; its lead can still read the others.' : ''}`,

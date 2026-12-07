@@ -153,6 +153,46 @@ export const findNotch = (primaryHeight: number): Promise<Notch | null> =>
         )
       })
 
+/*
+ * Whether the system shows a tray to put the mark in. A Mac has its menu bar
+ * and Windows its tray beside the clock. On Linux Electron hands the mark to
+ * the session bus's StatusNotifierWatcher, as KDE's panel, Ubuntu's GNOME,
+ * Cinnamon's, Xfce's and most others keep one; stock GNOME keeps none, and the
+ * mark goes nowhere, which Electron doesn't say. So the bus is asked, as
+ * Chromium asks it before it hands the mark over: whether the watcher is
+ * there, and only then, so none is started for the asking, whether a tray
+ * shows what it holds.
+ */
+const WATCHER = 'org.kde.StatusNotifierWatcher'
+const WATCHED = ['call', '--session', '--dest', 'org.freedesktop.DBus', '--object-path', '/org/freedesktop/DBus']
+const HOSTED = ['call', '--session', '--dest', WATCHER, '--object-path', '/StatusNotifierWatcher']
+const HAS_WATCHER = [...WATCHED, '--method', 'org.freedesktop.DBus.NameHasOwner', WATCHER]
+const HAS_TRAY = [...HOSTED, '--method', 'org.freedesktop.DBus.Properties.Get', WATCHER, 'IsStatusNotifierHostRegistered']
+
+/** Whether gdbus printed a yes: `(true,)` from a method, `(<true>,)` from a property. */
+export const saidYes = (said: string): boolean => /^\(<?true>?,\)$/.test(said.trim())
+
+/** Runs gdbus with `args`, for what it prints; fails where it can't be run, fails, or takes more than two seconds. */
+const gdbus = (args: ReadonlyArray<string>): Promise<string> =>
+  new Promise((resolve, reject) => {
+    execFile('gdbus', [...args], { timeout: 2_000, killSignal: 'SIGKILL' }, (error, said) =>
+      error === null ? resolve(said) : reject(error),
+    )
+  })
+
+/** Whether the system shows a tray, asked afresh: always on a Mac and on Windows, elsewhere as the session bus says; no where it can't be asked. */
+export const findTray = async (
+  platform: NodeJS.Platform,
+  ask: (args: ReadonlyArray<string>) => Promise<string> = gdbus,
+): Promise<boolean> => {
+  if (platform === 'darwin' || platform === 'win32') return true
+  try {
+    return saidYes(await ask(HAS_WATCHER)) && saidYes(await ask(HAS_TRAY))
+  } catch {
+    return false
+  }
+}
+
 /** The mark's picture in resources/tray: a template on a Mac, light for a dark panel and dark for a light one elsewhere. */
 export const markFile = (platform: NodeJS.Platform, dark: boolean, yours: boolean): string => {
   const ink = dark ? 'Light' : 'Dark'
