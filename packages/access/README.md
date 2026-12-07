@@ -54,3 +54,4 @@ From `packages/access`:
 | `bun run build:rules` | Build the WebAssembly from `core/` and write what is generated from it |
 | `bun run check:rules` | Fail if what is checked in isn't what `core/` builds |
 | `cargo test -p althar-access` | The Rust's tests, the old answers among them (from the repository's root) |
+| `cargo llvm-cov -p althar-access --fail-under-lines 90` | The Rust's tests with their coverage gate, as CI runs them: 90% of lines (it needs cargo-llvm-cov and the toolchain's `llvm-tools`) |

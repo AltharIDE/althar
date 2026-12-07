@@ -153,6 +153,42 @@ async fn a_fetched_bundle_is_kept_across_a_restart_and_an_older_one_is_refused()
 }
 
 #[tokio::test]
+async fn a_fetch_that_fails_comes_early_or_cant_be_stored_is_counted_and_tried_again() {
+    let world = World::new();
+    let served = Arc::new(Mutex::new(Vec::new()));
+    let url = trust_server(&world, served.clone()).await;
+    let mut options = fetching(&url);
+    options.trust_every = Duration::from_millis(20);
+    // Where the bundle is to be stored is a folder: nothing can be stored there.
+    let _ = std::fs::create_dir(world.path("eu-1-trust.json"));
+    let node = world.start(options, bind(false).await, None);
+    let fetches = |result: &str| format!("althar_relay_trust_fetches_total{{result=\"{result}\"}}");
+    let more_than = |result: &str, count: f64| {
+        let line = fetches(result);
+        let node = &node;
+        async move {
+            eventually(Duration::from_secs(5), || async {
+                node.metric(&line).await > Some(count)
+            })
+            .await
+        }
+    };
+    // Nothing served yet: the trust URL answers 503, and is asked again.
+    assert!(more_than("failed", 1.0).await);
+    // A bundle issued ahead of the node's clock is taken once it is in force, not before.
+    serve(
+        &served,
+        signed_bundle(|bundle| bundle["issuedAt"] = json!("2026-12-01T10:00:00.000Z")),
+    );
+    assert!(more_than("early", 0.0).await);
+    // One that can't be stored isn't used.
+    let failed = node.metric(&fetches("failed")).await.unwrap_or_default();
+    serve(&served, signed_bundle(|_| {}));
+    assert!(more_than("failed", failed).await);
+    assert_eq!(node.metric("althar_relay_trust_seq").await, Some(-1.0));
+}
+
+#[tokio::test]
 async fn a_new_bundle_that_revokes_a_linked_home_closes_its_link() {
     let world = World::new();
     let served = Arc::new(Mutex::new(signed_bundle(|_| {})));

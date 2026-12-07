@@ -1,8 +1,9 @@
-import { ApiError, codeWords, type RelayReach } from '@althar/contracts'
+import type { RelayReach } from '@althar/contracts'
 import type { RelayMissedView, RelayStage } from '@althar/ui/setup'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
+import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 
@@ -18,9 +19,6 @@ export const RELAY = ['relay', 'reach'] as const
 /** How often it is read again: often while it connects, so On comes as it links. */
 const CONNECTING_EVERY = 1_500
 const RESTING_EVERY = 10_000
-
-const problemOf = (error: unknown) =>
-  error instanceof ApiError ? ((error.code === undefined ? undefined : codeWords(error.code)) ?? error.message) : String(error)
 
 /** How the home's relay stands, as the kit's relay parts show it. */
 export const stageOf = (reach: RelayReach): RelayStage => {
@@ -80,7 +78,7 @@ export function useRelay() {
   const settle = {
     onError: (error: unknown, _given: unknown, context: { was: RelayReach | undefined } | undefined) => {
       queries.setQueryData(RELAY, context?.was)
-      setProblem(problemOf(error))
+      setProblem(messageOf(error))
     },
     onSuccess: (now: RelayReach) => queries.setQueryData(RELAY, now),
   }

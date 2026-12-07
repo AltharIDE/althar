@@ -1,7 +1,8 @@
+import type { ReviewInstructions } from '@althar/contracts'
 import { Issue } from '@althar/ui/coordinator'
 import { Verdict } from '@althar/ui/foundations'
 import { AltharLine, Markdown, Reviewer } from '@althar/ui/thread'
-import { createContext, useContext } from 'react'
+import { createContext, Fragment, useContext } from 'react'
 
 import { productBrand, productName } from '../../../shared/words/products'
 import type { StepResult } from '../../../shared/thread/thread'
@@ -21,6 +22,56 @@ export const reportText = {
   afterMerge: (words: string) => `Reviewed what ${words} merged.`,
   /** Its findings, none blocking or major, stay in the thread: nothing comes back to the person. */
   kept: 'None major',
+  /** The repository's own instructions for its reviewers, given with the review's brief: before the files, and between. */
+  reviewedWith: 'Reviewed with',
+  and: ' and ',
+  from: ' from ',
+  /** Before a repository's files, where the review read several repositories. */
+  whose: (repository: string) => `${repository}’s `,
+  /** Where a file was too long to give whole: before it, and after it. */
+  onlyStart: ' Only the start of ',
+  tooLong: ' was given: it’s too long.',
+}
+
+/**
+ * The repository's own instructions a review was given in its brief, from its default branch (docs/decisions/reviews.md,
+ * "The repository's review instructions"): each file, by its repository where it read several, and the branch it came
+ * from; and the one too long to give whole. So the person sees what its reviewer went by.
+ */
+export function ReviewedWith({ instructions }: { instructions: ReadonlyArray<ReviewInstructions> }) {
+  const repositories = [...new Set(instructions.map((file) => file.repository))]
+  const cut = instructions.find((file) => file.cut)
+  return (
+    <AltharLine>
+      {reportText.reviewedWith}{' '}
+      {repositories.map((repository, index) => {
+        const files = instructions.filter((file) => file.repository === repository)
+        return (
+          <Fragment key={repository}>
+            {index === 0 ? null : index === repositories.length - 1 ? `,${reportText.and}` : ', '}
+            {repositories.length > 1 && reportText.whose(repository)}
+            {files.map((file, at) => (
+              <Fragment key={file.path}>
+                {at > 0 && reportText.and}
+                <code>{file.path}</code>
+              </Fragment>
+            ))}
+            {reportText.from}
+            <code>{files[0]?.branch}</code>
+          </Fragment>
+        )
+      })}
+      .
+      {cut !== undefined && (
+        <>
+          {reportText.onlyStart}
+          {repositories.length > 1 && reportText.whose(cut.repository)}
+          <code>{cut.path}</code>
+          {reportText.tooLong}
+        </>
+      )}
+    </AltharLine>
+  )
 }
 
 /**
@@ -40,6 +91,8 @@ export function ReviewReport({ id, result, said = true }: { id: string; result: 
     <>
       {/* A review after a merge says which merge it read: the task's other changes carried on meanwhile. */}
       {result.afterMerge !== undefined && <AltharLine>{reportText.afterMerge(result.afterMerge.words)}</AltharLine>}
+      {/* What the repository asks of its reviewers, as its brief gave it: why the reviewer looked where it did. */}
+      {result.instructions !== undefined && result.instructions.length > 0 && <ReviewedWith instructions={result.instructions} />}
       <Reviewer
         said={said}
         verdict={result.verdict === 'pass' ? Verdict.Pass : Verdict.Changes}

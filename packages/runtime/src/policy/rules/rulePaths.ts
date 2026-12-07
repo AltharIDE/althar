@@ -1,5 +1,5 @@
 import { type System, systemOf, type RuleContext, kept } from './ruleContext'
-import { lineReadings, readings, REDIRECTS, type Parsed, NO_SCOPE } from './shellCommands'
+import { lineReadings, readings, REDIRECTS, type Parsed } from './shellCommands'
 import { PATH_KEYS, commandIn, field } from '../../store/tools/toolCalls'
 import { SECRET_PLACES, type PermissionRequest } from '@althar/provider-adapters'
 import { realpathSync, statSync, readdirSync } from 'node:fs'
@@ -38,7 +38,7 @@ const securityLooks = (args: ReadonlyArray<string>): boolean => {
 
 /** Why an agent may not run a command that reads credentials: the keychain's `security`, or git's credential helpers. */
 export const credentialReason = (words: ReadonlyArray<string>): string | undefined => {
-  const program = (words[0] ?? '').split('/').at(-1) ?? ''
+  const program = (words[0] ?? '').replace(/^.*\//s, '')
   if (program === 'security') return securityLooks(words.slice(1)) ? undefined : CREDENTIALS_REFUSED
   if ((program === 'gh' || program === 'glab') && words[1] === 'auth' && (words[2] === 'token' || words.includes('--show-token')))
     return CREDENTIALS_REFUSED
@@ -47,7 +47,7 @@ export const credentialReason = (words: ReadonlyArray<string>): string | undefin
   // Git's own options before its command, and their values: `git -C dir -c k=v credential fill`.
   let index = 1
   while ((words[index] ?? '').startsWith('-'))
-    index += ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'].includes(words[index] ?? '') ? 2 : 1
+    index += ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'].includes(words[index]!) ? 2 : 1
   return (words[index] ?? '').startsWith('credential') ? CREDENTIALS_REFUSED : undefined
 }
 
@@ -123,7 +123,7 @@ const homeMentions = (text: string, { home }: System): ReadonlyArray<string> => 
     `(?:~|\\$HOME|\\$\\{HOME\\}|\\$env:(?:USERPROFILE|HOME)|%USERPROFILE%${named})([/\\\\][^\\s'"\`;|&<>()]*)`,
     'gi',
   )
-  return [...text.matchAll(mentions)].map((match) => (match[1] ?? '').replace(/^[/\\]/, ''))
+  return [...text.matchAll(mentions)].map((match) => match[1]!.replace(/^[/\\]/, ''))
 }
 
 /**
@@ -202,7 +202,7 @@ export const secretOf = (request: PermissionRequest, context: RuleContext, syste
 
 /** A `.env` file, which holds a project's secrets; not one that only shows what goes in it (`.env.example`). */
 export const envFile = (path: string) => {
-  const name = path.split(/[/\\]/).at(-1) ?? ''
+  const name = path.replace(/^.*[/\\]/s, '')
   return /^\.env(\.[\w.-]+)?$/.test(name) && !/\.(example|sample|template|dist|defaults?)$/.test(name)
 }
 
@@ -478,9 +478,7 @@ export const unsettled = (word: string, where?: Places) =>
 
 /** Where a `cd` goes, as its words say, past its options (`cd -P x`, cmd's `cd /d D:\\x`); none for home. */
 export const cdTarget = (words: ReadonlyArray<string>): string | undefined => {
-  const [first, ...rest] = words.filter(
-    (word, index) => index > 0 && !REDIRECTS.includes(word) && !REDIRECTS.includes(words[index - 1] ?? ''),
-  )
+  const [first, ...rest] = words.filter((word, index) => index > 0 && !REDIRECTS.includes(word) && !REDIRECTS.includes(words[index - 1]!))
   return first !== undefined && (/^-[PLe@]+$|^--$/.test(first) || (/^\/d$/i.test(first) && rest.length > 0))
     ? cdTarget(['cd', ...rest])
     : first
@@ -541,7 +539,7 @@ export const walkFolders = (
   let called: ReadonlyArray<Folder> = []
   const started: Array<ReadonlyArray<Folder>> = []
   commands.forEach((written, index) => {
-    const scope = scopes?.[index] ?? NO_SCOPE
+    const scope = scopes[index]!
     const all = distinct([...ok, ...failed, ...called])
     for (let opened = 0; opened < scope.opens; opened += 1) started.push(all)
     const picked = distinct([...(scope.joined === '&&' ? ok : scope.joined === '||' ? failed : all), ...called])
