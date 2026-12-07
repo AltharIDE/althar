@@ -10,8 +10,9 @@ export const CHANGELOG = 'https://althar.ai/changelog'
 export const HOMES_DOCS = 'https://althar.ai/docs/homes'
 
 /**
- * Althar's Discord server: an invite that never expires. Not the one the site links to (apps/site/src/content/facts.ts),
- * which moved to a new invite in #1230. They differ until the founder confirms which is current.
+ * Althar's Discord server: an invite that never expires, linked from About, What's New and the Althar page. Not the one
+ * the site links to (apps/site/src/content/facts.ts), which moved to a new invite in #1230. They differ until the founder
+ * confirms which is current.
  */
 export const COMMUNITY = 'https://discord.gg/QA2g8MwKda'
 
