@@ -13,7 +13,7 @@ import { planWaits } from '../../../src/workflow/runs/runRecords'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { atReset, later, onTestClock, repository, runtime, until, withWork } from '../../support/support'
+import { atReset, later, onTestClock, repository, runtime, tick, until, withWork } from '../../support/support'
 
 /*
  * Held steps as the store keeps them, read back however an earlier Althar
@@ -173,6 +173,8 @@ describe('a step waiting for a place, as an earlier Althar kept it', () => {
         place: { how: 'resume', lead: { agentId: 'claude-code', model: null, effort: null } },
         since,
       })} WHERE id = ${review.id}`
+      // What waits is looked at again now, as its next look would, rather than in a few seconds.
+      yield* tick('Busy.look')
       yield* readyIs(projectId, task.taskId)
     }).pipe(Effect.provide(oneAtOnce({ each: { codex: { outOfUsage: { until: back } } } })), onTestClock)
   })
