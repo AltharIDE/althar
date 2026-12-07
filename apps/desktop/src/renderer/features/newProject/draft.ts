@@ -656,9 +656,13 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           ink,
           repositories: kept.map(({ grant, path }) => ({ grant, path })),
         })
+        // A project removed from Althar whose folder this was comes back instead, under its own id, as it was: the draft is
+        // made into it, and its own tracker stays.
+        const back = made.id !== at.id
+        if (back) store.change(at.id, (now) => ({ ...now, made: true }))
 
         // Where its issues go: the project is made, so a tracker that can't be set is said in its settings, not here.
-        if (plan.tracker !== null) {
+        if (plan.tracker !== null && !back) {
           step('issues', 'doing')
           await client.setProjectTracker({ projectId: made.id, tracker: plan.tracker }).catch(() => undefined)
           step('issues', 'done')

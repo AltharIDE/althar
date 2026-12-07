@@ -117,11 +117,20 @@ describe('opening a folder', () => {
       assert.deepStrictEqual((yield* projects.read(folder)).project, { id: opened.projectId, name: basename(folder) })
       // One of its repositories, opened alone, is a project of its own.
       assert.notStrictEqual((yield* open(join(folder, 'api'))).projectId, opened.projectId)
-      // Once archived, the project lets go of its folder: opened again, it's a new one.
+      // Once removed from Althar, opened again, it comes back as it was, whatever the person kept this time.
       yield* sql`UPDATE projects SET archived_at = '2026-10-05T00:00:00.000Z' WHERE id = ${opened.projectId}`
-      const afresh = yield* open(folder, [join(folder, 'api')])
-      assert.notStrictEqual(afresh.projectId, opened.projectId)
-      assert.deepStrictEqual((yield* projects.read(folder)).project, { id: afresh.projectId, name: basename(folder) })
+      assert.isNull((yield* projects.read(folder)).project)
+      const back = yield* open(folder, [join(folder, 'api')])
+      assert.strictEqual(back.projectId, opened.projectId)
+      assert.deepStrictEqual((yield* projects.read(folder)).project, { id: opened.projectId, name: basename(folder) })
+      const kept = yield* sql<{ slug: string }>`
+        SELECT slug FROM repository_bindings WHERE project_id = ${opened.projectId} ORDER BY created_at, rowid`
+      assert.deepStrictEqual(kept, [{ slug: 'api' }, { slug: 'web' }])
+      // One known by its repository's root alone, as one opened before folders were kept is, comes back by it.
+      const docs = yield* open(join(folder, 'docs'))
+      yield* sql`DELETE FROM project_folders WHERE project_id = ${docs.projectId}`
+      yield* sql`UPDATE projects SET archived_at = '2026-10-05T00:00:00.000Z' WHERE id = ${docs.projectId}`
+      assert.strictEqual((yield* open(join(folder, 'docs'))).projectId, docs.projectId)
       // Every one found, unless the person said which.
       const all = folderOf('one', 'two')
       const both = yield* open(all)

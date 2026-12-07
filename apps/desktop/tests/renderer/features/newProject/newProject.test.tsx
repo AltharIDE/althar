@@ -329,6 +329,28 @@ describe('a new project from a folder', () => {
     expect(onOpen).toHaveBeenCalledWith('p2')
   })
 
+  it('opens a removed project its folder was, brought back under its own id, the draft made into it and its tracker its own', async () => {
+    const { client, drafts, onCreated } = opened(
+      { listConnections: vi.fn(async () => connected), openProject: vi.fn(async () => ({ ...project, id: 'p-removed' })) },
+      { pickFolders: vi.fn(async () => ['grant_ops']) },
+    )
+    await named('Ops')
+    await userEvent.click(way(/^A folder/))
+    await userEvent.click(screen.getByRole('button', { name: 'Choose a folder…' }))
+    // Linear would take a new project's issues.
+    const issues = await screen.findByRole('radiogroup', { name: 'Issues' })
+    expect(
+      within(issues)
+        .getByRole('radio', { name: /^Linear/ })
+        .getAttribute('aria-checked'),
+    ).toBe('true')
+    await create('Ops')
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('p-removed'))
+    // Its tab is the project's, and the next new project starts afresh; it keeps the tracker it had.
+    expect(drafts.get()?.made).toBe(true)
+    expect(client.setProjectTracker).not.toHaveBeenCalled()
+  })
+
   it('says why a folder can’t be had, with what puts it right: Althar not let in, or one inside a repository', async () => {
     const pickFolders = vi
       .fn<() => Promise<ReadonlyArray<string>>>()

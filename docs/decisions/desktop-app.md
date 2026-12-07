@@ -89,6 +89,20 @@ where people keep code. Each is read as it is added, and what reading found
   (`inkFor`) on both sides.
 - **A project made on purpose is new,** even where its first folder is
   already another project's. A repository may be in several projects.
+- **A folder that was a removed project brings that project back,** made on
+  purpose or not, from a new project's tab or the welcome alike, where no
+  project has the folder now. Nothing asks first: the person chose
+  the folder, and the project is theirs as they left it. It comes back under
+  its own id, name, ink and settings, with its conversation, its tasks and
+  their threads and worktrees; the tab opens on it, and what was typed or
+  picked for a new one (its name, its ink, a tracker) goes unused. What
+  removing it ended stays ended: its runs, plans and calls. Its conversation
+  says so once, in a line across it, as Althar's own lines are: "Back in
+  Althar: you added its folder again." "Back in Althar" answers "Remove from
+  Althar", the words removing it used, and "back" is what a task's folder
+  coming back says ("Folder back from its branch"); the rest says why it is
+  back rather than what came back, which the board and the conversation
+  show (DEV-108).
 - **The draft is the window's, for this launch,** never stored. Closing the
   tab or Escape makes nothing; once made, the tab becomes the project's.
 
@@ -796,3 +810,4 @@ Each screen offers what it can already do with a press, at the moment, and does 
 - 22 Nov 2026: Althar's own tab shows what's new after an update, and what's coming next, from the site's notes and roadmap; the version line opens it in the window ([Althar's own tab](#althars-own-tab)).
 - 23 Nov 2026: a slash in a composer opens its commands on the composer's edge, each with where it stands, `/goal` opening into the goal itself; a task's and the coordinator's composers offer what each can do now ([Commands in the composer](#commands-in-the-composer)).
 - 24 Nov 2026: `/goal` in the coordinator's composer says the objective to the coordinator, which plans a task toward it with the goal on it.
+- 7 Dec 2026: a folder that was a removed project brings that project back as it was, saying so in its conversation, rather than making a new one ([A new project](#a-new-project), DEV-108).

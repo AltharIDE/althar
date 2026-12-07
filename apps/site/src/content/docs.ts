@@ -423,7 +423,7 @@ export const PROJECTS: DocPage = {
       title: 'Removing a project',
       blocks: [
         {
-          p: '**Remove from Althar…** is at the foot of a project’s settings, and in its menu on Home. Its tasks under way stop, and its conversation and tasks go. Its folders, worktrees and branches stay; open its folder again, and it’s a new project.',
+          p: '**Remove from Althar…** is at the foot of a project’s settings, and in its menu on Home. Its tasks under way stop, and its conversation and tasks go. Its folders, worktrees and branches stay. Add its folder again and the project comes back as you left it: its conversation, its tasks with their worktrees, and its settings.',
         },
         {
           p: 'Finished tasks’ folders go by themselves, on the wait you choose in **Settings › Work on this computer**. A folder with work not committed or never pushed, or something running in it, is held back until you remove it yourself. A removed project’s worktrees stay until you delete them.',

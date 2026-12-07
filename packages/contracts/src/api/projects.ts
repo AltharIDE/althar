@@ -580,7 +580,9 @@ export const ProjectsApi = RpcGroup.make(
    * A project made on purpose comes with the id the window made for it
    * (`projectId`, refused where it is taken), and is made even where its
    * folder is another project's already; with `ink`, in the ink the person
-   * chose, otherwise the runtime's pick (`inkFor`).
+   * chose, otherwise the runtime's pick (`inkFor`). A folder that was a
+   * project removed from Althar, and is no other's now, brings that project
+   * back as it was, under its own id and name, made on purpose or not.
    */
   command(
     'OpenProject',
@@ -606,7 +608,8 @@ export const ProjectsApi = RpcGroup.make(
   call('ListContainers', { connectionId: Schema.String }, Schema.Array(TrackerContainer), { socket: true }),
   /**
    * Removes a project from Althar: its agents stop, its plans don't start and
-   * its runs end. Its folders, its tasks' worktrees and their branches stay.
+   * its runs end. Its folders, its tasks' worktrees and their branches stay,
+   * and opening its folder again brings it back.
    */
   command('RemoveProject', { projectId: Schema.String }, Schema.Void, { socket: true }),
   /** A project's repositories, as this Mac has them. */

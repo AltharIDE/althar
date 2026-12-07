@@ -2524,12 +2524,78 @@ describe('a project’s menu, through the API', () => {
         // The folders are exactly as they were; the task's worktree stays where it was made.
         assert.strictEqual(asLeft(folder), before)
         assert.isTrue(existsSync(thread.task.worktree ?? ''))
-        // Gone from Althar, it can't be changed, and opening its folder again makes a new project.
+        // Gone from Althar, it can't be changed; opening its folder again brings it back.
         assert.strictEqual(
           (yield* Effect.flip(client.RenameProject({ commandId: commandId(), projectId: project.id, name: 'Back' }))).message,
           "That project isn't there any more.",
         )
-        assert.notStrictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        // Its task, stopped by the removal, carries on once the person tells its lead to, as Carry on does.
+        yield* client.Send({ commandId: commandId(), threadId: task.threadId, body: 'Carry on.', disposition: 'after_current' })
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        yield* until(client.GetThread({ threadId: task.threadId }), (thread) => thread.session?.turnRunning === true)
+      }),
+    ),
+  )
+
+  it.live('brings a removed project back as its folder is added again, made on purpose or not: as it was, and says so once', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, grant } = yield* connected()
+        const folder = repository()
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })
+        yield* client.RenameProject({ commandId: commandId(), projectId: project.id, name: 'Refunds' })
+        yield* client.SetProjectInk({ commandId: commandId(), projectId: project.id, ink: 'rose' })
+        yield* client.SetProjectRules({ commandId: commandId(), projectId: project.id, resolveConflicts: false })
+        const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Retry' })
+        const worktree = (yield* client.GetThread({ threadId: task.threadId })).task.worktree
+        const worktrees = Effect.map(client.ListProjects(), ({ projects }) => projects.find((one) => one.id === project.id)?.worktrees)
+        const before = yield* worktrees
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+
+        // Made on purpose, as a new project's tab makes one, under another name and ink: the project removed there comes back
+        // instead, under its own id, as it was.
+        const back = yield* client.OpenProject({
+          commandId: commandId(),
+          grant: yield* grant(folder),
+          name: 'Refunds again',
+          projectId: `proj_${'3'.repeat(32)}`,
+          ink: 'umber',
+        })
+        assert.deepStrictEqual([back.id, back.name, back.ink], [project.id, 'Refunds', 'rose'])
+        assert.deepStrictEqual(
+          (yield* client.ListProjects()).projects.map((summary) => summary.id),
+          [project.id],
+        )
+        assert.isFalse((yield* client.GetProjectRules({ projectId: project.id })).resolveConflicts)
+        // Its task, with its thread and its worktree where they were; a new one's goes beside it, in the same folder.
+        assert.deepStrictEqual(
+          (yield* client.ListTasks({ projectId: project.id })).tasks.map((one) => one.id),
+          [task.id],
+        )
+        assert.strictEqual((yield* client.GetThread({ threadId: task.threadId })).task.worktree, worktree)
+        assert.strictEqual(yield* worktrees, before)
+        // Its conversation says it is back, once: opened again, it is found as it is, and nothing more is said.
+        const said = Effect.map(
+          client.GetCoordinator({ projectId: project.id, limit: 50 }),
+          (snapshot) =>
+            snapshot.items.filter((item) => item.kind === 'notice' && item.content.title === 'Back in Althar: you added its folder again.')
+              .length,
+        )
+        assert.strictEqual(yield* said, 1)
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual(yield* said, 1)
+        // Work starts in it again.
+        const more = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'One more' })
+        assert.strictEqual(more.projectId, project.id)
+        const coordinator = yield* client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({ commandId: commandId(), threadId: coordinator.threadId, body: 'Hello again', disposition: 'after_current' })
+
+        // Removed again and its folder opened, it comes back again, with nothing made beside it.
+        yield* client.RemoveProject({ commandId: commandId(), projectId: project.id })
+        assert.strictEqual((yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })).id, project.id)
+        assert.strictEqual(yield* said, 2)
+        assert.lengthOf((yield* client.ListProjects()).projects, 1)
       }),
     ),
   )
@@ -2590,10 +2656,11 @@ describe('a project’s menu, through the API', () => {
           yield* until(branchOf, (on) => on === 'main', 'the checkout goes back to main')
           // Not before the server has stopped.
           assert.deepStrictEqual(yield* marked, [])
-          // The task's branch stays, with what was on it; the same folder, added again, is free to work in.
+          // The task's branch stays, with what was on it; the same folder, added again, brings the project back, free to work in.
           assert.strictEqual(execFileSync('git', ['-C', root, 'branch', '--list', taken], { encoding: 'utf8' }).trim(), taken)
           const again = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(root) })
-          assert.notStrictEqual(again.id, project.id)
+          assert.strictEqual(again.id, project.id)
+          assert.strictEqual(yield* branchOf, 'main')
         }),
       ),
   )
