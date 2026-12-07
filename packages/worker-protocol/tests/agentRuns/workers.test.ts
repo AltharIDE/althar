@@ -318,7 +318,11 @@ describe('whether a worker is ready for an agent', () => {
     expect(unreadyOf({ ...readiness, sandbox: { starts: false, problem: 'NoBubblewrap' } }, 'codex')).toBe(
       'The worker’s agents’ sandbox can’t start there.',
     )
-    expect(unreadyOf(readiness, 'claude-code')).toBe('This agent isn’t ready on the worker. See Settings › Computers.')
+    // In the agent's own words where its check said them, never sending the person back to where they came from.
+    expect(unreadyOf(readiness, 'claude-code')).toBe('The worker hasn’t started this agent once yet.')
+    expect(
+      unreadyOf({ ...readiness, agents: [{ providerId: 'claude-code', starts: false, problem: 'Not logged in.' }] }, 'claude-code'),
+    ).toBe('This agent couldn’t start on the worker: Not logged in.')
     expect(unreadyOf(readiness, 'codex')).toBeUndefined()
   })
 })

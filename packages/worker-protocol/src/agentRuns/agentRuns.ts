@@ -260,7 +260,12 @@ export const unreadyOf = (readiness: WorkerReadiness | undefined, providerId: st
   if (readiness === undefined) return 'The worker hasn’t checked it can run a task yet.'
   if (!readiness.sandbox.starts) return 'The worker’s agents’ sandbox can’t start there.'
   const started = readiness.agents.find((agent) => agent.providerId === providerId)
-  return started?.starts === true ? undefined : 'This agent isn’t ready on the worker. See Settings › Computers.'
+  if (started?.starts === true) return undefined
+  // Why, in the agent's own words, where its check said.
+  if (started === undefined) return 'The worker hasn’t started this agent once yet.'
+  return started.problem === undefined
+    ? 'This agent couldn’t start on the worker.'
+    : `This agent couldn’t start on the worker: ${started.problem}`
 }
 
 /** A worker's check as it reported it, kept to what can be shown and trusted. */

@@ -604,6 +604,8 @@ export const check = async (out: (text: string) => void, wanted: ReadonlyArray<s
   const proven = found.agents.flatMap((agent) => (unknown.has(agent.id) && agent.started === true ? [agent.id] : []))
   await writePrivate(join(folder, 'started'), proven.map((id) => `${id}\n`).join(''), true)
   await checkAgents(folder)
+  // Tried because it couldn't say: signed in only where it started.
+  const agents = found.agents.map((agent) => ({ ...agent, signedIn: agent.signedIn && (!unknown.has(agent.id) || agent.started === true) }))
   say(out, {
     step: 'check',
     state: 'done',
@@ -611,17 +613,16 @@ export const check = async (out: (text: string) => void, wanted: ReadonlyArray<s
       ? { starts: true }
       : { starts: false, problem: found.sandbox.problem, ...(found.sandbox.fix === undefined ? {} : { fix: found.sandbox.fix }) },
     tools: found.tools,
-    agents: found.agents.map(({ id, name, signedIn: signed, started, message, models }) => ({
+    agents: agents.map(({ id, name, signedIn, started, message, models }) => ({
       id,
       name,
-      // Tried because it couldn't say: signed in only where it started.
-      signedIn: signed && (!unknown.has(id) || started === true),
+      signedIn,
       ...(started === undefined ? {} : { started }),
       ...(message === undefined ? {} : { message }),
       models: models.length,
     })),
   })
-  return found
+  return { ...found, agents }
 }
 
 /**
@@ -1135,9 +1136,11 @@ export const workerMain = async (
         if (wanted.length > 32 || wanted.some((id) => !/^[a-z][a-z0-9-]{0,47}$/u.test(id)))
           throw failed('InvalidRequest', 'The home asked for an invalid agent list.', 'check')
         const found = await check(out, wanted)
-        // A later check retries programs still missing without repeatedly probing an agent whose sign-in is local.
+        // A later check retries programs still missing, and an agent signed in here that couldn't start, without
+        // repeatedly probing an agent whose sign-in is local; the worker waits longer after each that fails (`Provisioning`).
         return wanted.length > 0 &&
           (!found.sandbox.starts ||
+            found.agents.some((agent) => wanted.includes(agent.id) && agent.signedIn && agent.started === false) ||
             system.agents().some((agent) => wanted.includes(agent.id) && agent.downloadable && agent.installed === false))
           ? 1
           : 0

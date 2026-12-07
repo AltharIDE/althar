@@ -38,8 +38,8 @@ use crate::{
     agent_refs::RefsTransfer,
     agent_reservation::{Reservation, agent_service, reserve},
     agent_setup::{
-        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_agents,
-        install_given_tools, tools_of, worker_environment,
+        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_again,
+        check_again_after, check_agents, install_given_tools, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_slots::AgentSlots,
@@ -566,7 +566,10 @@ pub(crate) struct Provisioning(Arc<Mutex<ProvisioningState>>);
 #[derive(Default)]
 struct ProvisioningState {
     checking: bool,
-    last: Option<(Vec<String>, Instant, bool)>,
+    /// The agents last checked, when, and how many checks of them have failed in a row since.
+    last: Option<(Vec<String>, Instant, u32)>,
+    /// When a run's failed start last asked for the worker's own check.
+    rechecked: Option<Instant>,
 }
 
 impl Provisioning {
@@ -582,13 +585,8 @@ impl Provisioning {
         {
             let mut state = self.0.lock().expect("provisioning state");
             if state.checking
-                || state.last.as_ref().is_some_and(|(previous, at, success)| {
-                    let every = if *success {
-                        Duration::from_secs(3600)
-                    } else {
-                        Duration::from_secs(60)
-                    };
-                    previous == &agents && at.elapsed() < every
+                || state.last.as_ref().is_some_and(|(previous, at, failures)| {
+                    previous == &agents && at.elapsed() < check_again_after(*failures)
                 })
             {
                 return;
@@ -606,8 +604,28 @@ impl Provisioning {
             };
             let mut state = state.lock().expect("provisioning state");
             state.checking = false;
-            state.last = Some((agents, Instant::now(), success));
+            let failures = match &state.last {
+                _ if success => 0,
+                Some((previous, _, failures)) if previous == &agents => failures.saturating_add(1),
+                _ => 1,
+            };
+            state.last = Some((agents, Instant::now(), failures));
         });
+    }
+
+    /// A run's start failed here: its own check runs again, at most once a minute, for whatever changed under it.
+    fn start_failed(&self) {
+        {
+            let mut state = self.0.lock().expect("provisioning state");
+            if state
+                .rechecked
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+            {
+                return;
+            }
+            state.rechecked = Some(Instant::now());
+        }
+        tokio::spawn(check_again());
     }
 }
 
@@ -1610,6 +1628,13 @@ async fn watch_slot(
     };
     let run_id = reply.run_id.clone();
     let start_failed = reply.outcome() == AgentRunOutcome::StartFailed;
+    // Failed here, not held by an older worker's run: a worker its home set up checks itself again.
+    if start_failed
+        && !reply.worker_busy
+        && let Some(provisioning) = &slot.provisioning
+    {
+        provisioning.start_failed();
+    }
     let confirmed = reply.outcome() != AgentRunOutcome::Unconfirmed;
     let said = async {
         timeout(
