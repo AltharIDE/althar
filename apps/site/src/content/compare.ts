@@ -97,7 +97,7 @@ export const T3_CODE: Comparison = {
   checked: '2026-12-06',
   claim: ['T3 Code gives you threads to run.', 'Althar gives you work back, reviewed.'],
   short:
-    'Both are free, open source, and run the agents you already pay for. In T3 Code, each thread is a chat you start, steer and check. In Althar, you hand over a body of work: it’s planned into tasks on one board, and each comes back reviewed by another lab’s model, with screenshots of it working.',
+    'Both are free, open source, and run the agents you already pay for. In T3 Code, each thread is a chat you start, steer and check. Althar is built for design engineers, and made to be beautiful and uncluttered. Say what you want, and you get back a body of work: tasks on one board, each reviewed by another lab’s model, with screenshots of it working.',
   same: [
     'Open source',
     'Free, on your own plans',
@@ -116,7 +116,7 @@ export const T3_CODE: Comparison = {
     {
       title: 'A board, not a sidebar of chats',
       althar:
-        'Hand over a feature, and it’s planned into tasks, each with its own agent and worktree. One board shows them all: up next, running, needs you, settled.',
+        'Ask for a feature, and you get a body of work: tasks, each with its own agent and worktree, on one board. Up next, running, needs you, settled.',
       rival:
         'Each thread is a chat you start and pick an agent for, in a sidebar by project. An agent can hand part of its work to another.',
       screen: 'project-home',
@@ -139,6 +139,14 @@ export const T3_CODE: Comparison = {
       screen: 'canvas',
       alt: 'A sign-in page the lead drew on a canvas, beside the conversation that asked for it',
     },
+    {
+      title: 'Beautiful, not cluttered',
+      althar:
+        'You’ll look at it all day, so it stays calm: one board, one composer, and only what you act on. A card’s actions show when you hover it.',
+      rival: 'A sidebar of threads, and a panel beside each for its diff, browser, terminal and files.',
+      screen: 'home',
+      alt: 'Althar’s home: what needs you across every project, each answered in place',
+    },
   ],
   topics: [
     {
@@ -150,7 +158,7 @@ export const T3_CODE: Comparison = {
           rival: no('A sidebar of threads'),
         },
         {
-          what: 'Plans a body of work into tasks',
+          what: 'Turns a request into a body of work',
           althar: yes('Each with its own agent and worktree'),
           rival: part('An agent can hand work to another'),
         },
@@ -328,9 +336,9 @@ export const T3_CODE: Comparison = {
       'You want to script your own pipelines in TypeScript.',
     ],
     althar: [
-      'You’d rather hand over a body of work than keep a chat going for each agent.',
+      'You’d rather get back a body of work than keep a chat going for each agent.',
       'You want each change reviewed by another lab’s model before you see it.',
-      'You design what you build, and want designs side by side.',
+      'You’re a design engineer, and want your tools beautiful and uncluttered.',
     ],
   },
   move: {

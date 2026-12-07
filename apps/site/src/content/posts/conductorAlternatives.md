@@ -12,7 +12,7 @@ Conductor runs Claude Code, Codex and other agents side by side on a Mac, each i
 
 ## The short answer
 
-> **Paradev, Orca and T3 Code work most like Conductor; Orca and T3 Code also run on Windows and Linux. If you’re tired of keeping a chat going for every agent and checking each one’s work, try Althar: hand over a body of work, and it comes back reviewed by another lab’s model, on one board.**
+> **Paradev, Orca and T3 Code work most like Conductor; Orca and T3 Code also run on Windows and Linux. If you’re a design engineer tired of keeping a chat going for every agent and checking each one’s work, try Althar: say what you want, and get back a body of work, reviewed by another lab’s model, on one board.**
 
 ## At a glance
 
@@ -40,7 +40,7 @@ Conductor has joined Meta. Its announcement says Conductor will keep working as 
 
 ### Althar
 
-Althar is built for a body of work, not a pile of chats. Hand it a feature, and it’s planned into tasks across your repositories, on one board. Each task comes back reviewed by another lab’s model, with screenshots of it working, and they merge one at a time, in your order. Ask for a design, and you get boards side by side, a version for each comment. Every press answers at once.
+Althar is built for design engineers. Say what you want, and you get back a body of work, not a pile of chats: tasks across your repositories, on one board. Each task is reviewed by another lab’s model and comes back with screenshots of it working, and they merge one at a time, in your order. Ask for a design, and you get boards side by side, a version for each comment. And it’s beautiful and uncluttered: only what you act on is on screen, and every click responds instantly.
 
 - **Runs on:** macOS, Windows and Linux; a phone app is in beta
 - **Price:** Free, on the plans you already pay for
@@ -48,7 +48,7 @@ Althar is built for a body of work, not a pile of chats. Hand it a feature, and 
 - **Licence:** Apache 2.0
 - **Site:** [althar.ai](https://althar.ai)
 
-**Pick it if** you design what you build, and want work back reviewed rather than chats to keep up with.
+**Pick it if** you’re a design engineer, and want work back reviewed rather than chats to keep up with.
 
 ### T3 Code
 
@@ -136,9 +136,10 @@ cmux is a terminal for macOS, built on Ghostty, with vertical tabs and notificat
 
 ## What to look for
 
-- **A board, not a pile of chats.** Five agents in five chats leave you to keep up with each. Althar plans a body of work into tasks on one board. In the others, each agent works in a session of its own, a thread, a workspace or a terminal, though Orca can show your GitHub Projects board beside them.
+- **Beautiful, not cluttered.** You’ll look at it all day. Many agent IDEs fill the screen with panels, tabs and buttons. Althar keeps it calm: only what you act on is on screen, and a card’s actions show when you hover it.
+- **A board, not a pile of chats.** Five agents in five chats leave you to keep up with each. In Althar, what you ask for comes back as a body of work: tasks on one board. In the others, each agent works in a session of its own, a thread, a workspace or a terminal, though Orca can show your GitHub Projects board beside them.
 - **Work that comes back checked.** Otherwise you check every result yourself. Althar has a model from another lab review each task, and hands it back with screenshots of it working. Paradev, Orca and Nimbalyst can have an agent review a pull request when you ask or when your review is requested.
-- **Merging that keeps main working.** A dozen branches landing at once is where agent work breaks. Althar merges one at a time, in your order or through your host’s merge queue, and sends conflicts back to their lead. T3 Code merges stacks of pull requests through merge queues too.
+- **Merging that keeps main working.** A dozen branches landing together is where agent work breaks. Althar merges one at a time, in your order or through your host’s merge queue, and sends conflicts back to their lead. T3 Code merges stacks of pull requests through merge queues too.
 - **Work across repositories.** A feature often touches more than one. Althar and T3 Code both take projects with several repositories.
 - **Designs before code.** Althar draws designs as boards side by side, with a version for each comment. T3 Code’s agents render a mockup in their reply.
 - **A plan that runs out mid-task.** Althar carries on with another account or agent, on the same branch.
