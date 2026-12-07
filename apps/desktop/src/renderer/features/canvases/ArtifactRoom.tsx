@@ -17,7 +17,7 @@ import { ModelChoice } from '../../shared/models/ModelChoice'
 import type { Choice } from '../../shared/models/models'
 import { sentWith, takesImages, useAttachments } from '../../shared/composer/useAttachments'
 import { useKeptWidth } from '../../shared/window/useKeptWidth'
-import { composerComment, drop, useComments } from '../../shared/composer/comments'
+import { composerComment, takeOff, useComments } from '../../shared/composer/comments'
 import { type Message, takeMessage } from '../../shared/conversation/useComposer'
 import { draftKey, setDraftText } from '../../shared/composer/drafts'
 import { TaskView } from '../task/TaskView'
@@ -411,7 +411,7 @@ function FirstWords({
           )
         }
         comments={comments.map((comment, index) => composerComment(comment, index + 1))}
-        onRemoveComment={(id) => drop(draft, id)}
+        onRemoveComment={(id) => takeOff(draft, id)}
         {...(queued === null ? {} : { queued: [{ id: 'first', text: queued }], busy: true })}
         onSubmit={(words) => {
           const attached = images.props(receiver)

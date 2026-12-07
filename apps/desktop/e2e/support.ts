@@ -1,5 +1,7 @@
+import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { budget } from '@althar/testing/budget'
 import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
@@ -187,6 +189,9 @@ export const launch = async (
       ALTHAR_CODE_HOME: home,
       // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
       ALTHAR_QUIT_WITHOUT_ASKING: '1',
+      // No tray, whatever the computer running the specs has, so closing the last window quits off a Mac, as on CI's display;
+      // inTray.spec.ts gives it one (ALTHAR_FAKE_TRAY=1). A Mac's menu bar is always there.
+      ...(process.platform === 'darwin' ? {} : { ALTHAR_FAKE_TRAY: '0' }),
       // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
       // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
       ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
@@ -444,6 +449,38 @@ export const startTask = async (page: Page, title: string, lead = '[lead:finish]
   await planTask(page, title, lead)
   const plan = page.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
   await plan.getByRole('button', { name: 'Start now', exact: true }).click()
+}
+
+/** Starts a task whose lead works until it is stopped (`[lead:wait]`), and waits for its turn to be delivered: work Quit would stop. */
+export const workingLead = async (page: Page, home: string) => {
+  await startTask(page, 'Keep the session alive', '[lead:wait]')
+  await expect
+    .poll(() => {
+      const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+      try {
+        return (
+          store
+            .prepare(`SELECT t.id FROM turn_deliveries d
+          JOIN threads t ON t.id = d.thread_id JOIN tasks k ON k.id = t.task_id
+          WHERE k.title = 'Keep the session alive' AND d.state = 'delivered' LIMIT 1`)
+            .get() !== undefined
+        )
+      } finally {
+        store.close()
+      }
+    })
+    .toBe(true)
+}
+
+/** Quits with work running, as a second Quit does: it says yes to the question the first asks. */
+export const quitAnyway = async (electronApp: ElectronApplication, child: ChildProcess) => {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  // Teardown may reach an app already quitting; either Quit can close the transport before its evaluation answers.
+  await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
+  if (child.exitCode === null && child.signalCode === null) await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined)
+  // An evaluation failing is not enough: the process must actually exit.
+  await exited
 }
 
 /** A section of the project's settings: Settings, the last of its views in its header, then the section down the side. */
